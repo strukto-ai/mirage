@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.shell.variable import VarAttr
 from mirage.workspace.executor.builtins.printenv import handle_printenv
 from mirage.workspace.session.session import SessionState

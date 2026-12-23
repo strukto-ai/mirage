@@ -16,9 +16,9 @@ import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { touchNative } from '../drive/item.ts'
 import type { GwsState } from '../store/state.ts'
 import type { SheetTab, Spreadsheet } from '../store/types.ts'
-import { asNum, asObj, asObjArr, asStr } from '../wire/json.ts'
+import { asNum, asObj, asStr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { NOT_FOUND, googleError, isReply, ok } from '../wire/reply.ts'
+import { invalidArgument, isReply, NOT_FOUND, ok } from '../wire/reply.ts'
 import { addBanding, bandFloor } from './banding.ts'
 import { addConditionalFormatRule, deleteConditionalFormatRule } from './conditional.ts'
 import {
@@ -212,11 +212,7 @@ export function sheetsBatchUpdate(st: GwsState, id: string, requests: JsonObj[])
   for (const [index, request] of requests.entries()) {
     const kind = Object.keys(request)[0]
     if (kind === undefined) {
-      return googleError(
-        400,
-        `Invalid requests[${String(index)}]: No request set.`,
-        'INVALID_ARGUMENT',
-      )
+      return invalidArgument(`Invalid requests[${String(index)}]: No request set.`)
     }
     const handler = Object.hasOwn(HANDLERS, kind) ? HANDLERS[kind] : undefined
     if (handler === undefined) return unsupported(kind, index)
@@ -233,7 +229,7 @@ export function sheetsBatchUpdate(st: GwsState, id: string, requests: JsonObj[])
 
 function unsupported(kind: string, index: number): Reply {
   if (UNMODELED.has(kind)) {
-    return googleError(400, `Unsupported request: ${kind}`, 'INVALID_ARGUMENT')
+    return invalidArgument(`Unsupported request: ${kind}`)
   }
   const field = `requests[${String(index)}]`
   const message = `Invalid JSON payload received. Unknown name "${kind}" at '${field}': Cannot find field.`
@@ -260,15 +256,11 @@ export function copySheetTo(
   if (source === undefined || destination === undefined) return NOT_FOUND
   const tab = source.tabs.find((t) => t.sheetId === sheetId)
   if (tab === undefined) {
-    return googleError(400, `Invalid sheetId: ${String(sheetId)}`, 'INVALID_ARGUMENT')
+    return invalidArgument(`Invalid sheetId: ${String(sheetId)}`)
   }
   const copy = copyTab(tab, destination.nextSheetId, `Copy of ${tab.title}`, bandFloor(destination))
   destination.nextSheetId += 1
   destination.tabs.push(copy)
   touchNative(st, destinationId)
   return ok(tabProperties(copy, destination.tabs.length - 1))
-}
-
-export function batchRequests(body: JsonObj): JsonObj[] {
-  return asObjArr(body.requests)
 }

@@ -25,7 +25,7 @@ import type {
   ExecuteResult,
   MountSpec,
   WorkspaceOptions,
-} from '@struktoai/mirage-core/workspace/workspace/workspace'
+} from '@struktoai/mirage-core/workspace/workspace/types'
 import { RedisFileCacheStore } from './cache/file/redis.ts'
 import { KernelMounts } from './workspace/workspace/kernel_mounts.ts'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
@@ -129,11 +129,8 @@ export class Workspace extends CoreWorkspace {
   private readonly kernelMounts = new KernelMounts(this)
 
   constructor(mounts: Record<string, MountSpec>, options: NodeWorkspaceOptions = {}) {
-    // Core takes a `Mount` directly now, so this unwrap is down to the one
-    // fact core has no use for: which mounts also want a real mountpoint.
-    // It used to re-spell the mount as [vfs, mode] and lift commandLimits
-    // by hand, which is how a `Mount`'s read policy would have been lost
-    // before reaching the workspace.
+    // Core takes a `Mount` directly, so this unwrap reads only the one fact
+    // core has no use for: which mounts also want a real mountpoint.
     const mountTargets: [string, MountBackend, string | undefined][] = []
     for (const [prefix, value] of Object.entries(mounts)) {
       if (!(value instanceof Mount)) continue

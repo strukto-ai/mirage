@@ -31,9 +31,7 @@ import { cliSpecFor } from '../../commands/cli/specs.ts'
 import { CLI } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOConfig } from '../../io/config.ts'
-import { MAX_BODY_BYTES, MAX_MEMORY } from '../../io/memory.ts'
 import { checkEnvFits } from '../session/budget.ts'
-import { MAX_ENV } from '../session/constants.ts'
 import type { NetworkSetting } from '../../io/network.ts'
 import { checkMountSync, dumpMountSync } from '../../machine/sync/config.ts'
 import { validateSyncNarrowing, validateSyncProfile } from '../../machine/sync/validation.ts'
@@ -44,7 +42,6 @@ import { commandLimitsToJSON, parseCommandLimits } from '../../policy/builtin/ou
 import { profileFromDict, profileToDict, type SessionProfile } from '../../policy/profile.ts'
 import { statedProcesses, type ProcessPermissions } from '../../execution/process/config.ts'
 import { IN_PROCESS } from '../../runtime/constants.ts'
-import { CODE_MODE } from '../../runtime/constants.ts'
 import { type CodeMode, ScriptSource } from '../../runtime/types.ts'
 import {
   configHoldsPointer,
@@ -74,7 +71,6 @@ import { LineId, ProcessId } from '../../execution/types.ts'
 import type { ShellVar } from '../../shell/variable.ts'
 import {
   DEFAULT_READ_SPEC,
-  type JsonObject,
   MountMode,
   type ReadSpec,
   VFSName,
@@ -191,10 +187,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
   for (let i = 0; i < mounts.length; i++) {
     const m = mounts[i]
     if (m === undefined) continue
-    // The VFS is no longer cast into a shape that promises getState:
-    // the contract carries it, so a VFS missing one fails to compile
-    // rather than throwing here at save time. What remains narrows the
-    // returned state to the snapshot format's union.
+    // Narrows the returned state to the snapshot format's union.
     const state = (await m.use(() => Promise.resolve(m.vfs.getState()))) as VFSState
     const dumped = indexConfigDump(m.indexConfig)
     mountSnapshots.push({
@@ -518,21 +511,19 @@ function cliSnapshot(install: ToolInstall): CLISnapshot {
 /**
  * Refuse a snapshot in another format than this loader's, older or newer.
  *
- * An absent version is v3 or older, not "current". It used to be
- * harmless because every key the loader read had a default; v4 makes the
- * read policy required, so an unversioned dict would land on a bad
- * ReadSpec instead of this message.
+ * The loader reads every key its own format writes with no default, so any
+ * other version is refused here rather than by a TypeError below.
  *
  * Both entry points run it, mirroring Python's `check_format_version`.
  * `buildMountArgs` builds a workspace from the state; `applyStateDict`
  * restores into one that already exists, and is what `version checkout`,
  * `version restore` and the agent sandbox's hydrate call. Checking in one
- * entry point only meant the same bytes were refused through `Workspace.load`
- * and half-restored through a checkout.
+ * entry point only would refuse the same bytes through `Workspace.load` and
+ * half-restore them through a checkout.
  */
 export function checkFormatVersion(state: WorkspaceStateDict): void {
   // Widened deliberately: the type says `version` is always present, but a
-  // dict written before the field existed comes back from JSON without it.
+  // dict another writer made comes back from JSON without it.
   const saved = (state as { version?: number }).version
   // A newer snapshot may carry keys this loader would drop.
   if (saved === undefined || saved !== FORMAT_VERSION) {
@@ -565,14 +556,14 @@ function requiresVfsOverride(mount: MountSnapshot): boolean {
  * it is, so a pointer in one is refused, as the config loader refuses it.
  * The model is read from the live spec where the override carries one, else
  * from the spec the snapshot's entry restores. Mirrors Python's
- * `resolve_cli_overrides`.
+ * `resolve_tool_overrides`.
  */
 export async function resolveToolOverrides(
   state: WorkspaceStateDict,
   tools: ToolOverrides,
   declared: unknown,
 ): Promise<ToolOverrides> {
-  const entries = new Map((state.tools ?? []).map((entry) => [entry.name, entry]))
+  const entries = new Map(state.tools.map((entry) => [entry.name, entry]))
   const unknown = Object.keys(tools)
     .filter((name) => !entries.has(name))
     .sort(compareCodePoints)
@@ -671,13 +662,11 @@ export async function buildMountArgs(
     const root = normDir(m.prefix) === '/' && m.anchor === true
     anchored ||= root
     const placed = override instanceof Mount ? override : null
-    // Required, never defaulted: a dict labelled v4 with the key missing
-    // would install a default on a mount saved carrying something else,
-    // and a junk policy or a null bound would restore a mount whose cache
-    // can never serve. `mode` three lines up is validated the same way.
-    // Widened deliberately: the type says both keys are present, but a
-    // dict written by a foreign or older writer comes back from JSON
-    // without them.
+    // Required, never defaulted: a default would change a mount saved
+    // carrying something else, and a junk policy or a null bound would
+    // restore a mount whose cache can never serve. Widened deliberately:
+    // the type says both keys are present, but a dict another writer made
+    // comes back from JSON without them.
     const entry = m as { read?: string; ttl?: number }
     if (entry.read === undefined || entry.ttl === undefined) {
       throw new Error(
@@ -694,7 +683,7 @@ export async function buildMountArgs(
     // handed back through the caller's `mounts=` -- which a
     // redacted-credential mount *must* be -- may be a different backend
     // entirely, and carrying `fresh` onto one that cannot revalidate
-    // would refuse a restore that used to succeed. The override keeps its
+    // would refuse the restore. The override keeps its
     // own policy, else the default. Everything else here the loader
     // reconstructs from the saved state itself, which is the same
     // backend. Python reads it off the overrides it was handed; here
@@ -754,10 +743,10 @@ export async function buildMountArgs(
     const capacity = typeof saved?.capacity === 'number' ? saved.capacity : null
     const [vfs, vfsRef]: [BaseVFS, string | null] =
       override === undefined
-        ? [new RAMVFS({ capacity }), m.vfs_ref ?? null]
+        ? [new RAMVFS({ capacity }), m.vfs_ref]
         : userPrefixes.has(normDir(m.prefix)) || override instanceof Mount
           ? placedVfs(override, m)
-          : [override, m.vfs_ref ?? null]
+          : [override, m.vfs_ref]
     const index = restoreIndexConfig(m.index_config, placed?.options.index, m.prefix)
     mountArgs[m.prefix] = new Mount(vfs, {
       mode: m.mode as MountMode,
@@ -769,7 +758,7 @@ export async function buildMountArgs(
       ...(sync === undefined ? {} : { sync }),
     })
   }
-  const cliEntries = state.tools ?? []
+  const cliEntries = state.tools
   const missingClis = cliEntries
     .filter((e) => hasRedactedSecret(e.config) && !Object.hasOwn(toolOverrides, e.name))
     .map((e) => e.name)
@@ -823,22 +812,19 @@ export async function buildMountArgs(
     writeDefault: coerceWritePolicy(savedName(savedDefault)),
     ...(cliEntries.length > 0 ? { tools: cliArgs } : {}),
     ...(anchored ? { anchored } : {}),
-    io:
-      state.io === undefined
-        ? new IOConfig()
-        : new IOConfig({ bufferBytes: state.io.buffer_bytes }),
+    io: new IOConfig({ bufferBytes: state.io.buffer_bytes }),
     commandLimits: parseCommandLimits(state.command_limits),
     profiles: Object.fromEntries(
-      Object.entries(state.profiles ?? {}).map(([name, doc]) => [name, profileFromDict(doc)]),
+      Object.entries(state.profiles).map(([name, doc]) => [name, profileFromDict(doc)]),
     ),
-    profile: state.profile ?? null,
-    processes: state.processes == null ? null : statedProcesses(state.processes),
-    maxMemory: state.max_memory === undefined ? MAX_MEMORY : state.max_memory,
-    maxEnv: state.max_env === undefined ? MAX_ENV : state.max_env,
-    maxBodyBytes: state.max_body_bytes ?? MAX_BODY_BYTES,
-    network: state.network ?? true,
-    systemTime: state.system_time ?? null,
-    codeMode: state.code_mode ?? CODE_MODE,
+    profile: state.profile,
+    processes: state.processes === null ? null : statedProcesses(state.processes),
+    maxMemory: state.max_memory,
+    maxEnv: state.max_env,
+    maxBodyBytes: state.max_body_bytes,
+    network: state.network,
+    systemTime: state.system_time,
+    codeMode: state.code_mode,
     cache:
       state.cache.limit > 0
         ? { limit: state.cache.limit, maxDrainBytes: state.cache.max_drain_bytes }
@@ -856,7 +842,7 @@ export async function buildMountArgs(
  */
 function placedVfs(override: BaseVFS | Mount, entry: MountSnapshot): [BaseVFS, string | null] {
   if (override instanceof Mount) return [override.vfs, override.options.vfsRef ?? null]
-  return [override, override.name === entry.vfs_class ? (entry.vfs_ref ?? null) : null]
+  return [override, override.name === entry.vfs_class ? entry.vfs_ref : null]
 }
 
 /**
@@ -872,8 +858,7 @@ function placedVfs(override: BaseVFS | Mount, entry: MountSnapshot): [BaseVFS, s
 export function restoresAsFreshRAM(entry: MountSnapshot): boolean {
   const type = entry.vfs_state.type
   if (type === 'disk') return true
-  const ref = entry.vfs_ref ?? null
-  return type === 'ram' && (ref === null || ref === type)
+  return type === 'ram' && (entry.vfs_ref === null || entry.vfs_ref === type)
 }
 
 /**
@@ -884,8 +869,8 @@ export function restoresAsFreshRAM(entry: MountSnapshot): boolean {
  * `./wiki.mjs:WikiVFS` comes back), else the VFS's `type`, the
  * one locator a VFS constructed in code leaves. The ref comes first
  * because `type` is the class's `name` and a subclass inherits it: an
- * alias registered over a builtin reports the builtin's type and rebuilt
- * as the builtin while the type was consulted first. A recorded ref this
+ * alias registered over a builtin reports the builtin's type and would
+ * rebuild as the builtin. A recorded ref this
  * registry cannot resolve is not a reason to fall back to that guess: the
  * answer is null, and `buildMountArgs` then asks for the mount live.
  */
@@ -895,7 +880,7 @@ export function savedVfsBuild(
 ): { name: string; config: Record<string, unknown> } | null {
   if (restoresAsFreshRAM(entry)) return null
   const type = entry.vfs_state.type
-  const ref = entry.vfs_ref ?? null
+  const ref = entry.vfs_ref
   const name =
     ref !== null ? (known(ref) || ref.includes(':') ? ref : null) : known(type) ? type : null
   if (name === null) return null
@@ -943,9 +928,8 @@ export async function withRebuiltMounts(
  * live cache once the tables are read, ahead of the mounts' loadState, so
  * the snapshot's entries are all that is left: a checkout onto a running
  * workspace asks for it, a workspace built for the state has nothing to
- * drop. It sits after the tables because the callers used to clear before
- * calling, and a failed checkout then still sent every cached read back to
- * an origin that may have moved.
+ * drop. It sits after the tables, so a failed checkout keeps the cache and
+ * its reads are not sent back to an origin that may have moved.
  * `builtForState` says the workspace was just built from this state,
  * under its profile table, and has run nothing: each session then lands
  * the narrowing and ask decisions its table recorded, as a stored record
@@ -1041,7 +1025,7 @@ export async function applyStateDict(
   // bare while restored ones carry every workspace env entry.
   if (seed !== null) ws.sessionManager.restoreSeed(seed)
   restoreCache(ws, state)
-  await ws.observer.loadEvents((state.history as JsonObject[] | null | undefined) ?? [])
+  await ws.observer.loadEvents(state.history)
   await restoreJobs(ws, state)
   restoreRecords(ws, state)
   await restoreNodes(ws, state)
@@ -1076,7 +1060,7 @@ export function checkRestoredSync(
 
 async function restoreNodes(ws: WorkspaceLike, state: WorkspaceStateDict): Promise<void> {
   const entries = new Map<string, NodeMeta>()
-  for (const [path, e] of Object.entries(state.nodes ?? {})) {
+  for (const [path, e] of Object.entries(state.nodes)) {
     entries.set(path, metaFromFields(e))
   }
   await ws.namespace.replaceNodes(entries)
@@ -1092,7 +1076,7 @@ function readRestoredState(
   state: WorkspaceStateDict,
 ): [SessionState[], Record<string, ShellVar> | null] {
   const sessions = state.sessions.map((s) => SessionState.fromDict(s))
-  if (state.env === undefined || Object.keys(state.env).length === 0) return [sessions, null]
+  if (Object.keys(state.env).length === 0) return [sessions, null]
   return [sessions, varsFromFields(state.env)]
 }
 
@@ -1102,15 +1086,11 @@ async function restoreSessions(
   tables: readonly SessionState[],
   builtForState: boolean,
 ): Promise<void> {
-  // The snapshot's default session identity wins over the live one,
-  // and the discovery record's pointer follows it. A state without the
-  // pointer (older commit metas) keeps the live default, mirroring the
-  // Python None-guard.
   ws.forgetReads()
   ws.registry.stored.clear()
-  if (state.default_session_id != null) {
-    await ws.adoptDefaultSession(state.default_session_id)
-  }
+  // The snapshot's default session identity wins over the live one,
+  // and the discovery record's pointer follows it.
+  await ws.adoptDefaultSession(state.default_session_id)
   const restored: SessionState[] = []
   for (const fields of tables) {
     const exists = ws.sessionManager.has(fields.sessionId)
@@ -1223,7 +1203,7 @@ function restoredConsole(j: JobSnapshot): JobConsole {
     data: new TextEncoder().encode(outcome),
   })
   const console = new JobConsole(new RAMConsoleStore(null, chunks), true)
-  if (j.process !== null && j.process !== undefined) console.bindProcess(j.process)
+  if (j.process !== null) console.bindProcess(j.process)
   return console
 }
 
@@ -1239,8 +1219,8 @@ function jobFromDict(j: JobSnapshot): JobHandle {
     signal: j.signal,
     endedAt: j.ended_at,
     console: restoredConsole(j),
-    line: j.line === null || j.line === undefined ? null : new LineId(j.line),
-    group: j.group ?? null,
+    line: j.line === null ? null : new LineId(j.line),
+    group: j.group,
   })
 }
 
@@ -1252,12 +1232,12 @@ function jobFromDict(j: JobSnapshot): JobHandle {
  */
 function restoreRecords(ws: WorkspaceLike, state: WorkspaceStateDict): void {
   const store = ws.jobTable.store
-  for (const line of (state.lines ?? [])
+  for (const line of state.lines
     .map(lineFromFields)
     .sort((a, b) => (a.endedAt ?? 0) - (b.endedAt ?? 0)))
     store.note(line)
   const workspaceId = ws.processTable.workspaceId
-  const records = (state.process_records ?? [])
+  const records = state.process_records
     .map(processFromFields)
     .sort((a, b) => (a.endedAt ?? 0) - (b.endedAt ?? 0))
   for (const record of records) {

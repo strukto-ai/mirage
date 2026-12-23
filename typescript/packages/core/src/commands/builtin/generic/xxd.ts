@@ -27,6 +27,7 @@ import { LineFacts, type PathSpec } from '../../../types.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { fsStrerror, isEisdir, isEnoent, isFsError } from '../../../errors/fs.ts'
 import type { Context } from '../../config.ts'
+import { namesOutput } from '../utils/operands.ts'
 import { isStdin, resolveSource, stdinStream, streamOutput } from '../utils/stream.ts'
 import type { util } from 'zod'
 import { StreamRefusal } from '../../../rs/errors.ts'
@@ -509,15 +510,7 @@ export async function xxdGeneric(
   }
 }
 
-function namesOutput(operands: readonly (string | PathSpec)[]): boolean {
-  return operands.length > 1 || operands.some((w) => typeof w !== 'string' && w.pattern !== null)
-}
-
-/**
- * An xxd line writes its second operand, which a pattern the backend
- * expands may name too; a quoted name is no pattern. Mirrors Python's
- * `facts`.
- */
+/** An xxd line writes its second operand. Mirrors Python's `facts`. */
 export function facts(fl: FlagView, operands: readonly (string | PathSpec)[]): LineFacts {
   return new LineFacts({ writes: namesOutput(operands) })
 }

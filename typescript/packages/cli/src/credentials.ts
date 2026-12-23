@@ -24,10 +24,13 @@ import {
   writeSync,
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { mirageHome } from '@struktoai/mirage-server/paths'
 import { CONTEXT_NAME, CONTEXTS_DIR, CURRENT_FILE, LOCAL, LOGINS_DIR } from './constants.ts'
 import { ENV_CONTEXT } from './env.ts'
+
+const logger = getLogger('mirage.cli.credentials')
 
 type Env = Record<string, string | undefined>
 
@@ -247,6 +250,7 @@ export async function jsonBody(reply: Response): Promise<Record<string, unknown>
       ? (body as Record<string, unknown>)
       : {}
   } catch {
+    logger.debug?.(`${reply.url} answered ${String(reply.status)} without JSON`)
     return {}
   }
 }

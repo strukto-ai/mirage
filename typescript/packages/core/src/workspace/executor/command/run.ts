@@ -230,20 +230,6 @@ function lineRuntimeFor(
   return [runtime, null]
 }
 
-// `multiple: true` on find value-flags makes parseToKwargs emit arrays;
-// bespoke backend wrappers read these as scalars. Migrated backends read the
-// expression from `texts` and ignore flagKwargs.
-function scalarFindFlags(flagKwargs: Record<string, FlagValue>): Record<string, FlagValue> {
-  const out = { ...flagKwargs }
-  for (const [key, value] of Object.entries(out)) {
-    if (Array.isArray(value)) {
-      const last = value.at(-1)
-      if (last !== undefined) out[key] = last
-    }
-  }
-  return out
-}
-
 // Run one already-parsed command on the mount that owns its paths. The shared
 // single-mount execution tail: mount resolution, session-mode checks, runCommand,
 // filesystem-error formatting, ls/find post-processing, and read/write key
@@ -330,9 +316,6 @@ export async function runOnMount(
     }
   }
 
-  let flags = flagKwargs
-  if (cmdName === 'find') flags = scalarFindFlags(flags)
-
   const routing = context.frame.routing
   if (routing === undefined) throw new Error(`${cmdName}: run outside a routed line`)
   const [lineRuntime, denial] = lineRuntimeFor(cmdName, routing)
@@ -360,7 +343,7 @@ export async function runOnMount(
         { ...builder, streams: true },
         paths,
         texts,
-        flags,
+        flagKwargs,
         dispatch,
         session.cwd,
         vfs,
@@ -393,7 +376,7 @@ export async function runOnMount(
       cmdName,
       paths,
       texts,
-      flags,
+      flagKwargs,
       {
         admission: ctx.admission,
         ...(registry.diff === undefined ? {} : { diff: registry.diff }),

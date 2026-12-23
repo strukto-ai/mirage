@@ -63,8 +63,8 @@ export function nameOf(address: string): string {
 // bugs this mock exists to catch. /reset can pin a different one.
 export const DEFAULT_CALENDAR_TZ = 'Asia/Hong_Kong'
 
-export const ID_WIDTH = 4
-export const EVENT_ID_WIDTH = 23
+const ID_WIDTH = 4
+const EVENT_ID_WIDTH = 23
 
 // A real Drive file id's length: 44 characters for a Docs, Sheets, Slides or
 // Forms file, 33 for any other file or folder. A minted one is its kind

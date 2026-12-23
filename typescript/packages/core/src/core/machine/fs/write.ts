@@ -15,7 +15,7 @@
 import type { MachineAccessor } from '../../../accessor/machine.ts'
 import { enotsup } from '../../../errors/fs.ts'
 import { chunks } from '../../../io/cooperative.ts'
-import { closeQuietly } from '../../../io/stream.ts'
+import { asyncChain, closeQuietly, counted } from '../../../io/stream.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
@@ -83,19 +83,9 @@ export async function write(
     throw enotsup('machine', append ? 'append' : 'write', path)
   }
   const timer = startOp()
-  let size = 0
+  const size: [number] = [0]
   const parts = chunks(data)
   const ahead: Uint8Array[] = []
-  async function* counted(): AsyncIterable<Uint8Array> {
-    for (const part of ahead) {
-      size += part.byteLength
-      yield part
-    }
-    for await (const part of parts) {
-      size += part.byteLength
-      yield part
-    }
-  }
   try {
     let count = data instanceof Uint8Array ? data.byteLength : null
     if (count === null) {
@@ -107,10 +97,11 @@ export async function write(
     }
     const target = machinePath(accessor, path)
     const command = inFolder(writeCommand(target, append, atomic, count), target, makeParent)
-    await runChecked(accessor, machine, command, path, counted())
+    const body = counted(asyncChain([...ahead, parts]), size)
+    await runChecked(accessor, machine, command, path, body)
   } finally {
     await closeQuietly(data)
-    if (size === 0) await closeQuietly(parts)
+    if (size[0] === 0) await closeQuietly(parts)
   }
-  record(append ? 'append' : 'write', path.virtual, VFSName.MACHINE, size, timer)
+  record(append ? 'append' : 'write', path.virtual, VFSName.MACHINE, size[0], timer)
 }

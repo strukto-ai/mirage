@@ -83,6 +83,7 @@ from mirage.policy.types import EntryGate
 from mirage.rs.namespace import Namespace
 from mirage.types import (
     DirListing,
+    Effect,
     FileStat,
     FileType,
     HiddenPaths,
@@ -93,6 +94,7 @@ from mirage.types import (
     ReadPolicy,
     ReadSpec,
     SearchQuery,
+    VfsCall,
     Visibility,
     WritePolicy,
 )
@@ -105,7 +107,6 @@ from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import vfs_call
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.types import Effect, VfsCall
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher.constants import POLICY_WRITE_OPS
 from mirage.workspace.dispatcher.dispatcher import (

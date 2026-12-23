@@ -26,7 +26,7 @@ from mirage.core.api.client import (
     api_request,
     lowered_headers,
 )
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
 from mirage.core.api.oauth import TokenManager as OAuthTokenManager
 from mirage.core.dropbox.constants import (
     DROPBOX_API_BASE,
@@ -40,6 +40,7 @@ from mirage.io.cooperative import chunks
 from mirage.io.types import ByteSource
 from mirage.types import JsonValue
 from mirage.utils.ranges import ByteWindow
+from mirage.utils.records import string_of
 from mirage.vfs.dropbox.config import DropboxConfig
 from mirage.vfs.secrets import reveal_secret
 
@@ -61,12 +62,7 @@ def summary_of(text: str) -> str:
     Args:
         text (str): the response body.
     """
-    try:
-        body = json.loads(text)
-    except ValueError:
-        return ""
-    summary = body.get("error_summary") if isinstance(body, dict) else None
-    return summary if isinstance(summary, str) else ""
+    return string_of(error_body(text), "error_summary")
 
 
 def _token_url_of(config: DropboxConfig) -> str:

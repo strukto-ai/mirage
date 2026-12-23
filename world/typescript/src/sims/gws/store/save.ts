@@ -13,7 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SQLInputValue } from 'node:sqlite'
-import { BYTES, bytes, counted, stmt, tablesOf, transaction } from '../../../engine/index.ts'
+import {
+  BYTES,
+  bytes,
+  counted,
+  quoted,
+  stmt,
+  tablesOf,
+  transaction,
+} from '../../../engine/index.ts'
 import type { Table } from '../../../engine/index.ts'
 import type { Db } from './client.ts'
 import { SYSTEM_LABELS } from './constants.ts'
@@ -272,10 +280,6 @@ function diffTable(table: Table, before: readonly Row[], after: readonly Row[]):
   }
   gone.push(...old.values())
   return gone.length + moved.length + put.length === 0 ? null : { gone, moved, put }
-}
-
-function quoted(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`
 }
 
 const DELETE_BATCH = 200

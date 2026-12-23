@@ -12,7 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { count, exec, first, insert, matched, remove, select, update } from '../../engine/index.ts'
+import {
+  arr,
+  count,
+  exec,
+  first,
+  insert,
+  matched,
+  remove,
+  select,
+  update,
+} from '../../engine/index.ts'
 import { type Db } from './store.ts'
 import {
   BLOCK_TYPES,
@@ -334,7 +344,7 @@ async function createComment(
     parentType: 'page_id',
     parentId,
     discussionId: idAt('d0000000', seq),
-    richTextJson: JSON.stringify(Array.isArray(body.rich_text) ? body.rich_text : []),
+    richTextJson: JSON.stringify(arr(body.rich_text)),
     createdTime: meta.createdTime,
     lastEditedTime: meta.lastEditedTime,
     createdBy: meta.createdBy,

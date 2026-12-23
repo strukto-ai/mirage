@@ -13,16 +13,14 @@
 --
 -- `tenant` is one Graph tenant, read off the ordinary `Authorization: Bearer`
 -- header the Graph client already sends on every call, so each run takes its
--- own and one shared server replaces the per-run SERVER PROCESS the TypeScript
--- runner used to spawn (a python one, from a TypeScript runner).
+-- own on one shared server.
 
 -- A drive is DECLARED, not created by using it: which drives a site has is
 -- deployment state, and an unknown one answering 404 is what the client is
 -- written against. Real Graph has no endpoint that creates one, so the
 -- declaration arrives on `PUT /drives/{key}`, the sim's one non-vendor route.
--- That replaces the SIMWORLD_GRAPH_DRIVES env the old per-run server read at
--- launch, which a shared server cannot have: a drive belongs to one account
--- here, not to the process. The default drive is not in this table at all --
+-- A drive belongs to one account, not to the process, so it is not a setting
+-- read at launch. The default drive is not in this table at all --
 -- `/me/drive` has to resolve before anything has been declared, so `hasDrive`
 -- answers for it directly.
 -- Seeded SharePoint sites for a tenant. When this table is empty for a tenant,

@@ -17,8 +17,11 @@ from functools import partial
 from typing import Any
 
 from mirage.accessor.email import EmailAccessor
-from mirage.core.email.client import fetch_headers, list_message_uids
-from mirage.core.email.folders import list_folders
+from mirage.core.email.client import (
+    fetch_headers,
+    list_folders,
+    list_message_uids,
+)
 from mirage.core.email.render import message_json_bytes
 from mirage.core.email.scope import detect_scope
 from mirage.core.hierarchy.fs.readdir import Listed, make_readdir
@@ -64,11 +67,9 @@ def _date_bucket(message: dict[str, Any]) -> str:
 
     The ``Date:`` header wins, because it is the timestamp the sender
     wrote and the one himalaya's date conditions search on (SENTON /
-    SENTSINCE / SENTBEFORE). It is also optional, and a message without
-    it used to fall straight to the epoch, collapsing the mount's only
-    organizing axis into a single 1970 directory. IMAP's own
-    INTERNALDATE (RFC 3501, server-assigned and always present) fills
-    that hole.
+    SENTSINCE / SENTBEFORE). It is also optional, so a message without
+    it files under IMAP's own INTERNALDATE (RFC 3501, server-assigned
+    and always present) rather than in one 1970 directory.
 
     Args:
         message (dict): a fetched message carrying ``date`` and

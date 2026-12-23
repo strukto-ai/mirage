@@ -19,6 +19,7 @@ import {
   OutputStream,
   asyncChain,
   closeQuietly,
+  counted,
   discardStreams,
   drain,
   ensureStream,
@@ -345,4 +346,23 @@ describe('feed', () => {
     await feed(fromChunks([encode('a'), encode('b')]), closedInput, end, () => false, isEpipe)
     expect(ended).toEqual([])
   })
+})
+
+it('counts what was read and closes its source', async () => {
+  let closed = false
+  async function* source(): AsyncGenerator<Uint8Array> {
+    await Promise.resolve()
+    try {
+      yield encode('ab')
+      yield encode('cde')
+    } finally {
+      closed = true
+    }
+  }
+  const count: [number] = [0]
+  const stream = counted(source(), count)
+  expect((await stream.next()).value).toEqual(encode('ab'))
+  expect([count, closed]).toEqual([[2], false])
+  await stream.return(undefined)
+  expect([count, closed]).toEqual([[2], true])
 })

@@ -62,7 +62,7 @@ it.each<{
   async ({ pattern, flags, want }) => {
     const program = await openRg(pattern, false, flagsOf(flags))
     try {
-      expect(compiledHints(program.stream).legacy).toEqual(want)
+      expect(compiledHints(program.stream).containing).toEqual(want)
     } finally {
       program.stream.close()
     }
@@ -89,7 +89,7 @@ it.each([
   const program = await openRg(pattern, false, flags)
   try {
     const hints = compiledHints(program.stream)
-    expect(hints.grouped ?? hints.legacy).toEqual({
+    expect(hints.grouped ?? hints.containing).toEqual({
       texts: [pattern],
       whole_word: true,
       ignore_case: folds,

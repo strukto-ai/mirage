@@ -76,19 +76,18 @@ export interface TeamScoped {
 
 // Ordering is not free here: a read with no ORDER BY does not read back
 // insertion order, so every read that a caller sees the order of goes through
-// seq. The old sim's by-id dictionaries were in seed order, which is team
-// order first and then position within the team, and two reads depend on it
-// (UserLookup takes the first user with an email, IssueSearch fills its page
-// in that order), so the global maps are rebuilt in exactly that order rather
-// than in whatever order SQLite hands back. A row with no team (a workspace
-// label) comes after every team's.
+// seq. Seed order is team order first and then position within the team, and
+// two reads depend on it (UserLookup takes the first user with an email,
+// IssueSearch fills its page in that order), so the global maps are built in
+// exactly that order rather than in whatever order SQLite hands back. A row
+// with no team (a workspace label) comes after every team's.
 export function byTeamThenSeq<T extends TeamScoped>(rows: T[], teamSeq: Map<string, number>): T[] {
   const rank = (row: T): number =>
     row.teamId === null ? Number.MAX_SAFE_INTEGER : (teamSeq.get(row.teamId) ?? 0)
   return [...rows].sort((a, b) => rank(a) - rank(b) || a.seq - b.seq)
 }
 
-export function indexById<T extends { id: string }>(rows: T[]): Map<string, T> {
+function indexById<T extends { id: string }>(rows: T[]): Map<string, T> {
   const out = new Map<string, T>()
   for (const row of rows) out.set(row.id, row)
   return out
@@ -119,8 +118,7 @@ export function teamSeqOf(teams: Team[]): Map<string, number> {
 }
 
 // One read of the five global tables per request. The data is small and the
-// alternative is a lookup per rendered reference, which is the N+1 the
-// old sim avoided by holding everything in dicts.
+// alternative is a lookup per rendered reference, an N+1.
 export async function loadRefs(db: Db, tenant: string): Promise<Refs> {
   const teams = await loadTeams(db, tenant)
   const teamSeq = teamSeqOf(teams)

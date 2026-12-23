@@ -24,7 +24,7 @@ from mirage.core.linear.client import search_issues
 from mirage.core.linear.fs.readdir import readdir
 from mirage.core.linear.scope import detect_scope
 from mirage.types import FileStat, PathSpec
-from mirage.utils.key_prefix import mounted_path
+from mirage.utils.key_prefix import child_spec, mounted_path
 from mirage.utils.record_search import may_hold, record_queries
 
 logger = logging.getLogger(__name__)
@@ -42,12 +42,6 @@ RECORD_KEYS = frozenset(
 # A team's directories whose files' listing entries keep their text
 # (``kept_text``).
 KEPT_DIRS = ("members", "projects", "cycles", "documents")
-
-
-def _child(directory: PathSpec, name: str) -> PathSpec:
-    return mounted_path(
-        directory, f"{directory.mount_path.rstrip('/')}/{name}"
-    )
 
 
 Walked = list[tuple[PathSpec, FileStat, FileStat | None]]
@@ -68,7 +62,7 @@ async def _listed(
         parent (FileStat | None): its parent's row.
     """
     rows = rows_of(await readdir(accessor, directory, entry, parent))
-    return [(_child(directory, row.name), row, entry) for row in rows]
+    return [(child_spec(directory, row.name), row, entry) for row in rows]
 
 
 async def _walked(
@@ -212,7 +206,7 @@ async def _found(
             ):
                 held.append(path)
     found = [
-        _child(path, "issue.json")
+        child_spec(path, "issue.json")
         for path in held or [path for path, _, _ in issues]
     ]
     for directory, row, above in kept_dirs:

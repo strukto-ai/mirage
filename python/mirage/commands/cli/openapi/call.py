@@ -28,7 +28,7 @@ from mirage.commands.cli.types import FlagInput
 from mirage.commands.config import Context
 from mirage.commands.spec.constants import flag_kwarg_name
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.openapi.constants import MAX_REPLY
+from mirage.core.api.constants import MAX_REPLY
 from mirage.core.openapi.errors import OpenAPIHTTPError
 from mirage.core.openapi.media import body_kind
 from mirage.core.openapi.paginate import arguments_at, next_page, records_of

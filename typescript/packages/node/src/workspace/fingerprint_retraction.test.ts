@@ -65,7 +65,7 @@ describe('fingerprint retraction (mocked S3)', () => {
     try {
       await ws.shell('tee /s3/x.txt <<< v1')
       const state = await toStateDict(ws)
-      expect(state.fingerprints?.map((f) => f.path)).toEqual(['/s3/x.txt'])
+      expect(state.fingerprints.map((f) => f.path)).toEqual(['/s3/x.txt'])
     } finally {
       await ws.close()
     }
@@ -176,7 +176,7 @@ describe('fingerprint retraction (mocked S3)', () => {
       await ws.shell('tee /s3/tmp.txt <<< v1')
       // Positive control: without it this test also passes on a base
       // where a written path was never pinned at all.
-      expect((await toStateDict(ws)).fingerprints?.map((f) => f.path)).toEqual(['/s3/tmp.txt'])
+      expect((await toStateDict(ws)).fingerprints.map((f) => f.path)).toEqual(['/s3/tmp.txt'])
       await ws.shell('mv /s3/tmp.txt /s3/final.txt')
       state = await toStateDict(ws)
       expect(state.fingerprints).toEqual([])
@@ -209,7 +209,7 @@ describe('fingerprint retraction (mocked S3)', () => {
       await ws.shell('tee /s3/d/inner/y.txt <<< v1')
       await ws.shell('rm -r /s3/d')
       const state = await toStateDict(ws)
-      expect(state.fingerprints?.map((f) => f.path).sort()).toEqual(['/s3/d/inner/y.txt'])
+      expect(state.fingerprints.map((f) => f.path).sort()).toEqual(['/s3/d/inner/y.txt'])
     } finally {
       await ws.close()
     }
@@ -229,7 +229,7 @@ describe('fingerprint retraction (mocked S3)', () => {
       await ws.shell('mv /s3/a /s3/b')
       const state = await toStateDict(ws)
       expect([...mock.store.objects(BUCKET).keys()].sort()).toEqual(['a/child', 'b'])
-      expect(state.fingerprints?.map((f) => f.path).sort()).toEqual(['/s3/a/child'])
+      expect(state.fingerprints.map((f) => f.path).sort()).toEqual(['/s3/a/child'])
     } finally {
       await ws.close()
     }

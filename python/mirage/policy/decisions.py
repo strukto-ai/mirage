@@ -184,20 +184,6 @@ def covers(
     )
 
 
-def lineage(handed: HandOff | None) -> tuple[HandOff, ...]:
-    """A hand-off and every line it was evaluated from, innermost
-    first; empty outside a line.
-
-    Args:
-        handed (HandOff | None): the reading line's hand-off.
-    """
-    out: list[HandOff] = []
-    while handed is not None:
-        out.append(handed)
-        handed = handed.parent
-    return tuple(out)
-
-
 def is_pending(decision: PolicyDecision | None) -> bool:
     """Whether a decision record is a question the host has not answered
     yet, which holds the line for its retry rather than ending it.

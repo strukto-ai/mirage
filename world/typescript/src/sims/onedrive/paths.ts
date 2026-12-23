@@ -19,16 +19,6 @@ export function norm(path: string): string {
   return stripSlash(path)
 }
 
-export function baseName(path: string): string {
-  const cut = path.lastIndexOf('/')
-  return cut < 0 ? path : path.slice(cut + 1)
-}
-
-export function dirName(path: string): string {
-  const cut = path.lastIndexOf('/')
-  return cut < 0 ? '' : path.slice(0, cut)
-}
-
 export function joinPath(dir: string, name: string): string {
   return norm(dir === '' ? name : `${dir}/${name}`)
 }
@@ -94,10 +84,6 @@ export function refParent(refPath: string): string {
 export function refDrive(refPath: string): string | null {
   if (!refPath.includes('/drives/')) return null
   return (refPath.split('/drives/')[1] ?? '').split('/')[0] ?? null
-}
-
-export function objOf(v: JsonValue | undefined): Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : {}
 }
 
 export function strOf(v: JsonValue | undefined, fallback = ''): string {

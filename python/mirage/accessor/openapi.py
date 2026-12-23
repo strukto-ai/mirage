@@ -18,9 +18,10 @@ from yarl import URL
 
 from mirage.accessor.http import HTTPAccessor, joined, merged
 from mirage.core.api.client import ApiResponse, api_request
+from mirage.core.api.constants import MAX_REPLY
 from mirage.core.api.errors import ApiError, ResponseTooLargeError
 from mirage.core.openapi.config import OpenAPIConfig
-from mirage.core.openapi.constants import MAX_REPLY, MULTIPART_MEDIA
+from mirage.core.openapi.constants import MULTIPART_MEDIA
 from mirage.core.openapi.errors import OpenAPIHTTPError, OpenAPIRequestError
 from mirage.core.openapi.media import body_kind, multipart_body, sent_type
 from mirage.core.openapi.request import request_of, requires_cli

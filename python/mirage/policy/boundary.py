@@ -18,8 +18,7 @@ from typing import TypeVar
 from mirage.context.session_context import Caller
 from mirage.policy.decisions import Decisions
 from mirage.policy.policies import Policies, post_vfs_gate, pre_vfs_gate
-from mirage.types import MountMode, PathSpec
-from mirage.vfs.types import VfsCall
+from mirage.types import MountMode, PathSpec, VfsCall
 
 T = TypeVar("T")
 

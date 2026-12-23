@@ -8,7 +8,7 @@ from mirage.context import reset_caller
 from mirage.io import IOResult
 from mirage.io.errors import PipeClosed
 from mirage.io.pipe import CAPACITY
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.shell.console.job_console import JobConsole
 from mirage.shell.console.types import Channel
 from mirage.shell.constants import SIGPIPE

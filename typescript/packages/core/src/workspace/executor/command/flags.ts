@@ -82,11 +82,6 @@ const OPTION_LOOPS = new Map<
   ['wc', wc.loopRefusal],
 ])
 
-// Single-mount dispatch and cross-mount dispatch both parse through here,
-// so flags, texts, and parser warnings cannot drift between the two paths
-// (a cross-mount `grep --bogus` used to lose its warning). The spec comes
-// from the owning mount on the single-mount path and the shared SPECS
-// registry on the cross-mount path.
 /**
  * A PathSpec for a path the classifier never saw: a relative value
  * cwd-resolved by `parseCommand`, or a spec-classified PATH operand the
@@ -148,6 +143,10 @@ function shortFirstRefusal(
   return [[stop[0]], ['invalid']]
 }
 
+// Single-mount dispatch and cross-mount dispatch both parse through here,
+// so flags, texts, and parser warnings cannot drift between the two paths.
+// The spec comes from the owning mount on the single-mount path and the
+// shared SPECS registry on the cross-mount path.
 export function parseFlags(
   parts: readonly (string | PathSpec)[],
   spec: CommandSpec | null,

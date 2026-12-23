@@ -12,9 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
+from bson import decode, encode
 from bson.codec_options import DatetimeConversion
 
 from mirage.accessor.gridfs import GridFSAccessor
@@ -40,3 +42,16 @@ async def test_client_connects_to_the_configured_uri():
         socketTimeoutMS=30000,
         datetime_conversion=DatetimeConversion.DATETIME,
     )
+
+
+@pytest.mark.asyncio
+async def test_a_stored_date_comes_back_in_utc():
+    accessor = GridFSAccessor(
+        config=GridFSConfig(
+            uri="mongodb://localhost:27017", database="db", bucket="data"
+        )
+    )
+    uploaded = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    options = accessor.db().codec_options
+    await accessor.close()
+    assert decode(encode({"at": uploaded}), options) == {"at": uploaded}

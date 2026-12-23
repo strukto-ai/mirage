@@ -13,8 +13,7 @@
 -- `tenant` is one Box ACCOUNT. The vendor's own developer-token flow hands the
 -- client a pre-fetched access token that it sends verbatim, so `tenantFromBearer`
 -- reads the account off `Authorization` with no simworld-only header. Each run
--- takes its own account, which replaces the old sim's trick of naming a folder
--- `integ-<runid>-<mount>` inside ONE shared account to sim isolation.
+-- takes its own account.
 
 CREATE TABLE "BoxItem" (
   "tenant" TEXT NOT NULL,

@@ -206,11 +206,8 @@ export class MirageSubprocess extends SubprocessRuntime {
       })
       .finally(() => spec.signal?.removeEventListener('abort', terminate))
     const range = async () => {
-      try {
-        await done
-      } catch {
-        /* done reports failures; cleanup still observes the range. */
-      }
+      // done reports a failure itself; the range is awaited either way.
+      await Promise.allSettled([done])
       if (workspace !== undefined && child !== undefined) {
         const pid = child.pid
         for (;;) {

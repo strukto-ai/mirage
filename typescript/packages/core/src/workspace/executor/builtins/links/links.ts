@@ -114,8 +114,8 @@ export function followPaths(
     }
     // A relative target climbs from the link's own directory, which is a real
     // one, so its `..` collapses the way resolveLink collapses it; left in,
-    // the path no longer matched the word that spelled it and the operand lost
-    // its typed name (`wc -c sub/al` printed `/data/sub/../a`).
+    // the path would not match the word that spells it and the operand would
+    // lose its typed name (`wc -c sub/al` printing `/data/sub/../a`).
     let virtual = posixNormpath(followed)
     if (followed.endsWith('/') && virtual !== '/') virtual += '/'
     if (virtual === item.virtual) {

@@ -37,10 +37,9 @@ import {
 } from '../../runtime/mixin.ts'
 import { PythonRuntime } from '../../runtime/python/base.ts'
 import type { OutputFn, RunResult } from '../../runtime/types.ts'
-import { Follow, LineFacts, MountMode, PathSpec, wordText } from '../../types.ts'
+import { Effect, Follow, LineFacts, MountMode, PathSpec, wordText } from '../../types.ts'
 import { declaredCalls, methodName } from '../../vfs/call.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { Effect } from '../../vfs/types.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import {

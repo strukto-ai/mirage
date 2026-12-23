@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_BODY_BYTES } from '../api/client.ts'
+import { MAX_BODY_BYTES } from '../../io/memory.ts'
 import { ResponseTooLargeError } from '../api/errors.ts'
 import {
   GitHubApiError,

@@ -23,8 +23,6 @@ import { compileSync, type ModuleSource } from './module.ts'
 import { abortable, hasAborted, makeAbortError } from '../utils/abort.ts'
 import { getLogger } from '../utils/log.ts'
 
-export { compileSync } from './module.ts'
-
 interface Exports {
   readonly memory: WebAssembly.Memory
   mirage_rs_args(len: number): number

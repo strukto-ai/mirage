@@ -2,12 +2,13 @@ import inspect
 from collections.abc import (
     AsyncIterator,
     Awaitable,
+    Callable,
     Collection,
     Mapping,
     Sequence,
 )
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from mirage.commands.builtin.utils.constants import CHAR_DEVICE_MAX_BYTES
 from mirage.commands.builtin.utils.limit import truncate_stream

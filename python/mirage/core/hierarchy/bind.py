@@ -38,7 +38,7 @@ def per_accessor(build: Callable[[A], T]) -> Callable[[A], T]:
     Args:
         build (Callable[[A], T]): constructs the per-mount value.
     """
-    cache: "WeakKeyDictionary[Accessor, T]" = WeakKeyDictionary()
+    cache: WeakKeyDictionary[Accessor, T] = WeakKeyDictionary()
 
     def cached(accessor: A) -> T:
         got = cache.get(accessor)

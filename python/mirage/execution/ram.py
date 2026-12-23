@@ -22,24 +22,13 @@ from mirage.execution.base import ExecutionStore
 from mirage.execution.constants import HISTORY_MAX_RECORDS, HISTORY_SECONDS
 from mirage.execution.line.types import Line
 from mirage.execution.process.types import Process
+from mirage.execution.serde import console_names
 from mirage.execution.types import LineId, ProcessId
 from mirage.shell.console import ConsoleStore, RAMConsoleStore
 from mirage.workspace.record.types import RecordFields, generation_of
 
 K = TypeVar("K", bound=Hashable)
 R = TypeVar("R", Line, Process)
-
-
-def _console_names(fields: RecordFields | None) -> set[str]:
-    """The consoles a job list names, its disowned jobs' included.
-
-    Args:
-        fields (RecordFields | None): the list, or None.
-    """
-    if fields is None:
-        return set()
-    listed = {job["console"] for job in fields.get("jobs", {}).values()}
-    return listed | set(fields.get("disowned", {}))
 
 
 def _keep(
@@ -118,7 +107,7 @@ class RAMExecutionStore(ExecutionStore):
             if generation_of(stored) != expected_generation:
                 return False
             self._lists[session_id] = written
-            self._drop(_console_names(stored) - _console_names(fields))
+            self._drop(console_names(stored) - console_names(fields))
         return True
 
     async def delete(self, session_id: str, expected_generation: int) -> bool:
@@ -127,7 +116,7 @@ class RAMExecutionStore(ExecutionStore):
             if generation_of(stored) != expected_generation:
                 return False
             self._lists.pop(session_id, None)
-            self._drop(_console_names(stored))
+            self._drop(console_names(stored))
         return True
 
     async def sessions(self) -> list[str]:

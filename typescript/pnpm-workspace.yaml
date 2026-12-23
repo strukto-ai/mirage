@@ -8,7 +8,6 @@ packages:
   # dependencies of its own: the root package owns the directory and already
   # declares every one they import.
   - scripts
-  - examples/*
   - ../examples/typescript
   - ../examples/browser
   - ../integ

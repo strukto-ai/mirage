@@ -168,6 +168,14 @@ def test_undated_headers_sort_last_rather_than_raising():
     assert ordered[-1] == {"date": "not a date"}
 
 
+def test_a_date_in_an_unknown_zone_sorts_as_utc(new_york_clock):
+    headers = [
+        {"uid": "1", "date": "Mon, 02 Feb 2026 10:00:00 -0000"},
+        {"uid": "2", "date": "Mon, 02 Feb 2026 12:00:00 +0000"},
+    ]
+    assert [h["uid"] for h in sort_headers(headers, ())] == ["2", "1"]
+
+
 def test_pages_count_from_one():
     items = [1, 2, 3, 4, 5]
     assert page_slice(items, 1, 2) == [1, 2]

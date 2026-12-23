@@ -166,7 +166,7 @@ def runs_programs(
             command bindings.
     """
     return any(
-        getattr(runtime, "reach", "workspace") != "workspace"
+        runtime is not None and runtime.reach != "workspace"
         for runtime in bindings.values()
     )
 
@@ -347,7 +347,7 @@ def runs_on_machine(
         routing (RouteDecision): the line's placement.
     """
     runtime = program_runtime(registry, words, session, routing)
-    return getattr(runtime, "reach", "workspace") != "workspace"
+    return runtime is not None and runtime.reach != "workspace"
 
 
 def program_runtime(

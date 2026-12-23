@@ -161,6 +161,7 @@ from mirage.types import (
     CacheFacts,
     CapacityResult,
     CapacityState,
+    Effect,
     FileChangeKind,
     FileEntry,
     FileStat,
@@ -169,6 +170,8 @@ from mirage.types import (
     MountMode,
     PathSpec,
     ReadPolicy,
+    Target,
+    VfsCall,
     VFSName,
     Visibility,
     WritePolicy,
@@ -196,7 +199,6 @@ from mirage.utils.remnants import remove_remnants, visible_below
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import declared
 from mirage.vfs.constants import WRITE_EFFECTS
-from mirage.vfs.types import Effect, Target, VfsCall
 from mirage.view.constants import (
     WALK_METADATA_FIELDS,
     WALK_REMAINING_DEPTH,
@@ -1412,9 +1414,9 @@ class Dispatcher:
     """Route a single VFS op to its mount and keep the file cache + index
     consistent.
 
-    Owns the cache/IO coordination that used to live on Workspace: cache
-    lookups for read-caching backends, post-write file-cache eviction,
-    and parent index invalidation. Constructed with the namespace (for
+    Owns the cache/IO coordination: cache lookups for read-caching
+    backends, post-write file-cache eviction, and parent index
+    invalidation. Constructed with the namespace (for
     addressing), cache store, and consistency policy; holds no other
     workspace state. The snapshot drift queue rides along because this
     is the one dispatcher: a strict restore's pending fingerprint checks must
@@ -6604,8 +6606,8 @@ class Dispatcher:
         A symlink is namespace state with no backend behind it, so the
         dispatcher owns every verb that names one. Admission still fires
         exactly as for a backend write: the link's turf is the longest
-        mount prefix above it (the same ownership rule ``_link_allowed``
-        reads for), session grants and both gates run, and the write
+        mount prefix above it (the same ownership rule the link read
+        filter uses), session grants and both gates run, and the write
         leaves an OpRecord — a scoped kernel mount refuses exactly like
         a scoped shell. The turf's mode gates the write too
         (``MountModePolicy`` at the ``Boundary``), so a read-only

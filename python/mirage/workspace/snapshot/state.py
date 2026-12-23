@@ -57,7 +57,6 @@ from mirage.execution.serde import (
 )
 from mirage.execution.types import LineId, ProcessId
 from mirage.io.config import IOConfig
-from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY
 from mirage.io.network import NetworkSetting
 from mirage.machine.sync.config import check_mount_sync, dump_mount_sync
 from mirage.machine.sync.validation import (
@@ -81,7 +80,7 @@ from mirage.policy.profile import (
     profile_to_dict,
 )
 from mirage.runtime.constants import IN_PROCESS
-from mirage.runtime.types import CODE_MODE, CodeMode, Language, ScriptSource
+from mirage.runtime.types import CodeMode, Language, ScriptSource
 from mirage.secrets.config import SecretSource
 from mirage.secrets.sources import (
     config_holds_pointer,
@@ -133,7 +132,6 @@ from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.mount.write_policy import coerce_write_policy
 from mirage.workspace.session.budget import check_env_fits
-from mirage.workspace.session.constants import MAX_ENV
 from mirage.workspace.session.manager import SessionManager
 from mirage.workspace.session.resolve import (
     narrow,
@@ -700,16 +698,14 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
 def check_format_version(state: dict[str, Any]) -> None:
     """Refuse a snapshot this loader cannot read.
 
-    An absent version is v3 or older, not "current". It used to be
-    harmless because every key the loader read had a default; v4 makes
-    the read policy required, so an unversioned dict would land on a
-    bare KeyError instead of this message.
+    The loader reads every key its own format writes with no default, so
+    any other version is refused here rather than by a bare KeyError.
 
     Both entry points run it. ``build_mount_args`` builds a workspace from the
     state; ``apply_state_dict`` restores into one that already exists,
     and is what ``version checkout``, ``version restore`` and the agent
-    sandbox's hydrate call. Checking in one entry point only meant the same
-    bytes were refused through ``Workspace.load`` and half-restored
+    sandbox's hydrate call. Checking in one entry point only would refuse
+    the same bytes through ``Workspace.load`` and half-restore them
     through a checkout.
 
     Args:
@@ -759,9 +755,7 @@ async def resolve_tool_overrides(
     """
     if not tools:
         return tools
-    entries = {
-        entry[ToolKey.NAME]: entry for entry in state.get(StateKey.TOOLS) or []
-    }
+    entries = {entry[ToolKey.NAME]: entry for entry in state[StateKey.TOOLS]}
     unknown = sorted(set(tools) - set(entries))
     if unknown:
         raise ValueError(
@@ -869,7 +863,7 @@ def build_mount_args(
         )
 
     cli_overrides = tools or {}
-    cli_entries = state.get(StateKey.TOOLS) or []
+    cli_entries = state[StateKey.TOOLS]
     missing_clis = [
         e[ToolKey.NAME]
         for e in cli_entries
@@ -896,14 +890,11 @@ def build_mount_args(
         if override is not None:
             prov, ref = _placed_vfs(override, m)
         else:
-            prov, ref = _construct_vfs(m), m.get(MountKey.VFS_REF)
+            prov, ref = _construct_vfs(m), m[MountKey.VFS_REF]
         # Named, never `.get(default)` and never a bare subscript: a
-        # dict labelled v4 with the key missing would silently install a
-        # default on a mount that was saved otherwise, which is the
-        # whole failure this version bump exists to prevent -- and the
-        # subscript said so as `KeyError: 'read'`, which names neither
-        # the mount nor the fix. `mode`, subscripted below, is the same
-        # shape of required key. TypeScript refuses it here too.
+        # default would silently change a mount that was saved
+        # otherwise, and `KeyError: 'read'` names neither the mount nor
+        # the fix. TypeScript refuses it here too.
         if MountKey.READ not in m or MountKey.TTL not in m:
             raise ValueError(
                 f"Workspace.load: mount {m[MountKey.PREFIX]!r} is missing "
@@ -916,8 +907,8 @@ def build_mount_args(
         # The saved policy belongs to the backend that was saved. A mount
         # handed back through `mounts=` -- which a redacted-credential
         # mount *must* be -- may be a different backend entirely, and
-        # carrying `fresh` onto one that cannot revalidate would refuse a
-        # restore that used to succeed. The override keeps its own
+        # carrying `fresh` onto one that cannot revalidate would refuse
+        # the restore. The override keeps its own
         # policy, else the default; TypeScript applies the same rule to
         # its stand-in.
         if override is not None:
@@ -976,7 +967,7 @@ def build_mount_args(
             vfs_ref=ref,
             sync=sync,
             index=restore_index_config(
-                m.get(MountKey.INDEX_CONFIG),
+                m[MountKey.INDEX_CONFIG],
                 override.index if isinstance(override, Mount) else None,
                 prefix,
             ),
@@ -1024,7 +1015,7 @@ def build_mount_args(
             ),
         )
 
-    saved_cache = state.get(StateKey.CACHE) or {}
+    saved_cache = state[StateKey.CACHE]
     saved_default = state.get(StateKey.WRITE)
     if saved_default is None or saved_default == "":
         raise WritePolicyError(
@@ -1037,33 +1028,33 @@ def build_mount_args(
         tools=cli_args or None,
         write_default=coerce_write_policy(str(saved_default)),
         anchored=anchored,
-        io=IOConfig.model_validate(state.get(StateKey.IO, {})),
+        io=IOConfig.model_validate(state[StateKey.IO]),
         command_limits={
             name: Limit.model_validate(limit)
-            for name, limit in state.get(StateKey.COMMAND_LIMITS, {}).items()
+            for name, limit in state[StateKey.COMMAND_LIMITS].items()
         },
         profiles={
             name: profile_from_dict(doc)
-            for name, doc in state.get(StateKey.PROFILES, {}).items()
+            for name, doc in state[StateKey.PROFILES].items()
         },
-        profile=state.get(StateKey.PROFILE),
+        profile=state[StateKey.PROFILE],
         processes=(
             ProcessPermissions.model_validate(state[StateKey.PROCESSES])
-            if state.get(StateKey.PROCESSES) is not None
+            if state[StateKey.PROCESSES] is not None
             else None
         ),
-        max_memory=state.get(StateKey.MAX_MEMORY, MAX_MEMORY),
-        max_env=state.get(StateKey.MAX_ENV, MAX_ENV),
-        max_body_bytes=state.get(StateKey.MAX_BODY_BYTES, MAX_BODY_BYTES),
-        network=state.get(StateKey.NETWORK, True),
-        system_time=state.get(StateKey.SYSTEM_TIME),
-        code_mode=state.get(StateKey.CODE_MODE, CODE_MODE),
+        max_memory=state[StateKey.MAX_MEMORY],
+        max_env=state[StateKey.MAX_ENV],
+        max_body_bytes=state[StateKey.MAX_BODY_BYTES],
+        network=state[StateKey.NETWORK],
+        system_time=state[StateKey.SYSTEM_TIME],
+        code_mode=state[StateKey.CODE_MODE],
         cache=(
             CacheConfig(
                 limit=saved_cache[CacheKey.LIMIT],
-                max_drain_bytes=saved_cache.get(CacheKey.MAX_DRAIN_BYTES),
+                max_drain_bytes=saved_cache[CacheKey.MAX_DRAIN_BYTES],
             )
-            if saved_cache.get(CacheKey.LIMIT)
+            if saved_cache[CacheKey.LIMIT]
             else None
         ),
     )
@@ -1093,7 +1084,7 @@ def check_restored_sync(
     if recorded:
         for name, profile in args.profiles.items():
             validate_sync_profile(name, profile, prefixes)
-    for data in state.get(StateKey.SESSIONS, []):
+    for data in state[StateKey.SESSIONS]:
         fields = SessionState.from_dict(data)
         effective = (
             narrowing_of(fields)
@@ -1138,10 +1129,9 @@ async def apply_state_dict(
             read, ahead of the mounts' load_state, so the snapshot's
             entries are all that is left. A checkout onto a running
             workspace asks for this; a workspace built for the state
-            has nothing to drop. It sits after the tables because the
-            callers used to clear before calling, and a failed checkout
-            then still sent every cached read back to an origin that
-            may have moved.
+            has nothing to drop. It sits after the tables, so a failed
+            checkout keeps the cache and its reads are not sent back to
+            an origin that may have moved.
         built_for_state (bool): the workspace was just built from this
             state, under its profile table, and has run nothing: each
             session then lands the narrowing and ask decisions its table
@@ -1161,7 +1151,7 @@ async def apply_state_dict(
         for entry in ws.registry.mounts()
         if entry.sync is not None
     ]
-    default_sid = state.get(StateKey.DEFAULT_SESSION_ID)
+    default_sid = state[StateKey.DEFAULT_SESSION_ID]
     for fields in sessions:
         check_env_fits(fields, ws.registry.max_env)
         if not prefixes:
@@ -1244,7 +1234,7 @@ async def apply_state_dict(
     if seed_vars is not None:
         ws._session_mgr.restore_seed(seed_vars)
     _restore_cache(ws, state)
-    await ws.observer.load_events(state.get(StateKey.HISTORY) or [])
+    await ws.observer.load_events(state[StateKey.HISTORY])
     await _restore_jobs(ws, state)
     _restore_records(ws, state)
     await _restore_nodes(ws, state)
@@ -1269,7 +1259,7 @@ def _placed_vfs(
     same = (
         f"{cls.__module__}.{cls.__name__}" == mount_state[MountKey.VFS_CLASS]
     )
-    return override, mount_state.get(MountKey.VFS_REF) if same else None
+    return override, mount_state[MountKey.VFS_REF] if same else None
 
 
 def _disk_state_as_ram(vfs_state: dict[str, Any]) -> dict[str, Any]:
@@ -1304,7 +1294,7 @@ def _disk_state_as_ram(vfs_state: dict[str, Any]) -> dict[str, Any]:
 async def _restore_nodes(ws: WorkspaceLike, state: dict[str, Any]) -> None:
     entries = {
         path: NodeMeta.from_fields(d)
-        for path, d in (state.get(StateKey.NODES) or {}).items()
+        for path, d in state[StateKey.NODES].items()
     }
     await ws.namespace.replace_nodes(entries)
 
@@ -1323,10 +1313,9 @@ def _read_restored_state(
         the snapshot carries none.
     """
     sessions = [
-        SessionState.from_dict(s_data)
-        for s_data in state.get(StateKey.SESSIONS, [])
+        SessionState.from_dict(s_data) for s_data in state[StateKey.SESSIONS]
     ]
-    seed = state.get(StateKey.ENV)
+    seed = state[StateKey.ENV]
     return sessions, vars_from_fields(seed) if seed else None
 
 
@@ -1336,15 +1325,13 @@ async def _restore_sessions(
     tables: list[SessionState],
     built_for_state: bool,
 ) -> None:
-    default_sid = state.get(StateKey.DEFAULT_SESSION_ID)
     # Every session the snapshot restores is a new one to the agent
     # tools, so none keeps its previous reads or code mode values.
     ws._forget_reads()
     ws.registry.stored.clear()
-    if default_sid is not None:
-        # The snapshot's default session identity wins over the live
-        # one, and the discovery record's pointer follows it.
-        await ws._adopt_default_session(default_sid)
+    # The snapshot's default session identity wins over the live one, and
+    # the discovery record's pointer follows it.
+    await ws._adopt_default_session(state[StateKey.DEFAULT_SESSION_ID])
     restored: list[Any] = []
     for fields in tables:
         sid = fields.session_id
@@ -1399,26 +1386,24 @@ def _restore_cache(ws: WorkspaceLike, state: dict[str, Any]) -> None:
         return
     # The target keeps its own limit and drain, so it holds only the saved
     # entries that fit them: none when it has no cache.
-    cache_state = state.get(StateKey.CACHE) or {}
     # A snapshot is a third entry point into the entry table, and a document is
     # not obliged to spell "no token" the way this version does, so each
     # token is folded the way the live write entry points fold it.
-    for entry in cache_state.get(CacheKey.ENTRIES, []):
-        data = entry[CacheKey.DATA]
+    for entry in state[StateKey.CACHE][CacheKey.ENTRIES]:
         cache.load_entry(
             entry[CacheKey.KEY],
-            data,
+            entry[CacheKey.DATA],
             CacheEntry(
-                size=entry.get(CacheKey.SIZE, len(data)),
-                cached_at=entry.get(CacheKey.CACHED_AT, 0),
-                fingerprint=token_or_none(entry.get(CacheKey.FINGERPRINT)),
-                ttl=entry.get(CacheKey.TTL),
+                size=entry[CacheKey.SIZE],
+                cached_at=entry[CacheKey.CACHED_AT],
+                fingerprint=token_or_none(entry[CacheKey.FINGERPRINT]),
+                ttl=entry[CacheKey.TTL],
             ),
         )
 
 
 async def _restore_jobs(ws: WorkspaceLike, state: dict[str, Any]) -> None:
-    for job_d in state.get(StateKey.JOBS, []):
+    for job_d in state[StateKey.JOBS]:
         await ws.job_table.load(_job_from_dict(job_d))
 
 
@@ -1433,14 +1418,11 @@ def _restore_records(ws: WorkspaceLike, state: dict[str, Any]) -> None:
         state (dict[str, Any]): the saved state.
     """
     store = ws.job_table.store
-    lines = [line_from_fields(f) for f in state.get(StateKey.LINES) or []]
+    lines = [line_from_fields(f) for f in state[StateKey.LINES]]
     for line in sorted(lines, key=lambda line: line.ended_at or 0.0):
         store.note(line)
     workspace_id = ws.process_table.workspace_id
-    records = [
-        process_from_fields(f)
-        for f in state.get(StateKey.PROCESS_RECORDS) or []
-    ]
+    records = [process_from_fields(f) for f in state[StateKey.PROCESS_RECORDS]]
     for record in sorted(records, key=lambda record: record.ended_at or 0.0):
         store.note(replace(record, id=ProcessId(workspace_id, record.pid)))
     ws.process_table.continue_after(max((r.pid for r in records), default=0))
@@ -1486,13 +1468,13 @@ def _restored_console(
         signal (int | None): the signal that stopped it, None for a job
             that ran to completion.
     """
-    ts = d.get(JobKey.CREATED_AT, 0.0)
+    ts = d[JobKey.CREATED_AT]
     chunks: list[ConsoleChunk] = []
     for channel, key in (
         (Channel.STDOUT, JobKey.STDOUT),
         (Channel.STDERR, JobKey.STDERR),
     ):
-        data = d.get(key, b"") or b""
+        data = d[key]
         if data:
             chunks.append(
                 ConsoleChunk(
@@ -1513,28 +1495,28 @@ def _restored_console(
         )
     )
     console = JobConsole(RAMConsoleStore(chunks=chunks), finished=True)
-    if process := d.get(JobKey.PROCESS):
+    if process := d[JobKey.PROCESS]:
         console.bind_process(process)
     return console
 
 
 def _job_from_dict(d: dict[str, Any]) -> JobHandle:
-    signal = d.get(JobKey.SIGNAL)
-    exit_code = d.get(JobKey.EXIT_CODE, 0)
-    line = d.get(JobKey.LINE)
+    signal = d[JobKey.SIGNAL]
+    exit_code = d[JobKey.EXIT_CODE]
+    line = d[JobKey.LINE]
     return JobHandle(
         id=d[JobKey.ID],
         command=d[JobKey.COMMAND],
-        cwd=d.get(JobKey.CWD, "/"),
+        cwd=d[JobKey.CWD],
         state=JobState.EXITED,
         exit_code=exit_code,
         signal=signal,
-        ended_at=d.get(JobKey.ENDED_AT),
+        ended_at=d[JobKey.ENDED_AT],
         console=_restored_console(d, exit_code, signal),
-        created_at=d.get(JobKey.CREATED_AT, 0.0),
-        session_id=d.get(JobKey.SESSION_ID, "default"),
+        created_at=d[JobKey.CREATED_AT],
+        session_id=d[JobKey.SESSION_ID],
         line=LineId(line) if line is not None else None,
-        group=d.get(JobKey.GROUP),
+        group=d[JobKey.GROUP],
     )
 
 
@@ -1606,8 +1588,8 @@ def requires_vfs_override(mount_state: dict[str, Any]) -> bool:
     installed). The redaction check scans every saved value rather than
     the secret fields of the class the mount resolves to: an alias
     VFS (MinIO) saves its own config under its parent's ``type``,
-    so that class named the wrong fields and a redacted key rebuilt as
-    the literal marker.
+    so that class names the wrong fields and a redacted key would
+    rebuild as the literal marker.
 
     Args:
         mount_state (dict[str, Any]): one captured ``mounts`` entry.
@@ -1691,7 +1673,7 @@ def _saved_class(
     code leaves. The ref comes first because ``type`` is the class's
     ``name`` and a subclass inherits it: an alias registered over a
     builtin, or a script subclassing one, reports the builtin's type and
-    rebuilt as the builtin while the type was consulted first; for the
+    would rebuild as the builtin; for the
     same reason a class constructed in code, which saves its own config
     under a builtin's type when it keeps the builtin's name, rebuilds
     through the entry whose class it is (matched by identity, after
@@ -1712,7 +1694,7 @@ def _saved_class(
     cls_path = mount_state[MountKey.VFS_CLASS]
     mod_name, separator, cls_name = cls_path.rpartition(".")
     scripted = not separator or mod_name == SCRIPT_MODULE_NAME
-    ref = mount_state.get(MountKey.VFS_REF)
+    ref = mount_state[MountKey.VFS_REF]
     if ref:
         entry = resolve_entry(ref)
     else:

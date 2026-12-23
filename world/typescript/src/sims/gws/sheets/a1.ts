@@ -15,13 +15,13 @@
 import type { JsonValue } from '../../../engine/index.ts'
 import type { SheetTab, Spreadsheet } from '../store/types.ts'
 
-export function colLetterToIndex(letters: string): number {
+function colLetterToIndex(letters: string): number {
   let n = 0
   for (const c of letters) n = n * 26 + (c.charCodeAt(0) - 64)
   return n - 1
 }
 
-export function colIndexToLetter(col: number): string {
+function colIndexToLetter(col: number): string {
   let n = col + 1
   let out = ''
   while (n > 0) {
@@ -59,7 +59,7 @@ const A1_ONLY = /^(?:[A-Z]+\d+|(?:[A-Z]+\d*|\d+):(?:[A-Z]+\d*|\d+))$/i
 // A quoted tab name is quoted whether or not a !cells part follows it, and
 // an apostrophe inside it is doubled: gspread sends 'Jun-Jul_2025' for a
 // whole worksheet, which lastIndexOf('!') alone cannot see.
-export function splitRange(range: string): { tabName: string; cells: string } | null {
+function splitRange(range: string): { tabName: string; cells: string } | null {
   if (range.startsWith("'")) {
     let at = 1
     let name = ''

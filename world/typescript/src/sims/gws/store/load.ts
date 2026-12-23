@@ -14,7 +14,7 @@
 
 import { SeedError, select } from '../../../engine/index.ts'
 import type { JsonValue } from '../../../engine/index.ts'
-import { isObj } from '../wire/json.ts'
+import { asObj, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import type { Db } from './client.ts'
 import { SYSTEM_LABELS } from './constants.ts'
@@ -48,8 +48,7 @@ function json(text: string): JsonValue {
 }
 
 function obj(text: string): JsonObj {
-  const parsed = json(text)
-  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : {}
+  return asObj(json(text))
 }
 
 function objs(text: string): JsonObj[] {

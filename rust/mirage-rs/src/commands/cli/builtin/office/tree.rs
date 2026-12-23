@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use super::xml::{attribute_spaces, line_ends};
+use super::xml::{attribute_spaces, escape, line_ends};
 
 pub(super) const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 pub(super) const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
@@ -716,10 +716,6 @@ fn escape_text(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn escape_attr(s: &str) -> String {
-    escape_text(s).replace('"', "&quot;")
-}
-
 /// DrawingML run properties' attributes in schema order.
 const RUN_ATTRS: [&str; 19] = [
     "kumimoji",
@@ -823,12 +819,12 @@ fn write_outer(e: E<'_>, scope: &[(String, String)], out: &mut String, canonical
             &a.name,
         ));
         body.push_str("=\"");
-        body.push_str(&escape_attr(&a.value));
+        body.push_str(&escape(&a.value));
         body.push('"');
     }
     let mut decls = String::new();
     for (p, ns) in &declared {
-        decls.push_str(&format!(" xmlns:{p}=\"{}\"", escape_attr(ns)));
+        decls.push_str(&format!(" xmlns:{p}=\"{}\"", escape(ns)));
     }
     if canonical {
         out.push_str(&decls);
@@ -906,9 +902,9 @@ fn write_part(e: E<'_>, scope: &[(String, String)], out: &mut String) {
     out.push_str(&tag);
     for (p, ns) in el.decls.iter().chain(extra.iter()) {
         if p.is_empty() {
-            out.push_str(&format!(" xmlns=\"{}\"", escape_attr(ns)));
+            out.push_str(&format!(" xmlns=\"{}\"", escape(ns)));
         } else {
-            out.push_str(&format!(" xmlns:{p}=\"{}\"", escape_attr(ns)));
+            out.push_str(&format!(" xmlns:{p}=\"{}\"", escape(ns)));
         }
     }
     for a in &el.attrs {
@@ -918,7 +914,7 @@ fn write_part(e: E<'_>, scope: &[(String, String)], out: &mut String) {
             &a.name,
         ));
         out.push_str("=\"");
-        out.push_str(&escape_attr(&a.value));
+        out.push_str(&escape(&a.value));
         out.push('"');
     }
     if el.kids.is_empty() {

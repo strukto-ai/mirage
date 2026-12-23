@@ -192,15 +192,11 @@ export function lsModeString(s: FileStat): string {
   return fileMode(s.mode === null ? mode : (mode & ~ALL_MODE_BITS) | (s.mode & ALL_MODE_BITS))
 }
 
-// The time column: `Mon DD HH:MM` for a recent time, `Mon DD  YYYY` for an
-// old or future one, as GNU prints it. `findRule` uses findutils' window
-// (old past 180 days, future past an hour) rather than ls's (the last
-// half year, never the future).
-// A stat timestamp as a Date, null when unknown or unreadable.
+// A stat timestamp as a Date, null when unknown or unreadable; one with no
+// offset is UTC.
 function parseWhen(modified: string | null | undefined): Date | null {
-  if (modified === null || modified === undefined || modified === '') return null
-  const t = Date.parse(modified)
-  return Number.isNaN(t) ? null : new Date(t)
+  const seconds = isoTimestamp(modified)
+  return seconds === null ? null : new Date(Math.round(seconds * 1000))
 }
 
 // GNU's "recent" test: within the last half year and not in the future
@@ -212,7 +208,9 @@ function isRecent(when: number, findRule: boolean): boolean {
 }
 
 // The time column on `zone`'s clock: `Mon DD HH:MM` for a recent time,
-// `Mon DD  YYYY` for an old or future one, as GNU prints it.
+// `Mon DD  YYYY` for an old or future one, as GNU prints it. `findRule`
+// uses findutils' window (old past 180 days, future past an hour) rather
+// than ls's (the last half year, never the future).
 function lsTimeString(
   modified: string | null | undefined,
   findRule = false,
@@ -229,12 +227,6 @@ function lsTimeString(
   return `${month} ${day} ${hh}:${mm}`
 }
 
-// The time column under --time-style. full-iso, long-iso and iso are
-// GNU's three ISO shapes (iso pads its year form to the width of its
-// recent form, which is where its trailing space comes from); +FORMAT is
-// a date format, and one holding a newline names two, the first for a
-// time outside the recent window and the second for one inside it. An
-// unknown time renders the epoch, as the default style does.
 // The fraction of a second as the stamp spells it.
 const FRACTION = /\d\d:\d\d:\d\d\.(\d+)/
 
@@ -258,8 +250,7 @@ export function nanosecondsOf(modified: string | null | undefined): number {
 export function fullIsoTime(modified: string | null | undefined, zone: Zone = UTC_ZONE): string {
   const seconds = isoTimestamp(modified)
   const whole = new Date(Math.floor(seconds ?? 0) * 1000)
-  const digits = seconds !== null && modified ? (FRACTION.exec(modified)?.[1] ?? '') : ''
-  const fraction = digits.padEnd(9, '0').slice(0, 9)
+  const fraction = String(seconds === null ? 0 : nanosecondsOf(modified)).padStart(9, '0')
   return gnuStrftime(whole, `%Y-%m-%d %H:%M:%S.${fraction} %z`, zone)
 }
 
@@ -270,6 +261,14 @@ export function contextTime(modified: string | null | undefined, zone: Zone = UT
   return gnuStrftime(new Date(Math.floor(seconds ?? 0) * 1000), '%a %b %e %H:%M:%S %Y', zone)
 }
 
+/**
+ * The time column under --time-style. full-iso, long-iso and iso are GNU's
+ * three ISO shapes (iso pads its year form to the width of its recent form,
+ * which is where its trailing space comes from); +FORMAT is a date format,
+ * and one holding a newline names two, the first for a time outside the
+ * recent window and the second for one inside it. An unknown time renders
+ * the epoch, as the default style does.
+ */
 export function styledTime(
   modified: string | null | undefined,
   style: string,

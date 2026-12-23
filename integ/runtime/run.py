@@ -884,7 +884,8 @@ class PathOnlyRAMVFS(ShortcutRAMVFS):
 
 
 class IndexedRAMVFS(RAMVFS):
-    """A complete index with no legacy file or line search shortcuts."""
+    """A complete index that answers no files_containing or
+    lines_containing lookup."""
 
     search_covers_tree = True
 

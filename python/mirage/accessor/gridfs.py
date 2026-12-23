@@ -14,6 +14,7 @@
 
 from typing import Any
 
+from bson.codec_options import CodecOptions
 from pymongo.asynchronous.database import AsyncDatabase
 
 from mirage.accessor.mongodb import MongoClientAccessor
@@ -26,4 +27,7 @@ class GridFSAccessor(MongoClientAccessor):
         self.config = config
 
     def db(self) -> AsyncDatabase[dict[str, Any]]:
-        return self.client[self.config.database]
+        # A date without its zone would read as the host's local time.
+        return self.client.get_database(
+            self.config.database, codec_options=CodecOptions(tz_aware=True)
+        )

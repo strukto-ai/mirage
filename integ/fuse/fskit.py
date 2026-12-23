@@ -25,7 +25,7 @@ import json
 import os
 import subprocess
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from mirage import Mount, MountBackend, MountMode, Workspace
 from mirage.vfs.ram import RAMVFS

@@ -258,7 +258,7 @@ fn has_math(e: E<'_>) -> bool {
     false
 }
 
-fn math_text(e: E<'_>) -> String {
+pub(super) fn math_text(e: E<'_>) -> String {
     e.descendants_named(M, "t")
         .iter()
         .map(|t| t.text())

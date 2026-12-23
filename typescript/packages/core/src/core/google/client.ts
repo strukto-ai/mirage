@@ -41,32 +41,18 @@ import { apiRequest, apiStream } from '../api/client.ts'
 import { TokenManager as OAuthTokenManager } from '../api/oauth.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import type { Clock } from '../../utils/clock.ts'
-import { isRecord } from '../../utils/records.ts'
-import { ApiError } from '../api/errors.ts'
+import { asObject, pickString, records, stringOf } from '../../utils/records.ts'
+import { ApiError, errorBody } from '../api/errors.ts'
 
 /** Extract Google's API or OAuth error message, with a plain-response fallback. */
 export function googleErrorMessage(body: string, status: number, reason?: string | null): string {
-  const reasonText = reason ?? ''
-  const fallback = body.trim() || reasonText || `HTTP ${String(status)}`
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body)
-  } catch {
-    return fallback
+  const said = errorBody(body)
+  if (typeof said.error === 'string') {
+    const description = stringOf(said, 'error_description')
+    return description === '' ? said.error : `${said.error}: ${description}`
   }
-  if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-    const { error, error_description: description } = parsed as Record<string, unknown>
-    if (typeof error === 'object' && error !== null && !Array.isArray(error)) {
-      const { message } = error as Record<string, unknown>
-      if (typeof message === 'string') return message
-    }
-    if (typeof error === 'string') {
-      return typeof description === 'string' && description !== ''
-        ? `${error}: ${description}`
-        : error
-    }
-  }
-  return fallback
+  const fallback = body.trim() || (reason ?? '') || `HTTP ${String(status)}`
+  return pickString(asObject(said.error), 'message') ?? fallback
 }
 
 function errorOf(response: Response, text: string): GoogleApiError {
@@ -137,15 +123,8 @@ export function transient(status: number, text: string): boolean {
 }
 
 function errorReasons(text: string): string[] {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return []
-  }
-  if (!isRecord(parsed) || !isRecord(parsed.error) || !Array.isArray(parsed.error.errors)) return []
-  return parsed.error.errors.flatMap((item: unknown) =>
-    isRecord(item) && typeof item.reason === 'string' ? [item.reason] : [],
+  return records(asObject(errorBody(text).error).errors).flatMap(
+    (item) => pickString(item, 'reason') ?? [],
   )
 }
 

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, one, route } from '../../engine/index.ts'
+import { all, obj, one, route, str } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Handler, Route, Reply } from '../../engine/index.ts'
 import { API_KEY } from './config.ts'
 import {
@@ -36,12 +36,7 @@ const DEFAULT_LIMIT = 50
 type Body = Record<string, JsonValue>
 
 function bodyOf(ctx: Ctx): Body {
-  const body = ctx.json()
-  return typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {}
-}
-
-function textOf(value: JsonValue | undefined): string {
-  return typeof value === 'string' ? value : ''
+  return obj(ctx.json())
 }
 
 // The count a body asks for; `least` is the smallest the API takes (search's
@@ -68,7 +63,7 @@ function matching<T extends { keywords: string }>(rows: T[], text: string): T | 
 
 function search(ctx: Ctx): Reply {
   const body = bodyOf(ctx)
-  const query = textOf(body.query)
+  const query = str(body.query)
   const rules = all<RuleRow>(
     ctx.sql,
     'SELECT id, keywords, answer, status, error FROM TavilySearchRule WHERE tenant = ? ORDER BY seq',
@@ -117,7 +112,7 @@ function search(ctx: Ctx): Reply {
 
 function extract(ctx: Ctx): Reply {
   const body = bodyOf(ctx)
-  const urls = Array.isArray(body.urls) ? body.urls.map(textOf) : [textOf(body.urls)]
+  const urls = Array.isArray(body.urls) ? body.urls.map((url) => str(url)) : [str(body.urls)]
   const images = asked(body.include_images)
   const results: JsonValue[] = []
   const failed: JsonValue[] = []
@@ -154,7 +149,7 @@ function pagesOf(ctx: Ctx, body: Body): PageRow[] {
     ctx.sql,
     'SELECT url, site, rawContent FROM TavilyPage WHERE tenant = ? AND site = ? ORDER BY seq',
     ctx.tenant,
-    siteOf(textOf(body.url)),
+    siteOf(str(body.url)),
   )
   return rows.slice(0, countOf(body.limit, DEFAULT_LIMIT))
 }
@@ -164,7 +159,7 @@ function crawl(ctx: Ctx): Reply {
   return {
     status: 200,
     body: {
-      base_url: textOf(body.url),
+      base_url: str(body.url),
       results: pagesOf(ctx, body).map((page) => ({
         url: page.url,
         raw_content: page.rawContent,
@@ -180,7 +175,7 @@ function map(ctx: Ctx): Reply {
   return {
     status: 200,
     body: {
-      base_url: textOf(body.url),
+      base_url: str(body.url),
       results: pagesOf(ctx, body).map((page) => page.url),
       response_time: RESPONSE_TIME,
       request_id: 'req-map',
@@ -204,7 +199,7 @@ function sourcesOf(ctx: Ctx, id: string): SourceRow[] {
 // plain request answers it pending so the client polls GET for the result.
 function startResearch(ctx: Ctx): Reply {
   const body = bodyOf(ctx)
-  const input = textOf(body.input)
+  const input = str(body.input)
   const task = matching(all<ResearchRow>(ctx.sql, `${RESEARCH} ORDER BY seq`, ctx.tenant), input)
   if (task === undefined) {
     return { status: 400, body: errorBody(`No research task matches: ${input}`) }
@@ -237,7 +232,7 @@ function startResearch(ctx: Ctx): Reply {
       created_at: task.createdAt,
       status: 'pending',
       input,
-      model: textOf(body.model) || 'auto',
+      model: str(body.model) || 'auto',
       response_time: RESPONSE_TIME,
     },
   }

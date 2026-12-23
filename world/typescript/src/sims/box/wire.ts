@@ -187,16 +187,6 @@ export function eventEntry(
   }
 }
 
-// Real Box indexes content by whole words, so `foo` never matches `foobar`.
-// Modelling that is what lets the battery prove grep/rg push-down cannot
-// silently drop substring matches; a substring sim would agree with a full
-// scan and test nothing. Names stay substring: extra hits there only
-// over-fetch, which the local scan filters.
-export function wholeWordHit(query: string, text: string): boolean {
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`).test(text)
-}
-
 export type ItemSortKey = readonly [0 | 1, string, string]
 
 export function sortKey(item: Item): ItemSortKey {

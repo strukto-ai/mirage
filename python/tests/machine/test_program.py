@@ -31,10 +31,9 @@ import pytest
 from mirage.context.session_context import run_as_process
 from mirage.execution.process.table import ProcessTable
 from mirage.execution.types import MachinePid
-from mirage.machine.constants import PIPE_DIAGNOSTIC_BYTES
+from mirage.machine.constants import FAKETIME_LIBRARIES, PIPE_DIAGNOSTIC_BYTES
 from mirage.machine.errors import ConnectionLostError
 from mirage.machine.program import (
-    FAKETIME_LIBRARIES,
     Children,
     _served,
     close_children,

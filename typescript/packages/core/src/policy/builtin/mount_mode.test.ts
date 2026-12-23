@@ -15,13 +15,12 @@
 import { describe, expect, it } from 'vitest'
 import { setCurrentSession } from '../../context/session_context.ts'
 import { Boundary } from '../boundary.ts'
-import { MountMode, PathSpec } from '../../types.ts'
+import { MountMode, PathSpec, type VfsCall } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { MountEntry } from '../../workspace/mount/mount.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { Policies } from '../policies.ts'
 import { CALLS } from '../../workspace/dispatcher/constants.ts'
-import type { VfsCall } from '../../vfs/types.ts'
 
 function callOf(name: string): VfsCall {
   const call = CALLS.get(name)

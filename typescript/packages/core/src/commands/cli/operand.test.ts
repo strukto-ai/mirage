@@ -14,8 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { eacces, eexist, enoent, fsError } from '../../errors/fs.ts'
-import { PathSpec } from '../../types.ts'
-import type { Files } from '../../workspace/files.ts'
+import { FileType, PathSpec } from '../../types.ts'
+import { Files } from '../../workspace/files.ts'
 import { flagOccurrences, FlagView } from '../spec/flag_view.ts'
 import type { FlagValue, ParsedFlagValue } from '../spec/types.ts'
 import { ensureDir, firstText, flagObject, jsonObject, readOperand } from './operand.ts'
@@ -95,6 +95,36 @@ describe('ensureDir', () => {
     const { vfs, created } = files(new Set(['/a']))
     await ensureDir(vfs, path('/a/race'))
     expect(created).toEqual([])
+  })
+
+  it('tolerates a parent another worker just made', async () => {
+    // A parallel download fans out over files that share parents, so two
+    // workers can read the same parent as missing and then both create it.
+    // The loser's EEXIST must not reject the whole Promise.all.
+    const dirs = new Set<string>()
+    const dispatch = async (op: string, spec: PathSpec) => {
+      if (op === 'stat') {
+        // Yield here, so the second walk probes before the first has
+        // created anything. Without it the two run to completion in turn
+        // and the race the fix exists for never happens.
+        await Promise.resolve()
+        if (dirs.has(spec.virtual)) {
+          return [{ name: spec.virtual, type: FileType.DIRECTORY }, null]
+        }
+        throw enoent(spec)
+      }
+      if (op === 'mkdir') {
+        if (dirs.has(spec.virtual)) throw eexist(spec)
+        dirs.add(spec.virtual)
+        return [null, null]
+      }
+      throw new Error(`unexpected op ${op}`)
+    }
+    await Promise.all([
+      ensureDir(new Files(dispatch as never), path('/work/out')),
+      ensureDir(new Files(dispatch as never), path('/work/out')),
+    ])
+    expect([...dirs].sort()).toEqual(['/work', '/work/out'])
   })
 
   it('lets a refused stat or mkdir through', async () => {

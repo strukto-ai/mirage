@@ -16,6 +16,7 @@ use super::super::tree::{
     self, Id, Kid, MC, Tree, W, W14, WP, XML, insert_at, remove_attr, set_attr_ns,
 };
 use super::super::types::{Added, Place};
+use super::super::xml::escape;
 use super::doc::Word;
 use super::fail;
 
@@ -1701,13 +1702,6 @@ fn next_drawing_id(pkg: &Pkg<'_>) -> u32 {
     max + 1
 }
 
-fn xml_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
 /// A boolean prop's value as OfficeCLI's IsValidBooleanString reads it,
 /// None when it is not one.
 fn boolean(v: &str) -> Option<bool> {
@@ -1810,7 +1804,7 @@ fn anchor_frame(
         }
     };
     let position = |align: &Option<String>, offset: i64| match align {
-        Some(a) => format!("<wp:align>{}</wp:align>", xml_escape(a)),
+        Some(a) => format!("<wp:align>{}</wp:align>", escape(a)),
         None => format!("<wp:posOffset>{offset}</wp:posOffset>"),
     };
     let [t, b, l, r] = dist;
@@ -1990,8 +1984,8 @@ fn add_picture(
     } else {
         format!("<a:blip r:embed=\"{rid}\" cstate=\"print\">{blip_ext}</a:blip>")
     };
-    let name = xml_escape(&name);
-    let descr = xml_escape(alt.as_deref().unwrap_or_default());
+    let name = escape(&name);
+    let descr = escape(alt.as_deref().unwrap_or_default());
     let [left, top, right, bottom] = extent;
     let (open, wrap_el, close) = match &frame {
         Some((open, wrap_el)) => (open.as_str(), wrap_el.as_str(), "</wp:anchor>"),

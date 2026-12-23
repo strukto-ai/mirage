@@ -49,9 +49,9 @@ import { OPERAND_CONCURRENCY } from '../constants.ts'
 import { type GrepFlags, PROBE_BLOCK_BYTES } from '../grep_binary.ts'
 import { streamInput } from '../grep_stream.ts'
 import { RgProgram, streamHaystack } from '../rg_stream.ts'
-import type { Tally } from '../rg_search.ts'
+import type { RgFlags, Tally } from '../rg_search.ts'
 import { UsageError } from '../../errors.ts'
-import { walkFilter, type RgFlags } from '../generic/rg.ts'
+import { walkFilter } from '../generic/rg.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../grep_select.ts'
 import { IgnoreRules, walkCandidate } from '../rg_glob.ts'
 import type {
@@ -103,8 +103,8 @@ function queries(
           ignoreCase: hint.ignore_case,
           ...options,
         }
-  const legacy = query(hints.legacy)
-  return [grouped && hints.grouped !== null ? query(hints.grouped) : legacy, legacy]
+  const containing = query(hints.containing)
+  return [grouped && hints.grouped !== null ? query(hints.grouped) : containing, containing]
 }
 
 function grepTerms(
@@ -468,7 +468,7 @@ function pruneGrep(flags: GrepFlags): boolean {
 
 /** A pruned tree needs virtual spellings, a walk checks case-folded mount keys.
  * Union only complete answers and keep the number of pending calls bounded. */
-async function legacyHits(
+async function containingHits(
   files: CommandFiles,
   scopes: readonly PathSpec[],
   literals: readonly string[],
@@ -500,7 +500,7 @@ async function legacyHits(
 }
 
 /** Prune only if the index covers every alternative in the query. */
-async function legacyTree(
+async function containingTree(
   files: CommandFiles,
   root: PathSpec,
   flags: GrepFlags | RgFlags,
@@ -533,7 +533,7 @@ async function legacyTree(
   // -F may supply a literal too short for the compiled hints.
   const texts = terms?.texts ?? [fixedPattern ?? '']
   if (!texts.length || texts.some((text) => !text || text.includes('\n'))) return null
-  const paths = await legacyHits(files, [root], texts, {
+  const paths = await containingHits(files, [root], texts, {
     wholeWord: terms?.wholeWord ?? false,
     ignoreCase: terms?.ignoreCase ?? flags.ignoreCase,
     prune: true,
@@ -952,7 +952,7 @@ export async function ruledOut(
   )
     return null
   const scopes = new Map(dirs.map((dir) => [dir.virtual, dir]))
-  const found = await legacyHits(files, [...scopes.values()], terms.texts, {
+  const found = await containingHits(files, [...scopes.values()], terms.texts, {
     wholeWord: terms.wholeWord,
     ignoreCase: terms.ignoreCase,
     prune: false,
@@ -998,7 +998,7 @@ export async function ruledOut(
 function searchLookup(files: CommandFiles, ctx: Context): SearchLookup {
   if (files.answers('search_files')) return 'grouped'
   if (files.answers('files_containing') || files.answers('lines_containing') || crossesMounts(ctx))
-    return 'legacy'
+    return 'containing'
   return 'none'
 }
 
@@ -1426,8 +1426,8 @@ async function searchInputs(
   )
   const [stream, charge, indexedRead] = walk.capped
   const grouped = lookup === 'grouped'
-  const legacy = files.answers('files_containing')
-  const narrows = legacy || crossesMounts(ctx)
+  const containing = files.answers('files_containing')
+  const narrows = containing || crossesMounts(ctx)
   const lines = files.answers('lines_containing')
   if (
     rg !== null &&
@@ -1453,7 +1453,7 @@ async function searchInputs(
       ? !f.filesWithoutMatch && !(f.includeZero && (f.countOnly || f.countMatches))
       : grepTree
   const canGroup = grouped && (terms !== null || (positive && originals !== null))
-  const fixedTree = legacy && grepTree && fixedPattern !== null
+  const fixedTree = containing && grepTree && fixedPattern !== null
   const indexOnly = grouped && walked ? indexOnlyOperands(paths, mounts) : new Set<string>()
   // When -m0 still needs all names (e.g. grep -L), skip the redundant query.
   if (
@@ -1534,7 +1534,7 @@ async function searchInputs(
     !refused &&
     treeBatch === undefined &&
     pruneScopes.has(root.virtual) &&
-    legacy &&
+    containing &&
     positive &&
     !redirected &&
     (grep !== null || !lines)
@@ -1547,10 +1547,10 @@ async function searchInputs(
       // rg withholds its matcher when --ignore-file can skip hits.
       matcher !== null &&
       (rg === null || (rg.maxDepth === null && !rg.sortReverse))
-    const tree = await legacyTree(files, root, f, fixedPattern, fallback, links, readAhead)
+    const tree = await containingTree(files, root, f, fixedPattern, fallback, links, readAhead)
     if (tree !== null) {
       if (!files.answers('search_in_walk_order') && !files.answers('bounded_read_ahead')) {
-        // A legacy index may include backend-native symlinks.
+        // Such an index may include backend-native symlinks.
         return inputs(indexedRead, undefined, (path) => tree.get(path.virtual) ?? [])
       }
       const budget = new YieldBudget(files.signal)

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { isStdin, operandHeader, rangedStream } from '../../utils/stream.ts'
-import { closeQuietly, sliceStream, type OutputStream } from '../../../../io/stream.ts'
+import { closeQuietly, counted, sliceStream, type OutputStream } from '../../../../io/stream.ts'
 import { abortable, hasAborted } from '../../../../utils/abort.ts'
 import { materialize, type ByteSource, type IOResult } from '../../../../io/types.ts'
 import {
@@ -82,17 +82,6 @@ async function pause(seconds: number, signal: AbortSignal | undefined): Promise<
 }
 
 /**
- * `source` a chunk at a time, the position `box` holds moved past each chunk
- * handed on. Mirrors Python's `_advancing`.
- */
-async function* advancing(source: ByteSource, box: { end: number }): AsyncGenerator<Uint8Array> {
-  for await (const part of chunks(source)) {
-    box.end += part.byteLength
-    yield part
-  }
-}
-
-/**
  * What a size-unknown file gained past the position `box` holds, read from
  * there a window at a time (`rangedStream`), leaving there where the next
  * poll starts. A read that finds nothing at a position the file no longer
@@ -103,19 +92,19 @@ async function* gained(
   readRange: ReadStreamFn<[PathSpec, number, number | null]>,
   io: IOResult,
   p: PathSpec,
-  box: { end: number },
+  box: [number],
 ): AsyncGenerator<Uint8Array> {
-  const start = box.end
-  yield* advancing(rangedStream(readRange, p, start, null), box)
+  const start = box[0]
+  yield* counted(chunks(rangedStream(readRange, p, start, null)), box)
   if (
-    box.end > start ||
+    box[0] > start ||
     start === 0 ||
     (await materialize(readRange(p, start - 1, 1))).byteLength > 0
   )
     return
   note(io, `tail: ${p.rawPath}: file truncated\n`)
-  box.end = 0
-  yield* advancing(rangedStream(readRange, p, 0, null), box)
+  box[0] = 0
+  yield* counted(chunks(rangedStream(readRange, p, 0, null)), box)
 }
 
 /**
@@ -135,31 +124,30 @@ async function* catchUp(
   io: IOResult,
   p: PathSpec,
   size: number | null,
-  box: { end: number },
+  box: [number],
 ): AsyncGenerator<Uint8Array> {
-  let start = box.end
+  let start = box[0]
   if (readRange !== null && size === null) {
     yield* gained(readRange, io, p, box)
     return
   }
   let length = size
   if (length === null) {
-    const seen = { end: 0 }
-    yield* advancing(past(stream, p, start, null, seen), box)
-    if (seen.end >= start) return
-    length = seen.end
+    const seen: [number] = [0]
+    yield* counted(past(stream, p, start, null, seen), box)
+    if (seen[0] >= start) return
+    length = seen[0]
   }
   if (length < start) {
     note(io, `tail: ${p.rawPath}: file truncated\n`)
-    start = box.end = 0
+    start = box[0] = 0
   }
   if (length <= start) return
-  yield* advancing(
+  const window =
     readRange !== null
       ? rangedStream(readRange, p, start, length)
-      : past(stream, p, start, length - start, { end: 0 }),
-    box,
-  )
+      : past(stream, p, start, length - start, [0])
+  yield* counted(chunks(window), box)
 }
 
 /**
@@ -174,21 +162,9 @@ function past(
   p: PathSpec,
   offset: number,
   size: number | null,
-  seen: { end: number },
+  seen: [number],
 ): OutputStream {
   return sliceStream(counted(chunks(stream(p)), seen), offset, size)
-}
-
-// A source passed through, with how many bytes it gave left in `box`.
-export async function* counted(
-  source: AsyncIterable<Uint8Array>,
-  box: { end: number },
-): AsyncIterable<Uint8Array> {
-  box.end = 0
-  for await (const chunk of source) {
-    box.end += chunk.byteLength
-    yield chunk
-  }
 }
 
 /**
@@ -280,7 +256,7 @@ export async function* follow(
   order: readonly (PathSpec | string)[],
   pending: readonly [PathSpec, string][],
   notes: ReadonlyMap<number, string>,
-  firstPrint: (p: PathSpec, box: { end: number }) => AsyncGenerator<Uint8Array>,
+  firstPrint: (p: PathSpec, box: [number]) => AsyncGenerator<Uint8Array>,
   pollStream: ReadStreamFn,
   stat: StatFn,
   readRange: ReadStreamFn<[PathSpec, number, number | null]> | null,
@@ -375,7 +351,7 @@ export async function* follow(
         tell(slot)
         continue
       }
-      const box = { end: 0 }
+      const box: [number] = [0]
       let printed: AsyncGenerator<Uint8Array> | null = null
       let head: IteratorResult<Uint8Array> | null = null
       let failed = false
@@ -441,7 +417,7 @@ export async function* follow(
       } finally {
         await printed.return(undefined)
       }
-      positions.set(slot, box.end)
+      positions.set(slot, box[0])
     }
     if (added !== null) {
       // A stream waits for the next line, so an abort ends the wait rather
@@ -503,7 +479,7 @@ export async function* follow(
     }
     for (const entry of [...active]) {
       const [slot, p] = entry
-      const box = { end: positions.get(slot) ?? 0 }
+      const box: [number] = [positions.get(slot) ?? 0]
       let grown: AsyncGenerator<Uint8Array> | null = null
       let piece: IteratorResult<Uint8Array> | null = null
       try {
@@ -551,7 +527,7 @@ export async function* follow(
       } finally {
         await grown.return(undefined)
       }
-      positions.set(slot, box.end)
+      positions.set(slot, box[0])
     }
   }
   if (hasAborted(signal)) return

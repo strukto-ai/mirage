@@ -303,6 +303,18 @@ describe('FsprotoServer', () => {
     await serving
   })
 
+  it('hands a release that could not land to the next sync, once', async () => {
+    const { server, end, serving } = await served(null, new RAMVFS({ capacity: 20 }))
+    const made = await end.call({ op: 'create', path: '/notes/big.bin', mode: 0o644 })
+    await end.call({ op: 'write', fh: made.head.fh, offset: 0 }, ENC.encode('x'.repeat(50)))
+    const released = await end.call({ op: 'release', fh: made.head.fh })
+    expect(released.head.errno).toBe('EDQUOT')
+    expect(await server.sync()).toMatchObject([['/notes/big.bin', { code: 'EDQUOT' }]])
+    expect(await server.sync()).toEqual([])
+    end.close()
+    await serving
+  })
+
   it('carries the first bytes a read-only open asks for', async () => {
     const { end, serving } = await served()
     const path = '/notes/plan.txt'

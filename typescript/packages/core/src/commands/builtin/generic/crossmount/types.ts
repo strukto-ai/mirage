@@ -90,8 +90,6 @@ export enum Cmd {
   REALPATH = 'realpath',
 }
 
-export type { DispatchFn } from '../../../../runtime/types.ts'
-
 export type CrossResult = [ByteSource | null, IOResult]
 
 export type RunSingle = (

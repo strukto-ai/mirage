@@ -46,8 +46,7 @@ from mirage.core.jq import (
 from mirage.errors.fs import fs_strerror
 from mirage.io.memory import check_memory
 from mirage.io.spool import ByteSpool
-from mirage.io.stream import materialize
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import (
     Served,

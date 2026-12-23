@@ -1435,9 +1435,7 @@ class BoxService:
     The server (the ``box`` fake) is external and shared
     across both hosts. Each run takes its own ACCOUNT: the vendor's
     developer-token flow sends a pre-fetched access token verbatim, so the
-    token IS the account and the fake reads it off `Authorization`. That
-    replaces naming the mount folder `integ-<runid>-<mount>` inside one shared
-    account, which isolated runs only as far as a name collision.
+    token IS the account and the fake reads it off `Authorization`.
 
     The fixture is uploaded over the Box API rather than tee-seeded through
     the workspace, exactly as the TypeScript host does it: the folder id

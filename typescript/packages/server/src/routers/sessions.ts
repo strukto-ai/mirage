@@ -40,12 +40,11 @@ interface SessionList {
  * A new session: its id (generated when unset or empty), optional
  * per-mount modes and the profile it runs under, by name from the
  * workspace. `mounts` maps a prefix to its mode ('read', 'write', 'exec',
- * or the filesystem aliases), never a bare list. A list of prefixes used
- * to mean "only these mounts" and now means nothing at all, so it is
- * refused here rather than accepted as a no-op that reads like
- * confinement. A named mount is narrowed to the weaker of its own mode and
- * this one; a mount the mapping omits keeps its own mode. Fields it does
- * not name are ignored, as Python's model ignores them.
+ * or the filesystem aliases), never a bare list: a list of prefixes would
+ * read as "only these mounts" and confine nothing. A named mount is
+ * narrowed to the weaker of its own mode and this one; a mount the mapping
+ * omits keeps its own mode. Fields it does not name are ignored, as
+ * Python's model ignores them.
  */
 const CreateSessionRequest = z.object({
   session_id: z.string().nullish(),

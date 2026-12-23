@@ -16,8 +16,6 @@ import { fitIdName } from '../../utils/naming.ts'
 import { firstText as pickString, requireId } from '../../utils/records.ts'
 import { sanitizeName } from '../../utils/sanitize.ts'
 
-export { sanitizeName } from '../../utils/sanitize.ts'
-
 export function workspaceDirname(workspace: Record<string, unknown>): string {
   const label = sanitizeName(pickString(workspace, 'displayName', 'name') || 'workspace')
   return fitIdName(label, requireId(workspace))

@@ -15,9 +15,9 @@
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { touchNative } from '../drive/item.ts'
 import type { GwsState } from '../store/state.ts'
-import { asBool, asNum, asObj, asStr, asStrArr } from '../wire/json.ts'
+import { asBool, asNum, asObj, asStr, asStrArr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { NOT_FOUND, googleError, ok } from '../wire/reply.ts'
+import { invalidArgument, NOT_FOUND, ok } from '../wire/reply.ts'
 import type { DocBody, DocTab } from '../store/types.ts'
 import {
   allDocTabs,
@@ -41,7 +41,7 @@ const STALE_REVISION =
 // targetRevisionId applies the batch to the latest.
 function writeControlRefusal(control: JsonValue | undefined, current: string): string | null {
   if (control === undefined || control === null) return null
-  if (typeof control !== 'object' || Array.isArray(control)) return BAD_WRITE_CONTROL
+  if (!isObj(control)) return BAD_WRITE_CONTROL
   const keys = Object.keys(control)
   const unknown = keys.find((key) => !WRITE_CONTROL_KEYS.includes(key))
   if (unknown !== undefined)
@@ -89,7 +89,7 @@ export function docsBatchUpdate(
   const live = st.docs.get(id)
   if (live === undefined) return NOT_FOUND
   const refusal = writeControlRefusal(writeControl, revisionIdOf(live))
-  if (refusal !== null) return googleError(400, refusal, 'INVALID_ARGUMENT')
+  if (refusal !== null) return invalidArgument(refusal)
   const doc: DocBody = {
     title: live.title,
     tabs: copyDocTabs(live.tabs),
@@ -106,7 +106,7 @@ export function docsBatchUpdate(
       // Whichever of the two location shapes the request used carries the
       // tabId, so both are consulted rather than only the indexed one.
       const tab = tabFor(doc, index === undefined ? endOfSegment : location)
-      if (tab === null) return googleError(400, UNKNOWN_TAB, 'INVALID_ARGUMENT')
+      if (tab === null) return invalidArgument(UNKNOWN_TAB)
       if (index !== undefined) {
         const offset = Math.max(0, Math.min(tab.text.length, index - 1))
         tab.text = tab.text.slice(0, offset) + text + tab.text.slice(offset)
@@ -117,7 +117,7 @@ export function docsBatchUpdate(
     } else if ('deleteContentRange' in request) {
       const range = asObj(asObj(request.deleteContentRange).range)
       const tab = tabFor(doc, range)
-      if (tab === null) return googleError(400, UNKNOWN_TAB, 'INVALID_ARGUMENT')
+      if (tab === null) return invalidArgument(UNKNOWN_TAB)
       const start = Math.max(0, (asNum(range.startIndex) ?? 1) - 1)
       const end = Math.max(start, (asNum(range.endIndex) ?? 1) - 1)
       tab.text = tab.text.slice(0, start) + tab.text.slice(end)
@@ -136,7 +136,7 @@ export function docsBatchUpdate(
         targets = []
         for (const tabId of named) {
           const tab = findDocTab(doc, tabId)
-          if (tab === undefined) return googleError(400, UNKNOWN_TAB, 'INVALID_ARGUMENT')
+          if (tab === undefined) return invalidArgument(UNKNOWN_TAB)
           targets.push(tab)
         }
       }
@@ -153,11 +153,7 @@ export function docsBatchUpdate(
       }
       replies.push({ replaceAllText: { occurrencesChanged: occurrences } })
     } else {
-      return googleError(
-        400,
-        `Unsupported request: ${Object.keys(request).join(',')}`,
-        'INVALID_ARGUMENT',
-      )
+      return invalidArgument(`Unsupported request: ${Object.keys(request).join(',')}`)
     }
   }
   // Every request succeeded, so the copy becomes the document, a revision on.

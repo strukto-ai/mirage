@@ -403,9 +403,7 @@ def _gridfs_doc(key: str, data: bytes, oid: str, year: int) -> dict:
         "_id": ObjectId(oid),
         "filename": key,
         "length": len(data),
-        "uploadDate": datetime.datetime(
-            year, 1, 2, tzinfo=datetime.timezone.utc
-        ),
+        "uploadDate": datetime.datetime(year, 1, 2, tzinfo=datetime.UTC),
         "data": data,
     }
 

@@ -27,8 +27,9 @@ import {
   userById,
 } from './store.ts'
 import { cursorFor, cursorStart, pageSize, personOf } from './reads.ts'
-import { authed, fail, isIn, nowSeconds, obj, peerOf, seenBy, str } from './wire.ts'
+import { authed, fail, isIn, nowSeconds, peerOf, seenBy } from './wire.ts'
 import type { ChannelRow } from './wire.ts'
+import { obj, str } from '../../engine/index.ts'
 
 const DAY_SECONDS = 86_400
 const MAX_DAYS_AHEAD = 120

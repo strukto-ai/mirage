@@ -22,19 +22,6 @@ import {
 import type { ResolvedSecret } from '@struktoai/mirage-core/secrets/types'
 import { VERSION } from '../version.ts'
 
-// The ref grammar and the item reads are core's, shared with the
-// Worker's source; this half loads the SDK from the node install.
-export {
-  INTEGRATION_NAME,
-  NOTES_KEY,
-  OP_SCHEME,
-  TOKEN_VAR,
-  fieldsFromItem,
-  findItemId,
-  findVaultId,
-  parseOpRef,
-} from '@struktoai/mirage-core/secrets/onepassword'
-
 /**
  * Authenticate a 1Password SDK client.
  *

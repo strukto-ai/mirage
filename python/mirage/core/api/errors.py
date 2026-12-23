@@ -13,7 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+import json
+import logging
+from typing import Any
+
 from mirage.errors.types import FileTooLargeError
+from mirage.utils.records import as_object
+
+logger = logging.getLogger(__name__)
 
 
 class ApiError(Exception):
@@ -35,6 +42,19 @@ class ApiError(Exception):
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
+
+
+def error_body(text: str) -> dict[str, Any]:
+    """The JSON object an error answer carries, else an empty one.
+
+    Args:
+        text (str): the answer's body.
+    """
+    try:
+        return as_object(json.loads(text))
+    except (ValueError, RecursionError):
+        logger.debug("an error body is not JSON")
+        return {}
 
 
 class PaginationStalledError(RuntimeError):

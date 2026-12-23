@@ -18,20 +18,11 @@ import { count } from '../../engine/sql.ts'
 import { fixtures } from '../../paths.ts'
 import { hfHubSim } from './sim.ts'
 import { listenMcp, mcpServerFor } from './mcp.ts'
-
-function signal(): { promise: Promise<void>; resolve: () => void } {
-  let resolve = (): void => {
-    throw new Error('signal not initialized')
-  }
-  const promise = new Promise<void>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
-}
+import { gate } from '../../testkit.ts'
 
 export async function testMcpRuns(): Promise<void> {
-  const seedEntered = signal()
-  const seedRelease = signal()
+  const seedEntered = gate()
+  const seedRelease = gate()
   const epoch = '2026-02-03T00:00:00Z'
   const routedRuns: string[] = []
   // Its own MCP server below, so the arm the sim would open is left out.
@@ -55,8 +46,8 @@ export async function testMcpRuns(): Promise<void> {
         ),
       afterRows: async (sql, tenant, written) => {
         if (written.epoch === epoch) {
-          seedEntered.resolve()
-          await seedRelease.promise
+          seedEntered.release()
+          await seedRelease.wait
         }
         await hfHubSim.afterRows?.(sql, tenant, written)
       },
@@ -72,19 +63,19 @@ export async function testMcpRuns(): Promise<void> {
   }
   try {
     const resetting = rest.runtime.reset({ run: 'race', tenants: ['integ'], epoch })
-    await seedEntered.promise
-    const arrived = signal()
-    server.once('request', () => arrived.resolve())
+    await seedEntered.wait
+    const arrived = gate()
+    server.once('request', () => arrived.release())
     const listing = fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
     })
-    await arrived.promise
+    await arrived.wait
     try {
       assert(!rest.runtime.pool.has('race'), 'MCP must not create a client during a seed')
     } finally {
-      seedRelease.resolve()
+      seedRelease.release()
     }
     await resetting
     const tools = await listing
@@ -93,13 +84,13 @@ export async function testMcpRuns(): Promise<void> {
     const models = await fetch(`${rest.endpoint}/api/models?author=integ`, { headers })
     assert.equal(((await models.json()) as unknown[]).length, 3)
 
-    const blocked = signal()
-    const writeEntered = signal()
+    const blocked = gate()
+    const writeEntered = gate()
     const writing = rest.runtime.router.enqueue('race', async () => {
-      writeEntered.resolve()
-      await blocked.promise
+      writeEntered.release()
+      await blocked.wait
     })
-    await writeEntered.promise
+    await writeEntered.wait
     const calling = fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
       headers,
@@ -112,7 +103,7 @@ export async function testMcpRuns(): Promise<void> {
     })
     // A different run continues while race is waiting.
     await rest.runtime.reset({ run: 'other', tenants: ['integ'] })
-    blocked.resolve()
+    blocked.release()
     await writing
     const answer = await calling
     assert.equal(answer.status, 200)
@@ -128,7 +119,7 @@ export async function testMcpRuns(): Promise<void> {
     )
     process.stdout.write('hf-hub run/reset regressions passed\n')
   } finally {
-    seedRelease.resolve()
+    seedRelease.release()
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()))
       server.closeAllConnections()

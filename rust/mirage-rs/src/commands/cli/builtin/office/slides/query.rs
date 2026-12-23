@@ -14,12 +14,12 @@ use super::super::node::{Node, Value};
 use super::super::package::{
     contains_ci, contains_text, generic_query, predicates, take_nth, word_char,
 };
-use super::super::query::{emu, filter_selector};
-use super::super::tree::{A, E, M, MC, P};
+use super::super::query::{emu, filter_selector, same};
+use super::super::tree::{A, E, MC, P};
 use super::super::units::format_emu_lossy;
 use super::deck::Deck;
 use super::deck::{Graphic, Slide};
-use super::text::shape_text;
+use super::text::{math_text, shape_text};
 use super::{A14, cnvpr_of, fail, id_of, is_title_shape, long, ph_of, segment};
 
 /// A selector as `ParseShapeSelector` reads it.
@@ -414,14 +414,6 @@ fn invalid(message: String, suggestion: &str) -> Fail {
     f
 }
 
-fn normalized_equals(a: &str, b: &str) -> bool {
-    if a.eq_ignore_ascii_case(b) {
-        return true;
-    }
-    let (an, bn) = (a.trim_start_matches('#'), b.trim_start_matches('#'));
-    (an.len() != a.len() || bn.len() != b.len()) && an.eq_ignore_ascii_case(bn)
-}
-
 fn shape_name_matches(actual: &str, expected: &str) -> bool {
     actual.eq_ignore_ascii_case(expected)
         || actual
@@ -477,7 +469,7 @@ fn attrs_match(node: &Node, attrs: &[(String, String, bool)]) -> bool {
         let matches = if name_key {
             shape_name_matches(&actual, expected)
         } else {
-            normalized_equals(&actual, expected)
+            same(&actual, expected)
         };
         if *negate {
             if has && matches {
@@ -692,13 +684,6 @@ fn shape_math<'t>(shape: E<'t>) -> Vec<E<'t>> {
         }
     }
     out
-}
-
-fn math_plain(e: E<'_>) -> String {
-    e.descendants_named(M, "t")
-        .iter()
-        .map(|t| t.text())
-        .collect()
 }
 
 fn collect_text_nodes(
@@ -1015,7 +1000,7 @@ impl<'p> Deck<'p> {
                 let shape = y.element;
                 if equation {
                     for m in shape_math(shape) {
-                        let text = math_plain(m);
+                        let text = math_text(m);
                         if sel.contains.as_deref().is_none_or(|c| text.contains(c)) {
                             let mut node = Node::new(
                                 format!("{}/{}", y.parent, segment("shape", shape, y.index)),

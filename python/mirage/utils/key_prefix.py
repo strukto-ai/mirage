@@ -59,6 +59,22 @@ def normalize_key_prefix(raw: str | None) -> str | None:
     return normalize(raw) or None
 
 
+def normalize_root_path(value: str) -> str:
+    """Normalize a configured root folder to an absolute path with no
+    trailing slash, ``/`` for the whole backend.
+
+    Args:
+        value (str): the root path from the mount config.
+
+    Raises:
+        ValueError: a segment of it is ``..``.
+    """
+    parts = [part for part in value.split("/") if part not in ("", ".")]
+    if ".." in parts:
+        raise ValueError("root_path must not contain '..' segments")
+    return "/" + "/".join(parts)
+
+
 def apply(prefix: str, path: str) -> str:
     """Prepend a normalized prefix to a virtual path.
 
@@ -287,6 +303,6 @@ def child_spec(spec: PathSpec, name: str) -> PathSpec:
     key = spec.vfs_path.rstrip("/")
     return PathSpec(
         virtual=f"{base}/{name}",
-        directory=spec.virtual,
+        directory=f"{base}/",
         vfs_path=f"{key}/{name}" if key else name,
     )

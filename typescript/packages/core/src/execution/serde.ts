@@ -127,3 +127,11 @@ export function processFromFields(fields: RecordFields): Process {
     ...(typeof fields.leader === 'number' ? { leader: fields.leader } : {}),
   }
 }
+
+/** The consoles a job list names, its disowned jobs' included. Mirrors
+ * Python's `console_names`. */
+export function consoleNames(fields: RecordFields | null): Set<string> {
+  const jobs = (fields?.jobs ?? {}) as Record<string, { console: string }>
+  const disowned = (fields?.disowned ?? {}) as Record<string, unknown>
+  return new Set([...Object.values(jobs).map((job) => job.console), ...Object.keys(disowned)])
+}

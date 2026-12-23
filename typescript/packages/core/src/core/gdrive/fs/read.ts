@@ -52,7 +52,7 @@ async function staleMd5(md5: unknown, data: Uint8Array): Promise<boolean> {
 // round trip: either md5 is checked against the bytes, so a write between the
 // two requests, in whichever order they are answered, drops the token and the
 // revision with it. A window cannot be checked against the md5, so a partial
-// read asks for the capture first and keeps the revision it named, as before.
+// read asks for the capture first and keeps the revision it named.
 // Mirrors Python's `read_file_versioned`, which also cancels the other request
 // when one fails; DriveApi here takes no signal, so the other one finishes.
 export async function readFileVersioned(

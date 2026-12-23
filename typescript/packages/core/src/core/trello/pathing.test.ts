@@ -19,23 +19,10 @@ import {
   labelFilename,
   listDirname,
   memberFilename,
-  sanitizeName,
   workspaceDirname,
 } from './pathing.ts'
 import { parseIdName } from '../../utils/naming.ts'
 import { NAME_MAX_BYTES, byteLength } from '../../utils/sanitize.ts'
-
-describe('sanitizeName', () => {
-  it('replaces unsafe chars and collapses underscores', () => {
-    expect(sanitizeName('Hello / World')).toBe('Hello_World')
-  })
-  it('returns "unknown" for empty', () => {
-    expect(sanitizeName('   ')).toBe('unknown')
-  })
-  it('truncates long names', () => {
-    expect(sanitizeName('a'.repeat(200))).toHaveLength(100)
-  })
-})
 
 describe('dirnames and filenames', () => {
   it('builds workspace dirname from displayName', () => {

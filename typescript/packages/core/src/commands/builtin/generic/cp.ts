@@ -1880,9 +1880,6 @@ export async function makeBackup(
   return { backup, ok: true }
 }
 
-// The verbose line for one copied entry, with GNU's backup note. GNU prints
-// it before the create, so a create that fails still shows it; mv words a
-// copy across mounts `copied`. Mirrors Python's transfer_line.
 /** What --debug says of one file it copied, pinned on the reference image's
  * files: nothing for a copy that moved no bytes, `unsupported` for bytes read
  * and written here, as across filesystems, and `yes` or, for an empty file,
@@ -1919,6 +1916,9 @@ async function debugLine(
   return [`copy offload: ${offload}, reflink: unsupported, sparse detection: no`]
 }
 
+// The verbose line for one copied entry, with GNU's backup note. GNU prints
+// it before the create, so a create that fails still shows it; mv words a
+// copy across mounts `copied`. Mirrors Python's transfer_line.
 export function transferLine(
   src: PathSpec,
   target: PathSpec,

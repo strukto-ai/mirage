@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, exec, one } from '../../engine/index.ts'
+import { all, exec, isObject, one } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { authenticate, baseFor, onlyQuery, requireIds } from './access.ts'
 import { WEBHOOK, hooksOf } from './payloads.ts'
 import { changeOne } from './store.ts'
-import { bodyOf, guard, invalidRequest, isObject, notFound, ok, refuse } from './wire.ts'
+import { bodyOf, guard, invalidRequest, notFound, ok, refuse } from './wire.ts'
 import { mintId } from './writes.ts'
 import type { AirtableWebhook } from './rows.ts'
 

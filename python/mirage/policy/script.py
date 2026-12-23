@@ -716,7 +716,7 @@ class ScriptPolicy(Policy, SessionScopedMixin):
                     ),
                     timeout=SCRIPT_EVAL_TIMEOUT,
                 )
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise ValueError(
                 f"script timed out after {SCRIPT_EVAL_TIMEOUT:g}s"
             ) from exc

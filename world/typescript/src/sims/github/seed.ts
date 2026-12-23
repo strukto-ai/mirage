@@ -112,9 +112,6 @@ export async function seedRepos(
   if (submodules > 0) counts.GithubSubmodule = submodules
   const workflows = count(db, 'GithubWorkflow', '"tenant" = ?', tenant)
   if (workflows > 0) counts.GithubWorkflow = workflows
-  const sorted = Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1))
-  for (const key of Object.keys(counts)) delete counts[key]
-  for (const [key, value] of sorted) counts[key] = value
 }
 
 // A run, a check, a status or a tag a fixture states names a commit its

@@ -102,6 +102,17 @@ function typedTexts(occurrences: readonly [string, ParsedFlagValue][]): [string,
 }
 
 /**
+ * The values an option loop checks, in the order typed, a count as its digits:
+ * an option typed with no word has none to check. Mirrors Python's
+ * `typed_values`.
+ */
+export function typedValues(occurrences: readonly [string, ParsedFlagValue][]): [string, string][] {
+  return occurrences
+    .filter(([, value]) => typeof value !== 'boolean')
+    .map(([name, value]) => [name, typedText(value)])
+}
+
+/**
  * Typed read-only view over raw flag kwargs.
  *
  * Commands receive flags as an untyped record from the dispatcher; this

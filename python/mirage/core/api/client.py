@@ -36,7 +36,11 @@ from yarl import URL
 from mirage.bridge.sync import BLOCKED, soon
 from mirage.concurrency.limiter import on_loop
 from mirage.core.api.constants import DEFAULT_TIMEOUT
-from mirage.core.api.errors import ApiError, ResponseTooLargeError
+from mirage.core.api.errors import (
+    ApiError,
+    ResponseTooLargeError,
+    error_body,
+)
 from mirage.io.cooperative import CHUNK_SIZE, chunks
 from mirage.io.memory import MAX_BODY_BYTES as MAX_BODY_BYTES
 from mirage.io.memory import body_limit, check_memory
@@ -353,7 +357,7 @@ class _RetryableStatus(Exception):
 _TRANSPORT = (
     aiohttp.ClientConnectionError,
     aiohttp.ClientPayloadError,
-    asyncio.TimeoutError,
+    TimeoutError,
 )
 
 
@@ -412,16 +416,11 @@ def header_delay(
 
 
 def _body_delay(text: str, retry: RetryPolicy) -> float:
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return min(1.0, retry.max_backoff)
-    if isinstance(data, dict):
-        value = data.get("retry_after")
-        # json.loads accepts NaN/Infinity literals, and 1e999 overflows to
-        # inf, so a body delay needs the same guard as a header one.
-        if isinstance(value, (int, float)) and _usable_delay(float(value)):
-            return min(float(value), retry.max_backoff)
+    value = error_body(text).get("retry_after")
+    # json.loads accepts NaN/Infinity literals, and 1e999 overflows to
+    # inf, so a body delay needs the same guard as a header one.
+    if isinstance(value, (int, float)) and _usable_delay(float(value)):
+        return min(float(value), retry.max_backoff)
     return min(1.0, retry.max_backoff)
 
 
@@ -694,7 +693,7 @@ async def api_request(
             explicitly.
         json_body_present (bool | None): override whether ``json_body`` is
             sent. This distinguishes an explicit JSON null from no body;
-            absent preserves the historical None-means-no-body contract.
+            absent, None means no body.
         data (Any): raw request body (bytes, or a mapping sent as a form),
             for endpoints that do not speak JSON; exclusive with json_body.
         retry (RetryPolicy): which statuses to retry and how long to wait.
@@ -750,7 +749,7 @@ async def api_request(
         )
 
     # With retry_transport, connection failures, a body cut short and
-    # timeouts only (a total timeout raises asyncio.TimeoutError, not a
+    # timeouts only (a total timeout raises TimeoutError, not a
     # ClientConnectionError): response-mapped errors raised by error_of must
     # never come back for another attempt
     retried = (

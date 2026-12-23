@@ -3,14 +3,7 @@
 -- document: a repository's contents are 120 files of sample source, which read
 -- and diff as source and would be unreviewable inlined into JSON. So
 -- fixtures/github/v1/ is a MANIFEST naming directories under
--- integ/fixtures/, and afterSeed walks them into rows.
---
--- A manifest row carries what the python sim's `--repo owner/name=<dir>` flag
--- carried, but it is NOT that flag: the command line takes only --port and
--- --fixture, and the engine refuses anything else rather than seeding the default
--- and announcing a healthy server. A caller that used --repo, --metadata,
--- --commits or --no-create-repos names a fixture instead, and fixtures/github/
--- already holds three (v1, cli, empty).
+-- integ/fixtures/, and afterRows walks them into rows.
 --
 -- Files are per BRANCH; the submodules a fixture seeds and the blobs are per
 -- REPOSITORY. A gitlink is a path in a tree with no blob behind its sha, so a
@@ -38,11 +31,10 @@ CREATE TABLE "GithubRepo" (
   -- Folder of the world whose files are this repository's contents, by its
   -- path inside it, or "" for a metadata-only repository. A fixture cannot
   -- state 120 files of sample source as JSON and stay reviewable, so it names
-  -- the folder and afterRows walks it into GithubFile rows. This is also the
-  -- column the python sim's `--repo owner/name=<dir>` flag set.
+  -- the folder and afterRows walks it into GithubFile rows.
   "sourceDir" TEXT NOT NULL DEFAULT '',
   -- The branch that directory loads into, for a fixture whose repository has a
-  -- second branch: the python sim spelled this `:into=<branch>`.
+  -- second branch.
   "sourceBranch" TEXT NOT NULL DEFAULT '',
   -- The Pages site as JSON, "" for none. On the row so a rename carries it and
   -- a fork, a new row, starts without one, as on GitHub.

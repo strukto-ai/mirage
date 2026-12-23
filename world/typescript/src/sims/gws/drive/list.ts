@@ -19,7 +19,7 @@ import type { GwsState } from '../store/state.ts'
 import type { DriveItem } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { DOC_MIME, FOLDER_MIME, SHEET_MIME } from '../wire/mime.ts'
-import { driveError, googleError } from '../wire/reply.ts'
+import { driveError, invalidArgument } from '../wire/reply.ts'
 import { DEFAULTS, driveReply, listedFile, quotaBytes } from './resource.ts'
 import { FILE_LIST } from './schema.ts'
 import { pdfOf } from './pdf.ts'
@@ -27,8 +27,8 @@ import { candidateParentIds, matchQuery, parseDriveQuery } from './query.ts'
 import type { QueryExpression } from './query.ts'
 import { tabToCsv } from '../sheets/grid.ts'
 
-export const DEFAULT_PAGE_SIZE = 100
-export const MAX_PAGE_SIZE = 1000
+const DEFAULT_PAGE_SIZE = 100
+const MAX_PAGE_SIZE = 1000
 
 type Compare = (a: DriveItem, b: DriveItem) => number
 
@@ -118,7 +118,7 @@ export function listFiles(st: GwsState, query: URLSearchParams): Reply {
       if (expression === null || matchQuery(st, item, expression)) items.push(item)
     }
   } catch (err) {
-    return googleError(400, err instanceof Error ? err.message : String(err), 'INVALID_ARGUMENT')
+    return invalidArgument(err instanceof Error ? err.message : String(err))
   }
   const order = orderOf(query.get('orderBy'))
   if (order === null) {
@@ -136,7 +136,7 @@ export function listFiles(st: GwsState, query: URLSearchParams): Reply {
   const rawToken = query.get('pageToken')
   const parsedStart = rawToken === null ? 0 : Number.parseInt(rawToken, 10)
   if (rawToken !== null && (Number.isNaN(parsedStart) || parsedStart < 0)) {
-    return googleError(400, `Invalid page token: ${rawToken}`, 'INVALID_ARGUMENT')
+    return invalidArgument(`Invalid page token: ${rawToken}`)
   }
   const start = rawToken === null ? 0 : parsedStart
   const page = items.slice(start, start + pageSize)
@@ -175,9 +175,5 @@ export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Rep
       headers: { 'Content-Type': 'text/csv' },
     }
   }
-  return googleError(
-    400,
-    `Export of ${item.mimeType} to ${mimeType} is not supported.`,
-    'INVALID_ARGUMENT',
-  )
+  return invalidArgument(`Export of ${item.mimeType} to ${mimeType} is not supported.`)
 }

@@ -14,12 +14,14 @@
 
 import { maskValues } from '../../secrets/summary.ts'
 import { encodeBase64 } from '../../utils/base64.ts'
+import { percentEncoded } from '../../utils/encoding.ts'
 import { getLogger } from '../../utils/log.ts'
+import { stringOf } from '../../utils/records.ts'
 import { type ApiResponse, apiRequest } from './client.ts'
 import type * as z from 'zod'
 import { carriesCredentials, type OAuthConfig } from './config.ts'
 import { OAUTH_EARLY } from './constants.ts'
-import { ApiError } from './errors.ts'
+import { ApiError, errorBody } from './errors.ts'
 import { TokenManager } from './oauth.ts'
 
 const logger = getLogger('mirage.core.api.grant')
@@ -38,18 +40,11 @@ export class OAuthGrantError extends ApiError {
  * none.
  */
 export function described(text: string): string {
-  let answer: unknown
-  try {
-    answer = JSON.parse(text)
-  } catch {
-    logger.debug?.("the token endpoint's refusal is not JSON")
-    return ''
-  }
-  if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) return ''
-  const { error: code, error_description: description } = answer as Record<string, unknown>
-  if (typeof code !== 'string' || code === '') return ''
-  if (typeof description === 'string' && description !== '') return `: ${code} (${description})`
-  return `: ${code}`
+  const answer = errorBody(text)
+  const code = stringOf(answer, 'error')
+  if (code === '') return ''
+  const description = stringOf(answer, 'error_description')
+  return description === '' ? `: ${code}` : `: ${code} (${description})`
 }
 
 function errorOf(response: Response, text: string): Error {
@@ -62,13 +57,6 @@ function errorOf(response: Response, text: string): Error {
 function metadataErrorOf(response: Response): Error {
   return new OAuthGrantError(`answered ${String(response.status)}`, response.status)
 }
-
-/** Escape a credential for a query or form with RFC 3986 encoding. */
-export const encoded = (text: string): string =>
-  encodeURIComponent(text).replace(
-    /[!'()*]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
 
 /**
  * The headers and form body of one token request: the refresh-token grant
@@ -98,10 +86,12 @@ export function tokenRequest(
   if (oauth.client_secret === undefined || oauth.client_secret === null) {
     pairs.push(['client_id', oauth.client_id])
   } else {
-    const pair = `${encoded(oauth.client_id)}:${encoded(oauth.client_secret)}`
+    const pair = `${percentEncoded(oauth.client_id)}:${percentEncoded(oauth.client_secret)}`
     headers.Authorization = `Basic ${encodeBase64(new TextEncoder().encode(pair))}`
   }
-  const body = pairs.map(([name, value]) => `${encoded(name)}=${encoded(value)}`).join('&')
+  const body = pairs
+    .map(([name, value]) => `${percentEncoded(name)}=${percentEncoded(value)}`)
+    .join('&')
   return [headers, new TextEncoder().encode(body)]
 }
 
@@ -307,8 +297,8 @@ export class GrantTokenManager extends TokenManager {
     ]
     return held.flatMap((text) => [
       text,
-      encoded(text),
-      encoded(text).replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
+      percentEncoded(text),
+      percentEncoded(text).replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
     ])
   }
 

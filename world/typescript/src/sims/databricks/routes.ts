@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply, route } from '../../engine/index.ts'
+import { basename, rangeReply, route } from '../../engine/index.ts'
 import type { Ctx, Route, Reply } from '../../engine/index.ts'
 import { SIZELESS_IN_LISTINGS } from './config.ts'
 import {
@@ -23,7 +23,6 @@ import {
   isDir,
   listChildrenPage,
   makeDir,
-  nameOf,
   norm,
   putFile,
 } from './store.ts'
@@ -130,9 +129,8 @@ async function readFile(ctx: Ctx): Promise<Reply> {
 }
 
 // HEAD is registered rather than left to the router's GET fallback, because a
-// GET is the one that honours Range: the python sim answered a HEAD 200 with
-// the whole length whatever the caller asked for, and falling through would
-// have answered 206 instead. The engine suppresses the body and keeps the length.
+// GET honours Range: a HEAD answers 200 with the whole length whatever range the
+// caller asks for. The engine suppresses the body and keeps the length.
 async function headFile(ctx: Ctx): Promise<Reply> {
   const remote = remoteOf(ctx)
   const row = await fileAt(ctx.sql, ctx.tenant, norm(remote))
@@ -158,7 +156,7 @@ async function removeFile(ctx: Ctx): Promise<Reply> {
 }
 
 function entryJson(row: ChildMeta): Record<string, string | number | boolean> {
-  const name = nameOf(row.path)
+  const name = basename(row.path)
   if (row.isDirectory) {
     return { path: row.path, name, is_directory: true, last_modified: row.lastModified }
   }

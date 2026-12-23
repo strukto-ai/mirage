@@ -535,10 +535,6 @@ type Ssh2Sftp = new (
  */
 export class PipeServer {
   private readonly core: MountCore
-  // Each released handle whose writes failed to land, until a sync.
-  private lost = new Map<number, [string, unknown]>()
-  // Handles whose failure a sync handed back, never handed back again.
-  private readonly told = new Set<number>()
 
   /**
    * @param owner who owns what the mount shows when a row names its owner
@@ -584,7 +580,7 @@ export class PipeServer {
       true,
       this.run,
       (fd, path, err) => {
-        this.lose(fd, path, err)
+        this.core.lose(fd, path, err)
       },
     ).attach()
     const chunks = reader.getReader()
@@ -624,32 +620,14 @@ export class PipeServer {
     return out
   }
 
-  /** Keep a release's failure for the next sync, unless a sync already reported its handle. */
-  private lose(fd: number, path: string, err: unknown): void {
-    if (!this.told.has(fd)) this.lost.set(fd, [path, err])
-  }
-
   /**
    * Land every write the client has been told is done.
-   *
-   * shortcut: a handle reports its first failure only, and lines running at
-   * once in one sandbox share the failures; key them by line if a sandbox
-   * runs concurrent lines that write.
    *
    * @returns the path and error of each landing that failed since the last
    *   sync, at a release or here.
    */
-  async sync(): Promise<[string, unknown][]> {
-    const failed = await this.core.sync()
-    const lost = this.lost
-    this.lost = new Map()
-    for (const [fd, path, err] of failed) {
-      if (this.told.has(fd)) continue
-      this.told.add(fd)
-      // Keyed by handle: a close that raced this sync counts once.
-      lost.set(fd, [path, err])
-    }
-    return [...lost.values()]
+  sync(): Promise<[string, unknown][]> {
+    return this.core.sync()
   }
 }
 

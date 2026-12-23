@@ -58,7 +58,7 @@ export function gmailSnippet(text: string): string {
   return (SNIPPET.exec(escaped)?.[0] ?? '').trimEnd()
 }
 
-export function gmailSizeEstimate(msg: GmailMessage): number {
+function gmailSizeEstimate(msg: GmailMessage): number {
   return (
     Buffer.byteLength(msg.bodyText, 'utf-8') +
     msg.attachments.reduce((total, a) => total + a.data.length, 0)
@@ -67,7 +67,7 @@ export function gmailSizeEstimate(msg: GmailMessage): number {
 
 // The message as RFC 822 that parseRfc822 reads back to the same headers,
 // body and attachments, so a raw read can be edited and saved again.
-export function gmailRaw(msg: GmailMessage): Buffer {
+function gmailRaw(msg: GmailMessage): Buffer {
   const head = msg.headers.map((h) => `${h.name}: ${h.value}\r\n`).join('')
   if (msg.attachments.length === 0) return Buffer.from(`${head}\r\n${msg.bodyText}\r\n`)
   const boundary = `part-${msg.id}`

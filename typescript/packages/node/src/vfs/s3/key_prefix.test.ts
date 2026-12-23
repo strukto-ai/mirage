@@ -1,7 +1,7 @@
 import { copy as copyCore } from '@struktoai/mirage-core/core/s3/fs/copy'
 import { exists as existsCore } from '@struktoai/mirage-core/core/s3/fs/exists'
 import { ops } from '@struktoai/mirage-core/test-utils'
-import { normalizeKeyPrefix } from '@struktoai/mirage-core/vfs/s3/config'
+import { normalizeKeyPrefix } from '@struktoai/mirage-core/utils/key_prefix'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { stripSlash } from '@struktoai/mirage-core/utils/slash'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'

@@ -159,7 +159,7 @@ interface SearchRow {
 class IndexedSQLiteVFS extends SQLiteVFS {
   override readonly searchCoversTree: boolean
   readonly searches: [string, readonly string[], boolean, boolean][] = []
-  readonly legacy: string[] = []
+  readonly containing: string[] = []
   readonly yielded: string[] = []
   activeCursors = 0
 
@@ -236,7 +236,7 @@ class IndexedSQLiteVFS extends SQLiteVFS {
   }
 
   override filesContaining(path: PathSpec, text: string): Promise<PathSpec[] | null> {
-    this.legacy.push(text)
+    this.containing.push(text)
     if (text.length < 3) return Promise.resolve(null)
     const rows = this.select(FIXTURE.rankSql).all(0, ftsQuery([text]), normalize(path.vfsPath)) as {
       path: string
@@ -296,7 +296,7 @@ describe('grouped search through Workspace.shell', () => {
       expect(db.searches).toHaveLength(2)
       expect(db.yielded.length).toBeLessThan(2 * 140)
       expect(db.activeCursors).toBe(0)
-      expect(db.legacy).toEqual([])
+      expect(db.containing).toEqual([])
     } finally {
       await ws.close()
       db.db.close()
@@ -350,7 +350,7 @@ describe('grouped search through Workspace.shell', () => {
         : ['transcript'],
     )
     expect(db.selects).toEqual([FIXTURE.rankSql])
-    expect([db.listings, db.reads, db.legacy]).toEqual([[], [], []])
+    expect([db.listings, db.reads, db.containing]).toEqual([[], [], []])
     expect(db.stats.filter((key) => key !== '')).toEqual([])
     expect(db.activeCursors).toBe(0)
     if (name === 'rg') {
@@ -425,7 +425,7 @@ describe('grouped search through Workspace.shell', () => {
     expect(result[2]).toBe(0)
     expect(db.searches).toEqual([['/db', texts, true, false]])
     expect(db.selects).toEqual([FIXTURE.rankSql])
-    expect([db.legacy, db.listings, db.reads]).toEqual([[], [], []])
+    expect([db.containing, db.listings, db.reads]).toEqual([[], [], []])
   })
 
   it.each(FIXTURE.regexCases)(
@@ -438,7 +438,7 @@ describe('grouped search through Workspace.shell', () => {
       const result = await shell(indexed, command)
       expect(result).toEqual(await shell(ordinary, command))
       expect(result).toEqual([stdout, '', code])
-      expect(indexed.legacy).toEqual([])
+      expect(indexed.containing).toEqual([])
       if (texts === null) {
         expect(indexed.searches).toEqual([['/db', [], false, false]])
         expect(indexed.listings.length).toBeGreaterThan(0)
@@ -452,7 +452,7 @@ describe('grouped search through Workspace.shell', () => {
     },
   )
 
-  it('narrows a declined regex search through the legacy index', async () => {
+  it('narrows a declined regex search through files_containing', async () => {
     const db = new IndexedSQLiteVFS({ decline: true })
     seedRegexDocuments(db)
     const [example] = FIXTURE.regexCases
@@ -460,7 +460,7 @@ describe('grouped search through Workspace.shell', () => {
     const [command, texts, , stdout, code] = example
     expect(await shell(db, command)).toEqual([stdout, '', code])
     expect(db.searches).toEqual([['/db', texts, false, false]])
-    expect(db.legacy).toEqual(texts)
+    expect(db.containing).toEqual(texts)
     expect([...db.reads].sort()).toEqual([
       'other',
       'regex-a',
@@ -527,33 +527,33 @@ describe('grouped search through Workspace.shell', () => {
         expect([...db.yielded].sort()).toEqual(['a', 'child/b', 'nul-hit'])
         expect(db.reads).toEqual(['payload.bin'])
       } else {
-        expect([db.searches, db.legacy]).toEqual([[['/db', [], false, false]], []])
+        expect([db.searches, db.containing]).toEqual([[['/db', [], false, false]], []])
         expect(db.reads).toContain('nul-miss')
       }
     },
   )
 
-  it('falls back to legacy on a decline and trusts an empty result', async () => {
+  it('falls back to files_containing on a decline and trusts an empty result', async () => {
     const db = new IndexedSQLiteVFS({ decline: true })
     expect(await shell(db, CASES.rg)).toEqual(await shell(new SQLiteVFS(), CASES.rg))
     expect(db.searches).toHaveLength(1)
     const terms = db.searches[0]?.[1] ?? []
     expect(terms).toEqual(['transcript', 'reconciliation'])
-    expect(db.legacy).toEqual(['cript', 'reconciliation'])
-    expect(db.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(db.legacy.length)
+    expect(db.containing).toEqual(['cript', 'reconciliation'])
+    expect(db.selects.filter((sql) => sql === FIXTURE.rankSql)).toHaveLength(db.containing.length)
 
     const empty = new IndexedSQLiteVFS()
     expect(await shell(empty, 'grep -rin absent /db')).toEqual(['', '', 1])
     expect(empty.selects).toEqual([FIXTURE.rankSql])
-    expect([empty.legacy, empty.listings, empty.reads]).toEqual([[], [], []])
+    expect([empty.containing, empty.listings, empty.reads]).toEqual([[], [], []])
   })
 
   it.each(['grep -rl signed /db', 'rg --no-ignore -q signed /db'])(
-    'skips native symlinks in legacy candidates for %s',
+    'skips native symlinks in files_containing candidates for %s',
     async (command) => {
       const db = new NativeLinkSQLiteVFS({ decline: true })
       expect(await shell(db, command)).toEqual(['', '', 1])
-      expect(db.legacy).toEqual(['signed'])
+      expect(db.containing).toEqual(['signed'])
       expect(db.reads).toEqual([])
     },
   )
@@ -561,12 +561,12 @@ describe('grouped search through Workspace.shell', () => {
   it.each([
     ['grep -rc signed /db/child /db/a', '/db/child/b:0\n/db/a:1\n'],
     ['rg signed /db/a /db/child', '/db/a:Transcript signed\n'],
-  ])('falls back to legacy without walk budget: %s', async (command, stdout) => {
+  ])('falls back to files_containing without walk budget: %s', async (command, stdout) => {
     const db = new IndexedSQLiteVFS({ decline: true })
     db.walkLimit = 0
     db.searchLimit = 4
     expect(await shell(db, command)).toEqual([stdout, '', 0])
-    expect(db.legacy).toEqual(['signed'])
+    expect(db.containing).toEqual(['signed'])
     expect(db.reads).toEqual(['a'])
   })
 
@@ -579,7 +579,7 @@ describe('grouped search through Workspace.shell', () => {
       'rg: /db/child: stopped after 0 files (walk_limit); narrow the path\n',
       2,
     ])
-    expect(db.legacy).toEqual(['it'])
+    expect(db.containing).toEqual(['it'])
     expect(db.listings).toEqual([])
     expect(db.reads).toEqual(['other'])
   })
@@ -591,7 +591,7 @@ describe('grouped search through Workspace.shell', () => {
       'grep: /db: search a word of 3 or more letters\n',
       2,
     ])
-    expect([db.legacy, db.reads]).toEqual([[], []])
+    expect([db.containing, db.reads]).toEqual([[], []])
   })
 
   // A folder only the index may search is still asked first, so the mount's
@@ -618,17 +618,17 @@ describe('grouped search through Workspace.shell', () => {
     const db = new IndexedSQLiteVFS({ decline: true })
     expect(await shell(db, `rg -il ${term} /db`)).toEqual(['/db/other\n', '', 0])
     expect(db.searches).toEqual([['/db', [term], true, false]])
-    expect(db.legacy).toEqual([hint])
+    expect(db.containing).toEqual([hint])
     // The read-ahead may fetch a folder's files before the walk enters the
     // next folder, so the backend sees them in its own order.
     expect([...db.reads].sort(compareCodePoints)).toEqual(reads)
   })
 
-  it('never sends Unicode-only grep hints to the legacy index', async () => {
+  it('never sends Unicode-only grep hints to files_containing', async () => {
     const db = new IndexedSQLiteVFS({ decline: true })
     expect(await shell(db, 'LC_ALL=C.UTF-8 grep -ril kit /db')).toEqual(['/db/other\n', '', 0])
     expect(db.searches).toEqual([['/db', ['kit'], true, false]])
-    expect(db.legacy).toEqual([])
+    expect(db.containing).toEqual([])
     expect([...db.reads].sort(compareCodePoints)).toEqual(['a', 'child/b', 'other'])
   })
 
@@ -641,7 +641,7 @@ describe('grouped search through Workspace.shell', () => {
     expect(db.yielded).toEqual(['child/b'])
     expect(db.activeCursors).toBe(0)
     expect(db.selects).toEqual([FIXTURE.rankSql])
-    expect([db.legacy, db.listings, db.reads]).toEqual([[], [], []])
+    expect([db.containing, db.listings, db.reads]).toEqual([[], [], []])
   })
 
   it('respects ignore files when the index has no tree coverage', async () => {

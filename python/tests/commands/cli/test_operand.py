@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+
 import pytest
 
 from mirage.commands.cli.operand import (
@@ -24,7 +26,8 @@ from mirage.commands.cli.operand import (
 from mirage.commands.cli.types import FlagInput
 from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue
-from mirage.types import JsonValue, PathSpec
+from mirage.types import FileStat, FileType, JsonValue, PathSpec
+from mirage.workspace.files import Files
 
 
 def _path(value: str) -> PathSpec:
@@ -99,6 +102,37 @@ async def test_ensure_dir_tolerates_a_lost_race():
     files = _Files({"/a"})
     await ensure_dir(files, _path("/a/race"))
     assert files.created == []
+
+
+@pytest.mark.asyncio
+async def test_ensure_dir_tolerates_a_parent_another_worker_just_made():
+    """A parallel download fans out over files that share parents, so two
+    workers can read the same parent as missing and then both create it.
+    The loser's EEXIST must not fail the whole gather."""
+    dirs: set[str] = set()
+
+    async def dispatch(op, spec, **kwargs):
+        path = spec.virtual
+        if op == "stat":
+            # Yield here, so the second walk probes before the first has
+            # created anything. Without it the two run to completion in
+            # turn and the race the fix exists for never happens.
+            await asyncio.sleep(0)
+            if path in dirs:
+                return FileStat(name=path, type=FileType.DIRECTORY), None
+            raise FileNotFoundError(path)
+        if op == "mkdir":
+            if path in dirs:
+                raise FileExistsError(path)
+            dirs.add(path)
+            return None, None
+        raise AssertionError(f"unexpected op {op}")
+
+    await asyncio.gather(
+        ensure_dir(Files(dispatch), _path("/work/out")),
+        ensure_dir(Files(dispatch), _path("/work/out")),
+    )
+    assert dirs == {"/work", "/work/out"}
 
 
 @pytest.mark.asyncio

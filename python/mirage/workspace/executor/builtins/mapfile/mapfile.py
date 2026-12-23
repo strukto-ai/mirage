@@ -22,8 +22,7 @@ from mirage.errors.constants import READ_FAILURES
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import line_buffer
 from mirage.io.memory import check_memory
-from mirage.io.stream import materialize
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, materialize
 from mirage.policy import PolicyDenied
 from mirage.shell.array import ShellArray, array_set
 from mirage.shell.bytes import decode_text, encode_text

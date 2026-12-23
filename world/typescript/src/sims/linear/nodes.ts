@@ -27,11 +27,11 @@ import type {
   User,
   WorkflowState,
 } from './rows.ts'
+import { isObject, obj } from '../../engine/json.ts'
 
-// The reference maps. Every one of these entities lived in a single by-id
-// dictionary in the old sim, shared by both teams, so a lookup here is
-// global on purpose: an issue on WEB pointing at a PLAT state renders that
-// state, and a reference to nothing renders null rather than failing.
+// The reference maps. A lookup here is global on purpose, not per team: an
+// issue on WEB pointing at a PLAT state renders that state, and a reference
+// to nothing renders null rather than failing.
 export interface Refs {
   teams: Map<string, Team>
   states: Map<string, WorkflowState>
@@ -42,17 +42,14 @@ export interface Refs {
 }
 
 function nodeId(node: JsonValue | undefined): string | null {
-  if (node === null || typeof node !== 'object' || Array.isArray(node)) return null
+  if (!isObject(node)) return null
   return typeof node.id === 'string' ? node.id : null
 }
 
 // One page of a connection as Linear answers one: `first` nodes, 50 unless
 // asked, after the node `after` names, and the last node's id to ask on from.
 export function connection(nodes: JsonValue[], vars?: JsonValue): JsonValue {
-  const v: Record<string, JsonValue> =
-    vars !== null && vars !== undefined && typeof vars === 'object' && !Array.isArray(vars)
-      ? vars
-      : {}
+  const v = obj(vars)
   const after = typeof v.after === 'string' ? v.after : null
   const offset = after === null ? 0 : nodes.findIndex((node) => nodeId(node) === after) + 1
   const first = typeof v.first === 'number' ? v.first : 50
@@ -69,31 +66,31 @@ export function identifierNumber(identifier: string | null): number {
   return /^[0-9]+$/.test(tail) ? Number(tail) : 0
 }
 
-export function teamRef(refs: Refs, teamId: string | null): JsonValue {
+function teamRef(refs: Refs, teamId: string | null): JsonValue {
   const team = teamId === null ? undefined : refs.teams.get(teamId)
   if (team === undefined) return null
   return { id: team.id, key: team.key, name: team.name }
 }
 
-export function stateRef(refs: Refs, stateId: string | null): JsonValue {
+function stateRef(refs: Refs, stateId: string | null): JsonValue {
   const state = stateId === null ? undefined : refs.states.get(stateId)
   if (state === undefined) return null
   return { id: state.id, name: state.name, type: state.type }
 }
 
-export function projectRef(refs: Refs, projectId: string | null): JsonValue {
+function projectRef(refs: Refs, projectId: string | null): JsonValue {
   const project = projectId === null ? undefined : refs.projects.get(projectId)
   if (project === undefined) return null
   return projectNode(project)
 }
 
-export function cycleRef(refs: Refs, cycleId: string | null): JsonValue {
+function cycleRef(refs: Refs, cycleId: string | null): JsonValue {
   const cycle = cycleId === null ? undefined : refs.cycles.get(cycleId)
   if (cycle === undefined) return null
   return cycleNode(cycle)
 }
 
-export function userRef(refs: Refs, userId: string | null): JsonValue {
+function userRef(refs: Refs, userId: string | null): JsonValue {
   const user = userId === null ? undefined : refs.users.get(userId)
   if (user === undefined) return null
   return userNode(user)
@@ -101,9 +98,9 @@ export function userRef(refs: Refs, userId: string | null): JsonValue {
 
 // An unknown label id is skipped, not rendered as null, and the list keeps
 // duplicates: it is the stored order of the issue's label list, whatever is
-// in it. An id that is not a string misses rather than matching, and one that
-// cannot be hashed raises, because the old sim looked each one up in a dict.
-export function labelRefs(refs: Refs, labelIds: JsonValue[]): JsonValue[] {
+// in it. An id that is not a string misses rather than matching, and a list
+// or an object raises (pyKey).
+function labelRefs(refs: Refs, labelIds: JsonValue[]): JsonValue[] {
   const out: JsonValue[] = []
   for (const labelId of labelIds) {
     const key = pyKey(labelId)
@@ -180,9 +177,9 @@ export function issueNode(
   }
 }
 
-// The haystack IssueSearch matches on, built the way the old sim built it:
-// three fields joined with a space, each one falling back to "" when it is
-// falsy and raising when it is truthy and not a string.
+// The haystack IssueSearch matches on is three fields joined with a space,
+// each one falling back to "" when it is falsy and raising when it is truthy
+// and not a string (pyJoinPart).
 export function issueTitle(issue: Issue): JsonValue {
   return verbatim(readRaw(issue.raw), 'title', issue.title)
 }

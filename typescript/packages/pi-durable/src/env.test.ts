@@ -65,6 +65,21 @@ describe('MirageExecutionEnv over mounts', () => {
     expect(out.join('').trim()).toBe('5')
   })
 
+  it('reads a time that names no zone as UTC, wherever the host runs', async () => {
+    const vfs = new RAMVFS()
+    const env = new MirageExecutionEnv(new Workspace({ '/': vfs }, { mode: MountMode.WRITE }))
+    getOrThrow(await env.writeFile('/a.txt', 'a', context))
+    vfs.store.modified.set('/a.txt', '2001-09-09T01:46:40.250')
+    const saved = process.env.TZ
+    process.env.TZ = 'America/Los_Angeles'
+    try {
+      expect(getOrThrow(await env.fileInfo('/a.txt', context)).mtimeMs).toBe(1_000_000_000_250)
+    } finally {
+      if (saved === undefined) delete process.env.TZ
+      else process.env.TZ = saved
+    }
+  })
+
   it('shares one id across environments over one workspace', () => {
     const ws = mkWs()
     expect(new MirageExecutionEnv(ws).id).toBe(new MirageExecutionEnv(ws, { cwd: '/x' }).id)

@@ -12,9 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, one, route } from '../../engine/index.ts'
+import { all, isObject, one, route } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
-import { LEGACY_DATASET_IDS } from './config.ts'
 import { documentDetail, documentSummary, recordJson } from './views.ts'
 import type { DocumentRow, HitRow } from './views.ts'
 
@@ -64,10 +63,6 @@ interface RetrievalOptions {
   metadataFilter?: MetadataFilter
 }
 
-function isRecord(value: JsonValue | undefined): value is Record<string, JsonValue> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function notFound(): Reply {
   return { status: 404, body: { message: 'document not found' } }
 }
@@ -78,12 +73,6 @@ function invalidParam(message: string): Reply {
 
 function datasetIdOf(ctx: Ctx): string {
   return ctx.params.datasetId ?? ''
-}
-
-function datasetScopeClause(datasetId: string): string {
-  return LEGACY_DATASET_IDS.has(datasetId)
-    ? '(datasetId = ? OR datasetId IS NULL)'
-    : 'datasetId = ?'
 }
 
 // One page of a list as Dify answers it: `page` from 1 and `limit` rows, 20
@@ -111,7 +100,7 @@ function paged<T extends JsonValue>(ctx: Ctx, rows: T[]): Reply {
 async function docsOf(ctx: Ctx, datasetId: string): Promise<DocumentRow[]> {
   return all<DocumentRow>(
     ctx.sql,
-    `${DOCUMENT} WHERE tenant = ? AND ${datasetScopeClause(datasetId)} ORDER BY seq`,
+    `${DOCUMENT} WHERE tenant = ? AND datasetId = ? ORDER BY seq`,
     ctx.tenant,
     datasetId,
   )
@@ -120,7 +109,7 @@ async function docsOf(ctx: Ctx, datasetId: string): Promise<DocumentRow[]> {
 async function docById(ctx: Ctx, datasetId: string, id: string): Promise<DocumentRow | null> {
   return one<DocumentRow>(
     ctx.sql,
-    `${DOCUMENT} WHERE tenant = ? AND id = ? AND ${datasetScopeClause(datasetId)}`,
+    `${DOCUMENT} WHERE tenant = ? AND id = ? AND datasetId = ?`,
     ctx.tenant,
     id,
     datasetId,
@@ -140,7 +129,7 @@ function parseEnabledFilter(raw: string | null): number | null | 'invalid' {
 }
 
 function parseMetadataFilter(raw: JsonValue): MetadataFilter | Reply {
-  if (!isRecord(raw)) return invalidParam('metadata_filtering_conditions must be an object')
+  if (!isObject(raw)) return invalidParam('metadata_filtering_conditions must be an object')
   const rawOp = raw.logical_operator
   let operator: 'and' | 'or' = 'and'
   if (rawOp !== undefined && rawOp !== null) {
@@ -158,7 +147,7 @@ function parseMetadataFilter(raw: JsonValue): MetadataFilter | Reply {
   }
   const conditions: MetadataCondition[] = []
   for (const item of rawConditions) {
-    if (!isRecord(item)) return invalidParam('metadata condition must be an object')
+    if (!isObject(item)) return invalidParam('metadata condition must be an object')
     if (typeof item.name !== 'string' || item.name === '') {
       return invalidParam('metadata condition name must be a non-empty string')
     }
@@ -184,7 +173,7 @@ function parseMetadataFilter(raw: JsonValue): MetadataFilter | Reply {
 function parseRetrievalOptions(raw: JsonValue | undefined): RetrievalOptions | Reply {
   const options: RetrievalOptions = { scoreThresholdEnabled: false, scoreThreshold: 0 }
   if (raw === undefined || raw === null) return options
-  if (!isRecord(raw)) return invalidParam('retrieval_model must be an object')
+  if (!isObject(raw)) return invalidParam('retrieval_model must be an object')
 
   if (raw.search_method !== undefined && raw.search_method !== null) {
     if (typeof raw.search_method !== 'string' || !SEARCH_METHODS.has(raw.search_method)) {
@@ -275,20 +264,20 @@ async function listSegments(ctx: Ctx): Promise<Reply> {
   )
 }
 
-// The lowest-seq rule in this dataset whose keywords the query contains (and
-// whose optional searchMethod pin matches), which is what an ordered if/elif
-// chain over substrings decided before these became rows. A query matching
+// Answers with the lowest-seq rule in this dataset whose keywords the query
+// contains (and whose optional searchMethod pin matches). A query matching
 // nothing answers an empty record list, not a 404.
 async function retrieve(ctx: Ctx): Promise<Reply> {
   const datasetId = datasetIdOf(ctx)
   const rawBody = ctx.json()
-  const body = isRecord(rawBody) ? rawBody : {}
+  const body = isObject(rawBody) ? rawBody : {}
   const parsed = parseRetrievalOptions(body.retrieval_model)
   if ('status' in parsed) return parsed
   const query = (typeof body.query === 'string' ? body.query : '').toLowerCase()
   const rules = all<RetrievalRuleRow>(
     ctx.sql,
-    `SELECT id, keywords, searchMethod FROM DifyRetrievalRule WHERE tenant = ? AND ${datasetScopeClause(datasetId)} ORDER BY seq`,
+    'SELECT id, keywords, searchMethod FROM DifyRetrievalRule ' +
+      'WHERE tenant = ? AND datasetId = ? ORDER BY seq',
     ctx.tenant,
     datasetId,
   )

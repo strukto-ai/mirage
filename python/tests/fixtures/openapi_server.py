@@ -21,7 +21,7 @@ from typing import Any
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from mirage.core.openapi.constants import MAX_REPLY
+from mirage.core.api.constants import MAX_REPLY
 
 TITLE = "Fixture Items"
 # Where a path ending in /moved redirects: a port nothing listens on.

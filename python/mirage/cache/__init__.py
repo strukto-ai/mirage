@@ -22,7 +22,6 @@ if TYPE_CHECKING:
     from mirage.cache.index.ram import RAMIndexCacheStore
     from mirage.cache.index.redis import RedisIndexCacheStore
     from mirage.cache.index.store import IndexCacheStore
-    from mirage.cache.lock import KeyLockMixin
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.cache.file.entry": ("CacheEntry",),
@@ -30,14 +29,12 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.cache.index.ram": ("RAMIndexCacheStore",),
     "mirage.cache.index.redis": ("RedisIndexCacheStore",),
     "mirage.cache.index.store": ("IndexCacheStore",),
-    "mirage.cache.lock": ("KeyLockMixin",),
 }
 
 __all__ = [
     "CacheEntry",
     "FileCacheMixin",
     "IndexCacheStore",
-    "KeyLockMixin",
     "RAMIndexCacheStore",
     "RedisIndexCacheStore",
 ]

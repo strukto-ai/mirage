@@ -16,7 +16,7 @@ import type { JsonValue } from '../../engine/index.ts'
 
 export interface DocumentRow {
   id: string
-  datasetId: string | null
+  datasetId: string
   name: string
   slug: string | null
   metadataName: string
@@ -61,8 +61,7 @@ export function documentDetail(doc: DocumentRow): JsonValue {
   return { ...(documentSummary(doc) as Record<string, JsonValue>), updated_at: doc.createdAt }
 }
 
-// The segment id is the document id and the score to two places, which is what
-// the python sim built and what a golden already renders.
+// The segment id is the document id and the score to two places.
 export function recordJson(hit: HitRow, doc: DocumentRow): JsonValue {
   return {
     segment: {

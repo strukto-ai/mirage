@@ -22,6 +22,7 @@ from mirage.io.stream import (
     SharedStdin,
     async_chain,
     close_quietly,
+    counted,
     discard_streams,
     drain,
     ensure_stream,
@@ -384,3 +385,22 @@ async def test_feed_ends_quietly_once_the_program_closed_its_input():
 
     await feed(_make_stream(b"a", b"b"), _closed_input, end, lambda: False)
     assert ended == []
+
+
+@pytest.mark.asyncio
+async def test_counted_counts_what_was_read_and_closes_its_source():
+    closed: list[bool] = []
+
+    async def source():
+        try:
+            yield b"ab"
+            yield b"cde"
+        finally:
+            closed.append(True)
+
+    count = [0]
+    stream = counted(source(), count)
+    assert await anext(stream) == b"ab"
+    assert (count, closed) == ([2], [])
+    await stream.aclose()
+    assert (count, closed) == ([2], [True])

@@ -124,10 +124,9 @@ class WasmExecution:
         Deserializing trusts the bytes, so a cache is used only when it
         is whole: the SHA-256 of the compiled bytes follows them, and a
         cache read back whose digest does not match (torn by a crash or
-        a power cut, or written before the digest was) is compiled
-        again. A new cache is written to a temp file beside it, synced
-        and renamed into place, so a process reading it meanwhile meets
-        the old one or the new one.
+        a power cut) is compiled again. A new cache is written to a
+        temp file beside it, synced and renamed into place, so a process
+        reading it meanwhile meets the old one or the new one.
         """
         with self._compile_lock:
             if self._closed:

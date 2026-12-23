@@ -26,6 +26,7 @@ import type { JsonValue } from '../../engine/index.ts'
 import { slackSim } from './sim.ts'
 import { matchesWords, parseQuery, withinDates } from './query.ts'
 import { fixtures } from '../../paths.ts'
+import { check, passed } from '../../testkit.ts'
 
 const FIXTURES = fixtures()
 
@@ -39,15 +40,6 @@ const CLOCK = 'selftest-clock'
 const NOON = 1707566400
 const THREAD = '1762352718.000015'
 const REPLY = '1762352873.000016'
-
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`slack selftest failed: ${name} ${detail}`)
-}
 
 function eq(name: string, got: JsonValue | undefined, want: JsonValue): void {
   const same = isDeepStrictEqual(got, want)
@@ -2414,7 +2406,7 @@ async function main(): Promise<void> {
     )
     await clocked('_world/clock', { now: new Date((NOON + 60) * 1000).toISOString() })
     eq('and both are there once it is due', await seen12(), ['same second', 'seeded'])
-    process.stdout.write(`slack selftest: ${String(checks)} checks passed\n`)
+    passed('slack')
   } finally {
     await sim.close()
   }

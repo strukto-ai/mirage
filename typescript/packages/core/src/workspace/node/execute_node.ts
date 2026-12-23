@@ -41,7 +41,8 @@ import { encodeText } from '../../shell/bytes.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import { Channel, type JobConsole } from '../../shell/console/index.ts'
 import { SIGPIPE, SIGPIPE_STATUS } from '../../shell/constants.ts'
-import { ArithError, ExitSignal, PipeClosed, ReadonlyVariableError } from '../../shell/errors.ts'
+import { ArithError, ExitSignal, ReadonlyVariableError } from '../../shell/errors.ts'
+import { PipeClosed } from '../../io/errors.ts'
 import {
   commandRedirects,
   getCaseItems,

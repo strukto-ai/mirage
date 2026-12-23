@@ -527,17 +527,6 @@ describe('ContainerRelay limits', () => {
     expect(box.procs[0]?.killed).toEqual([9])
   })
 
-  it('says a runtime with no WebSocket cannot reach a relay', async () => {
-    vi.stubGlobal('WebSocket', undefined)
-    try {
-      await expect(new RelayContainer(URL_BASE, TOKEN).start()).rejects.toThrow(
-        'this runtime has no WebSocket, which a relay needs',
-      )
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  })
-
   it('closes its sockets, the exit watch among them, when the machine closes', async () => {
     const { relay } = relayed()
     const client = new MemoryClient(relay)

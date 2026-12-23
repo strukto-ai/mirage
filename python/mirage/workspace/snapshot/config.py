@@ -23,7 +23,8 @@ from mirage.io.config import IOConfig
 from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY
 from mirage.io.network import NetworkSetting
 from mirage.policy.profile import SessionProfile
-from mirage.runtime.types import CODE_MODE, CodeMode
+from mirage.runtime.constants import CODE_MODE
+from mirage.runtime.types import CodeMode
 from mirage.types import Limit, WritePolicy
 from mirage.vfs.secrets import REDACTED_SECRET, has_redacted_secret
 from mirage.workspace.session.constants import MAX_ENV

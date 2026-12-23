@@ -144,8 +144,8 @@ class SqlRecordClient:
             RECORD_SQL["insert_new"], (self.scope, name, body, generation)
         ):
             return True
-        # A record written before generations has none stored, which
-        # counts as 0, so it is taken over the same way a new one is.
+        # A record that names no generation counts as 0, so it is taken
+        # over the same way a new one is.
         return bool(
             await self._query(
                 RECORD_SQL["update_at"],

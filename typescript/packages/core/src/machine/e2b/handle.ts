@@ -20,7 +20,7 @@ import { MachineHandle } from '../handle.ts'
 import { PIPE_TRANSPORT, type PipeTransport } from '../mixin.ts'
 import { registerMachine } from '../registry.ts'
 import type { MachinePipe, MachineStart } from '../types.ts'
-import type { OutputFn, PipeWriter, RunAnswer, RunResult } from '../../runtime/types.ts'
+import type { OutputFn, PipeWriter, RunResult } from '../../runtime/types.ts'
 import type { ConfigFields } from '../../runtime/config.ts'
 import { concat } from '../../utils/bytes.ts'
 import { checkOnPause, requireId } from '../config.ts'
@@ -210,6 +210,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
   static override readonly provider = 'e2b'
   protected override readonly pauses = true
   override readonly startsOnConnect = true
+  protected override readonly stopsByTag = true
   private sdk: E2bSdk | null = null
   private sandbox: Sandbox | null = null
   // The sandbox the config names, which is the user's; null when Mirage starts one.
@@ -748,35 +749,6 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
     if (outTail.byteLength > 0) await output(outTail)
     if (errTail.byteLength > 0) await errors(errTail)
     return { exitCode: result.exitCode }
-  }
-
-  /**
-   * Execute one shell line, under a `PROCESS` tag of its own when the
-   * caller gave none: an abort kills only the encoding shell, so an aborted
-   * line is stopped by that tag.
-   *
-   * @param line the raw shell line.
-   * @param stdin bytes piped into the line.
-   * @param env the merged environment.
-   * @param cwd the working directory, passed through verbatim.
-   * @param signal stops the line.
-   */
-  override async execLine(
-    line: string,
-    stdin: ByteSource | null,
-    env: Record<string, string>,
-    cwd: string,
-    signal?: AbortSignal,
-    bounded = false,
-  ): Promise<RunAnswer> {
-    if (env[PROCESS] !== undefined) return super.execLine(line, stdin, env, cwd, signal, bounded)
-    const tag = crypto.randomUUID().replaceAll('-', '')
-    try {
-      return await super.execLine(line, stdin, { ...env, [PROCESS]: tag }, cwd, signal, bounded)
-    } catch (error) {
-      if (signal?.aborted === true) await this.stop(tag, 15)
-      throw error
-    }
   }
 
   async openPipe(

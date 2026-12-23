@@ -12,13 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { spawn } from 'node:child_process'
-import type { ChildProcessByStdio } from 'node:child_process'
-import type { Readable } from 'node:stream'
 import { HfBucketsVFS } from '@struktoai/mirage-node'
-import { ANNOUNCE_RE } from '../../engine/announce.ts'
 import { treeEntries, treeFiles } from './wire.ts'
-import { PACKAGE, TSX, serveArgv } from '../../paths.ts'
+import { check, passed, serving, simOf } from '../../testkit.ts'
 
 // mirage reads a bucket file over paths-info and resolve rather than through
 // opendal, and stamps the download's ETag as the token stat reports. Every
@@ -28,47 +24,6 @@ import { PACKAGE, TSX, serveArgv } from '../../paths.ts'
 
 const TENANT = 'selftest-hf'
 const BUCKET = `${TENANT}/b`
-
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`hf selftest failed: ${name} ${detail}`)
-}
-
-interface Sim {
-  child: ChildProcessByStdio<null, Readable, Readable>
-  endpoint: string
-}
-
-async function launch(): Promise<Sim> {
-  const child = spawn(TSX, serveArgv('hf', '--port', '0'), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
-  })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  const first = await new Promise<string>((ok, bad) => {
-    let out = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      const nl = out.indexOf('\n')
-      if (nl !== -1) ok(out.slice(0, nl))
-    })
-    child.on('exit', (code) => {
-      bad(new Error(`sim exited ${String(code)} before announcing\n${err}`))
-    })
-  })
-  check('announce line matches ANNOUNCE_RE', ANNOUNCE_RE.test(first), first)
-  return { child, endpoint: first.split('=').slice(1).join('=') }
-}
 
 const AUTH = { Authorization: `Bearer ${TENANT}` }
 
@@ -106,7 +61,7 @@ function folderNamedFile(): void {
 
 async function main(): Promise<void> {
   folderNamedFile()
-  const sim = await launch()
+  const sim = await simOf(serving('hf'))
   try {
     const reset = await fetch(`${sim.endpoint}/reset`, {
       method: 'POST',
@@ -184,7 +139,7 @@ async function main(): Promise<void> {
     await missing.arrayBuffer()
     await vfs.close()
 
-    process.stdout.write(`hf selftest: ${String(checks)} checks passed\n`)
+    passed('hf')
   } finally {
     sim.child.kill('SIGTERM')
   }

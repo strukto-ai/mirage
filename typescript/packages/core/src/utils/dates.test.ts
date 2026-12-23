@@ -12,10 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   epochToIso,
   inMtimeWindow,
+  isoTimestamp,
   isoToEpoch,
   msToRfc3339,
   parseDateExpr,
@@ -73,6 +74,22 @@ describe('isoToEpoch', () => {
   it('floors a negative fractional epoch (parity with Python)', () => {
     expect(isoToEpoch('1969-12-31T23:59:59.500Z')).toBe(-1)
     expect(epochToIso(-0.5)).toBe('1969-12-31T23:59:59Z')
+  })
+})
+
+describe('isoTimestamp', () => {
+  it('keeps the fraction and answers null for what is no date', () => {
+    expect(isoTimestamp('2026-01-02T15:30:45.500Z')).toBe(1767367845.5)
+    for (const text of [null, undefined, '', 'not-a-date']) expect(isoTimestamp(text)).toBeNull()
+  })
+  it('hands over a bare date with no Z, which JavaScriptCore refuses', () => {
+    const parse = vi.spyOn(Date, 'parse')
+    try {
+      expect(isoTimestamp('2026-01-05')).toBe(1767571200)
+      expect(parse).toHaveBeenCalledExactlyOnceWith('2026-01-05')
+    } finally {
+      parse.mockRestore()
+    }
   })
 })
 

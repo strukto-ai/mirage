@@ -31,7 +31,6 @@ from mirage.execution.process.utils import names_machine
 from mirage.execution.types import MachineResources
 from mirage.io import IOResult
 from mirage.io.types import ByteSource, materialize
-from mirage.runtime.base import Runtime
 from mirage.runtime.constants import EXTERNAL_COMMANDS, WORKSPACE_PROVIDERS
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.bytes import decode_text, encode_text
@@ -98,15 +97,6 @@ def in_scope(scope: MachineScope, machine: str) -> bool:
     return not scope.picked and provider in WORKSPACE_PROVIDERS
 
 
-def _reach_of(runtime: RuntimeIdentity | None) -> str:
-    """How far a runtime reaches.
-
-    Args:
-        runtime (RuntimeIdentity | None): the runtime.
-    """
-    return getattr(runtime, "reach", "workspace")
-
-
 def _machine_of(runtime: RuntimeIdentity | None, host: str) -> str | None:
     """The machine a runtime runs its programs on, by id as ``ps`` shows
     it: a host program's on its ``host`` entry, else on the host; None for
@@ -116,13 +106,12 @@ def _machine_of(runtime: RuntimeIdentity | None, host: str) -> str | None:
         runtime (RuntimeIdentity | None): the runtime.
         host (str): the host's id.
     """
-    reach = _reach_of(runtime)
-    if runtime is None or reach not in ("process", "remote"):
+    if runtime is None or runtime.reach == "workspace":
         return None
-    found = Runtime.require(runtime).machine
+    found = runtime.machine
     if found is not None:
         return None if found.provider in WORKSPACE_PROVIDERS else str(found)
-    return host if reach == "process" else None
+    return host if runtime.reach == "process" else None
 
 
 def _default_machine(
@@ -159,7 +148,7 @@ def _default_engine(
     for runtime in (bindings.get(EXTERNAL_COMMANDS), *bindings.values()):
         if runtime is None:
             continue
-        machine = Runtime.require(runtime).machine
+        machine = runtime.machine
         if machine is not None and machine.provider in WORKSPACE_PROVIDERS:
             return str(machine)
         if _machine_of(runtime, host) is not None:
@@ -230,7 +219,7 @@ def machine_scope(
         for runtime in routing.bindings.values():
             shown = (
                 _machine_of(runtime, host)
-                if _reach_of(runtime) == "process"
+                if runtime is not None and runtime.reach == "process"
                 else None
             )
             if shown is not None and shown not in every:
@@ -240,7 +229,7 @@ def machine_scope(
         if workspace
         and routing is not None
         and any(
-            _reach_of(runtime) != "workspace"
+            runtime is not None and runtime.reach != "workspace"
             for runtime in routing.bindings.values()
         )
         else []
@@ -284,7 +273,7 @@ def _engine_machines() -> list[str]:
     if routing is None:
         return []
     machines = (
-        Runtime.require(runtime).machine
+        runtime.machine
         for runtime in routing.bindings.values()
         if runtime is not None
     )

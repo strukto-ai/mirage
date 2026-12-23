@@ -12,17 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
 import logging
 from typing import Any
 
 from mirage.accessor.email import EmailAccessor
 from mirage.core.email.client import (
     fetch_headers,
+    list_folders,
     list_message_uids,
     quote_string,
 )
-from mirage.core.email.folders import list_folders
 from mirage.core.email.fs.readdir import _date_bucket, _msg_filename
 from mirage.core.email.scope import NATIVE_KINDS, detect_scope
 from mirage.core.hierarchy.scope import ROOT
@@ -190,7 +189,7 @@ async def files_containing(
             continue
         try:
             folders = await list_folders(accessor)
-        except (OSError, ValueError, asyncio.TimeoutError) as exc:
+        except (OSError, ValueError) as exc:
             logger.debug("imap search failed (%s); reading every file", exc)
             return None
         scopes.extend(mounted_path(scope, f"/{name}") for name in folders)
@@ -213,7 +212,7 @@ async def files_containing(
             named = await fetch_headers(
                 accessor, folder, sorted(uids, key=int), header_only=True
             )
-        except (OSError, ValueError, asyncio.TimeoutError) as exc:
+        except (OSError, ValueError) as exc:
             logger.debug("imap search failed (%s); reading every file", exc)
             return None
         found.extend(

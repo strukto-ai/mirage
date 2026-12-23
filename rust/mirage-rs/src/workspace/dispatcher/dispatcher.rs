@@ -91,6 +91,24 @@ pub enum Errno {
     Walk,
 }
 
+impl Errno {
+    /// The error's number in each host's `WalkRefusal`.
+    pub fn code(self) -> u8 {
+        match self {
+            Errno::Enoent => 0,
+            Errno::Eacces => 1,
+            Errno::Eisdir => 2,
+            Errno::Enotdir => 3,
+            Errno::Einval => 4,
+            Errno::Eexist => 5,
+            Errno::Eloop => 6,
+            Errno::DotEnoent => 7,
+            Errno::DotEnotdir => 8,
+            Errno::Walk => 9,
+        }
+    }
+}
+
 /// One thing the host does, in order, as the walk of an op found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {

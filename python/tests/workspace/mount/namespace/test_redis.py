@@ -155,7 +155,7 @@ async def test_cas_set_stale_generation_conflicts(store):
 
 
 @pytest.mark.asyncio
-async def test_cas_set_legacy_record_counts_as_generation_zero(store):
+async def test_cas_set_record_without_generation_counts_as_zero(store):
     await store.set("s1", {"session_id": "s1", "cwd": "/old"})
     fields = {"session_id": "s1", "cwd": "/new", "generation": 1}
     assert await store.cas_set("s1", fields, 0) is True

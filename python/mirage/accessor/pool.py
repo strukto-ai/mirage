@@ -14,9 +14,10 @@
 
 import asyncio
 import logging
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Callable, Generic, TypeVar
+from typing import Generic, TypeVar
 
 logger = logging.getLogger(__name__)
 
@@ -49,10 +50,10 @@ class LoopClientCache(Generic[_T]):
     """One open client per event loop, opened once and released exactly once.
 
     A client that costs real time to build is worth keeping, but keeping it
-    turns its lifetime into this object's problem: whatever used to close at
-    the end of every operation no longer does. The whole point of this class
-    is that "opened" and "released" cannot drift apart, so every way they can
-    is answered structurally here rather than left to each call site:
+    turns its lifetime into this object's problem: no operation's end closes
+    it. The whole point of this class is that "opened" and "released" cannot
+    drift apart, so every way they can is answered structurally here rather
+    than left to each call site:
 
     - opening is serialized per loop, so two callers that both miss cannot
       each open a client and have one of them go untracked;

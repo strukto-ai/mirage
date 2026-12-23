@@ -281,9 +281,8 @@ export function notFound(kind: string, id: string): Reply {
 
 // Created ids are a per-workspace counter rather than a random uuid so the
 // battery can pin them in a golden; the leading group says what was minted.
-// The engine's Minter is configured `global`, which is the same single counter
-// the sim this replaces kept per workspace: creating a page advances the
-// number the next block would get.
+// The engine's Minter is configured `global`, one counter for every kind:
+// creating a page advances the number the next block would get.
 export function idAt(prefix: string, seq: number): string {
   return `${prefix}-0000-4000-8000-${String(seq).padStart(12, '0')}`
 }

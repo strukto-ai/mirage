@@ -13,10 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Callable, Mapping, Sequence
-from urllib.parse import quote
 
 from mirage.core.openapi.constants import JSON_MEDIA, OCTET_MEDIA
-from mirage.core.openapi.form import form_pairs, is_form, scalar
+from mirage.core.openapi.form import form_pairs, is_form
 from mirage.core.openapi.media import body_kind
 from mirage.core.openapi.types import (
     OpenAPIBinding,
@@ -24,8 +23,9 @@ from mirage.core.openapi.types import (
     OpenAPIPart,
     OpenAPIRequest,
 )
-from mirage.core.render.json import compact_json_text
+from mirage.core.render.json import compact_json_text, value_text
 from mirage.types import JsonValue
+from mirage.utils.encoding import percent_encoded
 
 
 def requires_cli(operation: OpenAPIOperation) -> bool:
@@ -230,7 +230,7 @@ def _parts_of(
             parts.extend(
                 OpenAPIPart(
                     binding.name,
-                    scalar(item).encode(),
+                    value_text(item).encode(),
                     content_type=binding.content_type,
                 )
                 for item in value
@@ -248,7 +248,7 @@ def _parts_of(
             parts.append(
                 OpenAPIPart(
                     binding.name,
-                    scalar(value).encode(),
+                    value_text(value).encode(),
                     content_type=binding.content_type,
                 )
             )
@@ -270,16 +270,6 @@ def _file_type(schema: JsonValue) -> str:
     )
 
 
-def percent_encoded(text: str) -> str:
-    """Percent-encode every byte but letters, digits and ``-._~``, RFC
-    3986's unreserved characters.
-
-    Args:
-        text (str): the text.
-    """
-    return quote(text, safe="")
-
-
 def _flat(
     value: JsonValue,
     sep: str,
@@ -291,16 +281,19 @@ def _flat(
     or with ``explode`` read ``k=v``.
     """
     if isinstance(value, list):
-        return sep.join(encode(scalar(item)) for item in value)
+        return sep.join(encode(value_text(item)) for item in value)
     if isinstance(value, dict):
         if explode:
             return sep.join(
-                f"{encode(k)}={encode(scalar(v))}" for k, v in value.items()
+                f"{encode(k)}={encode(value_text(v))}"
+                for k, v in value.items()
             )
         return sep.join(
-            encode(part) for k, v in value.items() for part in (k, scalar(v))
+            encode(part)
+            for k, v in value.items()
+            for part in (k, value_text(v))
         )
-    return encode(scalar(value))
+    return encode(value_text(value))
 
 
 def _cookie_pairs(binding: OpenAPIBinding, value: JsonValue) -> list[str]:
@@ -313,11 +306,12 @@ def _cookie_pairs(binding: OpenAPIBinding, value: JsonValue) -> list[str]:
         return [f"{binding.name}={percent_encoded(compact_json_text(value))}"]
     if binding.explode and isinstance(value, list):
         return [
-            f"{binding.name}={percent_encoded(scalar(item))}" for item in value
+            f"{binding.name}={percent_encoded(value_text(item))}"
+            for item in value
         ]
     if binding.explode and isinstance(value, dict):
         return [
-            f"{percent_encoded(key)}={percent_encoded(scalar(item))}"
+            f"{percent_encoded(key)}={percent_encoded(value_text(item))}"
             for key, item in value.items()
         ]
     return [f"{binding.name}={_flat(value, ',', False, percent_encoded)}"]
@@ -338,11 +332,11 @@ def _query_pairs(
         pairs = form_pairs({binding.name: value})
     elif binding.style == "form" and binding.explode:
         if isinstance(value, list):
-            pairs = [(binding.name, scalar(item)) for item in value]
+            pairs = [(binding.name, value_text(item)) for item in value]
         elif isinstance(value, dict):
-            pairs = [(k, scalar(v)) for k, v in value.items()]
+            pairs = [(k, value_text(v)) for k, v in value.items()]
         else:
-            pairs = [(binding.name, scalar(value))]
+            pairs = [(binding.name, value_text(value))]
     else:
         sep = {"spaceDelimited": "%20", "pipeDelimited": "%7C"}.get(
             str(binding.style), ","

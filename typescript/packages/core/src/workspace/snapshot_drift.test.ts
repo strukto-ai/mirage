@@ -156,10 +156,10 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
     const ws = build(accessor)
     await recordedDispatch(ws, 'read', '/remote/a.txt')
     const state = await toStateDict(ws)
-    expect(state.fingerprints?.length).toBe(1)
-    expect(state.fingerprints?.[0]?.path).toBe('/remote/a.txt')
-    expect(state.fingerprints?.[0]?.fingerprint).toContain('fp-')
-    expect(state.fingerprints?.[0]?.revision).toContain('rev-')
+    expect(state.fingerprints.length).toBe(1)
+    expect(state.fingerprints[0]?.path).toBe('/remote/a.txt')
+    expect(state.fingerprints[0]?.fingerprint).toContain('fp-')
+    expect(state.fingerprints[0]?.revision).toContain('rev-')
     await ws.close()
   })
 
@@ -218,7 +218,7 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
       await recordedDispatch(ws, 'read', '/remote/a.txt')
       const state = await toStateDict(ws)
       // Strip revisions so the loader queues a drift check instead of pinning.
-      state.fingerprints = (state.fingerprints ?? []).map((e) => ({
+      state.fingerprints = state.fingerprints.map((e) => ({
         path: e.path,
         mount_prefix: e.mount_prefix,
         fingerprint: e.fingerprint ?? null,
@@ -258,7 +258,7 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
     const ws = build(accessor)
     await recordedDispatch(ws, 'read', '/remote/a.txt')
     const state = await toStateDict(ws)
-    state.fingerprints = (state.fingerprints ?? []).map((e) => ({
+    state.fingerprints = state.fingerprints.map((e) => ({
       path: e.path,
       mount_prefix: e.mount_prefix,
       fingerprint: e.fingerprint ?? null,
@@ -308,7 +308,7 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
     const ws = build(accessor)
     await recordedDispatch(ws, 'read', '/remote/a.txt')
     const state = await toStateDict(ws)
-    state.fingerprints = (state.fingerprints ?? []).map((e) => ({
+    state.fingerprints = state.fingerprints.map((e) => ({
       path: e.path,
       mount_prefix: e.mount_prefix,
       fingerprint: e.fingerprint ?? null,
@@ -449,7 +449,7 @@ it.each([
       resume()
       await reading
       const before = await toStateDict(ws)
-      expect(before.fingerprints?.map((e) => e.path)).toEqual(['/remote/data/nested/file'])
+      expect(before.fingerprints.map((e) => e.path)).toEqual(['/remote/data/nested/file'])
       await recordedDispatch(ws, 'read', '/remote/data/file')
       const after = await toStateDict(ws)
       expect(after.fingerprints).toContainEqual({
@@ -458,7 +458,7 @@ it.each([
         fingerprint: fresh.blobs.get('/remote/data/file')?.fingerprint,
         revision: fresh.blobs.get('/remote/data/file')?.revision,
       })
-      expect(after.fingerprints?.map((e) => e.path)).toContain('/remote/data/nested/file')
+      expect(after.fingerprints.map((e) => e.path)).toContain('/remote/data/nested/file')
     } finally {
       resume()
       await reading

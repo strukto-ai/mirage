@@ -38,9 +38,9 @@ function parseLabelIds(raw: string | null): string[] {
 // label membership lives, so a read never has to decide which of the two to
 // believe.
 //
-// Issue.seq is renumbered across teams into one global ordinal, because the
-// old sim held every issue in one insertion-ordered dict and IssueSearch
-// pages out of it. The seeder can only count within a team's nested list.
+// Issue.seq is renumbered across teams into one global ordinal, because
+// IssueSearch pages in the order issues were made, whatever their team. The
+// seeder can only count within a team's nested list.
 //
 // A rows call writes beside the issues the tenant holds, so it resolves only
 // what a row still states that way: a label list, and a number left at 0.

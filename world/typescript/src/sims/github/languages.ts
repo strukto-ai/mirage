@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Tree } from './store.ts'
+import { basename } from '../../engine/index.ts'
 
 // Linguist's names and types for the files a fixture holds, by extension or,
 // for a file its name alone identifies, by name. Only programming and markup
@@ -83,7 +84,7 @@ const BY_NAME: Record<string, [string, Kind]> = {
 const LEFT_OUT = /(?:^|\/)(?:node_modules|vendor|third_party|docs?|Documentation)\//
 
 function kindOf(path: string): [string, Kind] | null {
-  const name = path.slice(path.lastIndexOf('/') + 1)
+  const name = basename(path)
   const named = BY_NAME[name]
   if (named !== undefined) return named
   const dot = name.lastIndexOf('.')

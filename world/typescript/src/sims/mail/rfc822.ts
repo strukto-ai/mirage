@@ -33,7 +33,7 @@ export interface MailEntry {
   attachments?: { filename: string; content: string; inline?: boolean; contentType?: string }[]
 }
 
-export function mimeTextPart(
+function mimeTextPart(
   content: string,
   filename?: string,
   options: { inline?: boolean; contentType?: string } = {},

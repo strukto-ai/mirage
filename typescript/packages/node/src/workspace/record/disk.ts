@@ -22,6 +22,7 @@ import {
   type RecordEntry,
   type RecordFields,
 } from '@struktoai/mirage-core/workspace/record/types'
+import { percentEncoded } from '@struktoai/mirage-core/utils/encoding'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.workspace.record.disk')
@@ -33,16 +34,6 @@ const LOCK_RETRY_SLEEP_SECONDS = 0.005
 const LOCK_RETRY_LIMIT = 2000
 const RECORD_IO_WORKERS = 16
 const TEMP_RETRIES = 8
-
-// Match Python's urllib quote(safe=""): percent-encode everything
-// outside the unreserved set, so both runtimes produce byte-identical
-// filenames over one shared state directory.
-export function quoteName(name: string): string {
-  return encodeURIComponent(name).replace(
-    /[!'()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
-}
 
 function isMissing(e: unknown): boolean {
   return (e as NodeJS.ErrnoException).code === 'ENOENT'
@@ -163,7 +154,7 @@ export class DiskRecordClient {
   }
 
   path(name: string): string {
-    return path.join(this.dir, `${quoteName(name)}.json`)
+    return path.join(this.dir, `${percentEncoded(name)}.json`)
   }
 
   // The token slot mirrors the S3 client's ETag but stays empty: disk

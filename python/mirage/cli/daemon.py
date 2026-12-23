@@ -153,9 +153,8 @@ def stop_cmd(
                 human=_format_stop,
             )
             return
-        except ProcessLookupError:
-            # the daemon exited between checks: that is the success condition
-            pass
+        except ProcessLookupError as e:
+            logger.debug("the daemon exited before the signal: %s", e)
     fail(
         f"daemon did not exit within {timeout}s and no live PID found",
         exit_code=2,
@@ -182,17 +181,15 @@ def restart_cmd(
             fail("Switch to a local context before restarting the daemon.")
         try:
             client.request("POST", "/v1/daemon/shutdown")
-        except httpx.RequestError:
-            # daemon not listening: fall through to the signal-based stop
-            pass
+        except httpx.RequestError as e:
+            logger.debug("the daemon did not answer the shutdown: %s", e)
         if not _wait_for_unreachable(client, timeout):
             pid = _read_pid()
             if pid and _process_alive(pid):
                 try:
                     os.kill(pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    # the process exited on its own before the signal
-                    pass
+                except ProcessLookupError as e:
+                    logger.debug("the daemon exited before the signal: %s", e)
         if eager:
             client.ensure_running()
             emit(

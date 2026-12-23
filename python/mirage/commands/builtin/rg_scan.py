@@ -273,15 +273,6 @@ class Haystack:
     logical: str | None = None
 
 
-def _entry_name(entry: str) -> str:
-    """An entry's path without the folder mark some backends append.
-
-    Args:
-        entry (str): a readdir entry.
-    """
-    return entry.rstrip("/")
-
-
 def on_other_mount(root_of: MountRoot, home: str, path: str) -> bool:
     """Whether a directory lies on another mount than the operand's.
 
@@ -777,7 +768,7 @@ class _Walker:
             self.warn(walk_error_line(chain[0][1], exc, self.parallel))
             return
         if self.sort_by_name:
-            entries = sorted(entries, key=_entry_name)
+            entries = sorted(entries, key=lambda entry: entry.rstrip("/"))
         rules = await self.rules(
             respell_one(here, base, walked), entries, stack, chain[0][1]
         )

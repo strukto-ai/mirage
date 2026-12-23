@@ -13,9 +13,16 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import functools
-from collections.abc import Awaitable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
-from typing import Callable, Protocol, TypeVar, cast, overload
+from typing import Protocol, TypeVar, cast, overload
 
 from mirage.accessor.base import Accessor
 from mirage.commands.constants import ROOT_CWD

@@ -14,7 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { AWSSMConfig, DotenvConfig, EnvConfig, OnePasswordConfig } from './config.ts'
+import { DotenvConfig, EnvConfig } from './config.ts'
+import { AWSSMConfig, OnePasswordConfig } from '@struktoai/mirage-core/secrets/config'
 
 describe('source configs', () => {
   it('all of them parse from ambient defaults', () => {

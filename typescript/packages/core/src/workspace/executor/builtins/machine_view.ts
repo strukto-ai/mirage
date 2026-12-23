@@ -24,9 +24,11 @@ import {
 import { WORKSPACE_MACHINE } from '../../../execution/process/constants.ts'
 import { namesMachine } from '../../../execution/process/utils.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
-import type { MachineName, MachineResources } from '../../../execution/types.ts'
+import type { MachineResources } from '../../../execution/types.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
+import type { Runtime } from '../../../runtime/base.ts'
 import { EXTERNAL_COMMANDS, WORKSPACE_PROVIDERS } from '../../../runtime/constants.ts'
+import type { RouteDecision } from '../../../runtime/types.ts'
 import { decodeText, encodeText } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { ExecutionNode } from '../../types.ts'
@@ -72,22 +74,17 @@ export function inScope(scope: MachineScope, machine: string): boolean {
   return !scope.picked && WORKSPACE_PROVIDERS.includes(provider)
 }
 
-function reachOf(runtime: unknown): string {
-  return (runtime as { reach?: string } | null | undefined)?.reach ?? 'workspace'
-}
-
 /**
  * The machine a runtime runs its programs on, by id as `ps` shows it: a host
  * program's on its `host` entry, else on the host; null for one that runs
  * none, or runs them in the workspace (`in_process`). Mirrors Python's
  * `_machine_of`.
  */
-function machineOf(runtime: unknown, host: string): string | null {
-  const reach = reachOf(runtime)
-  if (runtime == null || (reach !== 'process' && reach !== 'remote')) return null
-  const found = (runtime as { machine: MachineName | null }).machine
+function machineOf(runtime: Runtime | null | undefined, host: string): string | null {
+  if (runtime == null || runtime.reach === 'workspace') return null
+  const found = runtime.machine
   if (found !== null) return WORKSPACE_PROVIDERS.includes(found.provider) ? null : found.toString()
-  return reach === 'process' ? host : null
+  return runtime.reach === 'process' ? host : null
 }
 
 /**
@@ -96,7 +93,7 @@ function machineOf(runtime: unknown, host: string): string | null {
  * `_default_machine`.
  */
 function defaultMachine(
-  bindings: Record<string, unknown>,
+  bindings: RouteDecision<Runtime>['bindings'],
   every: readonly string[],
   host: string,
 ): string {
@@ -112,11 +109,12 @@ function defaultMachine(
  * `defaultMachine`'s order; null when a machine of its own comes first.
  * Mirrors Python's `_default_engine`.
  */
-function defaultEngine(bindings: Record<string, unknown>, host: string): string | null {
+function defaultEngine(bindings: RouteDecision<Runtime>['bindings'], host: string): string | null {
   for (const runtime of [bindings[EXTERNAL_COMMANDS], ...Object.values(bindings)]) {
     if (runtime == null) continue
-    const machine = (runtime as { machine?: MachineName | null }).machine
-    if (machine != null && WORKSPACE_PROVIDERS.includes(machine.provider)) return machine.toString()
+    const machine = runtime.machine
+    if (machine !== null && WORKSPACE_PROVIDERS.includes(machine.provider))
+      return machine.toString()
     if (machineOf(runtime, host) !== null) return null
   }
   return null
@@ -164,12 +162,14 @@ export function machineScope(
   const every = [...(processes.machineNames?.() ?? [])]
   const host = processes.machine.toString()
   for (const runtime of Object.values(routing?.bindings ?? {})) {
-    const shown = reachOf(runtime) === 'process' ? machineOf(runtime, host) : null
+    const shown = runtime?.reach === 'process' ? machineOf(runtime, host) : null
     if (shown !== null && !every.includes(shown)) every.push(shown)
   }
   const engines =
     workspace &&
-    Object.values(routing?.bindings ?? {}).some((runtime) => reachOf(runtime) !== 'workspace')
+    Object.values(routing?.bindings ?? {}).some(
+      (runtime) => runtime != null && runtime.reach !== 'workspace',
+    )
       ? engineMachines()
       : []
   if (name !== null) {
@@ -216,7 +216,7 @@ export function machineScope(
 function engineMachines(): string[] {
   const found: string[] = []
   for (const runtime of Object.values(getCurrentEvaluation()?.frame.routing?.bindings ?? {})) {
-    const machine = (runtime as { machine?: MachineName | null } | null | undefined)?.machine
+    const machine = runtime?.machine
     const shown =
       machine != null && WORKSPACE_PROVIDERS.includes(machine.provider) ? machine.toString() : null
     if (shown !== null && !found.includes(shown)) found.push(shown)

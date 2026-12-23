@@ -28,7 +28,7 @@ from mirage.execution.job import JobWaits
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
-from mirage.io.errors import LineEnded
+from mirage.io.errors import LineEnded, PipeClosed
 from mirage.io.pipe import CAPACITY
 from mirage.io.stream import (
     async_chain,
@@ -48,7 +48,7 @@ from mirage.shell.constants import (
     SIGPIPE_STATUS,
 )
 from mirage.shell.descriptors import Recorder
-from mirage.shell.errors import ExitSignal, PipeClosed, ReturnSignal
+from mirage.shell.errors import ExitSignal, ReturnSignal
 from mirage.shell.helpers import is_backgrounded
 from mirage.shell.node_kind import (
     PipelineScope,

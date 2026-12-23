@@ -109,12 +109,6 @@ class MirageSandboxSession(BaseSandboxSession):
         # archive also captures sibling mounts, sessions and runtime state.
         return False
 
-    async def _can_skip_snapshot_restore_on_resume(
-        self, *, is_running: bool
-    ) -> bool:
-        # Older sessions may carry a fingerprint of only the manifest tree.
-        return False
-
     def _workspace_resume_mount_skip_relpaths(self) -> set[Path]:
         """What a resume leaves before it hydrates: the SDK's own mounts
         and every workspace mount, whose root no ``rm`` can take and

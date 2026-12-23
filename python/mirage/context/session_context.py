@@ -1179,26 +1179,6 @@ def runs_in_place(
     )
 
 
-def redirect_target_judged(virtual: str) -> bool:
-    """Whether a path is a redirect target command admission already
-    judged for the statement writing it now.
-
-    The dispatcher asks this, and unlike :func:`redirect_paths_for` it
-    takes no node id, because by the time the shell writes the file the
-    node has returned and the dispatcher sees only a path. The binding is what
-    keeps that honest: it exists only while one statement's targets are
-    being written, and a statement whose targets a rule refused never
-    reaches the write at all. So a bound target is one the line was
-    admitted with, and re-deriving a verdict for it from the dispatcher, which
-    knows neither the line nor the nod it holds, can only get it wrong.
-
-    Args:
-        virtual (str): absolute virtual path of the op.
-    """
-    bound = _caller_storage.get().redirects
-    return bound is not None and any(p.virtual == virtual for p in bound[1])
-
-
 def effective_mount_mode(
     mount_prefix: str,
     mount_mode: MountMode,

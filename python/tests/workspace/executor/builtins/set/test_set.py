@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.workspace.executor.builtins.set import handle_set
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.state import seed_var

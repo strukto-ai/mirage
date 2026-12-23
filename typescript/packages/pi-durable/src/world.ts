@@ -15,7 +15,6 @@
 import type { OutputEvent } from '@struktoai/mirage-core/io/types'
 import type { MirageRemote } from '@struktoai/mirage-core/remote/client'
 import type { FileStat } from '@struktoai/mirage-core/types'
-import { gnuDirname } from '@struktoai/mirage-core/utils/path'
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 
 /**
@@ -70,25 +69,6 @@ export interface EnvWorld {
   readonly id: string
   readonly files: EnvFiles
   readonly shell: EnvShell
-}
-
-/**
- * Make a path's missing parents, as `mkdir -p` would, tolerating a racing
- * creator.
- *
- * @param files the calls to make them with.
- * @param path the path whose parents must exist.
- */
-export async function ensureParents(files: EnvFiles, path: string): Promise<void> {
-  const parent = gnuDirname(path)
-  if (parent === '/' || parent === '' || parent === '.') return
-  if (await files.exists(parent)) return
-  await ensureParents(files, parent)
-  try {
-    await files.mkdir(parent)
-  } catch (err) {
-    if (!(await files.exists(parent))) throw err
-  }
 }
 
 /**

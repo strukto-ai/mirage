@@ -28,7 +28,7 @@ import * as abort from '../utils/abort.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { RAMNamespaceStore } from './mount/namespace/ram.ts'
 import type { RecordFields } from './record/types.ts'
-import type { ExecuteResult } from './workspace/workspace.ts'
+import type { ExecuteResult } from './workspace/types.ts'
 import { Workspace } from './workspace/workspace.ts'
 
 const DEC = new TextDecoder()

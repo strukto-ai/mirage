@@ -14,6 +14,7 @@
 
 import { FaultError } from './errors.ts'
 import type { JsonValue, Reply } from './types.ts'
+import { isObject } from './json.ts'
 
 export const FAULTS_PATH = '/_world/faults'
 
@@ -196,10 +197,6 @@ export class Faults {
     this.armed.length = 0
     plans.forEach((plan, i) => this.armed.push({ plan, served: served[i] ?? 0 }))
   }
-}
-
-function isObject(v: JsonValue | undefined): v is Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 function count(v: JsonValue | undefined, field: string, min: number, max: number): number {

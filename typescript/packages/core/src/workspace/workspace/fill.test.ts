@@ -437,7 +437,7 @@ describe('fillEnv through execute', () => {
     const ws = makeWs(undefined, SessionProfile({ env: { T: { from: 'fake-snap', ref: 'r' } } }))
     const state = await toStateDict(ws)
     await ws.close()
-    const p = state.profiles?.p
+    const p = state.profiles.p
     expect(p).toBeDefined()
     if (p === undefined) return
     state.profiles = {
@@ -462,7 +462,7 @@ describe('fillEnv through execute', () => {
         expect(stdoutStr(await ws.shell('echo $TOKEN', { sessionId }))).toBe('t0\n')
       }
       const state = await toStateDict(ws)
-      expect(state.profiles?.p?.env).toEqual({ TOKEN: pointer })
+      expect(state.profiles.p?.env).toEqual({ TOKEN: pointer })
       expect(JSON.stringify([state.profiles, state.sessions])).not.toContain('t0')
     } finally {
       await ws.close()

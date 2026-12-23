@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import functools
-from typing import Callable
+from collections.abc import Callable
 
 from mirage.errors.fs import enotsup, fs_error
 from mirage.errors.types import FsCondition

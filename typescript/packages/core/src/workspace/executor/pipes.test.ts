@@ -529,11 +529,6 @@ class LeftBeforeTaking extends JobConsole {
   }
 }
 
-// The last stage wrote before the pipeline's reader left, which drops it as a
-// kernel pipe drops what its reader never read: the pipeline ends with the
-// stage's own status and its shell goes on. A line that ended beneath the
-// write ends the pipeline with it. Mirrors Python's
-// test_a_reader_that_left_drops_what_the_last_stage_wrote.
 /** A stage that writes `x` and exits 0. */
 const writesX: ExecuteNodeFn = (nd) =>
   Promise.resolve([
@@ -558,6 +553,11 @@ const pipeInto = (sink: JobConsole) =>
     sink,
   )
 
+// The last stage wrote before the pipeline's reader left, which drops it as a
+// kernel pipe drops what its reader never read: the pipeline ends with the
+// stage's own status and its shell goes on. A line that ended beneath the
+// write ends the pipeline with it. Mirrors Python's
+// test_a_reader_that_left_drops_what_the_last_stage_wrote.
 it('drops what the last stage wrote once its reader left', async () => {
   const [stdout, io] = await pipeInto(new LeftBeforeTaking(new PipeClosed()))
   expect([stdout, io.exitCode]).toEqual([null, 0])

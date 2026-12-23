@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from collections.abc import AsyncIterator
 from contextlib import aclosing
 
 from mirage.commands.builtin.utils.paths import followed_target
@@ -23,6 +22,7 @@ from mirage.commands.errors import UsageError
 from mirage.core.google.client import TokenManager, google_get_stream
 from mirage.errors.classify import classify
 from mirage.errors.posix import posix_errno, posix_phrase
+from mirage.io.stream import async_chain, counted
 from mirage.io.types import CommandOutput, IOResult, materialize
 from mirage.types import PathSpec
 from mirage.workspace.files import reader_of
@@ -107,19 +107,10 @@ async def download(
     async with aclosing(source):
         first = await anext(source, None)
         mime = headers.get("content-type", "")
-        size = 0
-
-        async def counted() -> AsyncIterator[bytes]:
-            nonlocal size
-            if first is not None:
-                size += len(first)
-                yield first
-            async for chunk in source:
-                size += len(chunk)
-                yield chunk
-
+        size = [0]
+        body = counted(async_chain([first, source]), size)
         if not mime or "application/json" in mime or "text/json" in mime:
-            raw = await materialize(counted())
+            raw = await materialize(body)
             if not raw:
                 return None, IOResult()
             try:
@@ -135,7 +126,7 @@ async def download(
             name = expected
         try:
             await ctx.vfs.dispatch(
-                "write", target, data=counted(), expected_target=expected
+                "write", target, data=body, expected_target=expected
             )
         except OSError as exc:
             condition = classify(exc)
@@ -155,7 +146,7 @@ async def download(
             )
         return render(
             {
-                "bytes": size,
+                "bytes": size[0],
                 "mimeType": mime,
                 "saved_file": name,
                 "status": "success",

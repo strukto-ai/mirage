@@ -20,7 +20,8 @@ import { RAMVFS } from '../vfs/ram/ram.ts'
 import { Channel } from '../shell/console/index.ts'
 import { MountMode } from '../types.ts'
 import { applyStateDict, toStateDict } from './snapshot/state.ts'
-import { type ExecuteResult, Workspace } from './workspace/workspace.ts'
+import { Workspace } from './workspace/workspace.ts'
+import type { ExecuteResult } from './workspace/types.ts'
 
 let tempDir: string
 

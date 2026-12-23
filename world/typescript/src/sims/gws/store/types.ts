@@ -124,7 +124,7 @@ export interface DocBody {
   revision: number
 }
 
-export interface GmailAttachment {
+interface GmailAttachment {
   attachmentId: string
   filename: string
   mimeType: string

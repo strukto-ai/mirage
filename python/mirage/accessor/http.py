@@ -24,7 +24,8 @@ from mirage.core.api.client import ApiResponse, api_request
 from mirage.core.api.config import HTTPConfig
 from mirage.core.api.constants import MAX_REPLY
 from mirage.core.api.errors import ApiError
-from mirage.core.api.grant import GrantTokenManager, encoded
+from mirage.core.api.grant import GrantTokenManager
+from mirage.utils.encoding import percent_encoded
 
 _Config = TypeVar("_Config", bound=HTTPConfig)
 
@@ -117,7 +118,9 @@ class HTTPAccessor(SessionAccessor, Generic[_Config]):
         if target.origin() != URL(self.config.base_url).origin():
             raise ValueError(f"{target} is outside base_url")
         auth_headers, auth_query = self.auth()
-        auth_pairs = [(encoded(k), encoded(v)) for k, v in auth_query]
+        auth_pairs = [
+            (percent_encoded(k), percent_encoded(v)) for k, v in auth_query
+        ]
         taken = {name for name, _ in auth_pairs}
         pairs = joined(
             [*(pair for pair in query if pair[0] not in taken), *auth_pairs]

@@ -73,23 +73,24 @@ function statOf(spec: PathSpec): Promise<FileStat> {
   return Promise.reject(enoent(spec.virtual))
 }
 
-async function find(path: PathSpec, options: FindArgs = {}): Promise<string[]> {
-  return (await collected(walkFind(path, { readdir: readdirOf, stat: statOf }, options))).flat()
+async function find(path: PathSpec, options: Partial<FindArgs> = {}): Promise<string[]> {
+  const args: FindArgs = { tree: { op: 'true' }, ...options }
+  return (await collected(walkFind(path, { readdir: readdirOf, stat: statOf }, args))).flat()
 }
 
 describe('gmail core find', () => {
   it('classifies messages and attachments as files, attachment dirs as dirs', async () => {
-    const files = await find(ROOT, { type: 'f' })
+    const files = await find(ROOT, { tree: { op: 'type', kind: 'f' } })
     expect(files).toEqual([
       '/INBOX/2026-06-01/Hello__m1/report.pdf',
       '/INBOX/2026-06-01/Hello__m1.gmail.json',
     ])
-    const dirs = await find(ROOT, { type: 'd' })
+    const dirs = await find(ROOT, { tree: { op: 'type', kind: 'd' } })
     expect(dirs).toEqual(['/INBOX', '/INBOX/2026-06-01', '/INBOX/2026-06-01/Hello__m1'])
   })
 
   it('matches message names with globs', async () => {
-    const out = await find(ROOT, { name: '*.gmail.json' })
+    const out = await find(ROOT, { tree: { op: 'name', pattern: '*.gmail.json', icase: false } })
     expect(out).toEqual(['/INBOX/2026-06-01/Hello__m1.gmail.json'])
   })
 

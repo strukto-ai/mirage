@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { one, route } from '../../engine/index.ts'
+import { headerOf, one, route } from '../../engine/index.ts'
 import type { Ctx, Route, Reply } from '../../engine/index.ts'
 import { TEXT } from './config.ts'
 
@@ -46,15 +46,13 @@ async function fixed(ctx: Ctx): Promise<Reply> {
   }
 }
 
-// aiohttp's HTTPFound, which carries a body as well as the Location header.
+// A 302 that carries a body as well as the Location header.
 function redirect(): Reply {
   return text(302, '302: Found', { Location: '/hello' })
 }
 
-function headerOf(ctx: Ctx, name: string): string {
-  const raw = ctx.headers[name]
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return one === undefined || one === '' ? '-' : one
+function shown(ctx: Ctx, name: string): string {
+  return headerOf(ctx.headers, name) ?? '-'
 }
 
 // Reports the method, one chosen header and the body back, so a case can
@@ -63,7 +61,7 @@ function echo(method: string) {
   return (ctx: Ctx): Reply => {
     const lines = [
       `method=${method}`,
-      `header=${headerOf(ctx, 'x-simworld-test')}`,
+      `header=${shown(ctx, 'x-simworld-test')}`,
       `body=${ctx.body.toString('utf8')}`,
     ]
     return text(200, `${lines.join('\n')}\n`)
@@ -79,12 +77,12 @@ function request(method: string) {
     const custom = Object.keys(ctx.headers)
       .filter((name) => name.startsWith('x-') && !name.startsWith('x-simworld-'))
       .sort()
-      .map((name) => `${name}=${headerOf(ctx, name)}`)
+      .map((name) => `${name}=${shown(ctx, name)}`)
     const lines = [
       `method=${method}`,
-      `accept=${headerOf(ctx, 'accept')}`,
-      `authorization=${headerOf(ctx, 'authorization')}`,
-      `content-type=${headerOf(ctx, 'content-type')}`,
+      `accept=${shown(ctx, 'accept')}`,
+      `authorization=${shown(ctx, 'authorization')}`,
+      `content-type=${shown(ctx, 'content-type')}`,
       ...custom,
       `body=${ctx.body.toString('utf8')}`,
     ]
@@ -100,14 +98,14 @@ function headers(ctx: Ctx): Reply {
   const lines = Object.keys(ctx.headers)
     .filter((name) => name !== 'host' && name !== 'connection' && !name.startsWith('x-simworld-'))
     .sort()
-    .map((name) => `${name}=${headerOf(ctx, name)}\n`)
+    .map((name) => `${name}=${shown(ctx, name)}\n`)
   return text(200, lines.join(''))
 }
 
 // Reports the request's content type alone, so a case can assert what -d
 // puts on the wire, and that -H replaces it rather than doubling it.
 function contentType(ctx: Ctx): Reply {
-  return text(200, `type=${headerOf(ctx, 'content-type')}\n`)
+  return text(200, `type=${shown(ctx, 'content-type')}\n`)
 }
 
 // Both hosts encode `curl -F` as application/x-www-form-urlencoded (python
@@ -126,7 +124,7 @@ function form(ctx: Ctx): Reply {
 // (node joins two of them with `; `).
 function jar(ctx: Ctx): Reply {
   const query = ctx.url.searchParams
-  const sent = headerOf(ctx, 'cookie')
+  const sent = shown(ctx, 'cookie')
   const set = query.getAll('c')
   const headers: Record<string, string | string[]> = set.length > 0 ? { 'Set-Cookie': set } : {}
   const to = query.get('to')

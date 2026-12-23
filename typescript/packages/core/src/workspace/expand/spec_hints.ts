@@ -161,10 +161,7 @@ function localSpec(
 // under the cwd.
 //
 // parseCommand classifies ignoreTokens as TEXT itself, so there is
-// nothing to override here. A by-value override used to re-null them,
-// which was both redundant and position-blind: it matched an option's
-// value as readily as a grammar token, so `find /d -name '!'` lost the
-// TEXT the parser had correctly given the pattern.
+// nothing to override here.
 // find's `-exec` is the one grammar a spec cannot state (an option whose
 // argument is a program, up to a terminator), so its words are overridden
 // to TEXT here: the rest slot would otherwise read `echo`, `{}` and `;` as

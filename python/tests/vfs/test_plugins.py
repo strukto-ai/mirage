@@ -36,8 +36,7 @@ from mirage.core.ram.fs.read import read as ram_read
 from mirage.core.ram.fs.readdir import readdir as ram_readdir
 from mirage.core.ram.fs.stat import stat as ram_stat
 from mirage.core.ram.fs.write import write as ram_write
-from mirage.io.stream import materialize
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, materialize
 from mirage.types import FileStat
 from mirage.utils.ranges import slice_window
 from mirage.vfs.ram import RAMVFS

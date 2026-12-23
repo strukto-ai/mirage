@@ -32,7 +32,6 @@ import {
   invalidRequest,
   isId,
   isListKey,
-  isObject,
   listParam,
   modelNotFound,
   ok,
@@ -42,6 +41,7 @@ import {
   unknownField,
 } from './wire.ts'
 import type { JsonObject } from './wire.ts'
+import { arr, isObject } from '../../engine/index.ts'
 
 // Ids a write creates: the kind, `New`, and the run's counter for that kind,
 // so the first record a run creates is recNew00000000001 on either host.
@@ -113,7 +113,7 @@ async function openBatch(ctx: Ctx, who: Principal, typecast: boolean): Promise<B
 }
 
 function linkIds(v: JsonValue | undefined): string[] {
-  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  return arr(v).filter((x): x is string => typeof x === 'string')
 }
 
 function touch(rec: RecordRow, now: string): void {

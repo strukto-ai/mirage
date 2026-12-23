@@ -49,8 +49,8 @@ export interface RecordClient extends Partial<RecordBulkReader & RecordBulkWrite
 }
 
 /**
- * A stored record's CAS generation; a missing record or a legacy record
- * without the field counts as 0.
+ * A stored record's CAS generation; a missing record, or one without the
+ * field, counts as 0.
  */
 export function generationOf(fields: Record<string, unknown> | null | undefined): number {
   if (fields === null || fields === undefined) return 0

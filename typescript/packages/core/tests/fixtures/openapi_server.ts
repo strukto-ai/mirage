@@ -14,7 +14,7 @@
 
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { MAX_REPLY } from '../../src/core/openapi/constants.ts'
+import { MAX_REPLY } from '../../src/core/api/constants.ts'
 
 export const TITLE = 'Fixture Items'
 /** The client `/oauth/token` takes, as basic auth, and the token it issues; a token starting `stale` is answered 401. */

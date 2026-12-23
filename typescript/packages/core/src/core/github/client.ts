@@ -20,10 +20,10 @@ import {
   apiStream,
   bodyChunks,
   loweredHeaders,
-  MAX_BODY_BYTES,
   readBytes,
   stallTimeout,
 } from '../api/client.ts'
+import { MAX_BODY_BYTES } from '../../io/memory.ts'
 import { ApiError } from '../api/errors.ts'
 import { AppTokens, appMinter, type MintedToken } from './app.ts'
 import type { GitHubAppAuth } from './config.ts'

@@ -13,10 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { all, exec, one } from '../../engine/index.ts'
+import { all, exec, isObject, one } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { DEFAULT_PAGE_CAP } from './config.ts'
-import { isObject } from './wire.ts'
 import type { JsonObject } from './wire.ts'
 import type {
   AirtableBase,
@@ -97,7 +96,7 @@ export interface TableRow {
   dirty: boolean
 }
 
-export interface BaseRow {
+interface BaseRow {
   id: string
   name: string
   permissionLevel: string
@@ -137,7 +136,7 @@ function stringList(raw: string | null): string[] | null {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : null
 }
 
-export async function pageCapOf(db: Db, tenant: string): Promise<number> {
+async function pageCapOf(db: Db, tenant: string): Promise<number> {
   const meta = one<{ pageCap: number }>(
     db,
     'SELECT pageCap FROM AirtableMeta WHERE tenant = ?',
@@ -146,7 +145,7 @@ export async function pageCapOf(db: Db, tenant: string): Promise<number> {
   return meta === null ? DEFAULT_PAGE_CAP : meta.pageCap
 }
 
-export async function usersOf(db: Db, tenant: string): Promise<Map<string, UserRow>> {
+async function usersOf(db: Db, tenant: string): Promise<Map<string, UserRow>> {
   const rows = all<UserRow>(
     db,
     'SELECT id, email, name FROM AirtableUser WHERE tenant = ? ORDER BY seq',

@@ -25,6 +25,7 @@ from mirage.commands.builtin.utils.constants import HTTP_TIMEOUT_SECONDS
 from mirage.commands.builtin.utils.cookie import CookieJar, same_origin
 from mirage.commands.builtin.utils.http import (
     HttpResponse,
+    delivered,
     http_form_request,
     http_request,
 )
@@ -40,7 +41,6 @@ from mirage.io.stream import (
     OutputStream,
     async_chain,
     close_quietly,
-    ensure_stream,
 )
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.types import PathSpec
@@ -743,20 +743,7 @@ async def curl(
         err = said(quiet, _unreachable(exc))
         return await finish(None, IOResult(exit_code=EXIT_CONNECT, stderr=err))
 
-    async def delivered() -> AsyncIterator[bytes]:
-        # The final body as it arrives, counted for -w. A transfer that
-        # breaks off keeps what came, as curl's output does.
-        try:
-            async for chunk in ensure_stream(resp.body):
-                received[0] += len(chunk)
-                yield chunk
-        except HttpConnectError as exc:
-            cut.append(exc)
-
-    # Closing it lets the connection go, whether or not it was ever read.
-    body_out = OutputStream(
-        delivered(), lambda: close_quietly(resp.body), paced=True
-    )
+    body_out = delivered(resp, received, cut)
     hops = [*resp.history, resp]
     # The first request is the one this handler built; each redirect's is
     # the one the client reports, at the URL the server named.

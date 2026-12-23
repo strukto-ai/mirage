@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncIterator
 from uuid import uuid4
 
 from mirage.accessor.machine import MachineAccessor
@@ -24,7 +23,7 @@ from mirage.core.machine.utils import (
 )
 from mirage.errors.fs import enotsup
 from mirage.io.cooperative import chunks
-from mirage.io.stream import close_quietly
+from mirage.io.stream import async_chain, close_quietly, counted
 from mirage.io.types import ByteSource
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
@@ -94,19 +93,9 @@ async def write(
         await close_quietly(data)
         raise enotsup("machine", "append" if append else "write", path)
     timer = start_op()
-    size = 0
+    size = [0]
     parts = chunks(data)
     ahead: list[bytes] = []
-
-    async def counted() -> AsyncIterator[bytes]:
-        nonlocal size
-        for part in ahead:
-            size += len(part)
-            yield part
-        async for part in parts:
-            size += len(part)
-            yield part
-
     try:
         count = len(data) if isinstance(data, bytes) else None
         if count is None:
@@ -120,9 +109,14 @@ async def write(
         command = in_folder(
             write_command(target, append, atomic, count), target, make_parent
         )
-        await run_checked(accessor, machine, command, path, counted())
+        body = counted(async_chain([*ahead, parts]), size)
+        await run_checked(accessor, machine, command, path, body)
     finally:
         await close_quietly(data)
     record(
-        "append" if append else "write", path.virtual, "machine", size, timer
+        "append" if append else "write",
+        path.virtual,
+        "machine",
+        size[0],
+        timer,
     )

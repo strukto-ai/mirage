@@ -34,6 +34,7 @@ from mirage.types import (
     CapacityResult,
     CapacityState,
     DirListing,
+    Effect,
     FileEntry,
     FileRead,
     FileSearchQuery,
@@ -42,6 +43,7 @@ from mirage.types import (
     ListingVersion,
     PathSpec,
     SearchQuery,
+    Target,
 )
 from mirage.vfs.call import vfs_call
 from mirage.vfs.capacity import StorageUsage
@@ -49,10 +51,8 @@ from mirage.vfs.constants import UNSEARCHABLE, WALK_LIMIT
 from mirage.vfs.secrets import redacted_config_dump
 from mirage.vfs.types import (
     BatchStream,
-    Effect,
     FileSearchControls,
     MountCommand,
-    Target,
     WriteResult,
 )
 

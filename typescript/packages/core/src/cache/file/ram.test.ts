@@ -301,21 +301,6 @@ describe('a fill that carries no token', () => {
   })
 })
 
-describe('isUnbounded', () => {
-  // One question, not `exists` plus a ttl lookup: a warm bounded read asks
-  // this on every serve, and a missing entry must answer false rather than
-  // reading as unbounded, or the gate would evict nothing and refuse
-  // everything.
-  it('distinguishes absent from bound-less', async () => {
-    const cache = new RAMFileCacheStore()
-    expect(await cache.isUnbounded('/absent')).toBe(false)
-    await cache.set('/no-bound', new TextEncoder().encode('x'))
-    expect(await cache.isUnbounded('/no-bound')).toBe(true)
-    await cache.set('/bounded', new TextEncoder().encode('x'), { ttl: 30 })
-    expect(await cache.isUnbounded('/bounded')).toBe(false)
-  })
-})
-
 describe('a version kept without bytes', () => {
   it('is never read', async () => {
     const c = new RAMFileCacheStore()
@@ -323,7 +308,6 @@ describe('a version kept without bytes', () => {
     expect(await c.exists('/a')).toBe(false)
     expect(await c.get('/a')).toBeNull()
     expect(await c.isFresh('/a', 'v1')).toBe(false)
-    expect(await c.isUnbounded('/a')).toBe(false)
     expect((await c.fingerprints(['/a']))[0]).toBe('v1')
     await c.set('/a', encode('read'), { fingerprint: 'v1' })
     expect(decode(await c.get('/a'))).toBe('read')

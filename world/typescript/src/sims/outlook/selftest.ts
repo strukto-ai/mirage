@@ -12,13 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { spawn } from 'node:child_process'
-import type { ChildProcessByStdio } from 'node:child_process'
-import type { Readable } from 'node:stream'
 import { ImapFlow } from 'imapflow'
 import { simpleParser } from 'mailparser'
 import { createTransport } from 'nodemailer'
-import { PACKAGE, TSX, serveArgv } from '../../paths.ts'
+import { announced, check, passed, type Server, serving, urlIn } from '../../testkit.ts'
 
 const TOKEN = 'selftest-mailbox'
 const USER = 'integ@contoso.com'
@@ -26,50 +23,18 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 type Json = Record<string, unknown>
 
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  process.stdout.write(
-    `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks)} ${name}${detail === '' ? '' : `  [${detail}]`}\n`,
-  )
-  if (!ok) throw new Error(`outlook selftest failed: ${name} ${detail}`)
-}
-
 interface Sim {
-  child: ChildProcessByStdio<null, Readable, Readable>
+  child: Server
   http: string
   imapPort: number
   smtpPort: number
 }
 
 async function launch(): Promise<Sim> {
-  const child = spawn(TSX, serveArgv('outlook', '--port', '0'), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
-  })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  const lines = await new Promise<string[]>((ok, bad) => {
-    let out = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      const got = out.split('\n').filter((one) => one !== '')
-      if (got.length >= 3) ok(got)
-    })
-    child.on('exit', (code) => {
-      bad(new Error(`sim exited ${String(code)} before announcing\n${err}`))
-    })
-  })
-  const at = (token: string): string =>
-    (lines.find((one) => one.startsWith(`${token}=`)) ?? '').split('=').slice(1).join('=')
-  const imap = at('OUTLOOK_IMAP_URL')
-  const smtp = at('OUTLOOK_SMTP_URL')
+  const child = serving('outlook')
+  const { lines } = await announced(child, 3)
+  const imap = urlIn(lines, 'OUTLOOK_IMAP_URL')
+  const smtp = urlIn(lines, 'OUTLOOK_SMTP_URL')
   check(
     'the sim announces graph first, then imap and smtp',
     lines[0]?.startsWith('OUTLOOK_URL=') === true &&
@@ -79,7 +44,7 @@ async function launch(): Promise<Sim> {
   )
   return {
     child,
-    http: at('OUTLOOK_URL'),
+    http: urlIn(lines, 'OUTLOOK_URL'),
     imapPort: Number(new URL(imap).port),
     smtpPort: Number(new URL(smtp).port),
   }
@@ -464,7 +429,7 @@ async function main(): Promise<void> {
       resetUidNext === seededUidNext,
       `${String(resetUidNext)} vs ${String(seededUidNext)}`,
     )
-    process.stdout.write(`outlook selftest: ${String(checks)} checks passed\n`)
+    passed('outlook')
   } finally {
     sim.child.kill('SIGTERM')
   }

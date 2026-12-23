@@ -528,7 +528,7 @@ def _on_a_machine(left: TSNodeLike, context: EvaluationContext) -> bool:
     if context.frame.runs_on_machine is not None:
         return context.frame.runs_on_machine(words, session, routing)
     runtime = routing.bindings.get(str(words[0]), routing.fallback)
-    return getattr(runtime, "reach", "workspace") != "workspace"
+    return runtime is not None and runtime.reach != "workspace"
 
 
 def _forked(node: TSNodeLike | None, session: SessionState) -> bool:

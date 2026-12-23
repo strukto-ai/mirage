@@ -60,7 +60,7 @@ from mirage.types import (
     PathSpec,
     StatFn,
 )
-from mirage.utils.dates import iso_timestamp, iso_to_epoch
+from mirage.utils.dates import iso_timestamp, stat_epoch
 from mirage.utils.quote import (
     DQ_BLOCKERS,
     LEADING_SPECIAL,
@@ -206,12 +206,7 @@ def _effective_mode(s: FileStat) -> int:
 
 
 def _epoch(iso: str | None) -> str:
-    if not iso:
-        return "0"
-    try:
-        return str(iso_to_epoch(iso))
-    except (ValueError, TypeError):
-        return "0"
+    return str(stat_epoch(iso) or 0)
 
 
 def _needs_escape(char: str) -> bool:

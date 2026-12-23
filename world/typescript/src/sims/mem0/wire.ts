@@ -60,7 +60,3 @@ export function floatOf(value: JsonValue, fallback: number): number {
   }
   return fallback
 }
-
-export function asObject(value: JsonValue): Record<string, JsonValue> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {}
-}

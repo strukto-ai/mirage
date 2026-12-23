@@ -27,14 +27,14 @@
 // level per boundary. That is the whole of what this repo's builder can
 // produce, and inventing more would be a MIME parser nobody exercises.
 
-export const CTE_HEADER = 'content-transfer-encoding'
-export const CT_HEADER = 'content-type'
+const CTE_HEADER = 'content-transfer-encoding'
+const CT_HEADER = 'content-type'
 
 function firstHeader(headers: Record<string, string[]>, name: string): string {
   return (headers[name] ?? [])[0] ?? ''
 }
 
-export function boundaryOf(contentType: string): string | null {
+function boundaryOf(contentType: string): string | null {
   const m = /boundary="?([^";]+)"?/i.exec(contentType)
   return m === null ? null : (m[1] ?? null)
 }
@@ -42,7 +42,7 @@ export function boundaryOf(contentType: string): string | null {
 // `=3D` style, plus soft line breaks. Written out rather than pulled from a
 // dependency because it is nine lines and the alternative is a package in the
 // integ tree for one encoding.
-export function decodeQuotedPrintable(text: string): string {
+function decodeQuotedPrintable(text: string): string {
   return text
     .replace(/=\r?\n/g, '')
     .replace(/=([0-9A-Fa-f]{2})/g, (_all, hex: string) =>
@@ -60,7 +60,7 @@ function decodePart(headers: Record<string, string[]>, body: string): string {
 // Split a multipart body on its boundary and return each part's raw text,
 // headers included. The preamble before the first boundary and the epilogue
 // after the closing one are dropped, which is what they are for.
-export function splitParts(body: string, boundary: string): string[] {
+function splitParts(body: string, boundary: string): string[] {
   const marker = `--${boundary}`
   const out: string[] = []
   for (const chunk of body.split(marker)) {

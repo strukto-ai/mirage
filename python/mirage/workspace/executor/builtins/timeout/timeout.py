@@ -49,13 +49,8 @@ from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.table import ProcessTable
 from mirage.execution.process.types import ProcessState
 from mirage.io import IOResult
-from mirage.io.stream import (
-    OutputStream,
-    ensure_stream,
-    materialize,
-    yield_bytes,
-)
-from mirage.io.types import ByteSource, OutputState
+from mirage.io.stream import OutputStream, ensure_stream, yield_bytes
+from mirage.io.types import ByteSource, OutputState, materialize
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole
 from mirage.shell.console.pipe import PipeConsole

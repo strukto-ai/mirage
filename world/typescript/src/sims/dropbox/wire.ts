@@ -14,6 +14,7 @@
 
 import { createHash } from 'node:crypto'
 import type { JsonValue, Reply } from '../../engine/index.ts'
+import { basename } from '../../engine/index.ts'
 
 export interface Item {
   path: string
@@ -41,15 +42,6 @@ export function headerJson(value: JsonValue): string {
     /[\u007f-\uffff]/g,
     (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )
-}
-
-export function basename(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1)
-}
-
-export function dirname(path: string): string {
-  const cut = path.lastIndexOf('/')
-  return cut <= 0 ? '' : path.slice(0, cut)
 }
 
 export function deletedEntry(path: string): JsonValue {
@@ -101,14 +93,4 @@ export function searchMatch(item: Item, tag: string): JsonValue {
     match_type: { '.tag': tag },
     metadata: { '.tag': 'metadata', metadata: entryFor(item) },
   }
-}
-
-// Content matches whole words, mirroring the vendor's index, so `foo` never
-// matches `foobar`. Modelling that is what lets the battery prove grep/rg
-// push-down cannot silently drop substring matches; a substring sim would
-// agree with a full scan and test nothing. Names stay substring: extra hits
-// there only over-fetch, which the local scan filters.
-export function wholeWordHit(query: string, text: string): boolean {
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`).test(text)
 }

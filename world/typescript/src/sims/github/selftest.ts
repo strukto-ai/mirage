@@ -16,10 +16,7 @@ import { searchConformance } from './search_conformance.ts'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import type { ChildProcessByStdio } from 'node:child_process'
 import { dirname, join, relative, sep } from 'node:path'
-import type { Readable } from 'node:stream'
-import { ANNOUNCE_RE } from '../../engine/announce.ts'
 import { writeFixture } from '../../engine/fixture.ts'
 import type { JsonValue } from '../../engine/types.ts'
 import { start } from '../../engine/serve.ts'
@@ -28,7 +25,9 @@ import { githubSim } from './sim.ts'
 import { blobSha } from './wire.ts'
 import { count, statementsRun } from '../../engine/sql.ts'
 import { directoryIds, repoByName, stageTree, subtreeOf, treeById } from './store.ts'
-import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
+import { fixtures } from '../../paths.ts'
+import { check, eq, passed, serving, simOf } from '../../testkit.ts'
+import { arr } from '../../engine/json.ts'
 
 const FIXTURES = fixtures()
 
@@ -42,53 +41,6 @@ const FIXTURES = fixtures()
 
 const TENANT = 'selftest-github'
 const REPO = 'integ/repo-v1'
-
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`github selftest failed: ${name} ${detail}`)
-}
-
-function eq(name: string, got: JsonValue, want: JsonValue): void {
-  const a = JSON.stringify(got)
-  const b = JSON.stringify(want)
-  check(name, a === b, a === b ? a : `got ${a} want ${b}`)
-}
-
-interface Sim {
-  child: ChildProcessByStdio<null, Readable, Readable>
-  endpoint: string
-}
-
-async function launch(): Promise<Sim> {
-  const child = spawn(TSX, serveArgv('github', '--port', '0'), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
-  })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  const first = await new Promise<string>((ok, bad) => {
-    let out = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      const nl = out.indexOf('\n')
-      if (nl !== -1) ok(out.slice(0, nl))
-    })
-    child.on('exit', (code) => {
-      bad(new Error(`sim exited ${String(code)} before announcing\n${err}`))
-    })
-  })
-  check('announce line matches ANNOUNCE_RE', ANNOUNCE_RE.test(first), first)
-  return { child, endpoint: first.split('=').slice(1).join('=') }
-}
 
 const HEADERS = {
   'x-simworld-tenant': TENANT,
@@ -3155,7 +3107,7 @@ async function indexedTrees(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const sim = await launch()
+  const sim = await simOf(serving('github'))
   const at = sim.endpoint
   try {
     await refIdentity(at)
@@ -3389,7 +3341,7 @@ async function main(): Promise<void> {
     })
     check('the ref moves', moved.status === 200, String(moved.status))
     const branchAfter = await get(`${at}/repos/${REPO}/commits?sha=task-1`)
-    const rows = Array.isArray(branchAfter) ? branchAfter : []
+    const rows = arr(branchAfter)
     check(
       'the branch history grows by one',
       rows.length === branchCount + 1,
@@ -3986,7 +3938,7 @@ async function main(): Promise<void> {
       check(`a comment is posted (${body})`, said.status === 201, String(said.status))
     }
     const thread = await get(`${at}/repos/${REPO}/issues/${issueNo}/comments`)
-    const bodies = Array.isArray(thread) ? thread.map((c) => field(c, 'body')) : []
+    const bodies = arr(thread).map((c) => field(c, 'body'))
     eq('and both come back oldest first', bodies, ['first', 'second'])
     check(
       'each carries the author a grader checks',
@@ -4006,7 +3958,9 @@ async function main(): Promise<void> {
     const found = async (q: string): Promise<JsonValue[]> => {
       const body = await get(`${at}/search/repositories?q=${encodeURIComponent(q)}`)
       const items = field(body, 'items')
-      return Array.isArray(items) ? items.map((r) => field(r, 'full_name')).sort() : []
+      return arr(items)
+        .map((r) => field(r, 'full_name'))
+        .sort()
     }
 
     eq('`user:` lists that account and no other', await found('user:integ'), [
@@ -4687,7 +4641,6 @@ async function main(): Promise<void> {
     eq('issues narrows by labels', field(narrowed, 'data'), {
       repository: { all: { totalCount: 1, nodes: [{ number: 1 }] }, labelled: { totalCount: 0 } },
     })
-    process.stdout.write(`github selftest: ${String(checks)} checks passed\n`)
   } finally {
     sim.child.kill('SIGTERM')
   }
@@ -4695,3 +4648,4 @@ async function main(): Promise<void> {
 
 await main()
 await metadataRepository()
+passed('github')

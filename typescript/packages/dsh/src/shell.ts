@@ -42,7 +42,7 @@ import { sessionView } from '@struktoai/mirage-core/workspace/session/state'
 import type {
   ExecuteOptions,
   ExecuteResult,
-} from '@struktoai/mirage-core/workspace/workspace/workspace'
+} from '@struktoai/mirage-core/workspace/workspace/types'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { type MirageClient, MirageRemoteError } from '@struktoai/mirage-core/remote/client'
 import { StreamTail, TailBuffer } from './text.ts'

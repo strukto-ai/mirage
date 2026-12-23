@@ -12,22 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, Reply } from '../../engine/index.ts'
-
-// A query option the sim does not read, refused as Graph refuses a bad one
-// rather than answered as if it were not there.
-export class QueryError extends Error {
-  readonly code: string
-
-  constructor(code: string, message: string) {
-    super(message)
-    this.code = code
-  }
-}
-
-export function badRequest(err: QueryError): Reply {
-  return { status: 400, body: { error: { code: err.code, message: err.message } } }
-}
+import type { Reply } from '../../engine/index.ts'
+import { count, QueryError, selected, type Json } from '../graph.ts'
 
 // OneNote's own answer for an id it does not hold.
 export function notFound(): Reply {
@@ -41,16 +27,6 @@ export function notFound(): Reply {
       },
     },
   }
-}
-
-export type Json = Record<string, JsonValue>
-
-export function selected(raw: string | null): string[] | null {
-  if (raw === null || raw.trim() === '') return null
-  return raw
-    .split(',')
-    .map((f) => f.trim())
-    .filter((f) => f !== '')
 }
 
 export function pick(item: Json, fields: string[] | null, expanded: Set<string>): Json {
@@ -74,14 +50,6 @@ export function expanded(raw: string | null, allowed: readonly string[]): Set<st
   return new Set(names)
 }
 
-function count(raw: string, option: string, least: number): number {
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < least) {
-    throw new QueryError('BadRequest', `Invalid ${option} value '${raw}'.`)
-  }
-  return n
-}
-
 // How many items one page answers: $top up to `most`, else `fallback`;
 // null for every item.
 export function pageSize(
@@ -92,10 +60,6 @@ export function pageSize(
   if (raw === null) return fallback
   const n = count(raw, '$top', 1)
   return most === null ? n : Math.min(n, most)
-}
-
-export function skipped(raw: string | null): number {
-  return raw === null ? 0 : count(raw, '$skip', 0)
 }
 
 export interface Order {

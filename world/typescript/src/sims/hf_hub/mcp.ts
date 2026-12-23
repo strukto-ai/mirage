@@ -20,7 +20,17 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { CallToolRequest, Tool } from '@modelcontextprotocol/sdk/types.js'
 import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { DEFAULT_TENANT, resolveIdentity, splitRunPath, bindHost } from '../../engine/index.ts'
+import {
+  arr,
+  basename,
+  DEFAULT_TENANT,
+  isObject,
+  num,
+  obj,
+  resolveIdentity,
+  splitRunPath,
+  bindHost,
+} from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply, Runtime } from '../../engine/index.ts'
 import { KINDS } from './config.ts'
 import {
@@ -147,14 +157,7 @@ function ok(reply: Reply): reply is Reply & { body: JsonValue } {
 
 function rows(reply: Reply): Record<string, JsonValue>[] {
   if (!ok(reply) || !Array.isArray(reply.body)) return []
-  return reply.body.filter(
-    (one): one is Record<string, JsonValue> =>
-      typeof one === 'object' && one !== null && !Array.isArray(one),
-  )
-}
-
-function obj(v: JsonValue | undefined): Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : {}
+  return reply.body.filter(isObject)
 }
 
 function strList(v: unknown): string[] {
@@ -204,7 +207,7 @@ async function whoamiAnswer(at: Dispatch): Promise<Answer> {
   }
   const me = obj(reply.body)
   const name = String(me.name ?? '')
-  const orgs = Array.isArray(me.orgs) ? me.orgs.map((one) => obj(one)) : []
+  const orgs = arr(me.orgs).map((one) => obj(one))
   const lines = [
     '# Hugging Face authentication',
     '',
@@ -435,10 +438,6 @@ const SORT_FIELDS: Record<string, string> = {
   likes: 'likes',
   lastModified: 'last_modified',
   trendingScore: 'trending_score',
-}
-
-function num(v: JsonValue | undefined): number {
-  return typeof v === 'number' ? v : 0
 }
 
 /**
@@ -951,7 +950,7 @@ const BINARY_SUFFIX = [
 ]
 
 function binaryName(path: string): boolean {
-  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase()
+  const name = basename(path).toLowerCase()
   return BINARY_SUFFIX.some((suffix) => name.endsWith(suffix))
 }
 
@@ -987,7 +986,7 @@ const IMAGE_MIME: Record<string, string> = {
 }
 
 function imageMime(path: string): string | undefined {
-  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase()
+  const name = basename(path).toLowerCase()
   const at = name.lastIndexOf('.')
   return at === -1 ? undefined : IMAGE_MIME[name.slice(at)]
 }
@@ -1380,7 +1379,7 @@ async function fsOne(at: Dispatch, cmd: string, args: string[], budget: Budget):
     const bound = attachArgs(rest)
     if (typeof bound !== 'number') return fsFail(bound.code, bound.message)
     const mime = imageMime(where.path)
-    const name = where.path.slice(where.path.lastIndexOf('/') + 1)
+    const name = basename(where.path)
     const unsupported = (): FsOut =>
       fsFail(
         FS_UNSUPPORTED_MEDIA,
@@ -1456,7 +1455,7 @@ async function fsOne(at: Dispatch, cmd: string, args: string[], budget: Budget):
     if (binaryName(where.path)) {
       return fsFail(
         FS_TEXT_ONLY,
-        `Refusing to cat non-text file: ${where.path.slice(where.path.lastIndexOf('/') + 1)}. ` +
+        `Refusing to cat non-text file: ${basename(where.path)}. ` +
           `The file extension or MIME type is known to be binary. ` +
           `Use ls or stat for file metadata.`,
       )
@@ -1514,7 +1513,7 @@ async function fsOne(at: Dispatch, cmd: string, args: string[], budget: Budget):
 }
 
 async function fsAnswer(at: Dispatch, args: Record<string, JsonValue>): Promise<Answer> {
-  const ops = Array.isArray(args.operations) ? args.operations.map((one) => obj(one)) : []
+  const ops = arr(args.operations).map((one) => obj(one))
   const texts: string[] = []
   const results: JsonValue[] = []
   const images: { mimeType: string; data: string }[] = []
@@ -1557,7 +1556,7 @@ async function fsAnswer(at: Dispatch, args: Record<string, JsonValue>): Promise<
 
 // ---------------------------------------------------------------- assembly
 
-export async function toolAnswer(
+async function toolAnswer(
   at: Dispatch,
   name: string,
   args: Record<string, JsonValue>,

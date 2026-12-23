@@ -20,16 +20,12 @@ from mirage.policy.errors import PolicyDenied
 
 logger = logging.getLogger(__name__)
 
-# Genuine last resort, for an error whose only signal is its message.
-# The repo's own backends no longer need it -- every rmdir refusal is
-# raised through mirage.errors.fs, which stamps the errno -- but a
-# third-party client can still hand up an untyped failure that carries
-# nothing else: SFTP 3 reports a non-empty directory as asyncssh's
-# SFTPFailure, which is not an OSError and has no code of its own, so
-# only the wording separates it from any other server-side failure.
-# The needles that duplicated a typed arm are gone: "read-only" arrives
-# as PermissionError and "no mount" as ValueError, and classify names
-# both.
+# Last resort, for an error whose only signal is its message. The repo's
+# own backends stamp an errno (mirage.errors.fs), but a third-party
+# client can hand up an untyped failure that carries nothing else: SFTP 3
+# reports a non-empty directory as asyncssh's SFTPFailure, which is not
+# an OSError and has no code of its own, so only the wording separates it
+# from any other server-side failure.
 _MESSAGE_CODES: tuple[tuple[tuple[str, ...], int], ...] = (
     (("not empty", "enotempty"), errno.ENOTEMPTY),
     (("not a directory", "enotdir"), errno.ENOTDIR),

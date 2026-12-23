@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Effect } from './types.ts'
+import { Effect } from '../types.ts'
 
 export const WALK_LIMIT = 1000
 

@@ -497,7 +497,6 @@ function escaped(text: string, more = ''): string {
   )
 }
 
-// Another workspace's runtime on the same sandbox.
 /** A machine that counts its connects and closes. */
 class Counted extends FakeMachine {
   connects = 0
@@ -514,6 +513,7 @@ class Counted extends FakeMachine {
   }
 }
 
+// Another workspace's runtime on the same sandbox.
 function sharing(sandbox: FakeMachine, mountType: MountType, name = 'box'): FakeMachine {
   const other = new FakeMachine(mountType, [], true, true, name)
   other.table = sandbox.table

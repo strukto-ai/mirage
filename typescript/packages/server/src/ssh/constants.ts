@@ -38,9 +38,6 @@ export const ACCOUNT_OPTION = 'mirage-account'
 // lines run on, the one place a forward reaches.
 export const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost'])
 
-// What a forward to any other host is refused with.
-export const FORWARD_REFUSED = 'only 127.0.0.1 and localhost are forwarded'
-
 // The relay FORWARD_LINE runs where the machine has python3: its stdin to
 // the port and the port to its stdout, ending its writes at end of input.
 export const FORWARD_RELAY_PY =

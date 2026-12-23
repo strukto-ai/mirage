@@ -16,32 +16,6 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
-from typing import Any
-
-
-class KeyLockMixin:
-    """Per-key async locking for RAM-backed cache stores.
-
-    Provides fine-grained locking so operations on different keys
-    run concurrently while same-key operations are serialized.
-
-    Only for in-process RAM stores. Redis/SQLite backends handle
-    concurrency natively and do not need this mixin.
-    """
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self._key_lock = KeyLock()
-        self._key_locks = self._key_lock._locks
-
-    def _lock_for(self, key: str) -> asyncio.Lock:
-        return self._key_lock._lock_for(key)
-
-    def _discard_lock(self, key: str) -> None:
-        self._key_locks.pop(key, None)
-
-    def _clear_locks(self) -> None:
-        self._key_locks.clear()
 
 
 class KeyHold:

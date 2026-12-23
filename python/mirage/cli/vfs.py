@@ -23,7 +23,7 @@ import httpx
 import typer
 
 from mirage.cli.client import make_client
-from mirage.cli.output import emit, error_of, handle_response
+from mirage.cli.output import emit, error_of, handle_response, write_body
 from mirage.cli.settings import SESSION, WORKSPACE, resolve_workspace
 from mirage.server.vfs_calls import (
     BYTES,
@@ -105,10 +105,7 @@ def _read_to_stdout(
                 r.read()
                 answer(r)
                 return
-            out = sys.stdout.buffer
-            for chunk in r.iter_bytes():
-                out.write(chunk)
-                out.flush()
+            write_body(r)
 
 
 def answer(r: httpx.Response) -> Any:

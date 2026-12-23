@@ -17,31 +17,19 @@ import { DEFAULT_TIMEOUT } from '../core/api/constants.ts'
 import { missingPeer } from '../utils/optional_peer.ts'
 import type { ImapFlow } from 'imapflow'
 import { judgeSocket } from '../io/web/network.ts'
-import { currentRequest, type IncomingRequest } from '../io/web/request.ts'
+import { RequestClients } from '../io/web/request.ts'
+import { getLogger } from '../utils/log.ts'
 import { accessTokenOf, type EmailConfig } from '../core/email/config.ts'
+
+const logger = getLogger('mirage.accessor.email')
 
 export class EmailAccessor extends Accessor {
   readonly config: EmailConfig
-  // The client outside any incoming request, as on Node, where one serves
-  // every call.
-  private shared: Promise<ImapFlow> | null = null
-  // An edge runtime cancels a socket with the request that opened it, so
-  // each request there keeps its own client, let go with the request.
-  private perRequest = new WeakMap<IncomingRequest, Promise<ImapFlow>>()
+  private readonly clients = new RequestClients<ImapFlow>()
 
   constructor(config: EmailConfig) {
     super()
     this.config = config
-  }
-
-  private slot(request: IncomingRequest | null): Promise<ImapFlow> | null {
-    return request === null ? this.shared : (this.perRequest.get(request) ?? null)
-  }
-
-  private setSlot(request: IncomingRequest | null, client: Promise<ImapFlow> | null): void {
-    if (request === null) this.shared = client
-    else if (client === null) this.perRequest.delete(request)
-    else this.perRequest.set(request, client)
   }
 
   /**
@@ -56,62 +44,44 @@ export class EmailAccessor extends Accessor {
     // An edge isolate opens the socket past its fetch guard, so the network
     // rule is asked here; elsewhere this is a no-op.
     judgeSocket(this.config.imapHost, this.config.imapPort)
-    const request = currentRequest()
-    let current = this.slot(request)
-    if (current === null) {
-      const pending: Promise<ImapFlow> = (async () => {
-        const mod = (await import('imapflow').catch(
-          missingPeer({ feature: 'EmailAccessor', packageName: 'imapflow' }),
-        )) as unknown as { ImapFlow: typeof ImapFlow }
-        const timeoutMs = (this.config.timeout ?? DEFAULT_TIMEOUT) * 1000
-        // An access token signs in with SASL XOAUTH2, the one OAuth mechanism
-        // Outlook offers, asked for as this connection opens.
-        const accessToken = await accessTokenOf(this.config)
-        const client = new mod.ImapFlow({
-          host: this.config.imapHost,
-          port: this.config.imapPort,
-          secure: this.config.useSsl,
-          auth:
-            accessToken === null
-              ? { user: this.config.username, pass: this.config.password ?? '' }
-              : { user: this.config.username, accessToken },
-          logger: false,
-          connectionTimeout: timeoutMs,
-          greetingTimeout: timeoutMs,
-          socketTimeout: timeoutMs,
-        })
-        const drop = (): void => {
-          if (this.slot(request) === pending) this.setSlot(request, null)
-        }
-        client.on('error', drop)
-        client.on('close', drop)
-        await client.connect()
-        return client
-      })()
-      this.setSlot(request, pending)
-      current = pending
-    }
-    try {
-      return await current
-    } catch (err) {
-      if (this.slot(request) === current) this.setSlot(request, null)
-      throw err
-    }
+    return this.clients.get((drop) => this.connect(drop))
+  }
+
+  private async connect(drop: () => void): Promise<ImapFlow> {
+    const mod = (await import('imapflow').catch(
+      missingPeer({ feature: 'EmailAccessor', packageName: 'imapflow' }),
+    )) as unknown as { ImapFlow: typeof ImapFlow }
+    const timeoutMs = (this.config.timeout ?? DEFAULT_TIMEOUT) * 1000
+    // An access token signs in with SASL XOAUTH2, the one OAuth mechanism
+    // Outlook offers, asked for as this connection opens.
+    const accessToken = await accessTokenOf(this.config)
+    const client = new mod.ImapFlow({
+      host: this.config.imapHost,
+      port: this.config.imapPort,
+      secure: this.config.useSsl,
+      auth:
+        accessToken === null
+          ? { user: this.config.username, pass: this.config.password ?? '' }
+          : { user: this.config.username, accessToken },
+      logger: false,
+      connectionTimeout: timeoutMs,
+      greetingTimeout: timeoutMs,
+      socketTimeout: timeoutMs,
+    })
+    client.on('error', drop)
+    client.on('close', drop)
+    await client.connect()
+    return client
   }
 
   override async close(): Promise<void> {
-    // Another request's client is let go: closing it from here is I/O an
-    // edge runtime refuses.
-    const request = currentRequest()
-    const current = this.slot(request)
-    this.shared = null
-    this.perRequest = new WeakMap()
+    const current = this.clients.take()
     if (current === null) return
     try {
       const c = await current
       await c.logout()
-    } catch {
-      // ignore — best-effort cleanup
+    } catch (err) {
+      logger.debug?.(`imap: closing the connection failed ${String(err)}`)
     }
   }
 }

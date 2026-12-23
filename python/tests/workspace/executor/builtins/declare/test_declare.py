@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.shell.array import make_array
 from mirage.shell.variable import VarAttr
 from mirage.workspace.evaluation import EvaluationContext

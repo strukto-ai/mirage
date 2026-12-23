@@ -18,8 +18,7 @@ import type { Decisions } from './decisions.ts'
 import type { EntryGate } from './types.ts'
 import type { Policies } from './policies.ts'
 import { postVfsGate, preVfsGate } from './policies.ts'
-import type { MountMode, PathSpec } from '../types.ts'
-import type { VfsCall } from '../vfs/types.ts'
+import type { MountMode, PathSpec, VfsCall } from '../types.ts'
 
 /** The POSIX policy boundary for dispatched filesystem operations: the
  * ordered builtin and user policies, the owning mount prefix, its

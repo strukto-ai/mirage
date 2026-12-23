@@ -12,9 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.email import EmailAccessor
-from mirage.core.email.client import list_folders as _list_folders
+import logging
+
+from mirage.core.api.errors import error_body
 
 
-async def list_folders(accessor: EmailAccessor) -> list[str]:
-    return await _list_folders(accessor)
+def test_error_body_reads_a_json_object_and_nothing_else(caplog):
+    assert error_body('{"error": "gone"}') == {"error": "gone"}
+    assert error_body("[1]") == {}
+    with caplog.at_level(logging.DEBUG, logger="mirage.core.api.errors"):
+        assert error_body("<html>s3cret</html>") == {}
+        assert error_body("[" * 100_000) == {}
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+        (logging.DEBUG, "an error body is not JSON")
+    ] * 2

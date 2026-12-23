@@ -36,9 +36,6 @@ FilterStreamFn: TypeAlias = Callable[
 ]
 
 
-# A generic builder's handler: an ordinary command handler, which reads
-# and writes only through the session's files (``command_files(ctx,
-# paths)``).
 @dataclass(frozen=True)
 class GenericCommand:
     """One generic builder: an ordinary handler, ``fn(accessor, paths,

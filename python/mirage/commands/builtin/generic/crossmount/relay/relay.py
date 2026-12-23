@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from typing import Callable
+from collections.abc import Callable
 
 from mirage.commands.builtin.generic.crossmount.constants import (
     DISPATCH_BUILDERS,

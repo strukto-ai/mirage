@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// This layer reports what the server said and never decides whether that is an
-// error: curl treats a 404 as a successful transfer (exit 0, body on stdout)
-// while wget treats it as exit 8, so the status has to reach the command. An
-// earlier version threw on !resp.ok here, which made both tools fail on any
-// 4xx and leaked 'fetch failed' onto stderr for a refused connection.
-
 import { callerSignal } from '../../../context/session_context.ts'
-import { primeStream } from '../../../io/stream.ts'
+import {
+  OutputStream,
+  closeQuietly,
+  counted,
+  ensureStream,
+  primeStream,
+} from '../../../io/stream.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { makeAbortError, mergeSignals } from '../../../utils/abort.ts'
 import { HttpConnectError, HttpTimeoutError } from '../errors.ts'
@@ -180,6 +180,12 @@ async function* streamed(
   }
 }
 
+/**
+ * Send a request and answer what the server said, never deciding whether that
+ * is an error: curl treats a 404 as a successful transfer (exit 0, body on
+ * stdout) while wget treats it as exit 8, so the status has to reach the
+ * command.
+ */
 export async function httpRequest(
   url: string,
   options: HttpRequestOptions = {},
@@ -365,4 +371,27 @@ export function httpGet(
   if (opts.signal !== undefined) options.signal = opts.signal
   if (opts.stream !== undefined) options.stream = opts.stream
   return httpRequest(url, options)
+}
+
+/**
+ * A response's body as it arrives, counted in `received`. A transfer that
+ * breaks off keeps what came, as curl's and wget's output does, and leaves the
+ * failure in `cut`, which the status reports once it ends. Closing the body
+ * lets the connection go, whether or not it was ever read. Mirrors Python's
+ * `delivered`.
+ */
+export function delivered(
+  resp: HttpResponse,
+  received: [number],
+  cut: HttpConnectError[],
+): OutputStream {
+  async function* body(): AsyncGenerator<Uint8Array> {
+    try {
+      yield* counted(ensureStream(resp.body), received)
+    } catch (err) {
+      if (!(err instanceof HttpConnectError)) throw err
+      cut.push(err)
+    }
+  }
+  return new OutputStream(body(), () => closeQuietly(resp.body), false, true)
 }

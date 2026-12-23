@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.api.constants import MAX_REPLY as MAX_REPLY
 
 # Operations one spec may select.
 MAX_OPERATIONS = 1024

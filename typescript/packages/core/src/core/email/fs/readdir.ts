@@ -20,8 +20,7 @@ import { byteLength, NAME_MAX_BYTES, sanitizeLabel } from '../../../utils/saniti
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { EmailAccessor } from '../../../accessor/email.ts'
 import type { fetchMessage } from '../client.ts'
-import { fetchHeaders, listMessageUids } from '../client.ts'
-import { listFolders } from '../folders.ts'
+import { fetchHeaders, listFolders, listMessageUids } from '../client.ts'
 import { messageJsonBytes } from '../render.ts'
 import { detectScope } from '../scope.ts'
 
@@ -97,10 +96,9 @@ function parseDate(value: string): string | null {
  *
  * The `Date:` header wins, because it is the timestamp the sender wrote
  * and the one himalaya's date conditions search on (SENTON / SENTSINCE /
- * SENTBEFORE). It is also optional, and a message without it used to
- * fall straight to the epoch, collapsing the mount's only organizing
- * axis into a single 1970 directory. IMAP's own INTERNALDATE (RFC 3501,
- * server-assigned and always present) fills that hole.
+ * SENTBEFORE). It is also optional, so a message without it files under
+ * IMAP's own INTERNALDATE (RFC 3501, server-assigned and always present)
+ * rather than in one 1970 directory.
  */
 export function dateBucket(message: Awaited<ReturnType<typeof fetchMessage>>): string {
   return parseDate(message.date) ?? parseDate(message.internalDate) ?? EPOCH_DATE

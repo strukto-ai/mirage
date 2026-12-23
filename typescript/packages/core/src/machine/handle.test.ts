@@ -272,8 +272,6 @@ function fifoOf(lines: readonly string[]): [string, string] {
   return [line, `/home/u/.mirage/fd-${named(line)}`]
 }
 
-// A box whose connection drops while it runs `train`, once the run has
-// written a line to each stream.
 /**
  * Refuses every connect, as a machine whose host is down does: no run or
  * lookup is ever sent to it.
@@ -285,6 +283,8 @@ class UnreachableBox extends RecordingMachine {
   }
 }
 
+// A box whose connection drops while it runs `train`, once the run has
+// written a line to each stream.
 class DroppedBox extends RecordingMachine {
   error: Error = new ConnectionLostError('closed by remote host')
 

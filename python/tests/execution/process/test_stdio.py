@@ -4,8 +4,8 @@ from collections.abc import AsyncIterator
 import pytest
 
 from mirage.execution.process.stdio import ProcessInput, ProcessOutput
+from mirage.io.errors import PipeClosed
 from mirage.shell.console import Channel
-from mirage.shell.errors import PipeClosed
 
 
 async def _read(stream: AsyncIterator[bytes]) -> bytes:

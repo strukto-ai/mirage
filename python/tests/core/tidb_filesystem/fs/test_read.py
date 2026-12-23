@@ -16,7 +16,7 @@ import pytest
 
 from mirage.core.tidb_filesystem.fs.read import read
 from mirage.core.tidb_filesystem.fs.stream import read_stream
-from mirage.errors.fs import OperationNotSupportedError
+from mirage.errors.types import OperationNotSupportedError
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
 

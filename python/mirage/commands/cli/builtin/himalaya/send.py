@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.email import EmailAccessor
+from mirage.commands.cli.builtin.himalaya.builder import crlf_normalized
 from mirage.commands.cli.builtin.himalaya.deliver import append_message
 from mirage.commands.cli.builtin.himalaya.flag import IMAP_FLAGS
 from mirage.commands.cli.builtin.himalaya.printer import (
@@ -30,10 +31,6 @@ from mirage.workspace.files import Files
 EMPTY_MESSAGE = "Message is empty"
 
 
-def _crlf(text: bytes) -> bytes:
-    return text.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-
-
 async def _read_message(
     vfs: Files | None,
     texts: list[str],
@@ -45,8 +42,8 @@ async def _read_message(
         if vfs is not None:
             path = PathSpec.from_str_path(inline, cwd=cwd)
             if await vfs.exists(path):
-                return _crlf(bytes(await vfs.read(path)))
-        return _crlf(inline.encode())
+                return crlf_normalized(bytes(await vfs.read(path)))
+        return crlf_normalized(inline.encode())
     return await materialize(stdin) if stdin else b""
 
 

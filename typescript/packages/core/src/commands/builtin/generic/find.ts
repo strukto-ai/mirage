@@ -16,7 +16,6 @@ import { modifiedTs } from '../../../core/generic/find.ts'
 import {
   bindTree,
   emitStartPath,
-  argsToTree,
   primeRegexes,
   printfKind,
   quitFired,
@@ -49,11 +48,9 @@ import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { readerOf } from '../../../workspace/files.ts'
 import type { SiblingReads } from '../../../workspace/planner/walk.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
-import { UsageError } from '../../errors.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { OPERAND } from '../../spec/constants.ts'
 import { FlagView } from '../../spec/flag_view.ts'
-import type { FlagValue } from '../../spec/types.ts'
 import { linksOf, stdinLink } from '../utils/links.ts'
 import { dotRefusal, linkFollow, statOrEnoent, vfsStatPath } from '../utils/paths.ts'
 
@@ -79,34 +76,31 @@ function matchedPath(row: string, root: PathSpec): PathSpec {
 // sits at depth 0 and tests as `f`, offering its own size and mtime to
 // -size, -mtime and -empty.
 //
-// Asking a backend to walk one instead is what this replaces, and every
-// backend answered differently: an object store listed the key as a
-// prefix and returned nothing, Graph 404'd on the children of a file, and
-// Box raised ENOTDIR.
+// No backend is asked to walk one, since each answers differently: an
+// object store lists the key as a prefix and returns nothing, Graph answers
+// 404 for the children of a file, and Box raises ENOTDIR.
 function startPointResults(
   root: PathSpec,
   start: FileStat,
   options: FindArgs,
   tree: PredNode,
-  usesEmpty: boolean,
-  mtimeMin: number | null,
-  mtimeMax: number | null,
   reached?: number[],
 ): string[] {
   const results: string[] = []
+  const { mtimeMin, mtimeMax } = options
   let ts: number | null = null
-  if (mtimeMin !== null || mtimeMax !== null) {
+  if (mtimeMin != null || mtimeMax != null) {
     ts = modifiedTs(start.modified ?? null)
     if (ts === null || Number.isNaN(ts)) return results
-    if (mtimeMin !== null && ts < mtimeMin) return results
-    if (mtimeMax !== null && ts > mtimeMax) return results
+    if (mtimeMin != null && ts < mtimeMin) return results
+    if (mtimeMax != null && ts > mtimeMax) return results
   } else if (treeHasTime(tree)) {
     ts = modifiedTs(start.modified ?? null)
   }
   const judged = ts === null && treeHasTime(tree) ? timeTestsFailing(tree) : tree
   emitStartPath(results, rstripSlash(root.virtual) || '/', startBasename(root.virtual), {
     kind: printfKind(start),
-    isEmpty: usesEmpty && printfKind(start) === 'f' ? start.size === 0 : usesEmpty ? false : null,
+    isEmpty: treeHasEmpty(tree) ? printfKind(start) === 'f' && start.size === 0 : null,
     exists: true,
     tree: judged,
     maxDepth: options.maxDepth ?? null,
@@ -139,33 +133,6 @@ async function missingStartDetail(
     throw err
   }
   return posixPhrase('ENOENT')
-}
-
-interface FindFlags {
-  readonly name: string | null
-  readonly type: string | null
-  readonly size: string | null
-  readonly mtime: string | null
-  readonly maxdepth: string | null
-  readonly iname: string | null
-  readonly path: string | null
-  readonly mindepth: string | null
-  readonly empty: boolean
-}
-
-function parseFlags(bag: Record<string, FlagValue>): FindFlags {
-  const fl = new FlagView(bag, specOf('find'))
-  return {
-    name: fl.asStr('name') ?? null,
-    type: fl.asStr('type') ?? null,
-    size: fl.asStr('size') ?? null,
-    mtime: fl.asStr('mtime') ?? null,
-    maxdepth: fl.asStr('maxdepth') ?? null,
-    iname: fl.asStr('iname') ?? null,
-    path: fl.asStr('path') ?? null,
-    mindepth: fl.asStr('mindepth') ?? null,
-    empty: fl.asBool('empty'),
-  }
 }
 
 /**
@@ -206,16 +173,11 @@ export function execdirRefusal(
 /**
  * Whether a walk of these options that prunes nothing can take a streamed
  * subtree read (`walkTree`): one no `-maxdepth`, `-L` or `-xdev` bounds, whose
- * expression (their predicate tree) reads no more than names, types and
+ * expression reads no more than names, types and
  * paths, so a listing's rows answer every test, and that deletes nothing as
  * it goes. Mirrors Python's `_streams`.
  */
-export function streams(
-  options: FindArgs,
-  expression: PredNode,
-  follows: boolean,
-  bounded: boolean,
-): boolean {
+export function streams(options: FindArgs, follows: boolean, bounded: boolean): boolean {
   if (follows || bounded || options.maxDepth != null) return false
   if (
     options.minSize != null ||
@@ -225,10 +187,10 @@ export function streams(
   )
     return false
   return !(
-    treeHasEmpty(expression) ||
-    treeReadsStat(expression) ||
-    treeReadsLink(expression) ||
-    treeDeletes(expression)
+    treeHasEmpty(options.tree) ||
+    treeReadsStat(options.tree) ||
+    treeReadsLink(options.tree) ||
+    treeDeletes(options.tree)
   )
 }
 
@@ -264,16 +226,7 @@ export function findGeneric(
   readsAhead?: (options: FindArgs, targets: readonly PathSpec[]) => SiblingReads,
   statPath: ReturnType<typeof vfsStatPath> = vfsStatPath(ctx.vfs),
 ): Promise<CommandFnResult> {
-  const parsed = parseFlags(ctx.flags)
   const followsOperands = startFollow(new FlagView(ctx.flags, specOf('find'))) !== Follow.NONE
-  const nameFlag = parsed.name
-  const inameFlag = parsed.iname
-  const typeFlag = parsed.type
-  const pathFlag = parsed.path
-  const maxDepthFlag = parsed.maxdepth
-  const minDepthFlag = parsed.mindepth
-  const sizeFlag = parsed.size
-  const mtimeFlag = parsed.mtime
   const targets =
     paths.length > 0
       ? paths
@@ -285,64 +238,17 @@ export function findGeneric(
             resolved: false,
           }),
         ]
-  // Passed through rather than narrowed to f/d: `-type l` is a real value
-  // (namespace symlinks), and collapsing anything else to "no filter" would
-  // make the flag form print every entry where python prints none.
-  const findType: string | null = typeFlag
-  const expr: FindExpr | null = ctx.find ?? (texts.length > 0 ? parseFindExpression(texts) : null)
-  const flagWords = [
-    ...(maxDepthFlag !== null ? ['-maxdepth', maxDepthFlag] : []),
-    ...(minDepthFlag !== null ? ['-mindepth', minDepthFlag] : []),
-    ...(sizeFlag !== null ? ['-size', sizeFlag] : []),
-    ...(mtimeFlag !== null ? ['-mtime', mtimeFlag] : []),
-  ]
-  let limits: FindExpr | null = null
-  try {
-    limits = expr === null && flagWords.length > 0 ? parseFindExpression(flagWords) : null
-  } catch (err) {
-    if (err instanceof UsageError) {
-      return Promise.resolve([
-        null,
-        new IOResult({ exitCode: 1, stderr: ENC.encode(`${err.message}\n`) }),
-      ])
-    }
-    throw err
+  const expr = ctx.find ?? parseFindExpression(texts)
+  const options: FindArgs = {
+    tree: expr.tree,
+    maxDepth: expr.maxDepth,
+    minDepth: expr.minDepth,
+    minSize: expr.minSize,
+    maxSize: expr.maxSize,
+    mtimeMin: expr.mtimeMin,
+    mtimeMax: expr.mtimeMax,
+    depthFirst: expr.depthFirst,
   }
-  const maxDepth = limits?.maxDepth ?? null
-  const minDepth = limits?.minDepth ?? null
-  const minSize = limits?.minSize ?? null
-  const maxSize = limits?.maxSize ?? null
-  const mtimeMin = limits?.mtimeMin ?? null
-  const mtimeMax = limits?.mtimeMax ?? null
-  const emptyFlag = parsed.empty
-  const effMtimeMin = expr !== null ? expr.mtimeMin : mtimeMin
-  const effMtimeMax = expr !== null ? expr.mtimeMax : mtimeMax
-  const options: FindArgs =
-    expr !== null
-      ? {
-          tree: expr.tree,
-          ...(expr.maxDepth !== null ? { maxDepth: expr.maxDepth } : {}),
-          ...(expr.minDepth !== null ? { minDepth: expr.minDepth } : {}),
-          ...(expr.minSize !== null ? { minSize: expr.minSize } : {}),
-          ...(expr.maxSize !== null ? { maxSize: expr.maxSize } : {}),
-          ...(expr.mtimeMin !== null ? { mtimeMin: expr.mtimeMin } : {}),
-          ...(expr.mtimeMax !== null ? { mtimeMax: expr.mtimeMax } : {}),
-          ...(expr.usesEmpty ? { empty: true } : {}),
-          ...(expr.depthFirst ? { depthFirst: true } : {}),
-        }
-      : {
-          name: nameFlag,
-          iname: inameFlag,
-          type: findType,
-          ...(maxDepth !== null ? { maxDepth } : {}),
-          ...(minDepth !== null ? { minDepth } : {}),
-          ...(minSize !== null ? { minSize } : {}),
-          ...(maxSize !== null ? { maxSize } : {}),
-          ...(mtimeMin !== null ? { mtimeMin } : {}),
-          ...(mtimeMax !== null ? { mtimeMax } : {}),
-          ...(pathFlag !== null ? { pathPattern: pathFlag } : {}),
-          ...(emptyFlag ? { empty: true } : {}),
-        }
   const records: PathRecord[] = []
   const io = new IOResult({ records })
   const utf8 = utf8Locale(ctx.env)
@@ -393,7 +299,7 @@ export function findGeneric(
         // `-path` matches the row as printed; stamp the operand's spelling onto
         // path nodes before the walk (#396). Bound per start point: options is
         // shared by every one of them and must stay unbound.
-        const tree = bindTree(argsToTree(options), '', root.virtual, root.rawPath)
+        const tree = bindTree(options.tree, '', root.virtual, root.rawPath)
         const rootOptions: FindArgs = { ...options, tree }
         const rootKey = rstripSlash(root.virtual) || '/'
         await primeRegexes(tree, [rootKey])
@@ -469,16 +375,7 @@ export function findGeneric(
           known = start
           if (start.type !== FileType.DIRECTORY) {
             const found: number[] = []
-            const rows = startPointResults(
-              root,
-              start,
-              rootOptions,
-              argsToTree(rootOptions),
-              expr !== null ? expr.usesEmpty : emptyFlag,
-              effMtimeMin,
-              effMtimeMax,
-              found,
-            )
+            const rows = startPointResults(root, start, options, tree, found)
             // The only row possible is the start point itself, so its display
             // path is the operand, not a key that needs rebasing.
             if (rows.length > 0) {

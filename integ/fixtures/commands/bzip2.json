@@ -67,6 +67,12 @@
         0
       ],
       ["cd /d; bzip2 --help --bogus >/dev/null 2>&1; echo rc=$?", "rc=0\n", "", 0],
+      [
+        "for f in '-8 -2' '-2 -8' -92 '-2 --best' '--best -2' '--fast -2' '--fast --best'; do echo hi | bzip2 $f | head -c 4; echo; done",
+        "BZh2\nBZh8\nBZh2\nBZh9\nBZh9\nBZh1\nBZh9\n",
+        "",
+        0
+      ],
       ["cd /d; bzip2 -x -V 2>&1 | head -1; echo rc=${PIPESTATUS[0]}", "bzip2: Bad flag `-x'\nrc=1\n", "", 0],
       ["cd /d; bzip2 --bogus -V >/dev/null 2>&1; echo rc=$?", "rc=0\n", "", 0],
       [

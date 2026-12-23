@@ -18,10 +18,6 @@
 // and defeats the registry's nominal ZodType pairing.
 import * as z from '@struktoai/mirage-core/zod'
 
-// The AWS and 1Password configs are core's, shared with the runtimes
-// that read those stores without their SDKs' node installs.
-export { AWSSMConfig, OnePasswordConfig } from '@struktoai/mirage-core/secrets/config'
-
 /**
  * Dotenv source config: `path` is the default file when a managed
  * entry's `ref` is empty; a non-empty `ref` is itself the host

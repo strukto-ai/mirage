@@ -176,7 +176,7 @@ class IndexedSQLiteVFS(SQLiteVFS):
         self.inline_cap = inline_cap
         self.metadata = metadata
         self.searches: list[tuple[str, tuple[str, ...], bool, bool]] = []
-        self.legacy: list[str] = []
+        self.containing: list[str] = []
         self.yielded: list[str] = []
         self.active_cursors = 0
 
@@ -254,7 +254,7 @@ class IndexedSQLiteVFS(SQLiteVFS):
     async def files_containing(
         self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool
     ) -> list[PathSpec] | None:
-        self.legacy.append(text)
+        self.containing.append(text)
         if len(text) < 3:
             return None
         with closing(
@@ -347,7 +347,7 @@ async def test_grouped_search_matches_the_shell_with_one_select(
         else ("transcript",)
     )
     assert db.selects == [FIXTURE["rankSql"]]
-    assert not db.listings and not db.reads and not db.legacy
+    assert not db.listings and not db.reads and not db.containing
     assert set(db.stats) <= {""}
     assert db.active_cursors == 0
     if name == "rg":
@@ -429,7 +429,7 @@ async def test_grouped_rg_uses_complete_literals(
     assert result[0] and result[2] == 0
     assert db.searches == [("/db", tuple(texts), True, False)]
     assert db.selects == [FIXTURE["rankSql"]]
-    assert not db.legacy and not db.listings and not db.reads
+    assert not db.containing and not db.listings and not db.reads
 
 
 def _seed_regex_documents(vfs: SQLiteVFS) -> None:
@@ -458,7 +458,7 @@ async def test_grouped_regex_fragments_match_the_same_scan(
     result = await _shell(indexed, command)
     assert result == await _shell(ordinary, command)
     assert result == (stdout, "", code)
-    assert not indexed.legacy
+    assert not indexed.containing
     if texts is None:
         assert indexed.searches == [("/db", (), False, False)]
         assert indexed.listings
@@ -470,13 +470,13 @@ async def test_grouped_regex_fragments_match_the_same_scan(
         assert indexed.reads == reads
 
 
-async def test_declined_regex_search_narrows_through_legacy_index() -> None:
+async def test_declined_regex_search_narrows_by_containing() -> None:
     db = IndexedSQLiteVFS(decline=True)
     _seed_regex_documents(db)
     command, texts, _, stdout, code, _ = FIXTURE["regexCases"][0]
     assert await _shell(db, command) == (stdout, "", code)
     assert db.searches == [("/db", tuple(texts), False, False)]
-    assert db.legacy == texts
+    assert db.containing == texts
     assert sorted(db.reads) == [
         "other",
         "regex-a",
@@ -557,33 +557,35 @@ async def test_rg_text_mode_keeps_misses_without_reading_them(
         assert db.reads == ["payload.bin"]
     else:
         assert db.searches == [("/db", (), False, False)]
-        assert not db.legacy
+        assert not db.containing
         assert "nul-miss" in db.reads
 
 
-async def test_decline_falls_back_to_legacy_but_empty_results_do_not() -> None:
+async def test_decline_falls_back_to_containing_but_empty_does_not() -> None:
     db = IndexedSQLiteVFS(decline=True)
     assert await _shell(db, CASES["rg"]) == await _shell(
         SQLiteVFS(), CASES["rg"]
     )
     [(_, terms, _, _)] = db.searches
     assert terms == ("transcript", "reconciliation")
-    assert db.legacy == ["cript", "reconciliation"]
-    assert db.selects.count(FIXTURE["rankSql"]) == len(db.legacy)
+    assert db.containing == ["cript", "reconciliation"]
+    assert db.selects.count(FIXTURE["rankSql"]) == len(db.containing)
 
     empty = IndexedSQLiteVFS()
     assert await _shell(empty, "grep -rin absent /db") == ("", "", 1)
     assert empty.selects == [FIXTURE["rankSql"]]
-    assert not empty.legacy and not empty.listings and not empty.reads
+    assert not empty.containing and not empty.listings and not empty.reads
 
 
 @pytest.mark.parametrize(
     "command", ["grep -rl signed /db", "rg --no-ignore -q signed /db"]
 )
-async def test_legacy_candidates_skip_native_symlinks(command: str) -> None:
+async def test_containing_candidates_skip_native_symlinks(
+    command: str,
+) -> None:
     db = NativeLinkSQLiteVFS(decline=True)
     assert await _shell(db, command) == ("", "", 1)
-    assert db.legacy == ["signed"]
+    assert db.containing == ["signed"]
     assert not db.reads
 
 
@@ -594,14 +596,14 @@ async def test_legacy_candidates_skip_native_symlinks(command: str) -> None:
         ("rg signed /db/a /db/child", "/db/a:Transcript signed\n"),
     ],
 )
-async def test_decline_falls_back_to_legacy_without_walk_budget(
+async def test_decline_falls_back_to_containing_without_walk_budget(
     command: str, stdout: str
 ) -> None:
     db = IndexedSQLiteVFS(decline=True)
     db.walk_limit = 0
     db.search_limit = 4
     assert await _shell(db, command) == (stdout, "", 0)
-    assert db.legacy == ["signed"]
+    assert db.containing == ["signed"]
     assert db.reads == ["a"]
 
 
@@ -614,7 +616,7 @@ async def test_both_indexes_decline_without_walk_budget() -> None:
         "rg: /db/child: stopped after 0 files (walk_limit); narrow the path\n",
         2,
     )
-    assert db.legacy == ["it"]
+    assert db.containing == ["it"]
     assert not db.listings and db.reads == ["other"]
 
 
@@ -625,7 +627,7 @@ async def test_a_refused_folder_gets_no_other_search() -> None:
         "grep: /db: search a word of 3 or more letters\n",
         2,
     )
-    assert db.legacy == [] and db.reads == []
+    assert db.containing == [] and db.reads == []
 
 
 @pytest.mark.parametrize(
@@ -666,18 +668,18 @@ async def test_declined_search_keeps_unicode_matches(
     db = IndexedSQLiteVFS(decline=True)
     assert await _shell(db, f"rg -il {term} /db") == ("/db/other\n", "", 0)
     assert db.searches == [("/db", (term,), True, False)]
-    assert db.legacy == [hint]
+    assert db.containing == [hint]
     # The read-ahead may fetch a folder's files before the walk enters the
     # next folder, so the backend sees them in its own order.
     assert sorted(db.reads) == reads
 
 
-async def test_grep_keeps_unicode_hints_off_the_legacy_index() -> None:
+async def test_grep_keeps_unicode_hints_off_the_containing_index() -> None:
     db = IndexedSQLiteVFS(decline=True)
     result = await _shell(db, "LC_ALL=C.UTF-8 grep -ril kit /db")
     assert result == ("/db/other\n", "", 0)
     assert db.searches == [("/db", ("kit",), True, False)]
-    assert not db.legacy
+    assert not db.containing
     assert sorted(db.reads) == ["a", "child/b", "other"]
 
 
@@ -696,7 +698,7 @@ async def test_search_bounds_candidate_metadata_across_scopes() -> None:
             assert not await result.stdout_str() and result.exit_code != 0
             assert len(db.searches) == 2
             assert len(db.yielded) < 2 * 140
-            assert db.active_cursors == 0 and not db.legacy
+            assert db.active_cursors == 0 and not db.containing
         finally:
             await ws.close()
 
@@ -707,7 +709,7 @@ async def test_a_failed_cursor_does_not_publish_or_retry_hits() -> None:
     assert not stdout and code != 0 and "search cursor failed" in stderr
     assert db.yielded == ["child/b"] and db.active_cursors == 0
     assert db.selects == [FIXTURE["rankSql"]]
-    assert not db.legacy and not db.listings and not db.reads
+    assert not db.containing and not db.listings and not db.reads
 
 
 async def test_rg_respects_ignore_files_when_the_index_has_no_tree_coverage() -> (

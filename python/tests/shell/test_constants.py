@@ -1,12 +1,5 @@
-from mirage.shell.constants import BUILTIN_GROUP, GROUP_TIER
-from mirage.shell.types import BuiltinGroup, BuiltinTier, ShellBuiltin
-
-
-def test_tier_values():
-    assert BuiltinTier.GRAMMAR == "grammar"
-    assert BuiltinTier.TOOL == "tool"
-    assert GROUP_TIER[BuiltinGroup.WORKING_DIRECTORY] is BuiltinTier.GRAMMAR
-    assert GROUP_TIER[BuiltinGroup.INTERPRETERS] is BuiltinTier.TOOL
+from mirage.shell.constants import BUILTIN_GROUP
+from mirage.shell.types import BuiltinGroup, ShellBuiltin
 
 
 def test_group_rows_cover_every_builtin():
@@ -14,8 +7,7 @@ def test_group_rows_cover_every_builtin():
     assert all(isinstance(g, BuiltinGroup) for g in BUILTIN_GROUP.values())
 
 
-def test_every_group_has_a_tier_and_a_member():
-    assert set(GROUP_TIER) == set(BuiltinGroup)
+def test_every_group_has_a_member():
     assert set(BUILTIN_GROUP.values()) == set(BuiltinGroup)
 
 
@@ -23,5 +15,3 @@ def test_group_values():
     assert BuiltinGroup.WORKING_DIRECTORY == "working-directory"
     assert BUILTIN_GROUP[ShellBuiltin.CD] is BuiltinGroup.WORKING_DIRECTORY
     assert BUILTIN_GROUP[ShellBuiltin.KILL] is BuiltinGroup.JOB_CONTROL
-    assert GROUP_TIER[BuiltinGroup.JOB_CONTROL] is BuiltinTier.TOOL
-    assert GROUP_TIER[BuiltinGroup.OUTPUT] is BuiltinTier.GRAMMAR

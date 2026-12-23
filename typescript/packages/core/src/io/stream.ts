@@ -66,6 +66,24 @@ export async function closeQuietly<T>(
 }
 
 /**
+ * `source` passed on, its bytes added up in `count`, a part's before the part
+ * goes on, and closed with this. Mirrors Python's `counted`.
+ */
+export async function* counted(
+  source: AsyncIterable<Uint8Array>,
+  count: [number],
+): AsyncGenerator<Uint8Array> {
+  try {
+    for await (const part of source) {
+      count[0] += part.byteLength
+      yield part
+    }
+  } finally {
+    await closeQuietly(source)
+  }
+}
+
+/**
  * Own producer cleanup even when its byte iterator was never started.
  * `eager` says pulling ahead reads nothing (a command with no input or file
  * operands, `seq`), so a pipe takes what fits in its buffer as a writer's

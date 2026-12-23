@@ -1587,14 +1587,6 @@ async function heldMachine(
   return [machine, words]
 }
 
-// Drop the refusal lines the command tier already wrote.
-//
-// A mount-mode refusal names the mount, not the operand, so the line the
-// node table wrote for a refused link is the very line Mount.runCommand
-// writes for the backend operands beside it on the same mount, and
-// `rm dlink file` would say it twice. Compared on the trimmed text, so a
-// trailing-newline difference between the two renderers cannot defeat
-// it. Mirrors Python's unsaid.
 /**
  * The shell's line for a unit whose held writes could not land, naming the
  * file at fault as a redirect's failure names its target. Mirrors Python's
@@ -1688,6 +1680,14 @@ async function landFailed(registry: MountRegistry, stage: Stage, unit: Caller): 
   }
 }
 
+// Drop the refusal lines the command tier already wrote.
+//
+// A mount-mode refusal names the mount, not the operand, so the line the
+// node table wrote for a refused link is the very line Mount.runCommand
+// writes for the backend operands beside it on the same mount, and
+// `rm dlink file` would say it twice. Compared on the trimmed text, so a
+// trailing-newline difference between the two renderers cannot defeat
+// it. Mirrors Python's unsaid.
 export function unsaid(lines: readonly string[], said: Uint8Array): string[] {
   if (said.byteLength === 0) return [...lines]
   const spoken = new Set(

@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { first, insert, remove, select, update } from '../../engine/index.ts'
+import { arr, first, insert, remove, select, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
 import type { Cell, Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN } from './config.ts'
 import { createIssue as createIssueRow, issueRow } from './issues.ts'
 import type { IssueRow } from './issues.ts'
-import { findWorkflowRow, runRow } from './actions.ts'
+import { findWorkflow, runRow } from './actions.ts'
 import { createPull, pullRow, recordPullReview } from './pulls.ts'
 import type { PullRow } from './pulls.ts'
 import { allRepos, kept, metaOf, nextCommentId, nextNumber, pullExtras } from './store.ts'
@@ -1180,7 +1180,7 @@ export function adminRoutes(): Route[] {
       status: 200,
       body: [
         ...kept<Record<string, JsonValue>>(ctx, `rulesets\0${repo.fullName}`).values(),
-      ].flatMap((row) => (Array.isArray(row.rules) ? row.rules : [])),
+      ].flatMap((row) => arr(row.rules)),
     })),
     repoRoute('POST', '/actions/runs/:run/cancel', async (ctx, repo) =>
       (await runRow(ctx, repo, Number(param(ctx, 'run')))) === null
@@ -1203,7 +1203,7 @@ export function adminRoutes(): Route[] {
       return { status: 204, body: null }
     }),
     repoRoute('PUT', '/actions/workflows/:workflow/enable', async (ctx, repo) => {
-      const row = await findWorkflowRow(ctx, repo, param(ctx, 'workflow'))
+      const row = await findWorkflow(ctx, repo, param(ctx, 'workflow'))
       if (row === null) return fail(404, 'Not Found')
       update(
         ctx.sql,
@@ -1214,7 +1214,7 @@ export function adminRoutes(): Route[] {
       return { status: 204, body: null }
     }),
     repoRoute('PUT', '/actions/workflows/:workflow/disable', async (ctx, repo) => {
-      const row = await findWorkflowRow(ctx, repo, param(ctx, 'workflow'))
+      const row = await findWorkflow(ctx, repo, param(ctx, 'workflow'))
       if (row === null) return fail(404, 'Not Found')
       update(
         ctx.sql,

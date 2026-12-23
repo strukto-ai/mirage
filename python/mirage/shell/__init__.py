@@ -19,24 +19,18 @@ from mirage.utils.loader import lazy_exports
 if TYPE_CHECKING:
     from mirage.shell.constants import (
         BUILTIN_GROUP,
-        GROUP_TIER,
     )
     from mirage.shell.types import (
         BuiltinGroup,
-        BuiltinTier,
         NodeType,
         RedirectKind,
         ShellBuiltin,
     )
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
-    "mirage.shell.constants": (
-        "BUILTIN_GROUP",
-        "GROUP_TIER",
-    ),
+    "mirage.shell.constants": ("BUILTIN_GROUP",),
     "mirage.shell.types": (
         "BuiltinGroup",
-        "BuiltinTier",
         "NodeType",
         "RedirectKind",
         "ShellBuiltin",
@@ -46,8 +40,6 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
 __all__ = [
     "BUILTIN_GROUP",
     "BuiltinGroup",
-    "BuiltinTier",
-    "GROUP_TIER",
     "NodeType",
     "RedirectKind",
     "ShellBuiltin",

@@ -38,7 +38,7 @@ import { isReply } from './wire/reply.ts'
 // here any more: it is ordinary fixture rows, at integ/fixtures/gws/v1/,
 // which is what a sim states declaratively. Only the two states the API
 // cannot produce are left.
-export function seedCalendars(st: GwsState, entries: JsonObj[]): void {
+function seedCalendars(st: GwsState, entries: JsonObj[]): void {
   for (const entry of entries) {
     const id = asStr(entry.id) ?? ''
     const timeZone = asStr(entry.timeZone) ?? DEFAULT_CALENDAR_TZ
@@ -116,7 +116,7 @@ function docTabsFrom(entries: JsonObj[], mint: () => string): DocTab[] {
 // of these cannot be built by driving the same API a backend speaks. It
 // therefore rides `extras`, for the same reason a secondary calendar and a
 // submitted form response do.
-export function seedDocs(st: GwsState, entries: JsonObj[]): void {
+function seedDocs(st: GwsState, entries: JsonObj[]): void {
   for (const entry of entries) {
     const name = asStr(entry.name) ?? ''
     // Through the Drive table because the documentId IS the Drive file id,
@@ -140,7 +140,7 @@ export function seedDocs(st: GwsState, entries: JsonObj[]): void {
   }
 }
 
-export function seedForms(st: GwsState, entries: JsonObj[]): void {
+function seedForms(st: GwsState, entries: JsonObj[]): void {
   for (const entry of entries) {
     const title = asStr(entry.title) ?? ''
     const documentTitle = asStr(entry.documentTitle) ?? title
@@ -162,9 +162,8 @@ export function seedForms(st: GwsState, entries: JsonObj[]): void {
   }
 }
 
-// Present but not a list is refused rather than skipped. The sim this replaces
-// threw a TypeError on `{"calendars": null}` and answered 500; seeding nothing
-// and answering `{"ok":true}` would turn that loud failure into a silent one,
+// Present but not a list is refused rather than skipped. Seeding nothing for
+// `{"calendars": null}` and answering `{"ok":true}` would be a silent failure,
 // and a harness whose seed quietly did nothing is the worst way to find out.
 // A ResetBodyError is what the engine's own reset path answers 400 for, so the
 // caller is told which field it got wrong rather than that the sim crashed.
@@ -176,7 +175,7 @@ function listField(name: string, value: JsonValue | undefined): JsonObj[] {
 
 // A contact could be created through the API, but not the profile people/me
 // is, a directory profile or an Other contact, so people seed here together.
-export function seedPeople(st: GwsState, entries: JsonObj[]): void {
+function seedPeople(st: GwsState, entries: JsonObj[]): void {
   for (const entry of entries) {
     const source = entry.source ?? 'CONTACT'
     if (!hasSource(source)) {

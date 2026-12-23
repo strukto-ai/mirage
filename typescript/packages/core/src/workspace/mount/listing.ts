@@ -19,6 +19,7 @@ import { walkKey } from '../../core/object_store/fs/readdir.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../types.ts'
+import { parent } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { WALK_ROWS } from '../planner/constants.ts'
 
@@ -33,11 +34,6 @@ export function indexKey(prefix: string, path: PathSpec): string {
   return key !== '' ? `${root}/${key}` : root || '/'
 }
 
-/** The key of the directory holding `key`; the root holds itself. */
-export function folderOf(key: string): string {
-  return key.slice(0, key.lastIndexOf('/')) || '/'
-}
-
 /**
  * Whether `key`'s folder holds a window that does not name it. A window shows
  * everything to show but proves nothing absent: a day it does not list may
@@ -45,7 +41,7 @@ export function folderOf(key: string): string {
  * `beyond_window`.
  */
 export async function beyondWindow(index: IndexCacheStore, key: string): Promise<boolean> {
-  const listing = await index.listDir(folderOf(key), key)
+  const listing = await index.listDir(parent(key), key)
   return listing.window === true && listing.entries != null && !listing.entries.includes(key)
 }
 
@@ -118,7 +114,7 @@ export async function publishListing(
  * `unproven_miss`.
  */
 export async function unprovenMiss(index: IndexCacheStore, key: string): Promise<boolean> {
-  const folder = folderOf(key)
+  const folder = parent(key)
   const listing = await index.listDir(folder, key)
   return (
     listing.entries != null &&

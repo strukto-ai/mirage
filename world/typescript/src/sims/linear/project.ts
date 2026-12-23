@@ -781,16 +781,17 @@ function evalArgumentsChecked(
 
 interface CoercedVariables {
   readonly coerced: Record<string, JsonValue>
-  readonly legacyRawVars: JsonValue | undefined
+  readonly rawVars: JsonValue | undefined
 }
 
 function coerceVariables(
   varDefs: readonly VariableDefinitionNode[],
   rawVariables: JsonValue | undefined,
 ): Result<CoercedVariables> {
-  // Preserve legacy non-object `variables` behavior (e.g. `PyError` in ops.ts).
+  // `variables` that is not an object reaches the operation as it is, which
+  // answers it by the rules in pyval.ts.
   if (rawVariables !== undefined && rawVariables !== null && !isPlainObject(rawVariables)) {
-    return ok({ coerced: nullRecord<JsonValue>(), legacyRawVars: rawVariables })
+    return ok({ coerced: nullRecord<JsonValue>(), rawVars: rawVariables })
   }
   const provided = isPlainObject(rawVariables) ? rawVariables : null
   const coerced = nullRecord<JsonValue>()
@@ -823,7 +824,7 @@ function coerceVariables(
       coerced[name] = value
     }
   }
-  return ok({ coerced, legacyRawVars: undefined })
+  return ok({ coerced, rawVars: undefined })
 }
 
 function shouldInclude(
@@ -1030,17 +1031,17 @@ async function resolveRootField(
   typeName: 'Query' | 'Mutation',
   fieldName: string,
   args: Record<string, JsonValue>,
-  legacyRawVars: JsonValue | undefined,
+  rawVars: JsonValue | undefined,
 ): Promise<ResolveOutcome> {
-  const vars: JsonValue = legacyRawVars !== undefined ? legacyRawVars : args
+  const vars: JsonValue = rawVars !== undefined ? rawVars : args
   if (typeName === 'Query') {
     switch (fieldName) {
       case 'teams':
         return unwrapDataField(await teams(ctx, vars), 'teams')
       case 'team': {
         const lookupId =
-          legacyRawVars !== undefined
-            ? idOf(pyDictOr(legacyRawVars).teamId ?? pyDictOr(legacyRawVars).id)
+          rawVars !== undefined
+            ? idOf(pyDictOr(rawVars).teamId ?? pyDictOr(rawVars).id)
             : idOf(args.id)
         const loaded = await loadTeamNode(ctx, lookupId)
         if (loaded === null) return { ok: true, value: null }
@@ -1054,8 +1055,8 @@ async function resolveRootField(
         return unwrapDataField(await teamDocuments(ctx, vars), 'documents')
       case 'issue': {
         const lookupId =
-          legacyRawVars !== undefined
-            ? idOf(pyDictOr(legacyRawVars).issueId ?? pyDictOr(legacyRawVars).id)
+          rawVars !== undefined
+            ? idOf(pyDictOr(rawVars).issueId ?? pyDictOr(rawVars).id)
             : idOf(args.id)
         const summary = await resolveIssueSummary(ctx, lookupId)
         if (summary === null) return { ok: true, value: null }
@@ -1102,15 +1103,15 @@ async function resolveObjectField(
   fieldName: string,
   source: SourceRecord,
   args: Record<string, JsonValue>,
-  legacyRawVars: JsonValue | undefined,
+  rawVars: JsonValue | undefined,
 ): Promise<ResolveOutcome> {
   if (objectType.name === 'Query' || objectType.name === 'Mutation') {
-    return resolveRootField(ctx, objectType.name, fieldName, args, legacyRawVars)
+    return resolveRootField(ctx, objectType.name, fieldName, args, rawVars)
   }
 
   if (objectType.name === 'Team') {
     const teamId = source[TEAM_REF_ID] ?? (typeof source.id === 'string' ? source.id : '')
-    const connVars: JsonValue = legacyRawVars !== undefined ? legacyRawVars : { ...args, teamId }
+    const connVars: JsonValue = rawVars !== undefined ? rawVars : { ...args, teamId }
     switch (fieldName) {
       case 'members':
         return unwrapDataField(await teamMembers(ctx, connVars), 'team', 'members')
@@ -1130,7 +1131,7 @@ async function resolveObjectField(
     }
   } else if (objectType.name === 'Issue') {
     const issueId = typeof source.id === 'string' ? source.id : ''
-    const connVars: JsonValue = legacyRawVars !== undefined ? legacyRawVars : { ...args, issueId }
+    const connVars: JsonValue = rawVars !== undefined ? rawVars : { ...args, issueId }
     switch (fieldName) {
       case 'comments':
         return unwrapDataField(await issueComments(ctx, connVars), 'issue', 'comments')
@@ -1175,7 +1176,7 @@ async function executeSelectionSet(
   selections: readonly SelectionNode[],
   fragments: ReadonlyMap<string, FragmentDefinitionNode>,
   coercedVars: Readonly<Record<string, JsonValue>>,
-  legacyRawVars: JsonValue | undefined,
+  rawVars: JsonValue | undefined,
   boundArgs: ReadonlyMap<FieldNode, Record<string, JsonValue>>,
 ): Promise<SelectionOutcome> {
   const grouped = new Map<string, FieldNode[]>()
@@ -1208,14 +1209,7 @@ async function executeSelectionSet(
     }
 
     const args = boundArgs.get(firstNode) ?? nullRecord<JsonValue>()
-    const resolved = await resolveObjectField(
-      ctx,
-      objectType,
-      fieldName,
-      source,
-      args,
-      legacyRawVars,
-    )
+    const resolved = await resolveObjectField(ctx, objectType, fieldName, source, args, rawVars)
     if (!resolved.ok) return resolved
 
     const raw = resolved.value
@@ -1255,7 +1249,7 @@ async function executeSelectionSet(
             subSelections,
             fragments,
             coercedVars,
-            legacyRawVars,
+            rawVars,
             boundArgs,
           )
           if (!projected.ok) return projected
@@ -1279,7 +1273,7 @@ async function executeSelectionSet(
       subSelections,
       fragments,
       coercedVars,
-      legacyRawVars,
+      rawVars,
       boundArgs,
     )
     if (!projected.ok) return projected
@@ -1357,7 +1351,7 @@ export async function executeGraphql(
     new Set<string>(),
     new Set<string>(),
     operation.operation === 'query',
-    coerced.value.legacyRawVars === undefined,
+    coerced.value.rawVars === undefined,
     true,
     boundArgs,
     { visits: 0 },
@@ -1371,7 +1365,7 @@ export async function executeGraphql(
     operation.selectionSet.selections,
     fragments,
     coerced.value.coerced,
-    coerced.value.legacyRawVars,
+    coerced.value.rawVars,
     boundArgs,
   )
   if (!result.ok) return result.reply

@@ -407,7 +407,12 @@ export async function mailboxCounts(
   folder: string,
 ): Promise<[number, number]> {
   const imap = await accessor.getImap()
-  const status = await imap.status(folder, { messages: true, unseen: true }).catch(() => false)
+  const status = await imap
+    .status(folder, { messages: true, unseen: true })
+    .catch((error: unknown) => {
+      if ((error as { code?: unknown }).code !== 'NotFound') throw error
+      return false
+    })
   if (status === false) throw new Error(`no such mailbox '${folder}'`)
   const counts = status as { messages?: number; unseen?: number }
   return [counts.messages ?? 0, counts.unseen ?? 0]

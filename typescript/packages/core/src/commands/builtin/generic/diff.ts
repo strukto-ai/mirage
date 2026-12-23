@@ -680,7 +680,7 @@ async function sizesDiffer(
 
 // Whether two operands name one file, which GNU never reads: it is equal to
 // itself whatever it holds, a directory's listing too. Mirrors Python's
-// `_same_file`.
+// `same_file`.
 export function sameFile(
   resolve: ((virtual: string) => string) | null,
   path1: PathSpec,
@@ -888,10 +888,6 @@ async function entryName(walk: Walk, folder: PathSpec, wanted: string): Promise<
   return [...names].sort(compareCodePoints).find((name) => fold(name) === fold(wanted)) ?? wanted
 }
 
-// What an entry is, as diff's stat follows it; null, and the entry named in
-// `trouble`, for one it cannot stat or a link that leads nowhere. GNU names
-// each such entry on each side and goes on with the rest, the pair left
-// uncompared (exit 2). Mirrors Python's _entry_kind.
 /**
  * The path a link holds, where diff reads links as themselves
  * (`--no-dereference`); null for anything else. Mirrors Python's
@@ -959,6 +955,10 @@ function noSuch(path: PathSpec): Uint8Array {
   return ENC.encode(`diff: ${path.rawPath}: ${posixPhrase('ENOENT')}\n`)
 }
 
+// An entry's stat, as diff's stat follows it; null, and the entry named in
+// `trouble`, for one it cannot stat or a link that leads nowhere. GNU names
+// each such entry on each side and goes on with the rest, the pair left
+// uncompared (exit 2). Mirrors Python's _entry_row.
 async function entryRow(walk: Walk, path: PathSpec): Promise<FileStat | null> {
   let row: FileStat
   try {

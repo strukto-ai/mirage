@@ -420,11 +420,6 @@ function argvInner(args: readonly Word[]): InnerLine[] {
   return asArgv(first !== undefined && wordValue(first) === '--' ? args.slice(1) : args)
 }
 
-// `sh`/`bash`: `-c` names the program and `--help` or `--version` runs
-// nothing; a script file, a program read from stdin and a line mirage's
-// parse refuses are lines the gate cannot read, since a real bash takes
-// options mirage does not (`--restricted`, `-O extglob`) and still runs the
-// program.
 /**
  * Whether a shell's startup options make it interactive or a login shell
  * (`-i`, `-l`, `--login`), which sources rc files (`ENV`, `~/.bashrc`,
@@ -451,6 +446,11 @@ function startsRc(words: readonly string[]): boolean {
   return false
 }
 
+// `sh`/`bash`: `-c` names the program and `--help` or `--version` runs
+// nothing; a script file, a program read from stdin and a line mirage's
+// parse refuses are lines the gate cannot read, since a real bash takes
+// options mirage does not (`--restricted`, `-O extglob`) and still runs the
+// program.
 function shellInner(args: readonly Word[]): InnerLine[] {
   // Expansion can erase or split a word, shifting an option's value
   // onto --version or -c. Only a literal prefix can establish what

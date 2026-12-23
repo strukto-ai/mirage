@@ -75,7 +75,7 @@ export function operandExitCode(cmdName: string): number {
  * Read off the command, not off the errno, because that is how GNU's own
  * codes fall; the errno is consulted only for the four commands that do
  * answer a directory and a missing file differently. Mirrors the python
- * `read_fail_exit`.
+ * `read_fail_exit_code`.
  *
  * Gated on READ_FAIL_ERRORS, and nothing wider: the tables are keyed by
  * command and the executor's chokepoints catch everything a command can
@@ -85,9 +85,8 @@ export function operandExitCode(cmdName: string): number {
  * refusal as a read one (`sed -i` on a read-only backend is exit 1, not
  * 4), which the chokepoint cannot tell apart. EACCES on a genuine read is
  * the one case this leaves at 1 where GNU would answer the command's
- * code; that is the safe side, and it is what the executor already did
- * before the tables existed. A command that knows it was opening an input
- * asks inputFailExitCode instead.
+ * code; that is the safe side. A command that knows it was opening an
+ * input asks inputFailExitCode instead.
  */
 const READ_FAIL_ERRORS: ReadonlySet<FsCondition> = new Set<FsCondition>([
   'ENOENT',
@@ -164,7 +163,7 @@ function lineReadFailCode(cmdName: string, line: string): number | null {
  * is the most severe (4 beats 2), which is also how the caller folds one
  * operand's code into the next.
  *
- * Mirrors the python `read_fail_exit_line`.
+ * Mirrors the python `read_fail_exit_code_from_line`.
  */
 export function readFailExitCodeFromLine(cmdName: string, rendered: string): number {
   let code = 0

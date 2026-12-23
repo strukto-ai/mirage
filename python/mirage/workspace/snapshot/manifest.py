@@ -60,22 +60,19 @@ def split_manifest_and_blobs(
     """
     archive = _BlobAllocator()
     manifest: dict[str, Any] = dict(state)
-    cache = state.get(StateKey.CACHE) or {}
-
-    manifest.setdefault(StateKey.HISTORY, None)
+    cache = state[StateKey.CACHE]
     manifest[StateKey.MOUNTS] = [
-        _mount_to_manifest(m, archive)
-        for m in state.get(StateKey.MOUNTS) or []
+        _mount_to_manifest(m, archive) for m in state[StateKey.MOUNTS]
     ]
     manifest[StateKey.CACHE] = {
         **cache,
         CacheKey.ENTRIES: [
             _cache_entry_to_manifest(e, archive)
-            for e in cache.get(CacheKey.ENTRIES) or []
+            for e in cache[CacheKey.ENTRIES]
         ],
     }
     manifest[StateKey.JOBS] = [
-        _job_to_manifest(j, archive) for j in state.get(StateKey.JOBS) or []
+        _job_to_manifest(j, archive) for j in state[StateKey.JOBS]
     ]
 
     return manifest, archive.blobs

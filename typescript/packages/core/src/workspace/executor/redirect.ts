@@ -1621,7 +1621,7 @@ function describe(output: FdDest, source: Input, owner: Recorder | null): Descri
  *
  * The label is the target's own spelling, never the error's message: backends
  * raise write failures with prose in the message (`parent directory does not
- * exist: /nodir`), which used to reach the user as the path.
+ * exist: /nodir`), which is not the path.
  */
 function redirectErrorLine(scope: PathSpec, err: unknown): Uint8Array {
   return encodeText(`${shellVoice()}${scope.rawPath}: ${strerrorOf(err)}\n`)

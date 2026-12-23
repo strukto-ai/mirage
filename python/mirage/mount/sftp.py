@@ -542,10 +542,6 @@ class PipeServer:
     ) -> None:
         self._core = MountCore(files, session=session)
         self._run = run
-        # Each released handle whose writes failed to land, until a sync.
-        self._lost: dict[int, tuple[str, Exception]] = {}
-        # Handles whose failure a sync handed back, never handed back again.
-        self._told: set[int] = set()
 
     async def serve(self, reader: ByteReader, writer: PipeWriter) -> None:
         """Answer the client's requests until it closes the pipe, then
@@ -567,7 +563,7 @@ class PipeServer:
                     make_core,
                     self._run,
                     passive_sshfs=True,
-                    on_lost=self._lose,
+                    on_lost=self._core.lose,
                 ),
                 cast("asyncssh.SSHReader[bytes]", PipeReader(reader)),
                 cast("asyncssh.SSHWriter[bytes]", PipeChannel(writer)),
@@ -585,36 +581,13 @@ class PipeServer:
                         release if self._run is None else self._run(release)
                     )
                 except Exception as err:
-                    self._lose(fh, ctx.path, err)
-
-    def _lose(self, fh: int, path: str, err: Exception) -> None:
-        """Keep a release's failure for the next sync, unless a sync
-        already reported its handle.
-
-        Args:
-            fh (int): the released handle.
-            path (str): its file's path.
-            err (Exception): why its writes did not land.
-        """
-        if fh not in self._told:
-            self._lost[fh] = (path, err)
+                    self._core.lose(fh, ctx.path, err)
 
     async def sync(self) -> list[tuple[str, Exception]]:
         """Land every write the client has been told is done.
-
-        shortcut: a handle reports its first failure only, and lines
-        running at once in one sandbox share the failures; key them by
-        line if a sandbox runs concurrent lines that write.
 
         Returns:
             list[tuple[str, Exception]]: the path and error of each
             landing that failed since the last sync, at a release or here.
         """
-        failed = await self._core.sync()
-        lost, self._lost = self._lost, {}
-        for fh, path, err in failed:
-            if fh not in self._told:
-                self._told.add(fh)
-                # Keyed by handle: a close that raced this sync counts once.
-                lost[fh] = (path, err)
-        return list(lost.values())
+        return await self._core.sync()

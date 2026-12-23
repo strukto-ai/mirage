@@ -12,6 +12,7 @@ from collections.abc import (
 from contextlib import aclosing
 from dataclasses import dataclass
 
+from mirage.commands.builtin.utils.operands import names_output
 from mirage.commands.builtin.utils.stream import (
     is_stdin,
     resolve_source,
@@ -453,21 +454,14 @@ async def _write_output(
     return None, done
 
 
-def _names_output(operands: Sequence[str | PathSpec]) -> bool:
-    return len(operands) > 1 or any(
-        isinstance(w, PathSpec) and w.pattern is not None for w in operands
-    )
-
-
 def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
-    """An xxd line writes its second operand, which a pattern the
-    backend expands may name too; a quoted name is no pattern.
+    """An xxd line writes its second operand.
 
     Args:
         fl (FlagView): spec-validated view over the raw flag kwargs.
         operands (Sequence[str | PathSpec]): the line's operands.
     """
-    return LineFacts(writes=_names_output(operands))
+    return LineFacts(writes=names_output(operands))
 
 
 __all__ = ["facts"]

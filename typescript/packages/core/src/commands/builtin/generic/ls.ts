@@ -1410,17 +1410,13 @@ export function readsTypesOnly(flags: LsFlags): boolean {
   )
 }
 
-// GNU looks at every operand before it lists one, so what it reports comes
-// before what it lists (`ls d missing 2>&1`), all but a directory it does not
-// list (one that will not open, one -L already listed), reported where that
-// listing would have printed: `placed` holds each such warning with the index
-// in `lines` it is written before, in order.
-// Mirrors Python's _finish.
 /** A line ls said, in the words of the name it was run under. */
 function spoken(line: string, program: string): string {
   return line.startsWith('ls:') ? program + line.slice(2) : line
 }
 
+// The listing, with what GNU reports before it said on the IOResult first.
+// Mirrors Python's _finish.
 function finish(
   out: Uint8Array,
   warnings: readonly LsWarning[],
@@ -1438,6 +1434,10 @@ function finish(
   return [atOffsets(out, [[0, stderr]], io), io]
 }
 
+// GNU looks at every operand before it lists one, so what it reports comes
+// before what it lists (`ls d missing 2>&1`), all but a directory it does not
+// list (one that will not open, one -L already listed), reported where that
+// listing would have printed.
 // `statPath` stats a mount root or a dot entry on the listed mount; the cross-mount relay passes none.
 // `batchStat` is the stat the command's batch read holds for an operand, asked before its listing.
 export async function lsGeneric(

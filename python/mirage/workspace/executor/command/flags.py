@@ -173,7 +173,7 @@ def parse_flags(
 
     Single-mount dispatch and cross-mount dispatch both parse through
     here, so flags, texts, and parser warnings cannot drift between the
-    two paths (a cross-mount `grep --bogus` used to lose its warning).
+    two paths.
 
     Args:
         parts (list[str | PathSpec]): expanded command words after the

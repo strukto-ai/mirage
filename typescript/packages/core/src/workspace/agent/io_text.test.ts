@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { PolicyDecision } from '../../types.ts'
-import { ExecuteResult } from '../workspace/workspace.ts'
+import { ExecuteResult } from '../workspace/types.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
 import { eisdir } from '../../errors/fs.ts'
 import { decode, errorText, ioToStr, replaceText } from './io_text.ts'

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { util } from 'zod'
-import type { PrintfKind } from '../../core/generic/types.ts'
+import type { PrintfKind } from '../../utils/stat_view.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { type OpenStream, openStreamSync } from '../../rs/stream.ts'
 import { byteView } from '../../shell/bytes.ts'

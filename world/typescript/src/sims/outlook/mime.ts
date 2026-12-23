@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { simpleParser, type AddressObject } from 'mailparser'
-import type { Json } from './odata.ts'
+import type { Json } from '../graph.ts'
 import type { AttachmentRow, MessageRow } from './store.ts'
 
 // A Graph message as IMAP serves it, and a message IMAP or SMTP received as

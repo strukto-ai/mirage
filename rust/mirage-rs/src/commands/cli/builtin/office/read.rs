@@ -11,7 +11,7 @@ use super::book::{Book, relationships, rels_of};
 use super::node::{Json, Node, Value, number_text};
 use super::sheet::{cell_ref, col_name, shared_index};
 use super::style::{self, hex, theme_name};
-use super::xml::{Kind, Tag, element_end, runs_text, tags, unescape_attribute};
+use super::xml::{Kind, Tag, element_end, runs_text, tags, truthy, unescape_attribute};
 
 /// A sheet as the workbook lists it.
 #[derive(Clone, Debug)]
@@ -54,10 +54,6 @@ pub(super) struct Doc {
 
 fn text_after(xml: &[u8], tag: &Tag<'_>) -> String {
     super::xml::element_text(xml, tag).unwrap_or_default()
-}
-
-fn truthy(v: &str) -> bool {
-    matches!(v, "1" | "true")
 }
 
 /// The run properties of `<rPr>` inside `xml`, as a run node shows them.

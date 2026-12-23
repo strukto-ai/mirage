@@ -32,7 +32,7 @@ from mirage.types import (
     StatFn,
 )
 
-SearchLookup = Literal["none", "legacy", "grouped"]
+SearchLookup = Literal["none", "containing", "grouped"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,10 +44,12 @@ class SearchHints:
 
 @dataclass(frozen=True, slots=True)
 class CompiledHints:
-    """A grouped index can use the legacy hints when no stronger query exists."""
+    """The texts to ask an index for: ``grouped`` for ``search_files``,
+    ``containing`` for ``files_containing`` and ``lines_containing``. A grouped
+    lookup with no texts of its own asks for ``containing``."""
 
     grouped: SearchHints | None
-    legacy: SearchHints | None
+    containing: SearchHints | None
     outer_ignore_case: bool | None = None
 
 

@@ -25,7 +25,6 @@ from uuid import uuid4
 from mirage.bridge.sync import blocking
 from mirage.fuse.backend import (
     FSKIT_MOUNT_ROOT,
-    MountBackend,
     check_mountpoint,
     prepare_backend,
 )
@@ -35,6 +34,7 @@ from mirage.fuse.mount import (
     unmount_with_fusermount,
 )
 from mirage.machine.program import serve, unserve
+from mirage.types import MountBackend
 from mirage.workspace.files import WorkspaceFiles
 from mirage.workspace.session.session import SessionState
 

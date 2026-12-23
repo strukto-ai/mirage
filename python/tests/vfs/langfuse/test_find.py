@@ -31,17 +31,18 @@ def _spec(virtual: str) -> PathSpec:
     )
 
 
-async def _run(paths, *texts: str, **flags) -> list[str]:
+async def _run(paths, *texts: str) -> list[str]:
     accessor = LangfuseAccessor(
         LangfuseConfig(public_key="pk", secret_key="sk")
     )
     ws = Workspace({"/lf/": vfs_over(LangfuseVFS, accessor)})
-    data, _io = await run_on_mount(ws, "find", paths, texts, flags)
+    data, _io = await run_on_mount(ws, "find", paths, texts)
     return data.decode().splitlines()
 
 
 @pytest.mark.asyncio
 async def test_size_counts_a_directory_as_dir_size():
-    dirs = await _run([_spec("/lf")], maxdepth="1")
-    assert await _run([_spec("/lf")], maxdepth="1", size="+0c") == dirs
-    assert await _run([_spec("/lf")], maxdepth="1", size="-1k") == []
+    level = ("-maxdepth", "1")
+    dirs = await _run([_spec("/lf")], *level)
+    assert await _run([_spec("/lf")], *level, "-size", "+0c") == dirs
+    assert await _run([_spec("/lf")], *level, "-size", "-1k") == []

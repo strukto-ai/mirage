@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply, route } from '../../engine/index.ts'
+import { headerOf, obj, rangeReply, route, str } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { DEFAULT_CONTENT_TYPE, DEFAULT_PROJECT } from './config.ts'
 import { boundaryOf, parseRelated } from './multipart.ts'
@@ -50,17 +50,7 @@ function base(ctx: Ctx): string {
 }
 
 function header(ctx: Ctx, name: string): string {
-  const raw = ctx.headers[name]
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return one ?? ''
-}
-
-function obj(v: JsonValue | undefined): Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : {}
-}
-
-function str(v: JsonValue | undefined, fallback = ''): string {
-  return typeof v === 'string' ? v : fallback
+  return headerOf(ctx.headers, name) ?? ''
 }
 
 // ------------------------------------------------------------------ buckets

@@ -18,7 +18,7 @@ import { ContentType, FileStat, FileType, PathSpec } from '../../../../../types.
 import { enoent, exdev } from '../../../../../errors/fs.ts'
 import { mountKey } from '../../../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../../../utils/slash.ts'
-import type { DispatchFn } from '../types.ts'
+import type { DispatchFn } from '../../../../../runtime/types.ts'
 import { runCp } from './cp.ts'
 
 function spec(path: string): PathSpec {

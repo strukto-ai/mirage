@@ -36,7 +36,7 @@ from mirage.core.s3.driver import DRIVER, _quoted, meta_of
 from mirage.core.s3.types import S3Conn
 from mirage.errors.fs import StaleReadError, eacces, enoent
 from mirage.io.cooperative import CHUNK_SIZE
-from mirage.io.stream import slice_stream
+from mirage.io.stream import counted, slice_stream
 from mirage.io.types import materialize
 from mirage.observe.context import record, revision_for, start_op
 from mirage.types import FileRead, PathSpec
@@ -116,27 +116,18 @@ async def read(
                 and status == 200
                 and not resp.get("ContentRange")
             ):
-                received = 0
-
-                async def counted() -> AsyncIterator[bytes]:
-                    nonlocal received
-                    async with aclosing(
-                        body.iter_chunks(CHUNK_SIZE)
-                    ) as chunks:
-                        async for chunk in chunks:
-                            received += len(chunk)
-                            yield chunk
-
-                data = await materialize(slice_stream(counted(), offset, size))
+                received = [0]
+                whole = counted(body.iter_chunks(CHUNK_SIZE), received)
+                data = await materialize(slice_stream(whole, offset, size))
             else:
                 data = cast(bytes, await body.read())
-                received = len(data)
+                received = [len(data)]
         fingerprint, revision = _fp_rev_from_s3_response(resp)
         record(
             "read",
             virtual,
             "s3",
-            received,
+            received[0],
             timer,
             fingerprint=fingerprint,
             revision=revision,

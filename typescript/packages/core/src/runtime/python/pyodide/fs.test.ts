@@ -24,7 +24,7 @@ import {
 } from './journal.ts'
 import { changedAttrs, PyodideFs } from './fs.ts'
 import type { BridgeDispatchFn, VFSEntry, VFSStat } from '../../types.ts'
-import { DIR_MODE, FILE_MODE } from './constants.ts'
+import { DIR_MODE, FILE_MODE } from '../../../utils/stat_view.ts'
 import type { FSNode, SyncVFS } from './types.ts'
 import { ContentType, FileStat, FileType, type SetAttrFields } from '../../../types.ts'
 import { overlaid } from '../../handles/file_handle.ts'

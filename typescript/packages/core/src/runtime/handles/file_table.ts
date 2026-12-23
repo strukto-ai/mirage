@@ -15,8 +15,7 @@
 /**
  * Open handles by integer id.
  *
- * The table every encoder used to hand-roll beside its handle type:
- * ids are dense from `firstId` upward and never reused within a run.
+ * Ids are dense from `firstId` upward and never reused within a run.
  * Generic because the entries differ (a FUSE core holds its
  * kernel-dialect handle beside prefetched data), while the bookkeeping
  * never does. Mirrors Python's `FileTable`.

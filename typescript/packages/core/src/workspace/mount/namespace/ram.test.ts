@@ -87,7 +87,7 @@ describe('RAMNamespaceStore casSet', () => {
     expect((await store.load()).get('s1')?.cwd).toBe('/')
   })
 
-  it('treats a legacy record without the field as generation 0', async () => {
+  it('treats a record without the field as generation 0', async () => {
     const store = new RAMNamespaceStore()
     await store.set('s1', { session_id: 's1', cwd: '/old' })
     expect(await store.casSet('s1', { session_id: 's1', cwd: '/new', generation: 1 }, 0)).toBe(true)

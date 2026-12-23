@@ -1,5 +1,5 @@
 {
- "baseline": 692,
+ "baseline": 689,
  "modules": {
   "commands/cli/types": {
    "typescript_only": {
@@ -150,11 +150,6 @@
    },
    "typescript_only": {
     "DiscordFile": "The shape postFiles takes for one attachment; Python passes a (name, bytes) tuple."
-   }
-  },
-  "vfs/tidb_filesystem/config": {
-   "typescript_only": {
-    "normalizeRootPath": "Python normalizes root_path in a field validator on the pydantic model; the zod schema takes the same normalization as a transform function."
    }
   },
   "vfs/redis/store": {
@@ -720,8 +715,14 @@
     "SshParams": "Fastify types a route's path parameters with an interface; FastAPI reads them from the handler's arguments."
    }
   },
+  "core/ssh/utils": {
+   "typescript_only": {
+    "isDir": "asyncssh's SFTP client answers isdir itself; ssh2's has only stat."
+   }
+  },
   "server/ssh/constants": {
    "python_only": {
+    "FORWARD_REFUSED": "asyncssh's ChannelOpenError carries the words a forward is refused with; ssh2's reject() takes none.",
     "CODEX_SOCKET_MODULE": "Python loads the codex module by path, since it imports asyncssh, so a server without the ssh extra starts; TypeScript's codex module only types ssh2 and is imported directly.",
     "TUNNEL_CHUNK": "Python's route reads the SSH server's side of a socket pair, and a pipe its channel, in chunks; TypeScript pipes a ws stream and reads an ssh2 channel as an async iterable, which chunk for themselves.",
     "TUNNEL_MODULE": "Python loads asyncssh's module by path, so a server without the ssh extra starts; TypeScript imports the module dynamically by its literal path.",
@@ -1197,6 +1198,11 @@
     "POSIX_STANDARD": "Reads a POSIX TZ string's standard name, against which Intl's reading of the zone is matched; Python's PosixZone answers dst().",
     "SEASON_READINGS": "The offsets read around an instant for a zone Intl names only by offset; Python's tzinfo answers dst() for every zone.",
     "daylightName": "Whether ICU counts an instant as daylight saving time, read off the zone's long name; Python reads tzinfo's dst()."
+   }
+  },
+  "commands/builtin/utils/formatting": {
+   "python_only": {
+    "_on_clock": "A Python datetime holds no year past 9999, so a zone may carry a moment out of its range; a JavaScript Date holds those years."
    }
   },
   "commands/builtin/utils/links": {
@@ -1710,7 +1716,6 @@
     "DeleteQuery": "FastAPI builds one APIRouter per kind (entry_router, collected in ROUTERS); Fastify registers the same routes per kind in registerEntryRoutes, with its own param and query types and one refusal wrapper.",
     "ListQuery": "FastAPI builds one APIRouter per kind (entry_router, collected in ROUTERS); Fastify registers the same routes per kind in registerEntryRoutes, with its own param and query types and one refusal wrapper.",
     "RefParams": "FastAPI builds one APIRouter per kind (entry_router, collected in ROUTERS); Fastify registers the same routes per kind in registerEntryRoutes, with its own param and query types and one refusal wrapper.",
-    "answered": "FastAPI builds one APIRouter per kind (entry_router, collected in ROUTERS); Fastify registers the same routes per kind in registerEntryRoutes, with its own param and query types and one refusal wrapper.",
     "registerEntryRoutes": "FastAPI builds one APIRouter per kind (entry_router, collected in ROUTERS); Fastify registers the same routes per kind in registerEntryRoutes, with its own param and query types and one refusal wrapper."
    }
   },
@@ -1876,7 +1881,6 @@
   },
   "machine/cloudflare_container/constants": {
    "typescript_only": {
-    "NO_WEBSOCKET": "TypeScript reaches a relay through the runtime's own WebSocket, which core alone on Node 20 lacks; Python's client always has aiohttp.",
     "RELAY_HEARTBEAT_SECONDS": "The relay is a Worker, so only TypeScript runs it and speaks on its quiet sockets; Python is only its client.",
     "RELAY_TOKEN": "The relay is a Worker, so only TypeScript runs it and reads its secret; Python is only its client and sends the token it is given."
    }
@@ -2040,20 +2044,15 @@
     "missingSandbox": "The lifecycle routes share one missing-sandbox error factory; FastAPI's routes raise the same error inline.",
     "withFiles": "The Fastify handler binds the request abort signal to a file-operation callback; Python uses an async lease scope and its runner.",
     "E2BRoutes": "Serves the E2B routes on web Request and Response for every TypeScript host, the Node server included, through the server's ./e2b export. Python has one host, on FastAPI.",
-    "Route": "Serves the E2B routes on web Request and Response for every TypeScript host, the Node server included, through the server's ./e2b export. Python has one host, on FastAPI.",
     "WEB": "The data routes registered once on the web adapter for every web host request; FastAPI registers them on its router.",
-    "WebReply": "Serves the E2B routes on web Request and Response for every TypeScript host, the Node server included, through the server's ./e2b export. Python has one host, on FastAPI.",
-    "compile": "Serves the E2B routes on web Request and Response for every TypeScript host, the Node server included, through the server's ./e2b export. Python has one host, on FastAPI.",
     "dataRoutes": "Every TypeScript host answers data requests through the server's ./e2b export; Python has one host.",
     "lifecycleRoutes": "Every TypeScript host answers lifecycle requests over its own LifecycleBackend through the server's ./e2b export; Python has one host.",
-    "queryOf": "Serves the E2B routes on web Request and Response for every TypeScript host, the Node server included, through the server's ./e2b export. Python has one host, on FastAPI.",
     "refusal": "Serves the E2B routes on web Request and Response for every TypeScript host, the Node server included, through the server's ./e2b export. Python has one host, on FastAPI.",
     "registerData": "The data routes register on the web adapter that every TypeScript host serves; FastAPI registers its handlers on the router.",
     "registerLifecycle": "The lifecycle routes register on the web adapter that every TypeScript host serves; FastAPI registers its handlers on the router.",
     "acceptsRawBody": "The web adapter checks which routes read their own streams; FastAPI declares the body handling per handler.",
     "checkSandboxAccess": "Every TypeScript host refuses a data request with the same answers through the server's ./e2b export; Python has one host.",
     "errorBody": "The daemon's error handler and the web adapter answer a route's error with one body; FastAPI's router builds it in its exception handlers.",
-    "headersOf": "The web adapter reads a web Request's headers into the record the routes take; FastAPI reads them from its request.",
     "newRecord": "The lifecycle routes make a new sandbox's id and token for every host's backend; Python's store makes them itself.",
     "ownedSandbox": "The lifecycle routes apply the owner and expiry check over any host's backend; Python's store answers owned sandboxes itself.",
     "Sandbox": "The server's ./e2b export re-exports the Sandbox class a TypeScript host holds and passes to dataRoutes; Python's single host imports it from its sandbox module.",
@@ -2164,6 +2163,7 @@
   },
   "utils/ssh": {
    "typescript_only": {
+    "loadSsh2": "ssh2 is CommonJS, and Node names only some of what it exports, so TypeScript reads it whole off the default export; asyncssh is an ordinary import.",
     "HOST_KEY_ALGORITHMS": "ssh2 negotiates host-key types in its own order; asyncssh offers only the types known_hosts lists for the host.",
     "agentFor": "Wraps ssh2's agent to offer only the identity file's key, as OpenSSH's IdentitiesOnly does; asyncssh takes agent_identities instead.",
     "expandHome": "ssh2 opens paths as given; asyncssh expands `~` in identity and known_hosts paths itself.",

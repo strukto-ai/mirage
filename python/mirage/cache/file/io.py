@@ -14,7 +14,7 @@
 
 import asyncio
 import logging
-from typing import Callable
+from collections.abc import Callable
 from weakref import WeakKeyDictionary
 
 from mirage.cache.file.mixin import FileCacheMixin

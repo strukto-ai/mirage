@@ -20,12 +20,13 @@ import { encodeBase64 } from '../../utils/base64.ts'
 import type { ApiResponse } from '../api/client.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
+import { asObject, pickString } from '../../utils/records.ts'
 import { callerSignal } from '../../context/session_context.ts'
 import { apiRequest, stallTimeout } from '../api/client.ts'
 import { DEFAULT_TIMEOUT } from '../api/constants.ts'
 import { TokenManager as OAuthTokenManager } from '../api/oauth.ts'
 import { BOX_API_BASE, BOX_TOKEN_URL, BOX_UPLOAD_BASE, TOKEN_BUFFER_SECONDS } from './constants.ts'
-import { ApiError } from '../api/errors.ts'
+import { ApiError, errorBody } from '../api/errors.ts'
 import type { BoxConfig } from '../../vfs/box/config.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -64,19 +65,8 @@ export class BoxApiError extends ApiError {
  * Mirrors Python's `conflict_of`.
  */
 export function conflictOf(text: string): string | null {
-  if (!text.trimStart().startsWith('{')) return null
-  let body: unknown
-  try {
-    body = JSON.parse(text)
-  } catch (err) {
-    logger.debug?.(`Box error body is not JSON: ${String(err)}`)
-    return null
-  }
-  const info = (body as { context_info?: { conflicts?: unknown } } | null)?.context_info
-  const conflicts: unknown = info?.conflicts
-  const first: unknown = Array.isArray(conflicts) ? conflicts[0] : conflicts
-  const kind = (first as { type?: unknown } | null | undefined)?.type
-  return typeof kind === 'string' ? kind : null
+  const { conflicts } = asObject(errorBody(text).context_info)
+  return pickString(asObject(Array.isArray(conflicts) ? conflicts[0] : conflicts), 'type')
 }
 
 /** The error a Box call answers with. Mirrors Python's `_error_of`. */

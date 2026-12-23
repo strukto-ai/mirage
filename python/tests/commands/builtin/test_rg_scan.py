@@ -48,7 +48,7 @@ from mirage.core.ram.fs.read import read
 from mirage.core.ram.fs.readdir import readdir
 from mirage.core.ram.fs.stat import stat
 from mirage.core.ram.fs.write import write
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 
 

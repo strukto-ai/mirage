@@ -8,7 +8,6 @@
   "python/mirage/agents/openai_agents/sandbox.py": {
     "reason": "Hooks and class flags of the OpenAI Agents SDK's BaseSandboxSession and BaseSandboxClient, which the SDK calls and reads.",
     "names": [
-      "_can_skip_snapshot_restore_on_resume",
       "_ensure_backend_started",
       "_exec_internal",
       "_prepare_backend_workspace",
@@ -84,12 +83,6 @@
     "reason": "asyncio's future protocol: a task reads it off what it awaits to tell a future it must wait for from a bare yield.",
     "names": [
       "_asyncio_future_blocking"
-    ]
-  },
-  "python/mirage/core/tavily/constants.py": {
-    "reason": "SEARCH_MAX_TIMEOUT remains importable on both hosts. Tavily search uses SEARCH_TIMEOUT.",
-    "names": [
-      "SEARCH_MAX_TIMEOUT"
     ]
   },
   "python/mirage/fuse/fs.py": {

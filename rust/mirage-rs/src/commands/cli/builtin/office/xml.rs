@@ -312,6 +312,11 @@ fn resolve(text: &str) -> String {
     out
 }
 
+/// Whether an attribute's value is true.
+pub(super) fn truthy(v: &str) -> bool {
+    matches!(v, "1" | "true")
+}
+
 /// Text made safe for character data and attribute values.
 pub(super) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());

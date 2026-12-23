@@ -157,7 +157,7 @@ def make_readdir(
             mount serves no stored window for a glob. Any other glob,
             and any other kind, lists as usual.
         leaf_error (Literal["enoent", "enotdir"]): what listing a leaf
-            raises; fixed hierarchies historically answer ENOENT.
+            raises; a fixed hierarchy answers ENOENT.
         extras (Mapping[str, ExtraFn] | None): per-kind ``FileStat.extra``
             payloads derived from a listed row's own slots.
     """

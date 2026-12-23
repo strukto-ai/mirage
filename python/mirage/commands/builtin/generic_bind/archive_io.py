@@ -4,13 +4,13 @@ from functools import partial
 
 from mirage.commands.builtin.generic.archive.types import Walked
 from mirage.commands.builtin.generic.archive.walk import DirProbe, WalkFn
-from mirage.commands.builtin.generic.find import parse_find_args
 from mirage.commands.builtin.generic_bind.files import (
     CommandFiles,
     dispatched_call,
 )
 from mirage.commands.builtin.utils.tree import before_full_walk
 from mirage.core.generic.find import walk_find
+from mirage.core.generic.types import FindArgs, Type
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileType, PathSpec, ReaddirFn, StatFn
 from mirage.view.types import ChildMounts, MountView
@@ -61,7 +61,7 @@ async def _walk_with(
         path,
         readdir=readdir,
         stat=stat,
-        args=parse_find_args((), type=find_type),
+        args=FindArgs(tree=Type(find_type)),
         unreadable=unreadable,
     )
     async with aclosing(reads):

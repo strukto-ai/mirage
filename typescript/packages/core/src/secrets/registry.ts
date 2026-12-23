@@ -97,8 +97,7 @@ export function sourceFor(name: string): SourceEntry {
  * `source` names a declared instance first and a source second, so a
  * deployment with one account of a platform can leave the `secrets:`
  * block out entirely and still spell `from: aws-sm`. An undeclared
- * name builds its config from ambient defaults, which is what every
- * source did before the block existed.
+ * name builds its config from ambient defaults.
  */
 export async function fetchSecret(
   source: string,

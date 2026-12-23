@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { select } from '../../engine/index.ts'
+import { arr, basename, obj, select } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES } from './config.ts'
 import { combinedStatus } from './actions.ts'
@@ -75,7 +75,7 @@ function textOf(repo: RepoRow, key: string): string {
 
 function topicsOf(repo: RepoRow): string[] {
   const value = metaOf(repo).topics
-  return Array.isArray(value) ? value.map((t) => String(t).toLowerCase()) : []
+  return arr(value).map((t) => String(t).toLowerCase())
 }
 
 // What `in:` chooses among. Without it all three are searched, as GitHub
@@ -297,7 +297,7 @@ function codeQuery(query: string): CodeQuery {
 // and `size:` its bytes, in the forms `stars:` reads. Several of one name,
 // extension or language OR together; several sizes all hold.
 function fileMatches(query: CodeQuery, path: string, size: number): boolean {
-  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase()
+  const name = basename(path).toLowerCase()
   const dot = name.lastIndexOf('.')
   const extension = dot <= 0 ? '' : name.slice(dot + 1)
   const language = (languageOf(path) ?? '').toLowerCase()
@@ -343,7 +343,7 @@ async function searchCode(ctx: Ctx): Promise<Reply> {
       const text = data.toString(),
         folded = text.replace(/[A-Z]/g, (c) => c.toLowerCase())
       items.push({
-        name: path.slice(path.lastIndexOf('/') + 1),
+        name: basename(path),
         path,
         sha: blobSha(data),
         score: 1.0,
@@ -423,10 +423,6 @@ export function searchRoutes(): Route[] {
     route('GET', `${p}/search/repositories`, authedRoute(searchRepos)),
     route('GET', `${p}/search/users`, authedRoute(searchUsers)),
   ])
-}
-
-function record(value: JsonValue): Record<string, JsonValue> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {}
 }
 
 function searchReply(ctx: Ctx, items: JsonValue[]): Reply {
@@ -554,10 +550,10 @@ async function searchIssues(ctx: Ctx): Promise<Reply> {
       repo.fullName,
     )
     const candidates: Record<string, JsonValue>[] = [
-      ...issues.map((row) => record(issueJson(repo, row))),
+      ...issues.map((row) => obj(issueJson(repo, row))),
       ...(await Promise.all(
         pulls.map(async (row) => {
-          const item = record(await pullJson(ctx, repo, row))
+          const item = obj(await pullJson(ctx, repo, row))
           return {
             ...item,
             pull_request: { html_url: item.html_url ?? '', merged_at: item.merged_at ?? null },
@@ -572,21 +568,19 @@ async function searchIssues(ctx: Ctx): Promise<Reply> {
       if (is.includes(pull ? 'issue' : 'pr')) continue
       if (q.has('state') && !q.get('state')?.includes(String(item.state))) continue
       if (is.includes(item.state === 'open' ? 'closed' : 'open')) continue
-      if (q.has('author') && !q.get('author')?.includes(String(record(item.user ?? null).login)))
+      if (q.has('author') && !q.get('author')?.includes(String(obj(item.user ?? null).login)))
         continue
       if (
         q.has('label') &&
         !q
           .get('label')
-          ?.every((name) =>
-            (item.labels as JsonValue[]).some((label) => record(label).name === name),
-          )
+          ?.every((name) => (item.labels as JsonValue[]).some((label) => obj(label).name === name))
       )
         continue
       if (
         q.has('assignee') &&
         !((item.assignees as JsonValue[]) ?? []).some((user) =>
-          q.get('assignee')?.includes(String(record(user).login)),
+          q.get('assignee')?.includes(String(obj(user).login)),
         )
       )
         continue
@@ -612,18 +606,14 @@ async function searchIssues(ctx: Ctx): Promise<Reply> {
       )
         continue
       if (q.has('status')) {
-        const side = record(item.head ?? null)
-        const home = await repoByName(
-          ctx.sql,
-          ctx.tenant,
-          String(record(side.repo ?? null).full_name),
-        )
+        const side = obj(item.head ?? null)
+        const home = await repoByName(ctx.sql, ctx.tenant, String(obj(side.repo ?? null).full_name))
         const repos = home === null || home.seq === repo.seq ? [repo] : [repo, home]
         const status = pull ? (await combinedStatus(ctx, repos, String(side.sha ?? ''))).state : ''
         if (!pull || !q.get('status')?.includes(status)) continue
       }
-      if (q.has('base') && record(item.base ?? null).ref !== q.get('base')?.[0]) continue
-      if (q.has('head') && record(item.head ?? null).ref !== q.get('head')?.[0]) continue
+      if (q.has('base') && obj(item.base ?? null).ref !== q.get('base')?.[0]) continue
+      if (q.has('head') && obj(item.head ?? null).ref !== q.get('head')?.[0]) continue
       if (q.get('no')?.includes('label') && (item.labels as JsonValue[]).length > 0) continue
       if (q.get('no')?.includes('assignee') && ((item.assignees as JsonValue[]) ?? []).length > 0)
         continue
@@ -681,7 +671,7 @@ async function searchCommits(ctx: Ctx): Promise<Reply> {
       if (q.has('hash') && !row.sha.startsWith(q.get('hash')?.[0] ?? '')) continue
       const [item] = await commitsJson(ctx.sql, ctx.tenant, repo, [row])
       items.push({
-        ...record(item ?? null),
+        ...obj(item ?? null),
         node_id: `C_${row.sha}`,
         repository,
         html_url: `https://github.com/${repo.fullName}/commit/${row.sha}`,

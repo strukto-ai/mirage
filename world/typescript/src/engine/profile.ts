@@ -16,6 +16,7 @@ import { ProfileError } from './errors.ts'
 import { matchesTarget } from './fault.ts'
 import type { RequestTarget } from './fault.ts'
 import type { JsonValue } from './types.ts'
+import { isObject } from './json.ts'
 
 export const PROFILE_PATH = '/_world/profile'
 export const DEFAULT_CHUNK_BYTES = 16_384
@@ -93,10 +94,6 @@ interface CompiledProfile {
   defaultDelivery?: CompiledDelivery
   routes: CompiledRouteRule[]
   document: ProfileDocument
-}
-
-function isObject(v: JsonValue | undefined): v is Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 function boundedInt(v: JsonValue | undefined, field: string, min: number, max: number): number {

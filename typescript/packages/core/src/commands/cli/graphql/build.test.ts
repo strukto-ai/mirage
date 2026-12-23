@@ -44,7 +44,7 @@ it.each(['untyped', 'typed', 'embedded'])('restores alias and policy (%s)', asyn
   } finally {
     await ws.close()
   }
-  const entry = state.tools?.[0]
+  const entry = state.tools[0]
   if (!entry?.config) throw new Error('missing GraphQL tool')
   if (mode === 'embedded') {
     delete entry.schema_sdl
@@ -162,7 +162,7 @@ it('refuses an ambiguous GraphQL schema in a snapshot', async () => {
   } finally {
     await ws.close()
   }
-  const entry = state.tools?.[0]
+  const entry = state.tools[0]
   if (!entry?.config) throw new Error('missing GraphQL tool')
   entry.config.schemaSdl = 'type Query { score: String! }'
   await expect(Workspace.fromState(state)).rejects.toThrow('duplicate GraphQL schema_sdl')

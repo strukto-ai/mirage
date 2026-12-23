@@ -158,23 +158,6 @@ async def fetch_all(
     return await bounded_map(paths, one, workers)
 
 
-async def path_exists(vfs: Files, path: PathSpec) -> bool:
-    """Whether anything is at a virtual path.
-
-    Args:
-        vfs (Files): the session's files.
-        path (str): the absolute virtual path.
-
-    Returns:
-        bool: whether a point lookup found something.
-    """
-    try:
-        await vfs.stat(path)
-    except MISS_ERRORS:
-        return False
-    return True
-
-
 async def cache_file(
     vfs: Files,
     accessor: HfHubAccessor,
@@ -207,7 +190,7 @@ async def cache_file(
     """
     etag = etag_of(entry)
     blob = blob_path(cache_dir, folder, etag)
-    if force or not await path_exists(vfs, blob):
+    if force or not await vfs.exists(blob):
         url = resolve_url(
             accessor.endpoint,
             accessor.repo_type,
@@ -219,7 +202,7 @@ async def cache_file(
         await ensure_dir(vfs, blob.parent)
         await vfs.write(blob, data)
     link = snapshot_path(cache_dir, folder, sha, entry.path)
-    if force or not await path_exists(vfs, link):
+    if force or not await vfs.exists(link):
         await ensure_dir(vfs, link.parent)
         target = link_target(cache_dir, folder, sha, entry.path, etag)
         try:

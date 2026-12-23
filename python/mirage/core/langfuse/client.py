@@ -194,9 +194,7 @@ async def fetch_traces(
     if session_id:
         kwargs["session_id"] = session_id
     if from_timestamp:
-        kwargs["from_start_time"] = datetime.fromisoformat(
-            from_timestamp.replace("Z", "+00:00")
-        )
+        kwargs["from_start_time"] = datetime.fromisoformat(from_timestamp)
     if max_names is None or max_names >= limit:
         return await _collect(api.observations.get_many, limit, **kwargs)
     seen: set[str] = set()

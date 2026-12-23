@@ -761,8 +761,9 @@ class HiddenPaths:
     A sibling of ``SessionState.mount_modes``: per-session narrowing that
     the entry points enforce, None-on-the-session means unrestricted. Hiding
     is "does not exist", never "forbidden" — matching paths answer
-    ENOENT and drop out of listings, the same no-name-leak rule
-    ``mount_allowed`` applies to ungranted mounts.
+    ENOENT and drop out of listings, which is what makes a hide the way
+    a profile keeps a session away from a mount: naming mounts only
+    narrows their modes, and a refusal would hand back the name.
 
     Args:
         paths (tuple[str, ...]): exact virtual paths. Hiding a path

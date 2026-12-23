@@ -17,8 +17,6 @@ import { DEFAULT_TYPES } from '../../utils/generated/rg_types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { Verdict, compileGlob } from './rg_glob.ts'
 
-export { DEFAULT_TYPES } from '../../utils/generated/rg_types.ts'
-
 // ripgrep's refusal of a --type-add it cannot read, whatever is wrong with it
 // (a missing glob, a bad name, `all`, an unknown include), exit 2 (ripgrep
 // 14.1.1).

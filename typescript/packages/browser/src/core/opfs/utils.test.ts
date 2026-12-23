@@ -15,12 +15,9 @@
 import { describe, expect, it } from 'vitest'
 import { makeMockRoot } from '../../../tests/test-utils.ts'
 import {
-  basename,
   dirname,
   isNotFound,
   isTypeMismatch,
-  norm,
-  parent,
   resolveDirHandle,
   resolveFileHandle,
   resolveParentDirHandle,
@@ -29,21 +26,6 @@ import {
 } from './utils.ts'
 
 describe('opfs/utils — string helpers', () => {
-  it('norm strips slashes and adds leading slash', () => {
-    expect(norm('foo')).toBe('/foo')
-    expect(norm('/foo///')).toBe('/foo')
-    expect(norm('')).toBe('/')
-  })
-  it('parent returns parent directory or root', () => {
-    expect(parent('/a/b/c')).toBe('/a/b')
-    expect(parent('/x')).toBe('/')
-    expect(parent('/')).toBe('/')
-  })
-  it('basename returns last segment', () => {
-    expect(basename('/a/b/c')).toBe('c')
-    expect(basename('/x')).toBe('x')
-    expect(basename('/')).toBe('/')
-  })
   it('dirname returns parent or empty', () => {
     expect(dirname('/a/b')).toBe('/a')
     expect(dirname('/x')).toBe('/')

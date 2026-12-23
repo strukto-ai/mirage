@@ -14,7 +14,6 @@
 
 import * as z from 'zod'
 import { TimeoutConfig } from '../../core/api/config.ts'
-export { normalizeKeyPrefix } from '../../utils/key_prefix.ts'
 import { secretSchema, secretStr } from '../secrets.ts'
 
 export type S3BrowserOperation = 'GET' | 'PUT' | 'HEAD' | 'DELETE' | 'LIST' | 'COPY'

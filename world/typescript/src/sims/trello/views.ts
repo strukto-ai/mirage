@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { all, exec, one } from '../../engine/index.ts'
+import { all, arr, exec, one } from '../../engine/index.ts'
 import type { JsonValue, Reply } from '../../engine/index.ts'
 
 // The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
@@ -114,7 +114,7 @@ export type ClosedFilter = 'all' | 'open' | 'closed' | 'none'
 // TrelloBoard has no visibility or star columns in schema.sql, so unmodeled
 // board filters (members/organization/public/starred) fail loud with 400
 // rather than silently falling back to all boards.
-export const CLOSED_FILTERS: ReadonlySet<string> = new Set(['all', 'open', 'closed', 'none'])
+const CLOSED_FILTERS: ReadonlySet<string> = new Set(['all', 'open', 'closed', 'none'])
 
 export interface CardViewOptions {
   fields?: Set<string> | null
@@ -379,7 +379,7 @@ export function boardJson(b: BoardRow): Record<string, JsonValue> {
 // what both the write and the render read.
 export function parseIds(raw: string): string[] {
   const parsed = JSON.parse(raw) as JsonValue
-  return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
+  return arr(parsed).filter((v): v is string => typeof v === 'string')
 }
 
 export async function cardMemberIds(db: Db, tenant: string, cardId: string): Promise<string[]> {

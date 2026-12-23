@@ -15,7 +15,7 @@
 from collections.abc import Callable, Collection, Mapping
 from typing import Any, TypeVar
 
-from mirage.vfs.types import Effect, Target, VfsCall
+from mirage.types import Effect, Target, VfsCall
 
 Fn = TypeVar("Fn", bound=Callable[..., Any])
 

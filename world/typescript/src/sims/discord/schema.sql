@@ -3,7 +3,7 @@
 -- under the GUILD, keyed by channel id, and nests `members` as a list whose
 -- rows the sim hands back verbatim; neither shape is a relation the generic
 -- seeder can walk, so both arrive as staging JSON columns on DiscordGuild and
--- afterSeed materializes them. Second, a message needs TWO ordering keys:
+-- afterRows materializes them. Second, a message needs TWO ordering keys:
 -- `seq` is insertion order, which is what the positional window (the last N
 -- messages) reads, and `idNum` is the snowflake as a number, which is what the
 -- after/before cursors compare and what the newest-first response sorts on.
@@ -11,10 +11,10 @@
 -- base BELOW every fixture id, so it lands last by seq and first-from-the-end
 -- by idNum.
 --
--- Attachments live in two disjoint places, exactly as the python sim did: the
--- per-message wire list (DiscordMessage.attachmentsJson, urls still carrying
--- the {base} placeholder) and the CDN blob store (DiscordBlob), which the
--- /attachments route reads without any Authorization header.
+-- Attachments live in two disjoint places: the per-message wire list
+-- (DiscordMessage.attachmentsJson, urls still carrying the {base} placeholder)
+-- and the CDN blob store (DiscordBlob), which the /attachments route reads
+-- without any Authorization header.
 
 CREATE TABLE "DiscordBot" (
   "tenant" TEXT NOT NULL,

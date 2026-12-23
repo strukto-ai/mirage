@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from mirage.commands.builtin.generic.gunzip import facts
+from mirage.commands.builtin.generic.gzip import facts
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.builders.gzip import bind_gzip
 

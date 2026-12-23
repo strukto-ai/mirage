@@ -103,5 +103,3 @@ export const GoogleConfig = z
 // carries the secret markers redaction reads, so a hand-written twin only
 // adds a shape that can drift from it.
 export type GoogleConfig = ConfigOf<typeof GoogleConfig>
-
-export type GoogleAppConfig = ConfigOf<typeof GoogleConfig>

@@ -34,8 +34,9 @@ import type { ByteSource } from '../../io/types.ts'
 import { concat } from '../../utils/bytes.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
+import { stringOf } from '../../utils/records.ts'
 import type { JsonValue } from '../../types.ts'
-import { ApiError } from '../api/errors.ts'
+import { ApiError, errorBody } from '../api/errors.ts'
 import type { DropboxConfig } from '../../vfs/dropbox/config.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -65,15 +66,7 @@ export class DropboxApiError extends ApiError {
 
 /** An error body's `error_summary`, or '' when it carries no string. */
 function summaryOf(text: string): string {
-  let body: unknown
-  try {
-    body = JSON.parse(text)
-  } catch {
-    return ''
-  }
-  if (typeof body !== 'object' || body === null) return ''
-  const summary = (body as Record<string, unknown>).error_summary
-  return typeof summary === 'string' ? summary : ''
+  return stringOf(errorBody(text), 'error_summary')
 }
 
 function errorOf(label: string): (r: Response, text: string) => DropboxApiError {

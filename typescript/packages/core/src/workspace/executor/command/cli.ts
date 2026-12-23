@@ -21,7 +21,7 @@ import {
   leafRefusal,
 } from '../../../commands/cli/refusal.ts'
 import { missCondition, pathStat } from '../../mount/namespace/probe.ts'
-import { FileType, wordText, PathSpec, type Limit, type Producer } from '../../../types.ts'
+import { FileType, wordText, PathSpec, type Producer } from '../../../types.ts'
 import { flagOccurrences } from '../../../commands/spec/flag_view.ts'
 import type { SessionProcesses } from '../../../execution/process/session.ts'
 import { COBRA_EXIT, cobraRefusal, leafMessage } from '../../../commands/cli/cobra.ts'
@@ -48,7 +48,6 @@ import type { MountEntry } from '../../mount/mount.ts'
 import type { SessionState } from '../../session/session.ts'
 import { envSnapshot } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
-import { resolveLimit } from '../../../policy/index.ts'
 import { runtimeForScript } from '../../../runtime/routing/decide.ts'
 import { executeProgram } from './external.ts'
 import { execNode } from './run.ts'
@@ -215,7 +214,6 @@ function scriptOutput(
 export interface CLIContext {
   shell?: ShellFn
   signal?: AbortSignal
-  commandLimits?: Readonly<Record<string, Limit>>
   /**
    * The workspace's ordered runtime world, which a script leaf selects
    * its interpreter from; absent (outside a workspace) refuses script
@@ -494,14 +492,6 @@ export async function handleMountCli(
 ): Promise<[ByteSource | null, IOResult, ExecutionNode]> {
   const walked = prepared ?? (await walkLeaf(cli.spec.name, cli, parts, session, context.vfs))
   if (Array.isArray(walked)) return walked
-  const limit = resolveLimit(
-    walked.prog,
-    [],
-    walked.handler.limit,
-    mount.commandLimits.get(walked.prog) ?? null,
-    context.commandLimits,
-    session.commandLimits,
-  )
   const paths =
     follow === undefined
       ? walked.paths
@@ -529,7 +519,7 @@ export async function handleMountCli(
       ctx,
       walked.handler.writes(walked.options),
     )
-  return runWalked(walked, session, stdin, context, limit, run)
+  return runWalked(walked, session, stdin, context, run)
 }
 
 /** handleCli's body, run while the install is held. */
@@ -545,14 +535,6 @@ async function runCli(
   if (Array.isArray(walked)) return walked
   const { prog, handler: binding } = walked
 
-  const limit = resolveLimit(
-    prog,
-    [],
-    binding.limit,
-    null,
-    context.commandLimits,
-    session.commandLimits,
-  )
   const source = install.cli.program ?? install.cli.script
   let producer: Producer = { command: prog, prefixes: [], declared: binding.limit }
   let start: (ctx: Context) => Promise<CommandOutput>
@@ -607,13 +589,12 @@ async function runCli(
       ...(ctx.vfs !== undefined ? { vfs: ctx.vfs } : {}),
     })
   }
-  return runWalked(walked, session, stdin, context, limit, run)
+  return runWalked(walked, session, stdin, context, run)
 }
 
 /**
  * Run a walked leaf with the one Context a leaf gets, and record it.
  *
- * The leaf's declared limit caps its output, exactly like mount dispatch.
  * A failure the runner framed is recorded as it is; an answer gets the
  * parse's warnings ahead of its stderr. Mirrors Python's `run_walked`.
  */
@@ -622,7 +603,6 @@ export async function runWalked(
   session: SessionState,
   stdin: ByteSource | null,
   context: CLIContext,
-  limit: Limit | null,
   run: (ctx: Context) => Promise<CommandFnResult>,
 ): Promise<[ByteSource | null, IOResult, ExecutionNode]> {
   let active = true

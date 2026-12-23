@@ -23,7 +23,7 @@ from typing import Any, cast
 import aiohttp
 
 from mirage.core.api.client import api_request
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
 from mirage.core.api.oauth import TokenManager as OAuthTokenManager
 from mirage.core.box.constants import (
     BOX_API_BASE,
@@ -35,6 +35,7 @@ from mirage.io.cooperative import chunks
 from mirage.io.spool import ByteSpool, size_of, slice_of
 from mirage.types import JsonValue
 from mirage.utils.ranges import ByteWindow
+from mirage.utils.records import as_object, pick_string
 from mirage.vfs.box.config import BoxConfig
 from mirage.vfs.secrets import reveal_secret
 
@@ -74,19 +75,12 @@ def conflict_of(text: str) -> str | None:
     Args:
         text (str): the error body.
     """
-    if not text.lstrip().startswith("{"):
-        return None
-    try:
-        body = json.loads(text)
-    except (ValueError, RecursionError) as exc:
-        logger.debug("Box error body is not JSON: %s", exc)
-        return None
-    info = body.get("context_info") if isinstance(body, dict) else None
-    conflicts = info.get("conflicts") if isinstance(info, dict) else None
+    conflicts = as_object(error_body(text).get("context_info")).get(
+        "conflicts"
+    )
     if isinstance(conflicts, list):
         conflicts = conflicts[0] if conflicts else None
-    kind = conflicts.get("type") if isinstance(conflicts, dict) else None
-    return kind if isinstance(kind, str) else None
+    return pick_string(as_object(conflicts), "type")
 
 
 def _error_of(

@@ -23,9 +23,9 @@ import { BLOB_REF_KEY, FORMAT_VERSION } from './utils.ts'
 
 type AnyDict = Record<string, unknown>
 
-function makeState(version: number): AnyDict {
+function makeState(): AnyDict {
   return {
-    [StateKey.VERSION]: version,
+    [StateKey.VERSION]: FORMAT_VERSION,
     [StateKey.MIRAGE_VERSION]: '0.0.0',
     [StateKey.DEFAULT_SESSION_ID]: 's1',
     [StateKey.SESSIONS]: [],
@@ -39,13 +39,13 @@ function makeState(version: number): AnyDict {
   }
 }
 
-describe.each([2, FORMAT_VERSION])('splitManifestAndBlobs (version %i)', (version) => {
+describe('splitManifestAndBlobs', () => {
   it('carries a key it never heard of through the tar', async () => {
     // The regression guard for the whole bug class: state grows a key,
     // nobody touches manifest.ts, and a tar snapshot still carries it.
     // An allowlist dropped such a key silently, with every in-memory
     // snapshot test still green (they never pass through here).
-    const state = makeState(version)
+    const state = makeState()
     state.future_thing = { a: 1, b: ['c'] }
 
     const [manifest, blobs] = splitManifestAndBlobs(state)
@@ -57,7 +57,7 @@ describe.each([2, FORMAT_VERSION])('splitManifestAndBlobs (version %i)', (versio
   })
 
   it('keeps every known key at its captured value', () => {
-    const state = makeState(version)
+    const state = makeState()
     state[StateKey.TOOLS] = [{ name: 'pager', spec: 'pager', config: null }]
     state[StateKey.NODES] = { '/a': { target: '/b' } }
     state[StateKey.FINGERPRINTS] = [{ path: '/a', mount_prefix: '/' }]
@@ -69,12 +69,12 @@ describe.each([2, FORMAT_VERSION])('splitManifestAndBlobs (version %i)', (versio
     expect(manifest[StateKey.NODES]).toEqual(state[StateKey.NODES])
     expect(manifest[StateKey.FINGERPRINTS]).toEqual(state[StateKey.FINGERPRINTS])
     expect(manifest[StateKey.LIVE_ONLY_MOUNTS]).toEqual(['/gmail'])
-    expect(manifest[StateKey.VERSION]).toBe(version)
+    expect(manifest[StateKey.VERSION]).toBe(FORMAT_VERSION)
     expect(manifest[StateKey.SESSIONS]).toEqual([])
   })
 
   it('stashes cache entry bytes as a blob reference', () => {
-    const state = makeState(version)
+    const state = makeState()
     ;(state[StateKey.CACHE] as AnyDict)[CacheKey.ENTRIES] = [
       { key: '/a', [CacheKey.DATA]: new TextEncoder().encode('hello') },
     ]
@@ -91,7 +91,7 @@ describe.each([2, FORMAT_VERSION])('splitManifestAndBlobs (version %i)', (versio
   })
 
   it('stashes job streams and writes empty ones as text', () => {
-    const state = makeState(version)
+    const state = makeState()
     state[StateKey.JOBS] = [
       {
         [JobKey.ID]: 1,
@@ -109,7 +109,7 @@ describe.each([2, FORMAT_VERSION])('splitManifestAndBlobs (version %i)', (versio
   })
 
   it('rewrites mount VFS state instead of passing it through', () => {
-    const state = makeState(version)
+    const state = makeState()
     state[StateKey.MOUNTS] = [
       {
         [MountKey.INDEX]: 0,
@@ -131,9 +131,9 @@ describe.each([2, FORMAT_VERSION])('splitManifestAndBlobs (version %i)', (versio
   })
 })
 
-describe.each([2, FORMAT_VERSION])('splitManifestAndBlobs mount files (version %i)', (version) => {
+describe('splitManifestAndBlobs mount files', () => {
   it('round-trips all filenames and record keys in a disk snapshot', () => {
-    const state = makeState(version)
+    const state = makeState()
     state[StateKey.MOUNTS] = [
       {
         [MountKey.INDEX]: 0,
@@ -157,7 +157,7 @@ describe.each([2, FORMAT_VERSION])('splitManifestAndBlobs mount files (version %
     ['redis', 'data', '/r/'],
     ['sql', 'files', '/s/'],
   ] as const)('round-trips %s files through numbered blobs', async (kind, directory, prefix) => {
-    const state = makeState(version)
+    const state = makeState()
     const files = {
       '/a.txt': new TextEncoder().encode(`${kind} body`),
       '/sub/empty': new Uint8Array(),

@@ -717,6 +717,7 @@ async def main() -> None:
         await check_glob_cache(ws, s3_client, "s3")
         await check_symlink_cache(ws, s3_client, "s3")
     finally:
+        await ws.close()
         server.stop()
 
     if _fail:

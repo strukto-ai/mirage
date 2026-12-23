@@ -23,7 +23,7 @@ from mirage.errors.types import CommandTimeoutError
 from mirage.execution.context import new_line_id
 from mirage.execution.line.handle import LineHandle
 from mirage.io import IOResult
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.policy import (
     ExecuteResultContext,
     LineSelection,

@@ -169,7 +169,7 @@ async function followChat(
 
 export const follow = perKind(detectScope, { messages: followChat })
 
-/** A run of a channel's days, fetched as one. Mirrors Python's `_fetch_run`. */
+/** A run of a channel's days, fetched as one. Mirrors Python's `_run_pages`. */
 function runPages(
   accessor: SlackAccessor,
   channelId: string,

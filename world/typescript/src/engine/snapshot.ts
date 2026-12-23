@@ -22,6 +22,7 @@ import type { FaultPlan } from './fault.ts'
 import { documentOf, fixturePath, worldOf } from './fixture.ts'
 import { checkName } from './tenant.ts'
 import type { JsonValue, ResetRequest, RunSnapshot, TenantSnapshot } from './types.ts'
+import { isObject } from './json.ts'
 
 const SQLITE = Buffer.from('SQLite format 3\0', 'latin1')
 // A snapshot names the fixture a bare reset of the run reseeds from, or
@@ -70,10 +71,6 @@ export function snapshotOf(
   const from =
     seed.world === undefined ? { fixture: seed.fixture ?? '' } : { world: documentOf(seed.world) }
   return { service, schema, ...from, tenants, db: db.toString('base64') }
-}
-
-function isObject(v: JsonValue | undefined): v is Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 function exactly(

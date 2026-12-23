@@ -488,7 +488,7 @@ describe('RecordNamespaceStore over DiskRecordClient', () => {
     expect((await store.load()).get('s')?.cwd).toBe('/x')
   })
 
-  it('counts a legacy record without the field as generation zero', async () => {
+  it('counts a record without the field as generation zero', async () => {
     await store.set('s', { session_id: 's' })
     expect(await store.casSet('s', { session_id: 's', generation: 1 }, 0)).toBe(true)
   })

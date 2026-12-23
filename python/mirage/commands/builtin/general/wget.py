@@ -18,7 +18,7 @@ from mirage.accessor.base import Accessor
 from mirage.commands.builtin.errors import HttpConnectError, HttpTimeoutError
 from mirage.commands.builtin.general.curl import said
 from mirage.commands.builtin.utils.constants import HTTP_TIMEOUT_SECONDS
-from mirage.commands.builtin.utils.http import http_get
+from mirage.commands.builtin.utils.http import delivered, http_get
 from mirage.commands.builtin.utils.links import dispatch_of
 from mirage.commands.builtin.utils.paths import resolve_target
 from mirage.commands.config import Context, command
@@ -31,7 +31,6 @@ from mirage.io.stream import (
     OutputStream,
     close_quietly,
     drain,
-    ensure_stream,
 )
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.types import PathSpec
@@ -110,19 +109,7 @@ async def wget(
     # short, which the status reports once it ends.
     received = [0]
     cut: list[HttpConnectError] = []
-
-    async def delivered() -> AsyncIterator[bytes]:
-        try:
-            async for chunk in ensure_stream(resp.body):
-                received[0] += len(chunk)
-                yield chunk
-        except HttpConnectError as exc:
-            cut.append(exc)
-
-    # Closing it lets the connection go, whether or not it was ever read.
-    body = OutputStream(
-        delivered(), lambda: close_quietly(resp.body), paced=True
-    )
+    body = delivered(resp, received, cut)
 
     async def broke(io: IOResult) -> None:
         if not cut:

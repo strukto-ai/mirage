@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -30,7 +29,7 @@ from mirage.core.sql.constants import (
 )
 from mirage.core.sql.fingerprint import token_of
 from mirage.types import LINK_TARGET_KEY, FileStat, FileType
-from mirage.utils.dates import to_iso_z
+from mirage.utils.dates import iso_to_epoch, to_iso_z
 from mirage.utils.filetype import content_type_for_path
 from mirage.utils.path import gnu_basename
 from mirage.vfs.sql.types import SqlRow, SqlStatement, SqlValue
@@ -136,10 +135,7 @@ def now_stamp(accessor: SqlAccessor, after: Inode | None = None) -> Stamp:
 def stamp_of(iso: str) -> Stamp:
     """The stamp an ISO time names, to the nanosecond its fraction
     gives; one with no offset is UTC."""
-    at = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-    if at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
-    seconds = math.floor(at.timestamp())
+    seconds = iso_to_epoch(iso)
     match = re.search(r"\.(\d+)", iso)
     fraction = match.group(1) if match else ""
     return seconds, int(fraction.ljust(9, "0")[:9])

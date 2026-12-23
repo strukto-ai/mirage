@@ -123,7 +123,7 @@ export function cutListing(rows: FileStat[], limit: number | undefined): Listed 
  * lister can move the window to (`hasGlobSpan` for a date-keyed listing): a
  * glob that passes reaches the lister in `ScopeMatch.pattern`, and the mount
  * serves no stored window for a glob. `leafError` is what listing a leaf
- * raises; fixed hierarchies historically answer ENOENT. `extras` are
+ * raises; a fixed hierarchy answers ENOENT. `extras` are
  * per-kind `FileStat.extra` payloads derived from a listed row's own slots.
  * Mirrors `make_readdir` in `mirage/core/hierarchy/fs/readdir.py`.
  */

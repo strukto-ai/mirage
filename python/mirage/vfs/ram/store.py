@@ -21,6 +21,7 @@ from typing import Protocol, TypedDict, TypeVar, overload
 
 from mirage.utils.dates import Made
 from mirage.utils.key_prefix import sorted_prefix
+from mirage.utils.path import parent
 from mirage.vfs.capacity import StorageUsage
 
 _T = TypeVar("_T")
@@ -93,10 +94,6 @@ class _KeyIndex:
         yield from sorted_prefix(ordered, prefix)
 
 
-def _parent_key(key: str) -> str:
-    return key.rsplit("/", 1)[0] or "/"
-
-
 class RAMDirs(MutableSet[str]):
     """A RAM store's folder keys, with each folder's count of subfolders
     kept as they change, which is what its link count reads.
@@ -123,8 +120,8 @@ class RAMDirs(MutableSet[str]):
                 self.index.ordered = None
                 self._keys.add(key)
                 if key != "/":
-                    parent = _parent_key(key)
-                    self.subdirs[parent] = self.subdirs.get(parent, 0) + 1
+                    folder = parent(key)
+                    self.subdirs[folder] = self.subdirs.get(folder, 0) + 1
 
     def discard(self, key: str) -> None:
         with self.index.lock:
@@ -132,12 +129,12 @@ class RAMDirs(MutableSet[str]):
                 self.index.ordered = None
                 self._keys.discard(key)
                 if key != "/":
-                    parent = _parent_key(key)
-                    left = self.subdirs.get(parent, 0) - 1
+                    folder = parent(key)
+                    left = self.subdirs.get(folder, 0) - 1
                     if left > 0:
-                        self.subdirs[parent] = left
+                        self.subdirs[folder] = left
                     else:
-                        self.subdirs.pop(parent, None)
+                        self.subdirs.pop(folder, None)
 
     def update(self, keys: Iterable[str]) -> None:
         for key in keys:

@@ -15,7 +15,8 @@
 import asyncio
 import logging
 import threading
-from typing import Any, Coroutine, TypeVar
+from collections.abc import Coroutine
+from typing import Any, TypeVar
 
 from mirage.concurrency.limiter import on_loop
 from mirage.workspace.workspace import Workspace

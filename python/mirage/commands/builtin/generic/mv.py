@@ -14,10 +14,9 @@
 
 import errno
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import Callable
 
 from mirage.commands.builtin.generic.cp import (
     Keeper,

@@ -21,11 +21,10 @@
 // rg's status alone says whether it failed: it exits 1 for no match whatever
 // it warned about, such as a bad line in an ignore file.
 //
-// A read error is no longer one of the codes this has to invent: the
-// generics answer GNU's own number for a failed read, so a failed operand
-// arrives here as 2 and the exit-2 branch carries it through. The `errored`
-// branch below is for an operand that reported something on stderr while
-// still exiting 1, which no read failure does now.
+// A failed read arrives here as 2, GNU's own number for one, and the
+// exit-2 branch carries it through. The `errored` branch below is for a
+// grep operand that reported something on stderr while still exiting 1,
+// which no read failure does.
 export function combinedExit(
   cmdName: string,
   codes: number[],

@@ -14,20 +14,12 @@
 
 import * as z from 'zod'
 import { TimeoutConfig } from '../../core/api/config.ts'
+import { normalizeRootPath } from '../../utils/key_prefix.ts'
 import type { ConfigOf } from '../secrets.ts'
 import { secretSchema } from '../secrets.ts'
 
 function validVolumePart(value: string): boolean {
   return value !== '' && !value.includes('/')
-}
-
-function normalizeRootPath(value: string): string {
-  const parts = value.split('/').filter((p) => p !== '' && p !== '.')
-  if (parts.some((p) => p === '..')) {
-    throw new Error("root_path must not contain '..' segments")
-  }
-  if (parts.length === 0) return '/'
-  return '/' + parts.join('/')
 }
 
 /** Supplies each request's token for a fixed principal and permission scope.

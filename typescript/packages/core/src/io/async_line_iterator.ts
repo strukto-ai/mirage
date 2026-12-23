@@ -163,7 +163,6 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     return line
   }
 
-  // The stdin buffer survives individual builtins; cancellation belongs to each read.
   /** Close the source and drop what it buffered, for input a failed line abandoned. */
   discard(): Promise<void> {
     return this.close()
@@ -236,6 +235,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     else if (buf.byteOffset >= RELEASE && buf.byteOffset >= buf.byteLength) this.buf = buf.slice()
   }
 
+  // The stdin buffer survives individual builtins; cancellation belongs to each read.
   private check(signal?: AbortSignal): Promise<void> | undefined {
     signal?.throwIfAborted()
     const pending = this.budget.run()

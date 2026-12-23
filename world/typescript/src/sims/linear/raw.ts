@@ -14,6 +14,7 @@
 
 import type { JsonValue } from '../../engine/types.ts'
 import { pyKey } from './pyval.ts'
+import { obj } from '../../engine/json.ts'
 
 // Issue.raw and Comment.raw, read and written. A mutation field whose value
 // the column can carry goes in the column and nowhere else; one it cannot goes
@@ -23,8 +24,7 @@ export type RawMap = Record<string, JsonValue>
 
 export function readRaw(raw: string | null): RawMap {
   if (raw === null || raw === '') return {}
-  const parsed = JSON.parse(raw) as JsonValue
-  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : {}
+  return obj(JSON.parse(raw) as JsonValue)
 }
 
 export function writeRaw(map: RawMap): string | null {
@@ -59,9 +59,9 @@ export function verbatim(map: RawMap, key: string, stored: JsonValue): JsonValue
   return key in map ? (map[key] ?? null) : stored
 }
 
-// A reference id read back through the overlay. The old sim looked one up by
-// hashing it, so an overlaid list or dict raises here rather than rendering
-// null the way an overlaid number does.
+// A reference id read back through the overlay. An overlaid list or object
+// raises here (pyKey) rather than rendering null the way an overlaid number
+// does.
 export function refValue(map: RawMap, key: string, stored: string | null): string | null {
   if (!(key in map)) return stored
   const value = pyKey(map[key])

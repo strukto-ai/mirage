@@ -44,7 +44,7 @@ def parse_time(value: str) -> float:
             "expected RFC3339 timestamp with timezone "
             "and at most millisecond precision"
         )
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    return datetime.fromisoformat(value).timestamp()
 
 
 @dataclass(frozen=True)

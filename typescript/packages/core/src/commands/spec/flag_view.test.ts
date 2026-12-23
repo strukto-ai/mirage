@@ -17,7 +17,7 @@ import { specOf } from './builtins.ts'
 import { flagKwargName, OPERAND, REFUSED } from './constants.ts'
 import { CommandSpec, Argument } from './types.ts'
 
-import { FlagView, specFlagNames } from './flag_view.ts'
+import { FlagView, specFlagNames, typedValues } from './flag_view.ts'
 import { parseCommand, parseToKwargs } from './parser.ts'
 
 // Mirrors python/tests/commands/spec/test_types.py.
@@ -243,4 +243,19 @@ describe('FlagView.occurrences', () => {
       ['args', true],
     ])
   })
+})
+
+it('leaves an option typed with no word out of the typed values', () => {
+  expect(
+    typedValues([
+      ['n', '5'],
+      ['follow', true],
+      ['v', 2],
+      ['c', '+3'],
+    ]),
+  ).toEqual([
+    ['n', '5'],
+    ['v', '2'],
+    ['c', '+3'],
+  ])
 })

@@ -21,7 +21,7 @@ from mirage.execution.job import JobTable
 from mirage.execution.line.handle import LineHandle
 from mirage.execution.types import LineId
 from mirage.io import IOResult
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.runtime.types import RouteDecision
 from mirage.runtime.workspace import WorkspaceRuntime
 from mirage.shell.barrier import BarrierPolicy, apply_barrier

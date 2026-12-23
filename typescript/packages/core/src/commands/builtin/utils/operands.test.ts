@@ -22,6 +22,7 @@ import {
   errorsFirst,
   inOrder,
   mountPoints,
+  namesOutput,
   operandStat,
   perOperand,
   say,
@@ -368,4 +369,13 @@ it('eachOperand throws the first failure in operand order', async () => {
   }
   await expect(eachOperand([0, 1, 2], fn)).rejects.toThrow('first')
   expect(third?.aborted).toBe(true)
+})
+
+it('counts a pattern as more than one name', () => {
+  const glob = new PathSpec({ virtual: '/a*', directory: '/', vfsPath: 'a*', pattern: 'a*' })
+  expect(namesOutput([])).toBe(false)
+  expect(namesOutput([spec('/a')])).toBe(false)
+  expect(namesOutput(['a*'])).toBe(false)
+  expect(namesOutput([spec('/a'), 'b'])).toBe(true)
+  expect(namesOutput([glob])).toBe(true)
 })

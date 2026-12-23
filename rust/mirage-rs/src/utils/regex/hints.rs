@@ -42,7 +42,7 @@ pub(crate) struct SearchHints {
 #[derive(Default, Serialize)]
 pub(crate) struct SearchMetadata {
     pub(crate) grouped: Option<SearchHints>,
-    pub(crate) legacy: Option<SearchHints>,
+    pub(crate) containing: Option<SearchHints>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) outer_ignore_case: Option<bool>,
 }
@@ -50,15 +50,15 @@ pub(crate) struct SearchMetadata {
 impl SearchMetadata {
     pub(crate) fn for_index(
         grouped: Option<SearchHints>,
-        legacy: Option<SearchHints>,
+        containing: Option<SearchHints>,
         word_index: bool,
     ) -> Self {
         let normalize = |hint: SearchHints| hint.for_index(word_index);
         let grouped = grouped.and_then(normalize);
-        let legacy = legacy.and_then(normalize);
+        let containing = containing.and_then(normalize);
         Self {
-            grouped: grouped.filter(|hints| Some(hints) != legacy.as_ref()),
-            legacy,
+            grouped: grouped.filter(|hints| Some(hints) != containing.as_ref()),
+            containing,
             outer_ignore_case: None,
         }
     }
@@ -111,7 +111,7 @@ impl SearchHints {
         })
     }
 
-    pub(crate) fn legacy_words<'a>(
+    pub(crate) fn containing_words<'a>(
         texts: impl IntoIterator<Item = &'a str>,
         fixed: bool,
         whole_word: bool,
@@ -144,7 +144,7 @@ impl SearchHints {
     }
 }
 
-/// The plain regex spelling shared by the legacy word and grouped rg lookups.
+/// The plain regex spelling shared by both word lookups.
 pub(crate) fn verbatim_regex(text: &str) -> bool {
     text.chars()
         .all(|ch| ch.is_alphanumeric() || ch.is_whitespace() || matches!(ch, '-' | '_'))

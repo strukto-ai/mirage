@@ -12,7 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply, route } from '../../engine/index.ts'
+import {
+  basename,
+  headerOf,
+  isObject,
+  num,
+  obj,
+  rangeReply,
+  route,
+  str,
+  wholeWordHit,
+} from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { ALLOCATED_BYTES, LIST_LIMIT, SEARCH_LIMIT } from './config.ts'
 import {
@@ -34,14 +44,12 @@ import {
 } from './store.ts'
 import {
   apiError,
-  basename,
   entryFor,
   headerJson,
   malformed,
   deletedEntry,
   matchTag,
   searchMatch,
-  wholeWordHit,
 } from './wire.ts'
 
 interface ListCursorMeta {
@@ -52,31 +60,18 @@ interface ListCursorMeta {
 
 const DEC = new TextDecoder()
 
-function obj(v: JsonValue | undefined): Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : {}
-}
-
-function str(v: JsonValue | undefined, fallback = ''): string {
-  return typeof v === 'string' ? v : fallback
-}
-
-function num(v: JsonValue | undefined, fallback: number): number {
-  return typeof v === 'number' ? v : fallback
-}
-
 // The vendor takes its arguments in a header on its content endpoints, not in
 // the body, because the body IS the file.
 function apiArg(ctx: Ctx): Record<string, JsonValue> {
-  const raw = ctx.headers['dropbox-api-arg']
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return one === undefined ? {} : obj(JSON.parse(one) as JsonValue)
+  const arg = headerOf(ctx.headers, 'dropbox-api-arg')
+  return arg === undefined ? {} : obj(JSON.parse(arg) as JsonValue)
 }
 
 // The rev an update-mode commit names, or null for an add/overwrite commit.
 function updateRev(commit: Record<string, JsonValue>): string | null {
   const mode = commit.mode
-  if (typeof mode !== 'object' || mode === null || Array.isArray(mode)) return null
-  return str(obj(mode)['.tag']) === 'update' ? str(obj(mode).update) : null
+  if (!isObject(mode)) return null
+  return str(mode['.tag']) === 'update' ? str(mode.update) : null
 }
 
 // An add-mode commit's strict_conflict, or null for an update or overwrite

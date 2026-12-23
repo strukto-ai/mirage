@@ -1,7 +1,6 @@
 -- Schema for the mem0 sim (world/typescript/src/sims/mem0/, fixtures/mem0/v1/). The
--- memories and their search scores were module constants in the python sim
--- this replaces; holding them as rows makes them a fixture edit rather than a
--- code edit, and gives the sim the tenant column every other sim has.
+-- memories and their search scores are rows, so changing one is a fixture edit
+-- rather than a code edit.
 
 CREATE TABLE "Mem0Memory" (
   "tenant" TEXT NOT NULL,

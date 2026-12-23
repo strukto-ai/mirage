@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { concat } from '../../utils/bytes.ts'
-import { LineEnded } from '../../io/errors.ts'
+import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import { asyncChain } from '../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../io/types.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import { Channel, type JobConsole } from '../../shell/console/index.ts'
-import { ExitSignal, PipeClosed, ReturnSignal } from '../../shell/errors.ts'
+import { ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import { NodeKind, nodeKind } from '../../shell/node_kind.ts'
 import { currentCaller, isProgramInvocation, voiceName } from '../../context/session_context.ts'
 import { IGNORED_SIGNALS } from '../../execution/job/constants.ts'

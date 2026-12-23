@@ -7,7 +7,6 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import aclosing
-from dataclasses import dataclass
 from functools import partial
 
 from mirage.commands.builtin.types import ExecAction
@@ -27,7 +26,6 @@ from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND
 from mirage.commands.spec.flag_view import FlagView
-from mirage.commands.spec.types import FlagValue
 from mirage.core.generic import find_eval
 from mirage.core.generic import types as find_types
 from mirage.core.generic.find import (
@@ -70,73 +68,26 @@ logger = logging.getLogger(__name__)
 
 
 def parse_find_args(
-    texts: tuple[str, ...],
-    *,
-    find: FindExpr | None = None,
-    name: str | None = None,
-    type: str | None = None,
-    size: str | None = None,
-    mtime: str | None = None,
-    maxdepth: str | None = None,
-    iname: str | None = None,
-    path: str | None = None,
-    mindepth: str | None = None,
-    empty: bool = False,
+    texts: tuple[str, ...], find: FindExpr | None = None
 ) -> find_types.FindArgs:
-    """The walk's arguments, from the line's expression or from flags.
+    """The walk's arguments, from the line's expression.
 
     Args:
         texts (tuple[str, ...]): the expression words, read by mirage-rs
             when no parsed expression comes with them.
         find (FindExpr | None): the expression the executor parsed once
             for the line.
-        name (str | None): ``-name`` as a flag.
-        type (str | None): ``-type`` as a flag.
-        size (str | None): ``-size`` as a flag.
-        mtime (str | None): ``-mtime`` as a flag.
-        maxdepth (str | None): ``-maxdepth`` as a flag.
-        iname (str | None): ``-iname`` as a flag.
-        path (str | None): ``-path`` as a flag.
-        mindepth (str | None): ``-mindepth`` as a flag.
-        empty (bool): ``-empty`` as a flag.
     """
-    if find is not None or texts:
-        expr = find if find is not None else parse_find_expression(texts)
-        return find_types.FindArgs(
-            min_size=expr.min_size,
-            max_size=expr.max_size,
-            mtime_min=expr.mtime_min,
-            mtime_max=expr.mtime_max,
-            maxdepth=expr.maxdepth,
-            mindepth=expr.mindepth,
-            empty=expr.uses_empty,
-            tree=expr.tree,
-            depth_first=expr.depth_first,
-        )
-    words = [
-        word
-        for flag, value in (
-            ("-maxdepth", maxdepth),
-            ("-mindepth", mindepth),
-            ("-size", size),
-            ("-mtime", mtime),
-        )
-        if value is not None
-        for word in (flag, value)
-    ]
-    limits = parse_find_expression(words) if words else FindExpr()
+    expr = find if find is not None else parse_find_expression(texts)
     return find_types.FindArgs(
-        name=name,
-        iname=iname,
-        path_pattern=path,
-        type=type,
-        min_size=limits.min_size,
-        max_size=limits.max_size,
-        mtime_min=limits.mtime_min,
-        mtime_max=limits.mtime_max,
-        maxdepth=limits.maxdepth,
-        mindepth=limits.mindepth,
-        empty=empty,
+        tree=expr.tree,
+        min_size=expr.min_size,
+        max_size=expr.max_size,
+        mtime_min=expr.mtime_min,
+        mtime_max=expr.mtime_max,
+        maxdepth=expr.maxdepth,
+        mindepth=expr.mindepth,
+        depth_first=expr.depth_first,
     )
 
 
@@ -190,10 +141,9 @@ def start_point_results(
     descend. The entry sits at depth 0 and tests as ``f``, offering its
     own size and mtime to ``-size``, ``-mtime`` and ``-empty``.
 
-    Asking a backend to walk one instead is what this replaces, and
-    every backend answered differently: an object store listed the key
-    as a prefix and returned nothing, Graph 404'd on the children of a
-    file, and Box raised ENOTDIR.
+    No backend is asked to walk one, since each answers differently: an
+    object store lists the key as a prefix and returns nothing, Graph
+    answers 404 for the children of a file, and Box raises ENOTDIR.
 
     Args:
         search_path (PathSpec): the start point, as the operand named it.
@@ -218,7 +168,7 @@ def start_point_results(
         if ts is None:
             tree = find_eval.time_tests_failing(tree)
     empty = None
-    if args.empty:
+    if find_eval.tree_has_empty(tree):
         # GNU -empty matches only a size-0 regular file here; a device
         # start point is never empty-eligible.
         empty = start.size == 0 if start.type is FileType.FILE else False
@@ -240,39 +190,6 @@ def start_point_results(
         reached=reached,
     )
     return results
-
-
-@dataclass(frozen=True, slots=True)
-class FindFlags:
-    name: str | None = None
-    type: str | None = None
-    size: str | None = None
-    mtime: str | None = None
-    maxdepth: str | None = None
-    iname: str | None = None
-    path: str | None = None
-    mindepth: str | None = None
-    empty: bool = False
-    follow: bool = False
-
-
-def parse_flags(flags: Mapping[str, FlagValue]) -> FindFlags:
-    fl = FlagView(flags, spec=SPECS["find"])
-    return FindFlags(
-        name=fl.as_str("name"),
-        type=fl.as_str("type"),
-        size=fl.as_str("size"),
-        mtime=fl.as_str("mtime"),
-        maxdepth=fl.as_str("maxdepth"),
-        iname=fl.as_str("iname"),
-        path=fl.as_str("path"),
-        mindepth=fl.as_str("mindepth"),
-        empty=fl.as_bool("empty"),
-        # The last of -H, -L and -P decides, as in GNU; only -L follows
-        # the links the walk meets, and -follow is -L wherever it is.
-        follow=fl.typed_order("H", "L", "P")[-1:] == ["L"]
-        or fl.as_bool("follow"),
-    )
 
 
 def execdir_refusal(
@@ -317,7 +234,6 @@ def execdir_refusal(
 
 def _streams(
     args: find_types.FindArgs,
-    expression: find_types.PredNode,
     follows: bool,
     bounded: bool,
 ) -> bool:
@@ -329,7 +245,6 @@ def _streams(
 
     Args:
         args (find_types.FindArgs): the parsed options.
-        expression (find_types.PredNode): their predicate tree.
         follows (bool): ``-L``.
         bounded (bool): ``-xdev`` or ``-mount``.
     """
@@ -346,10 +261,10 @@ def _streams(
     ):
         return False
     return not (
-        find_eval.tree_has_empty(expression)
-        or find_eval.tree_reads_stat(expression)
-        or find_eval.tree_reads_link(expression)
-        or find_eval.tree_deletes(expression)
+        find_eval.tree_has_empty(args.tree)
+        or find_eval.tree_reads_stat(args.tree)
+        or find_eval.tree_reads_link(args.tree)
+        or find_eval.tree_deletes(args.tree)
     )
 
 
@@ -391,8 +306,12 @@ async def find_generic(
         hint_depth (bool): the bound listings accept traversal depth advice.
         stat_path (StatPath | None): resolve a start point through the walk.
     """
-    parsed = parse_flags(ctx.flags)
     flags = FlagView(ctx.flags, spec=SPECS["find"])
+    # The last of -H, -L and -P decides, as in GNU; only -L follows the
+    # links the walk meets, and -follow is -L wherever it is.
+    follow = flags.typed_order("H", "L", "P")[-1:] == ["L"] or flags.as_bool(
+        "follow"
+    )
     bounded = flags.as_bool("xdev") or flags.as_bool("mount")
     mounts = mounts_of(ctx)
     if stat_path is None:
@@ -402,39 +321,26 @@ async def find_generic(
     searches = (
         paths if paths else [PathSpec(virtual="/", directory="/", vfs_path="")]
     )
-    args = parse_find_args(
-        tuple(texts),
-        find=ctx.find,
-        name=parsed.name,
-        type=parsed.type,
-        size=parsed.size,
-        mtime=parsed.mtime,
-        maxdepth=parsed.maxdepth,
-        iname=parsed.iname,
-        path=parsed.path,
-        mindepth=parsed.mindepth,
-        empty=parsed.empty,
-    )
-    expression = find_eval.args_to_tree(args)
+    args = parse_find_args(tuple(texts), ctx.find)
     # A walk that prunes reads a level at a time, as GNU's lists each
     # folder it enters: a whole or streamed subtree read would list the
     # folders it prunes, which it never opens (a ``-prune`` under
     # ``-depth`` prunes nothing).
-    prunes = find_eval.tree_has_prune(expression) and not args.depth_first
+    prunes = find_eval.tree_has_prune(args.tree) and not args.depth_first
     subtrees = whole and args.maxdepth is None and not prunes
     opens = folder_test(searches, args) if prunes else None
     # A walk that knows which folders it opens as it lists them can list
     # several at once. Every action waits for the walk to end but -quit,
     # which ends it.
-    lists_ahead = not find_eval.tree_has(expression, (find_types.Quit,)) and (
+    lists_ahead = not find_eval.tree_has(args.tree, (find_types.Quit,)) and (
         subtrees
         or not (
             bounded
-            or parsed.follow
+            or follow
             or (prunes and opens is None)
             or (
                 args.maxdepth is not None
-                and find_eval.tree_has_empty(expression)
+                and find_eval.tree_has_empty(args.tree)
             )
         )
     )
@@ -463,7 +369,7 @@ async def find_generic(
     streams = (
         walk_tree is not None
         and not prunes
-        and _streams(args, expression, bool(parsed.follow), bounded)
+        and _streams(args, follow, bounded)
     )
     records: list[PathRecord] = []
     io = IOResult(records=records)
@@ -556,10 +462,7 @@ async def find_generic(
                     # carry the operand's spelling; the walk stamps its own
                     # tree inside walk_find.
                     tree = find_eval.bind_tree(
-                        find_eval.args_to_tree(args),
-                        "",
-                        search.virtual,
-                        search.raw_path,
+                        args.tree, "", search.virtual, search.raw_path
                     )
                     await find_eval.prime_regexes(
                         tree, ["/" + search.virtual.strip("/")]
@@ -661,7 +564,7 @@ async def find_generic(
                     or (
                         bound > WALK_ROWS + 1
                         and not find_eval.tree_has(
-                            expression, (find_types.Quit,)
+                            args.tree, (find_types.Quit,)
                         )
                     )
                 )
@@ -702,7 +605,7 @@ async def find_generic(
                     entry_stat if cursor is None else cursor.stat(entry_stat)
                 ),
                 args=args,
-                follow=links if parsed.follow else None,
+                follow=links if follow else None,
                 unreadable=unreadable,
                 unstatted=unstatted,
                 root=start,

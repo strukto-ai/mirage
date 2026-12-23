@@ -169,7 +169,7 @@ pub(super) struct Window {
     finder: MatchFinder,
 }
 
-fn equal_run(buffer: &[u8], a: usize, b: usize, len: u32, limit: u32) -> u32 {
+pub(super) fn equal_run(buffer: &[u8], a: usize, b: usize, len: u32, limit: u32) -> u32 {
     let mut len = len;
     while len < limit && buffer[a + len as usize] == buffer[b + len as usize] {
         len += 1;

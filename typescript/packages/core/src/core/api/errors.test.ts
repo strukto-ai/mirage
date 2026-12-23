@@ -12,9 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { EmailAccessor } from '../../accessor/email.ts'
-import { listFolders as clientListFolders } from './client.ts'
+import { expect, it, vi } from 'vitest'
+import { onLog } from '../../test-utils.ts'
+import { errorBody } from './errors.ts'
 
-export async function listFolders(accessor: EmailAccessor): Promise<string[]> {
-  return clientListFolders(accessor)
-}
+it('reads a JSON object and nothing else', () => {
+  expect(errorBody('{"error": "gone"}')).toEqual({ error: 'gone' })
+  expect(errorBody('[1]')).toEqual({})
+  const diagnostic = vi.fn()
+  const stopLog = onLog('mirage.core.api.errors', 'debug', diagnostic)
+  expect(errorBody('<html>s3cret</html>')).toEqual({})
+  stopLog()
+  expect(diagnostic.mock.calls).toEqual([['an error body is not JSON']])
+})

@@ -14,6 +14,7 @@
 
 import type { Headers } from './tenant.ts'
 import type { Reply } from './types.ts'
+import { headerOf } from './tenant.ts'
 
 // Every content-serving sim reimplemented this, and one of them forgot to.
 // The TypeScript dropbox sim answered 200 with the whole file for any Range
@@ -69,12 +70,6 @@ export function parseRange(
   return { start, end }
 }
 
-export function rangeHeaderOf(headers: Headers): string | undefined {
-  const raw = headers.range
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return one === undefined || one === '' ? undefined : one
-}
-
 /**
  * A body reply honoring the request's `Range`, or the whole body without one.
  *
@@ -88,7 +83,7 @@ export function rangeReply(
   content: Uint8Array,
   contentType = 'application/octet-stream',
 ): Reply {
-  const window = parseRange(rangeHeaderOf(headers), content.length)
+  const window = parseRange(headerOf(headers, 'range'), content.length)
   if (window === 'unsatisfiable') {
     return {
       status: 416,

@@ -14,6 +14,7 @@
 
 from mirage.accessor.base import TokenAccessor
 from mirage.core.dropbox.client import DropboxTokenManager
+from mirage.utils.key_prefix import normalize_root_path
 from mirage.vfs.dropbox.config import DropboxConfig
 
 
@@ -26,10 +27,8 @@ def normalize_dropbox_root_path(value: str | None) -> str:
     Args:
         value (str | None): configured root path in any slash spelling.
     """
-    parts = [p for p in (value or "").split("/") if p not in ("", ".")]
-    if ".." in parts:
-        raise ValueError("root_path must not contain '..' segments")
-    return "/" + "/".join(parts) if parts else ""
+    root = normalize_root_path(value or "")
+    return "" if root == "/" else root
 
 
 class DropboxAccessor(TokenAccessor):

@@ -13,9 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Buffer } from 'node:buffer'
-import { Readable } from 'node:stream'
 import { buffer } from 'node:stream/consumers'
-import { pipeline } from 'node:stream/promises'
 import type { Command } from 'commander'
 import {
   BYTES,
@@ -28,7 +26,7 @@ import {
 } from '@struktoai/mirage-server/vfs_calls'
 import { makeClient } from './client.ts'
 import { resolveWorkspace } from './settings.ts'
-import { emit, errorOf, handleResponse } from './output.ts'
+import { emit, errorOf, handleResponse, writeBody } from './output.ts'
 
 interface Target {
   /** The workspace; the current one when left out. */
@@ -119,7 +117,7 @@ async function value(call: VfsCall, name: string, given: unknown): Promise<unkno
 async function readToStdout(target: Target, body: Record<string, unknown>): Promise<void> {
   const r = await post(target, 'vfs/read', { ...body, stream: true })
   if (r.status >= 400 || r.body === null) await answer(r)
-  else await pipeline(Readable.fromWeb(r.body), process.stdout, { end: false })
+  else await writeBody(r)
 }
 
 function camel(name: string): string {

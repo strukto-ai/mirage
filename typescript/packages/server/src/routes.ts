@@ -154,8 +154,6 @@ export interface ServerHost {
    * that keeps it on disk holds its workspaces again after a restart.
    */
   daemonId(): Promise<string>
-  /** An account's name as one path segment of a snapshot key. */
-  quoteName(name: string): string
   /** The ids no workspace may take. */
   readonly reservedIds: ReadonlySet<string>
   watchNetwork(): void
@@ -190,6 +188,17 @@ export function streamOf(
       await iterator.return?.(reason)
     },
   })
+}
+
+/** A `RouteApp`'s method for `name`, which registers through `route`. */
+function verb(name: string, route: (options: RouteOptions) => void): RouteMethod {
+  return (path: string, configOrHandler: RouteConfig | RouteHandler, handler?: RouteHandler) => {
+    const [config, run] =
+      handler === undefined
+        ? [{}, configOrHandler as RouteHandler]
+        : [configOrHandler as RouteConfig, handler]
+    route({ method: name, url: path, ...config, handler: run })
+  }
 }
 
 /**
@@ -229,23 +238,189 @@ export function fastifyRoutes(app: FastifyInstance): RouteApp {
       done()
     })
   }
-  const method =
-    (name: string): RouteMethod =>
-    (path: string, configOrHandler: RouteConfig | RouteHandler, handler?: RouteHandler): void => {
-      const [config, run] =
-        handler === undefined
-          ? [{}, configOrHandler as RouteHandler]
-          : [configOrHandler as RouteConfig, handler]
-      register({ method: name, url: path, ...config, handler: run })
-    }
   return {
-    get: method('GET'),
-    post: method('POST'),
-    put: method('PUT'),
-    patch: method('PATCH'),
-    delete: method('DELETE'),
+    get: verb('GET', register),
+    post: verb('POST', register),
+    put: verb('PUT', register),
+    patch: verb('PATCH', register),
+    delete: verb('DELETE', register),
     route: (options) => {
       register(options as RouteOptions)
     },
+  }
+}
+
+/** One route of a `RouteTable`; `keys` names the parameters `pattern` captures. */
+export interface TableRoute {
+  readonly method: string
+  readonly url: string
+  readonly pattern: RegExp
+  readonly keys: readonly string[]
+  readonly config: RouteConfig
+  readonly handler: RouteHandler
+}
+
+function compile(path: string): { pattern: RegExp; keys: string[] } {
+  const keys: string[] = []
+  const source = path
+    .split('/')
+    .map((segment) => {
+      if (!segment.startsWith(':')) return segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      keys.push(segment.slice(1))
+      return '([^/]+)'
+    })
+    .join('/')
+  return { pattern: new RegExp(`^${source}$`), keys }
+}
+
+/** The routes of a web `Request`/`Response` host, which matches a path itself. */
+export abstract class RouteTable implements RouteApp {
+  protected readonly routes: TableRoute[] = []
+  private readonly register = (options: RouteOptions): void => {
+    this.route(options)
+  }
+
+  readonly get = verb('GET', this.register)
+  readonly post = verb('POST', this.register)
+  readonly put = verb('PUT', this.register)
+  readonly patch = verb('PATCH', this.register)
+  readonly delete = verb('DELETE', this.register)
+
+  route<S extends object>(options: RouteOptions<S>): void {
+    const { method, url, handler, ...config } = options
+    const { pattern, keys } = compile(url)
+    for (const name of typeof method === 'string' ? [method] : method) {
+      this.routes.push({
+        method: name,
+        url,
+        pattern,
+        keys,
+        config,
+        handler: handler as RouteHandler,
+      })
+    }
+  }
+
+  /** The route a path takes, a static segment winning over a parameter as Fastify's does. */
+  protected match(method: string, path: string): [TableRoute, Record<string, string>] | null {
+    let best: [TableRoute, Record<string, string>] | null = null
+    for (const route of this.routes) {
+      if (route.method !== method) continue
+      const hit = route.pattern.exec(path)
+      if (hit === null) continue
+      if (best !== null && best[0].keys.length <= route.keys.length) continue
+      const params: Record<string, string> = {}
+      route.keys.forEach((key, i) => {
+        params[key] = decodeURIComponent(hit[i + 1] ?? '')
+      })
+      best = [route, params]
+    }
+    return best
+  }
+}
+
+export function headersOf(request: Request): Record<string, string> {
+  const headers: Record<string, string> = {}
+  for (const [name, value] of request.headers) headers[name] = value
+  return headers
+}
+
+function queryOf(params: URLSearchParams): Record<string, string | string[]> {
+  const query: Record<string, string | string[]> = {}
+  for (const [key, value] of params) {
+    const held = query[key]
+    if (held === undefined) query[key] = value
+    else if (Array.isArray(held)) held.push(value)
+    else query[key] = [held, value]
+  }
+  return query
+}
+
+/** A web request as the routers read one, but for its parsed body and the client's address. */
+export function webRequest(
+  request: Request,
+  url: URL,
+  params: Record<string, string>,
+  account: string | null,
+): Omit<RouteRequest, 'body'> {
+  return {
+    query: queryOf(url.searchParams),
+    params,
+    headers: headersOf(request),
+    url: url.pathname + url.search,
+    method: request.method,
+    ip: '',
+    protocol: url.protocol.slice(0, -1),
+    host: url.host,
+    account,
+    raw: (request.body ??
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.close()
+        },
+      })) as unknown as AsyncIterable<Uint8Array>,
+    closed: request.signal,
+  }
+}
+
+/** The reply of a web `Request`/`Response` host. */
+export class WebReply implements RouteReply {
+  statusCode = 200
+  sent = false
+  readonly headers: Headers = new Headers()
+  payload: unknown = undefined
+
+  status(code: number): this {
+    this.statusCode = code
+    return this
+  }
+
+  code(code: number): this {
+    return this.status(code)
+  }
+
+  header(name: string, value: string | number): this {
+    this.headers.set(name, String(value))
+    return this
+  }
+
+  type(contentType: string): this {
+    return this.header('content-type', contentType)
+  }
+
+  send(payload?: unknown): this {
+    this.payload = payload
+    this.sent = true
+    return this
+  }
+
+  /**
+   * The answer as a web Response, serialized the way Fastify serializes it.
+   * `Connection` is the daemon's hint to drop a socket with an unread body; a
+   * web host owns its connections, so it goes.
+   */
+  response(): Response {
+    const { payload, headers, statusCode: status } = this
+    if (payload instanceof Response) return payload
+    headers.delete('connection')
+    if (payload === undefined || status === 204 || status === 304) {
+      return new Response(null, { status, headers })
+    }
+    if (payload instanceof ReadableStream) return new Response(payload, { status, headers })
+    let bytes: Uint8Array
+    if (payload instanceof Uint8Array) {
+      if (!headers.has('content-type')) headers.set('content-type', 'application/octet-stream')
+      bytes = payload
+    } else if (typeof payload === 'string') {
+      if (!headers.has('content-type')) headers.set('content-type', 'text/plain; charset=utf-8')
+      bytes = new TextEncoder().encode(payload)
+    } else {
+      if (!headers.has('content-type')) {
+        headers.set('content-type', 'application/json; charset=utf-8')
+      }
+      bytes = new TextEncoder().encode(JSON.stringify(payload))
+    }
+    headers.set('content-length', String(bytes.byteLength))
+    return new Response(bytes as Uint8Array<ArrayBuffer>, { status, headers })
   }
 }

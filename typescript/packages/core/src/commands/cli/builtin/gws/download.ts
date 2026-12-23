@@ -18,6 +18,7 @@ import type { Context } from '../../../config.ts'
 import { googleGetStream, type TokenManager } from '../../../../core/google/client.ts'
 import { classify } from '../../../../errors/classify.ts'
 import { posixErrno, posixPhrase } from '../../../../errors/posix.ts'
+import { asyncChain, counted } from '../../../../io/stream.ts'
 import { type CommandOutput, IOResult, materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import { readerOf } from '../../../../workspace/files.ts'
@@ -96,19 +97,10 @@ export async function download(
   })
   try {
     const first = await source.next()
-    let size = 0
-    async function* counted(): AsyncGenerator<Uint8Array, void> {
-      if (!first.done) {
-        size += first.value.length
-        yield first.value
-      }
-      for await (const chunk of source) {
-        size += chunk.length
-        yield chunk
-      }
-    }
+    const size: [number] = [0]
+    const body = counted(asyncChain([first.done === true ? null : first.value, source]), size)
     if (!mime || mime.includes('application/json') || mime.includes('text/json')) {
-      const raw = await materialize(counted())
+      const raw = await materialize(body)
       if (raw.length === 0) return [null, new IOResult()]
       const text = new TextDecoder().decode(raw)
       try {
@@ -122,7 +114,7 @@ export async function download(
     const target = path ?? PathSpec.fromStrPath(name, undefined, ctx.cwd)
     const expected = path === undefined ? PathSpec.fromStrPath(resolved).child(name) : resolved
     try {
-      await ctx.vfs.dispatch('write', target, [counted()], { expected_target: expected })
+      await ctx.vfs.dispatch('write', target, [body], { expected_target: expected })
     } catch (err) {
       const condition = classify(err)
       if (condition === null) throw err
@@ -134,7 +126,7 @@ export async function download(
       ]
     }
     return [
-      render({ bytes: size, mimeType: mime, saved_file: name, status: 'success' }, fmt),
+      render({ bytes: size[0], mimeType: mime, saved_file: name, status: 'success' }, fmt),
       new IOResult(),
     ]
   } finally {

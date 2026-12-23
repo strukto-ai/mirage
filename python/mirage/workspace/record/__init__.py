@@ -17,9 +17,7 @@ Sessions, the namespace node table and workspace metadata are three
 different tables that happen to persist the same way: a named JSON
 record per key, with a generation-CAS write. The client is that
 substrate and nothing more, so it lives here rather than inside any one
-of them; before this it lived in the session package and the other two
-imported upward into it, which made sessions read as foundational to
-namespaces and workspace state when the three are peers.
+of the three, which are peers.
 
 The node table and the session table share one store type,
 ``NamespaceStore``; workspace metadata keeps its own record. The tables

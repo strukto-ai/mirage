@@ -31,6 +31,7 @@ import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 import { isConfigPointer } from '@struktoai/mirage-core/secrets/sources'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { msToRfc3339 } from '@struktoai/mirage-core/utils/dates'
+import { percentEncoded } from '@struktoai/mirage-core/utils/encoding'
 import { checkName, newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
 import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
@@ -39,7 +40,7 @@ import * as z from '@struktoai/mirage-core/zod'
 import { SharedStorageError, WritePolicyError } from '@struktoai/mirage-core/workspace/mount/errors'
 import type { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { isSafeBlobPath } from '@struktoai/mirage-core/workspace/snapshot/utils'
-import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/types'
 import { ToolNotFoundError } from '@struktoai/mirage-core/workspace/tools/errors'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { checkTools, machineTools, type WorkspaceConfig } from '@struktoai/mirage-core/config'
@@ -296,7 +297,7 @@ function storeKey(host: ServerHost, account: string | null, key: string): string
       param: 'key',
     })
   }
-  return account === null ? relative : `${ACCOUNTS_DIR}/${host.quoteName(account)}/${relative}`
+  return account === null ? relative : `${ACCOUNTS_DIR}/${percentEncoded(account)}/${relative}`
 }
 
 /** The server's snapshot store; refuses when it has none. Mirrors Python's `_snapshot_store`. */

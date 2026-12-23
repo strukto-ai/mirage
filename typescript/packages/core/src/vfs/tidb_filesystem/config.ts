@@ -14,18 +14,10 @@
 
 import * as z from 'zod'
 import { TimeoutConfig } from '../../core/api/config.ts'
+import { normalizeRootPath } from '../../utils/key_prefix.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import type { ConfigOf } from '../secrets.ts'
 import { secretStr } from '../secrets.ts'
-
-function normalizeRootPath(value: string): string {
-  const parts = value.split('/').filter((p) => p !== '' && p !== '.')
-  if (parts.some((p) => p === '..')) {
-    throw new Error("root_path must not contain '..' segments")
-  }
-  if (parts.length === 0) return '/'
-  return '/' + parts.join('/')
-}
 
 export const TiDBFilesystemConfig = z.object({
   ...TimeoutConfig.shape,

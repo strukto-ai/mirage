@@ -28,7 +28,7 @@ from mirage.core.google.client import GoogleApiError
 from mirage.core.google.config import GoogleConfig
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.policy import Action, Deny, Policy
 from mirage.policy.types import CommandContext
 

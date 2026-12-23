@@ -19,20 +19,10 @@ import {
   issueDirname,
   memberFilename,
   projectFilename,
-  sanitizeName,
   teamDirname,
 } from './pathing.ts'
 import { parseIdName } from '../../utils/naming.ts'
 import { NAME_MAX_BYTES, byteLength } from '../../utils/sanitize.ts'
-
-describe('sanitizeName', () => {
-  it('replaces unsafe chars and collapses underscores', () => {
-    expect(sanitizeName('Hello / World')).toBe('Hello_World')
-  })
-  it('returns "unknown" for empty', () => {
-    expect(sanitizeName('   ')).toBe('unknown')
-  })
-})
 
 describe('dirnames and filenames', () => {
   it('builds team dirname with key + name', () => {

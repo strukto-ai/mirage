@@ -32,7 +32,7 @@ import {
   type PathSpec,
 } from '../../../types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import { isoTimestamp, isoToEpoch } from '../../../utils/dates.ts'
+import { isoTimestamp, statEpoch } from '../../../utils/dates.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { enoent, fsStrerror, isFsError } from '../../../errors/fs.ts'
 import {
@@ -89,9 +89,7 @@ function effectiveMode(s: FileStat): number {
 }
 
 function epoch(iso: string | null): string {
-  if (iso === null || iso === '') return '0'
-  const secs = isoToEpoch(iso)
-  return Number.isNaN(secs) ? '0' : String(secs)
+  return String(statEpoch(iso) ?? 0)
 }
 
 const STR_DIRECTIVES = new Set(['n', 'N', 'F', 'U', 'G'])

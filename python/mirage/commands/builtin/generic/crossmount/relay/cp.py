@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import replace
 from functools import partial
-from typing import Any, Callable
+from typing import Any
 
 from mirage.commands.builtin.generic.cp import TransferLinks, parse_flags
 from mirage.commands.builtin.generic.cp import cp_generic as generic_cp

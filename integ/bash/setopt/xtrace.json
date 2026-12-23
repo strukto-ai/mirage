@@ -69,6 +69,41 @@
         "stdout": "51 3\n",
         "stderr": "+ declare -i xvi=1\n+ xvt=5\n+ xvt+=1\n+ xvi+=2\n+ export 'xve=a b' xvf\n+ readonly xvg=1\n+ xvg=1\n+ export 1x=2 xvh+=c xvg=2\nbash: line 1: export: `1x=2': not a valid identifier\n+ xvh+=c\n+ xvg=2\nbash: line 1: xvg: readonly variable\n+ export -Z xvz=1\nbash: line 1: export: -Z: invalid option\nexport: usage: export [-fn] [name[=value] ...] or export -p\n+ export -a xvy=1\n+ export xvj=1 xvi=1/0\n+ xvj=1\n+ xvi=1/0\nbash: line 1: export: 1/0: division by 0 (error token is \"0\")\n+ xva=('p' 'it'\\''s')\n+ declare -a xva\n+ xva[1]=q\n+ xvb=(1 2)\n+ : café a#b '#b' '~b' a~ 'a:~b' $'\\E'\n+ echo 51 3\n+ set +x\n"
       }
+    },
+    {
+      "id": "opt_xtrace_shows_array_declarations",
+      "seq": 502882,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( set -x; declare -a xwa=(1 \"b c\" [5]=six); declare -a xwa+=(x); xwe=; declare -A xwm=([k]=\"v w\"); readonly -a xwr=(\"it's\"); : $'\\001'; set +x; declare -p xwa xwm xwr )",
+      "expect": {
+        "exit": 0,
+        "stdout": "declare -a xwa=([0]=\"1\" [1]=\"b c\" [5]=\"six\" [6]=\"x\")\ndeclare -A xwm=([k]=\"v w\" )\ndeclare -ar xwr=([0]=\"it's\")\n",
+        "stderr": "+ xwa=('1' 'b c' ['5']='six')\n+ declare -a xwa\n+ xwa+=('x')\n+ declare -a xwa\n+ xwe=\n+ xwm=(['k']='v w')\n+ declare -A xwm\n+ xwr=('it'\\''s')\n+ readonly -a xwr\n+ : $'\\001'\n+ set +x\n"
+      }
     }
   ]
 }

@@ -2,10 +2,7 @@ from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
-from mirage.types import Effect as Effect
 from mirage.types import FileStat, MetadataFields, PathSpec, SearchQuery
-from mirage.types import Target as Target
-from mirage.types import VfsCall as VfsCall
 
 # An async generator can stream directly. A factory can decline before
 # opening a cursor, including after an asynchronous capability check.

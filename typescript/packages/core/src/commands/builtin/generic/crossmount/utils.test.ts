@@ -16,7 +16,8 @@ import { expect, it } from 'vitest'
 import { CHUNK_SIZE } from '../../../../io/cooperative.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
-import type { DispatchFn, RunSingle } from './types.ts'
+import type { RunSingle } from './types.ts'
+import type { DispatchFn } from '../../../../runtime/types.ts'
 import { fileStreamOp, streamOperands } from './utils.ts'
 
 const reporting: RunSingle = (_cmd, operands) => {

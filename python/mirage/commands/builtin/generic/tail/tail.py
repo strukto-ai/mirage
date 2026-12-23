@@ -5,15 +5,15 @@ from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
     Awaitable,
+    Callable,
     Mapping,
     Sequence,
 )
 from contextlib import aclosing
-from typing import Any, Callable
+from typing import Any
 
 from mirage.commands.builtin.generic.tail.constants import MAX_WINDOW
 from mirage.commands.builtin.generic.tail.follow import (
-    counted,
     follow,
     polled_read,
     polled_stat,
@@ -49,7 +49,7 @@ from mirage.commands.builtin.utils.stream import (
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import REFUSED
-from mirage.commands.spec.flag_view import FlagView, typed_text
+from mirage.commands.spec.flag_view import FlagView, typed_values
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
@@ -57,7 +57,7 @@ from mirage.errors.fs import StaleReadError, strerror_of
 from mirage.errors.types import FsCondition
 from mirage.io.cooperative import chunks
 from mirage.io.memory import check_memory
-from mirage.io.stream import OutputStream, async_chain
+from mirage.io.stream import OutputStream, async_chain, counted, drain
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.io.yield_budget import YieldBudget
 from mirage.observe.context import revision_for
@@ -168,23 +168,6 @@ def _read_ends(counts: TailCounts) -> bool:
     )
 
 
-def _typed_values(
-    occurrences: Sequence[tuple[str, FlagValue]],
-) -> list[tuple[str, str]]:
-    """The values tail checks, as its scan reads them in the order typed,
-    a count as its digits: a ``--follow`` with no word (``-f``) has
-    nothing to check.
-
-    Args:
-        occurrences (Sequence[tuple[str, FlagValue]]): the options read.
-    """
-    return [
-        (name, typed_text(value))
-        for name, value in occurrences
-        if not isinstance(value, bool)
-    ]
-
-
 async def loop_refusal(
     ctx: Context, refusals: Sequence[tuple[int, str]]
 ) -> tuple[bytes, int] | None:
@@ -206,7 +189,7 @@ async def loop_refusal(
             when nothing before the word is refused.
     """
     fl = FlagView(ctx.flags, spec=SPECS["tail"])
-    typed = _typed_values(fl.occurrences_before(refusals[0][0], *_SCANNED))
+    typed = typed_values(fl.occurrences_before(refusals[0][0], *_SCANNED))
     return loop_refused("tail", [*typed, (REFUSED, "")])
 
 
@@ -222,7 +205,7 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TailFlags | IOResult:
     """
     fl = FlagView(flags, spec=SPECS["tail"])
     try:
-        values = scan("tail", _typed_values(fl.occurrences(*_SCANNED)))
+        values = scan("tail", typed_values(fl.occurrences(*_SCANNED)))
     except StreamRefusal as refusal:
         return refused(refusal)
     how = values.get("follow")
@@ -534,19 +517,16 @@ async def _tail_file(
                             yield part
                     return
     count = counts.byte_count if counts.byte_count is not None else n
-    if box is not None and from_end and count == 0:
-        # Nothing to print, but the follow starts at the file's end.
-        box[0] = 0
-        async with aclosing(counted(read(path), box)) as drained:
-            async for _ in drained:
-                pass
-        return
     raw = read(path)
+    if inspect.isawaitable(raw):
+        raw = await raw
     if box is not None:
         box[0] = 0
-        raw = counted(raw, box)
-    elif inspect.isawaitable(raw):
-        raw = await raw
+        raw = counted(chunks(raw), box)
+        if from_end and count == 0:
+            # Nothing to print, but the follow starts at the file's end.
+            await drain(raw)
+            return
     async with aclosing(
         tail(
             raw,

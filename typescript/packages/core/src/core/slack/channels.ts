@@ -18,8 +18,6 @@ import type { SlackResponse } from './client.ts'
 import { cursorPages } from './paginate.ts'
 import type { SlackChannel } from './types.ts'
 
-export type { SlackChannel } from './types.ts'
-
 export interface ListChannelsOptions {
   types?: string
   limit?: number

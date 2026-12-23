@@ -24,7 +24,7 @@ from mirage.core.trello.client import search_cards
 from mirage.core.trello.fs.readdir import readdir
 from mirage.core.trello.scope import detect_scope
 from mirage.types import FileStat, PathSpec
-from mirage.utils.key_prefix import mounted_path
+from mirage.utils.key_prefix import child_spec
 from mirage.utils.record_search import may_hold, record_queries
 
 logger = logging.getLogger(__name__)
@@ -61,10 +61,9 @@ async def _cards(
         return None
     if kind not in WALKED and kind != "cards":
         return []
-    base = scope.mount_path.rstrip("/")
     found: list[tuple[PathSpec, FileStat | None]] = []
     for row in rows_of(await readdir(accessor, scope, entry, parent)):
-        child = mounted_path(scope, f"{base}/{row.name}")
+        child = child_spec(scope, row.name)
         below = await _cards(accessor, child, row, entry)
         if below is None:
             return None
@@ -121,11 +120,7 @@ async def files_containing(
                         asked, named, str(row.extra.get("card_id")), kept
                     ):
                         continue
-                found.append(
-                    mounted_path(
-                        path, f"{path.mount_path.rstrip('/')}/card.json"
-                    )
-                )
+                found.append(child_spec(path, "card.json"))
     except (
         OSError,
         aiohttp.ClientError,

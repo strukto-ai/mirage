@@ -25,7 +25,7 @@ from mirage.commands.cli.builtin.gws.sheets.write import write
 from mirage.commands.config import Context
 from mirage.core.google.config import GoogleConfig
 from mirage.core.gsheets.api import SheetsClient
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 
 CONFIG = GoogleConfig(client_id="cid", refresh_token="rt")
 

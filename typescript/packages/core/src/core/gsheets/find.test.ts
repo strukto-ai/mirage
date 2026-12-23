@@ -39,7 +39,7 @@ import { collected } from '../../test-utils.ts'
 async function find(
   accessor: GSheetsAccessor,
   path: PathSpec,
-  options: FindArgs = {},
+  options: Partial<FindArgs> = {},
 ): Promise<string[]> {
   const runs = await collected(
     walkFind(
@@ -53,7 +53,7 @@ async function find(
         },
         stat: (spec) => statMod.stat(accessor, spec),
       },
-      options,
+      { tree: { op: 'true' }, ...options },
     ),
   )
   return runs.flat()
@@ -120,14 +120,16 @@ describe('gsheets core find', () => {
   })
 
   it('classifies rendered files and folders via stat', async () => {
-    const files = await find(makeAccessor(), ROOT, { type: 'f' })
+    const files = await find(makeAccessor(), ROOT, { tree: { op: 'type', kind: 'f' } })
     expect(files).toEqual(['/owned/Sheet_A__s1.gsheet.json'])
-    const dirs = await find(makeAccessor(), ROOT, { type: 'd' })
+    const dirs = await find(makeAccessor(), ROOT, { tree: { op: 'type', kind: 'd' } })
     expect(dirs).toEqual(['/owned', '/shared'])
   })
 
   it('matches names with globs', async () => {
-    const out = await find(makeAccessor(), ROOT, { name: '*.gsheet.json' })
+    const out = await find(makeAccessor(), ROOT, {
+      tree: { op: 'name', pattern: '*.gsheet.json', icase: false },
+    })
     expect(out).toEqual(['/owned/Sheet_A__s1.gsheet.json'])
   })
 })

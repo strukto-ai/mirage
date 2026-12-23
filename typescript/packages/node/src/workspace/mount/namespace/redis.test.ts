@@ -184,7 +184,7 @@ describe.skipIf(skip)('RedisNamespaceStore casSet', () => {
     }
   })
 
-  it('treats a legacy record without the field as generation 0', async () => {
+  it('treats a record without the field as generation 0', async () => {
     const store = makeStore(testPrefix())
     try {
       await store.set('s1', { session_id: 's1', cwd: '/old' })

@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
 import logging
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
@@ -23,7 +22,7 @@ import aiohttp
 
 from mirage.accessor.slack import SlackAccessor
 from mirage.core.api.client import api_request, api_stream, status_error
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
 from mirage.core.slack.config import SlackConfig
 from mirage.errors.fs import eacces
 from mirage.types import PathSpec
@@ -103,11 +102,8 @@ def _error_of(
 ) -> Exception:
     # Slack reports failures as ok:false payloads, usually with a 200; a
     # non-2xx that still carries one keeps Slack's own wording.
-    try:
-        data = json.loads(text)
-    except ValueError:
-        data = None
-    if isinstance(data, dict):
+    data = error_body(text)
+    if "ok" in data:
         return SlackApiError(
             _format_slack_error_message(method, cast(SlackResponse, data)),
             resp.status,

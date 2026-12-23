@@ -15,10 +15,10 @@
 import { isStdin, operandHeader, rangedStream, showsHeaders } from '../../utils/stream.ts'
 import { stdinStream, stdinStat } from '../../utils/stream.ts'
 import { specOf } from '../../../spec/builtins.ts'
-import { FlagView, typedText } from '../../../spec/flag_view.ts'
+import { FlagView, typedValues } from '../../../spec/flag_view.ts'
 import { REFUSED } from '../../../spec/constants.ts'
-import type { FlagValue, ParsedFlagValue } from '../../../spec/types.ts'
-import { closeQuietly, OutputStream } from '../../../../io/stream.ts'
+import type { FlagValue } from '../../../spec/types.ts'
+import { closeQuietly, counted, drain, OutputStream } from '../../../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../../../io/types.ts'
 import {
   FileType,
@@ -45,7 +45,7 @@ import { progress, skipComplete } from '../../../../rs/select.ts'
 import type { TailCounts, TailFlags, TailRead } from './types.ts'
 import { MAX_WINDOW } from './constants.ts'
 import { recordsFromEnd, tailInput } from './seek.ts'
-import { counted, follow, polledRead, polledStat, polledWindow, unfollowable } from './follow.ts'
+import { follow, polledRead, polledStat, polledWindow, unfollowable } from './follow.ts'
 
 const RETRY_IGNORED = 'tail: warning: --retry ignored; --retry is useful only when following\n'
 
@@ -100,15 +100,6 @@ function readEnds(counts: TailCounts): boolean {
     counts.fromByte !== null ||
     (counts.fromLine !== null && counts.fromLine <= 1)
   )
-}
-
-// The values tail checks, as its scan reads them in the order typed, a count as
-// its digits: a `--follow` with no word (`-f`) has nothing to check. Mirrors
-// Python's `_typed_values`.
-function typedValues(occurrences: readonly [string, ParsedFlagValue][]): [string, string][] {
-  return occurrences
-    .filter(([, value]) => typeof value !== 'boolean')
-    .map(([name, value]): [string, string] => [name, typedText(value)])
 }
 
 /**
@@ -327,7 +318,7 @@ async function* tailFile(
   readRange: ReadStreamFn<[PathSpec, number, number | null]> | null,
   lastLines: ((p: PathSpec, n: number) => Promise<Uint8Array | null>) | undefined,
   counts: TailCounts,
-  box?: { end: number },
+  box?: [number],
   sought?: () => Promise<AsyncIterable<Uint8Array> | null>,
   status?: TailRead,
 ): AsyncGenerator<Uint8Array> {
@@ -352,7 +343,7 @@ async function* tailFile(
   ) {
     const size = await sizeOf(path)
     if (size !== null && size > 0) {
-      if (box !== undefined) box.end = size
+      if (box !== undefined) box[0] = size
       const offset = counts.fromByte - 1
       if (offset >= size) {
         // Nothing to print, but the file opens first, as GNU's does, so one
@@ -376,7 +367,7 @@ async function* tailFile(
     if (readRange !== null && revisionFor(path.virtual) === null) {
       const size = await sizeOf(path)
       if (size !== null && size > 0) {
-        if (box !== undefined) box.end = size
+        if (box !== undefined) box[0] = size
         if (counts.byteCount !== null) {
           const offset = Math.max(0, size - Math.abs(counts.byteCount))
           yield* rangedStream(readRange, path, offset, size)
@@ -398,12 +389,17 @@ async function* tailFile(
       }
     }
   }
-  if (box !== undefined && fromEnd && Math.abs(counts.byteCount ?? n) === 0) {
-    // Nothing to print, but the follow starts at the file's end.
-    for await (const chunk of counted(read(path), box)) void chunk
-    return
+  let source = read(path)
+  if (box !== undefined) {
+    box[0] = 0
+    source = counted(source, box)
+    if (fromEnd && Math.abs(counts.byteCount ?? n) === 0) {
+      // Nothing to print, but the follow starts at the file's end.
+      await drain(source)
+      return
+    }
   }
-  yield* tail(box === undefined ? read(path) : counted(read(path), box), counts, status)
+  yield* tail(source, counts, status)
 }
 
 /**

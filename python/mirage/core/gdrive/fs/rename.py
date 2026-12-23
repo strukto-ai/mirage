@@ -143,9 +143,7 @@ async def _kept_at(
     )
     if not newest or (modified and modified > newest):
         return modified
-    later = datetime.fromisoformat(newest.replace("Z", "+00:00")) + timedelta(
-        milliseconds=1
-    )
+    later = datetime.fromisoformat(newest) + timedelta(milliseconds=1)
     return (
         later.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
         + "Z"

@@ -12,7 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from mirage.context import voice_name
 from mirage.shell.bytes import encode_text, utf8_locale

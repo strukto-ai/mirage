@@ -18,7 +18,6 @@ import * as z from 'zod'
 import {
   FIELD_NORMALIZERS,
   hasRedactedSecret,
-  normalizeNonEmpty,
   parseConfigWithSchema,
   REDACTED_SECRET,
   redactedConfigDump,
@@ -150,13 +149,6 @@ describe('redactedConfigDump', () => {
     expect(redactedConfigDump(schema, { labels: { team: 'a' } })).toEqual({
       labels: { team: 'a' },
     })
-  })
-})
-
-describe('normalizeNonEmpty', () => {
-  it('trims a value and refuses a blank one by field', () => {
-    expect(normalizeNonEmpty('  docs ', 'collectionName')).toBe('docs')
-    expect(() => normalizeNonEmpty('   ', 'datasetId')).toThrow('datasetId cannot be empty')
   })
 })
 

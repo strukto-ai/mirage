@@ -21,18 +21,9 @@ import { count, one, open } from '../sql.ts'
 import { resolveIdentity } from '../tenant.ts'
 import { Router } from '../route.ts'
 import { FIXTURES, selftestSim } from './sim.ts'
+import { gate } from '../../testkit.ts'
 
 const PATTERN = '^draw:(?<run>[^:]+):(?<tenant>[^:]+)$'
-
-function gate(): { wait: Promise<void>; release: () => void } {
-  let release = (): void => {
-    throw new Error('gate not initialized')
-  }
-  const wait = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  return { wait, release }
-}
 
 export async function runLifecycleTests(): Promise<void> {
   const config = parseConfig({

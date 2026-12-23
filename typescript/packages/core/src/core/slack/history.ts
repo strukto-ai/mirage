@@ -18,8 +18,6 @@ import { jsonlBytes } from '../render/json.ts'
 import { cursorPages } from './paginate.ts'
 import type { SlackMessage } from './types.ts'
 
-export type { SlackMessage } from './types.ts'
-
 // The most replies asked for at once, and a ts after every message.
 const MAX_REPLIES = 200
 const END_OF_TIME = '9999999999'

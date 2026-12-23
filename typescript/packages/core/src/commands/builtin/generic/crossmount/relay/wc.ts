@@ -20,13 +20,8 @@ import { runDispatch } from '../../../generic_bind/dispatch.ts'
 import { isStdin } from '../../../utils/stream.ts'
 import { formatCountRows, numberWidth, parseFlags, type WcRow } from '../../wc.ts'
 import { DISPATCH_BUILDERS } from '../constants.ts'
-import {
-  Cmd,
-  type CrossResult,
-  type DispatchFn,
-  type OperandRun,
-  type RunSingle,
-} from '../types.ts'
+import { Cmd, type CrossResult, type OperandRun, type RunSingle } from '../types.ts'
+import type { DispatchFn } from '../../../../../runtime/types.ts'
 import { mergeOperandIos, runOperands, statOp } from '../utils.ts'
 import type { Files } from '../../../../../workspace/files.ts'
 

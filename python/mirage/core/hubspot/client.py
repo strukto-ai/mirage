@@ -12,8 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
-import logging
 from dataclasses import replace
 from typing import Any, TypedDict
 from urllib.parse import quote
@@ -22,12 +20,12 @@ import aiohttp
 
 from mirage.accessor.hubspot import HubSpotAccessor
 from mirage.core.api.client import RetryPolicy, api_request
+from mirage.core.api.errors import error_body
 from mirage.core.hubspot.constants import MAX_BATCH, PAGE_SIZE
 from mirage.core.hubspot.errors import HubSpotApiError
 from mirage.types import JsonValue
+from mirage.utils.records import string_of
 from mirage.vfs.secrets import reveal_secret
-
-logger = logging.getLogger(__name__)
 
 Row = dict[str, Any]
 
@@ -45,11 +43,7 @@ WRITE_RETRY = replace(RETRY, statuses=frozenset({429}))
 
 
 def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
-    said = resp.reason or ""
-    try:
-        said = json.loads(text)["message"]
-    except (ValueError, KeyError, TypeError) as exc:
-        logger.debug("HubSpot error body has no message: %s", exc)
+    said = string_of(error_body(text), "message") or resp.reason or ""
     return HubSpotApiError(
         f"HubSpot API error: {resp.status} {said}", resp.status
     )
