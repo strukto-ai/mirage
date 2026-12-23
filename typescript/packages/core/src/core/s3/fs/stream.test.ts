@@ -19,6 +19,7 @@ import { S3Accessor } from '../../../accessor/s3.ts'
 import type { S3Config } from '../../../vfs/s3/config.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import { materialize } from '../../../io/types.ts'
+import { onLog } from '../../../test-utils.ts'
 import { PathSpec } from '../../../types.ts'
 import { FIRST_WINDOW } from '../../../utils/ranges.ts'
 import { read } from './read.ts'
@@ -543,11 +544,16 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     body.getReader()
     fake.send = () =>
       Promise.reject(Object.assign(new Error('gone'), { name: 'NoSuchKey', $response: { body } }))
+    const debug = vi.fn()
+    const stopLog = onLog('mirage.core.s3.read_client', 'debug', debug)
     const accessor = new S3Accessor({ bucket: 'b' })
     await expect(read(accessor, SPEC)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(readStream(accessor, SPEC)[Symbol.asyncIterator]().next()).rejects.toMatchObject({
       code: 'ENOENT',
     })
+    stopLog()
+    expect(debug).toHaveBeenCalledTimes(2)
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining('locked'))
   })
 
   it('lets its connections go when a window asked ahead cannot be cancelled', async () => {

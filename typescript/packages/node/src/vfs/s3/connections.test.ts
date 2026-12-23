@@ -12,8 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { S3Accessor } from '@struktoai/mirage-core/accessor/s3'
 import { CONCURRENT_READS } from '@struktoai/mirage-core/core/s3/constants'
 import { read } from '@struktoai/mirage-core/core/s3/fs/read'
@@ -417,6 +420,57 @@ describe('S3 connections', () => {
     expect(s3.methods).toEqual(['GET', 'GET'])
     await accessor.close()
     await allClosed()
+  })
+
+  it('asks for credentials on a new connection and does not repeat the request', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mirage-s3-'))
+    await writeFile(join(dir, 'token'), 'token')
+    const none = join(dir, 'none')
+    for (const [name, value] of Object.entries({
+      AWS_ACCESS_KEY_ID: undefined,
+      AWS_SECRET_ACCESS_KEY: undefined,
+      AWS_PROFILE: undefined,
+      AWS_CONFIG_FILE: none,
+      AWS_SHARED_CREDENTIALS_FILE: none,
+      AWS_EC2_METADATA_DISABLED: 'true',
+      AWS_WEB_IDENTITY_TOKEN_FILE: join(dir, 'token'),
+      AWS_ROLE_ARN: 'arn:aws:iam::123456789012:role/reader',
+      AWS_ENDPOINT_URL_STS: config.endpoint,
+      AWS_MAX_ATTEMPTS: '1',
+    })) {
+      vi.stubEnv(name, value)
+    }
+    const bare = { ...config }
+    delete bare.accessKeyId
+    delete bare.secretAccessKey
+    const accessor = new S3Accessor(bare)
+    const asked: boolean[] = []
+    let reset = false
+    s3.intercept = (req, res, kept) => {
+      if (req.method !== 'POST') return false
+      asked.push(kept)
+      if (reset) {
+        req.socket.resetAndDestroy()
+        return true
+      }
+      res.setHeader('content-type', 'text/xml')
+      res.end(
+        '<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials>' +
+          '<AccessKeyId>ROLE</AccessKeyId><SecretAccessKey>s</SecretAccessKey>' +
+          '<SessionToken>t</SessionToken><Expiration>2999-01-01T00:00:00Z</Expiration>' +
+          '</Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>',
+      )
+      return true
+    }
+    expect(await text(accessor)).toBe(BODY)
+    expect(await text(accessor)).toBe(BODY)
+    expect(s3.signers.filter((signer) => signer !== '')).toEqual(['ROLE', 'ROLE'])
+    reset = true
+    await expect(text(accessor)).rejects.toThrow()
+    expect(asked).toEqual([false, false, false])
+    await accessor.close()
+    await allClosed()
+    await rm(dir, { recursive: true })
   })
 
   it('closes what saving and loading a snapshot opened', async () => {

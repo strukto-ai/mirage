@@ -13,9 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { S3Accessor } from '../../accessor/s3.ts'
+import { getLogger } from '../../utils/log.ts'
 import { createS3Client, discardBody, openReadConnections } from './client.ts'
 import type { S3SendClient } from './types.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
+
+const logger = getLogger('mirage.core.s3.read_client')
 
 export interface ReadClient {
   readonly send: S3SendClient['send']
@@ -33,7 +36,9 @@ function sendShared(client: S3SendClient): S3SendClient['send'] {
     } catch (err) {
       const answer = (err as { $response?: { body?: unknown } } | null)?.$response
       // A body the SDK read for its error may refuse; the read's error stands.
-      await discardBody(answer?.body).catch(() => undefined)
+      await discardBody(answer?.body).catch((failure: unknown) => {
+        logger.debug?.(`s3: discarding a failed read's answer failed ${String(failure)}`)
+      })
       throw err
     }
   }
