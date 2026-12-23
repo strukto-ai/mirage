@@ -335,6 +335,7 @@ export function keepRecord(records: OpRecord[], rec: OpRecord): void {
   if (old === undefined || old === DROPPED || changesPin(old)) return
   if ((lostByLine.get(records)?.marks.size ?? 0) > 0) return
   records[at] = DROPPED
+  indexByLine.get(records)?.forget(old, at)
   letGoBytes(records).count(old)
 }
 

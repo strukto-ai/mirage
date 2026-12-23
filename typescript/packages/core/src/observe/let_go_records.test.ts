@@ -110,8 +110,9 @@ describe('a line that lets records go', () => {
       await ws.vfs.write('/m/big', new Uint8Array(big))
       const before = readBytes(ws)
       // The job's reads let go of the line's own, which the log took already.
-      await ws.shell('cat /m/big; (sleep 0.05; cat /m/f*) &')
+      await ws.shell('cat /m/big; (until [ -e /m/go ]; do sleep 0.01; done; cat /m/f*) &')
       expect(readBytes(ws) - before).toBe(big)
+      await ws.vfs.write('/m/go', new Uint8Array())
       await ws.shell('wait')
       // The log can leave out what a job reads after its line has ended.
       expect([big, big + FILES * SIZE]).toContain(readBytes(ws) - before)

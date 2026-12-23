@@ -97,12 +97,15 @@ export const SUBTREE_RETRACT_OPS: ReadonlySet<string> = new Set([
  * A line's records indexed as they arrive, for per-path version lookups.
  * Each lookup first takes in the records appended since the last one, so a
  * record added while a caller awaits is seen, and no record is read twice.
- * The records are only ever appended to or let go in place. Mirrors Python's `RecordIndex`.
+ * The records are only ever appended to or let go in place (`forget`).
+ * Mirrors Python's `RecordIndex`.
  */
 export class RecordIndex {
   private readonly records: readonly OpRecord[]
   private seen = 0
   private readonly at = new Map<string, number>()
+  /** Where each path's newest record that no line lets go stands. */
+  private readonly pinned = new Map<string, number>()
   private readonly subtree: number[] = []
 
   constructor(records: readonly OpRecord[]) {
@@ -113,10 +116,21 @@ export class RecordIndex {
     for (let i = this.seen; i < this.records.length; i++) {
       const rec = this.records[i]
       if (rec === undefined) continue
-      if (VERSION_OPS.has(rec.op)) this.at.set(rec.path, i)
+      if (VERSION_OPS.has(rec.op)) {
+        this.at.set(rec.path, i)
+        if (changesPin(rec)) this.pinned.set(rec.path, i)
+      }
       if (SUBTREE_RETRACT_OPS.has(rec.op)) this.subtree.push(i)
     }
     this.seen = this.records.length
+  }
+
+  /** The line lets go of `rec` at `i`: its path goes by the older one held. */
+  forget(rec: OpRecord, i: number): void {
+    if (this.at.get(rec.path) !== i) return
+    const held = this.pinned.get(rec.path)
+    if (held === undefined) this.at.delete(rec.path)
+    else this.at.set(rec.path, held)
   }
 
   /**

@@ -305,7 +305,8 @@ export class ChargedReads {
 
   /** Whether `path`, below the operand `root`, was counted. */
   has(root: string, path: string): boolean {
-    if (!this.inWalkOrder) return this.files.has(path)
+    // A file can be counted before the walk reaches its first folder of pages.
+    if (this.files.has(path)) return true
     const last = this.last.get(root)
     return last !== undefined && compareComponents(path, last) <= 0
   }

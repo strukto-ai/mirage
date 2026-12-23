@@ -49,12 +49,18 @@ describe('keepRecord', () => {
     expect(log.records).not.toContain(DROPPED)
   })
 
-  it('answers a path it let go from the older version it still holds', () => {
+  it.each([
+    ['a new index', false],
+    ['an index used before', true],
+  ])('answers a path it let go from the older version it holds with %s', (_, used) => {
     const records: OpRecord[] = []
     keepRecord(records, op('/a', { fingerprint: 'v1' }))
     keepRecord(records, op('/a'))
+    keepRecord(records, op('/b'))
+    if (used) expect(lineVersion(recordIndex(records), null, '/a')).toEqual([true, null])
     flood(records)
     expect(lineVersion(recordIndex(records), null, '/a')).toEqual([true, 'v1'])
+    expect(lineVersion(recordIndex(records), null, '/b')).toEqual([false, null])
   })
 
   it('lets nothing go while a conditional write is lost', () => {

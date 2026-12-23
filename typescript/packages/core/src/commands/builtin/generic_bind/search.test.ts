@@ -1756,7 +1756,9 @@ describe('a search of several folders', () => {
 
 it('remembers counted files by their place where they are read in walk order', () => {
   const charged = new ChargedReads()
+  charged.add('/early', '/early/z')
   charged.inWalkOrder = true
+  expect(charged.has('/early', '/early/z')).toBe(true)
   const files = ['/db/a/1', '/db/a.txt', '/db/b']
   for (const path of files) {
     expect(charged.has('/db', path)).toBe(false)
