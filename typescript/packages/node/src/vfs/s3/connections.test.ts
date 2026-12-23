@@ -24,7 +24,7 @@ import { readStream } from '@struktoai/mirage-core/core/s3/fs/stream'
 import { inRequest } from '@struktoai/mirage-core/io/web/request'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import type { S3Config } from '@struktoai/mirage-core/vfs/s3/config'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Workspace } from '../../workspace.ts'
 import { S3VFS } from './s3.ts'
 
@@ -424,6 +424,7 @@ describe('S3 connections', () => {
 
   it('asks for credentials on a new connection and does not repeat the request', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'mirage-s3-'))
+    onTestFinished(() => rm(dir, { recursive: true }))
     await writeFile(join(dir, 'token'), 'token')
     const none = join(dir, 'none')
     for (const [name, value] of Object.entries({
@@ -436,6 +437,7 @@ describe('S3 connections', () => {
       AWS_WEB_IDENTITY_TOKEN_FILE: join(dir, 'token'),
       AWS_ROLE_ARN: 'arn:aws:iam::123456789012:role/reader',
       AWS_ENDPOINT_URL_STS: config.endpoint,
+      AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: undefined,
       AWS_MAX_ATTEMPTS: '1',
     })) {
       vi.stubEnv(name, value)
@@ -470,7 +472,6 @@ describe('S3 connections', () => {
     expect(asked).toEqual([false, false, false])
     await accessor.close()
     await allClosed()
-    await rm(dir, { recursive: true })
   })
 
   it('closes what saving and loading a snapshot opened', async () => {

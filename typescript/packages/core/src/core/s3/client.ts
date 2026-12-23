@@ -112,19 +112,23 @@ function isConnectionReset(err: unknown): boolean {
   return code === 'ECONNRESET' || code === 'EPIPE'
 }
 
+/** Whether a request is a read's own. The SDK's, for credentials, are POSTs. */
+function isRead(request: unknown): boolean {
+  return (request as { method: string }).method === 'GET'
+}
+
 /**
  * Connections that reads share. A server may close a kept one just as a read
  * takes it, so a read that finds its connection reset goes out once more on a
- * new one, which is not kept. The SDK's POSTs for credentials come here too;
- * each takes a new connection and is not repeated.
+ * new one, which is not kept. Any other request takes a new connection and is
+ * not repeated.
  */
 export async function openReadConnections(config: S3Config): Promise<S3Connections> {
   const [kept, fresh] = await Promise.all([openHandler(config, true), openHandler(config, false)])
   return {
     ...(kept.metadata === undefined ? {} : { metadata: kept.metadata }),
     async handle(request: Parameters<S3Connections['handle']>[0], options) {
-      const { method } = request as { method: string }
-      if (method !== 'GET') return fresh.handle(request, options)
+      if (!isRead(request)) return fresh.handle(request, options)
       try {
         return await kept.handle(request, options)
       } catch (err) {

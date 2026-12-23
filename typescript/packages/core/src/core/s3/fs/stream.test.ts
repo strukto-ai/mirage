@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type * as ClientModule from '../client.ts'
 
 import { S3Accessor } from '../../../accessor/s3.ts'
@@ -545,13 +545,12 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     fake.send = () =>
       Promise.reject(Object.assign(new Error('gone'), { name: 'NoSuchKey', $response: { body } }))
     const debug = vi.fn()
-    const stopLog = onLog('mirage.core.s3.read_client', 'debug', debug)
+    onTestFinished(onLog('mirage.core.s3.read_client', 'debug', debug))
     const accessor = new S3Accessor({ bucket: 'b' })
     await expect(read(accessor, SPEC)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(readStream(accessor, SPEC)[Symbol.asyncIterator]().next()).rejects.toMatchObject({
       code: 'ENOENT',
     })
-    stopLog()
     expect(debug).toHaveBeenCalledTimes(2)
     expect(debug).toHaveBeenCalledWith(expect.stringContaining('locked'))
   })
