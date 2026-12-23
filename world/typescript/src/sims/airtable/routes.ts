@@ -50,8 +50,8 @@ import {
 //     enterprise and SCIM endpoints, uploadAttachment, sync
 //   - webhook notifications (none is ever sent), refresh, a specification's
 //     filters (every webhook sees every record write), schema and comment
-//     changes in payloads, a payload's previous cell values and acting
-//     user, and payloads expiring
+//     changes in payloads, a payload's previous and computed cell values
+//     and acting user, and payloads expiring
 //   - cellFormat=string, includeDateDependencyMetadata (accepted, ignored)
 //   - rate limiting: no 429 is ever answered
 //   - formulas beyond the subset in formula.ts; a rollup's value is the

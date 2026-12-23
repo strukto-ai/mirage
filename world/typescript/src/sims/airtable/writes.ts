@@ -77,6 +77,8 @@ const MERGEABLE = new Set([
   'dateTime',
 ])
 
+type Changes = Record<string, JsonValue | undefined>
+
 interface Batch {
   ctx: Ctx
   world: World
@@ -90,7 +92,11 @@ interface Batch {
 // is listening.
 async function persist(b: Batch, stamp: string): Promise<void> {
   for (const table of b.world.tables) {
-    for (const rec of table.records) if (rec.createdTime === '') rec.createdTime = seconds(stamp)
+    for (const rec of table.records) {
+      if (rec.createdTime !== '') continue
+      rec.createdTime = seconds(stamp)
+      if (Object.keys(rec.cells).length > 0) rec.modifiedTime = rec.createdTime
+    }
   }
   await saveWorld(b.ctx.sql, b.world)
   const changes: TableChanges = {}
@@ -190,31 +196,28 @@ function syncInverse(
   }
 }
 
-// The cells a record will hold after this write, validated but not applied.
-// PATCH starts from what the record holds; PUT starts from nothing but the
-// computed cells, so every writable field the request leaves out is cleared.
-function prepare(
-  b: Batch,
-  before: JsonObject,
-  fields: JsonObject,
-  destructive: boolean,
-): JsonObject {
-  const next: JsonObject = {}
-  for (const [key, value] of Object.entries(before)) {
+// The cells a write changes, undefined to clear one, validated but not applied.
+// They are no whole record: a link in the same request may change another cell
+// of it first. PUT clears every writable field the request leaves out.
+function prepare(b: Batch, before: JsonObject, fields: JsonObject, destructive: boolean): Changes {
+  const changes: Changes = {}
+  for (const key of destructive ? Object.keys(before) : []) {
     const field = fieldById(b.table, key)
-    if (!destructive || (field !== undefined && COMPUTED.has(field.type))) next[key] = value
+    if (field === undefined || !COMPUTED.has(field.type)) changes[key] = undefined
   }
   for (const [key, value] of Object.entries(fields)) {
     const field = fieldByRef(b.table, key) ?? refuse(unknownField(key))
-    const stored = coerce(b.w, field, value, before[field.id])
-    if (stored === undefined) delete next[field.id]
-    else next[field.id] = stored
+    changes[field.id] = coerce(b.w, field, value, before[field.id])
   }
-  return next
+  return changes
 }
 
-function commit(b: Batch, rec: RecordRow, next: JsonObject, now: string): void {
+function commit(b: Batch, rec: RecordRow, changes: Changes, now: string): void {
   const before = rec.cells
+  const next: JsonObject = {}
+  for (const [key, value] of Object.entries({ ...before, ...changes })) {
+    if (value !== undefined) next[key] = value
+  }
   rec.cells = next
   for (const field of b.table.fields) {
     if (field.type === 'multipleRecordLinks') {
@@ -385,11 +388,14 @@ async function updateMany(ctx: Ctx, destructive: boolean): Promise<Reply> {
   // Every target is decided and every cell validated before anything is
   // applied, so a refusal part way through leaves the world as it was.
   const taken = new Set<string>()
-  const steps: Array<{ rec: RecordRow | null; next: JsonObject }> = specs.map((spec) => {
-    const found =
-      spec.id === undefined
-        ? matchesOf(b, merge, spec.fields)
-        : [recordIn(b.table, spec.id) ?? refuse(rowDoesNotExist(spec.id))]
+  // Every match comes first: live Airtable matches no record a link by name makes here.
+  const matches = specs.map((spec) =>
+    spec.id === undefined
+      ? matchesOf(b, merge, spec.fields)
+      : [recordIn(b.table, spec.id) ?? refuse(rowDoesNotExist(spec.id))],
+  )
+  const steps: Array<{ rec: RecordRow | null; next: Changes }> = specs.map((spec, i) => {
+    const found = matches[i] ?? []
     if (found.length > 1) {
       return refuse(badMerge('Cannot update more than one record for fields to merge on'))
     }
@@ -397,8 +403,7 @@ async function updateMany(ctx: Ctx, destructive: boolean): Promise<Reply> {
     const next = prepare(b, rec?.cells ?? {}, spec.fields, destructive && rec !== null)
     // Two new records an upsert would merge into one are one record too.
     const key = rec?.id ?? canon(merge.map((field) => next[field.id] ?? null))
-    const empty = rec === null && merge.some((field) => next[field.id] === undefined)
-    if (!empty && taken.has(key)) return refuse(twiceInBatch())
+    if (taken.has(key)) return refuse(twiceInBatch())
     taken.add(key)
     return { rec, next }
   })

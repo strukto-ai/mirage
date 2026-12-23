@@ -392,12 +392,12 @@ moment.suppressDeprecationWarnings = true
 
 const ZONED = /\dZ\b|\b(?:UTC?|GMT|[ECMP][SD]T)\b|:\d\d\s*[+-]\d/i
 
-// The instant a text names, in `zone` unless it names its own. What is not ISO goes
+// The instant a text names, in UTC unless it names its own zone. What is not ISO goes
 // to the JavaScript parser, which Moment would have read past "EST" or "+02:00".
-export function instantOf(s: string, zone = 'UTC'): Moment {
-  const iso = moment.tz(s, moment.ISO_8601, true, zone)
+function instantOf(s: string): Moment {
+  const iso = moment.utc(s, moment.ISO_8601, true)
   if (iso.isValid()) return iso
-  return ZONED.test(s) ? moment.utc(new Date(s)) : moment.utc(s).tz(zone, true)
+  return ZONED.test(s) ? moment.utc(new Date(s)) : moment.utc(s)
 }
 
 // A date as a write reads it: by JavaScript's parser, to which February 30 is

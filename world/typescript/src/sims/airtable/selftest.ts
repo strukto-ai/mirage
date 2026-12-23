@@ -1340,6 +1340,7 @@ function liveBase(formulas: Json[] = []): JsonValue {
           linkedTableId: id('tbl', 0),
           inverseLinkFieldId: id('fld', 10),
         }),
+        field(27, 'Modified', 'lastModifiedTime'),
       ],
       records: releases,
     },
@@ -1372,7 +1373,31 @@ function liveBase(formulas: Json[] = []): JsonValue {
         field(48, 'Euro', 'date', { dateFormat: { name: 'european' } }),
         field(49, 'US', 'dateTime', { dateFormat: { name: 'us' }, timeZone: 'utc' }),
         field(50, 'Modified', 'lastModifiedTime'),
+        field(52, 'Next', 'multipleRecordLinks', {
+          linkedTableId: id('tbl', 2),
+          inverseLinkFieldId: id('fld', 53),
+        }),
+        field(53, 'Prev', 'multipleRecordLinks', {
+          linkedTableId: id('tbl', 2),
+          inverseLinkFieldId: id('fld', 52),
+        }),
+        field(54, 'Day', 'multipleRecordLinks', { linkedTableId: id('tbl', 3) }),
+        field(51, 'Lap', 'duration', { durationFormat: 'h:mm:ss' }),
       ],
+      // What no write may store and a world may hold.
+      records: [
+        {
+          id: id('rec', 80),
+          createdTime: '2026-07-01T00:00:00.000Z',
+          fields: { Name: 'seed', Status: '', Stars: 0, Due: '2026-07-02T10:00:00.000Z' },
+        },
+      ],
+    },
+    {
+      id: id('tbl', 3),
+      name: 'Days',
+      primaryFieldId: id('fld', 60),
+      fields: [field(60, 'Day', 'date', { dateFormat: { name: 'us' } })],
       records: [],
     },
   ]
@@ -1487,7 +1512,7 @@ async function liveWrites(): Promise<void> {
   try {
     await http(`${sim.endpoint}/reset`, {
       method: 'POST',
-      json: { world: { tables: liveBase() } },
+      json: { epoch: '2026-12-23T00:00:00.250Z', world: { tables: liveBase() } },
       token: null,
     })
     const cells: Array<[string, string]> = LIVE_WRITES.trim()
@@ -1496,10 +1521,13 @@ async function liveWrites(): Promise<void> {
         const at = line.lastIndexOf(' => ')
         return [line.slice(0, at), line.slice(at + 4)]
       })
+    // Live answers too, but the last, which goes by the field's own format.
     cells.push(
       ['Euro "7/2/2026"', '"2026-07-02"'],
       ['typecast Euro "2/7/2026"', '"2026-07-02"'],
       ['typecast US "7/2/2026 9:30am"', '"2026-07-02T09:30:00.000Z"'],
+      ['typecast Tags "\\"a, b\\",red"', '["a, b","red"]'],
+      ['typecast Lap "1:30"', '90'],
     )
     for (const [asked, want] of cells) {
       const [, cast, name = '', value = ''] = /^(typecast )?(When NY|\w+) (.*)$/.exec(asked) ?? []
@@ -1510,11 +1538,39 @@ async function liveWrites(): Promise<void> {
       let got = r.status === 200 ? (fieldsOf(r.body)[name] ?? null) : refusal(r)
       if (want === '["<new>"]' && Array.isArray(got)) {
         const made = await http(`${live}/Releases/${String(got[0])}`)
-        eq('a release a write named is made', fieldsOf(made.body).Name, 'Nope')
+        const { Name, Modified } = fieldsOf(made.body)
+        eq('a release a write named is made', [Name ?? null, typeof Modified], ['Nope', 'string'])
         got = ['<new>']
       }
       eq(`live write ${asked}`, got, JSON.parse(named(want)) as JsonValue)
     }
+
+    for (const [text, want] of [
+      ['-1:30', -5400],
+      ['-0:30', -1800],
+      ['1:30:00', 324000],
+      ['0:05', 300],
+    ] as const) {
+      const r = await send('POST', { fields: { Dur: text }, typecast: true })
+      eq(`live write typecast Dur ${text}`, fieldsOf(r.body).Dur ?? null, want)
+    }
+    const seeded = await http(`${url}/recLive0000000080`)
+    eq('a world holds cells no write may store', fieldsOf(seeded.body), {
+      Name: 'seed',
+      Stars: 0,
+      Due: '2026-07-02',
+      Modified: '2026-07-01T00:00:00.000Z',
+    })
+    // Live Airtable finds no date by its name, and leaves one it cannot read empty.
+    for (const Day of ['7/2/2026', '7/2/2026', 'x']) {
+      await send('POST', { fields: { Day }, typecast: true })
+    }
+    const days = (await listAll(`${live}/Days`)).records.map((r) => fieldsOf(r).Day ?? null)
+    eq('links by a date make their records', days.map(String).sort(), [
+      '2026-07-02',
+      '2026-07-02',
+      'null',
+    ])
 
     const rows = async (records: JsonValue[]): Promise<string[]> =>
       ids(list(obj((await send('POST', { records })).body).records))
@@ -1526,6 +1582,12 @@ async function liveWrites(): Promise<void> {
       { fields: { Name: 'u2', Num: 102, Due: '2030-01-01' } },
       { fields: { Name: 'u2', Tags: ['red', 'blue'], When: '2030-01-01T09:30:00.000Z' } },
     ])
+    const stamped = obj((await http(`${url}/${a}`)).body)
+    eq(
+      'a record is stamped in whole seconds',
+      [stamped.createdTime, fieldsOf(stamped).Modified].map((at) => String(at).slice(-5)),
+      ['.000Z', '.000Z'],
+    )
     const full = Array.from({ length: 25 }, () => ({ fields: {} }))
     eq('a create takes 25 records', (await rows(full)).length, 25)
     const over = (done: string): string =>
@@ -1584,6 +1646,7 @@ async function liveWrites(): Promise<void> {
         said(TWICE),
       ],
       ['one match twice', 'PATCH', upsert(['Name'], { Name: 'u1' }, { Name: 'u1' }), said(TWICE)],
+      ['two empty names', 'PATCH', upsert(['Name'], { Name: '' }, { Name: '' }), said(TWICE)],
       [
         'several matches',
         'PATCH',
@@ -1644,6 +1707,67 @@ async function liveWrites(): Promise<void> {
       const r = obj((await send('PATCH', body)).body)
       eq(`live upsert on ${name}`, list(r.updatedRecords)[0] ?? 'new', want)
     }
+
+    // One request that links a record and changes it keeps the link.
+    await send('PATCH', {
+      records: [
+        { id: a, fields: { Next: [b] } },
+        { id: b, fields: { Stars: 2 } },
+      ],
+    })
+    const one = fieldsOf((await http(`${url}/${a}`)).body).Next ?? null
+    const two = fieldsOf((await http(`${url}/${b}`)).body).Prev ?? null
+    eq('a link outlives the next record of its batch', [one, two], [[b], [a]])
+    for (const [name, order] of [
+      [
+        'L1',
+        [
+          { Name: 'P1', Next: 'L1' },
+          { Name: 'L1', Stars: 1 },
+        ],
+      ],
+      [
+        'L2',
+        [
+          { Name: 'L2', Stars: 1 },
+          { Name: 'P2', Next: 'L2' },
+        ],
+      ],
+    ] as Array<[string, Json[]]>) {
+      const r = obj((await send('PATCH', { ...upsert(['Name'], ...order), typecast: true })).body)
+      const made = await listAll(url, [['filterByFormula', `{Name} = "${name}"`]])
+      eq(
+        `an upsert and a link by name make a record each (${name})`,
+        [list(r.createdRecords).length, made.ids.length],
+        [2, 2],
+      )
+    }
+
+    // A listing holds the records it opened with, less the ones deleted since.
+    const [p1 = '', p2 = '', p3 = ''] = (
+      await rows([1, 2, 3].map(() => ({ fields: { Name: 'page' } })))
+    ).sort()
+    const seen: string[][] = []
+    let at: JsonValue | undefined
+    for (let turn = 0; turn < 3; turn += 1) {
+      const query: Array<[string, string]> = [
+        ['filterByFormula', '{Name} = "page"'],
+        ['pageSize', '1'],
+      ]
+      if (typeof at === 'string') query.push(['offset', at])
+      const page = obj((await http(`${url}${qs(query)}`)).body)
+      seen.push(ids(list(page.records)))
+      at = page.offset
+      if (turn > 0) continue
+      await http(`${url}/${p2}`, { method: 'DELETE' })
+      await send('PATCH', { fields: { Name: 'other' } }, `${url}/${p3}`)
+      await rows([{ fields: { Name: 'page' } }])
+    }
+    eq(
+      'a page is short of a deleted record and keeps a changed one',
+      [seen, at ?? null],
+      [[[p1], [], [p3]], null],
+    )
 
     // A record's own path finds it whatever table the path names.
     const elsewhere = `${url}/${release(0)}`
@@ -2746,6 +2870,12 @@ async function webhooks(origin: string): Promise<void> {
     'limit pages them',
     [list(paged.payloads).length, paged.cursor ?? null, paged.mightHaveMore ?? null],
     [1, 2, true],
+  )
+  const end = obj((await http(`${payloads}?cursor=3&limit=1`)).body)
+  eq(
+    'a full page says there may be more, with none after it',
+    [end.cursor ?? null, end.mightHaveMore ?? null],
+    [4, true],
   )
   const whole = (await http(payloads)).body
   for (const query of ['limit=51', 'limit=0', 'cursor=0', 'cursor=x', 'since=1']) {

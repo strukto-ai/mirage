@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { Moment } from 'moment-timezone'
 import type { JsonValue } from '../../engine/index.ts'
 import { MAX_DEPTH } from './config.ts'
 import {
@@ -141,10 +142,20 @@ function primaryText(world: World, tableId: string, id: string, depth: number): 
   const rec = table === undefined ? undefined : recordIn(table, id)
   const primary = table === undefined ? undefined : fieldById(table, table.primaryFieldId)
   if (table === undefined || rec === undefined || primary === undefined) return id
-  return toText(scalar(world, primary, cellValue(world, table, rec, primary, depth + 1), depth + 1))
+  return textOf(world, table, rec, primary, depth)
 }
 
-// A cell as one value, which is what a sort compares: arrays join with ", " (a
+function textOf(
+  world: World,
+  table: TableRow,
+  rec: RecordRow,
+  field: FieldRow,
+  depth: number,
+): string {
+  return toText(scalar(world, field, cellValue(world, table, rec, field, depth + 1), depth + 1))
+}
+
+// A cell as one value, for a sort and for the text of a primary field: arrays join with ", " (a
 // link by its records' primary values).
 export function scalar(
   world: World,
@@ -384,7 +395,8 @@ export function renderRecord(
 // The write side. `mint` hands out ids for what a write creates (a typecast
 // select option, an attachment added by URL) and `create` adds the record a
 // typecast link names; `seeding` is afterRows reusing this validation on fixture
-// cells, where attachments arrive already whole.
+// cells, where attachments arrive already whole and a cell Airtable would not
+// take from a write ("", a rating of 0, a date with a time) is let in.
 export interface WriteCtx {
   world: World
   typecast: boolean
@@ -426,9 +438,12 @@ function userRef(w: WriteCtx, field: FieldRow, raw: JsonValue): JsonValue {
 function recordNamed(w: WriteCtx, linked: TableRow, name: string): string {
   const primary = fieldById(linked, linked.primaryFieldId)
   if (primary === undefined) return refuse(badValue(linked.name))
-  const found = linked.records.find((r) => primaryText(w.world, linked.id, r.id, 0) === name)
+  const found = linked.records.find((r) => textOf(w.world, linked, r, primary, 0) === name)
   if (found !== undefined) return found.id
-  const cell = coerce(w, primary, name, undefined)
+  // Live Airtable names a record by no date it cannot read, and leaves it empty.
+  const dated = primary.type === 'date' || primary.type === 'dateTime'
+  const unnamed = dated && !dateIn(w, primary, name).isValid()
+  const cell = unnamed ? undefined : coerce(w, primary, name, undefined)
   return w.create(linked, cell === undefined ? {} : { [primary.id]: cell }).id
 }
 
@@ -449,7 +464,7 @@ function recordLinks(w: WriteCtx, field: FieldRow, value: JsonValue): JsonValue 
     return bad('INVALID_RECORD_ID', `Value "${shown}" is not a valid record ID.`)
   })
   if (new Set(out).size < out.length) {
-    if (w.typecast) return [...new Set(out)]
+    if (w.typecast || w.seeding) return [...new Set(out)]
     return bad(
       'INVALID_VALUE_FOR_COLUMN',
       `Value "${out.join(',')}" contains duplicate value. Each record ID must appear only once`,
@@ -521,8 +536,10 @@ function num(w: WriteCtx, field: FieldRow, value: JsonValue): JsonValue | undefi
   if (w.typecast && typeof value === 'string') {
     if (!/\d/.test(value)) return undefined
     if (field.type === 'duration') {
-      const parts = value.split(':').reduce((sum, part) => sum * 60 + valueOf(part), 0)
-      n = parts * (optString(field, 'durationFormat') === 'h:mm' ? 60 : 1)
+      const parts = value.replaceAll('-', '').split(':')
+      const total = parts.reduce((sum, part) => sum * 60 + (/\d/.test(part) ? valueOf(part) : 0), 0)
+      const unit = optString(field, 'durationFormat') === 'h:mm' ? 60 : 1
+      n = total * (value.trim().startsWith('-') ? -unit : unit)
     } else {
       n = valueOf(value.replaceAll('%', '')) / (field.type === 'percent' ? 100 : 1)
     }
@@ -530,13 +547,20 @@ function num(w: WriteCtx, field: FieldRow, value: JsonValue): JsonValue | undefi
   if (typeof n !== 'number' || !Number.isFinite(n)) return refuse(badValue(field.name))
   const max = field.options?.max
   const rated = Number.isInteger(n) && n >= 1 && (typeof max !== 'number' || n <= max)
-  return field.type === 'rating' && !rated ? refuse(badValue(field.name)) : n
+  return field.type === 'rating' && !rated && !w.seeding ? refuse(badValue(field.name)) : n
 }
 
 function checkbox(w: WriteCtx, field: FieldRow, value: JsonValue): JsonValue | undefined {
   if (typeof value === 'boolean') return value ? true : undefined
   if (!w.typecast || typeof value !== 'string') return refuse(badValue(field.name))
   return ['false', '0', 'no', ''].includes(value.trim().toLowerCase()) ? undefined : true
+}
+
+function dateIn(w: WriteCtx, field: FieldRow, value: string): Moment {
+  const zone = field.type === 'dateTime' ? zoneOf(optString(field, 'timeZone')) : 'UTC'
+  const format = field.options?.dateFormat
+  const name = isObject(format) && typeof format.name === 'string' ? format.name : 'local'
+  return dateWritten(value, zone, w.typecast ? name : undefined)
 }
 
 // A date takes a time only at midnight UTC, or drops it with typecast; one that
@@ -546,20 +570,18 @@ function date(w: WriteCtx, field: FieldRow, value: JsonValue): JsonValue | undef
   if (typeof value !== 'string') {
     return refuse(w.typecast ? unread(field.name, 'date value', value) : badValue(field.name))
   }
-  const zone = field.type === 'dateTime' ? zoneOf(optString(field, 'timeZone')) : 'UTC'
-  const format = field.options?.dateFormat
-  const name = isObject(format) && typeof format.name === 'string' ? format.name : 'local'
-  const at = dateWritten(value, zone, w.typecast ? name : undefined)
+  const at = dateIn(w, field, value)
   if (!at.isValid()) return refuse(unread(field.name, 'date value', value))
   const iso = at.toISOString()
   if (field.type === 'dateTime') return iso
-  if (!w.typecast && !iso.endsWith('T00:00:00.000Z')) return refuse(badValue(field.name))
+  if (!w.typecast && !w.seeding && !iso.endsWith('T00:00:00.000Z'))
+    return refuse(badValue(field.name))
   return iso.slice(0, 10)
 }
 
 // A cell as a write STORES it, or undefined to clear it. Null clears any
-// writable field, and so do "" for a text, [] and false. Every refusal and
-// typecast is what live Airtable answered on 2026-12-23.
+// writable field, and so do "" for a text, [] and false. What each type
+// refuses and typecast turns into is from live Airtable (selftest_writes.ts).
 export function coerce(
   w: WriteCtx,
   field: FieldRow,
@@ -567,7 +589,7 @@ export function coerce(
   current: JsonValue | undefined,
 ): JsonValue | undefined {
   if (COMPUTED.has(field.type)) return refuse(computedField(field.name))
-  if (value === null) return undefined
+  if (value === null || (w.seeding && value === '')) return undefined
   switch (field.type) {
     case 'singleLineText':
     case 'multilineText':
