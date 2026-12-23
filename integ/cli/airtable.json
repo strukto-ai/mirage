@@ -673,6 +673,19 @@
         "stdout": "[true,false]\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "at_cli_formula_errors_and_dates",
+      "seq": 120000150,
+      "targets": [
+        "cli-airtable"
+      ],
+      "command": "f() { airtable record list --base appRoadmapBase001 --table tblFeatures000001 --formula \"AND({Name} = 'Dark mode', $1)\" | jq -r .fields.Name; echo --; }; f \"NOT(LEN({Priority}) > 3)\"; f \"COUNTA(LEN({Priority}), 1) = 2\"; f \"NOT({Due} > 5)\"; f \"NOT(TODAY() > 5)\"; f \"DATETIME_FORMAT({Due}, 'yyyy') = 'yyyy'\"; f \"MID('abc', 2, BLANK()) = 'bc'\"; f \"NOT(TODAY() < {Name})\"; f \"DATETIME_FORMAT(SET_LOCALE('2026-07-04', 'fr'), 'D MMMM') = '4 juillet'\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "Dark mode\n--\nDark mode\n--\nDark mode\n--\n--\nDark mode\n--\nDark mode\n--\nDark mode\n--\nDark mode\n--\n",
+        "stderr": ""
+      }
     }
   ]
 }

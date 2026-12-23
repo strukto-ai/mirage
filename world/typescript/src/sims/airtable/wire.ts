@@ -144,6 +144,15 @@ export function badValue(name: string): Reply {
   )
 }
 
+export function badAttachment(name: string, value: JsonValue): Reply {
+  const shown = JSON.stringify(value, null, 2)
+  return apiError(
+    422,
+    'INVALID_ATTACHMENT_OBJECT',
+    `Invalid attachment object for field ${name}: ${shown}`,
+  )
+}
+
 export function badChoice(value: string): Reply {
   return apiError(
     422,
@@ -324,9 +333,9 @@ export function isListKey(key: string, name: string): boolean {
   return key === name || key === `${name}[]` || new RegExp(`^${name}\\[\\d+\\]$`).test(key)
 }
 
-// A boolean query parameter: anything but `true` and `1` is false.
+// A boolean query parameter: anything but `true`, in any case, and `1` is false.
 export function boolParam(raw: string | null): boolean {
-  return raw === 'true' || raw === '1'
+  return ['true', '1'].includes((raw ?? '').trim().toLowerCase())
 }
 
 // A number as JavaScript reads it. What is no number, and one stated twice,

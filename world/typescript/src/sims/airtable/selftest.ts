@@ -566,6 +566,19 @@ async function reads(origin: string): Promise<void> {
     fieldsOf(list(maybe.records)[0]).Name,
     'Full-text search',
   )
+  const cased = obj((await http(`${features}?returnFieldsByFieldId=TRUE`)).body)
+  eq(
+    'a boolean is true in any case',
+    fieldsOf(list(cased.records)[0]).fldFeatName000001,
+    'Full-text search',
+  )
+  await expect(
+    'a formula of spaces is refused, where an empty one is none',
+    `${features}?filterByFormula=%20`,
+    {},
+    422,
+    FORMULA_INVALID,
+  )
   await http(`${features}?pageSize=1`)
   const named = [
     ['fields[]', 'Name'],
@@ -789,21 +802,23 @@ async function reads(origin: string): Promise<void> {
     { Name: 'Full-text search', Priority: 5 },
     { Name: 'CSV export', Priority: 3 },
   ])
-  const plain = obj(
-    (
-      await http(
-        `${features}${qs([
-          ['fields', 'Name'],
-          ['fields', 'Status'],
-          ['view', 'Done'],
-          ['maxRecords', '1'],
-        ])}`,
-      )
-    ).body,
-  )
-  check(
-    'fields= twice over asks for every field',
-    Object.keys(fieldsOf(list(plain.records)[0])).length > 2,
+  for (const query of [
+    'fields=Name&fields=Status',
+    'fields=Name&fields[]=Status',
+    'fields[]=Name&fields=Status',
+  ]) {
+    const page = obj((await http(`${features}?view=Done&maxRecords=1&${query}`)).body)
+    eq(`${query} is a list`, Object.keys(fieldsOf(list(page.records)[0])).sort(), [
+      'Name',
+      'Status',
+    ])
+  }
+  await expect(
+    'fields= twice over with nothing in it names a field ""',
+    `${features}?fields=&fields=`,
+    {},
+    422,
+    unknownField(''),
   )
   await expect(
     'fields[] naming nothing is refused',
@@ -1035,7 +1050,15 @@ async function formulas(origin: string): Promise<void> {
     ['{Due} = BLANK()', [5, 6, 8, 9, 10]],
     ['{Due} != BLANK()', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
     ['{Due} != ""', [1, 2, 3, 4, 7]],
-    ['ISERROR({Due} < BLANK())', [1, 2, 3, 4, 7]],
+    // A stored date is text to an operator, where one worked out breaks beside a
+    // number or a blank.
+    ['ISERROR({Due} < BLANK())', []],
+    ['NOT({Due} > 5)', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    ['ISERROR(DATEADD({Due}, 1, "day") > 5)', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    // What a function breaks on has an order: a blank has no length, and is not
+    // more than 3.
+    ['NOT(LEN({Priority}) > 3)', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    ['LEN({Priority}) < 3', []],
     // An empty select is "", which is equal to BLANK() and unequal to it.
     ['{Status} = BLANK()', [9]],
     ['{Status} != ""', [1, 2, 3, 4, 5, 6, 7, 8, 10]],
@@ -1047,7 +1070,7 @@ async function formulas(origin: string): Promise<void> {
     ['DATESTR({Due}) = "2026-07-01"', [2]],
     ['AND(ISERROR(DATESTR("not a date")), {Priority} = 3)', [2, 7]],
     ['DATETIME_PARSE("1 juillet 2026", "D MMMM YYYY", "fr") = {Due}', [2]],
-    ['AND(ISERROR(DATEADD({Due}, "soon", "days")), {Priority} = 3)', [2, 7]],
+    ['AND(DATEADD({Due}, "soon", "days") = {Due}, {Priority} = 3)', [2, 7]],
     ['REGEX_MATCH({Name}, "^CSV")', [2]],
     ['REGEX_MATCH({Name}, "(?i)^csv")', [2]],
     ['AND(ISERROR(REGEX_MATCH({Name}, "[")), {Priority} = 3)', [2, 7]],
@@ -2010,6 +2033,13 @@ async function formulaFields(): Promise<void> {
         isStale: false,
       })
       eq('an AI cell with something to read is as stored', dry['Name summary'], undefined)
+      await expect(
+        'an AI field takes no write, and is not called computed',
+        features,
+        { method: 'POST', json: { fields: { 'Name summary': 'x' } } },
+        422,
+        fault('INVALID_VALUE_FOR_COLUMN', 'Field "Name summary" cannot accept the provided value'),
+      )
       const undated = fieldsOf((await http(`${features}/${F(5)}`)).body)
       eq(
         'a lookup of one number is a number',
@@ -2162,6 +2192,51 @@ async function stamps(origin: string): Promise<void> {
   }
 }
 
+// Live Airtable makes the record without an attachment it has no address to load.
+async function attachments(origin: string): Promise<void> {
+  const features = `${origin}/_run/attachments/v0/${ROADMAP}/${FEATURES}`
+  await reset(origin, 'attachments')
+  const send = async (method: string, json: JsonValue, url = features): Promise<Json> => {
+    const r = await http(url, { method, json })
+    eq(`${method} ${JSON.stringify(json)} goes through`, r.status, 200)
+    return obj(r.body)
+  }
+  const urls = (record: JsonValue | undefined): JsonValue =>
+    list(fieldsOf(record).Mockups ?? []).map((item) => obj(item).url ?? null)
+  const LOST = { message: 'partialSuccess', reasons: ['attachmentsFailedUploading'] }
+  const good = 'HTTPS://example.com/a.png'
+  const bad = ['x', 'ftp://x', 'https://', 'http://a b', 'www.example.com/a.png', '']
+  const made = await send('POST', {
+    records: [
+      ...bad.map((url) => ({ fields: { Mockups: [{ url }] } })),
+      { fields: { Mockups: [{ url: 'x' }, { url: good }] } },
+      { fields: { Mockups: 5 } },
+    ],
+  })
+  eq('a url that is no web address is left out', list(made.records).map(urls), [
+    ...bad.map(() => []),
+    [good],
+    [],
+  ])
+  eq('and the reply says so once', made.details, LOST)
+  const [id = ''] = ids(list(made.records).slice(bad.length))
+  const kept = list(fieldsOf(list(made.records)[bad.length]).Mockups)
+  const one = `${features}/${id}`
+  const patched = await send('PATCH', { fields: { Mockups: [...kept, { url: 'x' }] } }, one)
+  eq(
+    'an update keeps the attachment it lists',
+    [urls(patched), patched.details ?? null],
+    [[good], LOST],
+  )
+  const cleared = await send('PATCH', { fields: { Mockups: {} } }, one)
+  eq('what is no list clears the cell', [urls(cleared), cleared.details ?? null], [[], null])
+  const merged = await send('PATCH', {
+    performUpsert: { fieldsToMergeOn: ['Name'] },
+    records: [{ fields: { Name: 'Dark mode', Mockups: [{ url: 'x' }] } }],
+  })
+  eq('an upsert says so too', merged.details, LOST)
+}
+
 async function writes(origin: string): Promise<void> {
   const EPOCH = '2026-09-01T00:00:00.000Z'
   const at = (n: number): string => new Date(Date.parse(EPOCH) + n * 1000).toISOString()
@@ -2248,6 +2323,21 @@ async function writes(origin: string): Promise<void> {
       { method: 'POST', json: { fields: { [name]: 'x' } } },
       422,
       computed(name),
+    )
+  }
+  for (const [value, why] of [
+    ['x', ' for field Mockups: parameters must be objects, not strings'],
+    [['x'], ' object for field Mockups: "x"'],
+    [[{}], ' object for field Mockups: {}'],
+    [[{ filename: 'a' }], ' object for field Mockups: {\n  "filename": "a"\n}'],
+    [[{ id: 'attZZZZZZZZZZZZZZ' }], ' object for field Mockups: {\n  "id": "attZZZZZZZZZZZZZZ"\n}'],
+  ] satisfies Array<[JsonValue, string]>) {
+    await expect(
+      `the attachment ${JSON.stringify(value)} is refused`,
+      features,
+      { method: 'POST', json: { fields: { Mockups: value } } },
+      422,
+      fault('INVALID_ATTACHMENT_OBJECT', `Invalid attachment${why}`),
     )
   }
   await expect(
@@ -2357,6 +2447,28 @@ async function writes(origin: string): Promise<void> {
     { method: 'PATCH', json: { records: [{ id: 'recZZZZZZZZZZZZZZ', fields: {} }] } },
     422,
     ROW_MISSING,
+  )
+  await expect(
+    'PATCH a missing record twice',
+    features,
+    {
+      method: 'PATCH',
+      json: {
+        records: [
+          { id: MISSING_ID, fields: {} },
+          { id: MISSING_ID, fields: {} },
+        ],
+      },
+    },
+    422,
+    TWICE,
+  )
+  await expect(
+    'PATCH a missing record by its address, with no fields',
+    `${features}/${MISSING_ID}`,
+    { method: 'PATCH', json: {} },
+    403,
+    MODEL,
   )
   await expect(
     'PATCH a computed field',
@@ -3020,6 +3132,7 @@ try {
   await formulas(sim.endpoint)
   await single(sim.endpoint)
   await stamps(sim.endpoint)
+  await attachments(sim.endpoint)
   await writes(sim.endpoint)
   await comments(sim.endpoint)
   await webhooks(sim.endpoint)

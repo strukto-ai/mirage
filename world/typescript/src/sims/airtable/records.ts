@@ -139,15 +139,14 @@ function sortFromQuery(query: URLSearchParams): SortSpec[] | undefined {
     })
 }
 
-// A list is `fields[]=` or `fields[0]=`. One bare `fields=Name` is refused,
-// and two, or one beside a list, ask for every field (live Airtable on
-// 2026-12-22).
+// A list is `fields[]=`, `fields[0]=` or `fields=` twice over. One bare
+// `fields=Name` is no list and is refused, and `fields=` asks for every field
+// (live Airtable on 2026-12-22).
 function fieldsFromQuery(query: URLSearchParams): string[] | undefined {
   const bare = query.getAll('fields')
-  if (bare.length === 0) return listParam(query, 'fields')
   const listed = [...query.keys()].some((key) => key.startsWith('fields['))
-  if (bare.length === 1 && bare[0] !== '' && !listed) return refuse(invalidRequest())
-  return undefined
+  if (bare.length !== 1 || listed) return listParam(query, 'fields')
+  return bare[0] === '' ? undefined : refuse(invalidRequest())
 }
 
 function queryParams(q: URLSearchParams): ListParams {
@@ -414,10 +413,7 @@ async function listPage(ctx: Ctx, world: World, table: TableRow, p: ListParams):
   }))
   const only =
     p.fields?.map((ref) => (fieldByRef(table, ref) ?? refuse(unknownField(ref))).id) ?? null
-  const formula =
-    p.filterByFormula === undefined || p.filterByFormula.trim() === ''
-      ? null
-      : compileFilter(table, p.filterByFormula)
+  const formula = p.filterByFormula === undefined ? null : compileFilter(table, p.filterByFormula)
   const fresh = (): Listing => {
     const viewFilter = view?.filter ? compileIn(table, view.filter) : null
     let rows: RecordRow[] = view === undefined ? [...table.records].sort(byId) : table.records

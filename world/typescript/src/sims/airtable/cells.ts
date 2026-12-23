@@ -24,6 +24,7 @@ import {
   dateOf,
   dateWritten,
   evaluate,
+  stored,
   toText,
   valueOf,
   zoneOf,
@@ -31,7 +32,16 @@ import {
 import type { Env, FValue, Value } from './formula.ts'
 import { fieldById, fieldByRef, optString, recordIn, tableById } from './store.ts'
 import type { FieldRow, RecordRow, TableRow, World } from './store.ts'
-import { apiError, badChoice, badValue, computedField, isId, refuse, unread } from './wire.ts'
+import {
+  apiError,
+  badAttachment,
+  badChoice,
+  badValue,
+  computedField,
+  isId,
+  refuse,
+  unread,
+} from './wire.ts'
 import type { JsonObject } from './wire.ts'
 import { arr, isObject } from '../../engine/index.ts'
 
@@ -238,7 +248,9 @@ function formulaInput(
 ): Value {
   if (depth > MAX_DEPTH) return null
   const src = field.type === 'formula' ? optString(field, 'formula') : undefined
-  if (src !== undefined) return evaluate(compileIn(table, src), envOf(world, table, rec, depth))
+  if (src !== undefined) {
+    return stored(evaluate(compileIn(table, src), envOf(world, table, rec, depth)))
+  }
   if (field.type === 'multipleLookupValues') {
     const seen = lookedUp(world, table, rec, field)
     return seen === undefined ? '' : lookupInput(world, seen, depth)
@@ -249,7 +261,7 @@ function formulaInput(
   if (v === null) return NUMBERS.has(field.type) ? null : ''
   if (!DATES.has(field.type)) return v
   const zone = field.type === 'dateTime' ? optString(field, 'timeZone') : undefined
-  return dateOf(v).tz(zoneOf(zone))
+  return stored(dateOf(v).tz(zoneOf(zone)))
 }
 
 // What a formula reads of a record.
@@ -388,13 +400,15 @@ export function renderRecord(
 // select option, an attachment added by URL) and `create` adds the record a
 // typecast link names; `seeding` is afterRows reusing this validation on fixture
 // cells, where attachments arrive already whole and a cell Airtable would not
-// take from a write ("", a rating of 0, a date with a time) is let in.
+// take from a write ("", a rating of 0, a date with a time) is let in. `lost`
+// says an attachment had no address to load it from.
 export interface WriteCtx {
   world: World
   typecast: boolean
   mint: (kind: 'sel' | 'att') => string
   create: (table: TableRow, cells: JsonObject) => RecordRow
   seeding: boolean
+  lost: boolean
 }
 
 function choose(w: WriteCtx, field: FieldRow, name: string): string {
@@ -478,18 +492,27 @@ function lastSegment(url: string): string {
 
 // An attachment write lists the attachments the cell should END with: an
 // existing one by its id (kept as it is), a new one by url (and optional
-// filename). A fixture's attachments are whole objects and kept verbatim.
+// filename). One whose url is none is left out, and the write goes through. What
+// is no list clears the cell. A fixture's are whole objects and kept verbatim.
 function attachments(
   w: WriteCtx,
   field: FieldRow,
   value: JsonValue,
   current: JsonValue | undefined,
 ): JsonValue | undefined {
-  if (!Array.isArray(value)) return refuse(badValue(field.name))
+  if (typeof value === 'string')
+    return refuse(
+      apiError(
+        422,
+        'INVALID_ATTACHMENT_OBJECT',
+        `Invalid attachment for field ${field.name}: parameters must be objects, not strings`,
+      ),
+    )
+  if (!Array.isArray(value)) return w.seeding ? refuse(badValue(field.name)) : undefined
   const existing = arr(current).filter(isObject)
   const out: JsonValue[] = []
   for (const item of value) {
-    if (!isObject(item)) return refuse(badValue(field.name))
+    if (!isObject(item)) return refuse(badAttachment(field.name, item))
     if (w.seeding) {
       const whole =
         typeof item.id === 'string' &&
@@ -502,12 +525,14 @@ function attachments(
     }
     if (typeof item.id === 'string') {
       const kept = existing.find((a) => a.id === item.id)
-      if (kept === undefined) return refuse(badValue(field.name))
+      if (kept === undefined) return refuse(badAttachment(field.name, item))
       out.push(kept)
       continue
     }
-    if (typeof item.url !== 'string' || !/^https?:\/\//.test(item.url)) {
-      return refuse(badValue(field.name))
+    if (typeof item.url !== 'string') return refuse(badAttachment(field.name, item))
+    if (!/^https?:/i.test(item.url) || !URL.canParse(item.url)) {
+      w.lost = true
+      continue
     }
     const filename = typeof item.filename === 'string' ? item.filename : lastSegment(item.url)
     out.push({ id: w.mint('att'), url: item.url, filename })
@@ -582,7 +607,10 @@ export function coerce(
   value: JsonValue,
   current: JsonValue | undefined,
 ): JsonValue | undefined {
-  if (COMPUTED.has(field.type)) return refuse(computedField(field.name))
+  if (COMPUTED.has(field.type)) {
+    // Live Airtable does not call an AI field computed.
+    return refuse(field.type === 'aiText' ? badValue(field.name) : computedField(field.name))
+  }
   if (value === null || (w.seeding && value === '')) return undefined
   switch (field.type) {
     case 'singleLineText':

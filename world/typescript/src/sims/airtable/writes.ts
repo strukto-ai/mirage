@@ -129,7 +129,7 @@ async function openBatch(ctx: Ctx, who: Principal, typecast: boolean): Promise<B
     ctx,
     world,
     table,
-    w: { world, typecast, mint: (kind) => mintId(ctx, kind), create, seeding: false },
+    w: { world, typecast, mint: (kind) => mintId(ctx, kind), create, seeding: false, lost: false },
   }
 }
 
@@ -246,6 +246,13 @@ function newRecord(ctx: Ctx, table: TableRow, cells: JsonObject = {}): RecordRow
   return rec
 }
 
+// A write that lost an attachment says so beside what it made.
+function written(b: Batch, body: JsonObject): Reply {
+  if (!b.w.lost) return ok(body)
+  const details = { message: 'partialSuccess', reasons: ['attachmentsFailedUploading'] }
+  return ok({ ...body, details })
+}
+
 function render(b: Batch, recs: RecordRow[], byId: boolean): JsonValue[] {
   return recs.map((rec) => renderRecord(b.world, b.table, rec, byId))
 }
@@ -302,7 +309,8 @@ export const createRecords = guard(async (ctx: Ctx): Promise<Reply> => {
   })
   await persist(b, now)
   const out = render(b, created, byId)
-  return ok(single ? (out[0] ?? null) : { records: out })
+  const [first] = out
+  return written(b, single && isObject(first) ? first : { records: out })
 })
 
 interface UpdateSpec {
@@ -388,6 +396,8 @@ async function updateMany(ctx: Ctx, destructive: boolean): Promise<Reply> {
   // Every target is decided and every cell validated before anything is
   // applied, so a refusal part way through leaves the world as it was.
   const taken = new Set<string>()
+  const ids = specs.flatMap((spec) => spec.id ?? [])
+  if (new Set(ids).size < ids.length) return refuse(twiceInBatch())
   // Every match comes first: live Airtable matches no record a link by name makes here.
   const matches = specs.map((spec) =>
     spec.id === undefined
@@ -423,7 +433,7 @@ async function updateMany(ctx: Ctx, destructive: boolean): Promise<Reply> {
     out.createdRecords = created
     out.updatedRecords = updated
   }
-  return ok(out)
+  return written(b, out)
 }
 
 export const patchRecords = guard((ctx: Ctx) => updateMany(ctx, false))
@@ -436,18 +446,17 @@ async function updateOne(ctx: Ctx, destructive: boolean): Promise<Reply> {
   ])
   const who = await authenticate(ctx)
   const body = bodyOf(ctx)
-  const fields = fieldsOf(body)
   onlyKeys(body, ['fields', 'typecast', 'returnFieldsByFieldId'], invalidRequest)
   const typecast = bodyBool(body.typecast)
   const byId = bodyBool(body.returnFieldsByFieldId)
   const batch = await openBatch(ctx, who, typecast)
   const { table, rec } = recordOf(ctx, batch.world)
   const b = { ...batch, table }
-  const next = prepare(b, rec.cells, fields, destructive)
+  const next = prepare(b, rec.cells, fieldsOf(body), destructive)
   const now = ctx.clock.nowIso()
   commit(b, rec, next, now)
   await persist(b, now)
-  return ok(renderRecord(b.world, b.table, rec, byId))
+  return written(b, renderRecord(b.world, b.table, rec, byId))
 }
 
 export const patchRecord = guard((ctx: Ctx) => updateOne(ctx, false))
