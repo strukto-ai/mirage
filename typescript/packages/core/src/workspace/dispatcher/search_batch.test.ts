@@ -230,10 +230,11 @@ it('releases what a failed answer held before the next one', async () => {
 })
 
 // Twin of test_counts_every_page_a_search_still_holds: the walk's page, the one
-// before it and the one read ahead count toward max_memory together.
+// before it, the one read ahead and the next folder's first count toward
+// max_memory together.
 it.each([
-  [3, 9],
-  [2, 2],
+  [4, 9],
+  [3, 3],
 ])('hands over pages while the budget holds %i of them', async (fits, handed) => {
   const rows = Array.from({ length: 9 }, (_, i) =>
     hit(`/db/${String(i)}`, String(i), 'x'.repeat(1000)),
@@ -253,8 +254,8 @@ it.each([
 })
 
 it.each([
-  [3, 4],
-  [2, 2],
+  [4, 4],
+  [3, 3],
 ])('counts the pages of the folder before while the budget holds %i', async (fits, handed) => {
   const held = new SearchRowsHeld()
   let pages = 0

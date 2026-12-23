@@ -32,8 +32,8 @@ const logger = getLogger('mirage.workspace.dispatcher.search_batch')
 /** The most bytes of names and metadata one page of a search answer holds. */
 export const SEARCH_PAGE_BYTES = 1024 * 1024
 // The pages a search can hold at once: the walk's, the one before it while its
-// files are still read, and one read ahead.
-const PAGES_HELD = 3
+// files are still read, one read ahead, and the next folder's first.
+const PAGES_HELD = 4
 
 /** Keep the path even when a search row cannot supply stat or data. */
 function candidate(entry: FileEntry, left: number): FileEntry {
