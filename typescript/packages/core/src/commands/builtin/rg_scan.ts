@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { compareCodePoints } from '../../utils/sort.ts'
+import type { PagedTree } from './grep_pushdown.ts'
 import type { FileStat, PathSpec, StatFn } from '../../types.ts'
 import { FileType } from '../../types.ts'
 import { fsStrerror, isWalkError } from '../../errors/fs.ts'
@@ -187,6 +189,12 @@ export interface IgnoreReader {
 }
 
 const GIT_DIR = '.git'
+
+// The last name, in walk order, that can hold a folder's rules (`dirRules`).
+function lastRuleName(sources: IgnoreSources): string {
+  const custom = sources.custom?.split('/')[0] ?? GIT_DIR
+  return [GIT_DIR, '.gitignore', '.ignore', custom].sort(compareCodePoints).at(-1) ?? GIT_DIR
+}
 
 function joined(dir: string, name: string): string {
   return dir === '/' ? `/${name}` : `${dir}/${name}`
@@ -380,6 +388,7 @@ export async function* walkHaystacks(
   logicalRoot?: string,
   stack: IgnoreStack | null = null,
   whole?: (path: string) => boolean,
+  paged?: PagedTree,
 ): AsyncGenerator<Haystack> {
   if (visit?.(root) === false) return
   const walker = new Walker(
@@ -399,6 +408,7 @@ export async function* walkHaystacks(
     operandIndex,
     visit,
     whole,
+    paged,
   )
   if (stack === null && ignore !== null)
     stack = await rootStack(root, ignore.sources, ignore.reader)
@@ -444,6 +454,7 @@ class Walker {
     readonly operandIndex?: number,
     readonly visit?: (path: string) => boolean,
     readonly whole?: (path: string) => boolean,
+    readonly paged?: PagedTree,
   ) {}
 
   // `stack` with `here`'s own ignore files on top, read when its listing
@@ -508,12 +519,18 @@ class Walker {
     const walked = logical ?? base
     if (this.walk.maxDepth !== null && depth >= this.walk.maxDepth) return
     const resolver = linked ? this.resolver : null
-    let entries: string[]
+    const paged = linked ? undefined : this.paged
+    const unlisted = (err: unknown): void => {
+      this.warn(walkErrorLine(chain[0]?.[1] ?? here, err, this.parallel))
+    }
+    let entries: readonly string[] = []
     try {
-      entries = resolver !== null ? await resolver.readdir(here) : await this.readdirFn(here)
+      if (resolver !== null) entries = await resolver.readdir(here)
+      else if (paged === undefined) entries = await this.readdirFn(here)
+      else if (stack !== null) entries = await paged.namesUpTo(here, lastRuleName(stack.sources))
     } catch (err) {
       if (!isWalkError(err)) throw err
-      this.warn(walkErrorLine(chain[0]?.[1] ?? here, err, this.parallel))
+      unlisted(err)
       return
     }
     if (this.sortByName) entries = [...entries].sort(byName)
@@ -523,7 +540,8 @@ class Walker {
       stack,
       chain[0]?.[1] ?? here,
     )
-    for (const entry of entries) {
+    const named = paged === undefined ? entries : paged.children(here, unlisted)
+    for await (const entry of named) {
       // box/dropbox readdir marks folders with a trailing slash.
       const child = rstripSlash(entry) || entry
       const shown = respellOne(child, base, shownBase)

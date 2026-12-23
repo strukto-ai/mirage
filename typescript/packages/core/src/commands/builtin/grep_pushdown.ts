@@ -111,6 +111,17 @@ export function rgOriginals(
   ])
 }
 
+/** A tree walked from a search index's pages. */
+export interface PagedTree {
+  /**
+   * A folder's entries, as the pages reach them. Where they stop covering the
+   * folder and its listing then fails, `failed` hears why and the entries end.
+   */
+  children(dir: string, failed: (error: unknown) => void): AsyncIterable<string>
+  /** The names in a folder up to `last`, known before its first entry is handed over. */
+  namesUpTo(dir: string, last: string): Promise<readonly string[]>
+}
+
 /**
  * What a grep or rg walk reads through once its search is bound:
  * `refusedOperands` are directory operands refused at their mount's walk
@@ -121,6 +132,12 @@ export interface SearchInputs {
   readonly read: ReadStreamFn
   readonly readdir: ReaddirFn
   readonly stat: StatFn
+  /**
+   * Called when the walk reaches a folder operand, for its tree as a search
+   * index's pages name it; undefined lists each folder with `readdir`. A mount
+   * that refuses the search is in `refusals` once this answers.
+   */
+  readonly enter?: ((folder: string) => Promise<PagedTree | undefined>) | undefined
   readonly refusedOperands: ReadonlySet<string>
   readonly refusals: ReadonlyMap<string, string>
   /** Whole bytes for a read outside the pattern matcher, admitted again. */

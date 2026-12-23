@@ -1,0 +1,296 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { describe, expect, it, vi } from 'vitest'
+import { eacces } from '../../../errors/fs.ts'
+import { type FileEntry, FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.ts'
+import { mountedPath } from '../../../utils/key_prefix.ts'
+import { compareComponents } from '../../../utils/sort.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
+
+// Four rows a page, so a few files reach the later pages of an index's answer.
+vi.mock('../../../workspace/planner/constants.ts', async (original) => ({
+  ...(await original<object>()),
+  WALK_ROWS: 4,
+}))
+
+const ENC = new TextEncoder()
+const NAMES = [
+  'a/1',
+  'a/2',
+  'a/sub/3',
+  'a/sub/4',
+  'a/sub/5',
+  'a.txt',
+  'b/6',
+  'b/7',
+  'b/8',
+  'c/9',
+  'd',
+  'e',
+]
+const COMMANDS = ['grep -rl', 'rg -l']
+
+/** An index in walk order whose rows `serve` may replace, stop or follow with a change. */
+class PagedRAM extends RAMVFS {
+  override readonly searchCoversTree = true
+  override readonly searchInWalkOrder = true
+  readonly asked: string[] = []
+  readonly listed: string[] = []
+  open = 0
+  mostOpen = 0
+  sent = 0
+  onRow: (row: number) => unknown = () => undefined
+  first: FileEntry[] = []
+  extra: FileEntry[] = []
+
+  override readdir(...args: Parameters<RAMVFS['readdir']>): ReturnType<RAMVFS['readdir']> {
+    this.listed.push(args[0].virtual)
+    return super.readdir(...args)
+  }
+
+  override searchFiles(scope: PathSpec): Promise<AsyncIterable<FileEntry>> {
+    this.asked.push(scope.virtual)
+    return Promise.resolve(this.hits(scope))
+  }
+
+  private async *hits(scope: PathSpec): AsyncIterable<FileEntry> {
+    this.open += 1
+    this.mostOpen = Math.max(this.mostOpen, this.open)
+    try {
+      const below = scope.vfsPath === '' ? '/' : `/${scope.vfsPath}/`
+      const files = [...this.store.files.entries()]
+        .filter(([key, bytes]) => key.startsWith(below) && bytes[0] === ENC.encode('n')[0])
+        .map(([key]) => key)
+      let row = 0
+      yield* this.first
+      for (const key of files.sort(compareComponents)) {
+        await this.onRow((row += 1))
+        this.sent += 1
+        yield entry(mountedPath(scope, key))
+      }
+      yield* this.extra
+    } finally {
+      this.open -= 1
+    }
+  }
+}
+
+function entry(path: PathSpec, type: FileType = FileType.FILE): FileEntry {
+  const name = path.virtual.slice(path.virtual.lastIndexOf('/') + 1)
+  return { path, stat: new FileStat({ name, type, size: type === FileType.FILE ? 7 : null }) }
+}
+
+function row(key: string, type: FileType = FileType.FILE): FileEntry {
+  const path = `/db/${key}`
+  return entry(new PathSpec({ virtual: path, directory: path, vfsPath: key }), type)
+}
+
+async function searched(
+  line: string,
+  prepare: (db: PagedRAM, ws: Workspace) => void = () => undefined,
+  options: { signal?: AbortSignal; walkLimit?: number; searchLimit?: number } = {},
+) {
+  const { signal, ...limits } = options
+  // A mount's limits are read when it is mounted.
+  const db = Object.assign(new PagedRAM(), limits)
+  const uncapped = { '@all': new Limit({ maxLines: null, maxBytes: null }) }
+  const ws = new Workspace({ '/db': db }, { mode: MountMode.WRITE, commandLimits: uncapped })
+  try {
+    await ws.shell('mkdir -p /db/a/sub /db/b /db/c')
+    for (const name of NAMES) db.store.files.set(`/${name}`, ENC.encode('needle\n'))
+    prepare(db, ws)
+    const result = await ws.shell(line, signal === undefined ? {} : { signal })
+    expect(db.open).toBe(0)
+    return { db, said: [result.stdoutText, result.stderrText, result.exitCode] }
+  } finally {
+    await ws.close()
+  }
+}
+
+const lines = (names: readonly string[]) => names.map((name) => `/db/${name}\n`).join('')
+// The walk visits a folder before a file whose name goes on from the folder's.
+const WALKED = [...NAMES].sort(compareComponents)
+
+describe.each(COMMANDS)('%s over several pages of an index', (command) => {
+  const name = command.split(' ')[0] ?? ''
+
+  it('finds what each page names, in order', async () => {
+    const { db, said } = await searched(`${command} needle /db`)
+    expect(said).toEqual([lines(WALKED), '', 0])
+    expect(db.asked).toEqual(['/db'])
+  })
+
+  it.each([
+    ['twice', 'e', "search index named 'e' twice"],
+    ['out of order', 'b/7', "search index named 'b/7' out of walk order"],
+    ['with dots', '../f', 'search index named an invalid path'],
+  ])('fails on a file named %s in a later page', async (_, key, message) => {
+    const { said } = await searched(`${command} needle /db`, (db) => {
+      db.extra = [row(key)]
+    })
+    expect(said[0]).not.toBe('')
+    expect(lines(WALKED).startsWith(String(said[0]))).toBe(true)
+    expect(said[1]).toContain(`${name}: /db: ${message}`)
+    expect(said[2]).toBe(2)
+  })
+
+  it.each([
+    ['an error of its own', () => new Error('index went away'), 'index went away'],
+    ['a filesystem error', () => eacces('/db/b'), 'ermission denied'],
+  ])('fails when the index ends in %s between pages', async (_, error, message) => {
+    const { said } = await searched(`${command} needle /db`, (db) => {
+      db.onRow = (row) => {
+        if (row === 9) throw error()
+      }
+    })
+    expect(said[0]).toBe(lines(WALKED.slice(0, 8)))
+    expect(said[1]).toContain(message)
+    expect(String(said[1]).trim().split('\n')).toHaveLength(1)
+    expect(said[2]).toBe(2)
+  })
+
+  it('goes on to the next folder when the index of one fails between pages', async () => {
+    const { db, said } = await searched(`${command} needle /db/a /db/b /db/c`, (each) => {
+      each.onRow = (at) => {
+        if (at === 5 && each.asked.at(-1) === '/db/a') throw new Error('index went away')
+      }
+    })
+    const found = ['a/1', 'a/2', 'a/sub/3', 'a/sub/4', 'b/6', 'b/7', 'b/8', 'c/9']
+    expect(said).toEqual([lines(found), `${name}: /db/a: index went away\n`, 2])
+    expect(db.mostOpen).toBe(1)
+  })
+
+  it.each([
+    ['/db', ''],
+    ['/db/a', 'a'],
+  ])('passes over the row of the searched folder %s', async (folder, key) => {
+    const { said } = await searched(`${command} needle ${folder}`, (db) => {
+      db.first = [row(key, FileType.DIRECTORY)]
+    })
+    const below = key === '' ? WALKED : WALKED.filter((each) => each.startsWith(`${key}/`))
+    expect(said).toEqual([lines(below), '', 0])
+  })
+
+  it('passes over rows from beside the searched folder', async () => {
+    const { said } = await searched(`${command} needle /db/b`, (db) => {
+      db.first = [row('a/1'), row('c/9')]
+    })
+    expect(said).toEqual([lines(['b/6', 'b/7', 'b/8']), '', 0])
+  })
+
+  // The index's answer is a snapshot, so no write sends the walk to a listing.
+  it.each([1, 5, 9, 12])('leaves a file written at row %i to the next search', async (at) => {
+    const prepare = (db: PagedRAM, ws: Workspace) => {
+      db.store.files.set('/dd', ENC.encode('plain\n'))
+      db.onRow = async (each) => {
+        if (each !== at) return
+        await ws.vfs.write('/db/0', ENC.encode('needle\n'))
+        await ws.vfs.write('/db/zz', ENC.encode('needle\n'))
+        // The index named this one: its text is read as it is now.
+        await ws.vfs.write('/db/e', ENC.encode('plain\n'))
+      }
+    }
+    const { db, said } = await searched(`${command} needle /db`, prepare, {
+      walkLimit: 0,
+      searchLimit: 100,
+    })
+    expect(said).toEqual([lines(WALKED.filter((each) => each !== 'e')), '', 0])
+    expect(db.asked).toEqual(['/db'])
+    expect(db.listed).toEqual([])
+  })
+
+  it('goes on while a loop edits the files it finds', async () => {
+    const line = `${command} needle /db | while read f; do echo plain > $f; echo $f; done`
+    const { db, said } = await searched(line, undefined, { walkLimit: 0, searchLimit: 100 })
+    expect(said).toEqual([lines(WALKED), '', 0])
+    expect(db.listed).toEqual([])
+  })
+
+  it.each(['e', 'gone'])('pages one folder beside another path: %s', async (other) => {
+    const { db } = await searched(`${command} needle /db/a /db/${other} | head -n 1`, (each) => {
+      for (let i = 0; i < 1000; i += 1)
+        each.store.files.set(`/a/f${String(i)}${'x'.repeat(200)}`, ENC.encode('needle\n'))
+    })
+    expect(db.sent).toBeLessThan(1000)
+  })
+
+  it.each([
+    [12, 0],
+    [11, 2],
+  ])('counts each file once toward a search limit of %i', async (limit, exit) => {
+    const { said } = await searched(`${command} needle /db`, undefined, { searchLimit: limit })
+    expect([said[0], said[2]]).toEqual([lines(WALKED.slice(0, limit)), exit])
+  })
+
+  it.each([5, 6, 9, 12])('goes on from the listings after a link made at row %i', async (at) => {
+    const { said } = await searched(`${command} needle /db`, (db, ws) => {
+      db.onRow = async (each) => {
+        if (each !== at) return
+        await ws.shell('ln -s /db/a /link')
+        await ws.vfs.write('/db/zz', ENC.encode('needle\n'))
+      }
+    })
+    expect(said).toEqual([lines([...WALKED, 'zz']), '', 0])
+  })
+
+  it('closes the index when its reader leaves', async () => {
+    // Names long enough to fill the pipe, so the search waits on its reader.
+    const { db, said } = await searched(`${command} needle /db | head -n 1`, (each) => {
+      for (let i = 0; i < 1000; i += 1)
+        each.store.files.set(`/f${String(i)}${'x'.repeat(200)}`, ENC.encode('needle\n'))
+    })
+    expect(said).toEqual([lines(WALKED.slice(0, 1)), '', 0])
+    expect(db.sent).toBeLessThan(1000)
+  })
+
+  it('closes the index when the command is cancelled', async () => {
+    const stop = new AbortController()
+    await expect(
+      searched(
+        `${command} needle /db`,
+        (db) => {
+          db.onRow = (row) => {
+            if (row === 6) stop.abort()
+          }
+        },
+        { signal: stop.signal },
+      ),
+    ).rejects.toThrow()
+  })
+
+  it('lets go of a folder deleted after it was asked for', async () => {
+    let deleted = false
+    const { db, said } = await searched(`${command} needle /db/c /db/a /db/b`, (each, ws) => {
+      const asked = new Promise<void>((resolve) => {
+        each.onRow = () => {
+          if (each.asked.at(-1) === '/db/a') resolve()
+        }
+      })
+      const mount = ws.registry.mountFor('/db')
+      const observe = mount.observeBatchHit.bind(mount)
+      vi.spyOn(mount, 'observeBatchHit').mockImplementation(async (path) => {
+        await observe(path)
+        if (deleted) return
+        deleted = true
+        await asked
+        await ws.shell('rm -r /db/a')
+      })
+    })
+    expect(said[0]).toBe('/db/c/9\n/db/b/6\n/db/b/7\n/db/b/8\n')
+    expect(said[1]).toMatch(/\/db\/a: No such file or directory/)
+    expect(db.mostOpen).toBe(1)
+  })
+})

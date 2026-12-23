@@ -23,6 +23,8 @@ import type { Policy } from '../../policy/base.ts'
 import type { PolicyMethod } from '../../policy/types.ts'
 import { bindCaller, currentCaller, setCurrentSession } from '../../context/session_context.ts'
 import { eacces, enoent, MissingPathError } from '../../errors/fs.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
+import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import { recordingScope } from '../../observe/context.ts'
 import { captureLogs } from '../../test-utils.ts'
 import { FileDescription } from '../../shell/descriptors.ts'
@@ -43,7 +45,7 @@ import type { FileSearchControls } from '../../vfs/types.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { READ_AHEAD_BYTES } from './read_batch.ts'
-import { BatchCollector, FileBatch } from './search_batch.ts'
+import { BatchCollector, FileBatch, SearchRowsHeld } from './search_batch.ts'
 
 class IndexedRAM extends RAMVFS {
   override readonly searchCoversTree = true
@@ -225,6 +227,73 @@ it('releases what a failed answer held before the next one', async () => {
   } finally {
     await ws.close()
   }
+})
+
+// Twin of test_counts_every_page_a_search_still_holds: the walk's page, the one
+// before it and the one read ahead count toward max_memory together.
+it.each([
+  [3, 9],
+  [2, 2],
+])('hands over pages while the budget holds %i of them', async (fits, handed) => {
+  const rows = Array.from({ length: 9 }, (_, i) =>
+    hit(`/db/${String(i)}`, String(i), 'x'.repeat(1000)),
+  )
+  const collector = new BatchCollector()
+  let pages = 0
+  const drain = runWithMemory(new MemoryBudget(fits * 1000 + 900, () => 0), async () => {
+    const stream = (async function* () {
+      yield* rows
+      await Promise.resolve()
+    })()
+    for await (const page of collector.pages(stream, 1 << 20, 1)) pages += page.length
+  })
+  if (handed === rows.length) await drain
+  else await expect(drain).rejects.toThrow(MemoryExhausted)
+  expect(pages).toBe(handed)
+})
+
+it.each([
+  [3, 4],
+  [2, 2],
+])('counts the pages of the folder before while the budget holds %i', async (fits, handed) => {
+  const held = new SearchRowsHeld()
+  let pages = 0
+  const drain = runWithMemory(new MemoryBudget(fits * 1000 + 900, () => 0), async () => {
+    for (const folder of ['a', 'b']) {
+      const stream = (async function* () {
+        for (const name of ['1', '2'])
+          yield await Promise.resolve(hit(`/${folder}/${name}`, name, 'x'.repeat(1000)))
+      })()
+      const collector = new BatchCollector(1, held)
+      for await (const page of collector.pages(stream, 1 << 20, 1)) pages += page.length
+    }
+  })
+  if (handed === 4) await drain
+  else await expect(drain).rejects.toThrow(MemoryExhausted)
+  expect(pages).toBe(handed)
+})
+
+it.each([
+  ['whole', 'whole'],
+  ['whole', 'paged'],
+  ['paged', 'whole'],
+])('counts a %s answer beside a %s one', async (...kinds) => {
+  const held = new SearchRowsHeld()
+  await runWithMemory(new MemoryBudget(3500, () => 0), async () => {
+    const take = async (kind: string) => {
+      const collector = new BatchCollector(null, held)
+      const stream = (async function* () {
+        for (const name of ['1', '2'])
+          yield await Promise.resolve(hit(`/${name}`, name, 'x'.repeat(1000)))
+      })()
+      if (kind === 'whole') return collector.candidates(stream, 1 << 20)
+      const pages = []
+      for await (const page of collector.pages(stream, 1 << 20, 9)) pages.push(page)
+      return pages
+    }
+    await take(kinds[0])
+    await expect(take(kinds[1])).rejects.toThrow(MemoryExhausted)
+  })
 })
 
 it.each([0, 1])('accepts only admitted entries after changes aged %s seconds', async (age) => {

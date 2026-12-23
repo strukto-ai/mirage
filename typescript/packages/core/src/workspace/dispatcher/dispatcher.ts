@@ -168,7 +168,7 @@ import { CycleError, norm, normDir, ownerPrefix, parent, posixNormpath } from '.
 import { sliceWindow } from '../../utils/ranges.ts'
 import { concat } from '../../utils/bytes.ts'
 import { type RemnantChannel, removeRemnants, visibleBelow } from '../../utils/remnants.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import { declared } from '../../vfs/call.ts'
@@ -209,7 +209,7 @@ import {
   XATTR_OPS,
 } from './constants.ts'
 import { type HeldFile, READ_AHEAD_BYTES, READ_AHEAD_HELD, ReadBatch } from './read_batch.ts'
-import { BatchCollector, FileBatch } from './search_batch.ts'
+import { BatchCollector, FileBatch, type PageOrder, SearchCursor } from './search_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -1095,6 +1095,21 @@ function answerPaths(result: unknown): string[] | null {
   return named
 }
 
+/** What a grouped answer was asked under, which its rows are checked against. */
+interface SearchAnswer {
+  readonly call: Call
+  readonly mount: MountEntry
+  readonly explicit: boolean
+  readonly scope: string
+  readonly prefix: string
+  readonly version: number | null
+  links: ReturnType<Namespace['symlinkTargets']>
+  count: number
+  readonly searcher: Caller['session']
+  readonly covering: () => boolean
+  readonly policyGeneration: number
+}
+
 /** Runs a write once the workspace admits it. */
 type AdmitWrite = <T>(write: () => Promise<T>) => Promise<T>
 
@@ -1854,7 +1869,7 @@ export class Dispatcher {
     caller: Caller | undefined,
     options: { firstLines?: number; lastLines?: number },
     metadataFields: MetadataFields,
-  ): Promise<FileBatch | null> {
+  ): Promise<FileBatch | SearchCursor | null> {
     const generation = this.policies.generation
     const first = paths[0]
     if (
@@ -2038,7 +2053,7 @@ export class Dispatcher {
     policyGeneration: number,
     collect: () => Promise<unknown>,
     explicit = false,
-  ): Promise<FileBatch | null> {
+  ): Promise<FileBatch | SearchCursor | null> {
     const prefix = rstripSlash(mount.prefix)
     const scope = explicit ? prefix || '/' : call.path.virtual
     // A versioned driver may be changed outside workspace operations.
@@ -2062,12 +2077,36 @@ export class Dispatcher {
       !this.batchRedirected(scope, currentCaller())
 
     const collector = call.kwargs?.search_budget
-    if (collector instanceof BatchCollector && collector.stop !== undefined && !covering()) {
-      collector.stop = undefined
+    if (collector instanceof BatchCollector && !covering()) collector.pageFiles = null
+    const answer: SearchAnswer = {
+      call,
+      mount,
+      explicit,
+      scope,
+      prefix,
+      version,
+      links,
+      count,
+      searcher,
+      covering,
+      policyGeneration,
     }
-    let result = (await collect()) as (FileEntry | MissingPathError)[] | null
+    // A paged answer hands over its first page here and the rest to its cursor.
+    const ask = async (): Promise<{
+      rows: (FileEntry | MissingPathError)[] | null
+      pages: AsyncIterator<FileEntry[]> | null
+    }> => {
+      const found = await collect()
+      if (found === null || Array.isArray(found))
+        return { rows: found as FileEntry[] | null, pages: null }
+      const pages = (found as AsyncIterable<FileEntry[]>)[Symbol.asyncIterator]()
+      const first = await pages.next()
+      return { rows: first.done === true ? [] : first.value, pages }
+    }
+    let found = await ask()
     if (
-      result !== null &&
+      found.rows !== null &&
+      found.pages === null &&
       !explicit &&
       changes.reachedSince(count, [scope]) &&
       this.policies.generation === policyGeneration &&
@@ -2082,21 +2121,65 @@ export class Dispatcher {
       // which costs one search where the walk reads every file, as long as
       // the search is still admitted as it was (no policy, hide or mount
       // changed since) and no file policy applies to the session now, which
-      // a fresh search would have to answer to.
+      // a fresh search would have to answer to. A paged answer is a snapshot,
+      // which no write makes stale.
       count = changes.count
       links = this.namespace.symlinkTargets()
-      result = (await collect()) as (FileEntry | MissingPathError)[] | null
+      found = await ask()
+    }
+    answer.count = count
+    answer.links = links
+    const { rows: result, pages } = found
+    if (pages !== null && result !== null) {
+      try {
+        return new SearchCursor(
+          result as FileEntry[],
+          pages,
+          (rows, after) => this.heldBatch(answer, rows, after),
+          collector instanceof BatchCollector ? collector.answered : undefined,
+        )
+      } catch (err) {
+        await closeQuietly(pages)
+        throw err
+      }
     }
     if (result === null || this.namespace.tryMountFor(scope) !== mount) return null
+    return this.heldBatch(answer, result)
+  }
 
+  /**
+   * Hold the rows of one answer, or of one page of it, for the walk. `after`
+   * is the walk key of the row before a page, whose rows must follow it: a
+   * page has let earlier files go unread, so a row that breaks the index's
+   * promise cannot be repaired and fails the search.
+   */
+  private heldBatch(
+    answer: SearchAnswer,
+    result: readonly (FileEntry | MissingPathError)[],
+    after?: PageOrder,
+  ): FileBatch | null {
+    const { call, mount, explicit, scope, prefix, version, links, count, searcher, covering } =
+      answer
+    const { policyGeneration } = answer
+    const changes = this.namespace.registry.changes
     const held = new Map<string, FileEntry | MissingPathError | null>()
     let complete = true
+    const scopeKey = stripSlash(scope.slice(prefix.length))
     for (const entry of result) {
       const key = entry.path.vfsPath
+      // A page may name the searched folder itself, which the walk is in already.
+      if (
+        after !== undefined &&
+        key === scopeKey &&
+        !(entry instanceof MissingPathError) &&
+        entry.stat?.type === FileType.DIRECTORY
+      )
+        continue
       if (
         key.includes('\0') ||
         key.split('/').some((part) => part === '' || part === '.' || part === '..')
       ) {
+        if (after !== undefined) throw new Error(`search index named an invalid path: '${key}'`)
         complete = false
         continue
       }
@@ -2108,6 +2191,7 @@ export class Dispatcher {
         !this.storedBatchPath(virtual)
       )
         continue
+      if (after !== undefined) after.follow(key)
       // A duplicate or inconsistently named hit is only a candidate.
       const consistent = entry.path.virtual === virtual || entry.path.virtual === '/' + key
       held.set(virtual, !held.has(virtual) && consistent ? entry : null)
@@ -2146,7 +2230,7 @@ export class Dispatcher {
         this.namespace.tryMountFor(virtual) === mount &&
         !mount.retiring &&
         this.namespace.symlinkTargets() === links &&
-        unchangedWithinScope(virtual) &&
+        ((path === undefined && after !== undefined) || unchangedWithinScope(virtual)) &&
         (path === undefined
           ? stage?.open !== true || stage.under(virtual).length === 0
           : this.batchReadable(virtual, mount, caller))

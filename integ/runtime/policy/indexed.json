@@ -524,7 +524,7 @@
             "exit": 0,
             "stdout": "",
             "stderr": "",
-            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read": 0}
           }
         },
         {
@@ -533,7 +533,7 @@
             "exit": 0,
             "stdout": "",
             "stderr": "",
-            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read": 0}
           }
         }
       ]
@@ -558,7 +558,7 @@
             "exit": 0,
             "stdout": "",
             "stderr": "",
-            "backend_counts": {"search_files": 2, "search_hits": 2}
+            "backend_counts": {"search_files": 1, "search_hits": 2}
           }
         },
         {
@@ -567,7 +567,7 @@
             "exit": 0,
             "stdout": "",
             "stderr": "",
-            "backend_counts": {"search_files": 2, "search_hits": 2}
+            "backend_counts": {"search_files": 1, "search_hits": 2}
           }
         }
       ]
@@ -599,7 +599,7 @@
             "exit": 0,
             "stdout": "",
             "stderr": "rg: /db/a: No such file or directory (os error 2)\n",
-            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 0}
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
           }
         },
         {
@@ -608,7 +608,7 @@
             "exit": 0,
             "stdout": "",
             "stderr": "grep: /db/c: No such file or directory\n",
-            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 0}
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
           }
         },
         {
@@ -617,7 +617,7 @@
             "exit": 2,
             "stdout": "",
             "stderr": "rg: /db/e: No such file or directory (os error 2)\n",
-            "backend_counts": {"search_files": 2, "search_hits": 1, "read": 0}
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
           }
         },
         {
@@ -626,7 +626,7 @@
             "exit": 2,
             "stdout": "",
             "stderr": "grep: /db/f: No such file or directory\n",
-            "backend_counts": {"search_files": 2, "search_hits": 1, "read": 0}
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
           }
         }
       ]
@@ -653,7 +653,7 @@
             "exit": 2,
             "stdout": "",
             "stderr": "rg: /db: stopped after 1 files (walk_limit); narrow the path\n",
-            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 1}
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 1}
           }
         },
         {
@@ -662,7 +662,7 @@
             "exit": 2,
             "stdout": "",
             "stderr": "grep: /db: stopped after 1 files (walk_limit); narrow the path\n",
-            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 1}
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 1}
           }
         }
       ]
@@ -997,6 +997,42 @@
               "read_tree /db/scan"
             ],
             "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "tree_entries": 1, "read": 1}
+          }
+        }
+      ]
+    },
+    {
+      "id": "ordered_search_refuses_only_the_directory_operands_its_index_declines",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "walk_limit": 0,
+            "search_limit": 4,
+            "search_in_walk_order": true,
+            "decline_search": "/db/scan",
+            "files": {"one/a": "needle\n", "scan/c": "needle\n", "two/b": "needle\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/scan /db/one /db/two",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a:needle\n/db/two/b:needle\n",
+            "stderr": "grep: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 3, "read_tree": 0, "readdir": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/one /db/scan /db/two",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a:needle\n/db/two/b:needle\n",
+            "stderr": "rg: /db/scan: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 3, "read_tree": 0, "read": 0}
           }
         }
       ]

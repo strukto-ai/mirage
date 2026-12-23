@@ -1479,7 +1479,7 @@ async function runOnLineRuntime(
       killed,
     )
   } catch (error) {
-    env.records.add(lineRecords)
+    env.records.endLine(lineRecords)
     if (isLine) {
       const aborted = killed?.aborted === true
       const failed = failureResult(aborted ? makeAbortError(killed) : error, command)
@@ -1488,7 +1488,7 @@ async function runOnLineRuntime(
     }
     throw error
   }
-  env.records.add(lineRecords)
+  env.records.endLine(lineRecords)
   const carried = result.decision ?? nested.latest
   hold(carried)
   recordStatus(targetSession, result.exitCode)
@@ -1887,7 +1887,7 @@ async function runParsedLine(
   // observer op events. The command event's exit_code says whether the
   // line that emitted them succeeded. Internal evals (record:false) have
   // an empty opRecords here: their ops were accounted by the line above.
-  env.records.add(opRecords)
+  env.records.endLine(opRecords)
   // bash adds a line to history only when it is non-empty
   // (anything before its newline): a blank line is skipped, while a
   // whitespace-only or comment-only line is kept.

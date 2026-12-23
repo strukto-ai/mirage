@@ -52,8 +52,9 @@ import {
 } from '../../../workspace/dispatcher/read_batch.ts'
 import {
   type FileBatch,
-  type SearchStop,
+  SearchCursor,
   BatchCollector,
+  SearchRowsHeld,
 } from '../../../workspace/dispatcher/search_batch.ts'
 import type { Context } from '../../config.ts'
 import { chunks } from '../../../io/cooperative.ts'
@@ -211,9 +212,10 @@ export interface CommandFiles {
       inline_bytes: number
       prune: boolean
       kept?: boolean
-      stop?: SearchStop | undefined
+      /** The most files a page may name; absent collects the whole answer. */
+      pageFiles?: number | undefined
     },
-  ) => Promise<FileBatch | null>
+  ) => Promise<FileBatch | SearchCursor | null>
   /** The lines of `path` that may contain `text`; null when the search cannot answer for this file. */
   readonly linesContaining: (
     path: PathSpec,
@@ -1342,7 +1344,7 @@ export function commandFiles(
   let takeOnce = false
   let prefix: number | undefined
   let suffix: number | undefined
-  let searchBudget: BatchCollector | undefined
+  const searchRows = new SearchRowsHeld()
   const signal = reading === undefined ? undefined : ctx.signal
   let declined: { path: string; text: string; wholeWord: boolean; ignoreCase: boolean } | null =
     null
@@ -1627,20 +1629,23 @@ export function commandFiles(
         run: Parameters<CommandFiles['searchFiles']>[2],
       ) => {
         const kept = run.kept ?? true
-        if (kept && (searchBudget === undefined || searchBudget.stopped)) {
-          searchBudget = new BatchCollector(run.stop)
-        }
+        const held = kept ? searchRows : new SearchRowsHeld()
+        const budget = new BatchCollector(run.pageFiles ?? null, held)
         const batch = (await call('search_files', path, [query], {
           inline_bytes: run.inline_bytes,
           prune: run.prune,
-          search_budget: kept && searchBudget !== undefined ? searchBudget : new BatchCollector(),
-        })) as FileBatch | null
+          search_budget: budget,
+        })) as FileBatch | SearchCursor | null
+        if (batch === null) return null
         // With no literals an empty answer proves nothing: a mount that
         // matches only literals finds none in an empty list, so the walk
         // reads the files as when it declines.
-        if (batch !== null && searchBudget?.stopped === true && !batch.coversTree) return null
-        if (batch !== null && query.texts.length === 0 && batch.paths.size === 0) return null
-        searchAnswered ||= kept && batch !== null
+        const paged = batch instanceof SearchCursor
+        if (query.texts.length === 0 && (paged ? batch.empty : batch.paths.size === 0)) {
+          if (paged) await batch.close()
+          return null
+        }
+        searchAnswered ||= kept
         return batch
       },
     ),

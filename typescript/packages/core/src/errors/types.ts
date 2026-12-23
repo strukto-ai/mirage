@@ -145,6 +145,17 @@ export class GlobLimitError extends Error {
   }
 }
 
+/**
+ * A search index that failed, or broke its promise, after its first page. The
+ * search of that folder ends there, and the command goes on to the next.
+ */
+export class SearchIndexError extends Error {
+  constructor(cause: Error) {
+    super(cause.message, { cause })
+    this.name = 'SearchIndexError'
+  }
+}
+
 // A walk past its mount's `walkLimit`. The message is the line the command
 // prints where it stopped (`directory` is the operand, or the mount root
 // below it); grep and rg throw it to stop reading a directory, keep what

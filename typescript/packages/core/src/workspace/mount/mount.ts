@@ -91,6 +91,7 @@ import type { MountSyncConfig } from '../../machine/sync/types.ts'
 import {
   activeRecords,
   commandRecords,
+  keepRecord,
   record,
   recordingScope,
   startOp,
@@ -371,7 +372,7 @@ async function recorded<T>(
       try {
         return [await pull(), records] as const
       } finally {
-        outer?.push(...records)
+        if (outer !== null) for (const rec of records) keepRecord(outer, rec)
       }
     })
   return activeRecords() === undefined
@@ -2031,6 +2032,17 @@ export class MountEntry {
         if (name === 'search_files') {
           const memory =
             searchBudget instanceof BatchCollector ? searchBudget : new BatchCollector()
+          if (memory.pageFiles !== null) {
+            // The index runs on each pull, after this call is gone, so a pull
+            // gets the caller the call had and the mount is held to the end.
+            const pages = memory.pages(
+              result as AsyncIterable<FileEntry>,
+              Number(kwargs.inline_bytes),
+              memory.pageFiles,
+            )
+            const framed = withCaller(pages, currentCaller()) as AsyncIterable<unknown>
+            return this.activity.hold(withEgress(framed as AsyncIterable<Uint8Array>))
+          }
           return memory.candidates(result as AsyncIterable<FileEntry>, Number(kwargs.inline_bytes))
         }
         const kept = this.lists
