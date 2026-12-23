@@ -134,9 +134,7 @@ def _column_search(column: _Column, text: str) -> _How | None:
     cast braces.
 
     Args:
-        column (_Column): the column's name, type (a domain's base
-            type), category (E an enum, A an array) and an array's
-            element type.
+        column (_Column): the column, as ``_COLUMNS`` reads it.
         text (str): plain text every match holds.
     """
     data_type, category = column["type"], column["category"]

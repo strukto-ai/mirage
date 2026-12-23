@@ -119,13 +119,14 @@ each column returns, in the order a plain read returns them. A column is
 searched through its cast when a line spells it the same way: text, `tsvector`,
 an integer, a boolean, a uuid, a date, time or interval, an enum, `jsonb`,
 `char(n)` for a text without a space, and an array of text, integers, uuids,
-dates or times. A `tsvector` holds word stems, so `grep databas` can match a
-row about databases. A `real`, `double precision` or `numeric` column is left
-out when the text holds a character it never spells (`ada`). The file is read
-as usual when another column type is present (`json`, `bytea`), when the text
-could lie inside one of those values, match a key, `null` or the JSON between
-values, or when more than `maxReadRows` rows match. A relation too large to
-read can still be searched when the output shows no line numbers or context.
+dates, times or intervals. A `tsvector` holds word stems, so `grep databas` can
+match a row about databases. A `real`, `double precision` or `numeric` column
+is left out when the text holds a character it never spells (`ada`). The file
+is read as usual when another column type is present (`json`, `bytea`), when
+the text could lie inside one of those values, match a key, `null` or the JSON
+between values, or when more than `maxReadRows` rows match. A relation too
+large to read can still be searched when the output shows no line numbers or
+context.
 
 ## VFS.md
 

@@ -2872,8 +2872,8 @@ POSTGRES_MOMENTS = (
 POSTGRES_DOCUMENTS = (
     "INSERT INTO contract.documents VALUES "
     "(1, 'one', to_tsvector('english', 'Databases')), "
-    "(2, 'two', array_to_tsvector(ARRAY['it''s', 'back\\slash'])), "
-    "(3, 'three', array_to_tsvector(ARRAY[E'line\\nbreak', 'CAFÉ'])), "
+    "(2, 'two', array_to_tsvector(ARRAY['it''s', 'back\\slash', 'CAFÉ'])), "
+    "(3, 'three', array_to_tsvector(ARRAY[E'line\\nbreak'])), "
     "(4, 'four', NULL), (5, 'five', ''::tsvector)"
 )
 
