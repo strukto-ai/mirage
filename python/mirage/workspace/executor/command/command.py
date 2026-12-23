@@ -71,7 +71,6 @@ from mirage.context.session_context import (
 )
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
-from mirage.io.errors import MemoryExhausted
 from mirage.io.types import ByteSource, materialize
 from mirage.rs.find import FindExpr, parse_find
 from mirage.runtime.types import DispatchFn, RuntimeIdentity
@@ -1206,13 +1205,12 @@ def _spanning(
     )
 
 
-def _search_failure(
+def _failed_before_run(
     name: str, cmd_str: str, paths: list[PathSpec], exc: Exception
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
-    """The result of a search that failed before it ran, on its mount or on
-    a pattern file: grep's to report, as a failure met on an operand is.
-    Another command's failure and what ``mount_voice`` passes go on to the
-    line.
+    """The result of a command that failed before it ran: its own to report,
+    as a failure met on an operand is. What ``mount_voice`` passes goes on
+    to the line.
 
     Args:
         name (str): the command.
@@ -1221,10 +1219,27 @@ def _search_failure(
         exc (Exception): the failure.
     """
     voice = mount_voice(name, paths)
-    if name not in FAILURE_EXIT or isinstance(exc, voice.passes):
+    if isinstance(exc, voice.passes):
         raise exc
     _, stderr, code = voice.fail(exc)
     return _failed(cmd_str, code, stderr)
+
+
+def _failed_to_mount(
+    name: str, cmd_str: str, paths: list[PathSpec], exc: Exception
+) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
+    """The result of a command whose mount is not ready. One named in
+    ``FAILURE_EXIT`` reports it; another's goes on to the line.
+
+    Args:
+        name (str): the command.
+        cmd_str (str): the command's text, for the record.
+        paths (list[PathSpec]): the operands as typed.
+        exc (Exception): the failure.
+    """
+    if name not in FAILURE_EXIT:
+        raise exc
+    return _failed_before_run(name, cmd_str, paths, exc)
 
 
 async def _validate_search_grammar(
@@ -1423,7 +1438,10 @@ async def handle_command(
     async def run_tree(
         mount: MountEntry, cli: CLI, prepared_leaf: LeafCall | None = None
     ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
-        await mount.ensure_ready()
+        try:
+            await mount.ensure_ready()
+        except Exception as exc:
+            return _failed_to_mount(cmd_name, cmd_str, [], exc)
         return await handle_mount_cli(
             mount,
             cli,
@@ -1661,10 +1679,10 @@ async def handle_command(
                     dispatch,
                     prepared.paths,
                 )
-            except MemoryExhausted:
-                raise
             except Exception as exc:
-                return _search_failure(cmd_name, cmd_str, prepared.paths, exc)
+                return _failed_before_run(
+                    cmd_name, cmd_str, prepared.paths, exc
+                )
             program_texts, program_flags, stdin, program_error = result
             if program_error is not None:
                 return (
@@ -1793,7 +1811,7 @@ async def handle_command(
         err = encode_text(f"{exc}\n")
         return _failed(cmd_str, failure_exit_code(cmd_name), err)
     except Exception as exc:
-        return _search_failure(cmd_name, cmd_str, path_scopes, exc)
+        return _failed_to_mount(cmd_name, cmd_str, path_scopes, exc)
     if mount is None:
         return (
             None,

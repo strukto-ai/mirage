@@ -62,7 +62,6 @@ import {
 } from '../../../context/session_context.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { framed, mountVoice } from './handler.ts'
-import { MemoryExhausted } from '../../../io/errors.ts'
 import { getLogger } from '../../../utils/log.ts'
 import type { EntryGate } from '../../../policy/types.ts'
 import { parseFind, type FindExpr } from '../../../rs/find.ts'
@@ -474,21 +473,35 @@ async function expandOperand(
 }
 
 /**
- * The result of a search that failed before it ran, on its mount or on a
- * pattern file: grep's to report, as a failure met on an operand is. Another
- * command's failure and what mountVoice passes go on to the line. Mirrors
- * Python's `_search_failure`.
+ * The result of a command that failed before it ran: its own to report, as a
+ * failure met on an operand is. What mountVoice passes goes on to the line.
+ * Mirrors Python's `_failed_before_run`.
  */
-function searchFailure(
+function failedBeforeRun(
   cmdName: string,
   cmdStr: string,
   paths: readonly PathSpec[],
   err: unknown,
 ): RedirectResult {
   const voice = mountVoice(cmdName, paths)
-  if (!Object.hasOwn(FAILURE_EXIT, cmdName) || voice.passes(err)) throw err
+  if (voice.passes(err)) throw err
   const [, stderr, exitCode] = voice.fail(err)
   return failed(cmdStr, exitCode, stderr)
+}
+
+/**
+ * The result of a command whose mount is not ready. One named in
+ * `FAILURE_EXIT` reports it; another's goes on to the line. Mirrors Python's
+ * `_failed_to_mount`.
+ */
+function failedToMount(
+  cmdName: string,
+  cmdStr: string,
+  paths: readonly PathSpec[],
+  err: unknown,
+): RedirectResult {
+  if (!Object.hasOwn(FAILURE_EXIT, cmdName)) throw err
+  return failedBeforeRun(cmdName, cmdStr, paths, err)
 }
 
 /**
@@ -1151,7 +1164,11 @@ export async function handleCommand(
     cli: CLI,
     prepared?: LeafCall,
   ): Promise<RedirectResult> => {
-    await mount.ensureReady()
+    try {
+      await mount.ensureReady()
+    } catch (err) {
+      return failedToMount(cmdName, cmdStr, [], err)
+    }
     return handleMountCli(
       mount,
       cli,
@@ -1349,8 +1366,7 @@ export async function handleCommand(
             prepared.paths,
           )
         } catch (err) {
-          if (err instanceof MemoryExhausted) throw err
-          return searchFailure(cmdName, cmdStr, prepared.paths, err)
+          return failedBeforeRun(cmdName, cmdStr, prepared.paths, err)
         }
         const [texts, flags, remaining, error] = program
         if (error !== null) {
@@ -1460,7 +1476,7 @@ export async function handleCommand(
       const errBytes = encodeText(`${err.message}\n`)
       return failed(cmdStr, failureExitCode(cmdName), errBytes)
     }
-    return searchFailure(cmdName, cmdStr, pathScopes, err)
+    return failedToMount(cmdName, cmdStr, pathScopes, err)
   }
   if (mount === null) {
     const err = encodeText(`${shellVoice()}${cmdName}: command not found`)

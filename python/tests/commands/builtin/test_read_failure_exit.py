@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -125,6 +126,19 @@ BARE_HERE = {
 # not a message bug.
 async def _boom(*args: Any, **kwargs: Any) -> None:
     raise RuntimeError("boom")
+
+
+async def _missing(*args: Any, **kwargs: Any) -> None:
+    raise FileNotFoundError("/m/nope")
+
+
+async def _silent(*args: Any, **kwargs: Any) -> tuple[None, IOResult]:
+    return None, IOResult()
+
+
+def _own(name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
+    """A command of a mount's own, which runs ``fn``."""
+    return command(name, vfs="ram", spec=CommandSpec())(fn)
 
 
 async def _ws() -> Workspace:
@@ -417,13 +431,54 @@ async def test_a_glob_the_shell_cannot_list_ends_the_line(line):
 
 
 @pytest.mark.asyncio
-async def test_patterns_too_large_to_hold_are_left_to_the_line():
+@pytest.mark.parametrize(
+    "line,code",
+    [
+        ("grep -f - /ok/b.txt", 2),
+        ("grep x --exclude-from=- /ok/b.txt", 2),
+        ("zgrep -f - /ok/b.txt", 2),
+        ("rg -f - /ok/b.txt", 2),
+        ("sed -f - /ok/b.txt", 1),
+        ("awk -f - /ok/b.txt", 2),
+    ],
+)
+async def test_a_program_too_large_to_hold_fails_its_command(line, code):
     ws = Workspace({"/ok/": RAMVFS()}, mode=MountMode.WRITE, max_memory=4096)
     await ws.vfs.write("/ok/b.txt", b"x\n")
-    result = await ws.shell("seq 1 5000 | grep -f - /ok/b.txt; echo after=$?")
-    assert await result.stdout_str() == ""
-    assert await result.stderr_str() == "line: memory exhausted\n"
-    assert result.exit_code == 1
+    result = await ws.shell(f"seq 1 5000 | {line}; echo after=$?")
+    assert await result.stdout_str() == f"after={code}\n"
+    name = line.split()[0]
+    assert await result.stderr_str() == f"{name}: memory exhausted\n"
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,code",
+    [
+        ("sed -f /far/a.txt /ok/b.txt", 1),
+        ("awk -f /far/a.txt /ok/b.txt", 2),
+        ("awk 1 /far/a.txt", 2),
+        ("cmp /ok/b.txt /far/a.txt", 2),
+        ("diff /ok/b.txt /far/a.txt", 2),
+        ("zcmp /ok/b.txt /far/a.txt", 2),
+        ("zdiff /ok/b.txt /far/a.txt", 2),
+        ("diff /far/a.txt /far/c.txt", 2),
+    ],
+)
+@pytest.mark.parametrize(
+    "lost", [RuntimeError("store unreachable"), MemoryExhausted()]
+)
+async def test_a_lost_store_fails_its_command_alone(line, code, lost):
+    # 1 is an answer for cmp and diff ("they differ"), so a failure is 2.
+    far = LostVFS()
+    ws = Workspace({"/far/": far, "/ok/": RAMVFS()}, mode=MountMode.WRITE)
+    for path in ("/far/a.txt", "/far/c.txt", "/ok/b.txt"):
+        await ws.vfs.write(path, b"x\n")
+    far.lost = lost
+    result = await ws.shell(f"{line}; echo after=$?")
+    assert await result.stdout_str() == f"after={code}\n"
+    assert (await result.stderr_str()).endswith(f": {lost}\n")
     await ws.close()
 
 
@@ -433,12 +488,8 @@ async def test_patterns_too_large_to_hold_are_left_to_the_line():
     [("grep", 2), ("rgrep", 2), ("zegrep", 2), ("rg", 2), ("look", 1)],
 )
 async def test_a_mounts_own_command_fails_under_its_name(name, code):
-    @command(name, vfs="ram", spec=CommandSpec())
-    async def broken(*args: Any, **kwargs: Any) -> None:
-        raise RuntimeError("boom")
-
     ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
-    ws.mount("/m").register_commands([broken])
+    ws.mount("/m").register_commands([_own(name, _boom)])
     result = await ws.shell(f"cd /m && {name}")
     assert await result.stderr_str() == f"{name}: boom\n"
     assert result.exit_code == code
@@ -451,12 +502,8 @@ async def test_a_mounts_own_command_fails_under_its_name(name, code):
     [("grep", 2), ("rgrep", 2), ("zegrep", 2), ("zfgrep", 2), ("look", 1)],
 )
 async def test_a_mounts_own_command_misses_a_file_under_its_name(name, code):
-    @command(name, vfs="ram", spec=CommandSpec())
-    async def broken(*args: Any, **kwargs: Any) -> None:
-        raise FileNotFoundError("/m/nope")
-
     ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
-    ws.mount("/m").register_commands([broken])
+    ws.mount("/m").register_commands([_own(name, _missing)])
     result = await ws.shell(f"cd /m && {name}")
     assert result.exit_code == code
     await ws.close()
@@ -465,12 +512,8 @@ async def test_a_mounts_own_command_misses_a_file_under_its_name(name, code):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["grep", "rgrep", "zegrep"])
 async def test_a_mounts_own_search_reports_a_mount_that_is_not_ready(name):
-    @command(name, vfs="ram", spec=CommandSpec())
-    async def own(*args: Any, **kwargs: Any) -> tuple[None, IOResult]:
-        return None, IOResult()
-
     ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
-    ws.mount("/m").register_commands([own])
+    ws.mount("/m").register_commands([_own(name, _silent)])
     await ws.shell("cd /m")
     ws.mount("/m").before_use = _boom
     result = await ws.shell(f"{name}; echo after=$?")
@@ -488,4 +531,18 @@ async def test_a_mounts_own_command_tree_fails_under_its_name(name, code):
     result = await ws.shell(f"cd /m && {name}")
     assert await result.stderr_str() == f"{name}: boom\n"
     assert result.exit_code == code
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_mounts_own_search_tree_reports_a_mount_that_is_not_ready():
+    ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
+    ws.mount("/m").register_commands(
+        [CLI(CommandSpec(name="grep"), handlers={"": CLIHandler(fn=_silent)})]
+    )
+    await ws.shell("cd /m")
+    ws.mount("/m").before_use = _boom
+    result = await ws.shell("grep; echo after=$?")
+    assert await result.stdout_str() == "after=2\n"
+    assert await result.stderr_str() == "grep: boom\n"
     await ws.close()

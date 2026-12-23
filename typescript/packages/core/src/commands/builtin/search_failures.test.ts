@@ -158,30 +158,28 @@ describe.each(Object.entries(LINES))('a search of %s', (_case, [before, line]) =
 })
 
 describe.each(PATTERN_FILES)('a lost %s file', (_option, names, line) => {
-  it.each(Object.entries(ERRORS))('(%s) exits 2 unless out of memory', async (kind, error) => {
+  it.each(Object.entries(ERRORS))('(%s) exits 2', async (_error, error) => {
     for (const name of names) {
-      const [out, err, code] = await run(name, '', line, failing(CALLS, error))
-      if (kind === 'memory') expect([out, err, code]).toEqual(['', 'line: memory exhausted\n', 1])
-      else {
-        expect([name, out]).toEqual([name, 'after=2\n'])
-        expect(err).not.toBe('')
-      }
+      const [out, err] = await run(name, '', line, failing(CALLS, error))
+      expect([name, out]).toEqual([name, 'after=2\n'])
+      expect(err).not.toBe('')
     }
   })
 })
 
-describe.each(['a file', 'a glob', 'a folder', 'the working folder', 'a link'])(
-  'a search of %s on a mount that is not ready',
-  (searched) => {
-    it.each(Object.entries(ERRORS))('(%s) exits 2', async (_error, error) => {
-      const [before, line] = LINES[searched] ?? ['', '']
-      for (const name of namesOf(line)) {
-        const [out, err] = await run(name, before, line, (ws) => {
-          ws.mount('/far').beforeUse = () => Promise.reject(error())
-        })
-        expect([name, out]).toEqual([name, 'after=2\n'])
-        expect(err).not.toBe('')
-      }
-    })
-  },
-)
+describe.each([
+  ...['a file', 'a glob', 'a folder', 'the working folder', 'a link'],
+  ...['a file across mounts', 'folders across mounts', 'a nested mount'],
+])('a search of %s on a mount that is not ready', (searched) => {
+  it.each(Object.entries(ERRORS))('(%s) exits 2', async (_error, error) => {
+    const [before, line] = LINES[searched] ?? ['', '']
+    for (const name of namesOf(line)) {
+      const [out, err] = await run(name, before, line, (ws) => {
+        for (const prefix of ['/far', '/ok/in'])
+          ws.mount(prefix).beforeUse = () => Promise.reject(error())
+      })
+      expect([name, lastLine(out)]).toEqual([name, 'after=2'])
+      expect(err).not.toBe('')
+    }
+  })
+})
