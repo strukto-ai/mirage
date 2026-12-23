@@ -246,10 +246,17 @@ class ChargedReads:
 
     def __init__(self) -> None:
         self._files: set[str] = set()
-        self._last: dict[str, list[str]] = {}
-        # Set where files are read in walk order: each operand's last file
-        # then tells them all.
-        self.in_walk_order = False
+        # The last file counted below each operand read in walk order, which
+        # tells them all.
+        self._last: dict[str, list[str] | None] = {}
+
+    def in_walk_order(self, root: str) -> None:
+        """From here on the files below an operand come in walk order.
+
+        Args:
+            root (str): the operand.
+        """
+        self._last.setdefault(root, None)
 
     def has(self, root: str, path: str) -> bool:
         """Whether a file was counted.
@@ -272,7 +279,7 @@ class ChargedReads:
             root (str): the operand above it.
             path (str): the file's virtual path.
         """
-        if self.in_walk_order:
+        if root in self._last:
             self._last[root] = walk_place(path)
         else:
             self._files.add(path)
@@ -1288,7 +1295,7 @@ class SearchWalk:
             pages (SearchCursor): its answer.
         """
         self.enabled = True
-        self.charged.in_walk_order = True
+        self.charged.in_walk_order(folder)
         self._pages[folder] = pages
 
     async def leave(self, folder: str) -> None:
@@ -1318,7 +1325,11 @@ class SearchWalk:
         async def run() -> SearchInputs | None:
             if pages is not None:
                 await pages.answered.wait()
-            return await ask()
+            try:
+                return await ask()
+            except Exception as exc:
+                logger.debug("Asking for the folder after %s: %s", folder, exc)
+                raise
 
         self._asking = asyncio.create_task(run())
         return self._asking
@@ -1650,6 +1661,7 @@ def _folder_by_folder(
         if folder == operand:
             return await asking
         # The walk passed over the folder asked for early, one deleted since.
+        # `ask_after` logs a failure to ask.
         with suppress(Exception):
             await asking
         await walk.leave(folder)

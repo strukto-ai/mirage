@@ -1808,7 +1808,8 @@ async def test_a_search_closes_a_folder_asked_early_it_never_reaches(
         await asked.wait()
 
     async def on_second_ask():
-        await asyncio.sleep(0.02)
+        # Only the search that asked can end this, as it closes.
+        await asyncio.Event().wait()
 
     db, result = await _two_folders(
         monkeypatch, command, on_first_hit, on_second_ask
@@ -1865,6 +1866,36 @@ async def test_a_search_walks_a_folder_the_index_declines(command):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["grep -rl", "rg -l"])
+async def test_a_search_counts_each_file_of_a_declined_folder_as_listed(
+    command,
+):
+    def prepare(db):
+        listed = db.readdir
+
+        async def readdir(path):
+            return (await listed(path))[::-1]
+
+        async def read_tree(path, limit=None):
+            return None
+
+        db.declines = "/db/b"
+        db.walk_limit = 1
+        db.search_limit = 100
+        db.readdir, db.read_tree = readdir, read_tree
+
+    _, indexed, _ = await _folder_answers(
+        f"{command} needle /db/a /db/b", prepare
+    )
+    said = "stopped after 1 files (walk_limit); narrow the path"
+    assert indexed == (
+        b"/db/a/1\n/db/a/sub/2\n/db/b/4\n",
+        f"{command.split()[0]}: /db/b: {said}\n".encode(),
+        2,
+    )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "line,last",
     [
@@ -1888,7 +1919,7 @@ async def test_a_search_reports_a_refused_folder_and_goes_on(line, last):
 def test_remembers_counted_files_by_their_place_in_walk_order():
     charged = ChargedReads()
     charged.add("/early", "/early/z")
-    charged.in_walk_order = True
+    charged.in_walk_order("/db")
     assert charged.has("/early", "/early/z")
     files = ["/db/a/1", "/db/a.txt", "/db/b"]
     for path in files:

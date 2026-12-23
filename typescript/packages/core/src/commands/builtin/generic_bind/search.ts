@@ -299,20 +299,24 @@ type CappedReads = [
 /** The files a search has counted toward its limits, each once. */
 export class ChargedReads {
   private readonly files = new Set<string>()
-  private readonly last = new Map<string, string>()
-  /** Set where files are read in walk order: each operand's last file then tells them all. */
-  inWalkOrder = false
+  /** The last file counted below each operand read in walk order, which tells them all. */
+  private readonly last = new Map<string, string | null>()
+
+  /** From here on the files below the operand `root` come in walk order. */
+  inWalkOrder(root: string): void {
+    if (!this.last.has(root)) this.last.set(root, null)
+  }
 
   /** Whether `path`, below the operand `root`, was counted. */
   has(root: string, path: string): boolean {
     // A file can be counted before the walk reaches its first folder of pages.
     if (this.files.has(path)) return true
-    const last = this.last.get(root)
-    return last !== undefined && compareComponents(path, last) <= 0
+    const last = this.last.get(root) ?? null
+    return last !== null && compareComponents(path, last) <= 0
   }
 
   add(root: string, path: string): void {
-    if (this.inWalkOrder) this.last.set(root, path)
+    if (this.last.has(root)) this.last.set(root, path)
     else this.files.add(path)
   }
 }
@@ -946,7 +950,7 @@ class SearchWalk {
   /** Read a folder's pages until the walk leaves it or the search's output closes. */
   follow(folder: string, pages: SearchCursor): void {
     this.enabled = true
-    this.charged.inWalkOrder = true
+    this.charged.inWalkOrder(folder)
     this.pages.set(folder, pages)
   }
 
@@ -968,7 +972,9 @@ class SearchWalk {
     const answered = this.pages.get(folder)?.answered ?? Promise.resolve()
     void answered.then(() => {
       if (this.stop.signal.aborted) return
-      this.asking = bindCaller({ ...caller, fileSignal }, ask).catch(() => undefined)
+      this.asking = bindCaller({ ...caller, fileSignal }, ask).catch((error: unknown) => {
+        logger.debug?.(`Asking for the folder after ${folder}: ${String(error)}`)
+      })
     })
   }
 
@@ -1260,6 +1266,7 @@ function folderByFolder(
       early = null
       if (ahead !== null && ahead.folder.virtual !== operand) {
         // The walk passed over the folder asked for early, one deleted since.
+        // `askAfter` logs a failure to ask.
         await ahead.answer.catch(() => undefined)
         await walk.leave(ahead.folder.virtual)
       }

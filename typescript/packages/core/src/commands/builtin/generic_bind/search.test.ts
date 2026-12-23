@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
+import { currentCaller } from '../../../context/session_context.ts'
 import { eacces } from '../../../errors/fs.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
@@ -1692,8 +1693,10 @@ describe('a search of several folders', () => {
         const asked = new Promise<void>((resolve) => {
           db.onAsk = async (folder) => {
             if (folder !== '/db/b') return
+            const { fileSignal } = currentCaller()
             resolve()
-            await new Promise((settle) => setTimeout(settle, 20))
+            // It answers once the search that asked is closing.
+            await new Promise((settle) => fileSignal?.addEventListener('abort', settle))
           }
         })
         vi.spyOn(mount, 'observeBatchHit').mockImplementation(async (path) => {
@@ -1743,6 +1746,26 @@ describe('a search of several folders', () => {
     expect(indexed).toEqual(plain)
   })
 
+  it.each(['grep -rl', 'rg -l'])(
+    '%s counts each file of a folder the index declines, in the order it is listed',
+    async (command) => {
+      const { indexed } = await answersOf(`${command} needle /db/a /db/b`, (db) => {
+        db.declines = '/db/b'
+        db.walkLimit = 1
+        db.searchLimit = 100
+        db.readTree = () => Promise.resolve(null)
+        const listed = db.readdir.bind(db)
+        db.readdir = async (path) => (await listed(path)).reverse()
+      })
+      const said = 'stopped after 1 files (walk_limit); narrow the path'
+      expect(indexed).toEqual([
+        '/db/a/1\n/db/a/sub/2\n/db/b/4\n',
+        `${command.split(' ')[0] ?? ''}: /db/b: ${said}\n`,
+        2,
+      ])
+    },
+  )
+
   it.each([
     ['grep', 'grep -rl needle /db/a /db/b /db/b /db/c', '/db/c/5\n/db/c/sub/5\n'],
     // The rules above the folder after the refused one still apply to it.
@@ -1757,7 +1780,7 @@ describe('a search of several folders', () => {
 it('remembers counted files by their place where they are read in walk order', () => {
   const charged = new ChargedReads()
   charged.add('/early', '/early/z')
-  charged.inWalkOrder = true
+  charged.inWalkOrder('/db')
   expect(charged.has('/early', '/early/z')).toBe(true)
   const files = ['/db/a/1', '/db/a.txt', '/db/b']
   for (const path of files) {

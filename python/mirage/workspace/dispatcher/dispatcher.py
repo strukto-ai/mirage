@@ -1198,8 +1198,8 @@ class _SearchAnswer:
         explicit (bool): the files were named, not searched for.
         scope (str): the folder it covers.
         prefix (str): the mount's prefix, without a trailing slash.
-        version (object): the store's version for named files, None for a
-            search.
+        version (int | None): the store's version for named files, None for
+            a search.
         count (int): the changes the workspace had seen.
         links (Mapping[str, str]): the links it held.
         covering (Callable[[], bool]): whether the answer may stand in for
@@ -1212,7 +1212,7 @@ class _SearchAnswer:
     explicit: bool
     scope: str
     prefix: str
-    version: object
+    version: int | None
     count: int
     links: Mapping[str, str]
     covering: Callable[[], bool]
