@@ -620,7 +620,7 @@
       "targets": [
         "postgres"
       ],
-      "command": "grep -F databas /pg-contract-limited/contract/tables/documents/rows.jsonl; grep -iF DATABAS /pg-contract-limited/contract/tables/documents/rows.jsonl; grep -F \"it''s\" /pg-contract-limited/contract/tables/documents/rows.jsonl; rg -F slash /pg-contract-limited/contract/tables/documents/rows.jsonl; grep -F nbreak /pg-contract-limited/contract/tables/documents/rows.jsonl; rg -F CAFÉ /pg-contract-limited/contract/tables/documents/rows.jsonl",
+      "command": "grep -F databas /pg-contract-limited/contract/tables/documents/rows.jsonl && grep -iF DATABAS /pg-contract-limited/contract/tables/documents/rows.jsonl && grep -F \"it''s\" /pg-contract-limited/contract/tables/documents/rows.jsonl && rg -F slash /pg-contract-limited/contract/tables/documents/rows.jsonl && grep -F nbreak /pg-contract-limited/contract/tables/documents/rows.jsonl && rg -F CAFÉ /pg-contract-limited/contract/tables/documents/rows.jsonl",
       "expect": {
         "exit": 0,
         "stdout": "{\"id\":1,\"body\":\"one\",\"words\":\"'databas':1\"}\n{\"id\":1,\"body\":\"one\",\"words\":\"'databas':1\"}\n{\"id\":2,\"body\":\"two\",\"words\":\"'back\\\\\\\\slash' 'it''s'\"}\n{\"id\":2,\"body\":\"two\",\"words\":\"'back\\\\\\\\slash' 'it''s'\"}\n{\"id\":3,\"body\":\"three\",\"words\":\"'CAFÉ' 'line\\nbreak'\"}\n{\"id\":3,\"body\":\"three\",\"words\":\"'CAFÉ' 'line\\nbreak'\"}\n",
