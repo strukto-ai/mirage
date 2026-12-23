@@ -283,6 +283,9 @@ function seedRegexDocuments(vfs: SQLiteVFS): void {
 
 describe('grouped search through Workspace.shell', () => {
   it('bounds candidate metadata across scopes', async () => {
+    // On the clock, how many rows each folder's search has read when the
+    // memory they share runs out depends on the host's speed.
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
     const db = new IndexedSQLiteVFS({ inlineCap: 0 })
     const ws = new Workspace({ '/db': db }, { maxMemory: 64 * 1024 })
     try {
@@ -298,6 +301,7 @@ describe('grouped search through Workspace.shell', () => {
       expect(db.activeCursors).toBe(0)
       expect(db.containing).toEqual([])
     } finally {
+      clock.mockRestore()
       await ws.close()
       db.db.close()
     }

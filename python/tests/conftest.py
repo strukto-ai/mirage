@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import gc
 import importlib
 import json
 import logging
@@ -22,16 +23,19 @@ import re
 import resource
 import time
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from statistics import median
 from threading import Event
+from typing import Any
 from unittest.mock import AsyncMock
+from weakref import WeakSet
 
 import aiohttp
 import pytest
 from sse_starlette.sse import AppStatus
 
+from mirage.concurrency.worker import Worker
 from mirage.core.api.client import SessionPool
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
@@ -300,6 +304,30 @@ def _drain_session_pools(monkeypatch):
     yield
     if made:
         asyncio.run(_close_pools(made))
+
+
+@pytest.fixture(autouse=True)
+def _collect_open_workers(monkeypatch):
+    """Collect the ``diff`` processes a test left running, before the next.
+
+    A test that leaves its workspace open leaves its worker's transport to
+    the garbage collector, whose finalizer raises, as the test's loop is
+    closed by then. pytest reads source files to report that. Collected
+    inside a later test's ``with Workspace({"/": ...})``, which patches
+    ``os.stat``, those reads go to the mount, which refuses them during a
+    collection, and that test fails.
+    """
+    made: WeakSet[Worker] = WeakSet()
+    orig = Worker.send
+
+    async def tracked(self: Worker, fn: Callable[..., Any], *args: Any):
+        made.add(self)
+        await orig(self, fn, *args)
+
+    monkeypatch.setattr(Worker, "send", tracked)
+    yield
+    if any(worker._process is not None for worker in made):
+        gc.collect()
 
 
 _SIMWORLD_BROKER = pytest.StashKey[SimworldBroker]()

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import math
 import re
 import sqlite3
 from collections.abc import AsyncIterator, Callable
@@ -683,7 +684,12 @@ async def test_grep_keeps_unicode_hints_off_the_containing_index() -> None:
     assert sorted(db.reads) == ["a", "child/b", "other"]
 
 
-async def test_search_bounds_candidate_metadata_across_scopes() -> None:
+async def test_search_bounds_candidate_metadata_across_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # On the clock, how many rows each folder's search has read when the
+    # memory they share runs out depends on the host's speed.
+    monkeypatch.setattr("mirage.io.yield_budget.YIELD_SWITCHES", math.inf)
     db = IndexedSQLiteVFS(inline_cap=0)
     with closing(db.db):
         db.db.executemany(
