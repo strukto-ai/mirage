@@ -79,6 +79,7 @@ class PagedRAM(RAMVFS):
         self.asked: list[str] = []
         self.listed: list[str] = []
         self.open = self.most_open = self.sent = 0
+        self.reading: str | None = None
         self.first: list[FileEntry] = []
         self.extra: list[FileEntry] = []
 
@@ -111,6 +112,7 @@ class PagedRAM(RAMVFS):
                 yield entry
             files.sort(key=lambda key: key.split("/"))
             for row, key in enumerate(files, 1):
+                self.reading = scope.virtual
                 await self.on_row(row)
                 self.sent += 1
                 yield _entry(mounted_path(scope, key))
@@ -227,7 +229,7 @@ async def test_goes_on_to_the_next_folder_when_the_index_of_one_fails(
                 raise error
 
         async def fail_row(row):
-            if row == at and db.asked[-1] == "/db/a":
+            if row == at and db.reading == "/db/a":
                 raise error
 
         db.on_ask = fail_ask
@@ -237,6 +239,33 @@ async def test_goes_on_to_the_next_folder_when_the_index_of_one_fails(
     out = _lines(["c/9", *found, "b/6", "b/7", "b/8"])
     assert said == (out, f"{command.split()[0]}: /db/a: {words}\n", 2)
     assert db.most_open == 1
+
+
+@pytest.mark.parametrize("error,words", FAILURES)
+@pytest.mark.parametrize("at", [0, 1, 5])
+async def test_goes_on_when_an_index_in_no_order_fails_in_one_folder(
+    command, error, words, at
+):
+    # Such an index answers whole, so a folder that fails names nothing.
+    def prepare(db, ws):
+        def fail_ask(folder):
+            if at == 0 and folder == "/db/a":
+                raise error
+
+        async def fail_row(row):
+            if row == at and db.reading == "/db/a":
+                raise error
+
+        db.on_ask = fail_ask
+        db.on_row = fail_row
+
+    _, said = await _searched(
+        f"{command} needle /db/c /db/a /db/b",
+        prepare,
+        search_in_walk_order=False,
+    )
+    out = _lines(["c/9", "b/6", "b/7", "b/8"])
+    assert said == (out, f"{command.split()[0]}: /db/a: {words}\n", 2)
 
 
 async def test_searches_a_page_before_it_asks_for_the_next(command):
@@ -288,7 +317,7 @@ async def test_ends_the_command_on_a_broken_policy(command, at):
                 raise broken
 
         async def fail_row(row):
-            if row == at and db.asked[-1] == "/db/a":
+            if row == at and db.reading == "/db/a":
                 raise broken
 
         db.on_ask = fail_ask

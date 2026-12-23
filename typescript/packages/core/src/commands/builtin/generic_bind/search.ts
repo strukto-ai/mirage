@@ -704,11 +704,9 @@ async function pageStat(
 
 /**
  * The scope's answer to `query`, or null when its mount declines or refuses
- * the search. A mount refuses by throwing a plain `Error`, Python's
- * ValueError; its message is kept for the scope, and the walk then reports
- * the operand and reads nothing there. A subclass (a memory or policy
- * error, a usage error), a filesystem error or an abort is no refusal. An
- * index read in pages that fails before its first is reported as a refusal is.
+ * the search, or its index fails. The message is kept for the scope, and the
+ * walk then reports the operand and reads nothing there; the mount decides
+ * which errors end the command instead (`BatchCollector.failure`).
  * An answer the command drops (`kept: false`) holds none of the allowance its
  * kept answers share. Mirrors Python's `_asked`.
  */
@@ -722,14 +720,7 @@ async function asked(
   try {
     return await files.searchFiles(scope, query, options)
   } catch (err) {
-    if (
-      !(err instanceof SearchIndexError) &&
-      (!(err instanceof Error) ||
-        Object.getPrototypeOf(err) !== Error.prototype ||
-        isFsError(err) ||
-        hasAborted(files.signal))
-    )
-      throw err
+    if (!(err instanceof SearchIndexError)) throw err
     refusals.set(scope.virtual, err.message)
     return null
   }
@@ -748,10 +739,13 @@ async function askRefusal(
   refusals: Map<string, string>,
 ): Promise<void> {
   try {
-    await asked(files, scope, query, refusals, { inline_bytes: 0, prune: false, kept: false })
+    await files.searchFiles(scope, query, { inline_bytes: 0, prune: false, kept: false })
   } catch (err) {
-    if (!isFsError(err) || hasAborted(files.signal)) throw err
-    logger.debug?.(`search refusal at ${scope.virtual}: ${String(err)}`)
+    const refused = err instanceof SearchIndexError
+    if (isFsError(refused ? err.cause : err) && !hasAborted(files.signal))
+      logger.debug?.(`search refusal at ${scope.virtual}: ${String(err)}`)
+    else if (refused) refusals.set(scope.virtual, err.message)
+    else throw err
   }
 }
 

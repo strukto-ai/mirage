@@ -941,10 +941,10 @@ async def _asked(
     page_files: int | None = None,
 ) -> FileBatch | SearchCursor | None:
     """The scope's answer to ``query``, or None when its mount declines
-    or refuses the search. A mount refuses with a ValueError, whose
-    message is kept for the scope, as ``before_full_walk`` takes a
-    refusal: the walk then reports the operand and reads nothing there. So
-    it does where an index read in pages fails before its first.
+    or refuses the search, or its index fails. The message is kept for the
+    scope, as ``before_full_walk`` takes a refusal: the walk then reports
+    the operand and reads nothing there. The mount decides which errors
+    end the command instead (``BatchCollector.failure``).
 
     Args:
         files (CommandFiles): the command's files.
@@ -967,9 +967,7 @@ async def _asked(
             kept=kept,
             page_files=page_files,
         )
-    except (SearchIndexError, ValueError) as exc:
-        if isinstance(exc, UsageError):
-            raise
+    except SearchIndexError as exc:
         refusals[scope.virtual] = str(exc)
         return None
 
@@ -991,17 +989,14 @@ async def _ask_refusal(
         refusals (dict[str, str]): collects each refused scope's message.
     """
     try:
-        await _asked(
-            files,
-            scope,
-            query,
-            refusals,
-            inline_bytes=0,
-            prune=False,
-            kept=False,
+        await files.search_files(
+            scope, query, inline_bytes=0, prune=False, kept=False
         )
-    except OSError as exc:
-        logger.debug("search refusal at %s: %s", scope.virtual, exc)
+    except (SearchIndexError, OSError) as exc:
+        if isinstance(exc, OSError) or isinstance(exc.__cause__, OSError):
+            logger.debug("search refusal at %s: %s", scope.virtual, exc)
+        else:
+            refusals[scope.virtual] = str(exc)
 
 
 async def _ask_refusals(

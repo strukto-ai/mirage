@@ -127,13 +127,12 @@ export class BatchCollector {
   ) {}
 
   /**
-   * What a failure of the index becomes. Read in pages, it ends the search of
-   * its folder alone, unless the command was stopped, its memory is full or a
-   * policy is broken.
+   * What a failure of the index becomes. It ends the search of its folder
+   * alone, unless the command was stopped, its memory is full or a policy is
+   * broken.
    */
   failure(error: unknown): unknown {
     if (
-      this.pageFiles === null ||
       error instanceof MemoryExhausted ||
       error instanceof PolicyError ||
       error instanceof CommandTimeoutError ||

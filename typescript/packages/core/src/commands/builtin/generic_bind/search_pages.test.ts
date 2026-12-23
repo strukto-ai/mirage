@@ -57,7 +57,7 @@ class PagedRAM extends RAMVFS {
   mostOpen = 0
   sent = 0
   onAsk: (folder: string) => unknown = () => undefined
-  onRow: (row: number) => unknown = () => undefined
+  onRow: (row: number, folder: string) => unknown = () => undefined
   first: FileEntry[] = []
   extra: FileEntry[] = []
 
@@ -83,7 +83,7 @@ class PagedRAM extends RAMVFS {
       let row = 0
       yield* this.first
       for (const key of files.sort(compareComponents)) {
-        await this.onRow((row += 1))
+        await this.onRow((row += 1), scope.virtual)
         this.sent += 1
         yield entry(mountedPath(scope, key))
       }
@@ -107,7 +107,12 @@ function row(key: string, type: FileType = FileType.FILE): FileEntry {
 async function searched(
   line: string,
   prepare: (db: PagedRAM, ws: Workspace) => void = () => undefined,
-  options: { signal?: AbortSignal; walkLimit?: number; searchLimit?: number } = {},
+  options: {
+    signal?: AbortSignal
+    walkLimit?: number
+    searchLimit?: number
+    searchInWalkOrder?: boolean
+  } = {},
 ) {
   const { signal, ...limits } = options
   // A mount's limits are read when it is mounted.
@@ -189,13 +194,28 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
         each.onAsk = (folder) => {
           fail(0, folder)
         }
-        each.onRow = (row) => {
-          fail(row, String(each.asked.at(-1)))
-        }
+        each.onRow = fail
       })
       const all = ['c/9', ...found, 'b/6', 'b/7', 'b/8']
       expect(said).toEqual([lines(all), `${name}: /db/a: ${words}\n`, 2])
       expect(db.mostOpen).toBe(1)
+    }
+    // An index in no order answers whole: a folder that fails names nothing.
+    for (const at of [0, 1, 5]) {
+      const { said } = await searched(
+        `${command} needle /db/c /db/a /db/b`,
+        (each) => {
+          each.onAsk = (folder) => {
+            if (at === 0 && folder === '/db/a') throw error
+          }
+          each.onRow = (row, folder) => {
+            if (row === at && folder === '/db/a') throw error
+          }
+        },
+        { searchInWalkOrder: false },
+      )
+      const all = ['c/9', 'b/6', 'b/7', 'b/8']
+      expect(said).toEqual([lines(all), `${name}: /db/a: ${words}\n`, 2])
     }
   })
 

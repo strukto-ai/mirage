@@ -166,20 +166,18 @@ class BatchCollector:
         self.cursor: SearchCursor | None = None
 
     def failure(self, exc: Exception) -> Exception:
-        """What a failure of the index becomes. Read in pages, it ends the
-        search of its folder alone, unless the command was stopped, its
-        memory is full or a policy is broken.
+        """What a failure of the index becomes. It ends the search of its
+        folder alone, unless the command was stopped, its memory is full or
+        a policy is broken.
 
         Args:
             exc (Exception): what the index raised.
         """
-        if (
-            self.page_files is None
-            or isinstance(exc, (MemoryExhausted, PolicyError))
-            or is_aborting(exc)
-        ):
+        if isinstance(exc, (MemoryExhausted, PolicyError)) or is_aborting(exc):
             return exc
-        return SearchIndexError(fs_strerror(exc) or str(exc))
+        failed = SearchIndexError(fs_strerror(exc) or str(exc))
+        failed.__cause__ = exc
+        return failed
 
     def pages(
         self, stream: AsyncIterator[FileEntry], allowance: int

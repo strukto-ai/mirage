@@ -30,6 +30,7 @@ from mirage.context import (
     set_current_session,
 )
 from mirage.errors.fs import MissingPathError, enoent
+from mirage.errors.types import SearchIndexError
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.stream import close_quietly
@@ -227,7 +228,7 @@ async def test_a_failed_answer_releases_what_its_rows_held() -> None:
         return batch
 
     try:
-        with pytest.raises(ValueError, match="3 or more letters"):
+        with pytest.raises(SearchIndexError, match="3 or more letters"):
             await ask()
         mount.refuse = False
         assert (await ask()).paths == {"/db/a"}
