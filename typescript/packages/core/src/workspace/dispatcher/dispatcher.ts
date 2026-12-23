@@ -2135,9 +2135,9 @@ export class Dispatcher {
 
   /**
    * Hold the rows of one answer, or of one page of it, for the walk. `after`
-   * is the walk key of the row before a page, whose rows must follow it: a
-   * page has let earlier files go unread, so a row that breaks the index's
-   * promise cannot be repaired and fails the search.
+   * is the rows before a page, which its rows must follow: a page has let
+   * earlier files go unread, so a row that breaks the index's promise cannot
+   * be repaired and fails the search.
    */
   private heldBatch(
     answer: SearchAnswer,

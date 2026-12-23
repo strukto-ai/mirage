@@ -26,7 +26,14 @@ import { CycleError, globPrefixMatch, parent, respellOne } from '../../../utils/
 import { compareCodePoints, compareComponents } from '../../../utils/sort.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { mountKey, underPath } from '../../../utils/key_prefix.ts'
-import { isConfirmedMissing, isEacces, isEnoent, isEnotdir, isFsError } from '../../../errors/fs.ts'
+import {
+  fsStrerror,
+  isConfirmedMissing,
+  isEacces,
+  isEnoent,
+  isEnotdir,
+  isFsError,
+} from '../../../errors/fs.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import { PolicyDenied } from '../../../policy/errors.ts'
 import {
@@ -710,9 +717,10 @@ async function pageStat(
 
 /**
  * The scope's answer to `query`, or null when its mount declines or refuses
- * the search, or its index fails. The message is kept for the scope, and the
- * walk then reports the operand and reads nothing there; the mount decides
- * which errors end the command instead (`BatchCollector.failure`).
+ * the search, its index fails or a policy denies it. The message is kept for
+ * the scope, and the walk then reports the operand and reads nothing there;
+ * the mount decides which errors end the command instead
+ * (`BatchCollector.failure`).
  * An answer the command drops (`kept: false`) holds none of the allowance its
  * kept answers share. Mirrors Python's `_asked`.
  */
@@ -726,8 +734,9 @@ async function asked(
   try {
     return await files.searchFiles(scope, query, options)
   } catch (err) {
-    if (!(err instanceof SearchIndexError)) throw err
-    refusals.set(scope.virtual, err.message)
+    const denied = isFsError(err) && !hasAborted(files.signal)
+    if (!denied && !(err instanceof SearchIndexError)) throw err
+    refusals.set(scope.virtual, fsStrerror(err) ?? (err as Error).message)
     return null
   }
 }

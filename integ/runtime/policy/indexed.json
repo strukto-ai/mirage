@@ -1038,6 +1038,63 @@
       ]
     },
     {
+      "id": "an_index_that_fails_for_one_folder_leaves_the_others_searched",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/db/two",
+            "files": {"one/a": "needle\n", "three/c": "needle\n", "two/b": "needle\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "fail_search": "/any/two",
+            "files": {"one/a": "needle\n", "three/c": "needle\n", "two/b": "needle\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -rl needle /db/one /db/two /db/three",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a\n/db/three/c\n",
+            "stderr": "grep: /db/two: index went away\n",
+            "backend_counts": {"search_files": 3, "read_tree": 0, "readdir": 0}
+          }
+        },
+        {
+          "command": "rg -l needle /db/one /db/two /db/three",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/one/a\n/db/three/c\n",
+            "stderr": "rg: /db/two: index went away\n",
+            "backend_counts": {"search_files": 3, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -rl needle /any/one /any/two /any/three",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/one/a\n/any/three/c\n",
+            "stderr": "grep: /any/two: index went away\n",
+            "backend_counts": {"search_files": 3, "read_tree": 0, "readdir": 0}
+          }
+        },
+        {
+          "command": "rg -l needle /any/one /any/two /any/three",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/one/a\n/any/three/c\n",
+            "stderr": "rg: /any/two: index went away\n",
+            "backend_counts": {"search_files": 3, "read_tree": 0}
+          }
+        }
+      ]
+    },
+    {
       "id": "indexed_search_refuses_unindexed_directory_operands_without_listing",
       "world": {
         "track_reads": true,

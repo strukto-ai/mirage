@@ -65,7 +65,7 @@ from mirage.commands.config import Context, WalkCharge
 from mirage.commands.errors import UsageError
 from mirage.context.session_context import current_caller
 from mirage.core.generic.find import TreeCursor
-from mirage.errors.fs import is_confirmed_missing
+from mirage.errors.fs import fs_strerror, is_confirmed_missing
 from mirage.errors.types import SearchIndexError, WalkLimitError
 from mirage.io.memory import memory_room
 from mirage.io.stream import OutputStream, close_quietly
@@ -956,10 +956,11 @@ async def _asked(
     page_files: int | None = None,
 ) -> FileBatch | SearchCursor | None:
     """The scope's answer to ``query``, or None when its mount declines
-    or refuses the search, or its index fails. The message is kept for the
-    scope, as ``before_full_walk`` takes a refusal: the walk then reports
-    the operand and reads nothing there. The mount decides which errors
-    end the command instead (``BatchCollector.failure``).
+    or refuses the search, its index fails or a policy denies it. The
+    message is kept for the scope, as ``before_full_walk`` takes a refusal:
+    the walk then reports the operand and reads nothing there. The mount
+    decides which errors end the command instead
+    (``BatchCollector.failure``).
 
     Args:
         files (CommandFiles): the command's files.
@@ -982,8 +983,8 @@ async def _asked(
             kept=kept,
             page_files=page_files,
         )
-    except SearchIndexError as exc:
-        refusals[scope.virtual] = str(exc)
+    except (SearchIndexError, OSError) as exc:
+        refusals[scope.virtual] = fs_strerror(exc) or str(exc)
         return None
 
 

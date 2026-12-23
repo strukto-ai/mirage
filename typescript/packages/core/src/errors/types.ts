@@ -146,8 +146,8 @@ export class GlobLimitError extends Error {
 }
 
 /**
- * A search index that failed, or broke its promise, after its first page. The
- * search of that folder ends there, and the command goes on to the next.
+ * A search index that refused, failed or broke its promise. The search of
+ * that folder ends there, and the command goes on to the next.
  */
 export class SearchIndexError extends Error {
   constructor(message: string, options?: ErrorOptions) {

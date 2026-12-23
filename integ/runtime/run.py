@@ -898,6 +898,7 @@ class IndexedRAMVFS(RAMVFS):
         self.inline_cap: int | None = spec.get("inline_cap")
         self.answers_empty_texts: bool = spec.get("answers_empty_texts", False)
         self.refuse_search: str | None = spec.get("refuse_search")
+        self.fail_search: str | None = spec.get("fail_search")
         self.asked: list[str] = []
         self.results: Counter[str] = Counter()
 
@@ -967,6 +968,8 @@ class IndexedRAMVFS(RAMVFS):
         )
         if not texts and self.refuse_search is not None:
             raise ValueError(self.refuse_search)
+        if scope.virtual == self.fail_search:
+            raise RuntimeError("index went away")
         if (
             (not texts and not self.answers_empty_texts)
             or scope.virtual == self.decline_search

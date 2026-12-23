@@ -116,9 +116,8 @@ class GlobLimitError(Exception):
 
 
 class SearchIndexError(Exception):
-    """A search index that failed, or broke its promise, while its answer
-    was read a page at a time. The search of that folder ends there, and
-    the command goes on to the next.
+    """A search index that refused, failed or broke its promise. The search
+    of that folder ends there, and the command goes on to the next.
     """
 
 

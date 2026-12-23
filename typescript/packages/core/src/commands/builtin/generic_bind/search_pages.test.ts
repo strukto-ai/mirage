@@ -112,13 +112,17 @@ async function searched(
     walkLimit?: number
     searchLimit?: number
     searchInWalkOrder?: boolean
+    maxMemory?: number
   } = {},
 ) {
-  const { signal, ...limits } = options
+  const { signal, maxMemory, ...limits } = options
   // A mount's limits are read when it is mounted.
   const db = Object.assign(new PagedRAM(), limits)
   const uncapped = { '@all': new Limit({ maxLines: null, maxBytes: null }) }
-  const ws = new Workspace({ '/db': db }, { mode: MountMode.WRITE, commandLimits: uncapped })
+  const ws = new Workspace(
+    { '/db': db },
+    { mode: MountMode.WRITE, commandLimits: uncapped, ...(maxMemory && { maxMemory }) },
+  )
   try {
     await ws.shell('mkdir -p /db/a/sub /db/b /db/c')
     for (const name of NAMES) db.store.files.set(`/${name}`, ENC.encode('needle\n'))
@@ -219,6 +223,26 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
     }
   })
 
+  it.each(['/db', '/db/a /db/b'])('finds more in %s than fits in memory at once', async (over) => {
+    const long = 'x'.repeat(200)
+    const files = ['a', 'b'].flatMap((folder) =>
+      Array.from({ length: 200 }, (_, i) => `${folder}/${String(i).padStart(3, '0')}${long}`),
+    )
+    const run = (searchInWalkOrder: boolean) =>
+      searched(
+        `${command} needle ${over}`,
+        (db) => {
+          db.store.files.clear()
+          for (const file of files) db.store.files.set(`/${file}`, ENC.encode('needle\n'))
+        },
+        { searchInWalkOrder, maxMemory: 64 * 1024 },
+      )
+    expect((await run(true)).said).toEqual([lines(files), '', 0])
+    // The same rows held whole do not fit.
+    const { said } = await run(false)
+    expect([said[1], said[2]]).toEqual([`${name}: memory exhausted\n`, 2])
+  })
+
   it('searches a page before it asks for the next', async () => {
     const early = ['!1', '!2', '!3', '!4', '!5']
     const { said } = await searched(`${command} needle /db`, (db) => {
@@ -237,12 +261,19 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
     }
     const db = new PagedRAM()
     const ws = new Workspace({ '/db': db }, { mode: MountMode.WRITE })
-    await ws.shell('mkdir /db/a; echo needle > /db/a/1')
+    await ws.shell('mkdir /db/a /db/b; echo needle > /db/a/1; echo needle > /db/b/2')
+    let added = false
     db.onAsk = () => {
-      ws.policies.add(refuse)
+      if (!added) ws.policies.add(refuse)
+      added = true
     }
-    const { stderrText, exitCode } = await ws.shell(`${command} needle /db/a`)
-    expect([stderrText, exitCode]).toEqual([`${name}: /db/a: Permission denied\n`, 2])
+    const { stdoutText, stderrText, exitCode } = await ws.shell(`${command} needle /db/a /db/b`)
+    // The mount declines once the policy is there, so the walk reads the next folder.
+    expect([stdoutText, stderrText, exitCode]).toEqual([
+      '/db/b/2\n',
+      `${name}: /db/a: Permission denied\n`,
+      2,
+    ])
     expect(db.sent).toBe(0)
     // An unmount waits for the store's open answers.
     await ws.unmount('/db')

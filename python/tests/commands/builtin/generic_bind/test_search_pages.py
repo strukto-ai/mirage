@@ -137,7 +137,9 @@ def _lines(names: list[str]) -> str:
     return "".join(f"/db/{name}\n" for name in names)
 
 
-async def _searched(line, prepare=None, cancel=None, **limits):
+async def _searched(
+    line, prepare=None, cancel=None, max_memory=None, **limits
+):
     db = PagedRAM()
     # A mount's limits are read when it is mounted.
     for name, limit in limits.items():
@@ -146,6 +148,7 @@ async def _searched(line, prepare=None, cancel=None, **limits):
         {"/db": db},
         mode=MountMode.WRITE,
         command_limits={"@all": Limit(max_lines=None, max_bytes=None)},
+        **({} if max_memory is None else {"max_memory": max_memory}),
     )
     try:
         await ws.shell("mkdir -p /db/a/sub /db/b /db/c")
@@ -268,6 +271,26 @@ async def test_goes_on_when_an_index_in_no_order_fails_in_one_folder(
     assert said == (out, f"{command.split()[0]}: /db/a: {words}\n", 2)
 
 
+@pytest.mark.parametrize("over", ["/db", "/db/a /db/b"])
+async def test_finds_more_than_fits_in_memory_at_once(command, over):
+    files = [
+        f"{folder}/{i:03}{'x' * 200}" for folder in "ab" for i in range(200)
+    ]
+
+    def fill(db, ws):
+        db._store.files.clear()
+        db._store.files.update({f"/{file}": b"needle\n" for file in files})
+
+    line = f"{command} needle {over}"
+    _, said = await _searched(line, fill, max_memory=64 * 1024)
+    assert said == (_lines(files), "", 0)
+    # The same rows held whole do not fit.
+    _, said = await _searched(
+        line, fill, max_memory=64 * 1024, search_in_walk_order=False
+    )
+    assert said[1:] == (f"{command.split()[0]}: memory exhausted\n", 2)
+
+
 async def test_searches_a_page_before_it_asks_for_the_next(command):
     early = ["!1", "!2", "!3", "!4", "!5"]
 
@@ -295,12 +318,22 @@ class NoIndex(Policy):
 async def test_lets_go_of_an_answer_a_policy_added_meanwhile_refuses(command):
     db = PagedRAM()
     ws = Workspace({"/db": db}, mode=MountMode.WRITE)
-    await ws.shell("mkdir /db/a; echo needle > /db/a/1")
-    db.on_ask = lambda folder: ws.policies.add(NoIndex())
-    result = await ws.shell(f"{command} needle /db/a")
+    await ws.shell("mkdir /db/a /db/b")
+    await ws.shell("echo needle > /db/a/1; echo needle > /db/b/2")
+    refuse = NoIndex()
+
+    def add(folder):
+        if len(db.asked) == 1:
+            ws.policies.add(refuse)
+
+    db.on_ask = add
+    result = await ws.shell(f"{command} needle /db/a /db/b")
     assert result.stderr == (
         f"{command.split()[0]}: /db/a: Permission denied\n".encode()
     )
+    # The mount declines once the policy is there, so the walk reads the next
+    # folder.
+    assert result.stdout == b"/db/b/2\n"
     assert (result.exit_code, db.sent) == (2, 0)
     # An unmount waits for the store's open answers.
     await asyncio.wait_for(ws.unmount("/db"), 5)
