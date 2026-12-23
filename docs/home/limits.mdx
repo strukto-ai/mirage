@@ -191,15 +191,38 @@ their sum. The read cache has its own [limit](/home/infrastructure/file-cache),
 and a RAM [index](/home/infrastructure/file-index) sheds rows past a quarter
 of `max_memory`, keeping the folder it is writing.
 
-- A write that would pass it fails with `Disk quota exceeded`.
-- A command whose object passes it fails with `<command>: memory exhausted`,
-  and the line goes on; `awk` stops as mawk does, with `awk: out of memory`
-  and exit 2. `rg` and the `grep` family exit 2, since 1 is their answer for
-  no match. A capture, a `read`, or a `-f` or `--exclude-from` file of
-  `grep`, `rg`, `sed` or `awk` that passes it ends the line with
-  `line: memory exhausted` and exit 1.
-- A `python3` run raises `MemoryError`, and a `node` run gets
+Running out of memory should never look like an empty answer. The command
+that runs out says so and fails, and the rest of the line still runs:
+
+```bash
+jq -s length /data/big.json; echo "exit $?"
+# jq: memory exhausted
+# exit 1
+```
+
+- **`grep` and `rg`** exit 2, because their exit 1 means "no match".
+- **`awk`** also exits 2, with `awk: out of memory`.
+- **`python3`** raises `MemoryError`, and **`node`** gets
   `InternalError: out of memory`.
+- **A write** that does not fit fails with `Disk quota exceeded`.
+
+The shell itself can run out too, when a `$( )` capture or a `read` holds too
+much. Then the whole line stops with `line: memory exhausted` and exit 1:
+
+```bash
+x=$(cat /data/big.log); echo "exit $?"
+# line: memory exhausted
+```
+
+Some edge cases are not covered yet. A pattern file that is too big should fail
+only `grep`, but it still stops the whole line:
+
+```bash
+grep -f /data/patterns.txt /data/notes.txt; echo "exit $?"
+# line: memory exhausted
+```
+
+The same happens with `grep --exclude-from`, `rg -f`, `sed -f` and `awk -f`.
 
 <Accordion title="What streams, and what still holds data whole">
   - `gzip`, `gunzip`, `zgrep`, `iconv -o`, `tar`, `sort`, `split`,
