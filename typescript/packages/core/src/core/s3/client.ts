@@ -87,11 +87,12 @@ export async function createS3Client(
 }
 
 /**
- * The SDK's HTTP handler with `agent` settings of its own. It makes its plain
+ * The SDK's HTTP handler, with no limit on its connections. It makes its plain
  * HTTP agent on the first request, one for each that runs together, and closes
  * only the last; a request already aborted has it made now and sends nothing.
  */
-async function openHandler(config: S3Config, agent: object): Promise<S3Connections> {
+async function openHandler(config: S3Config, keepAlive: boolean): Promise<S3Connections> {
+  const agent = { keepAlive, maxSockets: Infinity }
   const client = await createS3Client({
     ...config,
     httpAgentProvider: () => ({ httpAgent: agent, httpsAgent: agent }),
@@ -112,18 +113,25 @@ function isConnectionReset(err: unknown): boolean {
 }
 
 /**
+ * Whether a request is a read's own. The ones the SDK sends over the same
+ * handler for credentials are POSTs; its SSO client's GETs use another.
+ */
+function isRead(request: unknown): boolean {
+  return (request as { method: string }).method === 'GET'
+}
+
+/**
  * Connections that reads share. A server may close a kept one just as a read
  * takes it, so a read that finds its connection reset goes out once more on a
- * new one, which is not kept.
+ * new one, which is not kept. Any other request takes a new connection and is
+ * not repeated.
  */
 export async function openReadConnections(config: S3Config): Promise<S3Connections> {
-  const [kept, fresh] = await Promise.all([
-    openHandler(config, { keepAlive: true, maxSockets: Infinity }),
-    openHandler(config, { keepAlive: false, maxSockets: Infinity }),
-  ])
+  const [kept, fresh] = await Promise.all([openHandler(config, true), openHandler(config, false)])
   return {
     ...(kept.metadata === undefined ? {} : { metadata: kept.metadata }),
     async handle(request: Parameters<S3Connections['handle']>[0], options) {
+      if (!isRead(request)) return fresh.handle(request, options)
       try {
         return await kept.handle(request, options)
       } catch (err) {
