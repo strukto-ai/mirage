@@ -34,7 +34,7 @@ import {
   walkRefusal,
 } from '../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
-import { WalkLimitError } from '../../../errors/types.ts'
+import { SearchIndexError, WalkLimitError } from '../../../errors/types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
@@ -45,6 +45,8 @@ import {
   compiledHints,
   rgOriginals,
   type SearchBinding,
+  type EnterFolder,
+  listFolder,
   type SearchInputs,
 } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
@@ -632,6 +634,7 @@ export async function rgGeneric(
     let refusals: ReadonlyMap<string, string> = new Map()
     let retainedRead: SearchInputs['retainedRead']
     let unpruned: SearchInputs['unpruned']
+    let enter: EnterFolder = listFolder
     if (binding !== undefined) {
       const hints =
         pat !== null &&
@@ -656,6 +659,7 @@ export async function rgGeneric(
       refusals = inputs.refusals
       retainedRead = inputs.retainedRead
       unpruned = inputs.unpruned
+      enter = inputs.enter
     }
     // A line that names no path searches a piped stdin as an implicit `-`
     // operand, so -l, -H, -c and context answer as they do for a typed one
@@ -704,6 +708,7 @@ export async function rgGeneric(
       statFn: (path: string) => Promise<FileStat>,
       warnings: string[],
       notes: string[],
+      enterFn: EnterFolder = listFolder,
     ): AsyncGenerator<Haystack> =>
       haystacks(
         paths,
@@ -720,6 +725,7 @@ export async function rgGeneric(
         notes,
         {
           operandReaddir: readdirFn,
+          enter: enterFn,
           refusedOperands,
           refusals,
           ...(concurrentReads === undefined
@@ -744,7 +750,7 @@ export async function rgGeneric(
         await closeQuietly(every)
       }
     }
-    let found = filesFound(operandReaddir, st, warnings, notes)
+    let found = filesFound(operandReaddir, st, warnings, notes, enter)
     if (f.sort !== null && f.sort !== 'none' && !(f.sort === 'path' && !f.sortReverse)) {
       const listed: Haystack[] = []
       for await (const h of found) listed.push(h)
@@ -1069,6 +1075,7 @@ export async function* haystacks(
     refusedOperands?: ReadonlySet<string>
     refusals?: ReadonlyMap<string, string>
     width?: (path: PathSpec) => number
+    enter?: EnterFolder
   } = {},
 ): AsyncGenerator<Haystack> {
   const {
@@ -1078,6 +1085,7 @@ export async function* haystacks(
     refusedOperands = new Set<string>(),
     refusals = new Map<string, string>(),
     width,
+    enter = listFolder,
   } = options
   // ripgrep holds one path that is not a directory to one thread, as it
   // does -j1 and a sort; every other line runs its parallel walker.
@@ -1098,14 +1106,17 @@ export async function* haystacks(
       warnings.push(...said)
     }
   }
+  // The operands `stacks` holds the root rules of, as settled before the walk:
+  // a folder can still be refused when the walk reaches it.
+  const rooted = paths.map(
+    (p, i) =>
+      ahead?.[i]?.[1] === true && !refusals.has(p.virtual) && !refusedOperands.has(p.virtual),
+  )
   let stacks: AsyncGenerator<IgnoreStack> | null = null
   if (ahead !== null && reader !== null && visit === undefined) {
     const held = new Map<string, Promise<DirRules | null>>()
     stacks = globLevel(
-      paths.filter(
-        (p, i) =>
-          ahead[i]?.[1] === true && !refusals.has(p.virtual) && !refusedOperands.has(p.virtual),
-      ),
+      paths.filter((_, i) => rooted[i]),
       (p) => rootStack(p.virtual, f.ignoreSources, reader, held),
       f.quiet ? undefined : width,
     )
@@ -1131,6 +1142,8 @@ export async function* haystacks(
       yield { virtual: p.virtual, shown: p.rawPath, stat: s, spec: p, resolver: null }
       continue
     }
+    const stack = rooted[index] === true ? await stacks?.next() : undefined
+    const paged = await enter(p.virtual)
     const refusal = refusals.get(p.virtual)
     if (refusal !== undefined) {
       warnings.push(`rg: ${p.rawPath}: ${refusal}`)
@@ -1149,29 +1162,35 @@ export async function* haystacks(
       crosses = (path) => onOtherMount((q) => boundary.rootOf(q), home, path)
     }
     const original = operandOrigin?.(p)
-    const stack = await stacks?.next()
-    for await (const hit of walkHaystacks(
-      rd,
-      st,
-      p.virtual,
-      p.rawPath,
-      cwd,
-      walk,
-      f.sort === 'path' && !f.sortReverse,
-      warnings,
-      crosses,
-      resolver,
-      f.follow,
-      parallel,
-      reader === null ? null : { sources: f.ignoreSources, reader },
-      notes,
-      index,
-      visit === undefined ? undefined : (path) => visit(index, path),
-      original?.dotted ?? original?.virtual,
-      stack?.done === false ? stack.value : null,
-    )) {
-      yield hit
-      if (stopped.has(p.virtual)) break
+    try {
+      for await (const hit of walkHaystacks(
+        rd,
+        st,
+        p.virtual,
+        p.rawPath,
+        cwd,
+        walk,
+        f.sort === 'path' && !f.sortReverse,
+        warnings,
+        crosses,
+        resolver,
+        f.follow,
+        parallel,
+        reader === null ? null : { sources: f.ignoreSources, reader },
+        notes,
+        index,
+        visit === undefined ? undefined : (path) => visit(index, path),
+        original?.dotted ?? original?.virtual,
+        stack?.done === false ? stack.value : null,
+        undefined,
+        paged,
+      )) {
+        yield hit
+        if (stopped.has(p.virtual)) break
+      }
+    } catch (err) {
+      if (!(err instanceof SearchIndexError)) throw err
+      warnings.push(`rg: ${p.rawPath}: ${err.message}`)
     }
   }
 }

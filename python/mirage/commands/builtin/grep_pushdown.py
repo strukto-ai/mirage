@@ -12,9 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Set
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import TypeAdapter
 
@@ -129,6 +129,42 @@ def rg_originals(
     )
 
 
+class FolderListing(Protocol):
+    """The folders below an operand, listed from a search index's pages."""
+
+    def children(self, folder: str) -> AsyncGenerator[str, None]:
+        """A folder's entries, as the pages reach them.
+
+        Args:
+            folder (str): the folder's virtual path.
+        """
+        ...
+
+    async def names_up_to(self, folder: str, last: str) -> list[str]:
+        """The names in a folder up to a last one that the page at hand
+        knows, before its first entry.
+
+        Args:
+            folder (str): the folder's virtual path.
+            last (str): the last name wanted.
+        """
+        ...
+
+
+# Takes a walk into a folder operand and leaves the one before. It answers how
+# a search index's pages list the folder, None to list with ``readdir``.
+type EnterFolder = Callable[[str], Awaitable[FolderListing | None]]
+
+
+async def list_folder(folder: str) -> FolderListing | None:
+    """Lists every operand with ``readdir``.
+
+    Args:
+        folder (str): the operand's virtual path.
+    """
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class SearchInputs:
     """What a grep or rg walk reads through once its search is bound.
@@ -137,7 +173,7 @@ class SearchInputs:
         read (ReadStreamFn): the file reader.
         readdir (ReaddirFn): the listing the walk takes.
         stat (StatFn): the stat the walk takes.
-        refused_operands (frozenset[str]): directory operands refused at
+        refused_operands (Set[str]): directory operands refused at
             their mount's walk limit, by virtual path.
         refusals (Mapping[str, str]): directory operands whose mount
             refused the search, by virtual path, each with the mount's
@@ -147,15 +183,18 @@ class SearchInputs:
         unpruned (tuple[ReaddirFn, StatFn] | None): the listing and stat of
             every file, where ``readdir`` names only the files a search
             index found; None where it names them all.
+        enter (EnterFolder): a mount that refuses the search is in
+            ``refusals`` once this answers.
     """
 
     read: ReadStreamFn
     readdir: ReaddirFn
     stat: StatFn
-    refused_operands: frozenset[str]
+    refused_operands: Set[str]
     refusals: Mapping[str, str]
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None = None
     unpruned: tuple[ReaddirFn, StatFn] | None = None
+    enter: EnterFolder = list_folder
 
 
 @dataclass(frozen=True, slots=True)

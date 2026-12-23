@@ -111,6 +111,23 @@ export function rgOriginals(
   ])
 }
 
+/** The folders below an operand, listed from a search index's pages. */
+export interface FolderListing {
+  /** A folder's entries, as the pages reach them. */
+  children(folder: string): AsyncIterable<string>
+  /** The names in a folder up to `last` that the page at hand knows, before its first entry. */
+  namesUpTo(folder: string, last: string): Promise<readonly string[]>
+}
+
+/**
+ * Takes a walk into a folder operand and leaves the one before. It answers
+ * how a search index's pages list the folder, null to list with `readdir`.
+ */
+export type EnterFolder = (folder: string) => Promise<FolderListing | null>
+
+/** Lists every operand with `readdir`. */
+export const listFolder: EnterFolder = () => Promise.resolve(null)
+
 /**
  * What a grep or rg walk reads through once its search is bound:
  * `refusedOperands` are directory operands refused at their mount's walk
@@ -121,6 +138,8 @@ export interface SearchInputs {
   readonly read: ReadStreamFn
   readonly readdir: ReaddirFn
   readonly stat: StatFn
+  /** A mount that refuses the search is in `refusals` once this answers. */
+  readonly enter: EnterFolder
   readonly refusedOperands: ReadonlySet<string>
   readonly refusals: ReadonlyMap<string, string>
   /** Whole bytes for a read outside the pattern matcher, admitted again. */

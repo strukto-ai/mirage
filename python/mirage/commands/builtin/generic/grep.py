@@ -6,6 +6,7 @@ from collections.abc import (
     Callable,
     Mapping,
     Sequence,
+    Set,
 )
 from contextlib import aclosing
 from dataclasses import replace
@@ -23,9 +24,12 @@ from mirage.commands.builtin.grep_pattern import (
     resolve_pattern,
 )
 from mirage.commands.builtin.grep_pushdown import (
+    EnterFolder,
+    FolderListing,
     SearchBinding,
     compiled_hints,
     grep_originals,
+    list_folder,
 )
 from mirage.commands.builtin.grep_scan import exit_code_for
 from mirage.commands.builtin.grep_select import (
@@ -53,7 +57,7 @@ from mirage.commands.builtin.utils.stream import (
     resolve_source,
     stdin_stream,
 )
-from mirage.commands.builtin.utils.tree import Nested, depth_first
+from mirage.commands.builtin.utils.tree import Nested, depth_first, each_entry
 from mirage.commands.builtin.utils.wrap import (
     mount_parent_readdir,
     mount_parent_stat,
@@ -67,7 +71,7 @@ from mirage.commands.spec.usage import usage_hint
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import fs_strerror, walk_refusal
 from mirage.errors.posix import posix_phrase
-from mirage.errors.types import FsCondition, WalkLimitError
+from mirage.errors.types import FsCondition, SearchIndexError, WalkLimitError
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.stream import OutputStream
 from mirage.io.types import ByteSource, IOResult, materialize
@@ -407,8 +411,11 @@ async def grep_generic(
         except BaseException:
             stream.close()
             raise
-    refused_operands: frozenset[str] = frozenset()
+    refused_operands: Set[str] = frozenset()
     refusals: Mapping[str, str] = {}
+    enter: EnterFolder = list_folder
+    # The folder operand the walk is in, as a search index's pages name it.
+    paged: FolderListing | None = None
     if binding is not None:
         try:
             inputs = await binding.inputs(
@@ -427,6 +434,7 @@ async def grep_generic(
         read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
         refused_operands = inputs.refused_operands
         refusals = inputs.refusals
+        enter = inputs.enter
     if fl.as_bool("unix_byte_offsets"):
         warning = UNIX_BYTE_OFFSETS + warning
 
@@ -523,7 +531,7 @@ async def grep_generic(
     async def scan(
         p: PathSpec, walked: bool = False, chain: tuple[str, ...] = ()
     ) -> Nested[bytes]:
-        nonlocal failed, matched, printed
+        nonlocal failed, matched, printed, paged
         try:
             # The probes below go by `virtual`, which cannot carry the
             # walk's verdict on an operand it refused.
@@ -544,12 +552,15 @@ async def grep_generic(
                 chain = (*chain, here)
             entries: list[str] = []
             if info.type == FileType.DIRECTORY and f.recursive:
+                if not walked:
+                    paged = await enter(p.virtual)
                 if not walked and p.virtual in refusals:
                     warn(f"grep: {p.raw_path}: {refusals[p.virtual]}")
                     return
                 if not walked and p.virtual in refused_operands:
                     raise WalkLimitError(p, 0)
-                entries = await rd(p.virtual)
+                if paged is None:
+                    entries = await rd(p.virtual)
         except WALK_ERRORS as exc:
             warn(f"grep: {p.raw_path}: {_reason(exc)}")
             return
@@ -567,23 +578,29 @@ async def grep_generic(
                 if f.files_without_match and not f.quiet:
                     yield p.raw_path.encode() + name_end(f)
                 return
-            for entry in entries:
-                child = PathSpec(
-                    virtual=entry,
-                    directory=entry,
-                    vfs_path=entry.strip("/"),
-                    raw_path=respell_one(entry, p.virtual, p.raw_path),
-                )
-                if not dir_admitted(entry, f.filters):
-                    try:
-                        if (await walked_st(entry)).type == FileType.DIRECTORY:
+            async with aclosing(
+                each_entry(entries)
+                if paged is None
+                else paged.children(p.virtual)
+            ) as below:
+                async for entry in below:
+                    child = PathSpec(
+                        virtual=entry,
+                        directory=entry,
+                        vfs_path=entry.strip("/"),
+                        raw_path=respell_one(entry, p.virtual, p.raw_path),
+                    )
+                    if not dir_admitted(entry, f.filters):
+                        try:
+                            row = await walked_st(entry)
+                            if row.type == FileType.DIRECTORY:
+                                continue
+                        except WALK_ERRORS as exc:
+                            warn(f"grep: {child.raw_path}: {_reason(exc)}")
                             continue
-                    except WALK_ERRORS as exc:
-                        warn(f"grep: {child.raw_path}: {_reason(exc)}")
-                        continue
-                yield scan(child, True, chain)
-                if f.quiet and matched:
-                    break
+                    yield scan(child, True, chain)
+                    if f.quiet and matched:
+                        break
             return
         if walked and info.type != FileType.FILE:
             return
@@ -634,6 +651,8 @@ async def grep_generic(
                         async for chunk in output:
                             said()
                             yield chunk
+                except SearchIndexError as exc:
+                    warn(f"grep: {path.raw_path}: {exc}")
                 except WalkLimitError as exc:
                     warn(None if exc.already_reported else f"grep: {exc}")
                 if f.quiet and matched:

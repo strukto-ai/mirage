@@ -53,12 +53,13 @@ import { failureExitCode } from '../../commands/spec/usage.ts'
 import { boundedMap } from '../../concurrency/limiter.ts'
 import {
   awaitsAs,
+  bindCaller,
   type Caller,
+  callerIterator,
   callerSignal,
   currentCaller,
   effectiveMountMode,
   requirePathsWritable,
-  bindCaller,
   sessionVisibility,
   strongestModeUnder,
   withCaller,
@@ -1973,8 +1974,12 @@ export class MountEntry {
       throw enotsup(this.vfs.name, name, copies && dst instanceof PathSpec ? dst : scope)
     }
     taken(name, kwargs)
-    const searchBudget = name === 'search_files' ? kwargs.search_budget : undefined
-    if (searchBudget instanceof BatchCollector) delete kwargs.search_budget
+    // What a command's search collects its rows in; a direct call has none.
+    let collector: BatchCollector | null = null
+    if (name === 'search_files' && kwargs.search_budget instanceof BatchCollector) {
+      collector = kwargs.search_budget
+      delete kwargs.search_budget
+    }
     this.requireWritable(name, scope, [...args, ...Object.values(kwargs)], access)
     const index = kwargs.index ?? this.index
     const answer = async (): Promise<unknown> => {
@@ -2016,7 +2021,17 @@ export class MountEntry {
             ? Math.max(0, Math.min(requested, memoryRoom() ?? requested))
             : 0
         }
-        const result = await this.run(name, call, scope, args, kwargs, index, found)
+        let result: unknown
+        try {
+          result = await this.run(name, call, scope, args, kwargs, index, found)
+          if (name === 'search_files' && result != null && collector?.pageFiles == null)
+            return await (collector ?? new BatchCollector()).candidates(
+              result as AsyncIterable<FileEntry>,
+              Number(kwargs.inline_bytes),
+            )
+        } catch (error) {
+          throw collector === null ? error : collector.failure(error)
+        }
         found = null
         if (result === null || result === undefined) continue
         if (level) {
@@ -2028,10 +2043,17 @@ export class MountEntry {
             generation,
           )
         }
-        if (name === 'search_files') {
-          const memory =
-            searchBudget instanceof BatchCollector ? searchBudget : new BatchCollector()
-          return memory.candidates(result as AsyncIterable<FileEntry>, Number(kwargs.inline_bytes))
+        if (collector !== null) {
+          // The index runs on each pull, after this call is gone, so a pull
+          // gets the caller the call had and the mount is held to the end.
+          const pages = collector.pages(
+            result as AsyncIterable<FileEntry>,
+            Number(kwargs.inline_bytes),
+          )
+          const framed = callerIterator(pages, currentCaller()) as AsyncIterator<unknown>
+          return this.activity.hold(
+            withEgress({ [Symbol.asyncIterator]: () => framed as AsyncIterator<Uint8Array> }),
+          )
         }
         const kept = this.lists
           ? await this.kept(name, scope, index, result, refill, generation)

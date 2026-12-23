@@ -87,7 +87,8 @@ from mirage.workspace.dispatcher.read_batch import (
 from mirage.workspace.dispatcher.search_batch import (
     BatchCollector,
     FileBatch,
-    SearchStop,
+    SearchCursor,
+    SearchRowsHeld,
 )
 from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
 from mirage.workspace.planner.walk import (
@@ -235,7 +236,7 @@ class CommandFiles:
     read_tree: ReadTree
     walk_tree: WalkTree
     files_containing: Callable[..., Awaitable[list[PathSpec] | None]]
-    search_files: Callable[..., Awaitable[FileBatch | None]]
+    search_files: Callable[..., Awaitable[FileBatch | SearchCursor | None]]
     lines_containing: Callable[..., Awaitable[ByteSource | None]]
     resolve_glob: ResolveGlobFn
     answers: Callable[[str], bool]
@@ -1520,7 +1521,7 @@ def command_files(
     take_once = False
     prefix: int | None = None
     suffix: int | None = None
-    search_budget: BatchCollector | None = None
+    search_rows = SearchRowsHeld()
 
     async def call(name: str, path: PathSpec, /, **kwargs: Any) -> Any:
         return await dispatched_call(dispatch, name, path, **kwargs)
@@ -1864,37 +1865,42 @@ def command_files(
         inline_bytes: int,
         prune: bool,
         kept: bool = True,
-        stop: SearchStop | None = None,
-    ) -> FileBatch | None:
-        nonlocal search_answered, search_budget
-        if kept and (search_budget is None or search_budget.stopped):
-            search_budget = BatchCollector(stop)
+        page_files: int | None = None,
+    ) -> FileBatch | SearchCursor | None:
+        nonlocal search_answered
         # An answer the command drops (an ask whether the mount refuses)
         # holds nothing of the allowance its kept answers share.
-        batch = cast(
-            FileBatch | None,
-            await call(
-                "search_files",
-                path,
-                search_budget=search_budget if kept else BatchCollector(),
-                query=query,
-                inline_bytes=inline_bytes,
-                prune=prune,
-            ),
-        )
+        held = search_rows if kept else SearchRowsHeld()
+        collector = BatchCollector(page_files, held)
+        try:
+            batch = cast(
+                FileBatch | SearchCursor | None,
+                await call(
+                    "search_files",
+                    path,
+                    search_budget=collector,
+                    query=query,
+                    inline_bytes=inline_bytes,
+                    prune=prune,
+                ),
+            )
+        except BaseException:
+            if collector.cursor is not None:
+                await collector.cursor.aclose()
+            raise
+        if batch is None:
+            return None
         # With no literals an empty answer proves nothing: a mount that
         # matches only literals finds none in an empty list, so the walk
         # reads the files as when it declines.
-        if (
-            batch is not None
-            and search_budget is not None
-            and search_budget.stopped
-            and not batch.covers_tree
-        ):
-            return None
-        if batch is not None and not query.texts and not batch.paths:
-            return None
-        search_answered |= kept and batch is not None
+        if not query.texts:
+            if isinstance(batch, SearchCursor):
+                if batch.empty:
+                    await batch.aclose()
+                    return None
+            elif not batch.paths:
+                return None
+        search_answered |= kept
         return batch
 
     def answers(name: str) -> bool:

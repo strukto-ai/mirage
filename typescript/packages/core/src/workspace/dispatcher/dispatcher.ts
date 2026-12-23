@@ -84,7 +84,8 @@ import {
   walkDeclined,
   walkRefusal,
 } from '../../errors/fs.ts'
-import { type FsError } from '../../errors/types.ts'
+import { posixPhrase } from '../../errors/posix.ts'
+import { type FsError, SearchIndexError } from '../../errors/types.ts'
 import {
   Checked,
   type HeldRow,
@@ -168,7 +169,7 @@ import { CycleError, norm, normDir, ownerPrefix, parent, posixNormpath } from '.
 import { sliceWindow } from '../../utils/ranges.ts'
 import { concat } from '../../utils/bytes.ts'
 import { type RemnantChannel, removeRemnants, visibleBelow } from '../../utils/remnants.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import { declared } from '../../vfs/call.ts'
@@ -209,7 +210,13 @@ import {
   XATTR_OPS,
 } from './constants.ts'
 import { type HeldFile, READ_AHEAD_BYTES, READ_AHEAD_HELD, ReadBatch } from './read_batch.ts'
-import { BatchCollector, FileBatch } from './search_batch.ts'
+import {
+  BatchCollector,
+  FileBatch,
+  type PageOrder,
+  SearchCursor,
+  type SearchPage,
+} from './search_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -1095,6 +1102,23 @@ function answerPaths(result: unknown): string[] | null {
   return named
 }
 
+/** What a grouped answer was asked under, which its rows are checked against. */
+interface SearchAnswer {
+  readonly call: Call
+  readonly mount: MountEntry
+  readonly explicit: boolean
+  readonly scope: string
+  readonly prefix: string
+  readonly version: number | null
+  links: ReturnType<Namespace['symlinkTargets']>
+  count: number
+  readonly searcher: Caller['session']
+  readonly covering: () => boolean
+  readonly policyGeneration: number
+  /** Stop counting the rows, once the command has dropped them. */
+  readonly letGo: () => void
+}
+
 /** Runs a write once the workspace admits it. */
 type AdmitWrite = <T>(write: () => Promise<T>) => Promise<T>
 
@@ -1854,7 +1878,7 @@ export class Dispatcher {
     caller: Caller | undefined,
     options: { firstLines?: number; lastLines?: number },
     metadataFields: MetadataFields,
-  ): Promise<FileBatch | null> {
+  ): Promise<FileBatch | SearchCursor | null> {
     const generation = this.policies.generation
     const first = paths[0]
     if (
@@ -2038,7 +2062,7 @@ export class Dispatcher {
     policyGeneration: number,
     collect: () => Promise<unknown>,
     explicit = false,
-  ): Promise<FileBatch | null> {
+  ): Promise<FileBatch | SearchCursor | null> {
     const prefix = rstripSlash(mount.prefix)
     const scope = explicit ? prefix || '/' : call.path.virtual
     // A versioned driver may be changed outside workspace operations.
@@ -2062,10 +2086,31 @@ export class Dispatcher {
       !this.batchRedirected(scope, currentCaller())
 
     const collector = call.kwargs?.search_budget
-    if (collector instanceof BatchCollector && collector.stop !== undefined && !covering()) {
-      collector.stop = undefined
+    if (collector instanceof BatchCollector && !covering()) collector.pageFiles = null
+    const answer: SearchAnswer = {
+      call,
+      mount,
+      explicit,
+      scope,
+      prefix,
+      version,
+      links,
+      count,
+      searcher,
+      covering,
+      policyGeneration,
+      letGo: () => {
+        if (collector instanceof BatchCollector) collector.letGo()
+      },
     }
-    let result = (await collect()) as (FileEntry | MissingPathError)[] | null
+    let result = await collect()
+    if (result !== null && !Array.isArray(result)) {
+      // A paged answer is a snapshot, which no write makes stale.
+      const pages = (result as AsyncIterable<SearchPage>)[Symbol.asyncIterator]()
+      const cursor = new SearchCursor(pages, (rows, after) => this.heldBatch(answer, rows, after))
+      await cursor.turn()
+      return cursor
+    }
     if (
       result !== null &&
       !explicit &&
@@ -2085,18 +2130,46 @@ export class Dispatcher {
       // a fresh search would have to answer to.
       count = changes.count
       links = this.namespace.symlinkTargets()
-      result = (await collect()) as (FileEntry | MissingPathError)[] | null
+      result = await collect()
     }
+    answer.count = count
+    answer.links = links
     if (result === null || this.namespace.tryMountFor(scope) !== mount) return null
+    return this.heldBatch(answer, result as (FileEntry | MissingPathError)[])
+  }
 
+  /**
+   * Hold the rows of one answer, or of one page of it, for the walk. `after`
+   * is the rows before a page, which its rows must follow: a page has let
+   * earlier files go unread, so a row that breaks the index's promise cannot
+   * be repaired and fails the search.
+   */
+  private heldBatch(
+    answer: SearchAnswer,
+    result: readonly (FileEntry | MissingPathError)[],
+    after?: PageOrder,
+  ): FileBatch | null {
+    const { call, mount, explicit, scope, prefix, version, links, count, searcher, covering } =
+      answer
+    const { policyGeneration } = answer
+    const changes = this.namespace.registry.changes
     const held = new Map<string, FileEntry | MissingPathError | null>()
+    // The host may have hidden more since the search began.
+    const vis = sessionVisibility(this.access)
     let complete = true
+    const scopeKey = stripSlash(scope.slice(prefix.length))
+    if (after !== undefined && this.namespace.tryMountFor(scope) !== mount)
+      throw new SearchIndexError(posixPhrase('ENOENT'))
     for (const entry of result) {
       const key = entry.path.vfsPath
+      // A page may name the searched folder itself, which the walk is in already.
+      if (after !== undefined && key === scopeKey) continue
       if (
         key.includes('\0') ||
         key.split('/').some((part) => part === '' || part === '.' || part === '..')
       ) {
+        if (after !== undefined)
+          throw new SearchIndexError(`search index named an invalid path: '${key}'`)
         complete = false
         continue
       }
@@ -2104,10 +2177,11 @@ export class Dispatcher {
       if (
         !underPath(virtual, scope) ||
         this.namespace.tryMountFor(virtual) !== mount ||
-        !sees(call.vis, this.namespace, virtual) ||
+        !sees(vis, this.namespace, virtual) ||
         !this.storedBatchPath(virtual)
       )
         continue
+      if (after !== undefined) after.follow(key)
       // A duplicate or inconsistently named hit is only a candidate.
       const consistent = entry.path.virtual === virtual || entry.path.virtual === '/' + key
       held.set(virtual, !held.has(virtual) && consistent ? entry : null)
@@ -2146,7 +2220,7 @@ export class Dispatcher {
         this.namespace.tryMountFor(virtual) === mount &&
         !mount.retiring &&
         this.namespace.symlinkTargets() === links &&
-        unchangedWithinScope(virtual) &&
+        ((path === undefined && after !== undefined) || unchangedWithinScope(virtual)) &&
         (path === undefined
           ? stage?.open !== true || stage.under(virtual).length === 0
           : this.batchReadable(virtual, mount, caller))
@@ -2356,7 +2430,7 @@ export class Dispatcher {
     for (const [virtual, entry] of held) {
       if (!(entry instanceof MissingPathError)) paths.add(virtual)
     }
-    return new FileBatch(paths, candidatesCurrent, read, stat, retainedRead, canPrune)
+    return new FileBatch(paths, candidatesCurrent, read, stat, retainedRead, canPrune, answer.letGo)
   }
 
   /** Whether a search hit names the backend path its read reaches. */
@@ -2574,7 +2648,14 @@ export class Dispatcher {
     // The transfer already happened, so a limit changes what the caller
     // receives, not what the backend moved; the report above already
     // carries the moved count.
-    result = await boundary.complete(mark, call.path, call.write, result, call.issuer)
+    try {
+      result = await boundary.complete(mark, call.path, call.write, result, call.issuer)
+    } catch (err) {
+      // No caller gets a refused stream, which holds its mount until it closes.
+      if (result !== null && typeof result === 'object' && Symbol.asyncIterator in result)
+        await closeQuietly(result as AsyncIterable<unknown>)
+      throw err
+    }
     if (DISPATCH_READ_OPS.has(name) || READ_SHORTCUT_OPS.has(name)) {
       if (
         DISPATCH_READ_OPS.has(name) &&

@@ -37,7 +37,14 @@ import {
 } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { inlinePatterns, matcherSyntax, patternWarnings, resolvePattern } from '../grep_pattern.ts'
-import { compiledHints, grepOriginals, type SearchBinding } from '../grep_pushdown.ts'
+import {
+  compiledHints,
+  grepOriginals,
+  type SearchBinding,
+  type EnterFolder,
+  type FolderListing,
+  listFolder,
+} from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { nameEnd, type GrepFlags } from '../grep_binary.ts'
 import { openGrep, streamConfig, streamInput } from '../grep_stream.ts'
@@ -49,7 +56,7 @@ import { resolveSource } from '../utils/stream.ts'
 import { depthFirst, type Nested } from '../utils/tree.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { UsageError } from '../../errors.ts'
-import { WalkLimitError } from '../../../errors/types.ts'
+import { SearchIndexError, WalkLimitError } from '../../../errors/types.ts'
 import { usageHint } from '../../spec/usage.ts'
 import { scanned } from '../../../rs/scan.ts'
 import { GREP_STDIN_LABEL } from '../utils/constants.ts'
@@ -333,6 +340,9 @@ export async function grepGeneric(
     }
   }
   let refusedOperands: ReadonlySet<string> = new Set()
+  let enter: EnterFolder = listFolder
+  // The folder operand the walk is in, as a search index's pages name it.
+  let paged: FolderListing | null = null
   let refusals: ReadonlyMap<string, string> = new Map()
   if (binding !== undefined) {
     try {
@@ -346,6 +356,7 @@ export async function grepGeneric(
       )
       read = inputs.read
       readdir = inputs.readdir
+      enter = inputs.enter
       stat = inputs.stat
       refusedOperands = inputs.refusedOperands
       refusals = inputs.refusals
@@ -455,7 +466,7 @@ export async function grepGeneric(
     chain: readonly string[] = [],
   ): Nested<Uint8Array> {
     let info: FileStat
-    let entries: string[] = []
+    let entries: Iterable<string> | AsyncIterable<string> = []
     try {
       // The probes below go by `virtual`, which cannot carry the walk's
       // verdict on an operand it refused.
@@ -471,13 +482,14 @@ export async function grepGeneric(
         chain = [...chain, here]
       }
       if (info.type === FileType.DIRECTORY && f.recursive) {
+        if (!walked) paged = await enter(p.virtual)
         const refusal = walked ? undefined : refusals.get(p.virtual)
         if (refusal !== undefined) {
           warn(`${name}: ${p.rawPath}: ${refusal}`)
           return
         }
         if (!walked && refusedOperands.has(p.virtual)) throw new WalkLimitError(p, 0)
-        entries = await rd(p.virtual)
+        entries = paged === null ? await rd(p.virtual) : paged.children(p.virtual)
       }
     } catch (error) {
       if (!isWalkError(error)) throw error
@@ -498,7 +510,7 @@ export async function grepGeneric(
         if (f.filesWithoutMatch && !f.quiet) yield ENC.encode(p.rawPath + nameEnd(f))
         return
       }
-      for (const entry of entries) {
+      for await (const entry of entries) {
         const child = new PathSpec({
           virtual: entry,
           directory: entry,
@@ -567,8 +579,10 @@ export async function grepGeneric(
             yield chunk
           }
         } catch (err) {
-          if (!(err instanceof WalkLimitError)) throw err
-          warn(err.alreadyReported ? null : `grep: ${err.message}`)
+          if (err instanceof SearchIndexError) warn(`${name}: ${path.rawPath}: ${err.message}`)
+          else if (err instanceof WalkLimitError)
+            warn(err.alreadyReported ? null : `grep: ${err.message}`)
+          else throw err
         }
         if (f.quiet && matched) break
       }

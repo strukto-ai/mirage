@@ -3210,11 +3210,13 @@ class MountEntry:
             )
 
             scope = self._scope(path)
-            search_budget = None
+            # What a command's search collects its rows in; a direct call
+            # has none.
+            collector = None
             if name == "search_files" and isinstance(
                 kwargs.get("search_budget"), BatchCollector
             ):
-                search_budget = kwargs.pop("search_budget")
+                collector = kwargs.pop("search_budget")
             kwargs.setdefault("index", self.index)
             index = kwargs["index"]
             token = bind_caller(self._on_mount(current_caller()))
@@ -3285,21 +3287,43 @@ class MountEntry:
                                     if room is None
                                     else min(requested, room),
                                 )
-                            result = await self._run(
-                                name,
-                                fn,
-                                scope,
-                                args,
-                                kwargs,
-                                handed,
-                            )
+                            try:
+                                result = await self._run(
+                                    name,
+                                    fn,
+                                    scope,
+                                    args,
+                                    kwargs,
+                                    handed,
+                                )
+                                if (
+                                    name == "search_files"
+                                    and result is not None
+                                    and (
+                                        collector is None
+                                        or collector.page_files is None
+                                    )
+                                ):
+                                    memory = collector or BatchCollector()
+                                    return await memory.candidates(
+                                        result, kwargs["inline_bytes"]
+                                    )
+                            except Exception as exc:
+                                if collector is None:
+                                    raise
+                                raise collector.failure(exc)
                             handed = None
                             if result is None:
                                 continue
-                            if name == "search_files":
-                                memory = search_budget or BatchCollector()
-                                return await memory.candidates(
-                                    result, kwargs["inline_bytes"]
+                            if collector is not None:
+                                # The index runs on each pull, after this
+                                # call is gone.
+                                return _wrap_stream(
+                                    collector.pages(
+                                        result, kwargs["inline_bytes"]
+                                    ),
+                                    self.mount_id,
+                                    self.activity,
                                 )
                             if level:
                                 return await self._listed_level(

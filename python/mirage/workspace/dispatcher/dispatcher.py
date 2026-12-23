@@ -27,6 +27,7 @@ from collections.abc import (
     Iterable,
     Iterator,
     Mapping,
+    Sequence,
 )
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, replace
@@ -102,7 +103,8 @@ from mirage.errors.fs import (
     walk_declined,
     walk_refusal,
 )
-from mirage.errors.types import FsCondition
+from mirage.errors.posix import posix_phrase
+from mirage.errors.types import FsCondition, SearchIndexError
 from mirage.io import IOResult, OpReport
 from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.gateway import run_with_egress
@@ -239,7 +241,14 @@ from mirage.workspace.dispatcher.read_batch import (
     ReadBatch,
 )
 from mirage.workspace.dispatcher.reader import sees
-from mirage.workspace.dispatcher.search_batch import BatchCollector, FileBatch
+from mirage.workspace.dispatcher.search_batch import (
+    BatchCollector,
+    FileBatch,
+    PageOrder,
+    SearchCursor,
+    SearchPage,
+    walk_place,
+)
 from mirage.workspace.dispatcher.stream import (
     _LentPayload,
     _memory_answered,
@@ -1177,6 +1186,41 @@ def _operands(name: str, kwargs: dict[str, Any]) -> list[tuple[str, PathSpec]]:
         for key, value in kwargs.items()
         if isinstance(value, PathSpec)
     ]
+
+
+@dataclass(frozen=True, slots=True)
+class _SearchAnswer:
+    """What a grouped answer was asked under, which its rows are checked
+    against.
+
+    Args:
+        call (_Call): the search or read.
+        mount (MountEntry): the mount asked.
+        explicit (bool): the files were named, not searched for.
+        scope (str): the folder it covers.
+        prefix (str): the mount's prefix, without a trailing slash.
+        version (int | None): the store's version for named files, None for
+            a search.
+        count (int): the changes the workspace had seen.
+        links (Mapping[str, str]): the links it held.
+        covering (Callable[[], bool]): whether the answer may stand in for
+            listing the scope.
+        policy_generation (int): the policies it was admitted under.
+        let_go (Callable[[], None]): stop counting the rows, once the command
+            has dropped them.
+    """
+
+    call: "_Call"
+    mount: MountEntry
+    explicit: bool
+    scope: str
+    prefix: str
+    version: int | None
+    count: int
+    links: Mapping[str, str]
+    covering: Callable[[], bool]
+    policy_generation: int
+    let_go: Callable[[], None]
 
 
 @dataclass(slots=True)
@@ -2421,7 +2465,7 @@ class Dispatcher:
         ):
             return None
         try:
-            return await self._file_batch(
+            batch = await self._file_batch(
                 next(iter(admitted.values())),
                 mount,
                 False,
@@ -2436,6 +2480,8 @@ class Dispatcher:
                 ),
                 explicit=True,
             )
+            # Named files are read as one answer, never a page at a time.
+            return batch if isinstance(batch, FileBatch) else None
         except FS_ERRORS + (MemoryExhausted,) as exc:
             logger.debug("read-ahead on %s dropped: %s", mount.prefix, exc)
             return None
@@ -2536,11 +2582,16 @@ class Dispatcher:
         prune: bool,
         policy_generation: int,
         collect: Callable[
-            [], Awaitable[list[FileEntry | MissingPathError] | None]
+            [],
+            Awaitable[
+                list[FileEntry | MissingPathError]
+                | AsyncIterator[SearchPage]
+                | None
+            ],
         ],
         *,
         explicit: bool = False,
-    ) -> FileBatch | None:
+    ) -> FileBatch | SearchCursor | None:
         """Capture freshness before running a grouped search or read."""
         prefix = mount.prefix.rstrip("/")
         scope = (prefix or "/") if explicit else call.path.virtual
@@ -2568,15 +2619,11 @@ class Dispatcher:
             )
 
         collector = call.kwargs.get("search_budget")
-        if (
-            isinstance(collector, BatchCollector)
-            and collector.stop is not None
-            and not covering()
-        ):
-            collector.stop = None
+        if isinstance(collector, BatchCollector) and not covering():
+            collector.page_files = None
         result = await collect()
         if (
-            result is not None
+            isinstance(result, list)
             and not explicit
             and changes.reached_since(count, (scope,))
             and policies.generation == policy_generation
@@ -2596,30 +2643,100 @@ class Dispatcher:
             # every file, as long as the search is still admitted as it
             # was (no policy, hide or mount changed since) and no file
             # policy applies to the session now, which a fresh search
-            # would have to answer to.
+            # would have to answer to. A paged answer is a snapshot,
+            # which no write makes stale.
             count = changes.count
             links = self._namespace.symlink_targets()
             result = await collect()
-        if result is None or self._namespace.try_mount_for(scope) is not mount:
+        if result is None:
             return None
 
+        def let_go() -> None:
+            if isinstance(collector, BatchCollector):
+                collector.let_go()
+
+        answer = _SearchAnswer(
+            call,
+            mount,
+            explicit,
+            scope,
+            prefix,
+            version,
+            count,
+            links,
+            covering,
+            policy_generation,
+            let_go,
+        )
+        if isinstance(collector, BatchCollector) and not isinstance(
+            result, list
+        ):
+            collector.cursor = SearchCursor(
+                result, functools.partial(self._held_batch, answer)
+            )
+            await collector.cursor.turn()
+            return collector.cursor
+        if self._namespace.try_mount_for(scope) is not mount:
+            return None
+        return self._held_batch(answer, cast(list[Any], result))
+
+    def _held_batch(
+        self,
+        answer: _SearchAnswer,
+        rows: Sequence[FileEntry | MissingPathError],
+        after: PageOrder | None = None,
+    ) -> FileBatch | None:
+        """Hold the rows of one answer, or of one page of it, for the walk.
+
+        Args:
+            answer (_SearchAnswer): what the rows were asked under.
+            rows (Sequence[FileEntry | MissingPathError]): the rows.
+            after (PageOrder | None): the rows before a page, which its rows
+                must follow: a page has let earlier files go unread, so a
+                row that breaks the index's promise cannot be repaired and
+                fails the search. None for a whole answer.
+        """
+        call, mount, explicit = answer.call, answer.mount, answer.explicit
+        scope, prefix, version = answer.scope, answer.prefix, answer.version
+        count, links, covering = answer.count, answer.links, answer.covering
+        policy_generation = answer.policy_generation
+        changes = self._namespace.registry.changes
+        policies = self._namespace.registry.policies
         held: dict[str, FileEntry | MissingPathError | None] = {}
+        # The host may have hidden more since the search began.
+        vis = current_caller().visibility
         complete = True
-        for entry in result:
+        scope_key = scope[len(prefix) :].strip("/")
+        if (
+            after is not None
+            and self._namespace.try_mount_for(scope) is not mount
+        ):
+            raise SearchIndexError(posix_phrase(FsCondition.ENOENT))
+        for entry in rows:
             key = entry.path.vfs_path
+            # A page may name the searched folder itself, which the walk is
+            # in already.
+            if after is not None and key == scope_key:
+                continue
             if "\0" in key or any(
                 part in {"", ".", ".."} for part in key.split("/")
             ):
+                if after is not None:
+                    raise SearchIndexError(
+                        f"search index named an invalid path: '{key}'"
+                    )
                 complete = False
                 continue
             virtual = prefix + "/" + key
             if (
                 not under_path(virtual, scope)
                 or self._namespace.try_mount_for(virtual) is not mount
-                or not sees(call.vis, self._namespace, virtual)
+                or not sees(vis, self._namespace, virtual)
                 or not self._stored_batch_path(virtual)
             ):
                 continue
+            if after is not None:
+                after.follow(key)
             # A duplicate or inconsistently named hit is only a candidate.
             if virtual in held or entry.path.virtual not in {
                 virtual,
@@ -2672,7 +2789,10 @@ class Dispatcher:
                 and self._namespace.try_mount_for(virtual) is mount
                 and not mount.retiring
                 and self._namespace.symlink_targets() is links
-                and unchanged_within_scope(virtual)
+                and (
+                    (path is None and after is not None)
+                    or unchanged_within_scope(virtual)
+                )
                 and (
                     self._batch_readable(virtual, mount, caller)
                     if path is not None
@@ -2719,7 +2839,7 @@ class Dispatcher:
         # folder's entries by name), ordered once: each fetch looks on from
         # its first hit, and back from ``earliest``, before which no hit is
         # unread, so a fetch never sorts what is left.
-        order = sorted(unread, key=lambda name: name.split("/"))
+        order = sorted(unread, key=walk_place)
         position = {name: at for at, name in enumerate(order)}
         earliest = 0
         fetched: list[str] = []
@@ -2901,13 +3021,19 @@ class Dispatcher:
 
         if explicit and not held:
             return None
-        paths = frozenset(
+        paths = dict.fromkeys(
             name
             for name, entry in held.items()
             if not isinstance(entry, MissingPathError)
-        )
+        ).keys()
         return FileBatch(
-            paths, candidates_current, read, stat, retained_read, can_prune
+            paths,
+            candidates_current,
+            read,
+            stat,
+            retained_read,
+            can_prune,
+            answer.let_go,
         )
 
     def _stored_batch_path(self, virtual: str) -> bool:
@@ -3164,7 +3290,16 @@ class Dispatcher:
                 if name == "stat"
                 else None
             )
-        result = await boundary.complete(mark, call.path, call.write, result)
+        try:
+            result = await boundary.complete(
+                mark, call.path, call.write, result
+            )
+        except BaseException:
+            # No caller gets a refused stream, which holds its mount until it
+            # closes.
+            if hasattr(result, "__aiter__"):
+                await close_quietly(result)
+            raise
         if name in DISPATCH_READ_OPS or name in READ_SHORTCUT_OPS:
             if (
                 name in DISPATCH_READ_OPS

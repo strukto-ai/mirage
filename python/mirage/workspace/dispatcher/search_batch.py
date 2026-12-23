@@ -12,20 +12,41 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections import deque
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Mapping,
+    Sequence,
+    Set,
+)
 from dataclasses import dataclass
+from functools import partial
 from typing import cast
 
 from mirage.cache.index.config import row_json
-from mirage.errors.fs import MissingPathError
+from mirage.errors.fs import MissingPathError, fs_strerror, is_aborting
+from mirage.errors.types import SearchIndexError
+from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import check_memory, memory_budget, memory_room
-from mirage.io.stream import close_quietly
+from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.yield_budget import YieldBudget
+from mirage.policy.errors import PolicyError
 from mirage.types import FileEntry, FileRead, FileStat, FileType, PathSpec
 from mirage.utils.sanitize import byte_length
+from mirage.workspace.planner.constants import WALK_ROWS
 
 logger = logging.getLogger(__name__)
+
+# The most bytes of names and metadata one page of a search answer holds.
+SEARCH_PAGE_BYTES = 1024 * 1024
+# The pages a search can hold at once: the walk's, the one before it while its
+# files are still read, and the next folder's first.
+PAGES_HELD = 3
 
 
 def _candidate(entry: FileEntry, left: int) -> FileEntry:
@@ -48,33 +69,201 @@ def _candidate(entry: FileEntry, left: int) -> FileEntry:
     return entry
 
 
-# True ends the cursor, False keeps probing, None drains without probing.
-SearchStop = Callable[[FileEntry], Awaitable[bool | None]]
+def _weighed(
+    entry: FileEntry | MissingPathError,
+) -> tuple[FileEntry | MissingPathError, int]:
+    """A row as it is kept, and the bytes of its path, index wire row and
+    content.
+
+    Args:
+        entry (FileEntry | MissingPathError): the row, after the inline
+            limit.
+    """
+    size = byte_length(entry.path.virtual) + byte_length(entry.path.vfs_path)
+    if isinstance(entry, MissingPathError):
+        return entry, size
+    if entry.stat is not None:
+        try:
+            size += byte_length(row_json(entry.stat))
+        except (TypeError, ValueError, RecursionError) as exc:
+            logger.debug(
+                "Using ordinary stat for opaque search metadata: %s", exc
+            )
+            # A versioned read needs its original stamp for replay.
+            stamped = (
+                entry.stat.revision is not None
+                or entry.stat.fingerprint is not None
+            )
+            entry = FileEntry(
+                entry.path, content=None if stamped else entry.content
+            )
+    return entry, size + (0 if entry.content is None else len(entry.content))
+
+
+class SearchRowsHeld:
+    """The bytes of the rows that the searches of one command hold together."""
+
+    def __init__(self) -> None:
+        self._whole = 0
+        # A page begun lets go of the one PAGES_HELD before it.
+        self._pages: deque[int] = deque(maxlen=PAGES_HELD)
+
+    def keep(self, size: int) -> None:
+        """Count ``size`` more bytes of an answer held whole, until it is
+        let go.
+
+        Args:
+            size (int): the bytes.
+        """
+        self._whole += size
+        self._check()
+
+    def release(self, size: int) -> None:
+        """Take back ``size`` bytes of an answer held whole.
+
+        Args:
+            size (int): the bytes.
+        """
+        self._whole -= size
+
+    def turn_page(self) -> None:
+        """Begin a page."""
+        self._pages.append(0)
+
+    def keep_on_page(self, size: int) -> None:
+        """Count ``size`` more bytes of the page begun last.
+
+        Args:
+            size (int): the bytes.
+        """
+        self._pages[-1] += size
+        self._check()
+
+    def _check(self) -> None:
+        check_memory(self._whole + sum(self._pages))
+
+
+@dataclass(frozen=True, slots=True)
+class SearchPage:
+    """One page of an index's answer.
+
+    Args:
+        rows (list[FileEntry]): the rows.
+        last (bool): whether the index has sent all it has.
+    """
+
+    rows: list[FileEntry]
+    last: bool
 
 
 class BatchCollector:
-    """Validate and collect file rows within the command’s memory budget."""
+    """Validate and collect file rows within the command’s memory budget.
 
-    def __init__(self, stop: SearchStop | None = None) -> None:
-        self._held = 0
-        self.stop = stop
-        self.stopped = False
+    Args:
+        page_files (int | None): the most files one page may name; None
+            collects the whole answer.
+        held (SearchRowsHeld | None): what the command's other searches
+            hold beside this one's rows.
+    """
 
-    async def candidates(
+    def __init__(
+        self,
+        page_files: int | None = None,
+        held: SearchRowsHeld | None = None,
+    ) -> None:
+        self.page_files = page_files
+        self._held = SearchRowsHeld() if held is None else held
+        # The bytes counted for a whole answer.
+        self._kept = 0
+        # The answer handed over in pages, for the command to close if it is
+        # stopped before it gets it.
+        self.cursor: SearchCursor | None = None
+
+    def failure(self, exc: Exception) -> Exception:
+        """What a failure of the index becomes. It ends the search of its
+        folder alone, unless the command was stopped, its memory is full or
+        a policy is broken.
+
+        Args:
+            exc (Exception): what the index raised.
+        """
+        if isinstance(exc, (MemoryExhausted, PolicyError)) or is_aborting(exc):
+            return exc
+        failed = SearchIndexError(fs_strerror(exc) or str(exc))
+        failed.__cause__ = exc
+        return failed
+
+    def pages(
         self, stream: AsyncIterator[FileEntry], allowance: int
-    ) -> list[FileEntry]:
-        """Collect a search cursor or an explicitly allowed ordered prefix.
+    ) -> AsyncIterator[SearchPage]:
+        """Hand over a covering, ordered cursor a page at a time. Closing
+        the pages closes the cursor, even before the first is pulled.
 
         Args:
             stream (AsyncIterator[FileEntry]): the backend's search result.
             allowance (int): maximum bytes to retain across all candidates.
         """
-        # A retry after invalidation must never reuse a prefix counter.
-        stop, self.stop = self.stop, None
-        self.stopped = False
+        cursor = aiter(stream)
+        pages = cast(AsyncIterator[bytes], self._each_page(cursor, allowance))
+        return cast(
+            AsyncIterator[SearchPage],
+            OutputStream(pages, partial(close_quietly, cursor)),
+        )
+
+    async def _each_page(
+        self, cursor: AsyncIterator[FileEntry], allowance: int
+    ) -> AsyncIterator[SearchPage]:
+        page_files = WALK_ROWS if self.page_files is None else self.page_files
+        budget = YieldBudget()
+        last = False
+        while not last:
+            rows: list[FileEntry] = []
+            size = files = 0
+            while (
+                len(rows) < WALK_ROWS
+                and files < page_files
+                and size < SEARCH_PAGE_BYTES
+            ):
+                await budget.run()
+                try:
+                    entry = _candidate(await anext(cursor), allowance)
+                    if entry.content is not None:
+                        allowance -= len(entry.content)
+                    row, weight = _weighed(entry)
+                    if not rows:
+                        self._held.turn_page()
+                    self._held.keep_on_page(weight)
+                    size += weight
+                    rows.append(cast(FileEntry, row))
+                    if (
+                        entry.stat is None
+                        or entry.stat.type is not FileType.DIRECTORY
+                    ):
+                        files += 1
+                except StopAsyncIteration:
+                    last = True
+                    break
+                except Exception as exc:
+                    raise self.failure(exc)
+            yield SearchPage(rows, last)
+
+    def let_go(self) -> None:
+        """Stop counting a whole answer the command has dropped."""
+        self._held.release(self._kept)
+        self._kept = 0
+
+    async def candidates(
+        self, stream: AsyncIterator[FileEntry], allowance: int
+    ) -> list[FileEntry]:
+        """Collect every row of a search.
+
+        Args:
+            stream (AsyncIterator[FileEntry]): the backend's search result.
+            allowance (int): maximum bytes to retain across all candidates.
+        """
         return cast(
             list[FileEntry],
-            await self._collect(stream, allowance, _candidate, stop),
+            await self._collect(stream, allowance, _candidate),
         )
 
     async def reads(
@@ -167,7 +356,6 @@ class BatchCollector:
         stream: AsyncIterator[T],
         allowance: int,
         prepare: Callable[[T, int], FileEntry | MissingPathError | None],
-        stop: SearchStop | None = None,
     ) -> list[FileEntry | MissingPathError]:
         """Drain and close the cursor while the mount and caller are bound.
         A cursor that fails keeps none of its rows, so what they held is
@@ -177,78 +365,29 @@ class BatchCollector:
             stream (AsyncIterator[T]): rows from the backend.
             allowance (int): remaining inline bytes.
             prepare (Callable): validate a row against the remaining space.
-            stop (Callable | None): decide when an ordered prefix suffices.
         """
         entries: list[FileEntry | MissingPathError] = []
         budget = YieldBudget()
-        kept = 0
         try:
             async for row in stream:
                 await budget.run()
                 entry = prepare(row, allowance)
-                if entry is not None:
-                    if (
-                        isinstance(entry, FileEntry)
-                        and entry.content is not None
-                    ):
-                        allowance -= len(entry.content)
-                    held = self._held
-                    try:
-                        entry = self._retain(entry)
-                    finally:
-                        kept += self._held - held
-                    entries.append(entry)
-                    if stop is not None and isinstance(entry, FileEntry):
-                        decision = await stop(entry)
-                        if decision is None:
-                            stop = None
-                        elif decision:
-                            self.stopped = True
-                            break
+                if entry is None:
+                    continue
+                if isinstance(entry, FileEntry) and entry.content is not None:
+                    allowance -= len(entry.content)
+                if memory_budget() is not None:
+                    entry, size = _weighed(entry)
+                    self._kept += size
+                    self._held.keep(size)
+                entries.append(entry)
         except BaseException:
             # Another folder's answer can be coming in beside this one.
-            self._held -= kept
+            self.let_go()
             raise
         finally:
             await close_quietly(stream)
         return entries
-
-    def _retain(
-        self, entry: FileEntry | MissingPathError
-    ) -> FileEntry | MissingPathError:
-        """Charge the path, index wire row and any retained bytes.
-
-        Args:
-            entry (FileEntry | MissingPathError): candidate after the
-                inline limit.
-        """
-        if memory_budget() is None:
-            return entry
-        self._held += byte_length(entry.path.virtual) + byte_length(
-            entry.path.vfs_path
-        )
-        if isinstance(entry, MissingPathError):
-            check_memory(self._held)
-            return entry
-        if entry.stat is not None:
-            try:
-                self._held += byte_length(row_json(entry.stat))
-            except (TypeError, ValueError, RecursionError) as exc:
-                logger.debug(
-                    "Using ordinary stat for opaque search metadata: %s", exc
-                )
-                # A versioned read needs its original stamp for replay.
-                stamped = (
-                    entry.stat.revision is not None
-                    or entry.stat.fingerprint is not None
-                )
-                entry = FileEntry(
-                    entry.path, content=None if stamped else entry.content
-                )
-        if entry.content is not None:
-            self._held += len(entry.content)
-        check_memory(self._held)
-        return entry
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,7 +395,8 @@ class FileBatch:
     """Admitted paths and their command-local read and stat answers.
 
     Args:
-        paths (frozenset[str]): canonical virtual names of candidate files.
+        paths (Set[str]): canonical virtual names of candidate files, in
+            the order the search named them.
         candidates_current (Callable[[PathSpec], bool]): whether the
             candidate snapshot still applies to a file.
         read (Callable[..., Awaitable[bytes | None]]): return stored
@@ -270,16 +410,185 @@ class FileBatch:
         retained_read (Callable): answer an ordinary read from retained
             content only, without starting read-ahead.
         _can_prune (Callable[[], bool]): whether traversal may omit all misses.
+        _let_go (Callable[[], None]): stops counting the rows.
     """
 
-    paths: frozenset[str]
+    paths: Set[str]
     candidates_current: Callable[[PathSpec], bool]
     read: Callable[..., Awaitable[bytes | None]]
     stat: Callable[[PathSpec], Awaitable[FileStat | None]]
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]]
     _can_prune: Callable[[], bool]
+    _let_go: Callable[[], None]
 
     @property
     def covers_tree(self) -> bool:
         """Whether the search can still replace listing this scope."""
         return self._can_prune()
+
+    async def aclose(self) -> None:
+        """Stop counting the rows, once the command has dropped them."""
+        self._let_go()
+
+
+def walk_place(path: str) -> list[str]:
+    """What a depth-first walk that takes each folder's entries by name
+    sorts ``path`` by.
+
+    Args:
+        path (str): a virtual or mount-relative path.
+    """
+    return path.split("/")
+
+
+class PageOrder:
+    """Holds a paged answer to its promise of unique paths in walk order."""
+
+    def __init__(self) -> None:
+        self._last: str | None = None
+
+    def follow(self, key: str) -> None:
+        """Take in the next row's path.
+
+        Args:
+            key (str): the path, below the mount.
+
+        Raises:
+            SearchIndexError: the row breaks the promise.
+        """
+        last = self._last
+        if key == last:
+            raise SearchIndexError(f"search index named '{key}' twice")
+        if last is not None and walk_place(last) > walk_place(key):
+            raise SearchIndexError(
+                f"search index named '{key}' out of walk order"
+            )
+        self._last = key
+
+
+class SearchCursor:
+    """A covering search's answer, read a page at a time as the walk moves
+    on. It lists each folder from the paths below it, and lets a page go
+    once the walk needs the next. The answer is a snapshot: no later change
+    adds a file or takes one away, and each is still admitted when it is
+    read.
+
+    Args:
+        pages (AsyncIterator[SearchPage]): the index's pages.
+        hold (Callable): checks a page's rows and holds them for the walk.
+    """
+
+    def __init__(
+        self,
+        pages: AsyncIterator[SearchPage],
+        hold: Callable[[Sequence[FileEntry], PageOrder], FileBatch | None],
+    ) -> None:
+        # Set once the index has sent all it has, or is closed.
+        self.answered = asyncio.Event()
+        self._pages = pages
+        self._hold = hold
+        self._order = PageOrder()
+        self._page: FileBatch | None = None
+        # The page's paths, and the place of the first the walk has not taken.
+        self._names: tuple[str, ...] = ()
+        self._at = 0
+        self._folder: str | None = None
+
+    @property
+    def empty(self) -> bool:
+        """Whether the first page named nothing."""
+        return not self._names
+
+    async def turn(self) -> None:
+        """Take the next page, the first before the walk begins. A failure
+        closes the index."""
+        try:
+            page = await anext(self._pages, SearchPage([], True))
+            self._page = self._hold(page.rows, self._order)
+        except BaseException:
+            await self.aclose()
+            raise
+        self._names = () if self._page is None else tuple(self._page.paths)
+        self._at = 0
+        if page.last:
+            self.answered.set()
+
+    def batch_for(self, path: PathSpec) -> FileBatch | None:
+        """The page holding ``path``, None for a file the ordinary reads
+        must answer.
+
+        Args:
+            path (PathSpec): the file.
+        """
+        page = self._page
+        return page if page and path.virtual in page.paths else None
+
+    async def stat(self, path: PathSpec) -> FileStat | None:
+        """The row a page holds for ``path``, or the folder the walk is
+        about to enter.
+
+        Args:
+            path (PathSpec): a path ``children`` handed over.
+        """
+        if path.virtual == self._folder:
+            return FileStat(
+                name=path.virtual.rsplit("/", 1)[-1], type=FileType.DIRECTORY
+            )
+        page = self.batch_for(path)
+        return None if page is None else await page.stat(path)
+
+    async def _head(self) -> str | None:
+        """The next path the walk has to take, from the next page once this
+        one is done."""
+        while self._at == len(self._names) and not self.answered.is_set():
+            await self.turn()
+        return self._names[self._at] if self._at < len(self._names) else None
+
+    async def names_up_to(self, folder: str, last: str) -> list[str]:
+        """The names this page holds in the folder the walk enters that sort
+        no later than ``last``, which ``rg`` needs before the folder's first
+        file: they can hold ignore rules. A name the next page holds comes
+        too late.
+
+        Args:
+            folder (str): the folder's virtual path.
+            last (str): the last name that matters.
+        """
+        prefix = folder.rstrip("/") + "/"
+        end = walk_place(prefix + last)
+        names: dict[str, None] = {}
+        await self._head()
+        for at in range(self._at, len(self._names)):
+            path = self._names[at]
+            if not path.startswith(prefix) or walk_place(path) > end:
+                break
+            names[prefix + path[len(prefix) :].split("/", 1)[0]] = None
+        return list(names)
+
+    async def children(self, folder: str) -> AsyncGenerator[str, None]:
+        """The entries of one folder the walk enters, as the pages reach
+        them.
+
+        Args:
+            folder (str): the folder's virtual path.
+        """
+        prefix = folder.rstrip("/") + "/"
+        last = None
+        while True:
+            head = await self._head()
+            if head is None or not head.startswith(prefix):
+                return
+            end = head.find("/", len(prefix))
+            child = head if end < 0 else head[:end]
+            if end < 0 or child == last:
+                self._at += 1
+            if child == last:
+                continue
+            self._folder = None if end < 0 else child
+            last = child
+            yield child
+
+    async def aclose(self) -> None:
+        """Close the index's stream."""
+        await close_quietly(self._pages)
+        self.answered.set()

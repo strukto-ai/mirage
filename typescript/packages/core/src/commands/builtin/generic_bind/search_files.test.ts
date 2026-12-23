@@ -922,8 +922,8 @@ class RenderedIgnoreVFS extends PatternSQLiteVFS {
 
 describe.each(['rg -qw', 'grep -rqw'])('%s on inline search candidates', (command) => {
   it.each([
-    [true, 'needle\n', 1],
-    [true, 'needlework\n', 2],
+    [true, 'needle\n', 3],
+    [true, 'needlework\n', 3],
     [false, 'needle\n', 3],
   ] as const)(
     'checks the hit before stopping (ordered %s, first %j)',

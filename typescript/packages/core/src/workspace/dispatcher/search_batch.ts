@@ -14,15 +14,28 @@
 
 import { rowJson } from '../../cache/index/config.ts'
 import { callerSignal } from '../../context/session_context.ts'
-import { MissingPathError } from '../../errors/fs.ts'
+import { fsStrerror, MissingPathError } from '../../errors/fs.ts'
+import { CommandTimeoutError, SearchIndexError } from '../../errors/types.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
 import { checkMemory, memoryBudget, memoryRoom } from '../../io/memory.ts'
-import { closeQuietly } from '../../io/stream.ts'
+import { closeQuietly, OutputStream } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
+import { PolicyError } from '../../policy/errors.ts'
 import { type FileEntry, type FileRead, FileStat, FileType, type PathSpec } from '../../types.ts'
+import { hasAborted } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
 import { byteLength } from '../../utils/sanitize.ts'
+import { rstripSlash } from '../../utils/slash.ts'
+import { compareComponents } from '../../utils/sort.ts'
+import { WALK_ROWS } from '../planner/constants.ts'
 
 const logger = getLogger('mirage.workspace.dispatcher.search_batch')
+
+/** The most bytes of names and metadata one page of a search answer holds. */
+export const SEARCH_PAGE_BYTES = 1024 * 1024
+// The pages a search can hold at once: the walk's, the one before it while its
+// files are still read, and the next folder's first.
+const PAGES_HELD = 3
 
 /** Keep the path even when a search row cannot supply stat or data. */
 function candidate(entry: FileEntry, left: number): FileEntry {
@@ -42,24 +55,158 @@ function candidate(entry: FileEntry, left: number): FileEntry {
   return entry
 }
 
-/** True ends the cursor, false keeps probing, null drains without probing. */
-export type SearchStop = (entry: FileEntry) => boolean | null | Promise<boolean>
+/** A row as it is kept, and the bytes of its path, index wire row and content. */
+function weighed(
+  entry: FileEntry | MissingPathError,
+): [row: FileEntry | MissingPathError, bytes: number] {
+  let bytes = byteLength(entry.path.virtual) + byteLength(entry.path.vfsPath)
+  if (entry instanceof MissingPathError) return [entry, bytes]
+  let kept = entry
+  if (entry.stat !== undefined) {
+    try {
+      bytes += byteLength(rowJson(entry.stat))
+    } catch (error) {
+      if (!(error instanceof TypeError || error instanceof RangeError)) throw error
+      logger.debug?.(`Using ordinary stat for opaque search metadata: ${String(error)}`)
+      // A versioned read needs its original stamp for replay.
+      const stamped = entry.stat.revision !== null || entry.stat.fingerprint !== null
+      kept =
+        stamped || entry.content === undefined
+          ? { path: entry.path }
+          : { path: entry.path, content: entry.content }
+    }
+  }
+  return [kept, bytes + (kept.content?.byteLength ?? 0)]
+}
+
+/** The bytes of the rows that the searches of one command hold together. */
+export class SearchRowsHeld {
+  private whole = 0
+  private readonly pages: number[] = []
+
+  /** Count `bytes` more of an answer held whole, until it is let go. */
+  keep(bytes: number): void {
+    this.whole += bytes
+    this.check()
+  }
+
+  /** Take back `bytes` of an answer held whole. */
+  release(bytes: number): void {
+    this.whole -= bytes
+  }
+
+  /** Begin a page, which lets go of the one PAGES_HELD before it. */
+  turnPage(): void {
+    this.pages.push(0)
+    if (this.pages.length > PAGES_HELD) this.pages.shift()
+  }
+
+  /** Count `bytes` more of the page begun last. */
+  keepOnPage(bytes: number): void {
+    this.pages.push((this.pages.pop() ?? 0) + bytes)
+    this.check()
+  }
+
+  private check(): void {
+    checkMemory(this.pages.reduce((sum, page) => sum + page, this.whole))
+  }
+}
+
+/** One page of an index's answer. */
+export interface SearchPage {
+  readonly rows: readonly FileEntry[]
+  /** Whether the index has sent all it has. */
+  readonly last: boolean
+}
 
 /** Validate and collect file rows within the command’s memory budget. */
 export class BatchCollector {
-  private held = 0
+  /** The bytes counted for a whole answer. */
+  private kept = 0
 
-  stopped = false
+  /**
+   * @param pageFiles the most files one page may name; null collects the whole answer.
+   * @param held what the command's other searches hold beside this one's rows.
+   */
+  constructor(
+    public pageFiles: number | null = null,
+    private readonly held = new SearchRowsHeld(),
+  ) {}
 
-  constructor(public stop?: SearchStop | undefined) {}
+  /**
+   * What a failure of the index becomes. It ends the search of its folder
+   * alone, unless the command was stopped, its memory is full or a policy is
+   * broken.
+   */
+  failure(error: unknown): unknown {
+    if (
+      error instanceof MemoryExhausted ||
+      error instanceof PolicyError ||
+      error instanceof CommandTimeoutError ||
+      hasAborted(callerSignal())
+    )
+      return error
+    const message = fsStrerror(error) ?? (error instanceof Error ? error.message : String(error))
+    return new SearchIndexError(message, { cause: error })
+  }
 
-  /** Collect a search cursor or an explicitly allowed ordered prefix. */
+  /**
+   * Hand over a covering, ordered cursor a page at a time. Closing the pages
+   * closes the cursor, even before the first is pulled.
+   */
+  pages(stream: AsyncIterable<FileEntry>, allowance: number): AsyncIterableIterator<SearchPage> {
+    const cursor = stream[Symbol.asyncIterator]()
+    return new OutputStream(this.eachPage(cursor, allowance), () => closeQuietly(cursor))
+  }
+
+  private async *eachPage(
+    cursor: AsyncIterator<FileEntry>,
+    allowance: number,
+  ): AsyncGenerator<SearchPage> {
+    const pageFiles = this.pageFiles ?? WALK_ROWS
+    const budget = new YieldBudget(callerSignal())
+    let last = false
+    while (!last) {
+      const rows: FileEntry[] = []
+      let size = 0
+      let files = 0
+      while (rows.length < WALK_ROWS && files < pageFiles && size < SEARCH_PAGE_BYTES) {
+        const pause = budget.run()
+        if (pause !== undefined) await pause
+        try {
+          const next = await cursor.next()
+          if (next.done === true) {
+            last = true
+            break
+          }
+          let entry = candidate(next.value, allowance)
+          if (entry.content !== undefined) {
+            allowance -= entry.content.byteLength
+            entry = { ...entry, content: new Uint8Array(entry.content) }
+          }
+          const [row, bytes] = weighed(entry)
+          if (rows.length === 0) this.held.turnPage()
+          this.held.keepOnPage(bytes)
+          size += bytes
+          rows.push(row as FileEntry)
+          if (entry.stat?.type !== FileType.DIRECTORY) files += 1
+        } catch (error) {
+          throw this.failure(error)
+        }
+      }
+      yield { rows, last }
+    }
+  }
+
+  /** Stop counting a whole answer the command has dropped. */
+  letGo(): void {
+    this.held.release(this.kept)
+    this.kept = 0
+  }
+
+  /** Collect every row of a search. */
   candidates(stream: AsyncIterable<FileEntry>, allowance: number): Promise<FileEntry[]> {
-    // A retry after invalidation must never reuse a prefix counter.
-    const stop = this.stop
-    this.stop = undefined
-    this.stopped = false
-    return this.collect(stream, allowance, candidate, stop) as Promise<FileEntry[]>
+    return this.collect(stream, allowance, candidate) as Promise<FileEntry[]>
   }
 
   /**
@@ -146,12 +293,10 @@ export class BatchCollector {
     stream: AsyncIterable<T>,
     allowance: number,
     prepare: (row: T, left: number) => FileEntry | MissingPathError | null,
-    stop?: SearchStop,
   ): Promise<(FileEntry | MissingPathError)[]> {
     const entries: (FileEntry | MissingPathError)[] = []
     const budget = new YieldBudget(callerSignal())
     const cursor = stream[Symbol.asyncIterator]()
-    let kept = 0
     try {
       for (;;) {
         await budget.run()
@@ -163,58 +308,22 @@ export class BatchCollector {
           allowance -= entry.content.byteLength
           entry = { ...entry, content: new Uint8Array(entry.content) }
         }
-        const held = this.held
-        try {
-          entry = this.retain(entry)
-        } finally {
-          kept += this.held - held
+        if (memoryBudget() !== null) {
+          const [row, bytes] = weighed(entry)
+          entry = row
+          this.kept += bytes
+          this.held.keep(bytes)
         }
         entries.push(entry)
-        if (stop !== undefined && !(entry instanceof MissingPathError)) {
-          const decision = stop(entry)
-          if (decision === null) stop = undefined
-          else if (decision !== false && (await decision)) {
-            this.stopped = true
-            break
-          }
-        }
       }
     } catch (error) {
       // Another folder's answer can be coming in beside this one.
-      this.held -= kept
+      this.letGo()
       throw error
     } finally {
       await closeQuietly(cursor)
     }
     return entries
-  }
-
-  /** Charge the path, index wire row and any retained bytes. */
-  private retain(entry: FileEntry | MissingPathError): FileEntry | MissingPathError {
-    if (memoryBudget() === null) return entry
-    this.held += byteLength(entry.path.virtual) + byteLength(entry.path.vfsPath)
-    if (entry instanceof MissingPathError) {
-      checkMemory(this.held)
-      return entry
-    }
-    let kept = entry
-    if (entry.stat !== undefined) {
-      try {
-        this.held += byteLength(rowJson(entry.stat))
-      } catch (error) {
-        if (!(error instanceof TypeError || error instanceof RangeError)) throw error
-        logger.debug?.(`Using ordinary stat for opaque search metadata: ${String(error)}`)
-        // A versioned read needs its original stamp for replay.
-        const stamped = entry.stat.revision !== null || entry.stat.fingerprint !== null
-        kept =
-          stamped || entry.content === undefined
-            ? { path: entry.path }
-            : { path: entry.path, content: entry.content }
-      }
-    }
-    this.held += kept.content?.byteLength ?? 0
-    checkMemory(this.held)
-    return kept
   }
 }
 
@@ -237,10 +346,142 @@ export class FileBatch {
     /** Ordinary read from held bytes only, without starting read-ahead. */
     readonly retainedRead: (path: PathSpec) => Promise<Uint8Array | null>,
     private readonly canPrune: () => boolean,
+    private readonly letGo: () => void,
   ) {}
 
   /** Whether the search can still replace listing this scope. */
   get coversTree(): boolean {
     return this.canPrune()
+  }
+
+  /** Stop counting the rows, once the command has dropped them. */
+  close(): void {
+    this.letGo()
+  }
+}
+
+/** Holds a paged answer to its promise of unique paths in walk order. */
+export class PageOrder {
+  private last: string | null = null
+
+  follow(key: string): void {
+    if (key === this.last) throw new SearchIndexError(`search index named '${key}' twice`)
+    if (this.last !== null && compareComponents(this.last, key) > 0)
+      throw new SearchIndexError(`search index named '${key}' out of walk order`)
+    this.last = key
+  }
+}
+
+/**
+ * A covering search's answer, read a page at a time as the walk moves on. It
+ * lists each folder from the paths below it, and lets a page go once the walk
+ * needs the next. The answer is a snapshot: no later change adds a file or
+ * takes one away, and each is still admitted when it is read.
+ */
+export class SearchCursor {
+  private page: FileBatch | null = null
+  /** The page's paths, and the place of the first one the walk has not taken. */
+  private names: readonly string[] = []
+  private at = 0
+  private folder: string | null = null
+  private ended = false
+  private end = (): void => undefined
+  private readonly order = new PageOrder()
+  /** Settles once the index has sent all it has, or is closed. */
+  readonly answered = new Promise<void>((resolve) => {
+    this.end = () => {
+      this.ended = true
+      resolve()
+    }
+  })
+
+  /** `hold` checks a page's rows and holds them for the walk. */
+  constructor(
+    private readonly pages: AsyncIterator<SearchPage>,
+    private readonly hold: (rows: readonly FileEntry[], after: PageOrder) => FileBatch | null,
+  ) {}
+
+  /** Take the next page, the first before the walk begins. A failure closes the index. */
+  async turn(): Promise<void> {
+    try {
+      const next = await this.pages.next()
+      const { rows, last } = next.done === true ? { rows: [], last: true } : next.value
+      this.page = this.hold(rows, this.order)
+      this.names = [...(this.page?.paths ?? [])]
+      this.at = 0
+      if (last) this.end()
+    } catch (error) {
+      await this.close()
+      throw error
+    }
+  }
+
+  /** Whether the first page named nothing. */
+  get empty(): boolean {
+    return this.head === null
+  }
+
+  /** The next path the walk has to take from this page. */
+  private get head(): string | null {
+    return this.names[this.at] ?? null
+  }
+
+  /** The page holding `path`, null for a file the ordinary reads must answer. */
+  batchFor(path: PathSpec): FileBatch | null {
+    return this.page?.paths.has(path.virtual) === true ? this.page : null
+  }
+
+  async stat(path: PathSpec): Promise<FileStat | null> {
+    if (path.virtual === this.folder) {
+      return new FileStat({
+        name: path.virtual.slice(path.virtual.lastIndexOf('/') + 1),
+        type: FileType.DIRECTORY,
+      })
+    }
+    return (await this.batchFor(path)?.stat(path)) ?? null
+  }
+
+  private async peek(): Promise<string | null> {
+    while (this.head === null && !this.ended) await this.turn()
+    return this.head
+  }
+
+  /**
+   * The names this page holds in the folder the walk enters that sort no
+   * later than `last`, which `rg` needs before the folder's first file: they
+   * can hold ignore rules. A name the next page holds comes too late.
+   */
+  async namesUpTo(folder: string, last: string): Promise<readonly string[]> {
+    const prefix = folder === '/' ? '/' : rstripSlash(folder) + '/'
+    const names = new Set<string>()
+    await this.peek()
+    for (let at = this.at; at < this.names.length; at += 1) {
+      const path = this.names[at] ?? ''
+      if (!path.startsWith(prefix) || compareComponents(path, prefix + last) > 0) break
+      names.add(prefix + (path.slice(prefix.length).split('/')[0] ?? ''))
+    }
+    return [...names]
+  }
+
+  /** The entries of one folder the walk enters, as the pages reach them. */
+  async *children(folder: string): AsyncGenerator<string> {
+    const prefix = folder === '/' ? '/' : rstripSlash(folder) + '/'
+    let last: string | null = null
+    for (;;) {
+      const head = await this.peek()
+      if (head?.startsWith(prefix) !== true) return
+      const end = head.indexOf('/', prefix.length)
+      const child = end < 0 ? head : head.slice(0, end)
+      if (end < 0 || child === last) this.at += 1
+      if (child === last) continue
+      this.folder = end < 0 ? null : child
+      last = child
+      yield child
+    }
+  }
+
+  async close(): Promise<void> {
+    await closeQuietly(this.pages)
+    this.end()
   }
 }

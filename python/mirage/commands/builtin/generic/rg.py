@@ -10,6 +10,7 @@ from collections.abc import (
     Callable,
     Mapping,
     Sequence,
+    Set,
 )
 from contextlib import suppress
 from functools import partial
@@ -20,8 +21,10 @@ from mirage.commands.builtin.grep_pattern import (
     resolve_pattern,
 )
 from mirage.commands.builtin.grep_pushdown import (
+    EnterFolder,
     SearchBinding,
     compiled_hints,
+    list_folder,
     rg_originals,
 )
 from mirage.commands.builtin.grep_scan import exit_code_for
@@ -89,7 +92,7 @@ from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import is_confirmed_missing, walk_refusal
-from mirage.errors.types import WalkLimitError
+from mirage.errors.types import SearchIndexError, WalkLimitError
 from mirage.io.errors import PipeClosed
 from mirage.io.stream import OutputStream, close_quietly, yield_bytes
 from mirage.io.types import (
@@ -830,8 +833,9 @@ async def rg_generic(
         pat = open_rg(pattern, never_match, f)
 
     try:
-        refused_operands: frozenset[str] = frozenset()
+        refused_operands: Set[str] = frozenset()
         refusals: Mapping[str, str] | None = None
+        enter: EnterFolder = list_folder
         retained_read = None
         unpruned = None
         if binding is not None:
@@ -861,6 +865,7 @@ async def rg_generic(
             refusals = inputs.refusals
             retained_read = inputs.retained_read
             unpruned = inputs.unpruned
+            enter = inputs.enter
         if not paths:
             # A line that names no path searches a piped stdin as an
             # implicit `-` operand, so -l, -H, -c and context answer as they
@@ -914,6 +919,7 @@ async def rg_generic(
             stat_fn: Callable[[str], Awaitable[FileStat]],
             warnings: list[str],
             notes: list[str],
+            enter: EnterFolder = list_folder,
         ) -> AsyncIterator[Haystack]:
             return haystacks(
                 paths,
@@ -934,6 +940,7 @@ async def rg_generic(
                 width=None
                 if concurrent_reads is None
                 else lambda path: concurrent_reads(path.virtual),
+                enter=enter,
             )
 
         async def holds_files(
@@ -955,7 +962,7 @@ async def rg_generic(
             finally:
                 await close_quietly(every)
 
-        found = files_found(operand_readdir, st, warnings, notes)
+        found = files_found(operand_readdir, st, warnings, notes, enter)
         if f.sort not in (None, "none") and not (
             f.sort == "path" and not f.sort_reverse
         ):
@@ -1348,9 +1355,10 @@ async def haystacks(
     operand_readdir: Callable[[str], Awaitable[list[str]]] | None = None,
     visit: Callable[[int, str], bool] | None = None,
     operand_origin: Callable[[PathSpec], PathSpec | None] | None = None,
-    refused_operands: frozenset[str] = frozenset(),
+    refused_operands: Set[str] = frozenset(),
     refusals: Mapping[str, str] | None = None,
     width: Callable[[PathSpec], int] | None = None,
+    enter: EnterFolder = list_folder,
 ) -> AsyncIterator[Haystack]:
     """Every input the line searches, in order: a stdin operand, a named
     file as itself whatever the filters say, and a directory walked.
@@ -1378,13 +1386,14 @@ async def haystacks(
             the walk applies mount boundaries. None uses ``rd``.
         visit (Callable | None): whether this operand's walk may enter a path.
         operand_origin (Callable | None): the operand before link resolution.
-        refused_operands (frozenset[str]): operands to refuse only if they
+        refused_operands (Set[str]): operands to refuse only if they
             resolve to directories requiring a scan.
         refusals (Mapping[str, str] | None): directory operands whose
             mount refused the search, each with the mount's message,
             reported as ripgrep reports a directory it cannot read.
         width (Callable | None): how many operands the mount serving one is
             asked about together, None for one at a time.
+        enter (EnterFolder): takes the walk into a directory operand.
     """
     # ripgrep holds one path that is not a directory to one thread, as it
     # does -j1 and a sort; every other line runs its parallel walker.
@@ -1409,13 +1418,15 @@ async def haystacks(
             ahead.append(entry)
             warnings.extend(said)
 
-    def walks(p: PathSpec, entry: tuple[FileStat | None, bool]) -> bool:
-        return (
-            entry[1]
-            and not (refusals and p.virtual in refusals)
-            and p.virtual not in refused_operands
-        )
-
+    # The operands ``stacks`` holds the root rules of, as settled before the
+    # walk: a folder can still be refused when the walk reaches it.
+    rooted = [
+        entry is not None
+        and entry[1]
+        and not (refusals and p.virtual in refusals)
+        and p.virtual not in refused_operands
+        for p, entry in zip(paths, ahead or (), strict=ahead is not None)
+    ]
     ignore = None if reader is None else (f.ignore_sources, reader)
     stacks: AsyncIterator[IgnoreStack] | None = None
     if ahead is not None and reader is not None and visit is None:
@@ -1428,11 +1439,7 @@ async def haystacks(
             )
 
         stacks = glob_level(
-            [
-                p
-                for p, entry in zip(paths, ahead, strict=True)
-                if entry is not None and walks(p, entry)
-            ],
+            [p for p, walked in zip(paths, rooted, strict=True) if walked],
             above,
             None if f.quiet else width,
         )
@@ -1453,6 +1460,12 @@ async def haystacks(
         if not is_dir:
             yield Haystack(p.virtual, p.raw_path, known, p)
             continue
+        stack = (
+            await anext(stacks)
+            if stacks is not None and rooted[index]
+            else None
+        )
+        paged = await enter(p.virtual)
         if refusals and p.virtual in refusals:
             warnings.append(f"rg: {p.raw_path}: {refusals[p.virtual]}")
             continue
@@ -1489,13 +1502,16 @@ async def haystacks(
             logical_root=None
             if original is None
             else original.dotted or original.virtual,
-            stack=None if stacks is None else await anext(stacks),
+            stack=stack,
+            paged=paged,
         )
         try:
             async for hit in walked:
                 yield hit
                 if p.virtual in stopped:
                     break
+        except SearchIndexError as exc:
+            warnings.append(f"rg: {p.raw_path}: {exc}")
         finally:
             await close_quietly(walked)
 

@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterable
 
 from mirage.commands.errors import UsageError
 from mirage.errors.classify import classify
@@ -78,6 +78,16 @@ async def before_full_walk(
         if classify(exc) not in _REPORTED_BY_WALK:
             raise
         logger.debug("walk guard at %s: %s", path.virtual, exc)
+
+
+async def each_entry(entries: Iterable[str]) -> AsyncGenerator[str, None]:
+    """A folder's listing, handed over as a search index's pages are.
+
+    Args:
+        entries (Iterable[str]): the listing.
+    """
+    for entry in entries:
+        yield entry
 
 
 async def depth_first[T](walk: Nested[T]) -> AsyncGenerator[T, None]:

@@ -211,6 +211,8 @@ interface MountSpecJson {
   answers_empty_texts?: boolean
   // The message an index refuses a search with no texts by.
   refuse_search?: string
+  // The folder whose search fails with `index went away`.
+  fail_search?: string
   generated_files?: number
   cache_reads?: boolean
   // Names, spelled as `files` spells them, whose stat and read fail the
@@ -902,6 +904,7 @@ class IndexedRAMVFS extends RAMVFS {
   private readonly inlineCap: number
   private readonly answersEmptyTexts: boolean
   private readonly refuseSearch: string | undefined
+  private readonly failSearch: string | undefined
   readonly asked: string[] = []
   readonly results = { search_hits: 0, batch_files: 0, tree_entries: 0 }
 
@@ -914,6 +917,7 @@ class IndexedRAMVFS extends RAMVFS {
     this.inlineCap = spec.inline_cap ?? Infinity
     this.answersEmptyTexts = spec.answers_empty_texts ?? false
     this.refuseSearch = spec.refuse_search
+    this.failSearch = spec.fail_search
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
@@ -971,6 +975,7 @@ class IndexedRAMVFS extends RAMVFS {
     const mode = flags ? ` -${flags}` : ''
     this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|') || '*'}`)
     if (texts.length === 0 && this.refuseSearch !== undefined) throw new Error(this.refuseSearch)
+    if (scope.virtual === this.failSearch) throw new Error('index went away')
     if (
       (texts.length === 0 && !this.answersEmptyTexts) ||
       scope.virtual === this.declineSearch ||
