@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { idBytes } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
-import { authenticate, baseFor, onlyQuery, requireIds, requireWrite, tableOf } from './access.ts'
+import { authenticate, baseFor, recordOf, requireIds, requireWrite, tableOf } from './access.ts'
 import type { Principal } from './access.ts'
 import { COMPUTED, coerce, renderRecord } from './cells.ts'
 import type { WriteCtx } from './cells.ts'
@@ -25,28 +26,37 @@ import type { FieldRow, RecordRow, TableRow, World } from './store.ts'
 import {
   apiError,
   badRecords,
+  badUpdate,
   bodyBool,
   bodyOf,
   deleteNotFound,
   guard,
   invalidRequest,
   isId,
-  isListKey,
   listParam,
-  modelNotFound,
+  noFields,
   ok,
   onlyKeys,
   refuse,
   rowDoesNotExist,
+  twiceInBatch,
   unknownField,
 } from './wire.ts'
 import type { JsonObject } from './wire.ts'
 import { arr, isObject } from '../../engine/index.ts'
 
-// Ids a write creates: the kind, `New`, and the run's counter for that kind,
-// so the first record a run creates is recNew00000000001 on either host.
+const ID_LETTERS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+
+// The id of the nth of its kind a run creates: the kind and 14 letters and
+// digits, as `rec560UJdUtocSouk` in Airtable's docs, the same on either host.
+// `from` draws it from something other than the kind.
+export function mintedId(kind: string, n: number, from = kind): string {
+  const body = [...idBytes(from, n).subarray(0, 14)].map((byte) => ID_LETTERS[byte % 62])
+  return `${kind}${body.join('')}`
+}
+
 export function mintId(ctx: Ctx, kind: string): string {
-  return `${kind}New${String(ctx.minter.next(kind)).padStart(11, '0')}`
+  return mintedId(kind, ctx.minter.next(kind))
 }
 
 // The field types a performUpsert may merge on, which is the vendor's list:
@@ -64,7 +74,10 @@ const MERGEABLE = new Set([
   'singleSelect',
   'multipleSelects',
   'date',
+  'dateTime',
 ])
+
+type Changes = Record<string, JsonValue | undefined>
 
 interface Batch {
   ctx: Ctx
@@ -78,6 +91,13 @@ interface Batch {
 // write's own time, so a write reads the clock once whether or not a webhook
 // is listening.
 async function persist(b: Batch, stamp: string): Promise<void> {
+  for (const table of b.world.tables) {
+    for (const rec of table.records) {
+      if (rec.createdTime !== '') continue
+      rec.createdTime = seconds(stamp)
+      if (Object.keys(rec.cells).length > 0) rec.modifiedTime = rec.createdTime
+    }
+  }
   await saveWorld(b.ctx.sql, b.world)
   const changes: TableChanges = {}
   for (const table of b.world.tables) {
@@ -104,12 +124,18 @@ async function openBatch(ctx: Ctx, who: Principal, typecast: boolean): Promise<B
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
   const table = tableOf(world, ctx.params.table ?? '')
   requireWrite(world)
+  const create = (linked: TableRow, cells: JsonObject): RecordRow => newRecord(ctx, linked, cells)
   return {
     ctx,
     world,
     table,
-    w: { world, typecast, mint: (kind) => mintId(ctx, kind), seeding: false },
+    w: { world, typecast, mint: (kind) => mintId(ctx, kind), create, seeding: false, lost: false },
   }
+}
+
+// Whole seconds, as live Airtable stamps a record.
+function seconds(now: string): string {
+  return `${now.slice(0, 19)}.000Z`
 }
 
 function linkIds(v: JsonValue | undefined): string[] {
@@ -117,7 +143,7 @@ function linkIds(v: JsonValue | undefined): string[] {
 }
 
 function touch(rec: RecordRow, now: string): void {
-  rec.modifiedTime = now
+  rec.modifiedTime = seconds(now)
   if (rec.state === 'clean') rec.state = 'dirty'
 }
 
@@ -170,31 +196,28 @@ function syncInverse(
   }
 }
 
-// The cells a record will hold after this write, validated but not applied.
-// PATCH starts from what the record holds; PUT starts from nothing but the
-// computed cells, so every writable field the request leaves out is cleared.
-function prepare(
-  b: Batch,
-  before: JsonObject,
-  fields: JsonObject,
-  destructive: boolean,
-): JsonObject {
-  const next: JsonObject = {}
-  for (const [key, value] of Object.entries(before)) {
-    const field = fieldById(b.table, key)
-    if (!destructive || (field !== undefined && COMPUTED.has(field.type))) next[key] = value
+// The cells a write changes, undefined to clear one, validated but not applied.
+// They are no whole record: a link in the same request may change another cell
+// of it first. PUT clears every writable field the request leaves out, also one
+// that such a link fills.
+function prepare(b: Batch, before: JsonObject, fields: JsonObject, destructive: boolean): Changes {
+  const changes: Changes = {}
+  for (const field of destructive ? b.table.fields : []) {
+    if (!COMPUTED.has(field.type)) changes[field.id] = undefined
   }
   for (const [key, value] of Object.entries(fields)) {
     const field = fieldByRef(b.table, key) ?? refuse(unknownField(key))
-    const stored = coerce(b.w, field, value, before[field.id])
-    if (stored === undefined) delete next[field.id]
-    else next[field.id] = stored
+    changes[field.id] = coerce(b.w, field, value, before[field.id])
   }
-  return next
+  return changes
 }
 
-function commit(b: Batch, rec: RecordRow, next: JsonObject, now: string): void {
+function commit(b: Batch, rec: RecordRow, changes: Changes, now: string): void {
   const before = rec.cells
+  const next: JsonObject = {}
+  for (const [key, value] of Object.entries({ ...before, ...changes })) {
+    if (value !== undefined) next[key] = value
+  }
   rec.cells = next
   for (const field of b.table.fields) {
     if (field.type === 'multipleRecordLinks') {
@@ -204,75 +227,90 @@ function commit(b: Batch, rec: RecordRow, next: JsonObject, now: string): void {
   if (!sameCells(before, next)) touch(rec, now)
 }
 
-function newRecord(b: Batch, now: string): RecordRow {
-  const seq = b.table.records.reduce((m, r) => Math.max(m, r.seq), -1) + 1
+// A record not yet stamped, which persist() does. One made with no cell has not
+// been modified, and shows no such time.
+function newRecord(ctx: Ctx, table: TableRow, cells: JsonObject = {}): RecordRow {
   const rec: RecordRow = {
-    id: mintId(b.ctx, 'rec'),
-    tableId: b.table.id,
-    createdTime: now,
-    modifiedTime: now,
-    autoNumber: b.table.autoNumberNext,
-    cells: {},
-    seq,
+    id: mintId(ctx, 'rec'),
+    tableId: table.id,
+    createdTime: '',
+    modifiedTime: '',
+    autoNumber: table.autoNumberNext,
+    cells,
+    seq: table.records.reduce((m, r) => Math.max(m, r.seq), -1) + 1,
     state: 'new',
   }
-  b.table.autoNumberNext += 1
-  b.table.dirty = true
-  b.table.records.push(rec)
+  table.autoNumberNext += 1
+  table.dirty = true
+  table.records.push(rec)
   return rec
+}
+
+// A write that lost an attachment says so beside what it made.
+function written(b: Batch, body: JsonObject): Reply {
+  if (!b.w.lost) return ok(body)
+  const details = { message: 'partialSuccess', reasons: ['attachmentsFailedUploading'] }
+  return ok({ ...body, details })
 }
 
 function render(b: Batch, recs: RecordRow[], byId: boolean): JsonValue[] {
   return recs.map((rec) => renderRecord(b.world, b.table, rec, byId))
 }
 
-function fieldsOf(value: JsonValue | undefined, kind: 'create' | 'update'): JsonObject {
-  return isObject(value) ? value : refuse(badRecords(kind))
+function limited(n: number, done: string): void {
+  if (n <= MAX_BATCH) return
+  const most = `A maximum of ${String(MAX_BATCH)} records can be ${done} per request`
+  refuse(badRecords(`${most} but you have provided ${String(n)}.`))
+}
+
+function listed(value: JsonValue | undefined, done: string): JsonValue[] {
+  if (!Array.isArray(value)) return refuse(invalidRequest())
+  if (value.length === 0) return refuse(badRecords('At least one record is required.'))
+  limited(value.length, done)
+  return value
+}
+
+function fieldsOf(body: JsonObject): JsonObject {
+  if (body.fields === undefined) return refuse(noFields())
+  return isObject(body.fields) ? body.fields : refuse(invalidRequest())
 }
 
 export const createRecords = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
-  onlyQuery(ctx, () => false)
   const body = bodyOf(ctx)
   onlyKeys(body, ['records', 'fields', 'typecast', 'returnFieldsByFieldId'], invalidRequest)
   const typecast = bodyBool(body.typecast)
   const byId = bodyBool(body.returnFieldsByFieldId)
-  let single = false
-  let specs: JsonObject[]
-  if (body.records !== undefined && body.records !== null) {
-    const list = body.records
-    if (
-      !Array.isArray(list) ||
-      list.length === 0 ||
-      list.length > MAX_BATCH ||
-      body.fields !== undefined
-    ) {
-      return refuse(badRecords('create'))
-    }
-    specs = list.map((item) => {
-      if (!isObject(item) || Object.keys(item).some((k) => k !== 'fields')) {
-        return refuse(badRecords('create'))
-      }
-      return fieldsOf(item.fields, 'create')
-    })
-  } else if (body.fields !== undefined) {
-    single = true
-    specs = [fieldsOf(body.fields, 'create')]
-  } else {
-    return refuse(badRecords('create'))
+  const single = body.records === undefined || body.records === null
+  if (!single && body.fields !== undefined) {
+    return refuse(
+      apiError(
+        422,
+        'MUTUALLY_EXCLUSIVE_PROPERTIES',
+        'The "records" and "fields" properties cannot be used at the same time.',
+      ),
+    )
   }
+  const specs = single
+    ? [fieldsOf(body)]
+    : listed(body.records, 'created').map((item) => {
+        if (!isObject(item)) return refuse(invalidRequest())
+        onlyKeys(item, ['fields'], invalidRequest)
+        return fieldsOf(item)
+      })
   const b = await openBatch(ctx, who, typecast)
   const prepared = specs.map((fields) => prepare(b, {}, fields, false))
   const now = ctx.clock.nowIso()
   const created = prepared.map((next) => {
-    const rec = newRecord(b, now)
+    const rec = newRecord(b.ctx, b.table)
     commit(b, rec, next, now)
     return rec
   })
   await persist(b, now)
   const out = render(b, created, byId)
-  return ok(single ? (out[0] ?? null) : { records: out })
+  const [first] = out
+  return written(b, single && isObject(first) ? first : { records: out })
 })
 
 interface UpdateSpec {
@@ -281,21 +319,37 @@ interface UpdateSpec {
 }
 
 function mergeFields(b: Batch, refs: string[]): FieldRow[] {
-  return refs.map((ref) => {
-    const field = fieldByRef(b.table, ref) ?? refuse(unknownField(ref))
-    if (COMPUTED.has(field.type) || !MERGEABLE.has(field.type)) return refuse(invalidRequest())
-    return field
-  })
+  const fields = refs.map((ref) => fieldByRef(b.table, ref) ?? refuse(unknownField(ref)))
+  if (new Set(fields).size < fields.length) {
+    return refuse(apiError(400, 'BAD_REQUEST', 'The provided fields to merge on must be unique'))
+  }
+  if (!fields.every((field) => MERGEABLE.has(field.type))) {
+    return refuse(
+      apiError(
+        422,
+        'UNSUPPORTED_FIELD_TYPE_TO_UPSERT',
+        'The provided fields to merge on have unsupported types',
+      ),
+    )
+  }
+  return fields
 }
 
-// The existing records an upsert's incoming record is the same record as:
-// every merge field's value, normalized the way the write would store it,
-// equal to the record's cell.
+function badMerge(message: string): Reply {
+  return apiError(422, 'INVALID_VALUE_FOR_COLUMN', message)
+}
+
+// The existing records an upsert's incoming record is the same record as: every
+// merge field's value equal, as it was sent, to the record's cell. An empty one
+// is equal to none, and in live Airtable neither is a date with a time.
 function matchesOf(b: Batch, merge: FieldRow[], fields: JsonObject): RecordRow[] {
   const wanted = merge.map((field) => {
     const entry = Object.entries(fields).find(([key]) => fieldByRef(b.table, key)?.id === field.id)
-    return entry === undefined ? undefined : coerce(b.w, field, entry[1], undefined)
+    if (entry === undefined) return refuse(badMerge('Record must include columns to merge on'))
+    const empty = coerce(b.w, field, entry[1], undefined) === undefined
+    return empty || field.type === 'dateTime' ? undefined : entry[1]
   })
+  if (wanted.includes(undefined)) return []
   return b.table.records.filter((rec) =>
     merge.every((field, i) => canon(rec.cells[field.id]) === canon(wanted[i])),
   )
@@ -304,7 +358,6 @@ function matchesOf(b: Batch, merge: FieldRow[], fields: JsonObject): RecordRow[]
 async function updateMany(ctx: Ctx, destructive: boolean): Promise<Reply> {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
-  onlyQuery(ctx, () => false)
   const body = bodyOf(ctx)
   onlyKeys(body, ['records', 'typecast', 'returnFieldsByFieldId', 'performUpsert'], invalidRequest)
   const typecast = bodyBool(body.typecast)
@@ -315,62 +368,60 @@ async function updateMany(ctx: Ctx, destructive: boolean): Promise<Reply> {
     if (!isObject(upsert)) return refuse(invalidRequest())
     onlyKeys(upsert, ['fieldsToMergeOn'], invalidRequest)
     const refs = upsert.fieldsToMergeOn
-    if (
-      !Array.isArray(refs) ||
-      refs.length < 1 ||
-      refs.length > 3 ||
-      !refs.every((r) => typeof r === 'string')
-    ) {
+    if (!Array.isArray(refs) || !refs.every((r) => typeof r === 'string')) {
       return refuse(invalidRequest())
+    }
+    if (refs.length < 1 || refs.length > 3) {
+      // The stray brace is live Airtable's.
+      const message =
+        refs.length < 1
+          ? 'At least one field to merge on for upsert is required.'
+          : 'Exceeded the maximum number of fields to merge on of 3.}'
+      return refuse(apiError(422, 'INVALID_FIELDS_TO_MERGE_ON_FOR_UPSERT', message))
     }
     mergeOn = refs as string[]
   }
-  const list = body.records
-  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_BATCH) {
-    return refuse(badRecords('update'))
-  }
+  const list = listed(body.records, mergeOn === null ? 'updated' : 'created or updated')
   const specs: UpdateSpec[] = list.map((item) => {
     if (!isObject(item) || Object.keys(item).some((k) => k !== 'id' && k !== 'fields')) {
-      return refuse(badRecords('update'))
+      return refuse(badUpdate())
     }
-    const fields = fieldsOf(item.fields, 'update')
+    const fields = isObject(item.fields) ? item.fields : refuse(badUpdate())
     if (item.id === undefined && mergeOn !== null) return { id: undefined, fields }
-    if (typeof item.id !== 'string' || !isId('rec', item.id)) return refuse(badRecords('update'))
+    if (typeof item.id !== 'string' || !isId('rec', item.id)) return refuse(badUpdate())
     return { id: item.id, fields }
   })
   const b = await openBatch(ctx, who, typecast)
   const merge = mergeOn === null ? [] : mergeFields(b, mergeOn)
   // Every target is decided and every cell validated before anything is
-  // applied, so a refusal part way through leaves the world as it was. A
-  // record named twice sees its first update when its second is prepared.
-  const planned = new Map<string, JsonObject>()
-  const steps: Array<{ rec: RecordRow | null; next: JsonObject }> = specs.map((spec) => {
-    let rec: RecordRow | null
-    if (spec.id !== undefined) {
-      rec = recordIn(b.table, spec.id) ?? refuse(rowDoesNotExist(spec.id))
-    } else {
-      const found = matchesOf(b, merge, spec.fields)
-      if (found.length > 1) {
-        return refuse(
-          apiError(
-            422,
-            'INVALID_RECORDS',
-            'More than one existing record matches the fieldsToMergeOn values of a record in the request',
-          ),
-        )
-      }
-      rec = found[0] ?? null
+  // applied, so a refusal part way through leaves the world as it was.
+  const taken = new Set<string>()
+  const ids = specs.flatMap((spec) => spec.id ?? [])
+  if (new Set(ids).size < ids.length) return refuse(twiceInBatch())
+  // Every match comes first: live Airtable matches no record a link by name makes here.
+  const matches = specs.map((spec) =>
+    spec.id === undefined
+      ? matchesOf(b, merge, spec.fields)
+      : [recordIn(b.table, spec.id) ?? refuse(rowDoesNotExist(spec.id))],
+  )
+  const steps: Array<{ rec: RecordRow | null; next: Changes }> = specs.map((spec, i) => {
+    const found = matches[i] ?? []
+    if (found.length > 1) {
+      return refuse(badMerge('Cannot update more than one record for fields to merge on'))
     }
-    const before = rec === null ? {} : (planned.get(rec.id) ?? rec.cells)
-    const next = prepare(b, before, spec.fields, destructive && rec !== null)
-    if (rec !== null) planned.set(rec.id, next)
+    const rec = found[0] ?? null
+    const next = prepare(b, rec?.cells ?? {}, spec.fields, destructive && rec !== null)
+    // Two new records an upsert would merge into one are one record too.
+    const key = rec?.id ?? canon(merge.map((field) => next[field.id] ?? null))
+    if (taken.has(key)) return refuse(twiceInBatch())
+    taken.add(key)
     return { rec, next }
   })
   const now = ctx.clock.nowIso()
   const created: string[] = []
   const updated: string[] = []
   const touched = steps.map((step) => {
-    const rec = step.rec ?? newRecord(b, now)
+    const rec = step.rec ?? newRecord(b.ctx, b.table)
     commit(b, rec, step.next, now)
     if (step.rec === null) created.push(rec.id)
     else updated.push(rec.id)
@@ -382,7 +433,7 @@ async function updateMany(ctx: Ctx, destructive: boolean): Promise<Reply> {
     out.createdRecords = created
     out.updatedRecords = updated
   }
-  return ok(out)
+  return written(b, out)
 }
 
 export const patchRecords = guard((ctx: Ctx) => updateMany(ctx, false))
@@ -394,19 +445,18 @@ async function updateOne(ctx: Ctx, destructive: boolean): Promise<Reply> {
     ['record', 'rec'],
   ])
   const who = await authenticate(ctx)
-  onlyQuery(ctx, () => false)
   const body = bodyOf(ctx)
   onlyKeys(body, ['fields', 'typecast', 'returnFieldsByFieldId'], invalidRequest)
   const typecast = bodyBool(body.typecast)
   const byId = bodyBool(body.returnFieldsByFieldId)
-  const fields = isObject(body.fields) ? body.fields : refuse(invalidRequest())
-  const b = await openBatch(ctx, who, typecast)
-  const rec = recordIn(b.table, ctx.params.record ?? '') ?? refuse(modelNotFound())
-  const next = prepare(b, rec.cells, fields, destructive)
+  const batch = await openBatch(ctx, who, typecast)
+  const { table, rec } = recordOf(ctx, batch.world)
+  const b = { ...batch, table }
+  const next = prepare(b, rec.cells, fieldsOf(body), destructive)
   const now = ctx.clock.nowIso()
   commit(b, rec, next, now)
   await persist(b, now)
-  return ok(renderRecord(b.world, b.table, rec, byId))
+  return written(b, renderRecord(b.world, b.table, rec, byId))
 }
 
 export const patchRecord = guard((ctx: Ctx) => updateOne(ctx, false))
@@ -437,13 +487,18 @@ function remove(b: Batch, recs: RecordRow[], now: string): void {
 export const deleteRecords = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
-  onlyQuery(ctx, (key) => isListKey(key, 'records'))
-  const ids = [...new Set(listParam(ctx.query, 'records') ?? [])]
-  if (ids.length === 0 || ids.length > MAX_BATCH || !ids.every((id) => isId('rec', id))) {
-    return refuse(badRecords('delete'))
+  const ids = ctx.query.has('records') ? [] : (listParam(ctx.query, 'records') ?? [])
+  if (ids.length === 0) {
+    return refuse(badRecords('"records" must be a non-empty array of record IDs.'))
   }
+  limited(ids.length, 'deleted')
+  const bad = ids.find((id) => !isId('rec', id))
+  if (bad !== undefined) return refuse(badRecords(`"${bad}" is not a valid record ID.`))
   const b = await openBatch(ctx, who, false)
   const recs = ids.map((id) => recordIn(b.table, id) ?? refuse(deleteNotFound(id)))
+  if (new Set(ids).size < ids.length) {
+    return refuse(badRecords('The "records" parameter cannot contain duplicates.'))
+  }
   const now = ctx.clock.nowIso()
   remove(b, recs, now)
   await persist(b, now)
@@ -456,9 +511,9 @@ export const deleteRecord = guard(async (ctx: Ctx): Promise<Reply> => {
     ['record', 'rec'],
   ])
   const who = await authenticate(ctx)
-  onlyQuery(ctx, () => false)
-  const b = await openBatch(ctx, who, false)
-  const rec = recordIn(b.table, ctx.params.record ?? '') ?? refuse(modelNotFound())
+  const batch = await openBatch(ctx, who, false)
+  const { table, rec } = recordOf(ctx, batch.world)
+  const b = { ...batch, table }
   const now = ctx.clock.nowIso()
   remove(b, [rec], now)
   await persist(b, now)

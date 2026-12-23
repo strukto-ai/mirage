@@ -101,8 +101,12 @@ function convertBase(world: World): void {
     world,
     typecast: false,
     seeding: true,
+    lost: false,
     mint: () => {
       throw new SeedError('airtable fixture: a fixture cell may not mint an id')
+    },
+    create: () => {
+      throw new SeedError('airtable fixture: a fixture cell may not create a record')
     },
   }
   for (const table of world.tables) {

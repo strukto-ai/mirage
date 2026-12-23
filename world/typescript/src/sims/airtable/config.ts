@@ -21,8 +21,8 @@ import { parseConfig, schemaBeside } from '../../engine/index.ts'
 // gives every caller its own SQLite file; the tenant column is still here
 // because it is what makes a fresh run a copy of an already-seeded template.
 //
-// mintSharing is per kind so a created record and a created comment each
-// count from 1 (recNew00000000001, comNew00000000001) whatever the other did.
+// mintSharing is per kind so a created record's id does not depend on how many
+// comments were made before it.
 export const config = parseConfig({
   service: 'airtable',
   schema: schemaBeside(import.meta.url),
@@ -32,7 +32,8 @@ export const config = parseConfig({
 })
 
 export const MAX_PAGE_SIZE = 100
-export const MAX_BATCH = 10
+// Live Airtable's limit on 2026-12-23; its reference still says 10.
+export const MAX_BATCH = 25
 export const BASES_PAGE = 1000
 export const DEFAULT_PAGE_CAP = 100
 export const JSON_TYPE = 'application/json; charset=utf-8'

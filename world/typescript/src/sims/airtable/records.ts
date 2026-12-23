@@ -12,39 +12,50 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, isObject } from '../../engine/index.ts'
+import { all, exec, isObject, one } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
-import { authenticate, baseFor, onlyQuery, requireIds, tableOf } from './access.ts'
-import { cellValue, compileIn, formulaInput, isEmpty, renderRecord, scalar } from './cells.ts'
+import { authenticate, baseFor, recordOf, requireIds, tableOf } from './access.ts'
+import { cellValue, compileIn, envOf, isEmpty, renderRecord, scalar } from './cells.ts'
 import { MAX_PAGE_SIZE } from './config.ts'
-import { FormulaSyntaxError, UnknownFieldsError, evaluate, truthy } from './formula.ts'
+import {
+  FormulaError,
+  FormulaSyntaxError,
+  UnknownFieldsError,
+  UnknownFunctionsError,
+  evaluate,
+  truthy,
+} from './formula.ts'
 import type { Compiled, FValue } from './formula.ts'
-import { fieldByRef, recordIn } from './store.ts'
+import type { AirtableIterator } from './rows.ts'
+import { fieldByRef, stringList } from './store.ts'
 import type { FieldRow, RecordRow, SortSpec, TableRow, World } from './store.ts'
 import {
   INVALID_FORMULA,
   badFormula,
   badOffset,
+  badPageSize,
   bodyBool,
-  bodyOf,
   boolParam,
   failedStateCheck,
   guard,
-  intParam,
   invalidRequest,
   isListKey,
+  iteratorGone,
+  listBodyOf,
   listParam,
-  modelNotFound,
-  offsetToken,
+  nullDirection,
+  numberParam,
+  offsetParts,
   ok,
   onlyKeys,
-  parseOffset,
   refuse,
-  resumeAt,
+  stringFormatArgs,
+  textParam,
   unknownField,
   viewNotFound,
 } from './wire.ts'
 import type { JsonObject } from './wire.ts'
+import { mintedId } from './writes.ts'
 
 export interface ListParams {
   pageSize: number | undefined
@@ -58,23 +69,37 @@ export interface ListParams {
   commentCount: boolean
 }
 
-const SCALAR_PARAMS = new Set([
+const BODY_KEYS = [
   'pageSize',
   'maxRecords',
   'offset',
   'view',
+  'fields',
+  'sort',
   'filterByFormula',
   'cellFormat',
   'timeZone',
   'userLocale',
   'returnFieldsByFieldId',
+  'recordMetadata',
   'includeDateDependencyMetadata',
-])
+]
 
-const SORT_KEY_RE = /^sort\[(\d+)\]\[(field|direction)\]$/
+const SORT_KEY_RE = /^sort\[(\d*)\]\[(field|direction)\]$/
 
-// Only `json` is served. `string` needs a time zone and locale to render
-// every field type as the UI would, which this sim does not model.
+// Decided ahead of the base, unlike every other parameter.
+function checkStringFormat(args: {
+  cellFormat?: JsonValue
+  timeZone?: JsonValue
+  userLocale?: JsonValue
+}): void {
+  if (args.cellFormat === 'string' && !(args.timeZone && args.userLocale)) {
+    refuse(stringFormatArgs())
+  }
+}
+
+// Only `json` is served. `string` needs every field type rendered as the UI
+// would for a time zone and locale, which this sim does not model.
 function checkCellFormat(raw: JsonValue | undefined): void {
   if (raw !== undefined && raw !== null && raw !== 'json') refuse(invalidRequest())
 }
@@ -85,20 +110,24 @@ function checkMetadata(values: readonly JsonValue[]): boolean {
 }
 
 function direction(raw: JsonValue | undefined): 'asc' | 'desc' {
-  if (raw === undefined || raw === null || raw === 'asc') return 'asc'
+  if (raw === undefined || raw === 'asc') return 'asc'
   if (raw === 'desc') return 'desc'
-  return refuse(invalidRequest())
+  return refuse(raw === null ? nullDirection() : invalidRequest())
 }
 
+// `sort[0][field]=`, or `sort[][field]=` for a single key. Any other spelling
+// is refused, and so is a slot that states the same half twice.
 function sortFromQuery(query: URLSearchParams): SortSpec[] | undefined {
   const slots = new Map<number, { field?: string; direction?: string }>()
   for (const [key, value] of query) {
+    if (key === 'sort' ? value === '' : !key.startsWith('sort[')) continue
     const m = SORT_KEY_RE.exec(key)
-    if (m === null) continue
+    if (m === null) return refuse(invalidRequest())
     const index = Number(m[1])
+    const half = m[2] === 'field' ? 'field' : 'direction'
     const slot = slots.get(index) ?? {}
-    if (m[2] === 'field') slot.field = value
-    else slot.direction = value
+    if (slot[half] !== undefined) return refuse(invalidRequest())
+    slot[half] = value
     slots.set(index, slot)
   }
   if (slots.size === 0) return undefined
@@ -110,41 +139,43 @@ function sortFromQuery(query: URLSearchParams): SortSpec[] | undefined {
     })
 }
 
-function queryParams(ctx: Ctx): ListParams {
-  const q = ctx.query
-  onlyQuery(
-    ctx,
-    (key) =>
-      SCALAR_PARAMS.has(key) ||
-      isListKey(key, 'fields') ||
-      isListKey(key, 'recordMetadata') ||
-      SORT_KEY_RE.test(key),
-  )
-  checkCellFormat(q.get('cellFormat') ?? undefined)
-  boolParam(q.get('includeDateDependencyMetadata'))
+// A list is `fields[]=`, `fields[0]=` or `fields=` twice over. One bare
+// `fields=Name` is no list and is refused, and `fields=` asks for every field
+// (live Airtable on 2026-12-22).
+function fieldsFromQuery(query: URLSearchParams): string[] | undefined {
+  const bare = query.getAll('fields')
+  const listed = [...query.keys()].some((key) => key.startsWith('fields['))
+  if (bare.length !== 1 || listed) return listParam(query, 'fields')
+  return bare[0] === '' ? undefined : refuse(invalidRequest())
+}
+
+function queryParams(q: URLSearchParams): ListParams {
+  checkCellFormat(textParam(q, 'cellFormat'))
+  for (const key of q.keys()) {
+    for (const name of ['fields', 'recordMetadata']) {
+      if (key.startsWith(`${name}[`) && !isListKey(key, name)) refuse(invalidRequest())
+    }
+  }
   return {
-    pageSize: intParam(q.get('pageSize'), 1, MAX_PAGE_SIZE),
-    maxRecords: intParam(q.get('maxRecords'), 1, Number.MAX_SAFE_INTEGER),
-    offset: q.get('offset') ?? undefined,
-    view: q.get('view') ?? undefined,
-    fields: listParam(q, 'fields'),
+    pageSize: numberParam(q, 'pageSize'),
+    maxRecords: numberParam(q, 'maxRecords'),
+    offset: textParam(q, 'offset'),
+    view: textParam(q, 'view'),
+    fields: fieldsFromQuery(q),
     sort: sortFromQuery(q),
-    filterByFormula: q.get('filterByFormula') ?? undefined,
-    byId: boolParam(q.get('returnFieldsByFieldId')) ?? false,
+    filterByFormula: textParam(q, 'filterByFormula'),
+    byId: boolParam(q.get('returnFieldsByFieldId')),
     commentCount: checkMetadata(listParam(q, 'recordMetadata') ?? []),
   }
 }
 
-function optInt(value: JsonValue | undefined, lo: number, hi: number): number | undefined {
+function optNumber(value: JsonValue | undefined): number | undefined {
   if (value === undefined || value === null) return undefined
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < lo || value > hi) {
-    return refuse(invalidRequest())
-  }
-  return value
+  return typeof value === 'number' ? value : refuse(invalidRequest())
 }
 
 function optStr(value: JsonValue | undefined): string | undefined {
-  if (value === undefined || value === null) return undefined
+  if (value === undefined || value === null || value === '') return undefined
   return typeof value === 'string' ? value : refuse(invalidRequest())
 }
 
@@ -157,11 +188,10 @@ function optStrings(value: JsonValue | undefined): string[] | undefined {
 }
 
 // POST .../listRecords: the same parameters, in a JSON body, for a formula or
-// field list too long for a URL.
-function bodyParams(ctx: Ctx): ListParams {
-  onlyQuery(ctx, () => false)
-  const body = bodyOf(ctx)
-  onlyKeys(body, [...SCALAR_PARAMS, 'fields', 'sort', 'recordMetadata'], invalidRequest)
+// field list too long for a URL. A type or a key the query would let pass is
+// refused here.
+function bodyParams(body: JsonObject): ListParams {
+  onlyKeys(body, BODY_KEYS, invalidRequest)
   checkCellFormat(body.cellFormat)
   optStr(body.timeZone)
   optStr(body.userLocale)
@@ -171,19 +201,23 @@ function bodyParams(ctx: Ctx): ListParams {
     if (!Array.isArray(body.sort)) return refuse(invalidRequest())
     sort = body.sort.map((item) => {
       if (!isObject(item) || typeof item.field !== 'string') return refuse(invalidRequest())
+      onlyKeys(item, ['field', 'direction'], invalidRequest)
       return { field: item.field, direction: direction(item.direction) }
     })
   }
+  const metadata = body.recordMetadata
   return {
-    pageSize: optInt(body.pageSize, 1, MAX_PAGE_SIZE),
-    maxRecords: optInt(body.maxRecords, 1, Number.MAX_SAFE_INTEGER),
+    pageSize: optNumber(body.pageSize),
+    maxRecords: optNumber(body.maxRecords),
     offset: optStr(body.offset),
     view: optStr(body.view),
     fields: optStrings(body.fields),
     sort,
     filterByFormula: optStr(body.filterByFormula),
     byId: bodyBool(body.returnFieldsByFieldId),
-    commentCount: checkMetadata(optStrings(body.recordMetadata) ?? []),
+    commentCount: checkMetadata(
+      typeof metadata === 'string' ? [metadata] : (optStrings(metadata) ?? []),
+    ),
   }
 }
 
@@ -194,19 +228,21 @@ function compileFilter(table: TableRow, src: string): Compiled {
     if (err instanceof UnknownFieldsError) {
       return refuse(badFormula(`Unknown field names: ${err.names.join(', ')}`))
     }
+    if (err instanceof UnknownFunctionsError) {
+      return refuse(badFormula(`Unknown function names: ${err.names.join(',')}`))
+    }
     if (err instanceof FormulaSyntaxError) return refuse(badFormula(INVALID_FORMULA))
     throw err
   }
 }
 
 function passes(world: World, table: TableRow, rec: RecordRow, formula: Compiled): boolean {
-  return truthy(
-    evaluate(formula, {
-      record: rec,
-      now: world.now,
-      value: (id) => formulaInput(world, table, rec, id, 1),
-    }),
-  )
+  try {
+    return truthy(evaluate(formula, envOf(world, table, rec)))
+  } catch (err: unknown) {
+    if (err instanceof FormulaError) return false
+    throw err
+  }
 }
 
 function choiceIndex(field: FieldRow, name: JsonValue): number {
@@ -250,6 +286,7 @@ function compareCells(
   return compareScalar(scalar(world, field, a, 1), scalar(world, field, b, 1))
 }
 
+// Records the keys leave tied stay in the order they came in.
 function sortRecords(
   world: World,
   table: TableRow,
@@ -267,7 +304,7 @@ function sortRecords(
       const d = compareCells(world, key.field, a.values[i], b.values[i])
       if (d !== 0) return key.desc ? -d : d
     }
-    return a.rec.seq - b.rec.seq
+    return 0
   })
   return decorated.map((d) => d.rec)
 }
@@ -285,18 +322,80 @@ async function commentCounts(ctx: Ctx, ids: string[]): Promise<Map<string, numbe
   return out
 }
 
+function byId(a: RecordRow, b: RecordRow): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
+// The order live Airtable leaves a `sort`'s ties in, up or down and through a
+// view or not: by the second a record was created in, then by its id, never the
+// row order a view shows (2026-12-23).
+function byCreation(rows: readonly RecordRow[]): RecordRow[] {
+  const second = (r: RecordRow): number => Math.floor(Date.parse(r.createdTime) / 1000)
+  return [...rows].sort((a, b) => second(a) - second(b) || byId(a, b))
+}
+
+// A listing under way: its records' ids in order, and the fields it shows.
+interface Listing {
+  ids: string[]
+  only: string[] | null
+}
+
+// The listing an offset goes on with, and how many of its records came before.
+function resume(ctx: Ctx, table: TableRow, raw: string): Listing & { start: number } {
+  const at = offsetParts(raw, 'rec') ?? refuse(badOffset(raw))
+  const row = one<AirtableIterator>(
+    ctx.sql,
+    'SELECT tenant, id, tableId, recordIds, fieldIds FROM AirtableIterator ' +
+      'WHERE tenant = ? AND id = ? AND tableId = ?',
+    ctx.tenant,
+    at.iterator,
+    table.id,
+  )
+  const ids = stringList(row?.recordIds ?? null) ?? []
+  const last = ids.indexOf(at.id)
+  if (row === null || last === -1) return refuse(iteratorGone('RECORDS'))
+  return { ids, only: stringList(row.fieldIds), start: last + 1 }
+}
+
+// Its id is drawn from what it holds, so a listing asked for again is kept once.
+// shortcut: kept until the run is reset, about 20 KB per 1,000 records; expire old
+// ones when a run lists large tables between thousands of writes.
+function keep(ctx: Ctx, table: TableRow, listing: Listing): string {
+  const recordIds = JSON.stringify(listing.ids)
+  const fieldIds = listing.only === null ? null : JSON.stringify(listing.only)
+  const id = mintedId('itr', 0, `${table.id} ${recordIds} ${String(fieldIds)}`)
+  exec(
+    ctx.sql,
+    'INSERT OR IGNORE INTO AirtableIterator (tenant, id, tableId, recordIds, fieldIds) ' +
+      'VALUES (?, ?, ?, ?, ?)',
+    ctx.tenant,
+    id,
+    table.id,
+    recordIds,
+    fieldIds,
+  )
+  return id
+}
+
 // One page of a table (or of a view), in this order:
 //   through a view, the table's own row order: the fixture's, with creates
 //     appended; with no view, record-id order, which live Airtable answers
-//     where its Grid view's order differs (MCP-Atlas's recorded list and
-//     search calls, replayed by integ/airtable_atlas.ts, and five live tables
-//     read on 2026-09-25 -- every one created in a single batch, so none of
-//     them tells id order from creation order)
+//     whatever order its records were created in or its Grid view shows
+//     (MCP-Atlas's recorded list and search calls, replayed by
+//     integ/airtable_atlas.ts, and a live table on 2026-12-22)
 //   minus what the view's filter drops, then what filterByFormula drops
 //   sorted by `sort`, else by the view's sort, else left in that order
-// A page holds min(pageSize, 100, the fixture's pageCap) records, and never
-// runs past maxRecords, after which no offset is handed out.
+//   cut at maxRecords, which a negative one counts from the end
+// A page holds min(pageSize, 100, the fixture's pageCap) records. A later page
+// goes on with the listing the first request made and reads only its own
+// pageSize, returnFieldsByFieldId and recordMetadata, though every parameter
+// is still checked. A record deleted since leaves its page one short, one that
+// no longer passes the filter stays, and one created since is not in it (live
+// Airtable on 2026-12-23).
 async function listPage(ctx: Ctx, world: World, table: TableRow, p: ListParams): Promise<Reply> {
+  const asked = p.pageSize ?? MAX_PAGE_SIZE
+  if (asked < 0 || asked > MAX_PAGE_SIZE) return refuse(badPageSize())
+  const held = p.offset === undefined ? null : resume(ctx, table, p.offset)
   const view =
     p.view === undefined
       ? undefined
@@ -307,98 +406,79 @@ async function listPage(ctx: Ctx, world: World, table: TableRow, p: ListParams):
             ? failedStateCheck()
             : viewNotFound(p.view),
         ))
-  const only =
-    p.fields === undefined
-      ? null
-      : new Set(p.fields.map((ref) => (fieldByRef(table, ref) ?? refuse(unknownField(ref))).id))
-  const sort = p.sort !== undefined && p.sort.length > 0 ? p.sort : (view?.sort ?? [])
-  const keys = sort.map((s) => ({
+  const sort = p.sort !== undefined && p.sort.length > 0 ? p.sort : undefined
+  const keys = (sort ?? view?.sort ?? []).map((s) => ({
     field: fieldByRef(table, s.field) ?? refuse(unknownField(s.field)),
     desc: s.direction === 'desc',
   }))
-  const formula =
-    p.filterByFormula === undefined || p.filterByFormula.trim() === ''
-      ? null
-      : compileFilter(table, p.filterByFormula)
-  const viewFilter = view?.filter ? compileIn(table, view.filter) : null
-  let rows: RecordRow[] =
-    view === undefined
-      ? [...table.records].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-      : table.records
-  if (viewFilter !== null) rows = rows.filter((r) => passes(world, table, r, viewFilter))
-  if (formula !== null) rows = rows.filter((r) => passes(world, table, r, formula))
-  if (keys.length > 0) rows = sortRecords(world, table, rows, keys)
-  let start = 0
-  if (p.offset !== undefined) {
-    const at = parseOffset(p.offset, 'rec') ?? refuse(badOffset(p.offset))
-    start = resumeAt(rows, at)
+  const only =
+    p.fields?.map((ref) => (fieldByRef(table, ref) ?? refuse(unknownField(ref))).id) ?? null
+  const formula = p.filterByFormula === undefined ? null : compileFilter(table, p.filterByFormula)
+  const fresh = (): Listing => {
+    const viewFilter = view?.filter ? compileIn(table, view.filter) : null
+    let rows: RecordRow[] = view === undefined ? [...table.records].sort(byId) : table.records
+    if (viewFilter !== null) rows = rows.filter((r) => passes(world, table, r, viewFilter))
+    if (formula !== null) rows = rows.filter((r) => passes(world, table, r, formula))
+    if (keys.length > 0) {
+      rows = sortRecords(world, table, sort === undefined ? rows : byCreation(rows), keys)
+    }
+    return { ids: rows.slice(0, p.maxRecords).map((r) => r.id), only }
   }
-  const end = Math.min(rows.length, p.maxRecords ?? Number.POSITIVE_INFINITY)
-  const size = Math.min(p.pageSize ?? MAX_PAGE_SIZE, MAX_PAGE_SIZE, world.pageCap)
-  const stop = Math.min(start + size, end)
-  const page = start < end ? rows.slice(start, stop) : []
+  const listing = held ?? fresh()
+  const byRecordId = new Map(table.records.map((r) => [r.id, r]))
+  const start = held?.start ?? 0
+  const stop = start + Math.min(asked, world.pageCap)
+  const slice = listing.ids.slice(start, stop)
+  const page = slice.flatMap((id) => byRecordId.get(id) ?? [])
   const counts = p.commentCount
     ? await commentCounts(
         ctx,
         page.map((r) => r.id),
       )
     : null
+  const shown = listing.only === null ? null : new Set(listing.only)
   const records: JsonValue[] = page.map((rec) => {
-    const out = renderRecord(world, table, rec, p.byId, only)
-    const n = counts?.get(rec.id) ?? 0
-    if (n > 0) out.commentCount = n
-    return out
+    const { fields = {}, ...head } = renderRecord(world, table, rec, p.byId, shown)
+    return counts === null
+      ? { ...head, fields }
+      : { ...head, commentCount: counts.get(rec.id) ?? 0, fields }
   })
   const body: JsonObject = { records }
-  const next = rows[stop]
-  if (stop < end && next !== undefined) body.offset = offsetToken(stop, next.id)
+  const last = slice.at(-1)
+  if (last !== undefined && stop < listing.ids.length) {
+    body.offset = `${keep(ctx, table, listing)}/${last}`
+  }
   return ok(body)
 }
 
 export const listRecordsGet = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
-  const params = queryParams(ctx)
+  checkStringFormat(Object.fromEntries(ctx.query))
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
-  return listPage(ctx, world, tableOf(world, ctx.params.table ?? ''), params)
+  const table = tableOf(world, ctx.params.table ?? '')
+  return listPage(ctx, world, table, queryParams(ctx.query))
 })
 
 export const listRecordsPost = guard(async (ctx: Ctx): Promise<Reply> => {
+  const body = listBodyOf(ctx)
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
-  const params = bodyParams(ctx)
+  checkStringFormat(body)
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
-  return listPage(ctx, world, tableOf(world, ctx.params.table ?? ''), params)
+  const table = tableOf(world, ctx.params.table ?? '')
+  return listPage(ctx, world, table, bodyParams(body))
 })
 
-// A record id the named table does not hold is looked for across the whole
-// base before it is refused, and answered with its own table's fields: the
-// vendor documents that fallback for this one endpoint.
 export const getRecord = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [
     ['base', 'app'],
     ['record', 'rec'],
   ])
   const who = await authenticate(ctx)
-  onlyQuery(ctx, (key) =>
-    [
-      'cellFormat',
-      'returnFieldsByFieldId',
-      'timeZone',
-      'userLocale',
-      'includeDateDependencyMetadata',
-    ].includes(key),
-  )
-  checkCellFormat(ctx.query.get('cellFormat') ?? undefined)
-  const byId = boolParam(ctx.query.get('returnFieldsByFieldId')) ?? false
+  checkStringFormat(Object.fromEntries(ctx.query))
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
-  const table = tableOf(world, ctx.params.table ?? '')
-  const id = ctx.params.record ?? ''
-  const home =
-    recordIn(table, id) === undefined
-      ? world.tables.find((t) => recordIn(t, id) !== undefined)
-      : table
-  const rec = home === undefined ? undefined : recordIn(home, id)
-  if (home === undefined || rec === undefined) return refuse(modelNotFound())
-  return ok(renderRecord(world, home, rec, byId))
+  const { table, rec } = recordOf(ctx, world)
+  checkCellFormat(textParam(ctx.query, 'cellFormat'))
+  return ok(renderRecord(world, table, rec, boolParam(ctx.query.get('returnFieldsByFieldId'))))
 })

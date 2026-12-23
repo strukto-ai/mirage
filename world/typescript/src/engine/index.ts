@@ -28,7 +28,7 @@ export {
   writeFixture,
 } from './fixture.ts'
 export { arr, isObject, num, obj, str } from './json.ts'
-export { Minter } from './mint.ts'
+export { Minter, idBytes } from './mint.ts'
 export { checkArgv, parseFixture, parseFixtureRoot, parsePort } from './port.ts'
 export { parseRange, rangeReply } from './range.ts'
 export { Router, route } from './route.ts'

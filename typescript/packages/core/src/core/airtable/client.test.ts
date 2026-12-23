@@ -233,16 +233,15 @@ describe('airtable client writes and comments', () => {
   })
 
   it('patches ten records to a request', async () => {
-    const ids = (await account.records(ROADMAP, FEATURES)).map((r) => r.id)
-    const updates = [...ids, ...ids]
-      .slice(0, 12)
-      .map((id): [string, Record<string, unknown>] => [id, { Priority: 0 }])
-    expect(await drain(updateRecords(account.accessor(), ROADMAP, FEATURES, updates))).toEqual([
-      10, 2,
-    ])
+    const accessor = account.accessor()
+    await drain(createRecords(accessor, ROADMAP, FEATURES, names(5)))
+    const updates = (await account.records(ROADMAP, FEATURES)).map(
+      (r): [string, Record<string, unknown>] => [r.id, { Priority: 0 }],
+    )
+    expect(await drain(updateRecords(accessor, ROADMAP, FEATURES, updates))).toEqual([10, 2])
     const calls = await account.writes()
-    expect(calls.map((c) => c.kind)).toEqual(['update', 'update'])
-    expect((bodyOf(calls[0] ?? {}).records as unknown[])[0]).toEqual({
+    expect(calls.map((c) => c.kind)).toEqual(['create', 'update', 'update'])
+    expect((bodyOf(calls[1] ?? {}).records as unknown[])[0]).toEqual({
       id: FIRST,
       fields: { Priority: 0 },
     })

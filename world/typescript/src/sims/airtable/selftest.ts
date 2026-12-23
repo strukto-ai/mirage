@@ -19,6 +19,15 @@ import { isDeepStrictEqual } from 'node:util'
 import { ANNOUNCE_RE, loadFixture, start, writeFixture } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { airtableSim } from './sim.ts'
+import { compile, evaluate, toText } from './formula.ts'
+import {
+  LIVE_FIELD_FORMULAS,
+  LIVE_FORMULAS,
+  LIVE_ITEMS,
+  LIVE_RELEASES,
+} from './selftest_formulas.ts'
+import { LIVE_WRITES } from './selftest_writes.ts'
+import { mintedId as NEW } from './writes.ts'
 import { fixtures } from '../../paths.ts'
 import { announced, check, passed, serving, urlIn } from '../../testkit.ts'
 
@@ -43,7 +52,6 @@ const BEN = 'usrBenOrtiz000002'
 
 const F = (n: number): string => `recFeat${String(n).padStart(10, '0')}`
 const REL = (n: number): string => `recRel${String(n).padStart(11, '0')}`
-const NEW = (kind: string, n: number): string => `${kind}New${String(n).padStart(11, '0')}`
 
 const NOT_FOUND = { error: 'NOT_FOUND' }
 const AUTH = { error: { type: 'AUTHENTICATION_REQUIRED', message: 'Authentication required' } }
@@ -84,23 +92,19 @@ const BAD_PARENT = {
   },
 }
 const COMMENT_MISSING = { error: { type: 'ROW_COMMENT_DOES_NOT_EXIST' } }
-const UPDATE_RECORDS = {
-  error: {
-    type: 'INVALID_RECORDS',
-    message:
-      'You must provide an array of up to 10 record objects, each with an "id" ID field and a "fields" object for cell values.',
-  },
-}
-const CREATE_RECORDS = {
-  error: {
-    type: 'INVALID_RECORDS',
-    message:
-      'You must provide an array of up to 10 record objects, each with a "fields" object for cell values.',
-  },
-}
-const DELETE_RECORDS = {
-  error: { type: 'INVALID_RECORDS', message: 'You must provide an array of up to 10 record IDs.' },
-}
+const fault = (type: string, message: string): Json => ({ error: { type, message } })
+const badRecords = (message: string): Json => fault('INVALID_RECORDS', message)
+const UPDATE_RECORDS = badRecords(
+  'You must provide an array of up to 25 record objects, each with an "id" ID field and a "fields" object for cell values.',
+)
+const NO_RECORDS = badRecords('At least one record is required.')
+const TWICE = badRecords('You cannot update the same record multiple times in a single request.')
+const DELETE_RECORDS = badRecords('"records" must be a non-empty array of record IDs.')
+const NO_FIELDS = fault(
+  'INVALID_REQUEST_MISSING_FIELDS',
+  'Could not find field "fields" in the request body',
+)
+const badCell = (message: string): Json => fault('INVALID_VALUE_FOR_COLUMN', message)
 const unknownField = (name: string): Json => ({
   error: { type: 'UNKNOWN_FIELD_NAME', message: `Unknown field name: "${name}"` },
 })
@@ -125,6 +129,19 @@ const badChoice = (v: string): Json => ({
 const badOffset = (v: string): Json => ({
   error: { type: 'INVALID_OFFSET_VALUE', message: `The value of offset ${v} is invalid` },
 })
+const NO_ITERATOR = { error: { type: 'LIST_RECORDS_ITERATOR_NOT_AVAILABLE' } }
+const PAGE_SIZE_RANGE = {
+  error: {
+    type: 'INVALID_PAGE_SIZE_ARGUMENT',
+    message: 'Page size argument should be between 0 and 100',
+  },
+}
+const STRING_FORMAT = {
+  error: {
+    type: 'INVALID_REQUEST',
+    message: 'timeZone and userLocale must be specified when using the string cellFormat',
+  },
+}
 const noView = (v: string): Json => ({
   error: { type: 'VIEW_NAME_NOT_FOUND', message: `View ${v} not found` },
 })
@@ -132,19 +149,14 @@ const VIEW_ID_MISSING = {
   error: { type: 'VIEW_ID_NOT_FOUND', message: 'View viwZZZZZZZZZZZZZZ not found' },
 }
 const FOREIGN_VIEW = { error: { type: 'FAILED_STATE_CHECK' } }
-const FORMULA_INVALID = {
+const invalidFormula = (detail: string): Json => ({
   error: {
     type: 'INVALID_FILTER_BY_FORMULA',
-    message:
-      'The formula for filtering records is invalid: Invalid formula. Please check your formula text.',
-  },
-}
-const formulaUnknown = (names: string): Json => ({
-  error: {
-    type: 'INVALID_FILTER_BY_FORMULA',
-    message: `The formula for filtering records is invalid: Unknown field names: ${names}`,
+    message: `The formula for filtering records is invalid: ${detail}`,
   },
 })
+const FORMULA_INVALID = invalidFormula('Invalid formula. Please check your formula text.')
+const formulaUnknown = (names: string): Json => invalidFormula(`Unknown field names: ${names}`)
 
 function eq(name: string, got: JsonValue | undefined, want: JsonValue | undefined): void {
   const same = isDeepStrictEqual(got, want)
@@ -305,12 +317,34 @@ async function meta(origin: string): Promise<void> {
       bases: [{ id: ROADMAP, name: 'Product Roadmap', permissionLevel: 'create' }],
     },
   )
+  await expect('a garbage bases offset is refused', `${v0}/meta/bases?offset=zzz`, {}, 422, INVALID)
   await expect(
-    'a garbage bases offset is refused',
-    `${v0}/meta/bases?offset=zzz`,
+    'a bases offset never handed out names no iterator',
+    `${v0}/meta/bases${qs([['offset', 'itrZZZZZZZZZZZZZZ/appZZZZZZZZZZZZZZ']])}`,
     {},
     422,
-    badOffset('zzz'),
+    { error: { type: 'LIST_BASES_ITERATOR_NOT_AVAILABLE' } },
+  )
+  for (const path of ['bases?offset=', 'bases?x=1', 'whoami?x=1', `bases/${ROADMAP}/tables?x=1`]) {
+    eq(
+      `an unknown or empty parameter is ignored: ${path}`,
+      (await http(`${v0}/meta/${path}`)).status,
+      200,
+    )
+  }
+  await expect(
+    'the scheme is Bearer, in that case',
+    `${v0}/meta/bases`,
+    { auth: `bearer ${FULL}` },
+    401,
+    AUTH,
+  )
+  await expect(
+    'an unknown base comes before a bad include',
+    `${v0}/meta/bases/appZZZZZZZZZZZZZZ/tables?include[]=x`,
+    {},
+    403,
+    MODEL,
   )
 
   const r = await http(`${v0}/meta/bases`)
@@ -445,8 +479,10 @@ async function reads(origin: string): Promise<void> {
   eq('the last page carries no offset', all.lastOffset, undefined)
   const first = obj((await http(features)).body)
   check(
-    'a page offset is itr<14>/rec<14>',
-    /^itr[0-9A-Za-z]{14}\/rec[0-9A-Za-z]{14}$/.test(String(first.offset)),
+    "a page offset is an iterator and the page's last record",
+    /^itr[0-9A-Za-z]{14}\/rec[0-9A-Za-z]{14}$/.test(String(first.offset)) &&
+      String(first.offset).endsWith(`/${F(4)}`),
+    String(first.offset),
   )
   const byName = await listAll(`${v0}/${ROADMAP}/Features`)
   eq('a table is reachable by name', byName.ids, all.ids)
@@ -461,10 +497,39 @@ async function reads(origin: string): Promise<void> {
   eq('maxRecords below a page', [list(three.records).length, three.offset ?? null], [3, null])
   const small = await listAll(features, [['pageSize', '3']])
   eq('pageSize below the cap', small.sizes, [3, 3, 3, 1])
-  for (const bad of ['0', '101', 'x', '2.5']) {
-    await expect(`pageSize=${bad} is refused`, `${features}?pageSize=${bad}`, {}, 422, INVALID)
+  for (const bad of ['-1', '101', '100.5']) {
+    await expect(
+      `pageSize=${bad} is refused`,
+      `${features}?pageSize=${bad}`,
+      {},
+      422,
+      PAGE_SIZE_RANGE,
+    )
   }
-  await expect('maxRecords=0 is refused', `${features}?maxRecords=0`, {}, 422, INVALID)
+  await expect('pageSize=0 is an empty page', `${features}?pageSize=0`, {}, 200, { records: [] })
+  const sized: Array<[string, number]> = [
+    ['pageSize=x', 4],
+    ['pageSize=', 4],
+    ['pageSize=2&pageSize=3', 4],
+    ['pageSize=2.5', 2],
+    ['maxRecords=0', 0],
+    ['maxRecords=', 4],
+    ['maxRecords=x', 4],
+    ['maxRecords=2.9', 2],
+    ['maxRecords=-8', 2],
+    ['colour=red', 4],
+    ['view=', 4],
+    ['offset=', 4],
+    ['sort=', 4],
+    ['fields=', 4],
+    ['fields=Name&fields[]=Status', 4],
+    ['sort[][field]=Name', 4],
+    ['cellFormat=', 4],
+  ]
+  for (const [query, want] of sized) {
+    const page = obj((await http(`${features}?${query}`)).body)
+    eq(`${query} answers ${String(want)} records`, list(page.records).length, want)
+  }
   await expect('a garbage offset is refused', `${features}?offset=nope`, {}, 422, badOffset('nope'))
   await expect(
     'an offset of the wrong kind is refused',
@@ -473,8 +538,175 @@ async function reads(origin: string): Promise<void> {
     422,
     badOffset('itr00000000000004/appRoadmapBase001'),
   )
-  await expect('cellFormat=string is refused', `${features}?cellFormat=string`, {}, 422, INVALID)
-  await expect('an unknown parameter is refused', `${features}?colour=red`, {}, 422, INVALID)
+  await expect(
+    'an offset of an iterator never handed out',
+    `${features}${qs([['offset', 'itr00000000000004/recFeat0000000004']])}`,
+    {},
+    422,
+    NO_ITERATOR,
+  )
+  const [iterator = ''] = String(first.offset).split('/')
+  await expect(
+    'an offset past a record the listing never held',
+    `${features}${qs([['offset', `${iterator}/${MISSING_ID}`]])}`,
+    {},
+    422,
+    NO_ITERATOR,
+  )
+  await expect(
+    "an offset of another table's listing",
+    `${v0}/${ROADMAP}/Backlog${qs([['offset', String(first.offset)]])}`,
+    {},
+    422,
+    NO_ITERATOR,
+  )
+  const maybe = obj((await http(`${features}?returnFieldsByFieldId=maybe`)).body)
+  eq(
+    'a boolean that is neither true nor 1 is false',
+    fieldsOf(list(maybe.records)[0]).Name,
+    'Full-text search',
+  )
+  const cased = obj((await http(`${features}?returnFieldsByFieldId=TRUE`)).body)
+  eq(
+    'a boolean is true in any case',
+    fieldsOf(list(cased.records)[0]).fldFeatName000001,
+    'Full-text search',
+  )
+  await expect(
+    'a formula of spaces is refused, where an empty one is none',
+    `${features}?filterByFormula=%20`,
+    {},
+    422,
+    FORMULA_INVALID,
+  )
+  await http(`${features}?pageSize=1`)
+  const named = [
+    ['fields[]', 'Name'],
+    ['pageSize', '1'],
+  ] satisfies Array<[string, string]>
+  const start = obj((await http(`${features}${qs(named)}`)).body)
+  const next = obj(
+    (await http(`${features}${qs([['offset', String(start.offset)], ...named])}`)).body,
+  )
+  eq(
+    'two listings of the same records keep their own fields',
+    Object.keys(fieldsOf(list(next.records)[0])),
+    ['Name'],
+  )
+  const pinned = obj(
+    (
+      await http(
+        `${features}${qs([
+          ['view', 'Done'],
+          ['sort[0][field]', 'Name'],
+          ['fields[]', 'Name'],
+          ['maxRecords', '3'],
+          ['pageSize', '1'],
+        ])}`,
+      )
+    ).body,
+  )
+  const rest = (extra: Array<[string, string]>): Promise<Res> =>
+    http(`${features}${qs([['offset', String(pinned.offset)], ...extra])}`)
+  eq('an offset alone goes on with the first request', (await rest([])).body, {
+    records: [
+      { id: F(1), createdTime: '2026-04-01T09:00:00.000Z', fields: { Name: 'Full-text search' } },
+      { id: F(7), createdTime: '2026-04-07T09:00:00.000Z', fields: { Name: 'Onboarding tour' } },
+    ],
+  })
+  eq(
+    'a later page reads its own pageSize and returnFieldsByFieldId, and no other parameter',
+    list(
+      obj(
+        (
+          await rest([
+            ['view', 'By owner / priority'],
+            ['maxRecords', '1'],
+            ['filterByFormula', '0'],
+            ['fields[]', 'Status'],
+            ['pageSize', '1'],
+            ['returnFieldsByFieldId', '1'],
+          ])
+        ).body,
+      ).records,
+    ).map(fieldsOf),
+    [{ fldFeatName000001: 'Full-text search' }],
+  )
+  eq('a later page still checks them', (await rest([['view', 'Nope']])).body, noView('Nope'))
+  await expect(
+    'cellFormat=string needs a zone and a locale',
+    `${features}?cellFormat=string&timeZone=UTC`,
+    {},
+    422,
+    STRING_FORMAT,
+  )
+  await expect(
+    'cellFormat=string is not modelled',
+    `${features}?cellFormat=string&timeZone=UTC&userLocale=en`,
+    {},
+    422,
+    INVALID,
+  )
+  for (const bad of [
+    'fields=Name',
+    'fields[x]=Name',
+    'sort=Name',
+    'sort[field]=Name',
+    'sort[0][field]=Name&sort[0][x]=1',
+    'sort[0][field]=Name&sort[0][direction]=',
+    'sort[][field]=Name&sort[][field]=Status',
+    'view=Done&view=Done',
+    'offset=a&offset=b',
+    'filterByFormula=1&filterByFormula=1',
+    'cellFormat=json&cellFormat=json',
+  ]) {
+    await expect(`${bad} is refused`, `${features}?${bad}`, {}, 422, INVALID)
+  }
+  // What each pair answers says which of the two is checked first.
+  const both: Array<[string, Json]> = [
+    ['cellFormat=string&pageSize=101', STRING_FORMAT],
+    ['fields=Name&pageSize=101', INVALID],
+    ['pageSize=101&offset=x', PAGE_SIZE_RANGE],
+    ['offset=x&view=Nope', badOffset('x')],
+    ['view=Nope&sort[0][field]=Zip', noView('Nope')],
+    ['sort[0][field]=Zip&fields[]=Nope', unknownField('Zip')],
+    ['fields[]=Nope&filterByFormula=1%2B', unknownField('Nope')],
+  ]
+  for (const [query, want] of both) {
+    await expect(`the first refusal of ${query}`, `${features}?${query}`, {}, 422, want)
+  }
+  await expect(
+    'an unknown table comes before its parameters',
+    `${v0}/${ROADMAP}/Nope?pageSize=101&fields=x`,
+    {},
+    403,
+    MODEL,
+  )
+  await expect(
+    'but after cellFormat=string with no zone',
+    `${v0}/${ROADMAP}/Nope?cellFormat=string`,
+    {},
+    422,
+    STRING_FORMAT,
+  )
+  for (const [method, path] of [
+    ['GET', 'meta/whoami'],
+    ['GET', 'meta/bases'],
+    ['GET', `meta/bases/${ROADMAP}/tables`],
+    ['GET', `${ROADMAP}/${FEATURES}`],
+    ['GET', `${ROADMAP}/${FEATURES}/${F(1)}`],
+    ['POST', `${ROADMAP}/${FEATURES}/listRecords`],
+  ] as const) {
+    const [bare, slash] = [
+      await http(`${v0}/${path}`, { method }),
+      await http(`${v0}/${path}/`, { method }),
+    ]
+    eq(
+      `${method} ${path}/ answers as without the slash`,
+      [slash.status, slash.body],
+      [200, bare.body],
+    )
+  }
   await expect('an unknown table name is 403', `${v0}/${ROADMAP}/Nope`, {}, 403, MODEL)
   await expect('an unknown table id is 403', `${v0}/${ROADMAP}/tblZZZZZZZZZZZZZZ`, {}, 403, MODEL)
   await expect(
@@ -570,19 +802,24 @@ async function reads(origin: string): Promise<void> {
     { Name: 'Full-text search', Priority: 5 },
     { Name: 'CSV export', Priority: 3 },
   ])
-  const plain = obj(
-    (
-      await http(
-        `${features}${qs([
-          ['fields', 'Name'],
-          ['maxRecords', '1'],
-        ])}`,
-      )
-    ).body,
+  for (const query of [
+    'fields=Name&fields=Status',
+    'fields=Name&fields[]=Status',
+    'fields[]=Name&fields=Status',
+  ]) {
+    const page = obj((await http(`${features}?view=Done&maxRecords=1&${query}`)).body)
+    eq(`${query} is a list`, Object.keys(fieldsOf(list(page.records)[0])).sort(), [
+      'Name',
+      'Status',
+    ])
+  }
+  await expect(
+    'fields= twice over with nothing in it names a field ""',
+    `${features}?fields=&fields=`,
+    {},
+    422,
+    unknownField(''),
   )
-  eq('a bare repeated fields= works too', list(plain.records).map(fieldsOf), [
-    { Name: 'Full-text search' },
-  ])
   await expect(
     'fields[] naming nothing is refused',
     `${features}${qs([['fields[]', 'Nope']])}`,
@@ -696,20 +933,15 @@ async function reads(origin: string): Promise<void> {
 
   const withCounts = await listAll(features, [['recordMetadata[]', 'commentCount']])
   eq(
-    'commentCount appears only where there are comments',
-    withCounts.records
-      .filter((r) => r.commentCount !== undefined)
-      .map((r) => [r.id ?? null, r.commentCount ?? null]),
-    [
-      [F(1), 5],
-      [F(3), 2],
-    ],
+    'commentCount is on every record asked for it, 0 included',
+    withCounts.records.map((r) => r.commentCount ?? null),
+    [5, 0, 2, 0, 0, 0, 0, 0, 0, 0],
   )
-  eq('commentCount follows fields in key order', Object.keys(withCounts.records[0] ?? {}), [
+  eq('commentCount comes before fields', Object.keys(withCounts.records[0] ?? {}), [
     'id',
     'createdTime',
-    'fields',
     'commentCount',
+    'fields',
   ])
   await expect(
     'recordMetadata takes only commentCount',
@@ -754,16 +986,21 @@ async function formulas(origin: string): Promise<void> {
     ['{Priority} >= 4', [1, 4, 6, 8]],
     ['Priority = 4', [4, 6]],
     ["OR({Priority} = 5, {Status} = 'Todo')", [1, 4, 5, 8, 10]],
-    ["AND(SEARCH('o', {Name}), {Priority} >= 3)", [2, 4, 6, 7]],
+    ["AND(SEARCH('o', LOWER({Name})), {Priority} >= 3)", [2, 4, 6, 7]],
     ["RECORD_ID() = 'recFeat0000000004'", [4]],
     ["FIND('mode', {Name})", [3, 5]],
     ["FIND('Mode', {Name})", []],
-    ["SEARCH('MODE', {Name})", [3, 5]],
+    ["SEARCH('mode', {Name})", [3, 5]],
+    ["SEARCH('MODE', {Name})", []],
+    ["SEARCH('MODE', UPPER({Name}))", [3, 5]],
+    ['{nAME} = "CSV export"', [2]],
+    ['name = "CSV export"', [2]],
     ["LOWER({Name}) = 'csv export'", [2]],
     ["{Owner} = 'Ada Park'", [1, 4, 8]],
     ["{Tags} = 'backend, infra'", [1, 4]],
     ["{Release} = 'v1.0'", [1, 3, 7]],
-    ["SEARCH('2026-06', {Release date})", [1, 3, 7]],
+    ["SEARCH('2026-06', {Release date})", []],
+    ["SEARCH('2026-06', {Release date} & '')", [1, 3, 7]],
     ["{Due} = '2026-06-15T00:00:00.000Z'", [1]],
     ["{Due} = '2026-06-15'", []],
     ["FIND('T00:00:00.000Z', {Due} & '')", [1, 2, 3, 4, 7]],
@@ -783,7 +1020,8 @@ async function formulas(origin: string): Promise<void> {
     ['{Priority} / 2 = 1.5', [2, 7]],
     ['{Priority} + 2 * 3 = 9', [2, 7]],
     ['({Priority} + 2) * 3 = 15', [2, 7]],
-    ['"P" & {Priority} + 1 = "P4"', [2, 7]],
+    ['"P" & ({Priority} + 1) = "P4"', [2, 7]],
+    ['1 & {Priority} + 1 = 14', [2, 7]],
     ['-{Priority} * -2 = 6', [2, 7]],
     ['MID({Name}, 1, 3) = "CSV"', [2]],
     ['LEFT({Name}, 3) = "CSV"', [2]],
@@ -800,13 +1038,39 @@ async function formulas(origin: string): Promise<void> {
     ['IS_SAME({Due}, "2026-07-25", "month")', [2]],
     ['IS_SAME({Due}, "2026-07-01")', [2]],
     ['if({fldFeatPriority05} = 3, left({Name}, 3) = "CSV", FALSE())', [2]],
-    ['1 / 0', []],
-    ['"x" & (1 / 0)', []],
+    ['1 / 0', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    ['0 / 0', []],
+    ['LEN({Priority})', []],
+    ['LEN({Priority} & "")', [1, 2, 3, 4, 5, 6, 7, 8, 10]],
+    // An empty date is "", which comes before every date.
+    ['{Due} < "2026-07-01"', [1, 3, 5, 6, 7, 8, 9, 10]],
+    ['{Due} < DATETIME_PARSE("2026-07-02")', [1, 2, 3, 5, 6, 7, 8, 9, 10]],
+    ['AND({Due}, {Due} < "2026-07-01")', [1, 3, 7]],
+    ['IS_BEFORE({Due}, "2026-07-01")', [1, 3, 7]],
+    ['{Due} = BLANK()', [5, 6, 8, 9, 10]],
+    ['{Due} != BLANK()', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    ['{Due} != ""', [1, 2, 3, 4, 7]],
+    // A stored date is text to an operator, where one worked out breaks beside a
+    // number or a blank.
+    ['ISERROR({Due} < BLANK())', []],
+    ['NOT({Due} > 5)', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    ['ISERROR(DATEADD({Due}, 1, "day") > 5)', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    // What a function breaks on has an order: a blank has no length, and is not
+    // more than 3.
+    ['NOT(LEN({Priority}) > 3)', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    ['LEN({Priority}) < 3', []],
+    // An empty select is "", which is equal to BLANK() and unequal to it.
+    ['{Status} = BLANK()', [9]],
+    ['{Status} != ""', [1, 2, 3, 4, 5, 6, 7, 8, 10]],
+    ['{Status} != BLANK()', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    ['LEN({Status}) = 0', [9]],
+    ['ARRAYJOIN({Tags}, "/") = "backend, infra"', [1, 4]],
+    ['={Priority} = 5', [1, 8]],
     ['IF({Due}, MONTH({Due}) = 7, FALSE())', [2]],
     ['DATESTR({Due}) = "2026-07-01"', [2]],
     ['AND(ISERROR(DATESTR("not a date")), {Priority} = 3)', [2, 7]],
     ['DATETIME_PARSE("1 juillet 2026", "D MMMM YYYY", "fr") = {Due}', [2]],
-    ['AND(ISERROR(DATEADD({Due}, "soon", "days")), {Priority} = 3)', [2, 7]],
+    ['AND(DATEADD({Due}, "soon", "days") = {Due}, {Priority} = 3)', [2, 7]],
     ['REGEX_MATCH({Name}, "^CSV")', [2]],
     ['REGEX_MATCH({Name}, "(?i)^csv")', [2]],
     ['AND(ISERROR(REGEX_MATCH({Name}, "[")), {Priority} = 3)', [2, 7]],
@@ -826,24 +1090,25 @@ async function formulas(origin: string): Promise<void> {
     10,
   )
   const refused: Array<[string, Json]> = [
-    ['{Nope} = 1', formulaUnknown('Nope')],
-    ['AND({Nope}, {Zip})', formulaUnknown('Nope, Zip')],
-    ['IF(TRUE(), 1, {Nope} + {Zip})', formulaUnknown('Nope, Zip')],
-    ['SWITCH(1, 1, 2, {Nope})', formulaUnknown('Nope')],
-    ['IF({Shipped})', FORMULA_INVALID],
-    ['IF({Shipped}, 1, 0, 2)', FORMULA_INVALID],
-    ['SWITCH({Priority}, 1)', FORMULA_INVALID],
+    ['{Nope} = 1', formulaUnknown('nope')],
+    ['AND({Nope}, {Zip Code}, {NOPE})', formulaUnknown('nope, zip code')],
+    ['IF(TRUE(), 1, {Nope} + {Zip})', formulaUnknown('nope, zip')],
+    ['SWITCH(1, 1, 2, {Nope})', formulaUnknown('nope')],
+    ['{FLDFeatName000001}', formulaUnknown('fldfeatname000001')],
+    ['SWITCH()', FORMULA_INVALID],
+    ['SWITCH({Priority}, {Priority}, 1)', FORMULA_INVALID],
+    ['SWITCH({Priority}, 1 + 1, 1)', FORMULA_INVALID],
+    ['AND (1, 1)', FORMULA_INVALID],
+    ['AND(1,, 1)', FORMULA_INVALID],
+    ['==1', FORMULA_INVALID],
+    [' =1', FORMULA_INVALID],
+    ['1. = 1', FORMULA_INVALID],
     ['{Priority} *', FORMULA_INVALID],
     ['{Priority} ** 2', FORMULA_INVALID],
-    ['LEFT({Name})', FORMULA_INVALID],
-    ['MID({Name}, 1)', FORMULA_INVALID],
-    ['SUBSTITUTE({Name}, "x")', FORMULA_INVALID],
-    ['YEAR()', FORMULA_INVALID],
-    ['DATETIME_FORMAT({Due})', FORMULA_INVALID],
-    ['IS_SAME({Due})', FORMULA_INVALID],
-    ['UNKNOWN_FUNCTION({Name})', FORMULA_INVALID],
+    ['Foo2(1) & iferror(1) & FOO2(1)', invalidFormula('Unknown function names: FOO2,IFERROR')],
+    ['iferror(Foo2(1), {Nope})', formulaUnknown('nope')],
+    ['{no\\}pe}', formulaUnknown('no}pe')],
     ['{Status} = ', FORMULA_INVALID],
-    ['NOT()', FORMULA_INVALID],
     ["'unterminated", FORMULA_INVALID],
   ]
   for (const [formula, want] of refused) {
@@ -901,6 +1166,13 @@ async function formulas(origin: string): Promise<void> {
     INVALID,
   )
   await expect(
+    'POST listRecords wants a zone and a locale for cellFormat=string',
+    `${features}/listRecords`,
+    { method: 'POST', json: { cellFormat: 'string' } },
+    422,
+    STRING_FORMAT,
+  )
+  await expect(
     'POST listRecords refuses a bad type',
     `${features}/listRecords`,
     { method: 'POST', json: { pageSize: '3' } },
@@ -915,103 +1187,708 @@ async function formulas(origin: string): Promise<void> {
     BODY,
   )
   await expect(
-    'a body not sent as JSON is INVALID_REQUEST_BODY',
+    'a JSON body that is no object is INVALID_REQUEST_BODY',
     `${features}/listRecords`,
-    { method: 'POST', raw: '{}', contentType: 'text/plain' },
+    { method: 'POST', raw: '"x"', contentType: 'application/json' },
     422,
     BODY,
   )
+  await expect(
+    'malformed JSON comes before the token and the path',
+    `${v0}/appShort/Features/listRecords`,
+    { method: 'POST', raw: '{', contentType: 'application/json', token: null },
+    422,
+    BODY,
+  )
+  const FORM = 'application/x-www-form-urlencoded'
+  const bodies: Array<[string, Opts, number]> = [
+    ['no body', {}, 4],
+    ['a list', { json: [] }, 4],
+    ['nulls', { json: { pageSize: null, view: null, fields: null, sort: null, offset: null } }, 4],
+    ['empty text', { json: { view: '', offset: '' } }, 4],
+    [
+      'a body sent as text, which is not read',
+      { raw: '{"pageSize":2}', contentType: 'text/plain' },
+      4,
+    ],
+    ['a form of text parameters', { raw: 'view=Done', contentType: FORM }, 4],
+    ['JSON sent as a form', { raw: '{"pageSize":2}', contentType: FORM }, -1],
+    ['recordMetadata as text', { json: { recordMetadata: 'commentCount' } }, 4],
+    ['maxRecords 0', { json: { maxRecords: 0 } }, 0],
+    ['fields as text', { json: { fields: 'Name' } }, -1],
+    ['an unknown sort key', { json: { sort: [{ field: 'Name', x: 1 }] } }, -1],
+  ]
+  for (const [name, opts, want] of bodies) {
+    const got = await http(`${features}/listRecords`, { method: 'POST', ...opts })
+    if (want === -1) eq(`POST listRecords with ${name} is refused`, got.body, INVALID)
+    else eq(`POST listRecords with ${name}`, list(obj(got.body).records).length, want)
+  }
+  await expect(
+    'POST listRecords refuses a null direction by name',
+    `${features}/listRecords`,
+    { method: 'POST', json: { sort: [{ field: 'Name', direction: null }] } },
+    422,
+    {
+      error: {
+        type: 'INVALID_SORT_DIRECTION',
+        message: 'Sort direction null is invalid. Acceptable values are "asc" and "desc".',
+      },
+    },
+  )
+}
+
+function liveFormulas(): void {
+  const now = '2020-05-05T10:11:12.000Z'
+  const env = {
+    record: { id: F(1), createdTime: now, modifiedTime: '2026-12-23T00:00:00.000Z' },
+    now,
+    value: () => ['b', '', 'a', 'b'],
+  }
+  // Not asked of live Airtable: what its reference says of a list, the world's
+  // clock, and what is too large to answer.
+  const unasked = [
+    'ARRAYJOIN(ARRAYUNIQUE({List}), "/") => b//a',
+    'ARRAYJOIN(ARRAYCOMPACT({List}), "/") => b/a/b',
+    'ARRAYJOIN(ARRAYSLICE({List}, 3), "/") => a/b',
+    'ARRAYJOIN(ARRAYSLICE({List}, -2, -2), "/") => a',
+    'LAST_MODIFIED_TIME() => 2026-12-23T00:00:00.000Z',
+    'DATETIME_PARSE("10:00", "HH:mm") => 2020-05-05T10:00:00.000Z',
+    'REPT("a", 1000000000) => #ERROR',
+    'SUBSTITUTE(REPT("a", 100000), "a", REPT("b", 100000)) => #ERROR',
+    'ENCODE_URL_COMPONENT(REPLACE("😀", 1, 1, "")) => #ERROR',
+    'WORKDAY("2026-01-01", 50000000) => #ERROR',
+    'WORKDAY_DIFF("-200000-01-01", "+200000-01-01") => #ERROR',
+  ]
+  // What live Airtable answered on 2026-12-22, a formula to a line, as the text
+  // `IF(ISERROR(x), "#ERROR", x & "")` gives. Each was asked as a
+  // filterByFormula, read only; a formula that names a field is not among them.
+  for (const line of [...LIVE_FORMULAS.trim().split('\n'), ...unasked]) {
+    const [formula = '', want] = line.split(/ => ?/)
+    const asked = `IF(ISERROR(${formula}), "#ERROR", (${formula}) & "")`
+    const got = toText(
+      evaluate(
+        compile(asked, (ref) => ref),
+        env,
+      ),
+    )
+    eq(`formula ${formula}`, got, want)
+  }
+}
+
+// A base as LIVE_FIELD_FORMULAS was asked of, `formulas` its last fields.
+function liveBase(formulas: Json[] = []): JsonValue {
+  const id = (kind: string, n: number): string => `${kind}Live${String(n).padStart(10, '0')}`
+  const release = (name: string): number => LIVE_RELEASES.findIndex((r) => r.Name === name)
+  const field = (n: number, name: string, type: string, options?: Json): Json => ({
+    id: id('fld', n),
+    name,
+    type,
+    ...(options && { options }),
+  })
+  const choices = (...names: string[]): Json => ({
+    choices: names.map((name, i) => ({ id: id('sel', i), name })),
+  })
+  const lookup = (n: number, name: string, target: number): Json =>
+    field(n, name, 'multipleLookupValues', {
+      recordLinkFieldId: id('fld', 10),
+      fieldIdInLinkedTable: id('fld', target),
+    })
+  const items: Json[] = LIVE_ITEMS.map(({ Release, Att, ...cells }, i) => ({
+    id: id('rec', i),
+    createdTime: '2026-07-01T00:00:00.000Z',
+    fields: {
+      ...cells,
+      ...(Release && { Release: Release.map((name) => id('rec', 90 + release(name))) }),
+      ...(Att && { Att: [{ id: id('att', 0), url: `https://example.com/${Att}`, filename: Att }] }),
+    },
+  }))
+  const releases: Json[] = LIVE_RELEASES.map((cells, i) => ({
+    id: id('rec', 90 + i),
+    createdTime: '2026-07-01T00:00:00.000Z',
+    fields: {
+      ...cells,
+      Items: LIVE_ITEMS.flatMap((item, n) =>
+        item.Release?.includes(cells.Name) ? [id('rec', n)] : [],
+      ),
+    },
+  }))
+  const tables = [
+    {
+      id: id('tbl', 0),
+      name: 'Items',
+      primaryFieldId: id('fld', 0),
+      fields: [
+        field(0, 'Name', 'singleLineText'),
+        field(1, 'Due', 'date'),
+        field(2, 'When', 'dateTime', { timeZone: 'utc' }),
+        field(3, 'When NY', 'dateTime', { timeZone: 'America/New_York' }),
+        field(4, 'Num', 'number'),
+        field(5, 'Done', 'checkbox'),
+        field(6, 'Stars', 'rating', { max: 5 }),
+        field(7, 'Status', 'singleSelect', choices('Open', 'Done')),
+        field(8, 'Tags', 'multipleSelects', choices('red', 'blue', 'a, b')),
+        field(9, 'Att', 'multipleAttachments'),
+        field(10, 'Release', 'multipleRecordLinks', {
+          linkedTableId: id('tbl', 1),
+          inverseLinkFieldId: id('fld', 26),
+        }),
+        lookup(11, 'Release name', 20),
+        lookup(12, 'Release date', 21),
+        lookup(13, 'Release size', 22),
+        lookup(14, 'Release kind', 23),
+        lookup(15, 'Release labels', 24),
+        lookup(16, 'Release ok', 25),
+        ...formulas.map((options, i) => field(100 + i, `X${String(i)}`, 'formula', options)),
+      ],
+      records: items,
+    },
+    {
+      id: id('tbl', 1),
+      name: 'Releases',
+      primaryFieldId: id('fld', 20),
+      fields: [
+        field(20, 'Name', 'singleLineText'),
+        field(21, 'Date', 'date'),
+        field(22, 'Size', 'number'),
+        field(23, 'Kind', 'singleSelect', choices('big')),
+        field(24, 'Labels', 'multipleSelects', choices('p', 'q, r')),
+        field(25, 'Ok', 'checkbox'),
+        field(26, 'Items', 'multipleRecordLinks', {
+          linkedTableId: id('tbl', 0),
+          inverseLinkFieldId: id('fld', 10),
+        }),
+        field(27, 'Modified', 'lastModifiedTime'),
+      ],
+      records: releases,
+    },
+    {
+      id: id('tbl', 2),
+      name: 'Writes',
+      primaryFieldId: id('fld', 30),
+      fields: [
+        field(30, 'Name', 'singleLineText'),
+        field(31, 'Due', 'date', { dateFormat: { name: 'iso' } }),
+        field(32, 'When', 'dateTime', { dateFormat: { name: 'iso' }, timeZone: 'utc' }),
+        field(33, 'When NY', 'dateTime', {
+          dateFormat: { name: 'iso' },
+          timeZone: 'America/New_York',
+        }),
+        field(34, 'Num', 'number'),
+        field(35, 'Price', 'currency'),
+        field(36, 'Pct', 'percent'),
+        field(37, 'Done', 'checkbox'),
+        field(38, 'Stars', 'rating', { max: 5 }),
+        field(39, 'Dur', 'duration', { durationFormat: 'h:mm' }),
+        field(40, 'Email', 'email'),
+        field(41, 'Url', 'url'),
+        field(42, 'Phone', 'phoneNumber'),
+        field(43, 'Long', 'multilineText'),
+        field(44, 'Status', 'singleSelect', choices('Open', 'Done')),
+        field(45, 'Tags', 'multipleSelects', choices('red', 'blue', 'a, b')),
+        field(46, 'Who', 'singleCollaborator'),
+        field(47, 'Link', 'multipleRecordLinks', { linkedTableId: id('tbl', 1) }),
+        field(48, 'Euro', 'date', { dateFormat: { name: 'european' } }),
+        field(49, 'US', 'dateTime', { dateFormat: { name: 'us' }, timeZone: 'utc' }),
+        field(50, 'Modified', 'lastModifiedTime'),
+        field(52, 'Next', 'multipleRecordLinks', {
+          linkedTableId: id('tbl', 2),
+          inverseLinkFieldId: id('fld', 53),
+        }),
+        field(53, 'Prev', 'multipleRecordLinks', {
+          linkedTableId: id('tbl', 2),
+          inverseLinkFieldId: id('fld', 52),
+        }),
+        field(54, 'Day', 'multipleRecordLinks', { linkedTableId: id('tbl', 3) }),
+        field(51, 'Lap', 'duration', { durationFormat: 'h:mm:ss' }),
+      ],
+      // What no write may store and a world may hold.
+      records: [
+        {
+          id: id('rec', 80),
+          createdTime: '2026-07-01T00:00:00.000Z',
+          fields: { Name: 'seed', Status: '', Stars: 0, Due: '2026-07-02T10:00:00.000Z' },
+        },
+      ],
+    },
+    {
+      id: id('tbl', 3),
+      name: 'Days',
+      primaryFieldId: id('fld', 60),
+      fields: [field(60, 'Day', 'date', { dateFormat: { name: 'us' } })],
+      records: [],
+    },
+  ]
+  return {
+    users: [{ id: ADA, email: 'ada@example.com', name: 'Ada' }],
+    tokens: [{ token: FULL, userId: ADA }],
+    bases: [{ id: ROADMAP, name: 'Live', permissionLevel: 'create', tables }],
+  }
+}
+
+async function liveFields(): Promise<void> {
+  const asked = LIVE_FIELD_FORMULAS.trim()
+    .split('\n')
+    .map((line) => line.split(/ => ?/))
+  const text = { type: 'singleLineText' }
+  const number = { type: 'number' }
+  const nan = { specialValue: 'NaN' }
+  // How a formula's own field shows its value, for `full` and `empty`.
+  const shows: Array<[string, Json, JsonValue | undefined, JsonValue | undefined]> = [
+    ['{Num} > 1', number, 1, 0],
+    ['{Done}', text, 'true', undefined],
+    ['IF({Num} > 1, TRUE(), "no")', text, 'true', 'no'],
+    ['YEAR({Due})', number, 2026, nan],
+    [
+      'DATEADD({Due}, 1, "days")',
+      { type: 'date' },
+      '2026-07-03T00:00:00.000Z',
+      { error: '#ERROR' },
+    ],
+    ['LEN({Num})', number, { error: '#ERROR!' }, { error: '#ERROR!' }],
+    ['{Release size}', number, [7], undefined],
+    ['ARRAYCOMPACT({Release size})', text, ['7'], undefined],
+    ['{Release ok}', text, ['true'], undefined],
+    ['ARRAYUNIQUE({Release kind})', text, ['big'], [null]],
+  ]
+  const sim = await start(airtableSim, { fixtureRoot: FIXTURES })
+  try {
+    const items = `${sim.endpoint}/v0/${ROADMAP}/Items`
+    const formulas = [
+      ...asked.map(([f = '']) => ({ formula: `IF(ISERROR(${f}), "#ERROR", (${f}) & "")` })),
+      ...shows.map(([formula, result]) => ({ formula, result })),
+    ]
+    const made = await http(`${sim.endpoint}/reset`, {
+      method: 'POST',
+      json: { world: { tables: liveBase(formulas) } },
+      token: null,
+    })
+    eq(
+      'the live base is served',
+      [made.status, made.status === 200 ? null : made.body],
+      [200, null],
+    )
+    const all = await listAll(items)
+    const named = (rows: JsonValue[]): JsonValue[] => rows.map((r) => fieldsOf(r).Name ?? null)
+    for (const [i, [formula = '', want = '']] of asked.entries()) {
+      const got = all.records.map((r) => fieldsOf(r)[`X${String(i)}`] ?? '')
+      eq(`live ${formula}`, got.join(' | ').trim(), want.trim())
+    }
+    for (const [i, [formula, , full, empty]] of shows.entries()) {
+      const at = `X${String(asked.length + i)}`
+      const got = [all.records[0], all.records.at(-1)].map((r) => fieldsOf(r)[at] ?? null)
+      eq(`a field shows ${formula}`, got, [full ?? null, empty ?? null])
+    }
+    eq('an unchecked box looks up as null', fieldsOf(all.records[1])['Release ok'], [true, null])
+    // A list passes a filter whatever it holds.
+    const filters: Array<[string, string[]]> = [
+      ['{Release ok}', ['full', 'zero', 'late', 'quoted', 'other']],
+      ['{Release size}', ['full', 'zero', 'late', 'quoted']],
+      ['ARRAYUNIQUE({Release size})', ['full', 'zero', 'late', 'quoted', 'other', 'empty']],
+      ['{Release name} = "A"', ['full']],
+      ['FIND("A", {Release name})', ['full']],
+      ['AND({Due} < TODAY(), {Status} != "Done")', ['full', 'zero', 'quoted', 'other', 'empty']],
+      ['{Done} = 0', ['zero', 'late', 'quoted', 'other', 'empty']],
+    ]
+    for (const [formula, want] of filters) {
+      eq(
+        `live filter ${formula}`,
+        named((await listAll(items, [['filterByFormula', formula]])).records),
+        want,
+      )
+    }
+    const sorts: Array<[string, string[]]> = [
+      ['Release', ['empty', 'full', 'zero', 'late', 'other', 'quoted']],
+      ['Release size', ['other', 'empty', 'quoted', 'full', 'late', 'zero']],
+      ['Num', ['quoted', 'empty', 'late', 'zero', 'full', 'other']],
+    ]
+    for (const [name, want] of sorts) {
+      eq(
+        `live sort ${name}`,
+        named((await listAll(items, [['sort[0][field]', name]])).records),
+        want,
+      )
+    }
+  } finally {
+    await sim.close()
+  }
+}
+
+async function liveWrites(): Promise<void> {
+  const sim = await start(airtableSim, { fixtureRoot: FIXTURES })
+  const live = `${sim.endpoint}/v0/${ROADMAP}`
+  const url = `${live}/Writes`
+  const send = (method: string, json: JsonValue, to = url): Promise<Res> =>
+    http(to, { method, json })
+  const refusal = (r: Res): JsonValue => {
+    const error = obj(obj(r.body).error)
+    return `!${String(error.type)}: ${String(error.message)}`
+  }
+  const release = (n: number): string => `recLive${String(90 + n).padStart(10, '0')}`
+  const named = (text: string): string =>
+    text.replace(/<([AB])>/g, (_, name: string) => release(name === 'A' ? 0 : 1))
+  try {
+    await http(`${sim.endpoint}/reset`, {
+      method: 'POST',
+      json: { epoch: '2026-12-23T00:00:00.250Z', world: { tables: liveBase() } },
+      token: null,
+    })
+    // What live Airtable said on 2026-12-23 of one cell in a create, as it was sent
+    // and with typecast: the cell it stored (null for none), or "!" and the refusal.
+    // <A> is the id of the release named A, <new> one the write made.
+    const cells: Array<[string, string]> = LIVE_WRITES.trim()
+      .split('\n')
+      .map((line) => {
+        const at = line.lastIndexOf(' => ')
+        return [line.slice(0, at), line.slice(at + 4)]
+      })
+    // Live answers too, but the last, which goes by the field's own format.
+    cells.push(
+      ['Euro "7/2/2026"', '"2026-07-02"'],
+      ['typecast Euro "2/7/2026"', '"2026-07-02"'],
+      ['typecast US "7/2/2026 9:30am"', '"2026-07-02T09:30:00.000Z"'],
+      ['typecast Tags "\\"a, b\\",red"', '["a, b","red"]'],
+      ['typecast Lap "1:30"', '90'],
+    )
+    for (const [asked, want] of cells) {
+      const [, cast, name = '', value = ''] = /^(typecast )?(When NY|\w+) (.*)$/.exec(asked) ?? []
+      const r = await send('POST', {
+        fields: { [name]: JSON.parse(named(value)) as JsonValue },
+        ...(cast !== undefined && { typecast: true }),
+      })
+      let got = r.status === 200 ? (fieldsOf(r.body)[name] ?? null) : refusal(r)
+      if (want === '["<new>"]' && Array.isArray(got)) {
+        const made = await http(`${live}/Releases/${String(got[0])}`)
+        const { Name, Modified } = fieldsOf(made.body)
+        eq('a release a write named is made', [Name ?? null, typeof Modified], ['Nope', 'string'])
+        got = ['<new>']
+      }
+      eq(`live write ${asked}`, got, JSON.parse(named(want)) as JsonValue)
+    }
+
+    for (const [text, want] of [
+      ['-1:30', -5400],
+      ['-0:30', -1800],
+      ['1:30:00', 324000],
+      ['0:05', 300],
+    ] as const) {
+      const r = await send('POST', { fields: { Dur: text }, typecast: true })
+      eq(`live write typecast Dur ${text}`, fieldsOf(r.body).Dur ?? null, want)
+    }
+    const seeded = await http(`${url}/recLive0000000080`)
+    eq('a world holds cells no write may store', fieldsOf(seeded.body), {
+      Name: 'seed',
+      Stars: 0,
+      Due: '2026-07-02',
+      Modified: '2026-07-01T00:00:00.000Z',
+    })
+    // Live Airtable finds no date by its name, and leaves one it cannot read empty.
+    for (const Day of ['7/2/2026', '7/2/2026', '2026-07-02T00:00:00.000Z', 'x']) {
+      await send('POST', { fields: { Day }, typecast: true })
+    }
+    const days = (await listAll(`${live}/Days`)).records.map((r) => fieldsOf(r).Day ?? null)
+    eq('links by a date make their records', days.map(String).sort(), [
+      '2026-07-02',
+      '2026-07-02',
+      '2026-07-02',
+      'null',
+    ])
+
+    const rows = async (records: JsonValue[]): Promise<string[]> =>
+      ids(list(obj((await send('POST', { records })).body).records))
+    const [bare = ''] = await rows([{ fields: { Name: null, Done: false, Tags: [] } }])
+    const plain = (await http(`${url}/${bare}`)).body
+    eq('a record made with no cell was not modified', fieldsOf(plain), {})
+    const [a = '', b = '', c = ''] = await rows([
+      { fields: { Name: 'u1', Num: 101 } },
+      { fields: { Name: 'u2', Num: 102, Due: '2030-01-01' } },
+      { fields: { Name: 'u2', Tags: ['red', 'blue'], When: '2030-01-01T09:30:00.000Z' } },
+    ])
+    const stamped = obj((await http(`${url}/${a}`)).body)
+    eq(
+      'a record is stamped in whole seconds',
+      [stamped.createdTime, fieldsOf(stamped).Modified].map((at) => String(at).slice(-5)),
+      ['.000Z', '.000Z'],
+    )
+    const full = Array.from({ length: 25 }, () => ({ fields: {} }))
+    eq('a create takes 25 records', (await rows(full)).length, 25)
+    const over = (done: string): string =>
+      `!INVALID_RECORDS: A maximum of 25 records can be ${done} per request but you have provided 26.`
+    const many = [...full, { fields: {} }]
+    const upsert = (fieldsToMergeOn: string[], ...records: Json[]): Json => ({
+      performUpsert: { fieldsToMergeOn },
+      records: records.map((fields) => ({ fields })),
+    })
+    const UNKNOWN = `!${INVALID.error.type}: ${INVALID.error.message}`
+    const said = (body: Json): string => {
+      const e = obj(body.error)
+      return `!${String(e.type)}: ${String(e.message)}`
+    }
+    const unsupported =
+      '!UNSUPPORTED_FIELD_TYPE_TO_UPSERT: The provided fields to merge on have unsupported types'
+    const mergeOn = '!INVALID_FIELDS_TO_MERGE_ON_FOR_UPSERT: '
+    const refused: Array<[string, string, JsonValue, string]> = [
+      ['26 created', 'POST', { records: many }, over('created')],
+      [
+        '26 updated',
+        'PATCH',
+        {
+          records: many.map((_, i) => ({
+            id: `recMany${String(i).padStart(10, '0')}`,
+            fields: {},
+          })),
+        },
+        over('updated'),
+      ],
+      ['26 upserted', 'PATCH', { ...upsert(['Name']), records: many }, over('created or updated')],
+      [
+        'records and fields together',
+        'POST',
+        { records: [{ fields: {} }], fields: {} },
+        '!MUTUALLY_EXCLUSIVE_PROPERTIES: The "records" and "fields" properties cannot be used at the same time.',
+      ],
+      ['fields that are a list', 'POST', { fields: [] }, UNKNOWN],
+      ['an update of no records', 'PATCH', { records: [] }, said(NO_RECORDS)],
+      ['a record with no fields', 'PATCH', { records: [{ id: a }] }, said(UPDATE_RECORDS)],
+      [
+        'one record twice',
+        'PATCH',
+        {
+          records: [
+            { id: a, fields: { Num: 1 } },
+            { id: a, fields: { Num: 2 } },
+          ],
+        },
+        said(TWICE),
+      ],
+      [
+        'one new record twice',
+        'PATCH',
+        upsert(['Name'], { Name: 'u9' }, { Name: 'u9' }),
+        said(TWICE),
+      ],
+      ['one match twice', 'PATCH', upsert(['Name'], { Name: 'u1' }, { Name: 'u1' }), said(TWICE)],
+      ['two empty names', 'PATCH', upsert(['Name'], { Name: '' }, { Name: '' }), said(TWICE)],
+      [
+        'several matches',
+        'PATCH',
+        upsert(['Name'], { Name: 'u2' }),
+        said(badCell('Cannot update more than one record for fields to merge on')),
+      ],
+      [
+        'no value to merge on',
+        'PATCH',
+        upsert(['Name'], { Num: 1 }),
+        said(badCell('Record must include columns to merge on')),
+      ],
+      [
+        'no merge field',
+        'PATCH',
+        upsert([], { Name: 'u1' }),
+        `${mergeOn}At least one field to merge on for upsert is required.`,
+      ],
+      [
+        'four merge fields',
+        'PATCH',
+        upsert(['Name', 'Num', 'Email', 'Url'], { Name: 'u1' }),
+        `${mergeOn}Exceeded the maximum number of fields to merge on of 3.}`,
+      ],
+      ['a checkbox merged on', 'PATCH', upsert(['Done'], { Done: true }), unsupported],
+      ['a link merged on', 'PATCH', upsert(['Link'], { Link: [release(0)] }), unsupported],
+      [
+        'one merge field twice',
+        'PATCH',
+        upsert(['Name', 'Name'], { Name: 'u1' }),
+        '!BAD_REQUEST: The provided fields to merge on must be unique',
+      ],
+    ]
+    for (const [name, method, body, want] of refused) {
+      eq(`live refuses ${name}`, refusal(await send(method, body)), want)
+    }
+    eq('a refused update changed nothing', fieldsOf((await http(`${url}/${a}`)).body).Num, 101)
+
+    // Which record an upsert takes: `a`, `b`, `c` or a new one.
+    const merged: Array<[string, Json, string]> = [
+      ['a name', upsert(['Name'], { Name: 'u1', Stars: 1 }), a],
+      ['a name in other letters', upsert(['Name'], { Name: 'U1' }), 'new'],
+      ['an empty name', upsert(['Name'], { Name: '' }), 'new'],
+      ['a null name', upsert(['Name'], { Name: null }), 'new'],
+      ['a number', upsert(['Num'], { Num: 101 }), a],
+      ['a number as text', { ...upsert(['Num'], { Num: '101' }), typecast: true }, 'new'],
+      ['a date', upsert(['Due'], { Due: '2030-01-01' }), b],
+      ['a date in another form', upsert(['Due'], { Due: '1/1/2030' }), 'new'],
+      ['a date with a time', upsert(['When'], { When: '2030-01-01T09:30:00.000Z' }), 'new'],
+      ['selects', upsert(['Tags', 'Name'], { Tags: ['red', 'blue'], Name: 'u2' }), c],
+      [
+        'selects in another order',
+        upsert(['Tags', 'Name'], { Tags: ['blue', 'red'], Name: 'u2' }),
+        'new',
+      ],
+    ]
+    for (const [name, body, want] of merged) {
+      const r = obj((await send('PATCH', body)).body)
+      eq(`live upsert on ${name}`, list(r.updatedRecords)[0] ?? 'new', want)
+    }
+
+    // One request that links a record and changes it keeps the link.
+    await send('PATCH', {
+      records: [
+        { id: a, fields: { Next: [b] } },
+        { id: b, fields: { Stars: 2 } },
+      ],
+    })
+    const one = fieldsOf((await http(`${url}/${a}`)).body).Next ?? null
+    const two = fieldsOf((await http(`${url}/${b}`)).body).Prev ?? null
+    eq('a link outlives the next record of its batch', [one, two], [[b], [a]])
+
+    const [from = '', to = ''] = await rows(
+      ['put 1', 'put 2'].map((Name) => ({ fields: { Name } })),
+    )
+    const put = await send('PUT', {
+      records: [
+        { id: from, fields: { Name: 'put 1', Next: [to] } },
+        { id: to, fields: { Name: 'put 2' } },
+      ],
+    })
+    eq(
+      'PUT clears a link that an earlier record of its batch made',
+      [
+        put.status,
+        ...list(obj(put.body).records).map((r) => fieldsOf(r).Next ?? fieldsOf(r).Prev ?? null),
+      ],
+      [200, null, null],
+    )
+    for (const [name, order] of [
+      [
+        'L1',
+        [
+          { Name: 'P1', Next: 'L1' },
+          { Name: 'L1', Stars: 1 },
+        ],
+      ],
+      [
+        'L2',
+        [
+          { Name: 'L2', Stars: 1 },
+          { Name: 'P2', Next: 'L2' },
+        ],
+      ],
+    ] as Array<[string, Json[]]>) {
+      const r = obj((await send('PATCH', { ...upsert(['Name'], ...order), typecast: true })).body)
+      const made = await listAll(url, [['filterByFormula', `{Name} = "${name}"`]])
+      eq(
+        `an upsert and a link by name make a record each (${name})`,
+        [list(r.createdRecords).length, made.ids.length],
+        [2, 2],
+      )
+    }
+
+    // A listing holds the records it opened with, less the ones deleted since.
+    const [p1 = '', p2 = '', p3 = ''] = (
+      await rows([1, 2, 3].map(() => ({ fields: { Name: 'page' } })))
+    ).sort()
+    const seen: string[][] = []
+    let at: JsonValue | undefined
+    for (let turn = 0; turn < 3; turn += 1) {
+      const query: Array<[string, string]> = [
+        ['filterByFormula', '{Name} = "page"'],
+        ['pageSize', '1'],
+      ]
+      if (typeof at === 'string') query.push(['offset', at])
+      const page = obj((await http(`${url}${qs(query)}`)).body)
+      seen.push(ids(list(page.records)))
+      at = page.offset
+      if (turn > 0) continue
+      await http(`${url}/${p2}`, { method: 'DELETE' })
+      await send('PATCH', { fields: { Name: 'other' } }, `${url}/${p3}`)
+      await rows([{ fields: { Name: 'page' } }])
+    }
+    eq(
+      'a page is short of a deleted record and keeps a changed one',
+      [seen, at ?? null],
+      [[[p1], [], [p3]], null],
+    )
+
+    // A record's own path finds it whatever table the path names.
+    const elsewhere = `${url}/${release(0)}`
+    eq('GET finds a record of another table', fieldsOf((await http(elsewhere)).body).Name, 'A')
+    eq(
+      'PATCH writes the fields of its own table',
+      fieldsOf((await send('PATCH', { fields: { Size: 8 } }, elsewhere)).body).Size,
+      8,
+    )
+    await expect(
+      'and refuses the ones of the table named',
+      elsewhere,
+      { method: 'PATCH', json: { fields: { Num: 1 } } },
+      422,
+      unknownField('Num'),
+    )
+    eq(
+      'a comment lands on it too',
+      (await send('POST', { text: 'hi' }, `${elsewhere}/comments`)).status,
+      200,
+    )
+    await expect('DELETE takes it', elsewhere, { method: 'DELETE' }, 200, {
+      id: release(0),
+      deleted: true,
+    })
+
+    // What live Airtable ignores.
+    eq(
+      'an unknown query key on a write, and returnFieldsByFieldId there',
+      fieldsOf(
+        (await send('POST', { fields: { Name: 'q' } }, `${url}?nope=1&returnFieldsByFieldId=true`))
+          .body,
+      ).Name,
+      'q',
+    )
+    await expect(
+      'a body that is not JSON by its type is none',
+      url,
+      { method: 'POST', raw: '{"fields":{}}', contentType: 'text/plain' },
+      422,
+      NO_FIELDS,
+    )
+    const gone = (...of: string[]): string => `${url}${qs(of.map((id) => ['records[]', id]))}`
+    await expect(
+      'DELETE of one record twice',
+      gone(a, a),
+      { method: 'DELETE' },
+      422,
+      badRecords('The "records" parameter cannot contain duplicates.'),
+    )
+    await expect(
+      'DELETE of records=',
+      `${url}?records=${a}`,
+      { method: 'DELETE' },
+      422,
+      DELETE_RECORDS,
+    )
+    eq(
+      'DELETE of 26 records',
+      refusal(await http(gone(...Array.from({ length: 26 }, () => a)), { method: 'DELETE' })),
+      over('deleted'),
+    )
+    eq('and it is still there', (await http(`${url}/${a}`)).status, 200)
+  } finally {
+    await sim.close()
+  }
 }
 
 async function formulaFields(): Promise<void> {
   const nan = { specialValue: 'NaN' }
+  const broken = { error: '#ERROR!' }
   const cases: Array<[string, JsonValue | undefined]> = [
     ['1 + 2 * 3', 7],
-    ['(1 + 2) * 3', 9],
-    ['20 / 2 / 5', 2],
-    ['10 - 3 - 2', 5],
-    ['2 * -3 + 10 / (3 - 1)', -1],
-    ['--2', 2],
-    ['.5 + 2.5', 3],
-    ['"P" & 2 + 3 * 4 & "!"', 'P14!'],
-    ['BLANK() + 2', 2],
-    ['TRUE() + 2', 3],
-    ['"3" * 2', 6],
-    ['"no number" + 1', nan],
-    ['1 / 0', nan],
+    ['"a" & 1', 'a1'],
+    ['1 = 1', 1],
+    ['BLANK()', undefined],
+    ['"" & BLANK()', undefined],
+    ['DATEADD("2026-01-01", 1, "day")', '2026-01-02T00:00:00.000Z'],
     ['0 / 0', nan],
-    ['"x" & (1 / 0)', nan],
-    ['IF(1 / 0 = 1 / 0, 1, 0)', nan],
-    ['IF(TRUE(), 7, 1 / 0)', 7],
-    ['IF(FALSE(), 1 / 0, "ok")', 'ok'],
-    ['IF(FALSE(), "unused")', undefined],
-    ['IF(ERROR(), 1, 2)', nan],
-    ['IF(ISERROR(1 / 0), "caught", "missed")', 'caught'],
-    ['AND(FALSE(), ERROR())', nan],
-    ['OR(TRUE(), ERROR())', nan],
-    ['SWITCH(2, 1, ERROR(), 2, "two", ERROR())', 'two'],
-    ['SWITCH(9, 1, "one", 2, "two", "other")', 'other'],
-    ['SWITCH(9, 1, "one", 2, "two")', undefined],
-    ['SWITCH(1, "1", "same")', 'same'],
-    ['SWITCH(ERROR(), 1, "one", "other")', nan],
-    ['LEFT("A😀BC", 2)', 'A😀'],
-    ['RIGHT("A😀BC", 3)', '😀BC'],
-    ['MID("A😀BC", 2, 2)', '😀B'],
-    ['LEFT("abc", 0)', undefined],
-    ['RIGHT("abc", 0)', undefined],
-    ['MID("abc", 9, 2)', undefined],
-    ['RIGHT("abc", 99)', 'abc'],
-    ['LEFT("abc", -1)', nan],
-    ['MID("abc", 0, 1)', nan],
-    ['LEFT("abc", "bad")', nan],
-    ['LEFT(BLANK(), 3)', undefined],
-    ['LEFT(1234, 2)', '12'],
-    ['TRIM("  a  b  ")', 'a  b'],
-    ['SUBSTITUTE("gold mold", "old", "et")', 'get met'],
-    ['SUBSTITUTE("gold mold", "old", "et", 2)', 'gold met'],
-    ['SUBSTITUTE("gold mold", "old", "et", 9)', 'gold mold'],
-    ['SUBSTITUTE("a.a.a", ".", "$&", 2)', 'a.a$&a'],
-    ['SUBSTITUTE("aaa", "aa", "x")', 'xa'],
-    ['SUBSTITUTE("abc", "", "x")', 'abc'],
-    ['SUBSTITUTE("abc", "a", "x", 0)', nan],
-    ['CONCATENATE("x", 3, TRUE(), BLANK())', 'x31'],
-    ['CONCATENATE("x", ERROR())', nan],
-    ['VALUE("$1,234.50")', 1234.5],
-    ['VALUE(" -12.5 ")', -12.5],
-    ['VALUE("1e2")', 100],
-    ['VALUE("abc")', nan],
-    ['VALUE("")', nan],
-    ['YEAR("2026-01-01T00:30:00+02:00")', 2025],
-    ['MONTH("2026-01-01T00:30:00+02:00")', 12],
-    ['DAY("2026-01-01T00:30:00+02:00")', 31],
-    ['YEAR("2024-02-29")', 2024],
-    ['DAY("2025-02-29")', nan],
-    ['YEAR(BLANK())', nan],
-    ['MONTH("not a date")', nan],
-    ['YEAR(2026)', nan],
-    ['HOUR("2026-07-01T12:34:56Z")', 12],
-    ['MINUTE("2026-07-01T12:34:56Z")', 34],
-    ['SECOND("2026-07-01T12:34:56Z")', 56],
-    ['DATETIME_FORMAT("07/10/19", "YYYY-MM-DD")', '2019-07-10'],
-    ['DATETIME_FORMAT("4 Mar 2017 7:00", "YYYY-MM-DD HH:mm")', '2017-03-04 07:00'],
-    [
-      'DATETIME_FORMAT("2026-07-01T12:34:56.789Z", "dddd, MMMM Do YYYY [at] h:mm:ss.SSS A Z")',
-      'Wednesday, July 1st 2026 at 12:34:56.789 PM +00:00',
-    ],
-    ['DATETIME_FORMAT("2026-07-01", "L [week] W [quarter] Q")', '07/01/2026 week 27 quarter 3'],
-    ['DATETIME_FORMAT("2026-01-01T00:30:00+02:00", "YYYY-MM-DD HH:mm")', '2025-12-31 22:30'],
-    ['DATETIME_FORMAT(BLANK(), "YYYY")', nan],
-    ['DATETIME_FORMAT("bad", "YYYY")', nan],
-    ['IF(IS_SAME("2026-07-01", "2026-07-31", "months"), 1, 0)', 1],
-    ['IF(IS_SAME("2026-07-01", "2025-07-01", "month"), 1, 0)', 0],
-    ['IF(IS_SAME("2026-07-01", "2026-08-01", "quarter"), 1, 0)', 1],
-    ['IF(IS_SAME("2026-07-01", "2026-07-01T23:59:00Z", "days"), 1, 0)', 1],
-    ['IF(IS_SAME("2026-07-01", "2026-07-02", "day"), 1, 0)', 0],
-    ['IF(IS_SAME("2026-07-01T00:00:00.100Z", "2026-07-01T00:00:00.900Z"), 1, 0)', 1],
-    ['IF(IS_SAME("2026-07-01T00:00:00.100Z", "2026-07-01T00:00:01Z"), 1, 0)', 0],
-    ['IF(IS_SAME("2026-01-01T00:30:00+02:00", "2025-12-31", "day"), 1, 0)', 1],
-    ['IS_SAME(BLANK(), "2026-07-01")', nan],
-    ['IS_SAME("2026-07-01", "2026-07-01", "no-unit")', nan],
+    ['-1 / 0', { specialValue: '-Infinity' }],
+    ['LEN(1)', broken],
+    ['ERROR()', broken],
   ]
   const world = loadFixture('airtable', 'v1', FIXTURES)
   const fields = list(world.fields)
@@ -1045,9 +1922,43 @@ async function formulaFields(): Promise<void> {
       type: 'formula',
       options: { formula: 'IF(ISERROR({Due year}), "no date", "due " & {Due year})' },
     },
+    {
+      id: 'fldReleaseSize001',
+      name: 'Release size',
+      type: 'multipleLookupValues',
+      options: {
+        recordLinkFieldId: 'fldFeatRelease010',
+        fieldIdInLinkedTable: 'fldRelFeatCount04',
+      },
+    },
+    {
+      id: 'fldMockupAi000001',
+      name: 'Mockup summary',
+      type: 'aiText',
+      options: { prompt: ['Summarize'], referencedFieldIds: ['fldFeatMockups011'] },
+    },
+    {
+      id: 'fldNameAi00000001',
+      name: 'Name summary',
+      type: 'aiText',
+      options: {
+        prompt: ['Summarize'],
+        referencedFieldIds: ['fldFeatMockups011', 'fldFeatName000001'],
+      },
+    },
   ]
+  // The Features rows stand in the reverse of the order they were created in, and
+  // the fourth was made in the second of the fifth, later by its milliseconds.
+  world.records = list(world.records).map((row) => {
+    const record = obj(row)
+    if (record.tableId !== FEATURES) return record
+    const summary = { state: 'generated', value: 'Search', isStale: false }
+    const cells = { ...obj(record.fields), ...(record.id === F(1) && { 'Name summary': summary }) }
+    const late = record.id === F(4) && { createdTime: '2026-04-05T09:00:00.900Z' }
+    return { ...record, ...late, fields: cells, seq: 9 - Number(record.seq) }
+  })
   // The Features table gains the formula fields after its own and trades its
-  // views for one; every other table keeps its rows.
+  // views for two; every other table keeps its rows.
   world.fields = [
     ...fields.slice(0, last),
     ...added.map((field, i) => ({ tableId: FEATURES, ...field, seq: own + i })),
@@ -1061,6 +1972,14 @@ async function formulaFields(): Promise<void> {
       type: 'grid',
       filter: 'IF(IS_SAME({Due}, "2026-07-01", "month"), {Priority} * 2 = 6, FALSE())',
       seq: 0,
+    },
+    {
+      tableId: FEATURES,
+      id: 'viwShipped0000001',
+      name: 'Shipped',
+      type: 'grid',
+      sort: [{ field: 'Shipped', direction: 'asc' }],
+      seq: 1,
     },
     ...list(world.views).filter((view) => obj(view).tableId !== FEATURES),
   ]
@@ -1089,8 +2008,50 @@ async function formulaFields(): Promise<void> {
         fieldsOf(filtered.records[0]).Calculated,
         'CSV:2026-07-01:6',
       )
+      const tied: Array<[string, string]> = [
+        ['view', 'Shipped'],
+        ['sort[0][field]', 'Shipped'],
+      ]
+      eq(
+        'records a sort leaves tied come in the order they were created, not the row order',
+        [
+          (await listAll(features, tied)).ids,
+          (await listAll(features, [...tied, ['sort[0][direction]', 'desc']])).ids,
+        ],
+        [[2, 4, 5, 6, 8, 9, 10, 1, 3, 7].map(F), [1, 3, 7, 2, 4, 5, 6, 8, 9, 10].map(F)],
+      )
+      eq(
+        "records a view's own sort leaves tied keep the row order",
+        (await listAll(features, [['view', 'Shipped']])).ids,
+        [10, 9, 8, 6, 5, 4, 2, 7, 3, 1].map(F),
+      )
+      const dry = fieldsOf((await http(`${features}/${F(2)}`)).body)
+      eq('an AI cell with nothing to read says so', dry['Mockup summary'], {
+        state: 'error',
+        errorType: 'emptyDependency',
+        value: null,
+        isStale: false,
+      })
+      eq('an AI cell with something to read is as stored', dry['Name summary'], undefined)
+      await expect(
+        'an AI field takes no write, and is not called computed',
+        features,
+        { method: 'POST', json: { fields: { 'Name summary': 'x' } } },
+        422,
+        fault('INVALID_VALUE_FOR_COLUMN', 'Field "Name summary" cannot accept the provided value'),
+      )
       const undated = fieldsOf((await http(`${features}/${F(5)}`)).body)
-      eq('a formula field in error renders as one', undated['Due year'], nan)
+      eq(
+        'a lookup of one number is a number',
+        (await listAll(features, [['filterByFormula', '{Release size} * 2 = 4']])).ids,
+        [4, 10].map(F),
+      )
+      eq(
+        'a formula reads the text an AI cell holds',
+        (await listAll(features, [['filterByFormula', '{Name summary} = "Search"']])).ids,
+        [F(1)],
+      )
+      eq('a formula field in error renders as one', undated['Due year'], broken)
       eq('ISERROR sees a referenced formula error', undated['Due label'], 'no date')
       eq('a referenced formula value passes through', fieldsOf(first.body)['Due label'], 'due 2026')
       eq(
@@ -1127,6 +2088,7 @@ async function formulaFields(): Promise<void> {
 
 async function single(origin: string): Promise<void> {
   const v0 = `${origin}/_run/single/v0`
+  const features = `${v0}/${ROADMAP}/${FEATURES}`
   await reset(origin, 'single')
   const one = await http(`${v0}/${ROADMAP}/Features/${F(3)}`)
   eq(
@@ -1160,14 +2122,119 @@ async function single(origin: string): Promise<void> {
     ],
     [200, 'v1.0', 3],
   )
+  eq(
+    'get record ignores an unknown parameter',
+    (await http(`${features}/${F(3)}?colour=red`)).status,
+    200,
+  )
   await expect(
-    'get record refuses an unknown parameter',
-    `${v0}/${ROADMAP}/Features/${F(3)}?view=Done`,
+    'get record refuses an unknown cellFormat',
+    `${features}/${F(3)}?cellFormat=x`,
     {},
     422,
     INVALID,
   )
+  await expect(
+    'but an unknown record comes first',
+    `${features}/${MISSING_ID}?cellFormat=x`,
+    {},
+    403,
+    MODEL,
+  )
+  await expect(
+    'and after cellFormat=string with no zone',
+    `${features}/${MISSING_ID}?cellFormat=string`,
+    {},
+    422,
+    STRING_FORMAT,
+  )
   await expect('unknown table beats a real record', `${v0}/${ROADMAP}/Nope/${F(3)}`, {}, 403, MODEL)
+}
+
+async function stamps(origin: string): Promise<void> {
+  const features = `${origin}/_run/stamps/v0/${ROADMAP}/${FEATURES}/`
+  await reset(origin, 'stamps', { epoch: '2026-09-01T00:00:00.250Z' })
+  const zone = process.env.TZ
+  process.env.TZ = 'America/New_York'
+  try {
+    const made = await http(features, {
+      method: 'POST',
+      json: { fields: { Name: 'Zoneless', Kickoff: '2026-05-04T09:30:00' } },
+    })
+    eq(
+      'a create at /{table}/ is one too, stamped in whole seconds',
+      obj(made.body).createdTime,
+      '2026-09-01T00:00:01.000Z',
+    )
+    eq(
+      "a time with no zone is UTC, whatever the host's zone",
+      fieldsOf(made.body).Kickoff,
+      '2026-05-04T09:30:00.000Z',
+    )
+    const zoned = await http(`${features}${NEW('rec', 1)}`, {
+      method: 'PATCH',
+      json: { fields: { Kickoff: 'May 4, 2026 9:30 AM EST' } },
+    })
+    eq(
+      'and one that names a zone is read in it',
+      fieldsOf(zoned.body).Kickoff,
+      '2026-05-04T14:30:00.000Z',
+    )
+    await http(`${origin}/_run/stamps/_world/faults`, {
+      method: 'POST',
+      json: { plans: [{ method: 'POST', route: '/v0/:base/:table', status: 503, times: 1 }] },
+    })
+    const faulted = await http(features, { method: 'POST', json: { fields: { Name: 'x' } } })
+    eq('a fault set on a route meets its address with a slash too', faulted.status, 503)
+  } finally {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  }
+}
+
+// Live Airtable makes the record without an attachment it has no address to load.
+async function attachments(origin: string): Promise<void> {
+  const features = `${origin}/_run/attachments/v0/${ROADMAP}/${FEATURES}`
+  await reset(origin, 'attachments')
+  const send = async (method: string, json: JsonValue, url = features): Promise<Json> => {
+    const r = await http(url, { method, json })
+    eq(`${method} ${JSON.stringify(json)} goes through`, r.status, 200)
+    return obj(r.body)
+  }
+  const urls = (record: JsonValue | undefined): JsonValue =>
+    list(fieldsOf(record).Mockups ?? []).map((item) => obj(item).url ?? null)
+  const LOST = { message: 'partialSuccess', reasons: ['attachmentsFailedUploading'] }
+  const good = 'HTTPS://example.com/a.png'
+  const bad = ['x', 'ftp://x', 'https://', 'http://a b', 'www.example.com/a.png', '']
+  const made = await send('POST', {
+    records: [
+      ...bad.map((url) => ({ fields: { Mockups: [{ url }] } })),
+      { fields: { Mockups: [{ url: 'x' }, { url: good }] } },
+      { fields: { Mockups: 5 } },
+    ],
+  })
+  eq('a url that is no web address is left out', list(made.records).map(urls), [
+    ...bad.map(() => []),
+    [good],
+    [],
+  ])
+  eq('and the reply says so once', made.details, LOST)
+  const [id = ''] = ids(list(made.records).slice(bad.length))
+  const kept = list(fieldsOf(list(made.records)[bad.length]).Mockups)
+  const one = `${features}/${id}`
+  const patched = await send('PATCH', { fields: { Mockups: [...kept, { url: 'x' }] } }, one)
+  eq(
+    'an update keeps the attachment it lists',
+    [urls(patched), patched.details ?? null],
+    [[good], LOST],
+  )
+  const cleared = await send('PATCH', { fields: { Mockups: {} } }, one)
+  eq('what is no list clears the cell', [urls(cleared), cleared.details ?? null], [[], null])
+  const merged = await send('PATCH', {
+    performUpsert: { fieldsToMergeOn: ['Name'] },
+    records: [{ fields: { Name: 'Dark mode', Mockups: [{ url: 'x' }] } }],
+  })
+  eq('an upsert says so too', merged.details, LOST)
 }
 
 async function writes(origin: string): Promise<void> {
@@ -1187,6 +2254,11 @@ async function writes(origin: string): Promise<void> {
   const created = await post({
     fields: { Name: 'Webhooks', Status: 'Todo', Priority: 2, Tags: ['backend'] },
   })
+  check(
+    'a minted id reads as a seeded one, and is the same on every run',
+    NEW('rec', 1) === 'recE29JRkBfrFABq8' && /^rec[A-Za-z0-9]{14}$/.test(NEW('rec', 1)),
+    NEW('rec', 1),
+  )
   eq('create one record: minted id, run clock, next autoNumber, derived cells', created.body, {
     id: NEW('rec', 1),
     createdTime: at(1),
@@ -1216,34 +2288,26 @@ async function writes(origin: string): Promise<void> {
       [NEW('rec', 3), at(2), 13],
     ],
   )
-  const eleven = Array.from({ length: 11 }, (_, i) => ({ fields: { Name: `n${String(i)}` } }))
-  await expect(
-    'eleven records is over the batch limit',
-    features,
-    { method: 'POST', json: { records: eleven } },
-    422,
-    CREATE_RECORDS,
-  )
   await expect(
     'an empty batch is refused',
     features,
     { method: 'POST', json: { records: [] } },
     422,
-    CREATE_RECORDS,
+    NO_RECORDS,
   )
   await expect(
     'a body with neither records nor fields',
     features,
     { method: 'POST', json: {} },
     422,
-    CREATE_RECORDS,
+    NO_FIELDS,
   )
   await expect(
     'a create record may carry only fields',
     features,
     { method: 'POST', json: { records: [{ id: F(1), fields: {} }] } },
     422,
-    CREATE_RECORDS,
+    INVALID,
   )
   await expect(
     'an unknown body key is refused',
@@ -1259,6 +2323,21 @@ async function writes(origin: string): Promise<void> {
       { method: 'POST', json: { fields: { [name]: 'x' } } },
       422,
       computed(name),
+    )
+  }
+  for (const [value, why] of [
+    ['x', ' for field Mockups: parameters must be objects, not strings'],
+    [['x'], ' object for field Mockups: "x"'],
+    [[{}], ' object for field Mockups: {}'],
+    [[{ filename: 'a' }], ' object for field Mockups: {\n  "filename": "a"\n}'],
+    [[{ id: 'attZZZZZZZZZZZZZZ' }], ' object for field Mockups: {\n  "id": "attZZZZZZZZZZZZZZ"\n}'],
+  ] satisfies Array<[JsonValue, string]>) {
+    await expect(
+      `the attachment ${JSON.stringify(value)} is refused`,
+      features,
+      { method: 'POST', json: { fields: { Mockups: value } } },
+      422,
+      fault('INVALID_ATTACHMENT_OBJECT', `Invalid attachment${why}`),
     )
   }
   await expect(
@@ -1287,21 +2366,21 @@ async function writes(origin: string): Promise<void> {
     features,
     { method: 'POST', json: { fields: { Due: 'tomorrow' } } },
     422,
-    badValue('Due'),
+    badCell('Cannot parse date value "tomorrow" for field Due'),
   )
   await expect(
     'a link to a missing record',
     features,
     { method: 'POST', json: { fields: { Release: ['recZZZZZZZZZZZZZZ'] } } },
     422,
-    badValue('Release'),
+    fault('ROW_DOES_NOT_EXIST', 'Record ID recZZZZZZZZZZZZZZ does not exist'),
   )
   await expect(
     'an unknown collaborator',
     features,
     { method: 'POST', json: { fields: { Owner: { id: 'usrZZZZZZZZZZZZZZ' } } } },
     422,
-    badValue('Owner'),
+    badCell('Cannot parse value "{"id":"usrZZZZZZZZZZZZZZ"}" for field Owner'),
   )
   await expect(
     'an unknown select option without typecast',
@@ -1348,13 +2427,6 @@ async function writes(origin: string): Promise<void> {
     [[1, 'Weekly export of the metrics board.', at(4)]],
   )
   await expect(
-    'PATCH over the batch limit',
-    features,
-    { method: 'PATCH', json: { records: eleven.map((r) => ({ id: F(1), ...r })) } },
-    422,
-    UPDATE_RECORDS,
-  )
-  await expect(
     'PATCH without an id',
     features,
     { method: 'PATCH', json: { records: [{ fields: { Priority: 1 } }] } },
@@ -1368,19 +2440,35 @@ async function writes(origin: string): Promise<void> {
     422,
     UPDATE_RECORDS,
   )
-  await expect(
-    'PATCH with no records',
-    features,
-    { method: 'PATCH', json: {} },
-    422,
-    UPDATE_RECORDS,
-  )
+  await expect('PATCH with no records', features, { method: 'PATCH', json: {} }, 422, INVALID)
   await expect(
     'PATCH a missing record',
     features,
     { method: 'PATCH', json: { records: [{ id: 'recZZZZZZZZZZZZZZ', fields: {} }] } },
     422,
     ROW_MISSING,
+  )
+  await expect(
+    'PATCH a missing record twice',
+    features,
+    {
+      method: 'PATCH',
+      json: {
+        records: [
+          { id: MISSING_ID, fields: {} },
+          { id: MISSING_ID, fields: {} },
+        ],
+      },
+    },
+    422,
+    TWICE,
+  )
+  await expect(
+    'PATCH a missing record by its address, with no fields',
+    `${features}/${MISSING_ID}`,
+    { method: 'PATCH', json: {} },
+    403,
+    MODEL,
   )
   await expect(
     'PATCH a computed field',
@@ -1459,13 +2547,7 @@ async function writes(origin: string): Promise<void> {
       },
     },
     422,
-    {
-      error: {
-        type: 'INVALID_RECORDS',
-        message:
-          'More than one existing record matches the fieldsToMergeOn values of a record in the request',
-      },
-    },
+    badCell('Cannot update more than one record for fields to merge on'),
   )
   await expect(
     'upsert refuses a computed merge field',
@@ -1478,7 +2560,10 @@ async function writes(origin: string): Promise<void> {
       },
     },
     422,
-    INVALID,
+    fault(
+      'UNSUPPORTED_FIELD_TYPE_TO_UPSERT',
+      'The provided fields to merge on have unsupported types',
+    ),
   )
   await expect(
     'upsert refuses an unknown merge field',
@@ -1490,17 +2575,6 @@ async function writes(origin: string): Promise<void> {
     422,
     unknownField('Nope'),
   )
-  await expect(
-    'upsert needs one to three merge fields',
-    features,
-    {
-      method: 'PATCH',
-      json: { performUpsert: { fieldsToMergeOn: [] }, records: [{ fields: {} }] },
-    },
-    422,
-    INVALID,
-  )
-
   const one = await patch({ fields: { Notes: 'Weekly and monthly.' } }, `${features}/${F(2)}`)
   eq(
     'single-record PATCH',
@@ -1526,7 +2600,7 @@ async function writes(origin: string): Promise<void> {
     `${features}/${F(2)}`,
     { method: 'PATCH', json: {} },
     422,
-    INVALID,
+    NO_FIELDS,
   )
   await expect(
     'single-record PATCH of a missing record',
@@ -1559,18 +2633,11 @@ async function writes(origin: string): Promise<void> {
   )
   await expect('DELETE with no ids', features, { method: 'DELETE' }, 422, DELETE_RECORDS)
   await expect(
-    'DELETE over the batch limit',
-    `${features}${qs(Array.from({ length: 11 }, (_, i): [string, string] => ['records[]', F(i + 1)]))}`,
-    { method: 'DELETE' },
-    422,
-    DELETE_RECORDS,
-  )
-  await expect(
     'DELETE a malformed id',
     `${features}?records[]=bogus`,
     { method: 'DELETE' },
     422,
-    DELETE_RECORDS,
+    badRecords('"bogus" is not a valid record ID.'),
   )
   await expect(
     'DELETE a missing id',
@@ -1589,22 +2656,49 @@ async function writes(origin: string): Promise<void> {
   await expect('its comments went with it', `${features}/${F(1)}/comments`, {}, 403, MODEL)
   eq('and its link', (await get(REL(1), RELEASES)).Features, [F(3)])
 
+  const [first = '', second = '', third = ''] = (await listAll(features)).ids
+  const doomed = await http(features, { method: 'POST', json: { fields: { Name: 'zz last' } } })
+  const last = String(obj(doomed.body).id)
+  const walk = obj(
+    (
+      await http(
+        `${features}${qs([
+          [
+            'filterByFormula',
+            `OR(${[first, second, third, last].map((id) => `RECORD_ID() = '${id}'`).join(', ')})`,
+          ],
+          ['sort[0][field]', 'Name'],
+          ['sort[0][direction]', 'desc'],
+          ['pageSize', '1'],
+        ])}`,
+      )
+    ).body,
+  )
+  eq('a listing opens on the record about to go', ids(list(walk.records)), [last])
+  await http(`${features}/${last}`, { method: 'DELETE' })
+  const onward = obj((await http(`${features}${qs([['offset', String(walk.offset)]])}`)).body)
+  eq(
+    'a listing goes on past a record deleted since its page',
+    ids(list(onward.records)).sort(),
+    [first, second, third].sort(),
+  )
+
   const after = await listAll(features)
-  eq('the table after every write, in seq order', after.ids, [
-    F(2),
-    F(3),
-    F(4),
-    F(5),
-    F(6),
-    F(7),
-    F(8),
-    F(9),
-    NEW('rec', 1),
-    NEW('rec', 4),
-    NEW('rec', 5),
-    NEW('rec', 6),
-    NEW('rec', 7),
-  ])
+  const kept = [...[2, 3, 4, 5, 6, 7, 8, 9].map(F), ...[1, 4, 5, 6, 7].map((n) => NEW('rec', n))]
+  eq('the table after every write, in id order', after.ids, kept.sort())
+  const batch = await post({
+    records: Array.from({ length: 10 }, () => ({ fields: { Name: 'Tied' } })),
+  })
+  eq(
+    'records of one batch that a sort leaves tied come in id order',
+    (
+      await listAll(features, [
+        ['filterByFormula', "{Name} = 'Tied'"],
+        ['sort[0][field]', 'Name'],
+      ])
+    ).ids,
+    ids(list(obj(batch.body).records)).sort(),
+  )
   await expect(
     'malformed JSON on a write',
     features,
@@ -1656,6 +2750,12 @@ async function comments(origin: string): Promise<void> {
     [ids(list(page2.comments)), 'offset' in page2 ? page2.offset : 'absent'],
     [['comFeat01Note0001'], null],
   )
+  const unissued = `itr${'0'.repeat(14)}/com${'Z'.repeat(14)}`
+  eq(
+    'an offset never handed out has no comments',
+    (await http(`${on(1)}${qs([['offset', unissued]])}`)).body,
+    { comments: [], offset: null },
+  )
   eq('a comment renders author, text and both times', list(page1.comments)[0], {
     id: 'comFeat01Note0005',
     author: { id: BEN, email: 'ben@example.com', name: 'Ben Ortiz' },
@@ -1682,8 +2782,11 @@ async function comments(origin: string): Promise<void> {
   })
   const small = obj((await http(`${on(1)}?pageSize=2`)).body)
   eq('pageSize applies to comments', list(small.comments).length, 2)
-  await expect('comment pageSize is validated', `${on(1)}?pageSize=0`, {}, 422, INVALID)
-  await expect('a garbage comment offset', `${on(1)}?offset=x`, {}, 422, badOffset('x'))
+  await expect('comment pageSize is validated', `${on(1)}?pageSize=0`, {}, 422, PAGE_SIZE_RANGE)
+  await expect('a garbage comment offset', `${on(1)}?offset=x`, {}, 200, {
+    comments: [],
+    offset: null,
+  })
   await expect(
     'comments of a missing record',
     `${v0}/${ROADMAP}/${FEATURES}/recZZZZZZZZZZZZZZ/comments`,
@@ -1809,6 +2912,22 @@ async function webhooks(origin: string): Promise<void> {
     422,
     INVALID,
   )
+  const bad: Array<[string, Json, Json]> = [
+    ['an unknown key', { specification: spec, nope: 1 }, INVALID],
+    [
+      'an unknown data type',
+      { specification: { options: { filters: { dataTypes: ['x'] } } } },
+      INVALID,
+    ],
+    [
+      'a notificationUrl that is none',
+      { specification: spec, notificationUrl: 'x' },
+      fault('INVALID_WEBHOOK_NOTIFICATION_URL', 'notificationUrl: invalid URL'),
+    ],
+  ]
+  for (const [name, json, want] of bad) {
+    await expect(`a webhook with ${name}`, hooks, { method: 'POST', json }, 422, want)
+  }
   const hook = NEW('ach', 1)
   const expires = new Date(Date.parse(at(1)) + 7 * 24 * 3600 * 1000).toISOString()
   await expect(
@@ -1838,12 +2957,14 @@ async function webhooks(origin: string): Promise<void> {
     payloads: [],
     cursor: 1,
     mightHaveMore: false,
+    payloadFormat: 'v0',
   })
   await http(`${features}/${F(1)}`, { method: 'PATCH', json: { fields: { Priority: 5 } } })
   await expect('a write that changes nothing is no payload', payloads, {}, 200, {
     payloads: [],
     cursor: 1,
     mightHaveMore: false,
+    payloadFormat: 'v0',
   })
   await http(`${features}/${F(1)}`, { method: 'PATCH', json: { fields: { Priority: 4 } } })
   const first = obj((await http(payloads)).body)
@@ -1886,16 +3007,23 @@ async function webhooks(origin: string): Promise<void> {
     [list(paged.payloads).length, paged.cursor ?? null, paged.mightHaveMore ?? null],
     [1, 2, true],
   )
-  await expect('limit is at most 50', `${payloads}?limit=51`, {}, 422, INVALID)
-  await expect('a cursor counts from 1', `${payloads}?cursor=0`, {}, 422, INVALID)
-  await expect('an unknown query key is refused', `${payloads}?since=1`, {}, 422, INVALID)
-  await expect('an unknown webhook', `${hooks}/achZZZZZZZZZZZZZZ/payloads`, {}, 404, NOT_FOUND)
+  const end = obj((await http(`${payloads}?cursor=3&limit=1`)).body)
+  eq(
+    'a full page says there may be more, with none after it',
+    [end.cursor ?? null, end.mightHaveMore ?? null],
+    [4, true],
+  )
+  const whole = (await http(payloads)).body
+  for (const query of ['limit=51', 'limit=0', 'cursor=0', 'cursor=x', 'since=1']) {
+    eq(`payloads read ${query} as none`, (await http(`${payloads}?${query}`)).body, whole)
+  }
+  await expect('an unknown webhook', `${hooks}/achZZZZZZZZZZZZZZ/payloads`, {}, 403, MODEL)
   await expect(
     "a webhook is its own base's",
     `${v0}/bases/${OPS}/webhooks/${hook}/payloads`,
     {},
-    404,
-    NOT_FOUND,
+    403,
+    MODEL,
   )
   await expect(
     'a base the token cannot see',
@@ -1905,8 +3033,15 @@ async function webhooks(origin: string): Promise<void> {
     MODEL,
   )
   await expect('delete a webhook', `${hooks}/${hook}`, { method: 'DELETE' }, 200, {})
+  await expect(
+    'and once only',
+    `${hooks}/${hook}`,
+    { method: 'DELETE' },
+    404,
+    fault('NOT_FOUND', 'Hook does not exist'),
+  )
   await expect('it is gone with its payloads', hooks, {}, 200, { webhooks: [] })
-  await expect('its payloads go with it', payloads, {}, 404, NOT_FOUND)
+  await expect('its payloads go with it', payloads, {}, 403, MODEL)
 }
 
 async function isolation(origin: string): Promise<void> {
@@ -1996,6 +3131,8 @@ try {
   await reads(sim.endpoint)
   await formulas(sim.endpoint)
   await single(sim.endpoint)
+  await stamps(sim.endpoint)
+  await attachments(sim.endpoint)
   await writes(sim.endpoint)
   await comments(sim.endpoint)
   await webhooks(sim.endpoint)
@@ -2005,5 +3142,8 @@ try {
   await sim.close()
 }
 await announce()
+liveFormulas()
 await formulaFields()
+await liveFields()
+await liveWrites()
 passed('airtable')

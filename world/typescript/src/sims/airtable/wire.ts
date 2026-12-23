@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Ctx, Headers, JsonValue, Handler, Reply } from '../../engine/index.ts'
-import { JSON_TYPE } from './config.ts'
+import { JSON_TYPE, MAX_BATCH } from './config.ts'
 import { headerOf, isObject } from '../../engine/index.ts'
 
 export interface JsonObject {
@@ -144,12 +144,51 @@ export function badValue(name: string): Reply {
   )
 }
 
+export function badAttachment(name: string, value: JsonValue): Reply {
+  const shown = JSON.stringify(value, null, 2)
+  return apiError(
+    422,
+    'INVALID_ATTACHMENT_OBJECT',
+    `Invalid attachment object for field ${name}: ${shown}`,
+  )
+}
+
 export function badChoice(value: string): Reply {
   return apiError(
     422,
     'INVALID_MULTIPLE_CHOICE_OPTIONS',
     `Insufficient permissions to create new select option "${JSON.stringify(value)}"`,
   )
+}
+
+export function badPageSize(): Reply {
+  return apiError(
+    422,
+    'INVALID_PAGE_SIZE_ARGUMENT',
+    'Page size argument should be between 0 and 100',
+  )
+}
+
+export function stringFormatArgs(): Reply {
+  return apiError(
+    422,
+    'INVALID_REQUEST',
+    'timeZone and userLocale must be specified when using the string cellFormat',
+  )
+}
+
+export function nullDirection(): Reply {
+  return apiError(
+    422,
+    'INVALID_SORT_DIRECTION',
+    'Sort direction null is invalid. Acceptable values are "asc" and "desc".',
+  )
+}
+
+// An offset shaped like one, of a listing the sim does not hold: the type
+// alone, with no message.
+export function iteratorGone(of: 'RECORDS' | 'BASES'): Reply {
+  return json(422, { error: { type: `LIST_${of}_ITERATOR_NOT_AVAILABLE` } })
 }
 
 export function badOffset(value: string): Reply {
@@ -178,16 +217,38 @@ export function badFormula(detail: string): Reply {
   )
 }
 
-// PATCH and PUT carry an id per record and POST does not, so the create twin
-// drops that clause; DELETE names ids in the query string instead of objects.
-export function badRecords(kind: 'create' | 'update' | 'delete'): Reply {
-  const message =
-    kind === 'update'
-      ? 'You must provide an array of up to 10 record objects, each with an "id" ID field and a "fields" object for cell values.'
-      : kind === 'create'
-        ? 'You must provide an array of up to 10 record objects, each with a "fields" object for cell values.'
-        : 'You must provide an array of up to 10 record IDs.'
+export function badRecords(message: string): Reply {
   return apiError(422, 'INVALID_RECORDS', message)
+}
+
+export function badUpdate(): Reply {
+  return badRecords(
+    `You must provide an array of up to ${String(MAX_BATCH)} record objects, each with an "id" ID field and a "fields" object for cell values.`,
+  )
+}
+
+export function twiceInBatch(): Reply {
+  return badRecords('You cannot update the same record multiple times in a single request.')
+}
+
+export function noFields(): Reply {
+  return apiError(
+    422,
+    'INVALID_REQUEST_MISSING_FIELDS',
+    'Could not find field "fields" in the request body',
+  )
+}
+
+// What live Airtable says of a value it cannot read: a date, a choice and the
+// rest each have their own words, and a value of the wrong type badValue()'s.
+export function unread(name: string, what: 'date value' | 'value', value?: JsonValue): Reply {
+  const shown =
+    value === undefined
+      ? ''
+      : what === 'value'
+        ? ` "${JSON.stringify(value)}"`
+        : ` ${JSON.stringify(value)}`
+  return apiError(422, 'INVALID_VALUE_FOR_COLUMN', `Cannot parse ${what}${shown} for field ${name}`)
 }
 
 // Every id Airtable mints is a three-letter kind and fourteen base-62
@@ -202,25 +263,40 @@ export function isId(prefix: string, value: string): boolean {
 export function bearerOf(headers: Headers): string | undefined {
   const auth = headerOf(headers, 'authorization')
   if (auth === undefined) return undefined
-  const m = /^Bearer\s+(\S+)\s*$/i.exec(auth)
+  const m = /^Bearer\s+(\S+)\s*$/.exec(auth)
   return m === null ? undefined : m[1]
 }
 
-// A write body is JSON or a 422, and a body sent without saying it is JSON is
-// one Airtable cannot parse either. An EMPTY body is an empty object, so a
-// bodiless POST reaches the same validation a `{}` does.
+// A write body is JSON or a 422. An empty one, or one that does not say it is
+// JSON, is an empty object, so it reaches the same validation a `{}` does.
 export function bodyOf(ctx: Ctx): JsonObject {
-  if (ctx.body.length === 0) return {}
   const type = headerOf(ctx.headers, 'content-type') ?? ''
-  if (!/application\/json/i.test(type)) refuse(badBody())
-  let parsed: JsonValue
-  try {
-    parsed = JSON.parse(ctx.body.toString('utf8')) as JsonValue
-  } catch {
-    refuse(badBody())
-  }
+  if (ctx.body.length === 0 || !/application\/json/i.test(type)) return {}
+  const parsed = jsonOf(ctx)
   if (!isObject(parsed)) refuse(invalidRequest())
   return parsed
+}
+
+function jsonOf(ctx: Ctx): JsonValue {
+  try {
+    return JSON.parse(ctx.body.toString('utf8')) as JsonValue
+  } catch {
+    return refuse(badBody())
+  }
+}
+
+// POST listRecords reads its body more loosely than bodyOf: a form is read as
+// one, a list as an empty object, and any other type as no body at all (live
+// Airtable on 2026-12-22).
+export function listBodyOf(ctx: Ctx): JsonObject {
+  const type = headerOf(ctx.headers, 'content-type') ?? ''
+  if (/application\/x-www-form-urlencoded/i.test(type)) {
+    return Object.fromEntries(new URLSearchParams(ctx.body.toString('utf8')))
+  }
+  if (ctx.body.length === 0 || !/application\/json/i.test(type)) return {}
+  const parsed = jsonOf(ctx)
+  if (Array.isArray(parsed)) return {}
+  return isObject(parsed) ? parsed : refuse(badBody())
 }
 
 // A body key outside the documented set is refused, not ignored: a caller
@@ -257,20 +333,24 @@ export function isListKey(key: string, name: string): boolean {
   return key === name || key === `${name}[]` || new RegExp(`^${name}\\[\\d+\\]$`).test(key)
 }
 
-// A boolean query parameter, which the API reads from `true`/`false` (and the
-// 1/0 a form encoder may send). Anything else is a validation failure.
-export function boolParam(raw: string | null): boolean | undefined {
-  if (raw === null) return undefined
-  if (raw === 'true' || raw === '1') return true
-  if (raw === 'false' || raw === '0' || raw === '') return false
-  return refuse(invalidRequest())
+// A boolean query parameter: anything but `true`, in any case, and `1` is false.
+export function boolParam(raw: string | null): boolean {
+  return ['true', '1'].includes((raw ?? '').trim().toLowerCase())
 }
 
-export function intParam(raw: string | null, lo: number, hi: number): number | undefined {
-  if (raw === null) return undefined
-  const n = Number(raw)
-  if (raw.trim() === '' || !Number.isInteger(n) || n < lo || n > hi) refuse(invalidRequest())
-  return n
+// A number as JavaScript reads it. What is no number, and one stated twice,
+// is ignored rather than refused.
+export function numberParam(query: URLSearchParams, name: string): number | undefined {
+  const [raw = '', ...more] = query.getAll(name)
+  const n = raw === '' || more.length > 0 ? Number.NaN : Number(raw)
+  return Number.isFinite(n) ? n : undefined
+}
+
+// A text parameter: empty is unstated, and one stated twice is refused.
+export function textParam(query: URLSearchParams, name: string): string | undefined {
+  const [raw = '', ...more] = query.getAll(name)
+  if (more.length > 0) refuse(invalidRequest())
+  return raw === '' ? undefined : raw
 }
 
 export function bodyBool(value: JsonValue | undefined): boolean {
@@ -279,17 +359,26 @@ export function bodyBool(value: JsonValue | undefined): boolean {
   return value
 }
 
-// The offset a page hands back: `itr`, fourteen digits of position, `/`, and
-// the id of the first item on the next page. Stateless on purpose, so a run
-// needs no iterator table, and resumable across a write: the next page starts
-// at that id wherever it now sits, and only if the id is gone does the
-// position decide.
+const OFFSET_RE = /^(itr[0-9A-Za-z]{14})\/([A-Za-z]{3}[0-9A-Za-z]{14})$/
+
+// An offset's two halves: the listing it goes on with, and where it had got to.
+export function offsetParts(raw: string, prefix: string): { iterator: string; id: string } | null {
+  const [, iterator = '', id = ''] = OFFSET_RE.exec(raw) ?? []
+  return isId(prefix, id) ? { iterator, id } : null
+}
+
+// The offset a page of bases or comments hands back: `itr`, fourteen digits of
+// position, `/`, and the id of the first item on the next page. Stateless on
+// purpose, so these need no iterator row, and resumable across a write: the
+// next page starts at that id wherever it now sits, and only if the id is gone
+// does the position decide.
 export function offsetToken(position: number, nextId: string): string {
   return `itr${String(position).padStart(14, '0')}/${nextId}`
 }
 
+// Null for one no page hands back: a next page never starts at position 0.
 export function parseOffset(raw: string, prefix: string): { position: number; id: string } | null {
-  const m = /^itr(\d{14})\/([A-Za-z]{3}[0-9A-Za-z]{14})$/.exec(raw)
+  const m = /^itr(?!0{14})(\d{14})\/([A-Za-z]{3}[0-9A-Za-z]{14})$/.exec(raw)
   if (m === null) return null
   const id = m[2] ?? ''
   if (!isId(prefix, id)) return null

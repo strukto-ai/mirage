@@ -12,14 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { RUN_QUERY, TENANT_QUERY, one } from '../../engine/index.ts'
+import { one } from '../../engine/index.ts'
 import type { Ctx } from '../../engine/index.ts'
-import { loadWorld, parseJson } from './store.ts'
-import type { TableRow, UserRow, World } from './store.ts'
+import { loadWorld, parseJson, recordIn } from './store.ts'
+import type { RecordRow, TableRow, UserRow, World } from './store.ts'
 import {
   authRequired,
   bearerOf,
-  invalidRequest,
   isId,
   modelNotFound,
   notFound,
@@ -27,10 +26,11 @@ import {
   refuse,
 } from './wire.ts'
 
-// The order every handler checks in, which is the order Airtable answers in:
-// the path's shape (404 NOT_FOUND, before any token is read), then the token
-// (401), then the request's own parameters (422), then the base and table the
-// token may see (403), then everything that needs the table to decide.
+// The order Airtable answers in: the path's shape (404 NOT_FOUND, before any
+// token is read), then the token (401), then the base and table the token may
+// see (403), then the request's own parameters (422). POST listRecords reads
+// its body ahead of them all. The writes, comments and webhooks check their
+// parameters before the base, which was not measured.
 
 export interface Principal {
   token: string
@@ -93,6 +93,18 @@ export function tableOf(world: World, ref: string): TableRow {
   return found ?? refuse(modelNotFound())
 }
 
+// The record a path names and the table that holds it. One of another table in
+// the base is found all the same, by every route that names a single record.
+export function recordOf(ctx: Ctx, world: World): { table: TableRow; rec: RecordRow } {
+  const id = ctx.params.record ?? ''
+  const named = tableOf(world, ctx.params.table ?? '')
+  for (const table of [named, ...world.tables]) {
+    const rec = recordIn(table, id)
+    if (rec !== undefined) return { table, rec }
+  }
+  return refuse(modelNotFound())
+}
+
 // Editor and creator may change records; commenter may only comment; a
 // read-only collaborator may do neither.
 export function requireWrite(world: World): void {
@@ -101,13 +113,4 @@ export function requireWrite(world: World): void {
 
 export function requireComment(world: World): void {
   if (!['comment', 'edit', 'create'].includes(world.base.permissionLevel)) refuse(notPermitted())
-}
-
-// The query parameters a route documents, plus the engine's own run and tenant
-// selectors. Anything else fails validation rather than being ignored.
-export function onlyQuery(ctx: Ctx, allowed: (key: string) => boolean): void {
-  for (const key of ctx.query.keys()) {
-    if (key === RUN_QUERY || key === TENANT_QUERY) continue
-    if (!allowed(key)) refuse(invalidRequest())
-  }
 }

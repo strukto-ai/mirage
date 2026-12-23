@@ -282,7 +282,7 @@
       "command": "airtable record create --base appOpsFinance0002 --table \"Q3 / Budget\" --fields '{\"Item\": \"Travel\", \"Amount\": 1200}' | jq -c '[.record_id, .fields]'",
       "expect": {
         "exit": 0,
-        "stdout": "[\"recNew00000000001\",{\"Item\":\"Travel\",\"Amount\":1200}]\n",
+        "stdout": "[\"recE29JRkBfrFABq8\",{\"Item\":\"Travel\",\"Amount\":1200}]\n",
         "stderr": ""
       }
     },
@@ -321,7 +321,7 @@
       "command": "airtable record create --base appRoadmapBase001 --table tblBacklog0000003 < /scratch/batch.jsonl | jq -r .record_id | sed -n '1p;$p'",
       "expect": {
         "exit": 0,
-        "stdout": "recNew00000000002\nrecNew00000000013\n",
+        "stdout": "recGSpp3OpkCoHQm9\nrec2TO3Wy01LjTMHY\n",
         "stderr": ""
       }
     },
@@ -477,7 +477,7 @@
       "command": "airtable comment add --base appRoadmapBase001 --table tblFeatures000001 recFeat0000000003 --text 'Ship it' | jq -r '.comment_id + \" \" + .author_email + \" \" + .text'",
       "expect": {
         "exit": 0,
-        "stdout": "comNew00000000001 ada@example.com Ship it\n",
+        "stdout": "com7zRaxDmgF4fgfU ada@example.com Ship it\n",
         "stderr": ""
       }
     },
@@ -573,6 +573,118 @@
         "exit": 2,
         "stdout": "rc=2\n",
         "stderr": "--fields or records on stdin are required\nRECORD or records on stdin are required\n"
+      }
+    },
+    {
+      "id": "at_cli_formula_blank_and_case",
+      "seq": 120000141,
+      "targets": ["cli-airtable"],
+      "command": "f() { airtable record list --base appRoadmapBase001 --table tblFeatures000001 --formula \"$1\" | jq -r .fields.Name | sort | head -n 3; echo --; }; f \"AND({Name} = 'Mobile app', {Status} != BLANK())\"; f \"AND({Name} = 'Dark mode', BLANK() < TODAY())\"; f \"{name} = 'Dark mode'\"; f \"AND({Name} = 'Dark mode', SEARCH('MODE', {Name}))\"; f \"AND({Name} = 'Dark mode', SEARCH('mode', {Name}))\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "Mobile app\n--\n--\nDark mode\n--\n--\nDark mode\n--\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "at_cli_formula_functions",
+      "seq": 120000142,
+      "targets": ["cli-airtable"],
+      "command": "f() { airtable record list --base appRoadmapBase001 --table tblFeatures000001 --formula \"$1\" | jq -r .fields.Name | sort | head -n 3; echo --; }; f \"AND({Name} = 'Dark mode', '1' & 9 + 1 = 20)\"; f \"AND({Name} = 'Dark mode', LEN({Priority}) = 1)\"; f \"AND({Name} = 'Dark mode', MAX({Priority}, 4) = 4)\"; f \"AND({Name} = 'Dark mode', RIGHT({Name}, 99) = '')\"; f \"ARRAYJOIN({Tags}, '/') = 'frontend, docs'\"; f \"AND({Name} = 'Dark mode', VALUE({Ticket}) = -3)\"; f \"AND({Name} = 'Dark mode', IF(0/0, 1, 2) = 2)\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "Dark mode\n--\n--\nDark mode\n--\nDark mode\n--\nOnboarding tour\n--\nDark mode\n--\nDark mode\n--\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "at_cli_formula_refused",
+      "seq": 120000143,
+      "targets": ["cli-airtable"],
+      "command": "for f in \"IFERROR(1)\" \"NOPE({Name})\" \"{Name} =\" \"{Nope} = 1\"; do airtable record list --base appRoadmapBase001 --table tblFeatures000001 --formula \"$f\"; echo rc=$?; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\n",
+        "stderr": "airtable record list: Airtable API error (GET /appRoadmapBase001/tblFeatures000001): HTTP 422: INVALID_FILTER_BY_FORMULA: The formula for filtering records is invalid: Unknown function names: IFERROR\nairtable record list: Airtable API error (GET /appRoadmapBase001/tblFeatures000001): HTTP 422: INVALID_FILTER_BY_FORMULA: The formula for filtering records is invalid: Unknown function names: NOPE\nairtable record list: Airtable API error (GET /appRoadmapBase001/tblFeatures000001): HTTP 422: INVALID_FILTER_BY_FORMULA: The formula for filtering records is invalid: Invalid formula. Please check your formula text.\nairtable record list: Airtable API error (GET /appRoadmapBase001/tblFeatures000001): HTTP 422: INVALID_FILTER_BY_FORMULA: The formula for filtering records is invalid: Unknown field names: nope\n"
+      }
+    },
+    {
+      "id": "at_cli_sort_ties_by_id",
+      "seq": 120000144,
+      "targets": ["cli-airtable"],
+      "command": "printf '{\"fields\": {\"Name\": \"Tie %s\", \"Priority\": 9}}\\n' A B C D | airtable record create --base appRoadmapBase001 --table tblBacklog0000003 | jq -r .record_id | sort > /scratch/ties; for d in asc desc; do airtable record list --base appRoadmapBase001 --table tblBacklog0000003 --formula \"{Priority} = 9\" --sort Priority:$d | jq -r .record_id | cmp - /scratch/ties && echo $d by id; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "asc by id\ndesc by id\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "at_cli_write_conversions",
+      "seq": 120000145,
+      "targets": ["cli-airtable"],
+      "command": "airtable record create --base appOpsFinance0002 --table tblQ3Budget000004 --typecast --fields '{\"Item\": \"Signs\", \"Amount\": \"$1,200.50\"}' | jq -c .fields; airtable record create --base appRoadmapBase001 --table tblFeatures000001 --fields '{\"Name\": \"Dated\", \"Due\": \"7/2/2026\", \"Kickoff\": \"2026-07-02 09:30\"}' | jq -c '[.fields.Due, .fields.Kickoff]'; airtable record create --base appRoadmapBase001 --table tblFeatures000001 --typecast --fields '{\"Name\": \"New choice\", \"Status\": \"Blocked\"}' | jq -r .fields.Status",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"Item\":\"Signs\",\"Amount\":1200.5}\n[\"2026-07-02\",\"2026-07-02T09:30:00.000Z\"]\nBlocked\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "at_cli_typecast_links_by_name",
+      "seq": 120000146,
+      "targets": ["cli-airtable"],
+      "command": "airtable record create --base appRoadmapBase001 --table tblFeatures000001 --typecast --fields '{\"Name\": \"Linked\", \"Release\": [\"v1.1\"]}' | jq -c .fields.Release; airtable record create --base appRoadmapBase001 --table tblFeatures000001 --typecast --fields '{\"Name\": \"Linked new\", \"Release\": [\"v3.0\"]}' > /dev/null; jq -c '[.fields.Name, .fields[\"Feature count\"]]' /airtable/bases/Product_Roadmap__appRoadmapBase001/Releases__tblReleases000002/records.jsonl | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"recRel00000000002\"]\n[\"v1.0\",3]\n[\"v1.1\",4]\n[\"v2.0\",2]\n[\"v3.0\",1]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "at_cli_write_refusals",
+      "seq": 120000147,
+      "targets": ["cli-airtable"],
+      "command": "w() { airtable record create --base appRoadmapBase001 --table tblFeatures000001 \"$@\"; echo rc=$?; }; w --fields '{\"Due\": \"2026-07-02T09:30:00.000Z\"}'; w --fields '{\"Release\": [\"v1.1\"]}'; w --typecast --fields '{\"Due\": \"7/2/2026\"}'; w --typecast --fields '{\"Name\": 5}'; w --fields '{\"Status\": \"Blocked too\"}'; w --fields '{\"Nope\": 1}'; w --fields '{\"Ticket\": \"x\"}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\n",
+        "stderr": "airtable record create: Airtable API error (POST /appRoadmapBase001/tblFeatures000001): HTTP 422: INVALID_VALUE_FOR_COLUMN: Field \"Due\" cannot accept the provided value\nairtable record create: Airtable API error (POST /appRoadmapBase001/tblFeatures000001): HTTP 422: INVALID_RECORD_ID: Value \"v1.1\" is not a valid record ID.\nairtable record create: Airtable API error (POST /appRoadmapBase001/tblFeatures000001): HTTP 422: INVALID_VALUE_FOR_COLUMN: Cannot parse date value \"7/2/2026\" for field Due\nairtable record create: Airtable API error (POST /appRoadmapBase001/tblFeatures000001): HTTP 422: INVALID_VALUE_FOR_COLUMN: Field \"Name\" cannot accept the provided value\nairtable record create: Airtable API error (POST /appRoadmapBase001/tblFeatures000001): HTTP 422: INVALID_MULTIPLE_CHOICE_OPTIONS: Insufficient permissions to create new select option \"\"Blocked too\"\"\nairtable record create: Airtable API error (POST /appRoadmapBase001/tblFeatures000001): HTTP 422: UNKNOWN_FIELD_NAME: Unknown field name: \"Nope\"\nairtable record create: Airtable API error (POST /appRoadmapBase001/tblFeatures000001): HTTP 422: INVALID_VALUE_FOR_COLUMN: Field \"Ticket\" cannot accept a value because the field is computed\n"
+      }
+    },
+    {
+      "id": "at_cli_record_by_another_table",
+      "seq": 120000148,
+      "targets": ["cli-airtable"],
+      "command": "r='--base appRoadmapBase001 --table tblReleases000002 recFeat0000000005'; airtable record get $r | jq -r .fields.Name; airtable comment add $r --text 'By id' | jq -r .text; airtable comment list --base appRoadmapBase001 --table tblFeatures000001 recFeat0000000005 | jq -r '.[].text'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Offline mode\nBy id\nBy id\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "at_cli_create_empty_record",
+      "seq": 120000149,
+      "targets": ["cli-airtable"],
+      "command": "airtable record create --base appRoadmapBase001 --table tblFeatures000001 --fields '{}' | jq -c '[(.created_time | test(\"\\\\.000Z$\")), (.fields | has(\"Last modified\"))]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[true,false]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "at_cli_formula_errors_and_dates",
+      "seq": 120000150,
+      "targets": [
+        "cli-airtable"
+      ],
+      "command": "f() { airtable record list --base appRoadmapBase001 --table tblFeatures000001 --formula \"AND({Name} = 'Dark mode', $1)\" | jq -r .fields.Name; echo --; }; f \"NOT(LEN({Priority}) > 3)\"; f \"COUNTA(LEN({Priority}), 1) = 2\"; f \"NOT({Due} > 5)\"; f \"NOT(TODAY() > 5)\"; f \"DATETIME_FORMAT({Due}, 'yyyy') = 'yyyy'\"; f \"MID('abc', 2, BLANK()) = 'bc'\"; f \"NOT(TODAY() < {Name})\"; f \"DATETIME_FORMAT(SET_LOCALE('2026-07-04', 'fr'), 'D MMMM') = '4 juillet'\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "Dark mode\n--\nDark mode\n--\nDark mode\n--\n--\nDark mode\n--\nDark mode\n--\nDark mode\n--\nDark mode\n--\n",
+        "stderr": ""
       }
     }
   ]
