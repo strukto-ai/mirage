@@ -64,7 +64,8 @@ _RELATION = (
     "WHERE n.nspname = $1 AND c.relname = $2"
 )
 # Each column's type, a domain's base type in its place, with its category
-# (E an enum, A an array) and an array's element type.
+# (E an enum, A an array, U a base type of no standard group, C a row
+# type) and an array's element type.
 _COLUMNS = (
     "SELECT a.attname AS name, COALESCE(b.typname, t.typname) AS type, "
     "COALESCE(b.typcategory, t.typcategory)::text AS category, "
@@ -102,6 +103,23 @@ def _escape_like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _is_string(column: _Column) -> bool:
+    """Whether a line spells the column as a JSON string of its cast: a
+    string, an enum's label, or a full-text ``tsvector``, which the driver
+    answers as the text its cast gives and whose words can hold a control
+    character. A row type can take the name ``tsvector`` too, so the
+    category must be a base type's.
+
+    Args:
+        column (_Column): the column, as ``_COLUMNS`` reads it.
+    """
+    return (
+        column["type"] in _STRING_TYPES
+        or column["category"] == "E"
+        or (column["type"] == "tsvector" and column["category"] == "U")
+    )
+
+
 def _column_search(column: _Column, text: str) -> _How | None:
     """How a LIKE covers one column: ``like`` over its cast, ``string``
     over its cast plus its rows holding a control character, ``skip`` when
@@ -124,7 +142,7 @@ def _column_search(column: _Column, text: str) -> _How | None:
     data_type, category = column["type"], column["category"]
     element = column["element"]
     folded = set(text.lower())
-    if data_type in _STRING_TYPES or category == "E":
+    if _is_string(column):
         return "string"
     if data_type in _SAME_TEXT_TYPES:
         return "like"

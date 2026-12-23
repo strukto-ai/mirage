@@ -2869,6 +2869,14 @@ POSTGRES_MOMENTS = (
     "NULL, '00:00:00+00', '0', '2026-06-30 23:59:59.5+02', NULL)"
 )
 
+POSTGRES_DOCUMENTS = (
+    "INSERT INTO contract.documents VALUES "
+    "(1, 'one', to_tsvector('english', 'Databases')), "
+    "(2, 'two', array_to_tsvector(ARRAY['it''s', 'back\\slash'])), "
+    "(3, 'three', array_to_tsvector(ARRAY[E'line\\nbreak', 'CAFÉ'])), "
+    "(4, 'four', NULL), (5, 'five', ''::tsvector)"
+)
+
 
 class PostgresService:
     def __init__(self, dsn: str) -> None:
@@ -2946,6 +2954,14 @@ class PostgresService:
             )
             await conn.execute(POSTGRES_MOMENTS)
             await conn.execute("ANALYZE contract.moments")
+            # Words only the tsvector spells: a stem, a quote, a backslash,
+            # a newline and a letter outside ASCII.
+            await conn.execute(
+                "CREATE TABLE contract.documents "
+                "(id int PRIMARY KEY, body text, words tsvector)"
+            )
+            await conn.execute(POSTGRES_DOCUMENTS)
+            await conn.execute("ANALYZE contract.documents")
             await conn.execute("DROP SCHEMA IF EXISTS byte_budget CASCADE")
             await conn.execute("CREATE SCHEMA byte_budget")
             await conn.execute(
