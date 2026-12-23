@@ -1754,46 +1754,6 @@ describe('a search of several folders', () => {
   })
 })
 
-it.each([
-  ['grep -rl', 'grep: /db/b: Permission denied\n'],
-  ['rg -l', 'rg: /db/b: Permission denied (os error 13)\n'],
-])('%s goes on past a folder it cannot list once the index is stale', async (command, said) => {
-  class Changing extends FoldersRAM {
-    override supports(name: string): boolean {
-      return name !== 'read_tree' && name !== 'walk_tree' && super.supports(name)
-    }
-
-    override readdir(...args: Parameters<RAMVFS['readdir']>): ReturnType<RAMVFS['readdir']> {
-      if (args[0].virtual === '/db/b') throw eacces('/db/b')
-      return super.readdir(...args)
-    }
-  }
-  const db = new Changing()
-  const ws = new Workspace({ '/db': db }, { mode: MountMode.WRITE })
-  try {
-    await ws.shell('mkdir -p /db/a /db/b /db/c')
-    for (const name of ['a/1', 'b/2', 'c/3']) db.store.files.set(`/${name}`, ENC.encode('needle\n'))
-    const mount = ws.registry.mountFor('/db')
-    const observe = mount.observeBatchHit.bind(mount)
-    let changed = false
-    vi.spyOn(mount, 'observeBatchHit').mockImplementation(async (path) => {
-      await observe(path)
-      if (changed) return
-      changed = true
-      await ws.shell('ln -s /db/a /link')
-    })
-    const result = await ws.shell(`${command} needle /db`)
-    expect(changed).toBe(true)
-    expect([result.stdoutText, result.stderrText, result.exitCode]).toEqual([
-      '/db/a/1\n/db/c/3\n',
-      said,
-      2,
-    ])
-  } finally {
-    await ws.close()
-  }
-})
-
 it('remembers counted files by their place where they are read in walk order', () => {
   const charged = new ChargedReads()
   charged.inWalkOrder = true

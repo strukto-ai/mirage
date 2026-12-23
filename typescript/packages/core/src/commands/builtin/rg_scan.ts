@@ -520,9 +520,6 @@ class Walker {
     if (this.walk.maxDepth !== null && depth >= this.walk.maxDepth) return
     const resolver = linked ? this.resolver : null
     const paged = linked ? undefined : this.paged
-    const unlisted = (err: unknown): void => {
-      this.warn(walkErrorLine(chain[0]?.[1] ?? here, err, this.parallel))
-    }
     let entries: readonly string[] = []
     try {
       if (resolver !== null) entries = await resolver.readdir(here)
@@ -530,7 +527,7 @@ class Walker {
       else if (stack !== null) entries = await paged.namesUpTo(here, lastRuleName(stack.sources))
     } catch (err) {
       if (!isWalkError(err)) throw err
-      unlisted(err)
+      this.warn(walkErrorLine(chain[0]?.[1] ?? here, err, this.parallel))
       return
     }
     if (this.sortByName) entries = [...entries].sort(byName)
@@ -540,7 +537,7 @@ class Walker {
       stack,
       chain[0]?.[1] ?? here,
     )
-    const named = paged === undefined ? entries : paged.children(here, unlisted)
+    const named = paged === undefined ? entries : paged.children(here)
     for await (const entry of named) {
       // box/dropbox readdir marks folders with a trailing slash.
       const child = rstripSlash(entry) || entry

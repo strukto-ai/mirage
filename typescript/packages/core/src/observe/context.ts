@@ -22,6 +22,7 @@ import { LINE_RECORDS } from './constants.ts'
 import {
   changesPin,
   DROPPED,
+  LetGoBytes,
   LostPaths,
   type OpLog,
   OpRecord,
@@ -90,6 +91,7 @@ export function lineVersion(
 
 const lostByLine = new WeakMap<readonly OpRecord[], LostPaths>()
 const indexByLine = new WeakMap<readonly OpRecord[], RecordIndex>()
+const letGoByLine = new WeakMap<readonly OpRecord[], LetGoBytes>()
 
 /** The version index of the line whose records these are; one per line. */
 export function recordIndex(records: readonly OpRecord[]): RecordIndex {
@@ -308,16 +310,24 @@ export function finishRecord(
   })
 }
 
+/** The bytes of the records a line let go. Mirrors Python's `Recorder.let_go`. */
+export function letGoBytes(records: readonly OpRecord[]): LetGoBytes {
+  let bytes = letGoByLine.get(records)
+  if (bytes === undefined) {
+    bytes = new LetGoBytes()
+    letGoByLine.set(records, bytes)
+  }
+  return bytes
+}
+
 /**
  * Add `rec` to `records`, and let go of the record this makes too old to
  * keep: past the newest LINE_RECORDS only what a snapshot reads stays. The
- * bytes of one let go count in `opLog`, and one that names a version later
- * is put back in its place, and in `opLog` too once the line ended. A
- * background job records on after its line ended, when `opLog` has counted
- * the line. A line that lost a conditional write lets nothing go, since a
- * later read of the path lifts the loss. Mirrors Python's `keep_record`.
+ * bytes of one let go stay in `letGoBytes`. A line that lost a conditional
+ * write lets nothing go, since a later read of the path lifts the loss.
+ * Mirrors Python's `keep_record`.
  */
-export function keepRecord(records: OpRecord[], rec: OpRecord, opLog: OpLog | null = null): void {
+export function keepRecord(records: OpRecord[], rec: OpRecord): void {
   if (rec === DROPPED) return
   records.push(rec)
   const at = records.length - 1 - LINE_RECORDS
@@ -325,24 +335,14 @@ export function keepRecord(records: OpRecord[], rec: OpRecord, opLog: OpLog | nu
   if (old === undefined || old === DROPPED || changesPin(old)) return
   if ((lostByLine.get(records)?.marks.size ?? 0) > 0) return
   records[at] = DROPPED
-  const log = opLog?.ended(records) === true ? null : opLog
-  log?.account(old, old.bytes)
-  old.leave({
-    moved: (bytes) => log?.account(old, bytes),
-    stamped: () => {
-      records[at] = old
-      indexByLine.get(records)?.restored(at)
-      log?.account(old, -old.bytes)
-      if (log?.ended(records) === true) log.add([old])
-    },
-  })
+  letGoBytes(records).count(old)
 }
 
 /** Add `rec` to the running line and the running command's own records. */
 function collect(line: Recorder, rec: OpRecord): void {
   // A recorder without a log hands every record it made to its caller.
   if (line.opLog === null) line.records.push(rec)
-  else keepRecord(line.records, rec, line.opLog)
+  else keepRecord(line.records, rec)
   if (rec.op !== 'read') currentCaller().write?.context?.observe?.(rec)
   const held = currentCaller().commandSink
   if (held !== null) {

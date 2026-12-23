@@ -97,8 +97,7 @@ export const SUBTREE_RETRACT_OPS: ReadonlySet<string> = new Set([
  * A line's records indexed as they arrive, for per-path version lookups.
  * Each lookup first takes in the records appended since the last one, so a
  * record added while a caller awaits is seen, and no record is read twice.
- * The records are only ever appended to, let go in place or put back
- * (`restored`). Mirrors Python's `RecordIndex`.
+ * The records are only ever appended to or let go in place. Mirrors Python's `RecordIndex`.
  */
 export class RecordIndex {
   private readonly records: readonly OpRecord[]
@@ -120,13 +119,6 @@ export class RecordIndex {
     this.seen = this.records.length
   }
 
-  /** Take in the record put back at `i`, unless a newer one names its path. */
-  restored(i: number): void {
-    const rec = this.records[i]
-    if (rec === undefined || i >= this.seen) return
-    if ((this.at.get(rec.path) ?? -1) < i) this.at.set(rec.path, i)
-  }
-
   /**
    * The newest record that says which version of `key` the line knows: one
    * at the path that stamps or retracts a version, or one at an ancestor
@@ -146,27 +138,18 @@ export class RecordIndex {
   }
 }
 
-/** A list that let a record go, which still learns what reaches the record late. */
-export interface LeftList {
-  /** More bytes moved. */
-  moved(bytes: number): void
-  /** The record names a version, so the list needs it back. */
-  stamped(): void
-}
-
 export class OpRecord {
   /** In-process transfer lifecycle; excluded from serialized observations. */
   complete = true
-  private left: LeftList[] | null = null
-  private moved: number
-  private token: string | null
-  private pinned: string | null
   readonly process: string | null
   readonly op: string
   readonly path: string
   readonly source: string
+  bytes: number
   readonly timestamp: number
   durationMs: number
+  fingerprint: string | null
+  revision: string | null
   readonly mountId: string | null
 
   constructor(
@@ -177,52 +160,12 @@ export class OpRecord {
     this.op = init.op
     this.path = init.path
     this.source = init.source
-    this.moved = init.bytes
+    this.bytes = init.bytes
     this.timestamp = init.timestamp
     this.durationMs = init.durationMs
-    this.token = init.fingerprint ?? null
-    this.pinned = init.revision ?? null
+    this.fingerprint = init.fingerprint ?? null
+    this.revision = init.revision ?? null
     this.mountId = init.mountId ?? null
-  }
-
-  // A streamed read's bytes and version arrive after its record is made, by
-  // when a long line may have let the record go.
-  get bytes(): number {
-    return this.moved
-  }
-
-  set bytes(bytes: number) {
-    for (const list of this.left ?? []) list.moved(bytes - this.moved)
-    this.moved = bytes
-  }
-
-  get fingerprint(): string | null {
-    return this.token
-  }
-
-  set fingerprint(fingerprint: string | null) {
-    this.token = fingerprint
-    if (fingerprint !== null) this.rejoin()
-  }
-
-  get revision(): string | null {
-    return this.pinned
-  }
-
-  set revision(revision: string | null) {
-    this.pinned = revision
-    if (revision !== null) this.rejoin()
-  }
-
-  /** Note that `list` let this record go. */
-  leave(list: LeftList): void {
-    ;(this.left ??= []).push(list)
-  }
-
-  private rejoin(): void {
-    const lists = this.left ?? []
-    this.left = null
-    for (const list of lists) list.stamped()
   }
 
   get isCache(): boolean {
@@ -266,6 +209,20 @@ Object.freeze(DROPPED)
 /** The records a list still holds, for a reader outside the running line. */
 export function heldRecords(records: readonly OpRecord[]): OpRecord[] {
   return records.filter((rec) => rec !== DROPPED)
+}
+
+/**
+ * The bytes moved by the records a line or the op log let go. Mirrors
+ * Python's `LetGoBytes`.
+ */
+export class LetGoBytes {
+  network = 0
+  cache = 0
+
+  count(rec: OpRecord): void {
+    if (rec.isCache) this.cache += rec.bytes
+    else this.network += rec.bytes
+  }
 }
 
 /**
@@ -328,17 +285,20 @@ export class OpLog {
   private oldest = 0
   private settling = 0
   private settled = 0
-  private readonly endedLines = new WeakSet<readonly OpRecord[]>()
-  private droppedNetworkBytes = 0
-  private droppedCacheBytes = 0
+  private readonly letGo = new LetGoBytes()
 
   /** @param maxRecords the most records it holds that change no pin. */
   constructor(maxRecords: number = OP_LOG_RECORDS) {
     this.maxRecords = maxRecords
   }
 
-  /** Take the records of an op that ended, oldest first. */
-  add(records: Iterable<OpRecord>): void {
+  /**
+   * Take the records of an op or a line that ended, oldest first, and the
+   * bytes of those the line let go while it ran.
+   */
+  add(records: Iterable<OpRecord>, letGo?: LetGoBytes): void {
+    this.letGo.network += letGo?.network ?? 0
+    this.letGo.cache += letGo?.cache ?? 0
     for (const rec of [...records]) {
       if (rec === DROPPED) continue
       this.records.push(rec)
@@ -349,17 +309,6 @@ export class OpLog {
       this.fold()
     }
     if (this.unpinned > this.maxRecords) this.trim()
-  }
-
-  /** Take what a line recorded as it ends. Mirrors Python's `end_line`. */
-  endLine(records: readonly OpRecord[]): void {
-    this.endedLines.add(records)
-    this.add(records)
-  }
-
-  /** Whether the line whose records these are has ended. */
-  ended(records: readonly OpRecord[]): boolean {
-    return this.endedLines.has(records)
   }
 
   /** Let go of every record a later one overrules. */
@@ -377,7 +326,7 @@ export class OpLog {
     for (const [at, rec] of this.records.entries()) {
       const judged = settled[at]?.[0]
       if (judged !== undefined && last.get(judged) !== rec) {
-        this.dropped(rec)
+        this.letGo.count(rec)
         continue
       }
       if (judged === undefined) oldest ??= kept
@@ -409,7 +358,7 @@ export class OpLog {
         kept += 1
       } else {
         excess -= 1
-        this.dropped(rec)
+        this.letGo.count(rec)
       }
     }
     this.records.copyWithin(kept, at)
@@ -417,26 +366,16 @@ export class OpLog {
     this.oldest = kept
   }
 
-  private dropped(rec: OpRecord): void {
-    this.account(rec, rec.bytes)
-  }
-
-  /** Count `bytes` that `rec` moved, for a record this log does not hold. */
-  account(rec: OpRecord, bytes: number): void {
-    if (rec.isCache) this.droppedCacheBytes += bytes
-    else this.droppedNetworkBytes += bytes
-  }
-
   /** Bytes every record it took moved over the network. */
   get networkBytes(): number {
-    let total = this.droppedNetworkBytes
+    let total = this.letGo.network
     for (const r of this.records) if (!r.isCache) total += r.bytes
     return total
   }
 
   /** Bytes every record it took was served from cache. */
   get cacheBytes(): number {
-    let total = this.droppedCacheBytes
+    let total = this.letGo.cache
     for (const r of this.records) if (r.isCache) total += r.bytes
     return total
   }

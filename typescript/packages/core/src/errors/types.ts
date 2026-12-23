@@ -150,8 +150,8 @@ export class GlobLimitError extends Error {
  * search of that folder ends there, and the command goes on to the next.
  */
 export class SearchIndexError extends Error {
-  constructor(cause: Error) {
-    super(cause.message, { cause })
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'SearchIndexError'
   }
 }

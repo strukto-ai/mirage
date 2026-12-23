@@ -45,7 +45,7 @@ import type { FileSearchControls } from '../../vfs/types.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { READ_AHEAD_BYTES } from './read_batch.ts'
-import { BatchCollector, FileBatch, SearchRowsHeld } from './search_batch.ts'
+import { BatchCollector, FileBatch, SEARCH_PAGE_BYTES, SearchRowsHeld } from './search_batch.ts'
 
 class IndexedRAM extends RAMVFS {
   override readonly searchCoversTree = true
@@ -272,6 +272,17 @@ it.each([
   if (handed === 4) await drain
   else await expect(drain).rejects.toThrow(MemoryExhausted)
   expect(pages).toBe(handed)
+})
+
+it('ends a page once its rows hold a megabyte', async () => {
+  const stream = (async function* () {
+    for (const name of ['1', '2', '3', '4', '5'])
+      yield await Promise.resolve(hit(`/${name}`, name, 'x'.repeat(SEARCH_PAGE_BYTES / 2)))
+  })()
+  const pages: number[] = []
+  const collector = new BatchCollector(9)
+  for await (const page of collector.pages(stream, 1 << 30, 9)) pages.push(page.length)
+  expect(pages).toEqual([2, 2, 1])
 })
 
 it.each([

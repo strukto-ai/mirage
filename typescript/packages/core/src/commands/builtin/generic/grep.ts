@@ -488,12 +488,7 @@ export async function grepGeneric(
           return
         }
         if (!walked && refusedOperands.has(p.virtual)) throw new WalkLimitError(p, 0)
-        entries =
-          paged === undefined
-            ? await rd(p.virtual)
-            : paged.children(p.virtual, (error) => {
-                warn(`${name}: ${p.rawPath}: ${reason(error)}`)
-              })
+        entries = paged === undefined ? await rd(p.virtual) : paged.children(p.virtual)
       }
     } catch (error) {
       if (!isWalkError(error)) throw error

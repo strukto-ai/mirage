@@ -14,8 +14,9 @@
 
 import { rowJson } from '../../cache/index/config.ts'
 import { callerSignal } from '../../context/session_context.ts'
-import { isFsError, MissingPathError } from '../../errors/fs.ts'
+import { fsStrerror, isAborting, MissingPathError } from '../../errors/fs.ts'
 import { SearchIndexError } from '../../errors/types.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
 import { checkMemory, memoryBudget, memoryRoom } from '../../io/memory.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
@@ -24,7 +25,7 @@ import { hasAborted } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
 import { byteLength } from '../../utils/sanitize.ts'
 import { rstripSlash } from '../../utils/slash.ts'
-import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
+import { compareComponents } from '../../utils/sort.ts'
 import { WALK_ROWS } from '../planner/constants.ts'
 
 const logger = getLogger('mirage.workspace.dispatcher.search_batch')
@@ -145,7 +146,12 @@ export class BatchCollector {
         while (page.length < WALK_ROWS && files < pageFiles && size < SEARCH_PAGE_BYTES) {
           const pause = budget.run()
           if (pause !== undefined) await pause
-          const next = await cursor.next()
+          let next: IteratorResult<FileEntry>
+          try {
+            next = await cursor.next()
+          } catch (error) {
+            throw indexFailure(error)
+          }
           if (next.done === true) {
             done = true
             break
@@ -322,18 +328,13 @@ export class FileBatch {
   }
 }
 
-/**
- * Whether a mount refused a search by throwing `error`: a plain `Error`,
- * Python's ValueError. A subclass (a memory or policy error, a usage error), a
- * filesystem error or an abort is no refusal.
- */
-export function refusesSearch(error: unknown, signal: AbortSignal | undefined): error is Error {
-  return (
-    error instanceof Error &&
-    Object.getPrototypeOf(error) === Error.prototype &&
-    !isFsError(error) &&
-    !hasAborted(signal)
-  )
+/** What an index's failure tells the walk: that this folder's search ends here. A
+ * stopped command or a full memory budget ends the whole command instead. */
+function indexFailure(error: unknown): unknown {
+  if (error instanceof MemoryExhausted || isAborting(error) || hasAborted(callerSignal()))
+    return error
+  const message = fsStrerror(error) ?? (error instanceof Error ? error.message : String(error))
+  return new SearchIndexError(message, { cause: error })
 }
 
 /** Holds a paged answer to its promise of unique paths in walk order. */
@@ -341,9 +342,9 @@ export class PageOrder {
   private last: string | null = null
 
   follow(key: string): void {
-    if (key === this.last) throw new Error(`search index named '${key}' twice`)
+    if (key === this.last) throw new SearchIndexError(`search index named '${key}' twice`)
     if (this.last !== null && compareComponents(this.last, key) > 0)
-      throw new Error(`search index named '${key}' out of walk order`)
+      throw new SearchIndexError(`search index named '${key}' out of walk order`)
     this.last = key
   }
 }
@@ -351,9 +352,8 @@ export class PageOrder {
 /**
  * A covering search's answer, read a page at a time as the walk moves on. It
  * lists each folder from the paths below it, and lets a page go once the walk
- * needs the next. The answer is a snapshot: a write after it adds no file and
- * takes none away. When it stops covering its scope (a policy, link or mount
- * change), the walk goes on from the ordinary listings.
+ * needs the next. The answer is a snapshot: no later change adds a file or
+ * takes one away, and each is still admitted when it is read.
  */
 export class SearchCursor {
   private page: FileBatch | null
@@ -362,7 +362,6 @@ export class SearchCursor {
   private at = 0
   private folder: string | null = null
   private ended = false
-  private listing = false
   private ahead: IteratorResult<FileEntry[]> | null = null
   private readonly order = new PageOrder()
 
@@ -387,11 +386,6 @@ export class SearchCursor {
     return this.names[this.at] ?? null
   }
 
-  /** Whether the answer still replaces listing its scope. */
-  get coversTree(): boolean {
-    return !this.listing && this.page?.coversTree === true
-  }
-
   /** The page holding `path`, null for a file the ordinary reads must answer. */
   batchFor(path: PathSpec): FileBatch | null {
     return this.page?.paths.has(path.virtual) === true ? this.page : null
@@ -408,27 +402,18 @@ export class SearchCursor {
   }
 
   private async peek(): Promise<string | null> {
-    try {
-      while (this.head === null && !this.ended) {
-        const next = this.ahead ?? (await this.pages.next())
-        this.ahead = null
-        if (next.done === true) {
-          this.ended = true
-          break
-        }
-        this.page = this.hold(next.value, this.order)
-        this.names = [...(this.page?.paths ?? [])]
-        this.at = 0
+    while (this.head === null && !this.ended) {
+      const next = this.ahead ?? (await this.pages.next())
+      this.ahead = null
+      if (next.done === true) {
+        this.ended = true
+        break
       }
-    } catch (error) {
-      throw this.failure(error)
+      this.page = this.hold(next.value, this.order)
+      this.names = [...(this.page?.paths ?? [])]
+      this.at = 0
     }
     return this.head
-  }
-
-  private failure(error: unknown): unknown {
-    this.ended = true
-    return refusesSearch(error, callerSignal()) ? new SearchIndexError(error) : error
   }
 
   /**
@@ -443,8 +428,7 @@ export class SearchCursor {
     list: () => Promise<string[]>,
   ): Promise<readonly string[]> {
     const prefix = folder === '/' ? '/' : rstripSlash(folder) + '/'
-    const head = this.coversTree ? await this.peek() : null
-    if (!this.coversTree) return list()
+    const head = await this.peek()
     const past = (path: string): boolean =>
       !path.startsWith(prefix) || compareComponents(path, prefix + last) > 0
     if (head === null || past(head)) return []
@@ -455,24 +439,16 @@ export class SearchCursor {
       names.add(prefix + (path.slice(prefix.length).split('/')[0] ?? ''))
     }
     // The page ends inside the folder: only the last page is sure to name all.
-    try {
-      this.ahead ??= await this.pages.next()
-    } catch (error) {
-      throw this.failure(error)
-    }
+    this.ahead ??= await this.pages.next()
     return this.ahead.done === true ? [...names] : list()
   }
 
-  /**
-   * The entries of one folder the walk enters, as the pages reach them; `list`
-   * is its ordinary listing, which goes on after the last entry handed over.
-   */
-  async *children(folder: string, list: () => Promise<string[]>): AsyncGenerator<string> {
+  /** The entries of one folder the walk enters, as the pages reach them. */
+  async *children(folder: string): AsyncGenerator<string> {
     const prefix = folder === '/' ? '/' : rstripSlash(folder) + '/'
     let last: string | null = null
     for (;;) {
-      const head = this.coversTree ? await this.peek() : null
-      if (!this.coversTree) break
+      const head = await this.peek()
       if (head?.startsWith(prefix) !== true) return
       const end = head.indexOf('/', prefix.length)
       const child = end < 0 ? head : head.slice(0, end)
@@ -481,12 +457,6 @@ export class SearchCursor {
       this.folder = end < 0 ? null : child
       last = child
       yield child
-    }
-    this.listing = true
-    await this.close()
-    const names = (await list()).map((name) => rstripSlash(name) || name).sort(compareCodePoints)
-    for (const name of names) {
-      if (last === null || compareCodePoints(name, last) > 0) yield name
     }
   }
 

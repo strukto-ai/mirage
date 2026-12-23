@@ -43,6 +43,8 @@ const NAMES = [
 ]
 const COMMANDS = ['grep -rl', 'rg -l']
 
+class DriverError extends Error {}
+
 /** An index in walk order whose rows `serve` may replace, stop or follow with a change. */
 class PagedRAM extends RAMVFS {
   override readonly searchCoversTree = true
@@ -162,23 +164,36 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
     expect(said[2]).toBe(2)
   })
 
-  it('goes on to the next folder when the index of one fails between pages', async () => {
-    const { db, said } = await searched(`${command} needle /db/a /db/b /db/c`, (each) => {
-      each.onRow = (at) => {
-        if (at === 5 && each.asked.at(-1) === '/db/a') throw new Error('index went away')
-      }
-    })
-    const found = ['a/1', 'a/2', 'a/sub/3', 'a/sub/4', 'b/6', 'b/7', 'b/8', 'c/9']
-    expect(said).toEqual([lines(found), `${name}: /db/a: index went away\n`, 2])
-    expect(db.mostOpen).toBe(1)
+  it.each([
+    ['an error', new Error('index went away'), 'index went away'],
+    ['a driver error', new DriverError('connection reset'), 'connection reset'],
+    ['a type error', new TypeError('fetch failed'), 'fetch failed'],
+    ['a filesystem error', eacces('/db/a'), 'Permission denied'],
+  ])('goes on to the next folder when the index of one fails with %s', async (_, error, words) => {
+    for (const [at, found] of [
+      [1, []],
+      [5, ['a/1', 'a/2', 'a/sub/3', 'a/sub/4']],
+    ] as const) {
+      const { db, said } = await searched(`${command} needle /db/c /db/a /db/b`, (each) => {
+        each.onRow = (row) => {
+          if (row === at && each.asked.at(-1) === '/db/a') throw error
+        }
+      })
+      const all = ['c/9', ...found, 'b/6', 'b/7', 'b/8']
+      expect(said).toEqual([lines(all), `${name}: /db/a: ${words}\n`, 2])
+      expect(db.mostOpen).toBe(1)
+    }
   })
 
   it.each([
-    ['/db', ''],
-    ['/db/a', 'a'],
-  ])('passes over the row of the searched folder %s', async (folder, key) => {
+    ['/db', '', 'as a folder', FileType.DIRECTORY],
+    ['/db/a', 'a', 'as a folder', FileType.DIRECTORY],
+    ['/db/a', 'a', 'as a file', FileType.FILE],
+    ['/db/a', 'a', 'without a stat', null],
+  ])('passes over the row of the searched folder %s%s %s', async (folder, key, _, type) => {
     const { said } = await searched(`${command} needle ${folder}`, (db) => {
-      db.first = [row(key, FileType.DIRECTORY)]
+      const own = row(key, type ?? FileType.FILE)
+      db.first = [type === null ? { path: own.path } : own]
     })
     const below = key === '' ? WALKED : WALKED.filter((each) => each.startsWith(`${key}/`))
     expect(said).toEqual([lines(below), '', 0])
@@ -235,7 +250,7 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
     expect([said[0], said[2]]).toEqual([lines(WALKED.slice(0, limit)), exit])
   })
 
-  it.each([5, 6, 9, 12])('goes on from the listings after a link made at row %i', async (at) => {
+  it.each([5, 6, 9, 12])('goes on with its answer after a link made at row %i', async (at) => {
     const { said } = await searched(`${command} needle /db`, (db, ws) => {
       db.onRow = async (each) => {
         if (each !== at) return
@@ -243,7 +258,7 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
         await ws.vfs.write('/db/zz', ENC.encode('needle\n'))
       }
     })
-    expect(said).toEqual([lines([...WALKED, 'zz']), '', 0])
+    expect(said).toEqual([lines(WALKED), '', 0])
   })
 
   it('closes the index when its reader leaves', async () => {
@@ -290,7 +305,7 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
       })
     })
     expect(said[0]).toBe('/db/c/9\n/db/b/6\n/db/b/7\n/db/b/8\n')
-    expect(said[1]).toMatch(/\/db\/a: No such file or directory/)
+    expect(said[1]).toMatch(/\/db\/a.*: No such file or directory/)
     expect(db.mostOpen).toBe(1)
   })
 })

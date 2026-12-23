@@ -84,7 +84,7 @@ import {
   walkDeclined,
   walkRefusal,
 } from '../../errors/fs.ts'
-import { type FsError } from '../../errors/types.ts'
+import { type FsError, SearchIndexError } from '../../errors/types.ts'
 import {
   Checked,
   type HeldRow,
@@ -2168,18 +2168,13 @@ export class Dispatcher {
     for (const entry of result) {
       const key = entry.path.vfsPath
       // A page may name the searched folder itself, which the walk is in already.
-      if (
-        after !== undefined &&
-        key === scopeKey &&
-        !(entry instanceof MissingPathError) &&
-        entry.stat?.type === FileType.DIRECTORY
-      )
-        continue
+      if (after !== undefined && key === scopeKey) continue
       if (
         key.includes('\0') ||
         key.split('/').some((part) => part === '' || part === '.' || part === '..')
       ) {
-        if (after !== undefined) throw new Error(`search index named an invalid path: '${key}'`)
+        if (after !== undefined)
+          throw new SearchIndexError(`search index named an invalid path: '${key}'`)
         complete = false
         continue
       }

@@ -26,14 +26,7 @@ import { CycleError, globPrefixMatch, parent, respellOne } from '../../../utils/
 import { compareCodePoints, compareComponents } from '../../../utils/sort.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { mountKey, underPath } from '../../../utils/key_prefix.ts'
-import {
-  isConfirmedMissing,
-  isEacces,
-  isEnoent,
-  isEnotdir,
-  isFsError,
-  isWalkError,
-} from '../../../errors/fs.ts'
+import { isConfirmedMissing, isEacces, isEnoent, isEnotdir, isFsError } from '../../../errors/fs.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import { PolicyDenied } from '../../../policy/errors.ts'
 import {
@@ -46,13 +39,9 @@ import {
   type FileSearchQuery,
 } from '../../../types.ts'
 import { READ_AHEAD_BYTES, READ_AHEAD_HELD } from '../../../workspace/dispatcher/read_batch.ts'
-import {
-  type FileBatch,
-  refusesSearch,
-  SearchCursor,
-} from '../../../workspace/dispatcher/search_batch.ts'
+import { type FileBatch, SearchCursor } from '../../../workspace/dispatcher/search_batch.ts'
 import type { CommandFnResult, Context, WalkCharge } from '../../config.ts'
-import { WalkLimitError } from '../../../errors/types.ts'
+import { SearchIndexError, WalkLimitError } from '../../../errors/types.ts'
 import type { LinkView, MountView } from '../../../view/types.ts'
 import { readerOf } from '../../../workspace/files.ts'
 
@@ -710,9 +699,12 @@ async function pageStat(
 
 /**
  * The scope's answer to `query`, or null when its mount declines or refuses
- * the search (`refusesSearch`). A refusal's message is kept for the scope, and
- * the walk then reports the operand and reads nothing there. An answer the
- * command drops (`kept: false`) holds none of the allowance its
+ * the search. A mount refuses by throwing a plain `Error`, Python's
+ * ValueError; its message is kept for the scope, and the walk then reports
+ * the operand and reads nothing there. A subclass (a memory or policy
+ * error, a usage error), a filesystem error or an abort is no refusal. An
+ * index read in pages that fails before its first is reported as a refusal is.
+ * An answer the command drops (`kept: false`) holds none of the allowance its
  * kept answers share. Mirrors Python's `_asked`.
  */
 async function asked(
@@ -725,7 +717,14 @@ async function asked(
   try {
     return await files.searchFiles(scope, query, options)
   } catch (err) {
-    if (!refusesSearch(err, files.signal)) throw err
+    if (
+      !(err instanceof SearchIndexError) &&
+      (!(err instanceof Error) ||
+        Object.getPrototypeOf(err) !== Error.prototype ||
+        isFsError(err) ||
+        hasAborted(files.signal))
+    )
+      throw err
     refusals.set(scope.virtual, err.message)
     return null
   }
@@ -1408,14 +1407,7 @@ async function searchInputs(
         : {
             enter: () =>
               Promise.resolve({
-                children: (dir: string, failed: (error: unknown) => void) =>
-                  pages.children(dir, () =>
-                    listed(dir).catch((error: unknown) => {
-                      if (!isWalkError(error)) throw error
-                      failed(error)
-                      return []
-                    }),
-                  ),
+                children: (dir: string) => pages.children(dir),
                 namesUpTo: (dir: string, last: string) =>
                   pages.namesUpTo(dir, last, () => listed(dir)),
               }),

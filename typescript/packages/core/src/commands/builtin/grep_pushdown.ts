@@ -113,11 +113,8 @@ export function rgOriginals(
 
 /** A tree walked from a search index's pages. */
 export interface PagedTree {
-  /**
-   * A folder's entries, as the pages reach them. Where they stop covering the
-   * folder and its listing then fails, `failed` hears why and the entries end.
-   */
-  children(dir: string, failed: (error: unknown) => void): AsyncIterable<string>
+  /** A folder's entries, as the pages reach them. */
+  children(dir: string): AsyncIterable<string>
   /** The names in a folder up to `last`, known before its first entry is handed over. */
   namesUpTo(dir: string, last: string): Promise<readonly string[]>
 }
