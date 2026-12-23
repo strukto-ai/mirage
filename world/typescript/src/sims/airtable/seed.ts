@@ -114,6 +114,9 @@ function convertBase(world: World): void {
     mint: () => {
       throw new SeedError('airtable fixture: a fixture cell may not mint an id')
     },
+    create: () => {
+      throw new SeedError('airtable fixture: a fixture cell may not create a record')
+    },
   }
   for (const table of world.tables) {
     need(isId('tbl', table.id), `table id ${table.id} is not tbl + 14 characters`)

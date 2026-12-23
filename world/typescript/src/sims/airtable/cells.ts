@@ -21,15 +21,25 @@ import {
   UnknownFunctionsError,
   compile,
   dateOf,
+  dateWritten,
   evaluate,
-  instantOf,
   toText,
+  valueOf,
   zoneOf,
 } from './formula.ts'
 import type { Env, FValue, Value } from './formula.ts'
 import { fieldById, fieldByRef, optString, recordIn, tableById } from './store.ts'
 import type { FieldRow, RecordRow, TableRow, World } from './store.ts'
-import { badChoice, badValue, computedField, isId, isObject, refuse } from './wire.ts'
+import {
+  apiError,
+  badChoice,
+  badValue,
+  computedField,
+  isId,
+  isObject,
+  refuse,
+  unread,
+} from './wire.ts'
 import type { JsonObject } from './wire.ts'
 
 // The read-only field types. A write naming one is refused whatever the value.
@@ -302,7 +312,7 @@ export function cellValue(
     case 'createdTime':
       return rec.createdTime
     case 'lastModifiedTime':
-      return rec.modifiedTime
+      return rec.modifiedTime === '' ? undefined : rec.modifiedTime
     case 'autoNumber':
       return rec.autoNumber
     case 'count': {
@@ -328,7 +338,7 @@ export function cellValue(
       return out
     }
     case 'aiText':
-      return rec.cells[field.id] ?? unread(world, table, rec, field, depth)
+      return rec.cells[field.id] ?? nothingRead(world, table, rec, field, depth)
     default:
       return rec.cells[field.id]
   }
@@ -336,7 +346,7 @@ export function cellValue(
 
 // An AI field whose every field to read from is empty, which live Airtable
 // shows as an error and not as an empty cell (2026-12-22).
-function unread(
+function nothingRead(
   world: World,
   table: TableRow,
   rec: RecordRow,
@@ -372,12 +382,14 @@ export function renderRecord(
 }
 
 // The write side. `mint` hands out ids for what a write creates (a typecast
-// select option, an attachment added by URL); `seeding` is afterRows reusing
-// this validation on fixture cells, where attachments arrive already whole.
+// select option, an attachment added by URL) and `create` adds the record a
+// typecast link names; `seeding` is afterRows reusing this validation on fixture
+// cells, where attachments arrive already whole.
 export interface WriteCtx {
   world: World
   typecast: boolean
   mint: (kind: 'sel' | 'att') => string
+  create: (table: TableRow, cells: JsonObject) => RecordRow
   seeding: boolean
 }
 
@@ -393,27 +405,55 @@ function choose(w: WriteCtx, field: FieldRow, name: string): string {
   return name
 }
 
-function userRef(w: WriteCtx, field: FieldRow, value: JsonValue): JsonValue {
+// The items of a typecast text: `a, "b, c"` is a and `b, c`.
+function split(text: string): string[] {
+  return [...text.matchAll(/\s*(?:"((?:[^"]|"")*)"|([^,]*))\s*(?:,|$)/g)]
+    .map(([, quoted, bare = '']) => quoted?.replaceAll('""', '"') ?? bare.trim())
+    .filter((item) => item !== '')
+}
+
+function userRef(w: WriteCtx, field: FieldRow, raw: JsonValue): JsonValue {
+  const value = w.typecast && typeof raw === 'string' ? { email: raw } : raw
   if (isObject(value)) {
     if (typeof value.id === 'string' && w.world.users.has(value.id)) return { id: value.id }
     if (typeof value.email === 'string') {
       for (const u of w.world.users.values()) if (u.email === value.email) return { id: u.id }
     }
   }
-  return refuse(badValue(field.name))
+  return refuse(unread(field.name, 'value', value))
+}
+
+function recordNamed(w: WriteCtx, linked: TableRow, name: string): string {
+  const primary = fieldById(linked, linked.primaryFieldId)
+  if (primary === undefined) return refuse(badValue(linked.name))
+  const found = linked.records.find((r) => primaryText(w.world, linked.id, r.id, 0) === name)
+  if (found !== undefined) return found.id
+  const cell = coerce(w, primary, name, undefined)
+  return w.create(linked, cell === undefined ? {} : { [primary.id]: cell }).id
 }
 
 function recordLinks(w: WriteCtx, field: FieldRow, value: JsonValue): JsonValue | undefined {
-  const raw = w.typecast && typeof value === 'string' ? [value] : value
-  if (!Array.isArray(raw)) return refuse(badValue(field.name))
+  const raw = w.typecast && typeof value === 'string' ? split(value) : value
   const linked = tableById(w.world, optString(field, 'linkedTableId') ?? '')
-  const out: string[] = []
-  for (const id of raw) {
-    if (typeof id !== 'string' || !isId('rec', id) || linked === undefined) {
-      return refuse(badValue(field.name))
+  const bad = (type: string, message: string): never => refuse(apiError(422, type, message))
+  if (!Array.isArray(raw) || linked === undefined) {
+    return bad('INVALID_VALUE_FOR_COLUMN', 'Value is not an array of record IDs.')
+  }
+  const out = raw.map((item) => {
+    if (typeof item === 'string' && isId('rec', item)) {
+      if (recordIn(linked, item) !== undefined) return item
+      return bad('ROW_DOES_NOT_EXIST', `Record ID ${item} does not exist`)
     }
-    if (recordIn(linked, id) === undefined) return refuse(badValue(field.name))
-    if (!out.includes(id)) out.push(id)
+    if (w.typecast && typeof item === 'string') return recordNamed(w, linked, item)
+    const shown = typeof item === 'string' ? item : JSON.stringify(item)
+    return bad('INVALID_RECORD_ID', `Value "${shown}" is not a valid record ID.`)
+  })
+  if (new Set(out).size < out.length) {
+    if (w.typecast) return [...new Set(out)]
+    return bad(
+      'INVALID_VALUE_FOR_COLUMN',
+      `Value "${out.join(',')}" contains duplicate value. Each record ID must appear only once`,
+    )
   }
   return out.length === 0 ? undefined : out
 }
@@ -466,51 +506,60 @@ function attachments(
   return out.length === 0 ? undefined : out
 }
 
+// Typecast turns a number into a long text and into no other.
 function text(w: WriteCtx, field: FieldRow, value: JsonValue): JsonValue | undefined {
   if (typeof value === 'string') return value === '' ? undefined : value
-  if (w.typecast && (typeof value === 'number' || typeof value === 'boolean')) return String(value)
-  return refuse(badValue(field.name))
+  const long = field.type === 'multilineText' || field.type === 'richText'
+  if (long && w.typecast && ['number', 'boolean'].includes(typeof value)) return String(value)
+  return refuse(long ? unread(field.name, 'value', value) : badValue(field.name))
 }
 
+// Typecast reads the digits of a text, whatever stands between them, and clears
+// the cell when there are none; an h:mm duration counts its last part in minutes.
 function num(w: WriteCtx, field: FieldRow, value: JsonValue): JsonValue | undefined {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
+  let n = value
   if (w.typecast && typeof value === 'string') {
-    if (value.trim() === '') return undefined
-    const n = Number(value)
-    if (Number.isFinite(n)) return n
+    if (!/\d/.test(value)) return undefined
+    if (field.type === 'duration') {
+      const parts = value.split(':').reduce((sum, part) => sum * 60 + valueOf(part), 0)
+      n = parts * (optString(field, 'durationFormat') === 'h:mm' ? 60 : 1)
+    } else {
+      n = valueOf(value.replaceAll('%', '')) / (field.type === 'percent' ? 100 : 1)
+    }
   }
-  return refuse(badValue(field.name))
+  if (typeof n !== 'number' || !Number.isFinite(n)) return refuse(badValue(field.name))
+  const max = field.options?.max
+  const rated = Number.isInteger(n) && n >= 1 && (typeof max !== 'number' || n <= max)
+  return field.type === 'rating' && !rated ? refuse(badValue(field.name)) : n
 }
 
 function checkbox(w: WriteCtx, field: FieldRow, value: JsonValue): JsonValue | undefined {
   if (typeof value === 'boolean') return value ? true : undefined
-  if (w.typecast && typeof value === 'string') {
-    const s = value.trim().toLowerCase()
-    if (['true', '1', 'yes', 'checked'].includes(s)) return true
-    if (['false', '0', 'no', 'unchecked', ''].includes(s)) return undefined
+  if (!w.typecast || typeof value !== 'string') return refuse(badValue(field.name))
+  return ['false', '0', 'no', ''].includes(value.trim().toLowerCase()) ? undefined : true
+}
+
+// A date takes a time only at midnight UTC, or drops it with typecast; one that
+// names no zone is in the field's.
+function date(w: WriteCtx, field: FieldRow, value: JsonValue): JsonValue | undefined {
+  if (value === '' && w.typecast) return undefined
+  if (typeof value !== 'string') {
+    return refuse(w.typecast ? unread(field.name, 'date value', value) : badValue(field.name))
   }
-  return refuse(badValue(field.name))
-}
-
-function date(field: FieldRow, value: JsonValue): JsonValue | undefined {
-  if (typeof value !== 'string') return refuse(badValue(field.name))
-  if (value === '') return undefined
-  const m = /^(\d{4}-\d{2}-\d{2})(T.*)?$/.exec(value)
-  const day = m?.[1]
-  if (day === undefined || Number.isNaN(Date.parse(day))) return refuse(badValue(field.name))
-  return day
-}
-
-function dateTime(field: FieldRow, value: JsonValue): JsonValue | undefined {
-  if (typeof value !== 'string') return refuse(badValue(field.name))
-  if (value === '') return undefined
-  // A time that names no zone is read in UTC, not in the host's.
-  const at = instantOf(value)
-  return at.isValid() ? at.toISOString() : refuse(badValue(field.name))
+  const zone = field.type === 'dateTime' ? zoneOf(optString(field, 'timeZone')) : 'UTC'
+  const format = field.options?.dateFormat
+  const name = isObject(format) && typeof format.name === 'string' ? format.name : 'local'
+  const at = dateWritten(value, zone, w.typecast ? name : undefined)
+  if (!at.isValid()) return refuse(unread(field.name, 'date value', value))
+  const iso = at.toISOString()
+  if (field.type === 'dateTime') return iso
+  if (!w.typecast && !iso.endsWith('T00:00:00.000Z')) return refuse(badValue(field.name))
+  return iso.slice(0, 10)
 }
 
 // A cell as a write STORES it, or undefined to clear it. Null clears any
-// writable field, and so does the empty value of its type ("", [], false).
+// writable field, and so do "" for a text, [] and false. Every refusal and
+// typecast is what live Airtable answered on 2026-12-23.
 export function coerce(
   w: WriteCtx,
   field: FieldRow,
@@ -535,38 +584,22 @@ export function coerce(
       return num(w, field, value)
     case 'checkbox':
       return checkbox(w, field, value)
-    case 'singleSelect': {
-      const name =
-        typeof value === 'string'
-          ? value
-          : w.typecast && typeof value === 'number'
-            ? String(value)
-            : null
-      if (name === null) return refuse(badValue(field.name))
-      return name === '' ? undefined : choose(w, field, name)
-    }
+    case 'singleSelect':
+      if (typeof value !== 'string') return refuse(unread(field.name, 'value'))
+      return value === '' && w.typecast ? undefined : choose(w, field, value)
     case 'multipleSelects': {
-      const names =
-        Array.isArray(value) && value.every((v) => typeof v === 'string')
-          ? (value as string[])
-          : w.typecast && typeof value === 'string'
-            ? value
-                .split(',')
-                .map((s) => s.trim())
-                .filter((s) => s !== '')
-            : null
-      if (names === null) return refuse(badValue(field.name))
-      const out: string[] = []
+      const names = w.typecast && typeof value === 'string' ? split(value) : value
+      if (!Array.isArray(names)) return refuse(unread(field.name, 'value'))
+      const out = new Set<string>()
       for (const name of names) {
-        const kept = choose(w, field, name)
-        if (!out.includes(kept)) out.push(kept)
+        if (typeof name !== 'string') return refuse(unread(field.name, 'value'))
+        out.add(choose(w, field, name))
       }
-      return out.length === 0 ? undefined : out
+      return out.size === 0 ? undefined : [...out]
     }
     case 'date':
-      return date(field, value)
     case 'dateTime':
-      return dateTime(field, value)
+      return date(w, field, value)
     case 'singleCollaborator':
       return userRef(w, field, value)
     case 'multipleCollaborators': {

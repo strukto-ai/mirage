@@ -14,10 +14,20 @@
 
 import { all, exec, one } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
-import { authenticate, baseFor, onlyQuery, requireIds } from './access.ts'
+import { authenticate, baseFor, requireIds } from './access.ts'
 import { WEBHOOK, hooksOf } from './payloads.ts'
 import { changeOne } from './store.ts'
-import { bodyOf, guard, invalidRequest, isObject, notFound, ok, refuse } from './wire.ts'
+import {
+  apiError,
+  bodyOf,
+  guard,
+  invalidRequest,
+  isObject,
+  modelNotFound,
+  ok,
+  onlyKeys,
+  refuse,
+} from './wire.ts'
 import { mintId } from './writes.ts'
 import type { AirtableWebhook } from './rows.ts'
 
@@ -26,22 +36,32 @@ import type { AirtableWebhook } from './rows.ts'
 const LIFETIME_MS = 7 * 24 * 60 * 60 * 1000
 const PAYLOADS_PAGE = 50
 
-async function hookFor(ctx: Ctx, baseId: string) {
+async function hookFor(ctx: Ctx, baseId: string, missing: () => Reply) {
   const hook = one<AirtableWebhook>(
     ctx.sql,
     `${WEBHOOK} WHERE tenant = ? AND id = ?`,
     ctx.tenant,
     ctx.params.hook ?? '',
   )
-  return hook !== null && hook.baseId === baseId ? hook : refuse(notFound())
+  return hook !== null && hook.baseId === baseId ? hook : refuse(missing())
 }
+
+const DATA_TYPES: JsonValue[] = ['tableData', 'tableFields', 'tableMetadata']
 
 export const createWebhook = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
-  onlyQuery(ctx, () => false)
   const body = bodyOf(ctx)
+  onlyKeys(body, ['specification', 'notificationUrl'], invalidRequest)
   if (!isObject(body.specification)) return refuse(invalidRequest())
+  const { options } = body.specification
+  const filters = isObject(options) && isObject(options.filters) ? options.filters : {}
+  const types = Array.isArray(filters.dataTypes) ? filters.dataTypes : []
+  if (!types.every((type) => DATA_TYPES.includes(type))) return refuse(invalidRequest())
+  const url = body.notificationUrl
+  if (typeof url === 'string' && !URL.canParse(url)) {
+    return refuse(apiError(422, 'INVALID_WEBHOOK_NOTIFICATION_URL', 'notificationUrl: invalid URL'))
+  }
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
   const id = mintId(ctx, 'ach')
   const expirationTime = new Date(Date.parse(ctx.clock.nowIso()) + LIFETIME_MS).toISOString()
@@ -54,7 +74,7 @@ export const createWebhook = guard(async (ctx: Ctx): Promise<Reply> => {
     id,
     world.base.id,
     JSON.stringify(body.specification),
-    typeof body.notificationUrl === 'string' ? body.notificationUrl : null,
+    typeof url === 'string' ? url : null,
     expirationTime,
     seq,
   )
@@ -64,13 +84,12 @@ export const createWebhook = guard(async (ctx: Ctx): Promise<Reply> => {
 export const listWebhooks = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
-  onlyQuery(ctx, () => false)
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
   const webhooks: JsonValue[] = []
   for (const hook of await hooksOf(ctx.sql, ctx.tenant, world.base.id)) {
     webhooks.push({
       id: hook.id,
-      areNotificationsEnabled: hook.url !== null,
+      areNotificationsEnabled: true,
       cursorForNextPayload: hook.lastCursor + 1,
       lastNotificationResult: null,
       notificationUrl: hook.url,
@@ -89,9 +108,10 @@ export const deleteWebhook = guard(async (ctx: Ctx): Promise<Reply> => {
     ['hook', 'ach'],
   ])
   const who = await authenticate(ctx)
-  onlyQuery(ctx, () => false)
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
-  const hook = await hookFor(ctx, world.base.id)
+  const hook = await hookFor(ctx, world.base.id, () =>
+    apiError(404, 'NOT_FOUND', 'Hook does not exist'),
+  )
   exec(
     ctx.sql,
     'DELETE FROM AirtableWebhookPayload WHERE tenant = ? AND webhookId = ?',
@@ -102,10 +122,9 @@ export const deleteWebhook = guard(async (ctx: Ctx): Promise<Reply> => {
   return ok({})
 })
 
+// Live Airtable reads a cursor or a limit it cannot use as none at all.
 function positive(raw: string | null, fallback: number): number {
-  if (raw === null) return fallback
-  if (!/^[1-9]\d*$/.test(raw)) return refuse(invalidRequest())
-  return Number(raw)
+  return raw !== null && /^[1-9]\d*$/.test(raw) ? Number(raw) : fallback
 }
 
 export const listPayloads = guard(async (ctx: Ctx): Promise<Reply> => {
@@ -114,12 +133,10 @@ export const listPayloads = guard(async (ctx: Ctx): Promise<Reply> => {
     ['hook', 'ach'],
   ])
   const who = await authenticate(ctx)
-  onlyQuery(ctx, (key) => key === 'cursor' || key === 'limit')
   const cursor = positive(ctx.query.get('cursor'), 1)
-  const limit = positive(ctx.query.get('limit'), PAYLOADS_PAGE)
-  if (limit > PAYLOADS_PAGE) return refuse(invalidRequest())
+  const limit = Math.min(positive(ctx.query.get('limit'), PAYLOADS_PAGE), PAYLOADS_PAGE)
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
-  const hook = await hookFor(ctx, world.base.id)
+  const hook = await hookFor(ctx, world.base.id, modelNotFound)
   // A page holds min(limit, the fixture's pageCap) payloads, as a records or
   // comments page does, so a battery can page through a few.
   const size = Math.min(limit, world.pageCap)
@@ -130,16 +147,17 @@ export const listPayloads = guard(async (ctx: Ctx): Promise<Reply> => {
     ctx.tenant,
     hook.id,
     cursor,
-    size + 1,
+    size,
   )
-  const page = rows.slice(0, size)
-  const last = page.at(-1)
+  const last = rows.at(-1)
   // A page that found nothing from `cursor` on still ends past every payload
   // the webhook has had: when the ones from `cursor` expired, the reader is
   // moved past them rather than told nothing happened.
   return ok({
-    payloads: page.map((row) => JSON.parse(row.body) as JsonValue),
+    payloads: rows.map((row) => JSON.parse(row.body) as JsonValue),
     cursor: last === undefined ? Math.max(cursor, hook.lastCursor + 1) : last.cursor + 1,
-    mightHaveMore: rows.length > size,
+    // Live Airtable says so of a full page, with nothing after it too.
+    mightHaveMore: rows.length === size,
+    payloadFormat: 'v0',
   })
 })

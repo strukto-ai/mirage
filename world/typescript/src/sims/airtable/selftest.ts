@@ -27,6 +27,7 @@ import {
   LIVE_ITEMS,
   LIVE_RELEASES,
 } from './selftest_formulas.ts'
+import { LIVE_WRITES } from './selftest_writes.ts'
 import { mintedId as NEW } from './writes.ts'
 import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
 
@@ -91,23 +92,19 @@ const BAD_PARENT = {
   },
 }
 const COMMENT_MISSING = { error: { type: 'ROW_COMMENT_DOES_NOT_EXIST' } }
-const UPDATE_RECORDS = {
-  error: {
-    type: 'INVALID_RECORDS',
-    message:
-      'You must provide an array of up to 10 record objects, each with an "id" ID field and a "fields" object for cell values.',
-  },
-}
-const CREATE_RECORDS = {
-  error: {
-    type: 'INVALID_RECORDS',
-    message:
-      'You must provide an array of up to 10 record objects, each with a "fields" object for cell values.',
-  },
-}
-const DELETE_RECORDS = {
-  error: { type: 'INVALID_RECORDS', message: 'You must provide an array of up to 10 record IDs.' },
-}
+const fault = (type: string, message: string): Json => ({ error: { type, message } })
+const badRecords = (message: string): Json => fault('INVALID_RECORDS', message)
+const UPDATE_RECORDS = badRecords(
+  'You must provide an array of up to 25 record objects, each with an "id" ID field and a "fields" object for cell values.',
+)
+const NO_RECORDS = badRecords('At least one record is required.')
+const TWICE = badRecords('You cannot update the same record multiple times in a single request.')
+const DELETE_RECORDS = badRecords('"records" must be a non-empty array of record IDs.')
+const NO_FIELDS = fault(
+  'INVALID_REQUEST_MISSING_FIELDS',
+  'Could not find field "fields" in the request body',
+)
+const badCell = (message: string): Json => fault('INVALID_VALUE_FOR_COLUMN', message)
 const unknownField = (name: string): Json => ({
   error: { type: 'UNKNOWN_FIELD_NAME', message: `Unknown field name: "${name}"` },
 })
@@ -1262,7 +1259,7 @@ function liveFormulas(): void {
 }
 
 // A base as LIVE_FIELD_FORMULAS was asked of, `formulas` its last fields.
-function liveBase(formulas: Json[]): JsonValue {
+function liveBase(formulas: Json[] = []): JsonValue {
   const id = (kind: string, n: number): string => `${kind}Live${String(n).padStart(10, '0')}`
   const release = (name: string): number => LIVE_RELEASES.findIndex((r) => r.Name === name)
   const field = (n: number, name: string, type: string, options?: Json): Json => ({
@@ -1345,6 +1342,38 @@ function liveBase(formulas: Json[]): JsonValue {
         }),
       ],
       records: releases,
+    },
+    {
+      id: id('tbl', 2),
+      name: 'Writes',
+      primaryFieldId: id('fld', 30),
+      fields: [
+        field(30, 'Name', 'singleLineText'),
+        field(31, 'Due', 'date', { dateFormat: { name: 'iso' } }),
+        field(32, 'When', 'dateTime', { dateFormat: { name: 'iso' }, timeZone: 'utc' }),
+        field(33, 'When NY', 'dateTime', {
+          dateFormat: { name: 'iso' },
+          timeZone: 'America/New_York',
+        }),
+        field(34, 'Num', 'number'),
+        field(35, 'Price', 'currency'),
+        field(36, 'Pct', 'percent'),
+        field(37, 'Done', 'checkbox'),
+        field(38, 'Stars', 'rating', { max: 5 }),
+        field(39, 'Dur', 'duration', { durationFormat: 'h:mm' }),
+        field(40, 'Email', 'email'),
+        field(41, 'Url', 'url'),
+        field(42, 'Phone', 'phoneNumber'),
+        field(43, 'Long', 'multilineText'),
+        field(44, 'Status', 'singleSelect', choices('Open', 'Done')),
+        field(45, 'Tags', 'multipleSelects', choices('red', 'blue', 'a, b')),
+        field(46, 'Who', 'singleCollaborator'),
+        field(47, 'Link', 'multipleRecordLinks', { linkedTableId: id('tbl', 1) }),
+        field(48, 'Euro', 'date', { dateFormat: { name: 'european' } }),
+        field(49, 'US', 'dateTime', { dateFormat: { name: 'us' }, timeZone: 'utc' }),
+        field(50, 'Modified', 'lastModifiedTime'),
+      ],
+      records: [],
     },
   ]
   return {
@@ -1437,6 +1466,247 @@ async function liveFields(): Promise<void> {
         want,
       )
     }
+  } finally {
+    await sim.close()
+  }
+}
+
+async function liveWrites(): Promise<void> {
+  const sim = await start(airtableSim, { fixtureRoot: FIXTURES })
+  const live = `${sim.endpoint}/v0/${ROADMAP}`
+  const url = `${live}/Writes`
+  const send = (method: string, json: JsonValue, to = url): Promise<Res> =>
+    http(to, { method, json })
+  const refusal = (r: Res): JsonValue => {
+    const error = obj(obj(r.body).error)
+    return `!${String(error.type)}: ${String(error.message)}`
+  }
+  const release = (n: number): string => `recLive${String(90 + n).padStart(10, '0')}`
+  const named = (text: string): string =>
+    text.replace(/<([AB])>/g, (_, name: string) => release(name === 'A' ? 0 : 1))
+  try {
+    await http(`${sim.endpoint}/reset`, {
+      method: 'POST',
+      json: { world: { tables: liveBase() } },
+      token: null,
+    })
+    const cells: Array<[string, string]> = LIVE_WRITES.trim()
+      .split('\n')
+      .map((line) => {
+        const at = line.lastIndexOf(' => ')
+        return [line.slice(0, at), line.slice(at + 4)]
+      })
+    cells.push(
+      ['Euro "7/2/2026"', '"2026-07-02"'],
+      ['typecast Euro "2/7/2026"', '"2026-07-02"'],
+      ['typecast US "7/2/2026 9:30am"', '"2026-07-02T09:30:00.000Z"'],
+    )
+    for (const [asked, want] of cells) {
+      const [, cast, name = '', value = ''] = /^(typecast )?(When NY|\w+) (.*)$/.exec(asked) ?? []
+      const r = await send('POST', {
+        fields: { [name]: JSON.parse(named(value)) as JsonValue },
+        ...(cast !== undefined && { typecast: true }),
+      })
+      let got = r.status === 200 ? (fieldsOf(r.body)[name] ?? null) : refusal(r)
+      if (want === '["<new>"]' && Array.isArray(got)) {
+        const made = await http(`${live}/Releases/${String(got[0])}`)
+        eq('a release a write named is made', fieldsOf(made.body).Name, 'Nope')
+        got = ['<new>']
+      }
+      eq(`live write ${asked}`, got, JSON.parse(named(want)) as JsonValue)
+    }
+
+    const rows = async (records: JsonValue[]): Promise<string[]> =>
+      ids(list(obj((await send('POST', { records })).body).records))
+    const [bare = ''] = await rows([{ fields: { Name: null, Done: false, Tags: [] } }])
+    const plain = (await http(`${url}/${bare}`)).body
+    eq('a record made with no cell was not modified', fieldsOf(plain), {})
+    const [a = '', b = '', c = ''] = await rows([
+      { fields: { Name: 'u1', Num: 101 } },
+      { fields: { Name: 'u2', Num: 102, Due: '2030-01-01' } },
+      { fields: { Name: 'u2', Tags: ['red', 'blue'], When: '2030-01-01T09:30:00.000Z' } },
+    ])
+    const full = Array.from({ length: 25 }, () => ({ fields: {} }))
+    eq('a create takes 25 records', (await rows(full)).length, 25)
+    const over = (done: string): string =>
+      `!INVALID_RECORDS: A maximum of 25 records can be ${done} per request but you have provided 26.`
+    const many = [...full, { fields: {} }]
+    const upsert = (fieldsToMergeOn: string[], ...records: Json[]): Json => ({
+      performUpsert: { fieldsToMergeOn },
+      records: records.map((fields) => ({ fields })),
+    })
+    const UNKNOWN = `!${INVALID.error.type}: ${INVALID.error.message}`
+    const said = (body: Json): string => {
+      const e = obj(body.error)
+      return `!${String(e.type)}: ${String(e.message)}`
+    }
+    const unsupported =
+      '!UNSUPPORTED_FIELD_TYPE_TO_UPSERT: The provided fields to merge on have unsupported types'
+    const mergeOn = '!INVALID_FIELDS_TO_MERGE_ON_FOR_UPSERT: '
+    const refused: Array<[string, string, JsonValue, string]> = [
+      ['26 created', 'POST', { records: many }, over('created')],
+      [
+        '26 updated',
+        'PATCH',
+        {
+          records: many.map((_, i) => ({
+            id: `recMany${String(i).padStart(10, '0')}`,
+            fields: {},
+          })),
+        },
+        over('updated'),
+      ],
+      ['26 upserted', 'PATCH', { ...upsert(['Name']), records: many }, over('created or updated')],
+      [
+        'records and fields together',
+        'POST',
+        { records: [{ fields: {} }], fields: {} },
+        '!MUTUALLY_EXCLUSIVE_PROPERTIES: The "records" and "fields" properties cannot be used at the same time.',
+      ],
+      ['fields that are a list', 'POST', { fields: [] }, UNKNOWN],
+      ['an update of no records', 'PATCH', { records: [] }, said(NO_RECORDS)],
+      ['a record with no fields', 'PATCH', { records: [{ id: a }] }, said(UPDATE_RECORDS)],
+      [
+        'one record twice',
+        'PATCH',
+        {
+          records: [
+            { id: a, fields: { Num: 1 } },
+            { id: a, fields: { Num: 2 } },
+          ],
+        },
+        said(TWICE),
+      ],
+      [
+        'one new record twice',
+        'PATCH',
+        upsert(['Name'], { Name: 'u9' }, { Name: 'u9' }),
+        said(TWICE),
+      ],
+      ['one match twice', 'PATCH', upsert(['Name'], { Name: 'u1' }, { Name: 'u1' }), said(TWICE)],
+      [
+        'several matches',
+        'PATCH',
+        upsert(['Name'], { Name: 'u2' }),
+        said(badCell('Cannot update more than one record for fields to merge on')),
+      ],
+      [
+        'no value to merge on',
+        'PATCH',
+        upsert(['Name'], { Num: 1 }),
+        said(badCell('Record must include columns to merge on')),
+      ],
+      [
+        'no merge field',
+        'PATCH',
+        upsert([], { Name: 'u1' }),
+        `${mergeOn}At least one field to merge on for upsert is required.`,
+      ],
+      [
+        'four merge fields',
+        'PATCH',
+        upsert(['Name', 'Num', 'Email', 'Url'], { Name: 'u1' }),
+        `${mergeOn}Exceeded the maximum number of fields to merge on of 3.}`,
+      ],
+      ['a checkbox merged on', 'PATCH', upsert(['Done'], { Done: true }), unsupported],
+      ['a link merged on', 'PATCH', upsert(['Link'], { Link: [release(0)] }), unsupported],
+      [
+        'one merge field twice',
+        'PATCH',
+        upsert(['Name', 'Name'], { Name: 'u1' }),
+        '!BAD_REQUEST: The provided fields to merge on must be unique',
+      ],
+    ]
+    for (const [name, method, body, want] of refused) {
+      eq(`live refuses ${name}`, refusal(await send(method, body)), want)
+    }
+    eq('a refused update changed nothing', fieldsOf((await http(`${url}/${a}`)).body).Num, 101)
+
+    // Which record an upsert takes: `a`, `b`, `c` or a new one.
+    const merged: Array<[string, Json, string]> = [
+      ['a name', upsert(['Name'], { Name: 'u1', Stars: 1 }), a],
+      ['a name in other letters', upsert(['Name'], { Name: 'U1' }), 'new'],
+      ['an empty name', upsert(['Name'], { Name: '' }), 'new'],
+      ['a null name', upsert(['Name'], { Name: null }), 'new'],
+      ['a number', upsert(['Num'], { Num: 101 }), a],
+      ['a number as text', { ...upsert(['Num'], { Num: '101' }), typecast: true }, 'new'],
+      ['a date', upsert(['Due'], { Due: '2030-01-01' }), b],
+      ['a date in another form', upsert(['Due'], { Due: '1/1/2030' }), 'new'],
+      ['a date with a time', upsert(['When'], { When: '2030-01-01T09:30:00.000Z' }), 'new'],
+      ['selects', upsert(['Tags', 'Name'], { Tags: ['red', 'blue'], Name: 'u2' }), c],
+      [
+        'selects in another order',
+        upsert(['Tags', 'Name'], { Tags: ['blue', 'red'], Name: 'u2' }),
+        'new',
+      ],
+    ]
+    for (const [name, body, want] of merged) {
+      const r = obj((await send('PATCH', body)).body)
+      eq(`live upsert on ${name}`, list(r.updatedRecords)[0] ?? 'new', want)
+    }
+
+    // A record's own path finds it whatever table the path names.
+    const elsewhere = `${url}/${release(0)}`
+    eq('GET finds a record of another table', fieldsOf((await http(elsewhere)).body).Name, 'A')
+    eq(
+      'PATCH writes the fields of its own table',
+      fieldsOf((await send('PATCH', { fields: { Size: 8 } }, elsewhere)).body).Size,
+      8,
+    )
+    await expect(
+      'and refuses the ones of the table named',
+      elsewhere,
+      { method: 'PATCH', json: { fields: { Num: 1 } } },
+      422,
+      unknownField('Num'),
+    )
+    eq(
+      'a comment lands on it too',
+      (await send('POST', { text: 'hi' }, `${elsewhere}/comments`)).status,
+      200,
+    )
+    await expect('DELETE takes it', elsewhere, { method: 'DELETE' }, 200, {
+      id: release(0),
+      deleted: true,
+    })
+
+    // What live Airtable ignores.
+    eq(
+      'an unknown query key on a write, and returnFieldsByFieldId there',
+      fieldsOf(
+        (await send('POST', { fields: { Name: 'q' } }, `${url}?nope=1&returnFieldsByFieldId=true`))
+          .body,
+      ).Name,
+      'q',
+    )
+    await expect(
+      'a body that is not JSON by its type is none',
+      url,
+      { method: 'POST', raw: '{"fields":{}}', contentType: 'text/plain' },
+      422,
+      NO_FIELDS,
+    )
+    const gone = (...of: string[]): string => `${url}${qs(of.map((id) => ['records[]', id]))}`
+    await expect(
+      'DELETE of one record twice',
+      gone(a, a),
+      { method: 'DELETE' },
+      422,
+      badRecords('The "records" parameter cannot contain duplicates.'),
+    )
+    await expect(
+      'DELETE of records=',
+      `${url}?records=${a}`,
+      { method: 'DELETE' },
+      422,
+      DELETE_RECORDS,
+    )
+    eq(
+      'DELETE of 26 records',
+      refusal(await http(gone(...Array.from({ length: 26 }, () => a)), { method: 'DELETE' })),
+      over('deleted'),
+    )
+    eq('and it is still there', (await http(`${url}/${a}`)).status, 200)
   } finally {
     await sim.close()
   }
@@ -1801,34 +2071,26 @@ async function writes(origin: string): Promise<void> {
       [NEW('rec', 3), at(2), 13],
     ],
   )
-  const eleven = Array.from({ length: 11 }, (_, i) => ({ fields: { Name: `n${String(i)}` } }))
-  await expect(
-    'eleven records is over the batch limit',
-    features,
-    { method: 'POST', json: { records: eleven } },
-    422,
-    CREATE_RECORDS,
-  )
   await expect(
     'an empty batch is refused',
     features,
     { method: 'POST', json: { records: [] } },
     422,
-    CREATE_RECORDS,
+    NO_RECORDS,
   )
   await expect(
     'a body with neither records nor fields',
     features,
     { method: 'POST', json: {} },
     422,
-    CREATE_RECORDS,
+    NO_FIELDS,
   )
   await expect(
     'a create record may carry only fields',
     features,
     { method: 'POST', json: { records: [{ id: F(1), fields: {} }] } },
     422,
-    CREATE_RECORDS,
+    INVALID,
   )
   await expect(
     'an unknown body key is refused',
@@ -1872,21 +2134,21 @@ async function writes(origin: string): Promise<void> {
     features,
     { method: 'POST', json: { fields: { Due: 'tomorrow' } } },
     422,
-    badValue('Due'),
+    badCell('Cannot parse date value "tomorrow" for field Due'),
   )
   await expect(
     'a link to a missing record',
     features,
     { method: 'POST', json: { fields: { Release: ['recZZZZZZZZZZZZZZ'] } } },
     422,
-    badValue('Release'),
+    fault('ROW_DOES_NOT_EXIST', 'Record ID recZZZZZZZZZZZZZZ does not exist'),
   )
   await expect(
     'an unknown collaborator',
     features,
     { method: 'POST', json: { fields: { Owner: { id: 'usrZZZZZZZZZZZZZZ' } } } },
     422,
-    badValue('Owner'),
+    badCell('Cannot parse value "{"id":"usrZZZZZZZZZZZZZZ"}" for field Owner'),
   )
   await expect(
     'an unknown select option without typecast',
@@ -1933,13 +2195,6 @@ async function writes(origin: string): Promise<void> {
     [[1, 'Weekly export of the metrics board.', at(4)]],
   )
   await expect(
-    'PATCH over the batch limit',
-    features,
-    { method: 'PATCH', json: { records: eleven.map((r) => ({ id: F(1), ...r })) } },
-    422,
-    UPDATE_RECORDS,
-  )
-  await expect(
     'PATCH without an id',
     features,
     { method: 'PATCH', json: { records: [{ fields: { Priority: 1 } }] } },
@@ -1953,13 +2208,7 @@ async function writes(origin: string): Promise<void> {
     422,
     UPDATE_RECORDS,
   )
-  await expect(
-    'PATCH with no records',
-    features,
-    { method: 'PATCH', json: {} },
-    422,
-    UPDATE_RECORDS,
-  )
+  await expect('PATCH with no records', features, { method: 'PATCH', json: {} }, 422, INVALID)
   await expect(
     'PATCH a missing record',
     features,
@@ -2044,13 +2293,7 @@ async function writes(origin: string): Promise<void> {
       },
     },
     422,
-    {
-      error: {
-        type: 'INVALID_RECORDS',
-        message:
-          'More than one existing record matches the fieldsToMergeOn values of a record in the request',
-      },
-    },
+    badCell('Cannot update more than one record for fields to merge on'),
   )
   await expect(
     'upsert refuses a computed merge field',
@@ -2063,7 +2306,10 @@ async function writes(origin: string): Promise<void> {
       },
     },
     422,
-    INVALID,
+    fault(
+      'UNSUPPORTED_FIELD_TYPE_TO_UPSERT',
+      'The provided fields to merge on have unsupported types',
+    ),
   )
   await expect(
     'upsert refuses an unknown merge field',
@@ -2075,17 +2321,6 @@ async function writes(origin: string): Promise<void> {
     422,
     unknownField('Nope'),
   )
-  await expect(
-    'upsert needs one to three merge fields',
-    features,
-    {
-      method: 'PATCH',
-      json: { performUpsert: { fieldsToMergeOn: [] }, records: [{ fields: {} }] },
-    },
-    422,
-    INVALID,
-  )
-
   const one = await patch({ fields: { Notes: 'Weekly and monthly.' } }, `${features}/${F(2)}`)
   eq(
     'single-record PATCH',
@@ -2111,7 +2346,7 @@ async function writes(origin: string): Promise<void> {
     `${features}/${F(2)}`,
     { method: 'PATCH', json: {} },
     422,
-    INVALID,
+    NO_FIELDS,
   )
   await expect(
     'single-record PATCH of a missing record',
@@ -2144,18 +2379,11 @@ async function writes(origin: string): Promise<void> {
   )
   await expect('DELETE with no ids', features, { method: 'DELETE' }, 422, DELETE_RECORDS)
   await expect(
-    'DELETE over the batch limit',
-    `${features}${qs(Array.from({ length: 11 }, (_, i): [string, string] => ['records[]', F(i + 1)]))}`,
-    { method: 'DELETE' },
-    422,
-    DELETE_RECORDS,
-  )
-  await expect(
     'DELETE a malformed id',
     `${features}?records[]=bogus`,
     { method: 'DELETE' },
     422,
-    DELETE_RECORDS,
+    badRecords('"bogus" is not a valid record ID.'),
   )
   await expect(
     'DELETE a missing id',
@@ -2294,8 +2522,11 @@ async function comments(origin: string): Promise<void> {
   })
   const small = obj((await http(`${on(1)}?pageSize=2`)).body)
   eq('pageSize applies to comments', list(small.comments).length, 2)
-  await expect('comment pageSize is validated', `${on(1)}?pageSize=0`, {}, 422, INVALID)
-  await expect('a garbage comment offset', `${on(1)}?offset=x`, {}, 422, badOffset('x'))
+  await expect('comment pageSize is validated', `${on(1)}?pageSize=0`, {}, 422, PAGE_SIZE_RANGE)
+  await expect('a garbage comment offset', `${on(1)}?offset=x`, {}, 200, {
+    comments: [],
+    offset: null,
+  })
   await expect(
     'comments of a missing record',
     `${v0}/${ROADMAP}/${FEATURES}/recZZZZZZZZZZZZZZ/comments`,
@@ -2421,6 +2652,22 @@ async function webhooks(origin: string): Promise<void> {
     422,
     INVALID,
   )
+  const bad: Array<[string, Json, Json]> = [
+    ['an unknown key', { specification: spec, nope: 1 }, INVALID],
+    [
+      'an unknown data type',
+      { specification: { options: { filters: { dataTypes: ['x'] } } } },
+      INVALID,
+    ],
+    [
+      'a notificationUrl that is none',
+      { specification: spec, notificationUrl: 'x' },
+      fault('INVALID_WEBHOOK_NOTIFICATION_URL', 'notificationUrl: invalid URL'),
+    ],
+  ]
+  for (const [name, json, want] of bad) {
+    await expect(`a webhook with ${name}`, hooks, { method: 'POST', json }, 422, want)
+  }
   const hook = NEW('ach', 1)
   const expires = new Date(Date.parse(at(1)) + 7 * 24 * 3600 * 1000).toISOString()
   await expect(
@@ -2450,12 +2697,14 @@ async function webhooks(origin: string): Promise<void> {
     payloads: [],
     cursor: 1,
     mightHaveMore: false,
+    payloadFormat: 'v0',
   })
   await http(`${features}/${F(1)}`, { method: 'PATCH', json: { fields: { Priority: 5 } } })
   await expect('a write that changes nothing is no payload', payloads, {}, 200, {
     payloads: [],
     cursor: 1,
     mightHaveMore: false,
+    payloadFormat: 'v0',
   })
   await http(`${features}/${F(1)}`, { method: 'PATCH', json: { fields: { Priority: 4 } } })
   const first = obj((await http(payloads)).body)
@@ -2498,16 +2747,17 @@ async function webhooks(origin: string): Promise<void> {
     [list(paged.payloads).length, paged.cursor ?? null, paged.mightHaveMore ?? null],
     [1, 2, true],
   )
-  await expect('limit is at most 50', `${payloads}?limit=51`, {}, 422, INVALID)
-  await expect('a cursor counts from 1', `${payloads}?cursor=0`, {}, 422, INVALID)
-  await expect('an unknown query key is refused', `${payloads}?since=1`, {}, 422, INVALID)
-  await expect('an unknown webhook', `${hooks}/achZZZZZZZZZZZZZZ/payloads`, {}, 404, NOT_FOUND)
+  const whole = (await http(payloads)).body
+  for (const query of ['limit=51', 'limit=0', 'cursor=0', 'cursor=x', 'since=1']) {
+    eq(`payloads read ${query} as none`, (await http(`${payloads}?${query}`)).body, whole)
+  }
+  await expect('an unknown webhook', `${hooks}/achZZZZZZZZZZZZZZ/payloads`, {}, 403, MODEL)
   await expect(
     "a webhook is its own base's",
     `${v0}/bases/${OPS}/webhooks/${hook}/payloads`,
     {},
-    404,
-    NOT_FOUND,
+    403,
+    MODEL,
   )
   await expect(
     'a base the token cannot see',
@@ -2517,8 +2767,15 @@ async function webhooks(origin: string): Promise<void> {
     MODEL,
   )
   await expect('delete a webhook', `${hooks}/${hook}`, { method: 'DELETE' }, 200, {})
+  await expect(
+    'and once only',
+    `${hooks}/${hook}`,
+    { method: 'DELETE' },
+    404,
+    fault('NOT_FOUND', 'Hook does not exist'),
+  )
   await expect('it is gone with its payloads', hooks, {}, 200, { webhooks: [] })
-  await expect('its payloads go with it', payloads, {}, 404, NOT_FOUND)
+  await expect('its payloads go with it', payloads, {}, 403, MODEL)
 }
 
 async function isolation(origin: string): Promise<void> {
@@ -2640,4 +2897,5 @@ await announce()
 liveFormulas()
 await formulaFields()
 await liveFields()
+await liveWrites()
 process.stdout.write(`airtable selftest: ${String(checks)} checks passed\n`)

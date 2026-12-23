@@ -392,12 +392,34 @@ moment.suppressDeprecationWarnings = true
 
 const ZONED = /\dZ\b|\b(?:UTC?|GMT|[ECMP][SD]T)\b|:\d\d\s*[+-]\d/i
 
-// The instant a text names, in UTC unless it names a zone. What is not ISO goes
+// The instant a text names, in `zone` unless it names its own. What is not ISO goes
 // to the JavaScript parser, which Moment would have read past "EST" or "+02:00".
-export function instantOf(s: string): Moment {
-  const iso = moment.utc(s, moment.ISO_8601, true)
+export function instantOf(s: string, zone = 'UTC'): Moment {
+  const iso = moment.tz(s, moment.ISO_8601, true, zone)
   if (iso.isValid()) return iso
-  return ZONED.test(s) ? moment.utc(new Date(s)) : moment.utc(s)
+  return ZONED.test(s) ? moment.utc(new Date(s)) : moment.utc(s).tz(zone, true)
+}
+
+// A date as a write reads it: by JavaScript's parser, to which February 30 is
+// March 2, or with typecast by the formats of the field, the day first in a
+// European one.
+export function dateWritten(s: string, zone: string, format: string | undefined): Moment {
+  if (format === undefined) {
+    if (ZONED.test(s)) return moment.utc(new Date(s))
+    const at = new Date(`${s.replace(/^(\d{4}-\d\d-\d\d)T/, '$1 ')} UTC`)
+    return moment.utc(at).tz(zone, true)
+  }
+  const iso = moment.tz(s, moment.ISO_8601, true, zone)
+  if (iso.isValid()) return iso
+  const slashed =
+    format === 'iso'
+      ? []
+      : format === 'european'
+        ? ['D/M/YYYY', 'D/M/YY', 'D-M-YYYY']
+        : ['M/D/YYYY', 'M/D/YY', 'M-D-YYYY']
+  const timed = slashed.flatMap((day) => [`${day} H:mm`, `${day} h:mma`, `${day} h:mm a`])
+  const days = ['YYYY-M-D', 'MMMM D, YYYY', 'MMM D, YYYY', 'D MMMM YYYY', 'D MMM YYYY']
+  return moment.tz(s, [...days, ...slashed, ...timed], true, zone)
 }
 
 function valid(date: Moment): Moment {
@@ -560,7 +582,7 @@ function substitute(source: Arg, old: Arg, by: Arg, which: Arg): string {
 
 // The digits and points of a text, whatever stands between them: "FT-3" is -3,
 // "1e3" 13 and "a" 0. Each minus sign flips it, and so do brackets.
-function valueOf(v: Arg): number {
+export function valueOf(v: Arg): number {
   const s = text(v)
   const n = Number(s.replace(/[^\d.]/g, '')) / (s.includes('%') ? 100 : 1)
   const flips = s.split('-').length - 1 + (/\(.*\)/.test(s) ? 1 : 0)
@@ -734,7 +756,8 @@ const FUNCS: Record<string, (args: Value[], env: Env) => Value> = {
   RECORD_ID: (_, env) => env.record.id,
   CREATED_TIME: (_, env) => dateOf(env.record.createdTime),
   // A record keeps one modified time, so the fields named do not narrow it.
-  LAST_MODIFIED_TIME: (_, env) => dateOf(env.record.modifiedTime),
+  LAST_MODIFIED_TIME: (_, env) =>
+    env.record.modifiedTime === '' ? null : dateOf(env.record.modifiedTime),
 
   ABS: ([v]) => Math.abs(num(v)),
   AVERAGE: (args) => sum(numbers(args)) / numbers(args).length,

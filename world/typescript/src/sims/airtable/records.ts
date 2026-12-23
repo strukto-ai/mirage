@@ -14,7 +14,7 @@
 
 import { all, exec, one } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
-import { authenticate, baseFor, requireIds, tableOf } from './access.ts'
+import { authenticate, baseFor, recordOf, requireIds, tableOf } from './access.ts'
 import { cellValue, compileIn, envOf, isEmpty, renderRecord, scalar } from './cells.ts'
 import { MAX_PAGE_SIZE } from './config.ts'
 import {
@@ -27,7 +27,7 @@ import {
 } from './formula.ts'
 import type { Compiled, FValue } from './formula.ts'
 import type { AirtableIterator } from './rows.ts'
-import { fieldByRef, recordIn, stringList } from './store.ts'
+import { fieldByRef, stringList } from './store.ts'
 import type { FieldRow, RecordRow, SortSpec, TableRow, World } from './store.ts'
 import {
   INVALID_FORMULA,
@@ -44,7 +44,6 @@ import {
   iteratorGone,
   listBodyOf,
   listParam,
-  modelNotFound,
   nullDirection,
   numberParam,
   offsetParts,
@@ -475,9 +474,6 @@ export const listRecordsPost = guard(async (ctx: Ctx): Promise<Reply> => {
   return listPage(ctx, world, table, bodyParams(body))
 })
 
-// A record id the named table does not hold is looked for across the whole
-// base before it is refused, and answered with its own table's fields: the
-// vendor documents that fallback for this one endpoint.
 export const getRecord = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [
     ['base', 'app'],
@@ -486,14 +482,7 @@ export const getRecord = guard(async (ctx: Ctx): Promise<Reply> => {
   const who = await authenticate(ctx)
   checkStringFormat(Object.fromEntries(ctx.query))
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
-  const table = tableOf(world, ctx.params.table ?? '')
-  const id = ctx.params.record ?? ''
-  const home =
-    recordIn(table, id) === undefined
-      ? world.tables.find((t) => recordIn(t, id) !== undefined)
-      : table
-  const rec = home === undefined ? undefined : recordIn(home, id)
-  if (home === undefined || rec === undefined) return refuse(modelNotFound())
+  const { table, rec } = recordOf(ctx, world)
   checkCellFormat(textParam(ctx.query, 'cellFormat'))
-  return ok(renderRecord(world, home, rec, boolParam(ctx.query.get('returnFieldsByFieldId'))))
+  return ok(renderRecord(world, table, rec, boolParam(ctx.query.get('returnFieldsByFieldId'))))
 })

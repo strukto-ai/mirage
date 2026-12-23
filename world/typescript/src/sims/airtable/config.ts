@@ -32,7 +32,8 @@ export const config = parseConfig({
 })
 
 export const MAX_PAGE_SIZE = 100
-export const MAX_BATCH = 10
+// Live Airtable's limit on 2026-12-23; its reference still says 10.
+export const MAX_BATCH = 25
 export const BASES_PAGE = 1000
 export const DEFAULT_PAGE_CAP = 100
 export const JSON_TYPE = 'application/json; charset=utf-8'

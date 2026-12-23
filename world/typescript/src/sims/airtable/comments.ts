@@ -14,19 +14,17 @@
 
 import { all, exec } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
-import { authenticate, baseFor, onlyQuery, requireComment, requireIds, tableOf } from './access.ts'
+import { authenticate, baseFor, recordOf, requireComment, requireIds } from './access.ts'
 import type { Principal } from './access.ts'
 import { MAX_PAGE_SIZE } from './config.ts'
-import { changeOne, recordIn } from './store.ts'
+import { changeOne } from './store.ts'
 import type { RecordRow, UserRow, World } from './store.ts'
 import {
-  badOffset,
+  badPageSize,
   bodyOf,
   guard,
-  intParam,
   invalidRequest,
   isId,
-  modelNotFound,
   notPermitted,
   offsetToken,
   ok,
@@ -98,9 +96,7 @@ interface Target {
 
 async function targetOf(ctx: Ctx, who: Principal): Promise<Target> {
   const world = await baseFor(ctx, who, ctx.params.base ?? '')
-  const table = tableOf(world, ctx.params.table ?? '')
-  const rec = recordIn(table, ctx.params.record ?? '') ?? refuse(modelNotFound())
-  return { world, rec }
+  return { world, rec: recordOf(ctx, world).rec }
 }
 
 const RECORD_IDS = [
@@ -111,16 +107,16 @@ const RECORD_IDS = [
 export const listComments = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, RECORD_IDS)
   const who = await authenticate(ctx)
-  onlyQuery(ctx, (key) => key === 'pageSize' || key === 'offset')
-  const pageSize = intParam(ctx.query.get('pageSize'), 1, MAX_PAGE_SIZE) ?? MAX_PAGE_SIZE
+  const pageSize = Number(ctx.query.get('pageSize') ?? MAX_PAGE_SIZE)
+  // shortcut: live Airtable breaks (500) on a fraction; answer that when a caller sends one.
+  if (!Number.isInteger(pageSize)) return refuse(invalidRequest())
+  if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) return refuse(badPageSize())
   const { world, rec } = await targetOf(ctx, who)
   const all = await commentsOf(ctx, rec.id)
   const raw = ctx.query.get('offset')
-  let start = 0
-  if (raw !== null) {
-    const at = parseOffset(raw, 'com') ?? refuse(badOffset(raw))
-    start = resumeAt(all, at)
-  }
+  const at = raw === null ? null : parseOffset(raw, 'com')
+  // Live Airtable answers an offset it did not give with no comments.
+  const start = raw === null ? 0 : at === null ? all.length : resumeAt(all, at)
   const stop = Math.min(start + Math.min(pageSize, world.pageCap), all.length)
   const next = all[stop]
   return ok({
@@ -137,7 +133,6 @@ function textOf(body: JsonObject): string {
 export const createComment = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, RECORD_IDS)
   const who = await authenticate(ctx)
-  onlyQuery(ctx, () => false)
   const body = bodyOf(ctx)
   onlyKeys(body, ['text', 'parentCommentId'], invalidRequest)
   const text = textOf(body)
@@ -203,7 +198,6 @@ const COMMENT_IDS = [...RECORD_IDS, ['comment', 'com']] as const
 export const updateComment = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, COMMENT_IDS)
   const who = await authenticate(ctx)
-  onlyQuery(ctx, () => false)
   const body = bodyOf(ctx)
   onlyKeys(body, ['text'], invalidRequest)
   const text = textOf(body)
@@ -223,7 +217,6 @@ export const updateComment = guard(async (ctx: Ctx): Promise<Reply> => {
 export const deleteComment = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, COMMENT_IDS)
   const who = await authenticate(ctx)
-  onlyQuery(ctx, () => false)
   const { row } = await ownComment(ctx, who, false)
   changeOne(ctx.sql, 'DELETE FROM AirtableComment WHERE tenant = ? AND id = ?', ctx.tenant, row.id)
   return ok({ id: row.id, deleted: true })

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Ctx, Headers, JsonValue, Handler, Reply } from '../../engine/index.ts'
-import { JSON_TYPE } from './config.ts'
+import { JSON_TYPE, MAX_BATCH } from './config.ts'
 
 export interface JsonObject {
   [key: string]: JsonValue
@@ -207,16 +207,38 @@ export function badFormula(detail: string): Reply {
   )
 }
 
-// PATCH and PUT carry an id per record and POST does not, so the create twin
-// drops that clause; DELETE names ids in the query string instead of objects.
-export function badRecords(kind: 'create' | 'update' | 'delete'): Reply {
-  const message =
-    kind === 'update'
-      ? 'You must provide an array of up to 10 record objects, each with an "id" ID field and a "fields" object for cell values.'
-      : kind === 'create'
-        ? 'You must provide an array of up to 10 record objects, each with a "fields" object for cell values.'
-        : 'You must provide an array of up to 10 record IDs.'
+export function badRecords(message: string): Reply {
   return apiError(422, 'INVALID_RECORDS', message)
+}
+
+export function badUpdate(): Reply {
+  return badRecords(
+    `You must provide an array of up to ${String(MAX_BATCH)} record objects, each with an "id" ID field and a "fields" object for cell values.`,
+  )
+}
+
+export function twiceInBatch(): Reply {
+  return badRecords('You cannot update the same record multiple times in a single request.')
+}
+
+export function noFields(): Reply {
+  return apiError(
+    422,
+    'INVALID_REQUEST_MISSING_FIELDS',
+    'Could not find field "fields" in the request body',
+  )
+}
+
+// What live Airtable says of a value it cannot read: a date, a choice and the
+// rest each have their own words, and a value of the wrong type badValue()'s.
+export function unread(name: string, what: 'date value' | 'value', value?: JsonValue): Reply {
+  const shown =
+    value === undefined
+      ? ''
+      : what === 'value'
+        ? ` "${JSON.stringify(value)}"`
+        : ` ${JSON.stringify(value)}`
+  return apiError(422, 'INVALID_VALUE_FOR_COLUMN', `Cannot parse ${what}${shown} for field ${name}`)
 }
 
 // Every id Airtable mints is a three-letter kind and fourteen base-62
@@ -245,13 +267,11 @@ export function bearerOf(headers: Headers): string | undefined {
   return m === null ? undefined : m[1]
 }
 
-// A write body is JSON or a 422, and a body sent without saying it is JSON is
-// one Airtable cannot parse either. An EMPTY body is an empty object, so a
-// bodiless POST reaches the same validation a `{}` does.
+// A write body is JSON or a 422. An empty one, or one that does not say it is
+// JSON, is an empty object, so it reaches the same validation a `{}` does.
 export function bodyOf(ctx: Ctx): JsonObject {
-  if (ctx.body.length === 0) return {}
   const type = headerOf(ctx.headers, 'content-type') ?? ''
-  if (!/application\/json/i.test(type)) refuse(badBody())
+  if (ctx.body.length === 0 || !/application\/json/i.test(type)) return {}
   const parsed = jsonOf(ctx)
   if (!isObject(parsed)) refuse(invalidRequest())
   return parsed
@@ -331,13 +351,6 @@ export function textParam(query: URLSearchParams, name: string): string | undefi
   const [raw = '', ...more] = query.getAll(name)
   if (more.length > 0) refuse(invalidRequest())
   return raw === '' ? undefined : raw
-}
-
-export function intParam(raw: string | null, lo: number, hi: number): number | undefined {
-  if (raw === null) return undefined
-  const n = Number(raw)
-  if (raw.trim() === '' || !Number.isInteger(n) || n < lo || n > hi) refuse(invalidRequest())
-  return n
 }
 
 export function bodyBool(value: JsonValue | undefined): boolean {
