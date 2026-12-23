@@ -84,6 +84,7 @@ import {
   walkDeclined,
   walkRefusal,
 } from '../../errors/fs.ts'
+import { posixPhrase } from '../../errors/posix.ts'
 import { type FsError, SearchIndexError } from '../../errors/types.ts'
 import {
   Checked,
@@ -2165,6 +2166,8 @@ export class Dispatcher {
     const held = new Map<string, FileEntry | MissingPathError | null>()
     let complete = true
     const scopeKey = stripSlash(scope.slice(prefix.length))
+    if (after !== undefined && this.namespace.tryMountFor(scope) !== mount)
+      throw new SearchIndexError(posixPhrase('ENOENT'))
     for (const entry of result) {
       const key = entry.path.vfsPath
       // A page may name the searched folder itself, which the walk is in already.

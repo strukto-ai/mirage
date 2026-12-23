@@ -261,6 +261,24 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
     expect(said).toEqual([lines(WALKED), '', 0])
   })
 
+  it('reports a store unmounted between pages', async () => {
+    const { said } = await searched(`${command} needle /db`, (db, ws) => {
+      db.onRow = async (each) => {
+        if (each !== 6) return
+        // The unmount ends only once this search has let go of the store.
+        void ws.unmount('/db')
+        await vi.waitFor(() => {
+          expect(ws.mounts().map((mount) => mount.prefix)).not.toContain('/db/')
+        })
+      }
+    })
+    expect(said).toEqual([
+      lines(WALKED.slice(0, 4)),
+      `${name}: /db: No such file or directory\n`,
+      2,
+    ])
+  })
+
   it('closes the index when its reader leaves', async () => {
     // Names long enough to fill the pipe, so the search waits on its reader.
     const { db, said } = await searched(`${command} needle /db | head -n 1`, (each) => {
