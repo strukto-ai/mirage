@@ -78,7 +78,8 @@ const RELATION =
   'JOIN pg_namespace n ON n.oid = c.relnamespace ' +
   'WHERE n.nspname = $1 AND c.relname = $2'
 // Each column's type, a domain's base type in its place, with its category
-// (E an enum, A an array) and an array's element type.
+// (E an enum, A an array, U a base type of no standard group, C a row type) and
+// an array's element type.
 const COLUMNS =
   'SELECT a.attname AS name, COALESCE(b.typname, t.typname) AS type, ' +
   'COALESCE(b.typcategory, t.typcategory)::text AS category, ' +
@@ -99,6 +100,21 @@ interface Column {
 }
 
 type How = 'like' | 'string' | 'skip'
+
+/**
+ * Whether a line spells the column as a JSON string of its cast: a string, an
+ * enum's label, or a full-text `tsvector`, which the drivers answer as the
+ * text its cast gives and whose words can hold a control character. A row type
+ * can take the name `tsvector` too, so the category must be a base type's.
+ * Mirrors `_is_string` in `mirage/core/postgres/search.py`.
+ */
+function isString(column: Column): boolean {
+  return (
+    STRING_TYPES.has(column.type) ||
+    column.category === 'E' ||
+    (column.type === 'tsvector' && column.category === 'U')
+  )
+}
 
 // Escape LIKE/ILIKE wildcards so the text matches as a literal: Postgres LIKE
 // treats % and _ as wildcards and \ as the default escape char, but grep's
@@ -121,7 +137,7 @@ function escapeLike(text: string): string {
 function columnSearch(column: Column, text: string): How | null {
   const folded = [...new Set(text.toLowerCase())]
   const bracketed = text.includes('[') || text.includes(']')
-  if (STRING_TYPES.has(column.type) || column.category === 'E') return 'string'
+  if (isString(column)) return 'string'
   if (SAME_TEXT_TYPES.has(column.type)) return 'like'
   if (column.type === 'bpchar') return text.includes(' ') ? null : 'string'
   if (column.type === 'jsonb') {

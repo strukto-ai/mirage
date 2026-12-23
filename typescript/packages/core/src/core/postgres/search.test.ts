@@ -174,6 +174,16 @@ describe('linesContaining', () => {
       'ab',
       "a json value's cast keeps escapes the line decodes",
     ],
+    [
+      columns(['id', 'int4'], ['words', '_tsvector', 'A', 'tsvector']),
+      'ab',
+      'the hosts spell an array of tsvector differently',
+    ],
+    [
+      columns(['id', 'int4'], ['words', 'tsvector', 'C']),
+      'ab',
+      'a row type named tsvector is not its cast in the line',
+    ],
     [USERS, 'am', 'every row holds the key `name`'],
     [USERS, 'ul', 'a NULL spells `null` in the line'],
     [USERS, 'd":1', 'a quote matches between key and value'],
@@ -188,8 +198,8 @@ describe('linesContaining', () => {
 
   // A char(n) without a space in the text, a jsonb value, an enum's label, a
   // date or time value (its row keeps the cast's text) and an array of strings,
-  // integers or dates hold the text where their cast does; a string can also
-  // hold it as an escape's letters.
+  // integers or dates hold the text where their cast does; a string, a
+  // tsvector's words included, can also hold it as an escape's letters.
   it.each<[string[], string[]]>([
     [
       ['code', 'bpchar'],
@@ -207,6 +217,10 @@ describe('linesContaining', () => {
     [['ids', '_int4', 'A', 'int4'], ['LIKE']],
     [
       ['label', 'text'],
+      ['LIKE', '~'],
+    ],
+    [
+      ['words', 'tsvector', 'U'],
       ['LIKE', '~'],
     ],
     [['at', 'timestamptz'], ['LIKE']],

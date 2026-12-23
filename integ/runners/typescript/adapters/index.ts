@@ -1990,6 +1990,13 @@ const POSTGRES_MOMENTS =
   "(4, 'infinity', '12026-01-01 00:00:00', '12026-01-01 00:00:00+00', " +
   "NULL, '00:00:00+00', '0', '2026-06-30 23:59:59.5+02', NULL)"
 
+const POSTGRES_DOCUMENTS =
+  'INSERT INTO contract.documents VALUES ' +
+  "(1, 'one', to_tsvector('english', 'Databases')), " +
+  "(2, 'two', array_to_tsvector(ARRAY['it''s', 'back\\slash', 'CAFÉ'])), " +
+  "(3, 'three', array_to_tsvector(ARRAY[E'line\\nbreak'])), " +
+  "(4, 'four', NULL), (5, 'five', ''::tsvector)"
+
 async function seedPostgres(dsn: string): Promise<void> {
   const client = new pg.Client({ connectionString: dsn })
   await client.connect()
@@ -2045,6 +2052,13 @@ async function seedPostgres(dsn: string): Promise<void> {
     )
     await client.query(POSTGRES_MOMENTS)
     await client.query('ANALYZE contract.moments')
+    // Words only the tsvector spells: a stem, a quote, a backslash, a newline
+    // and a letter outside ASCII.
+    await client.query(
+      'CREATE TABLE contract.documents (id int PRIMARY KEY, body text, words tsvector)',
+    )
+    await client.query(POSTGRES_DOCUMENTS)
+    await client.query('ANALYZE contract.documents')
     await client.query('DROP SCHEMA IF EXISTS byte_budget CASCADE')
     await client.query('CREATE SCHEMA byte_budget')
     await client.query(

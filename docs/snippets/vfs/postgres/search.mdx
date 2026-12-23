@@ -1,0 +1,53 @@
+### Search a large table
+
+Search a table's `rows.jsonl` for a text of three characters or more:
+
+```bash
+$ grep choos /pg/public/tables/documents/rows.jsonl
+{"id":1,"body":"Choosing a database","words":"'choos':1 'databas':3"}
+```
+
+Postgres returns only the rows that may match, so this also works on a table
+too large to read whole. You get the same lines, in the same order, as a
+search of the whole file. Here `words` is a `tsvector`, which holds word stems,
+so `choos` matches there.
+
+A pattern works too when every match contains the same text:
+
+```bash
+$ grep 'error.*timeout' /pg/public/tables/documents/rows.jsonl
+{"id":2,"body":"Slow queries, error after timeout","words":"'error':3 'queri':2 'slow':1 'timeout':5"}
+```
+
+Postgres finds the rows with a fixed part of the pattern, and `grep` checks the
+rest.
+
+### Searches that read the whole file
+
+These searches read every row. On a table past the read limits, they can fail with
+`File too large`.
+
+| Search | Why it needs every row |
+| --- | --- |
+| `grep -n choos`, `grep -C 1 choos`, `grep -v choos` | Line numbers, context and `-v` depend on the rows that do not match. |
+| `grep ab` | The text is shorter than three characters. |
+| `grep -e choos -e cach` | A match can contain either text. |
+| `grep body` | `body` is a column name, and every line contains it. |
+| `grep null` | A `NULL` value is written as `null`. |
+| `grep '"id":4'` | Quotes, backslashes, colons, commas and braces are also JSON syntax. |
+| A search that matches more rows than the read limits allow | The result is too large to return. |
+
+### Column types and search
+
+One column of a type under "Any other type" makes every search of that table
+read the whole file.
+
+| Column type | Does the search stay fast? |
+| --- | --- |
+| Text, enum, `tsvector`, `uuid`, `boolean`, integer | Yes |
+| `date`, `time`, `timestamp`, `interval` | Yes |
+| Array of text, integers, uuids, dates, times or intervals | Yes, unless the text contains `[` or `]` |
+| `jsonb` | Yes, unless the text contains `[` or `]` or could be part of a number, such as `150` |
+| `real`, `double precision`, `numeric` | Yes, unless the text could be part of a number, such as `150` |
+| `char(n)` | Yes, unless the text contains a space |
+| Any other type, such as `json`, `bytea` or `vector` | No |

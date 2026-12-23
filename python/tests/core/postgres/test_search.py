@@ -192,6 +192,16 @@ async def test_ignore_case_uses_ilike():
             "ab",
             "a json value's cast keeps escapes the line decodes",
         ),
+        (
+            _columns(("id", "int4"), ("words", "_tsvector", "A", "tsvector")),
+            "ab",
+            "the hosts spell an array of tsvector differently",
+        ),
+        (
+            _columns(("id", "int4"), ("words", "tsvector", "C")),
+            "ab",
+            "a row type named tsvector is not its cast in the line",
+        ),
         (USERS, "am", "every row holds the key `name`"),
         (USERS, "ul", "a NULL spells `null` in the line"),
         (USERS, 'd":1', "a quote matches between key and value"),
@@ -216,6 +226,7 @@ async def test_declines_when_a_like_cannot_see_every_match(columns, text, why):
         (("tags", "_text", "A", "text"), ["LIKE", "~"]),
         (("ids", "_int4", "A", "int4"), ["LIKE"]),
         (("label", "text"), ["LIKE", "~"]),
+        (("words", "tsvector", "U"), ["LIKE", "~"]),
         (("at", "timestamptz"), ["LIKE"]),
         (("span", "interval"), ["LIKE"]),
         (("days", "_date", "A", "date"), ["LIKE"]),
@@ -226,7 +237,8 @@ async def test_searches_a_column_whose_cast_holds_the_text(column, clauses):
     # A char(n) without a space in the text, a jsonb value, an enum's
     # label, a date or time value (its row keeps the cast's text) and an
     # array of strings, integers or dates hold the text where their cast
-    # does; a string can also hold it as an escape's letters.
+    # does; a string, a tsvector's words included, can also hold it as an
+    # escape's letters.
     conn = _conn(_columns(column), [])
     assert await _lines(conn, "ada") == b""
     sql = conn.fetch.await_args_list[3].args[0]
