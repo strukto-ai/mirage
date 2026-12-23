@@ -240,15 +240,15 @@ async def test_typecast_is_a_body_key(airtable_account):
 
 @pytest.mark.asyncio
 async def test_updates_patch_ten_to_a_request(airtable_account):
+    accessor = airtable_account.accessor()
+    await _drain(create_records(accessor, ROADMAP, FEATURES, _names(5)))
     ids = [r["id"] for r in await _features(airtable_account)]
-    updates = [(record_id, {"Priority": 0}) for record_id in ids * 2][:12]
-    sizes = await _drain(
-        update_records(airtable_account.accessor(), ROADMAP, FEATURES, updates)
-    )
+    updates = [(record_id, {"Priority": 0}) for record_id in ids]
+    sizes = await _drain(update_records(accessor, ROADMAP, FEATURES, updates))
     assert sizes == [10, 2]
     calls = await airtable_account.writes()
-    assert [kind for kind, _ in calls] == ["update", "update"]
-    assert calls[0][1]["records"][0] == {
+    assert [kind for kind, _ in calls] == ["create", "update", "update"]
+    assert calls[1][1]["records"][0] == {
         "id": FIRST,
         "fields": {"Priority": 0},
     }
