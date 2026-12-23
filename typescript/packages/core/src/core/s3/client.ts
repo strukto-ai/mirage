@@ -112,7 +112,10 @@ function isConnectionReset(err: unknown): boolean {
   return code === 'ECONNRESET' || code === 'EPIPE'
 }
 
-/** Whether a request is a read's own. The SDK's, for credentials, are POSTs. */
+/**
+ * Whether a request is a read's own. The ones the SDK sends over the same
+ * handler for credentials are POSTs; its SSO client's GETs use another.
+ */
 function isRead(request: unknown): boolean {
   return (request as { method: string }).method === 'GET'
 }
