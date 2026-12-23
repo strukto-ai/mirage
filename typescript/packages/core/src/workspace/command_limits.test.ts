@@ -206,6 +206,69 @@ it.each([
   }
 })
 
+// Mirage's limit is no reader that left: what the search selected decides its
+// status, and the notice outlives the search's own stderr.
+it.each([
+  ['rg 1 /a/n', 0],
+  ['rg -v zzz /a/n', 0],
+  ['rg --json 1 /a/n', 0],
+  ['rg 1 /a', 0],
+  ['rg -j1 1 /a', 0],
+  ['rg -j1 1 /a/n /a/nosuch', 0],
+  ['rg -j1 1 /a/nosuch /a/n', 2],
+  ['rg --passthru zzz /a/n', 1],
+  ['rg 1 /a/n /b/n', 0],
+  ['rg 1 /a /b', 0],
+  ['rg 1 /a/n && true', 0],
+  ['seq 200000 | rg 1', 0],
+  ['echo /a/n | xargs rg 1', 0],
+  ['find /a/n -exec rg 1 {} +', 0],
+  ['grep 1 /a/n', 0],
+  ['grep 1 /a/n /b/n', 0],
+])('a search cut at its limit says so and keeps its status: %s', async (line, code) => {
+  const limits = { rg: new Limit({ maxLines: 2 }), grep: new Limit({ maxLines: 2 }) }
+  const ws = new Workspace(
+    { '/a': new RAMVFS(), '/b': new RAMVFS() },
+    { mode: MountMode.WRITE, commandLimits: limits },
+  )
+  try {
+    await ws.shell('seq 200000 | tee /a/n > /b/n')
+    const result = await ws.shell(line)
+    expect(DEC.decode(result.stdout).split('\n')).toHaveLength(3)
+    expect(DEC.decode(result.stderr).split('output truncated')).toHaveLength(2)
+    expect(result.exitCode).toBe(code)
+  } finally {
+    await ws.close()
+  }
+})
+
+/** A store whose reads fail. */
+class LostVFS extends RAMVFS {
+  override read(): ReturnType<RAMVFS['read']> {
+    return Promise.reject(new Error('store unreachable'))
+  }
+}
+
+it.each(['rg', 'rg -j1', 'grep'])(
+  'a cut search still reports a store that failed: %s',
+  async (name) => {
+    const limits = { rg: new Limit({ maxLines: 2 }), grep: new Limit({ maxLines: 2 }) }
+    const ws = new Workspace(
+      { '/far': new LostVFS(), '/ok': new RAMVFS() },
+      { mode: MountMode.WRITE, commandLimits: limits },
+    )
+    try {
+      await ws.shell('echo 1 > /far/a; seq 200000 > /ok/n')
+      const result = await ws.shell(`${name} 1 /far/a /ok/n`)
+      expect(DEC.decode(result.stdout).split('\n')).toHaveLength(3)
+      expect(DEC.decode(result.stderr)).toContain('store unreachable')
+      expect(result.exitCode).toBe(2)
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
 it('keeps profile limits on the session across storage and forks', async () => {
   const ws = new Workspace(
     { '/data': [new RAMVFS(), MountMode.EXEC, { head: new Limit({ maxLines: 1 }) }] },

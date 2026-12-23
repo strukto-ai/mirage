@@ -494,6 +494,10 @@ class IOResult:
             stdout's reader going away when it does so itself (``tee
             -p``); None leaves the writer to SIGPIPE. merge keeps the
             right-hand one, whose stdout the result carries.
+        limit_exit_code (int | None): the status when an output limit
+            stopped the command, for one whose status says that its
+            reader left (``rg``); None when both are ``exit_code``. Set
+            after it, since a later write of ``exit_code`` drops it.
     """
 
     def __init__(
@@ -509,6 +513,7 @@ class IOResult:
     ) -> None:
         self.stdout = stdout
         self.closed_stdout = closed_stdout
+        self.limit_exit_code: int | None = None
         self.records = records
         self.rows = rows
         self._stderr: ByteSource | None = None
@@ -532,6 +537,7 @@ class IOResult:
     def exit_code(self, value: int) -> None:
         self._exit_code = value
         self._stream_source = None
+        self.limit_exit_code = None
 
     async def materialize_stdout(self) -> bytes:
         source = self.stdout

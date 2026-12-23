@@ -604,6 +604,7 @@ async def run_search(
         # Each run's output goes on as it comes, so a reader that stops
         # early stops the search; the result settles as it drains.
         codes: list[int] = []
+        limit_codes: list[int] = []
         errored: list[bool] = []
         said: list[bytes] = []
         totals = Totals()
@@ -613,6 +614,11 @@ async def run_search(
         refused = False
         silent = bool(grep and grep.no_messages or rg and rg.no_messages)
         discovered = scopes()
+
+        def record(code: int, limit_code: int | None = None) -> None:
+            codes.append(code)
+            limit_codes.append(code if limit_code is None else limit_code)
+
         try:
             async for scope in discovered:
                 if scope.warning is not None:
@@ -636,7 +642,7 @@ async def run_search(
                             if rg is not None
                             else fs_error_line(name, scope.path, scope.error)
                         )
-                    codes.append(2)
+                    record(2)
                     if not silent:
                         errored.append(True)
                         said.append(encode_text(message))
@@ -706,7 +712,7 @@ async def run_search(
                 finally:
                     # Recorded even when the reader stops inside this run,
                     # so what it already found is reported.
-                    codes.append(run.exit_code)
+                    record(run.exit_code, run.limit_exit_code)
                     errored.append(
                         run.exit_code != 0 and run.stderr is not None
                     )
@@ -730,7 +736,7 @@ async def run_search(
                 and codes.count(1) == len(codes)
                 and any(is_implicit_cwd(path) for path in paths)
             ):
-                codes.append(2)
+                record(2)
                 if not rg.no_messages:
                     said.append(format_records([NOTHING_SEARCHED]))
             if footed:
@@ -746,8 +752,9 @@ async def run_search(
             )
             stderr = prefix + b"".join(said)
             io.stderr = stderr or None
-            io.exit_code = (
-                2 if refused else combined_exit(name, codes, errored, quiet)
+            io.exit_code, io.limit_exit_code = (
+                2 if refused else combined_exit(name, each, errored, quiet)
+                for each in (codes, limit_codes)
             )
 
     return with_caller(body(), current_caller()), io

@@ -1761,6 +1761,53 @@
           }
         }
       ]
+    },
+    {
+      "id": "a_search_cut_at_its_limit_says_so_and_keeps_its_status",
+      "world": {
+        "mounts": {
+          "/a": {
+            "vfs": "ram"
+          },
+          "/b": {
+            "vfs": "ram"
+          }
+        },
+        "command_limits": {
+          "grep": {
+            "max_lines": 2
+          },
+          "rg": {
+            "max_lines": 2
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "seq 200000 | tee /a/n > /b/n; rg 1 /a/n",
+          "expect": {
+            "exit": 0,
+            "stdout": "1\n10\n",
+            "stderr_contains": "rg: output truncated"
+          }
+        },
+        {
+          "command": "rg 1 /a/n /b/n",
+          "expect": {
+            "exit": 0,
+            "stdout": "/a/n:1\n/a/n:10\n",
+            "stderr_contains": "rg: output truncated"
+          }
+        },
+        {
+          "command": "grep 1 /a/n /b/n",
+          "expect": {
+            "exit": 0,
+            "stdout": "/a/n:1\n/a/n:10\n",
+            "stderr_contains": "grep: output truncated"
+          }
+        }
+      ]
     }
   ]
 }

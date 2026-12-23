@@ -1244,6 +1244,7 @@ async def _settled(
             listed = printed if f.files_without_match and not f.quiet else None
             selected = tally.selected if listed is None else listed
             io.exit_code = 0 if selected and not cut else 1
+            io.limit_exit_code = 0 if selected else 1
 
 
 def json_summary(f: RgFlags) -> bool:
@@ -1672,7 +1673,7 @@ async def _search_all(
     # Only end-of-file results must be withheld if decompression fails.
     defer_summary = f.count_only or f.count_matches or f.files_without_match
     progressive = not (f.stats or f.json or (f.search_zip and defer_summary))
-    printed = selected = skipped = before = False
+    printed = selected = skipped = before = cut = False
     searched = 0
     records = json_summary(f)
     totals = Totals()
@@ -1851,8 +1852,7 @@ async def _search_all(
         # ripgrep stops at the write a closed pipe refuses. One thread
         # counts the file it was writing for nothing; the parallel searcher
         # has counted a file's match before it prints it (14.1.1).
-        if not (runs_parallel(f) and not lone):
-            selected = before
+        cut = not (runs_parallel(f) and not lone)
     finally:
         await close_quietly(found)
         if f.files_without_match and not f.quiet:
@@ -1861,16 +1861,19 @@ async def _search_all(
             # every file matched (14.1.1; GNU grep keeps the match
             # status). A walked binary file it skipped counts as one
             # without a match, though no listing names it.
-            selected = printed or skipped
-        code = exit_code_for(selected, bool(warnings or stopped), f.quiet)
+            selected = before = printed or skipped
+        failed = bool(warnings or stopped)
+        code = exit_code_for(before if cut else selected, failed, f.quiet)
+        limit_code = exit_code_for(selected, failed, f.quiet)
         shown = _stderr_lines(f, notes, warnings)
         if implicit and searched == 0:
             # An error whatever --no-messages says, which only silences it.
             if not f.no_messages:
                 shown.append(NOTHING_SEARCHED)
-            code = 2
+            code = limit_code = 2
         io.searched_files = searched > 0 or holds_files is not None
         io.exit_code = code
+        io.limit_exit_code = limit_code
         if shown:
             io.stderr = await materialize(io.stderr) + format_records(shown)
 

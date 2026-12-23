@@ -105,6 +105,10 @@ async def _bounded_stream(
 ) -> AsyncIterator[bytes]:
     """Pass ``src`` on up to ``limit``, noting on ``io`` where it cut.
 
+    A source that is cut ends before the notice is added: what it says as
+    it ends comes first, and one that sets its whole stderr then does not
+    drop the notice.
+
     A chunk is cut at the line limit by finding its lines one at a time
     when fewer are left than one per 2 KiB of it, about what a find
     costs against counting, and by counting them first
@@ -118,6 +122,7 @@ async def _bounded_stream(
         command (str): The command the notice names.
     """
     total = lines = 0
+    cut = False
     src_stream = ensure_stream(src)
     try:
         async for chunk in src_stream:
@@ -146,18 +151,19 @@ async def _bounded_stream(
             if kept:
                 yield kept
             if end < len(chunk):
-                prefix = f"{command}: ".encode() if command else b""
-                io.stderr = (
-                    await materialize(io.stderr)
-                    + prefix
-                    + _build_notice(limit)
-                )
-                if limit.on_exceed is OnExceed.ERROR:
-                    io.exit_code = 1
-                return
+                cut = True
+                break
     finally:
         await close_quietly(src_stream)
         await close_quietly(src)
+    if not cut:
+        return
+    prefix = f"{command}: ".encode() if command else b""
+    io.stderr = await materialize(io.stderr) + prefix + _build_notice(limit)
+    if limit.on_exceed is OnExceed.ERROR:
+        io.exit_code = 1
+    elif io.limit_exit_code is not None:
+        io.exit_code = io.limit_exit_code
 
 
 async def truncate_stream(

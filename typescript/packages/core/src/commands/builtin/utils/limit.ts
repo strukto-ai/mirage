@@ -121,6 +121,12 @@ export async function* truncateStream(
   }
 }
 
+/**
+ * Pass `src` on up to `limit`, noting on `io` where it cut. A source that is
+ * cut ends before the notice is added: what it says as it ends comes first,
+ * and one that sets its whole stderr then does not drop the notice. Mirrors
+ * Python's `_bounded_stream`.
+ */
 async function* boundedStream(
   src: ByteSource,
   io: IOResult,
@@ -129,6 +135,7 @@ async function* boundedStream(
 ): AsyncIterable<Uint8Array> {
   let total = 0
   let lines = 0
+  let cut = false
   const iterable = ensureStream(src)
   for await (const chunk of iterable) {
     let end =
@@ -149,12 +156,15 @@ async function* boundedStream(
     total += end
     if (end > 0) yield chunk.subarray(0, end)
     if (end < chunk.byteLength) {
-      const prefix = command === '' ? new Uint8Array() : ENC.encode(`${command}: `)
-      io.stderr = concat([await materialize(io.stderr), prefix, buildNotice(limit)])
-      if (limit.onExceed === OnExceed.ERROR) io.exitCode = 1
-      return
+      cut = true
+      break
     }
   }
+  if (!cut) return
+  const prefix = command === '' ? new Uint8Array() : ENC.encode(`${command}: `)
+  io.stderr = concat([await materialize(io.stderr), prefix, buildNotice(limit)])
+  if (limit.onExceed === OnExceed.ERROR) io.exitCode = 1
+  else if (io.limitExitCode !== null) io.exitCode = io.limitExitCode
 }
 
 async function* errorStream(
