@@ -1516,18 +1516,14 @@ class NamedRAM extends RAMVFS {
 }
 
 describe('ignore files a paged search meets after names that sort first', () => {
-  const many = Object.fromEntries(
-    Array.from({ length: 4200 }, (_, i) => [`#${String(i).padStart(4, '0')}.log`, 'needle\n']),
-  )
   it.each([
-    ['.ignore', { '#a.log': 'needle\n', '.ignore': '*.log\n', 'c.txt': 'needle\n' }, 0],
-    ['.rgignore', { '!a.log': 'needle\n', '.rgignore': '*.log\n', 'c.txt': 'needle\n' }, 0],
-    ['a repository', { '#a.log': 'needle\n', '.git/HEAD': '', '.gitignore': '*.log\n' }, 0],
-    ['a parent', { '+d/a.log': 'needle\n', '+d/b': 'needle\n', '.ignore': '*.log\n' }, 0],
-    ['a subfolder', { 'd/#a.log': 'needle\n', 'd/.ignore': '*.log\n', 'd/z': 'needle\n' }, 0],
-    ['hidden names', { '.a.log': 'needle\n', '.git2/b.log': 'needle\n', '.ignore': '*.log\n' }, 0],
-    ['a later page', { ...many, '.ignore': '*.log\n', 'c.txt': 'needle\n' }, 1],
-  ])('applies %s to the whole folder', async (_, files: Record<string, string>, listings) => {
+    ['.ignore', { '#a.log': 'needle\n', '.ignore': '*.log\n', 'c.txt': 'needle\n' }],
+    ['.rgignore', { '!a.log': 'needle\n', '.rgignore': '*.log\n', 'c.txt': 'needle\n' }],
+    ['a repository', { '#a.log': 'needle\n', '.git/HEAD': '', '.gitignore': '*.log\n' }],
+    ['a parent', { '+d/a.log': 'needle\n', '+d/b': 'needle\n', '.ignore': '*.log\n' }],
+    ['a subfolder', { 'd/#a.log': 'needle\n', 'd/.ignore': '*.log\n', 'd/z': 'needle\n' }],
+    ['hidden names', { '.a.log': 'needle\n', '.git2/b.log': 'needle\n', '.ignore': '*.log\n' }],
+  ])('applies %s to the whole folder', async (_, files: Record<string, string>) => {
     for (const command of ['rg -l needle /db', 'rg --hidden -l needle /db']) {
       const answers = []
       for (const db of [new RAMVFS(), new NamedRAM()]) {
@@ -1541,12 +1537,24 @@ describe('ignore files a paged search meets after names that sort first', () => 
         if (db instanceof NamedRAM) db.listings = 0
         const result = await ws.shell(command)
         answers.push([result.stdoutText, result.stderrText, result.exitCode])
-        if (db instanceof NamedRAM) expect(db.listings).toBe(listings)
+        if (db instanceof NamedRAM) expect(db.listings).toBe(0)
         await ws.close()
       }
       expect(answers[1]).toEqual(answers[0])
       expect(answers[1]?.[0]).not.toContain('.log')
     }
+  })
+
+  it('lists no folder for one a later page names', async () => {
+    const db = Object.assign(new NamedRAM(), { walkLimit: 0, searchLimit: 5000 })
+    const ws = new Workspace({ '/db': db }, { mode: MountMode.WRITE })
+    const early = Array.from({ length: 4200 }, (_, i) => `#${String(i).padStart(4, '0')}.log`)
+    for (const name of early) db.store.files.set(`/${name}`, ENC.encode('needle\n'))
+    db.store.files.set('/.ignore', ENC.encode('*.log\n'))
+    const result = await ws.shell('rg -l needle /db | wc -l')
+    expect([result.stdoutText.trim(), result.stderrText]).toEqual(['4200', ''])
+    expect(db.listings).toBe(0)
+    await ws.close()
   })
 })
 

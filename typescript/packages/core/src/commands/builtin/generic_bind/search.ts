@@ -1356,7 +1356,6 @@ async function searchInputs(
     retainedRead?: SearchInputs['retainedRead'],
     pages?: SearchCursor,
   ): SearchInputs {
-    const listed = (dir: string): Promise<string[]> => readdir(PathSpec.fromStrPath(dir))
     let readTree = files.readTree
     if (early && whole && subtreeLimit === undefined) {
       readTree = deferSubtrees(readTree, paged ? files.walkTree : undefined)
@@ -1413,12 +1412,7 @@ async function searchInputs(
       ...(pages === undefined
         ? {}
         : {
-            enter: () =>
-              Promise.resolve({
-                children: (dir: string) => pages.children(dir),
-                namesUpTo: (dir: string, last: string) =>
-                  pages.namesUpTo(dir, last, () => listed(dir)),
-              }),
+            enter: () => Promise.resolve(pages),
           }),
       ...(listingFor === undefined && pages === undefined
         ? {}

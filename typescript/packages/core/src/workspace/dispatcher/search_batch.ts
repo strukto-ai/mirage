@@ -34,8 +34,8 @@ const logger = getLogger('mirage.workspace.dispatcher.search_batch')
 /** The most bytes of names and metadata one page of a search answer holds. */
 export const SEARCH_PAGE_BYTES = 1024 * 1024
 // The pages a search can hold at once: the walk's, the one before it while its
-// files are still read, one read ahead, and the next folder's first.
-const PAGES_HELD = 4
+// files are still read, and the next folder's first.
+const PAGES_HELD = 3
 
 /** Keep the path even when a search row cannot supply stat or data. */
 function candidate(entry: FileEntry, left: number): FileEntry {
@@ -379,7 +379,6 @@ export class SearchCursor {
   private at = 0
   private folder: string | null = null
   private ended = false
-  private ahead: IteratorResult<FileEntry[]> | null = null
   private readonly order = new PageOrder()
 
   constructor(
@@ -420,8 +419,7 @@ export class SearchCursor {
 
   private async peek(): Promise<string | null> {
     while (this.head === null && !this.ended) {
-      const next = this.ahead ?? (await this.pages.next())
-      this.ahead = null
+      const next = await this.pages.next()
       if (next.done === true) {
         this.ended = true
         break
@@ -434,30 +432,20 @@ export class SearchCursor {
   }
 
   /**
-   * The names in the folder the walk enters that sort no later than `last`,
-   * which `rg` needs before the folder's first file: they can hold ignore
-   * rules. `list` is the folder's ordinary listing, for a page that ends
-   * before it can tell.
+   * The names this page holds in the folder the walk enters that sort no
+   * later than `last`, which `rg` needs before the folder's first file: they
+   * can hold ignore rules. A name the next page holds comes too late.
    */
-  async namesUpTo(
-    folder: string,
-    last: string,
-    list: () => Promise<string[]>,
-  ): Promise<readonly string[]> {
+  async namesUpTo(folder: string, last: string): Promise<readonly string[]> {
     const prefix = folder === '/' ? '/' : rstripSlash(folder) + '/'
-    const head = await this.peek()
-    const past = (path: string): boolean =>
-      !path.startsWith(prefix) || compareComponents(path, prefix + last) > 0
-    if (head === null || past(head)) return []
     const names = new Set<string>()
+    await this.peek()
     for (let at = this.at; at < this.names.length; at += 1) {
       const path = this.names[at] ?? ''
-      if (past(path)) return [...names]
+      if (!path.startsWith(prefix) || compareComponents(path, prefix + last) > 0) break
       names.add(prefix + (path.slice(prefix.length).split('/')[0] ?? ''))
     }
-    // The page ends inside the folder: only the last page is sure to name all.
-    this.ahead ??= await this.pages.next()
-    return this.ahead.done === true ? [...names] : list()
+    return [...names]
   }
 
   /** The entries of one folder the walk enters, as the pages reach them. */

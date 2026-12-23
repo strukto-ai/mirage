@@ -1845,14 +1845,7 @@ async def search_inputs(
             return (
                 None
                 if pages is None
-                else PagedTree(
-                    pages.children,
-                    lambda folder, last: pages.names_up_to(
-                        folder,
-                        last,
-                        lambda: readdir(PathSpec.from_str_path(folder)),
-                    ),
-                )
+                else PagedTree(pages.children, pages.names_up_to)
             )
 
         return SearchInputs(

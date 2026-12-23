@@ -1600,22 +1600,14 @@ class NamedRAM(RAMVFS):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "files,listings",
+    "files",
     [
-        ({"#a.log": "needle", ".ignore": "*.log", "c.txt": "needle"}, 0),
-        ({"!a.log": "needle", ".rgignore": "*.log", "c.txt": "needle"}, 0),
-        ({"#a.log": "needle", ".git/HEAD": "", ".gitignore": "*.log"}, 0),
-        ({"+d/a.log": "needle", "+d/b": "needle", ".ignore": "*.log"}, 0),
-        ({"d/#a.log": "needle", "d/.ignore": "*.log", "d/z": "needle"}, 0),
-        ({".a.log": "needle", ".git2/b.log": "needle", ".ignore": "*.log"}, 0),
-        (
-            {
-                **{f"#{i:04}.log": "needle" for i in range(4200)},
-                ".ignore": "*.log",
-                "c.txt": "needle",
-            },
-            1,
-        ),
+        {"#a.log": "needle", ".ignore": "*.log", "c.txt": "needle"},
+        {"!a.log": "needle", ".rgignore": "*.log", "c.txt": "needle"},
+        {"#a.log": "needle", ".git/HEAD": "", ".gitignore": "*.log"},
+        {"+d/a.log": "needle", "+d/b": "needle", ".ignore": "*.log"},
+        {"d/#a.log": "needle", "d/.ignore": "*.log", "d/z": "needle"},
+        {".a.log": "needle", ".git2/b.log": "needle", ".ignore": "*.log"},
     ],
     ids=[
         "ignore",
@@ -1624,14 +1616,13 @@ class NamedRAM(RAMVFS):
         "parent",
         "subfolder",
         "hidden",
-        "later-page",
     ],
 )
 @pytest.mark.parametrize(
     "line", ["rg -l needle /db", "rg --hidden -l needle /db"]
 )
 async def test_a_paged_search_applies_ignore_files_to_the_whole_folder(
-    line, files, listings
+    line, files
 ):
     answers = []
     for db in (RAMVFS(), NamedRAM()):
@@ -1648,11 +1639,27 @@ async def test_a_paged_search_applies_ignore_files_to_the_whole_folder(
             result = await ws.shell(line)
             answers.append((result.stdout, result.stderr, result.exit_code))
             if isinstance(db, NamedRAM):
-                assert db.listings == listings
+                assert db.listings == 0
         finally:
             await ws.close()
     assert answers[1] == answers[0]
     assert b".log" not in (answers[1][0] or b"")
+
+
+@pytest.mark.asyncio
+async def test_a_paged_search_lists_no_folder_for_a_later_ignore_file():
+    db = NamedRAM()
+    db.walk_limit, db.search_limit = 0, 5000
+    ws = Workspace({"/db": db}, mode=MountMode.WRITE)
+    try:
+        for i in range(4200):
+            db._store.files[f"/#{i:04}.log"] = b"needle\n"
+        db._store.files["/.ignore"] = b"*.log\n"
+        result = await ws.shell("rg -l needle /db | wc -l")
+        assert (result.stdout.strip(), result.stderr or b"") == (b"4200", b"")
+        assert db.listings == 0
+    finally:
+        await ws.close()
 
 
 class FoldersRAM(RAMVFS):

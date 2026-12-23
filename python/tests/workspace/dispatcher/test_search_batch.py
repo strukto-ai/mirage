@@ -248,10 +248,10 @@ _ROW_BYTES = _weighed(_ROW)[1]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fits,handed", [(4, 9), (3, 3)])
+@pytest.mark.parametrize("fits,handed", [(3, 9), (2, 2)])
 async def test_counts_every_page_a_search_still_holds(fits, handed) -> None:
-    # The walk's page, the one before it, the one read ahead and the next
-    # folder's first count toward max_memory together.
+    # The walk's page, the one before it and the next folder's first count
+    # toward max_memory together.
     rows = [hit(f"/db/{i}", str(i), b"x" * 1000) for i in range(9)]
     pages = 0
 
@@ -270,7 +270,7 @@ async def test_counts_every_page_a_search_still_holds(fits, handed) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fits,handed", [(4, 4), (3, 3)])
+@pytest.mark.parametrize("fits,handed", [(3, 4), (2, 2)])
 async def test_counts_the_pages_of_the_folder_before(fits, handed) -> None:
     held = SearchRowsHeld()
     pages = 0

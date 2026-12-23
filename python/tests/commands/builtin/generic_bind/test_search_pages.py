@@ -239,6 +239,23 @@ async def test_goes_on_to_the_next_folder_when_the_index_of_one_fails(
     assert db.most_open == 1
 
 
+async def test_searches_a_page_before_it_asks_for_the_next(command):
+    early = ["!1", "!2", "!3", "!4", "!5"]
+
+    def prepare(db, ws):
+        async def fail(row):
+            if row == 5:
+                raise DriverError("index went away")
+
+        for name in early:
+            db._store.files[f"/{name}"] = b"needle\n"
+        db.on_row = fail
+
+    _, said = await _searched(f"{command} needle /db", prepare)
+    err = f"{command.split()[0]}: /db: index went away\n"
+    assert said == (_lines(early[:4]), err, 2)
+
+
 class NoIndex(Policy):
     async def post_vfs(self, ctx):
         if ctx.call.name == "search_files":

@@ -44,8 +44,8 @@ logger = logging.getLogger(__name__)
 # The most bytes of names and metadata one page of a search answer holds.
 SEARCH_PAGE_BYTES = 1024 * 1024
 # The pages a search can hold at once: the walk's, the one before it while its
-# files are still read, one read ahead, and the next folder's first.
-PAGES_HELD = 4
+# files are still read, and the next folder's first.
+PAGES_HELD = 3
 
 
 def _candidate(entry: FileEntry, left: int) -> FileEntry:
@@ -492,7 +492,6 @@ class SearchCursor:
         self._at = 0
         self._folder: str | None = None
         self._ended = False
-        self._ahead: list[FileEntry] | None = None
         self._turn(first)
 
     @property
@@ -529,55 +528,37 @@ class SearchCursor:
         page = self.batch_for(path)
         return None if page is None else await page.stat(path)
 
-    async def _read_ahead(self) -> bool:
-        """Whether another page follows, read now if none waits."""
-        if self._ahead is None and not self._ended:
-            self._ahead = await anext(self._pages, None)
-            self._ended = self._ahead is None
-        return self._ahead is not None
-
     async def _head(self) -> str | None:
         """The next path the walk has to take, from the next page once this
         one is done."""
-        while self._at == len(self._names) and await self._read_ahead():
-            rows, self._ahead = self._ahead, None
-            self._turn(rows or ())
+        while self._at == len(self._names) and not self._ended:
+            rows = await anext(self._pages, None)
+            if rows is None:
+                self._ended = True
+            else:
+                self._turn(rows)
         return self._names[self._at] if self._at < len(self._names) else None
 
-    async def names_up_to(
-        self,
-        folder: str,
-        last: str,
-        listing: Callable[[], Awaitable[list[str]]],
-    ) -> list[str]:
-        """The names in the folder the walk enters that sort no later than
-        ``last``, which ``rg`` needs before the folder's first file: they
-        can hold ignore rules.
+    async def names_up_to(self, folder: str, last: str) -> list[str]:
+        """The names this page holds in the folder the walk enters that sort
+        no later than ``last``, which ``rg`` needs before the folder's first
+        file: they can hold ignore rules. A name the next page holds comes
+        too late.
 
         Args:
             folder (str): the folder's virtual path.
             last (str): the last name that matters.
-            listing (Callable): the folder's ordinary listing, for a page
-                that ends before it can tell.
         """
         prefix = folder.rstrip("/") + "/"
         end = walk_place(prefix + last)
-
-        def past(path: str) -> bool:
-            return not path.startswith(prefix) or walk_place(path) > end
-
-        head = await self._head()
-        if head is None or past(head):
-            return []
         names: dict[str, None] = {}
+        await self._head()
         for at in range(self._at, len(self._names)):
             path = self._names[at]
-            if past(path):
-                return list(names)
+            if not path.startswith(prefix) or walk_place(path) > end:
+                break
             names[prefix + path[len(prefix) :].split("/", 1)[0]] = None
-        # The page ends inside the folder: only the last page is sure to
-        # name all.
-        return await listing() if await self._read_ahead() else list(names)
+        return list(names)
 
     async def children(self, folder: str) -> AsyncGenerator[str, None]:
         """The entries of one folder the walk enters, as the pages reach

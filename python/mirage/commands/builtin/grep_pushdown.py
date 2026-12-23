@@ -135,8 +135,8 @@ class PagedTree:
 
     Args:
         children (Callable): a folder's entries, as the pages reach them.
-        names_up_to (Callable): the names in a folder up to a last one,
-            known before its first entry is handed over.
+        names_up_to (Callable): the names in a folder up to a last one
+            that the page at hand knows, before its first entry.
     """
 
     children: Callable[[str], AsyncGenerator[str, None]]

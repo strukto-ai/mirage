@@ -199,6 +199,17 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
     }
   })
 
+  it('searches a page before it asks for the next', async () => {
+    const early = ['!1', '!2', '!3', '!4', '!5']
+    const { said } = await searched(`${command} needle /db`, (db) => {
+      for (const file of early) db.store.files.set(`/${file}`, ENC.encode('needle\n'))
+      db.onRow = (row) => {
+        if (row === 5) throw new Error('index went away')
+      }
+    })
+    expect(said).toEqual([lines(early.slice(0, 4)), `${name}: /db: index went away\n`, 2])
+  })
+
   it('lets go of an answer that a policy added meanwhile refuses', async () => {
     const refuse: Policy = {
       postVfs: (ctx) =>

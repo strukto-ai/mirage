@@ -115,7 +115,7 @@ export function rgOriginals(
 export interface PagedTree {
   /** A folder's entries, as the pages reach them. */
   children(dir: string): AsyncIterable<string>
-  /** The names in a folder up to `last`, known before its first entry is handed over. */
+  /** The names in a folder up to `last` that the page at hand knows, before its first entry. */
   namesUpTo(dir: string, last: string): Promise<readonly string[]>
 }
 
