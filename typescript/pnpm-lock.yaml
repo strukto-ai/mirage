@@ -156,7 +156,7 @@ importers:
         version: link:../../typescript/packages/node
     devDependencies:
       '@aws-sdk/client-s3':
-        specifier: ^3.1116.0
+        specifier: ^3.1123.0
         version: 3.1161.0
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.0.0
@@ -316,7 +316,7 @@ importers:
         version: 4.6.7
     devDependencies:
       '@aws-sdk/client-s3':
-        specifier: ^3.1116.0
+        specifier: ^3.1123.0
         version: 3.1161.0
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.0.0
@@ -373,7 +373,7 @@ importers:
   ../integ:
     dependencies:
       '@aws-sdk/client-s3':
-        specifier: ^3.1116.0
+        specifier: ^3.1123.0
         version: 3.1161.0
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.1116.0
@@ -726,7 +726,7 @@ importers:
   packages/core:
     dependencies:
       '@aws-sdk/client-s3':
-        specifier: ^3.1116.0
+        specifier: ^3.1123.0
         version: 3.1161.0
       '@modelcontextprotocol/client':
         specifier: ^2.3.0
@@ -989,7 +989,7 @@ importers:
         specifier: ^0.5.0
         version: 0.5.0
       '@aws-sdk/client-s3':
-        specifier: ^3.1116.0
+        specifier: ^3.1123.0
         version: 3.1161.0
       '@aws-sdk/client-secrets-manager':
         specifier: ^3.1121.0
