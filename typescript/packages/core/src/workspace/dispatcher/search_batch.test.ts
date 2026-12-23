@@ -241,7 +241,7 @@ it.each([
   )
   const collector = new BatchCollector()
   let pages = 0
-  const drain = runWithMemory(new MemoryBudget(fits * 1000 + 900, () => 0), async () => {
+  const drain = runWithMemory(new MemoryBudget(fits * 1250 + 500, () => 0), async () => {
     const stream = (async function* () {
       yield* rows
       await Promise.resolve()
@@ -259,7 +259,7 @@ it.each([
 ])('counts the pages of the folder before while the budget holds %i', async (fits, handed) => {
   const held = new SearchRowsHeld()
   let pages = 0
-  const drain = runWithMemory(new MemoryBudget(fits * 1000 + 900, () => 0), async () => {
+  const drain = runWithMemory(new MemoryBudget(fits * 1250 + 500, () => 0), async () => {
     for (const folder of ['a', 'b']) {
       const stream = (async function* () {
         for (const name of ['1', '2'])
