@@ -21,9 +21,10 @@ from mirage.commands.builtin.grep_pattern import (
     resolve_pattern,
 )
 from mirage.commands.builtin.grep_pushdown import (
-    PagedTree,
+    EnterFolder,
     SearchBinding,
     compiled_hints,
+    list_folder,
     rg_originals,
 )
 from mirage.commands.builtin.grep_scan import exit_code_for
@@ -834,7 +835,7 @@ async def rg_generic(
     try:
         refused_operands: Set[str] = frozenset()
         refusals: Mapping[str, str] | None = None
-        enter = None
+        enter: EnterFolder = list_folder
         retained_read = None
         unpruned = None
         if binding is not None:
@@ -918,7 +919,7 @@ async def rg_generic(
             stat_fn: Callable[[str], Awaitable[FileStat]],
             warnings: list[str],
             notes: list[str],
-            enter: Callable[[str], Awaitable[PagedTree | None]] | None = None,
+            enter: EnterFolder = list_folder,
         ) -> AsyncIterator[Haystack]:
             return haystacks(
                 paths,
@@ -1357,7 +1358,7 @@ async def haystacks(
     refused_operands: Set[str] = frozenset(),
     refusals: Mapping[str, str] | None = None,
     width: Callable[[PathSpec], int] | None = None,
-    enter: Callable[[str], Awaitable[PagedTree | None]] | None = None,
+    enter: EnterFolder = list_folder,
 ) -> AsyncIterator[Haystack]:
     """Every input the line searches, in order: a stdin operand, a named
     file as itself whatever the filters say, and a directory walked.
@@ -1392,8 +1393,7 @@ async def haystacks(
             reported as ripgrep reports a directory it cannot read.
         width (Callable | None): how many operands the mount serving one is
             asked about together, None for one at a time.
-        enter (Callable | None): the tree of a directory operand the walk
-            reaches, as a search index's pages name it; None lists it.
+        enter (EnterFolder): takes the walk into a directory operand.
     """
     # ripgrep holds one path that is not a directory to one thread, as it
     # does -j1 and a sort; every other line runs its parallel walker.
@@ -1465,7 +1465,7 @@ async def haystacks(
             if stacks is not None and rooted[index]
             else None
         )
-        paged = None if enter is None else await enter(p.virtual)
+        paged = await enter(p.virtual)
         if refusals and p.virtual in refusals:
             warnings.append(f"rg: {p.raw_path}: {refusals[p.virtual]}")
             continue

@@ -1234,14 +1234,14 @@ it('answers the files a capped walk may still read', () => {
   }
   const walked = PathSpec.fromStrPath('/db')
   const [a, b] = ['a', 'b'].map((key) => PathSpec.fromStrPath(`/db/${key}`)) as [PathSpec, PathSpec]
-  let [, charge] = cappedReads(noBytes, [walked], mounts)
+  let { charge } = cappedReads(noBytes, [walked], mounts)
   expect(charge(a, null)).toBe(2)
   expect(charge(a, null)).toBe(2)
   expect(charge(b, null)).toBe(1)
   const shared: [PathSpec, number, number, boolean][] = []
-  ;[, charge] = cappedReads(noBytes, [walked], mounts, undefined, (d, limit, count, separate) => {
+  ;({ charge } = cappedReads(noBytes, [walked], mounts, undefined, (d, limit, count, separate) => {
     shared.push([d, limit, count, separate])
-  })
+  }))
   // What is left of an allowance other walks share is not known here.
   expect(charge(a, null)).toBe(0)
   expect(shared).toEqual([[walked, 3, 0, false]])

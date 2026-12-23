@@ -41,8 +41,9 @@ import {
   compiledHints,
   grepOriginals,
   type SearchBinding,
-  type PagedTree,
-  type SearchInputs,
+  type EnterFolder,
+  type FolderListing,
+  listFolder,
 } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { nameEnd, type GrepFlags } from '../grep_binary.ts'
@@ -339,9 +340,9 @@ export async function grepGeneric(
     }
   }
   let refusedOperands: ReadonlySet<string> = new Set()
-  let enter: SearchInputs['enter']
+  let enter: EnterFolder = listFolder
   // The folder operand the walk is in, as a search index's pages name it.
-  let paged: PagedTree | undefined
+  let paged: FolderListing | null = null
   let refusals: ReadonlyMap<string, string> = new Map()
   if (binding !== undefined) {
     try {
@@ -481,14 +482,14 @@ export async function grepGeneric(
         chain = [...chain, here]
       }
       if (info.type === FileType.DIRECTORY && f.recursive) {
-        if (!walked) paged = await enter?.(p.virtual)
+        if (!walked) paged = await enter(p.virtual)
         const refusal = walked ? undefined : refusals.get(p.virtual)
         if (refusal !== undefined) {
           warn(`${name}: ${p.rawPath}: ${refusal}`)
           return
         }
         if (!walked && refusedOperands.has(p.virtual)) throw new WalkLimitError(p, 0)
-        entries = paged === undefined ? await rd(p.virtual) : paged.children(p.virtual)
+        entries = paged === null ? await rd(p.virtual) : paged.children(p.virtual)
       }
     } catch (error) {
       if (!isWalkError(error)) throw error

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { PagedTree } from './grep_pushdown.ts'
+import type { FolderListing } from './grep_pushdown.ts'
 import type { FileStat, PathSpec, StatFn } from '../../types.ts'
 import { FileType } from '../../types.ts'
 import { fsStrerror, isWalkError } from '../../errors/fs.ts'
@@ -388,7 +388,7 @@ export async function* walkHaystacks(
   logicalRoot?: string,
   stack: IgnoreStack | null = null,
   whole?: (path: string) => boolean,
-  paged?: PagedTree,
+  paged: FolderListing | null = null,
 ): AsyncGenerator<Haystack> {
   if (visit?.(root) === false) return
   const walker = new Walker(
@@ -454,7 +454,7 @@ class Walker {
     readonly operandIndex?: number,
     readonly visit?: (path: string) => boolean,
     readonly whole?: (path: string) => boolean,
-    readonly paged?: PagedTree,
+    readonly paged: FolderListing | null = null,
   ) {}
 
   // `stack` with `here`'s own ignore files on top, read when its listing
@@ -519,11 +519,11 @@ class Walker {
     const walked = logical ?? base
     if (this.walk.maxDepth !== null && depth >= this.walk.maxDepth) return
     const resolver = linked ? this.resolver : null
-    const paged = linked ? undefined : this.paged
+    const paged = linked ? null : this.paged
     let entries: readonly string[] = []
     try {
       if (resolver !== null) entries = await resolver.readdir(here)
-      else if (paged === undefined) entries = await this.readdirFn(here)
+      else if (paged === null) entries = await this.readdirFn(here)
       else if (stack !== null) entries = await paged.namesUpTo(here, lastRuleName(stack.sources))
     } catch (err) {
       if (!isWalkError(err)) throw err
@@ -537,7 +537,7 @@ class Walker {
       stack,
       chain[0]?.[1] ?? here,
     )
-    const named = paged === undefined ? entries : paged.children(here)
+    const named = paged === null ? entries : paged.children(here)
     for await (const entry of named) {
       // box/dropbox readdir marks folders with a trailing slash.
       const child = rstripSlash(entry) || entry

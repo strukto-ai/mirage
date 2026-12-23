@@ -45,6 +45,8 @@ import {
   compiledHints,
   rgOriginals,
   type SearchBinding,
+  type EnterFolder,
+  listFolder,
   type SearchInputs,
 } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
@@ -632,7 +634,7 @@ export async function rgGeneric(
     let refusals: ReadonlyMap<string, string> = new Map()
     let retainedRead: SearchInputs['retainedRead']
     let unpruned: SearchInputs['unpruned']
-    let enter: SearchInputs['enter']
+    let enter: EnterFolder = listFolder
     if (binding !== undefined) {
       const hints =
         pat !== null &&
@@ -706,7 +708,7 @@ export async function rgGeneric(
       statFn: (path: string) => Promise<FileStat>,
       warnings: string[],
       notes: string[],
-      enterFn?: SearchInputs['enter'],
+      enterFn: EnterFolder = listFolder,
     ): AsyncGenerator<Haystack> =>
       haystacks(
         paths,
@@ -1073,7 +1075,7 @@ export async function* haystacks(
     refusedOperands?: ReadonlySet<string>
     refusals?: ReadonlyMap<string, string>
     width?: (path: PathSpec) => number
-    enter?: SearchInputs['enter']
+    enter?: EnterFolder
   } = {},
 ): AsyncGenerator<Haystack> {
   const {
@@ -1083,7 +1085,7 @@ export async function* haystacks(
     refusedOperands = new Set<string>(),
     refusals = new Map<string, string>(),
     width,
-    enter,
+    enter = listFolder,
   } = options
   // ripgrep holds one path that is not a directory to one thread, as it
   // does -j1 and a sort; every other line runs its parallel walker.
@@ -1141,7 +1143,7 @@ export async function* haystacks(
       continue
     }
     const stack = rooted[index] === true ? await stacks?.next() : undefined
-    const paged = await enter?.(p.virtual)
+    const paged = await enter(p.virtual)
     const refusal = refusals.get(p.virtual)
     if (refusal !== undefined) {
       warnings.push(`rg: ${p.rawPath}: ${refusal}`)

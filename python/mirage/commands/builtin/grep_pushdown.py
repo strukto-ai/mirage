@@ -14,7 +14,7 @@
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Set
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import TypeAdapter
 
@@ -129,18 +129,40 @@ def rg_originals(
     )
 
 
-@dataclass(frozen=True, slots=True)
-class PagedTree:
-    """A tree walked from a search index's pages.
+class FolderListing(Protocol):
+    """The folders below an operand, listed from a search index's pages."""
+
+    def children(self, folder: str) -> AsyncGenerator[str, None]:
+        """A folder's entries, as the pages reach them.
+
+        Args:
+            folder (str): the folder's virtual path.
+        """
+        ...
+
+    async def names_up_to(self, folder: str, last: str) -> list[str]:
+        """The names in a folder up to a last one that the page at hand
+        knows, before its first entry.
+
+        Args:
+            folder (str): the folder's virtual path.
+            last (str): the last name wanted.
+        """
+        ...
+
+
+# Takes a walk into a folder operand and leaves the one before. It answers how
+# a search index's pages list the folder, None to list with ``readdir``.
+type EnterFolder = Callable[[str], Awaitable[FolderListing | None]]
+
+
+async def list_folder(folder: str) -> FolderListing | None:
+    """Lists every operand with ``readdir``.
 
     Args:
-        children (Callable): a folder's entries, as the pages reach them.
-        names_up_to (Callable): the names in a folder up to a last one
-            that the page at hand knows, before its first entry.
+        folder (str): the operand's virtual path.
     """
-
-    children: Callable[[str], AsyncGenerator[str, None]]
-    names_up_to: Callable[[str, str], Awaitable[list[str]]]
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,10 +183,8 @@ class SearchInputs:
         unpruned (tuple[ReaddirFn, StatFn] | None): the listing and stat of
             every file, where ``readdir`` names only the files a search
             index found; None where it names them all.
-        enter (Callable | None): called when the walk reaches a folder
-            operand, for its tree as a search index's pages name it; None
-            from it lists each folder with ``readdir``. A mount that
-            refuses the search is in ``refusals`` once this answers.
+        enter (EnterFolder): a mount that refuses the search is in
+            ``refusals`` once this answers.
     """
 
     read: ReadStreamFn
@@ -174,7 +194,7 @@ class SearchInputs:
     refusals: Mapping[str, str]
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None = None
     unpruned: tuple[ReaddirFn, StatFn] | None = None
-    enter: Callable[[str], Awaitable[PagedTree | None]] | None = None
+    enter: EnterFolder = list_folder
 
 
 @dataclass(frozen=True, slots=True)

@@ -20,7 +20,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Protocol
 
-from mirage.commands.builtin.grep_pushdown import PagedTree
+from mirage.commands.builtin.grep_pushdown import FolderListing
 from mirage.commands.builtin.rg_filetypes import FileTypes
 from mirage.commands.builtin.rg_glob import (
     DirRules,
@@ -538,7 +538,7 @@ async def walk_haystacks(
     logical_root: str | None = None,
     stack: IgnoreStack | None = None,
     whole: Callable[[str], bool] | None = None,
-    paged: PagedTree | None = None,
+    paged: FolderListing | None = None,
 ) -> AsyncIterator[Haystack]:
     """The files a walk of one directory operand searches, in walk order.
 
@@ -584,8 +584,8 @@ async def walk_haystacks(
             they are read already.
         whole (Callable | None): whether a directory the walk keeps is one
             entry, handed over instead of entered; None enters every one.
-        paged (PagedTree | None): the tree as a search index's pages name
-            it; None lists each folder with ``readdir_fn``.
+        paged (FolderListing | None): the folders as a search index's
+            pages list them; None lists each with ``readdir_fn``.
     """
     if visit is not None and not visit(root):
         return
@@ -655,8 +655,8 @@ class _Walker:
         operand_index (int | None): index of this walk's operand.
         visit (Callable | None): whether to enter an effective path in this walk.
         whole (Callable | None): whether a kept directory is one entry.
-        paged (PagedTree | None): the operand's tree from a search index's
-            pages.
+        paged (FolderListing | None): the operand's folders as a search
+            index's pages list them.
     """
 
     readdir_fn: AsyncReaddirFn
@@ -675,7 +675,7 @@ class _Walker:
     operand_index: int | None = None
     visit: Callable[[str], bool] | None = None
     whole: Callable[[str], bool] | None = None
-    paged: PagedTree | None = None
+    paged: FolderListing | None = None
 
     async def rules(
         self,

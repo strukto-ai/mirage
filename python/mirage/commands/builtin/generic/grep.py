@@ -24,10 +24,12 @@ from mirage.commands.builtin.grep_pattern import (
     resolve_pattern,
 )
 from mirage.commands.builtin.grep_pushdown import (
-    PagedTree,
+    EnterFolder,
+    FolderListing,
     SearchBinding,
     compiled_hints,
     grep_originals,
+    list_folder,
 )
 from mirage.commands.builtin.grep_scan import exit_code_for
 from mirage.commands.builtin.grep_select import (
@@ -411,9 +413,9 @@ async def grep_generic(
             raise
     refused_operands: Set[str] = frozenset()
     refusals: Mapping[str, str] = {}
-    enter: Callable[[str], Awaitable[PagedTree | None]] | None = None
+    enter: EnterFolder = list_folder
     # The folder operand the walk is in, as a search index's pages name it.
-    paged: PagedTree | None = None
+    paged: FolderListing | None = None
     if binding is not None:
         try:
             inputs = await binding.inputs(
@@ -550,7 +552,7 @@ async def grep_generic(
                 chain = (*chain, here)
             entries: list[str] = []
             if info.type == FileType.DIRECTORY and f.recursive:
-                if not walked and enter is not None:
+                if not walked:
                     paged = await enter(p.virtual)
                 if not walked and p.virtual in refusals:
                     warn(f"grep: {p.raw_path}: {refusals[p.virtual]}")

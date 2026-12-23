@@ -52,13 +52,15 @@ import { UsageError } from '../../errors.ts'
 import { walkFilter } from '../generic/rg.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../grep_select.ts'
 import { IgnoreRules, walkCandidate } from '../rg_glob.ts'
-import type {
-  CompiledHints,
-  SearchOriginals,
-  SearchHints,
-  SearchInputs,
-  SearchBinding,
-  SearchLookup,
+import {
+  type CompiledHints,
+  type SearchOriginals,
+  type SearchHints,
+  type FolderListing,
+  listFolder,
+  type SearchInputs,
+  type SearchBinding,
+  type SearchLookup,
 } from '../grep_pushdown.ts'
 import type { SearchTerms } from '../types.ts'
 import {
@@ -290,11 +292,20 @@ function linked(links: LinkView | undefined, virtual: string): boolean {
   }
 }
 
-type CappedReads = [
-  ReadStreamFn,
-  (p: PathSpec, batch: FileBatch | null, indexed?: boolean) => number | null,
-  ReadStreamFn,
-]
+/**
+ * Count a file the mount's search hands over in place of a read. It answers
+ * how many more the walk may read under that operand, null for no cap.
+ */
+type ChargeRead = (path: PathSpec, batch: FileBatch | null, indexed?: boolean) => number | null
+
+/** The readers of one search, which count each file once toward a limit. */
+interface CappedReads {
+  /** Reads a file the walk lists. */
+  readonly walked: ReadStreamFn
+  /** Reads a file a path-only index answer names, like a current indexed candidate. */
+  readonly indexed: ReadStreamFn
+  readonly charge: ChargeRead
+}
 
 /** The files a search has counted toward its limits, each once. */
 export class ChargedReads {
@@ -325,13 +336,8 @@ export class ChargedReads {
  * Readers for ordinary walks and for complete path-only index answers. A file counts
  * once against the deepest walked operand above it, so a file named as an
  * operand counts nothing; the one past the limit throws WalkLimitError in its
- * place, and grep or rg stops walking the directory. The charge is returned
- * too, for a file whose matching lines the mount's search hands over in place
- * of a read; a file the search rules out is never read, so it costs nothing.
- * It answers how many more files the walk may read under that operand, null
- * for no cap, so what the search hands over is never fetched past the limit.
- * The last reader charges path-only hits like current indexed candidates.
- * Mirrors Python's `capped_reads`.
+ * place, and grep or rg stops walking the directory. A file the search rules
+ * out is never read, so it costs nothing. Mirrors Python's `capped_reads`.
  */
 export function cappedReads(
   stream: ReadStreamFn,
@@ -391,12 +397,12 @@ export function cappedReads(
     }
     return null
   }
-  if (capped.length === 0) return [stream, charge, stream]
+  if (capped.length === 0) return { walked: stream, indexed: stream, charge }
   async function* read(p: PathSpec, indexed = false): AsyncIterable<Uint8Array> {
     charge(p, null, indexed)
     yield* stream(p)
   }
-  return [read, charge, indexedLimits.size ? (p) => read(p, true) : read]
+  return { walked: read, indexed: indexedLimits.size ? (p) => read(p, true) : read, charge }
 }
 
 /**
@@ -1221,6 +1227,12 @@ function passesOver(
   return (folder) => admits !== null && !admits(folder, true)
 }
 
+/** A folder asked about before the walk reaches it. */
+interface EarlyAsk {
+  readonly folder: PathSpec
+  readonly answer: Promise<SearchInputs>
+}
+
 /**
  * The inputs of a search over several folders that share no file. The walk
  * reaches them in turn and lets each go when it leaves it. The next is asked
@@ -1238,7 +1250,7 @@ function folderByFolder(
   let at = -1
   let within: string | null = null
   let answer = around
-  let early: { folder: PathSpec; answer: Promise<SearchInputs> } | null = null
+  let early: EarlyAsk | null = null
   const inputsFor = (path: PathSpec): SearchInputs =>
     within !== null && underPath(path.virtual, within) ? answer : around
   return {
@@ -1255,7 +1267,7 @@ function folderByFolder(
       answer = around
       if (left !== null) await walk.leave(left)
       const folder = operands.get(operand)
-      if (folder === undefined) return undefined
+      if (folder === undefined) return null
       const ahead = early
       early = null
       if (ahead !== null && ahead.folder.virtual !== operand) {
@@ -1275,7 +1287,7 @@ function folderByFolder(
           await early.answer
         })
       for (const scope of answer.refusedOperands) refusedOperands.add(scope)
-      return answer.enter?.(operand)
+      return answer.enter(operand)
     },
   }
 }
@@ -1342,13 +1354,22 @@ async function searchInputs(
       : null
   const missing = new Map<string, unknown>()
   const refusals = new Map<string, string>()
+  // The inputs of a walk that reads with `read`, plus what the mounts answered.
   function inputs(
     read: ReadStreamFn,
-    retained?: (path: PathSpec) => Promise<FileStat | null>,
-    listingFor?: (path: PathSpec) => string[] | null,
-    refused: ReadonlySet<string> = new Set(),
-    retainedRead?: SearchInputs['retainedRead'],
-    pages?: SearchCursor,
+    {
+      retainedStat,
+      listing,
+      refusedOperands = new Set(),
+      retainedRead,
+      pages,
+    }: {
+      retainedStat?: ((path: PathSpec) => Promise<FileStat | null>) | undefined
+      listing?: ((path: PathSpec) => string[] | null) | undefined
+      refusedOperands?: ReadonlySet<string>
+      retainedRead?: SearchInputs['retainedRead']
+      pages?: FolderListing
+    } = {},
   ): SearchInputs {
     let readTree = files.readTree
     if (early && whole && subtreeLimit === undefined) {
@@ -1363,8 +1384,8 @@ async function searchInputs(
       whole,
       files.signal,
       subtreeLimit,
-      listingFor,
-      whole || early || listingFor !== undefined
+      listing,
+      whole || early || listing !== undefined
         ? undefined
         : walk.siblings(paths, f, mountsOf(ctx), files.signal),
     )
@@ -1372,7 +1393,7 @@ async function searchInputs(
     if (
       whole &&
       !early &&
-      listingFor === undefined &&
+      listing === undefined &&
       operand !== undefined &&
       subtreeLimit === undefined &&
       paged &&
@@ -1393,22 +1414,18 @@ async function searchInputs(
       read,
       readdir,
       stat:
-        retained === undefined && missing.size === 0
+        retainedStat === undefined && missing.size === 0
           ? stat
           : async (path) => {
               const absent = missing.get(path.virtual)
               if (isConfirmedMissing(absent, path)) throw absent
-              return (await retained?.(path)) ?? stat(path)
+              return (await retainedStat?.(path)) ?? stat(path)
             },
-      refusedOperands: refused,
+      refusedOperands,
       refusals,
       retainedRead,
-      ...(pages === undefined
-        ? {}
-        : {
-            enter: () => Promise.resolve(pages),
-          }),
-      ...(listingFor === undefined && pages === undefined
+      enter: pages === undefined ? listFolder : () => Promise.resolve(pages),
+      ...(listing === undefined && pages === undefined
         ? {}
         : {
             unpruned: treeWalk<string[], FileStat>(
@@ -1435,7 +1452,7 @@ async function searchInputs(
     ctx.chargeWalkRead,
     walk.charged,
   )
-  const [stream, charge, indexedRead] = walk.capped
+  const { walked: stream, indexed: indexedRead, charge } = walk.capped
   const grouped = lookup === 'grouped'
   const containing = files.answers('files_containing')
   const narrows = containing || crossesMounts(ctx)
@@ -1553,14 +1570,14 @@ async function searchInputs(
         const page = answer.batchFor(path)
         return page === null ? null : page.read(path, charge(path, page, true), early)
       }
-      return inputs(
-        candidateReads(stream, read),
-        (path) => pageStat(answer, path, rg?.maxFilesize != null),
-        undefined,
-        new Set(),
-        rg === null ? undefined : async (path) => answer.batchFor(path)?.retainedRead(path) ?? null,
-        answer,
-      )
+      return inputs(candidateReads(stream, read), {
+        retainedStat: (path) => pageStat(answer, path, rg?.maxFilesize != null),
+        retainedRead:
+          rg === null
+            ? undefined
+            : async (path) => answer.batchFor(path)?.retainedRead(path) ?? null,
+        pages: answer,
+      })
     }
 
     const treeBatch = root === undefined ? undefined : batches.get(root.virtual)
@@ -1589,7 +1606,7 @@ async function searchInputs(
       if (tree !== null) {
         if (!files.answers('search_in_walk_order') && !files.answers('bounded_read_ahead')) {
           // Such an index may include backend-native symlinks.
-          return inputs(indexedRead, undefined, (path) => tree.get(path.virtual) ?? [])
+          return inputs(indexedRead, { listing: (path) => tree.get(path.virtual) ?? [] })
         }
         const budget = new YieldBudget(files.signal)
         const candidateStat = async (path: PathSpec): Promise<FileStat | null> => {
@@ -1605,7 +1622,10 @@ async function searchInputs(
             type: directory ? FileType.DIRECTORY : FileType.FILE,
           })
         }
-        return inputs(indexedRead, candidateStat, (path) => tree.get(path.virtual) ?? [])
+        return inputs(indexedRead, {
+          retainedStat: candidateStat,
+          listing: (path) => tree.get(path.virtual) ?? [],
+        })
       }
     }
 
@@ -1673,13 +1693,13 @@ async function searchInputs(
     const pruned = treeBatches.size > 0 ? listing : undefined
     if (terms === null && batches.size === 0) {
       if (readsAhead) files.readsEvery(reads)
-      return inputs(stream, undefined, pruned, refusedOperands)
+      return inputs(stream, { listing: pruned, refusedOperands })
     }
 
     const dropsMark = rg !== null && rg.encoding !== 'none'
     if (batches.size === 0 && misses === null && !lines) {
       if (readsAhead) files.readsEvery(reads)
-      return inputs(stream, undefined, undefined, refusedOperands)
+      return inputs(stream, { refusedOperands })
     }
 
     const covered = mounts?.searchable(scopes[0]?.virtual ?? first.virtual) ?? null
@@ -1740,13 +1760,12 @@ async function searchInputs(
       charge(path, null)
       return candidateLines(files, path, fallback, dropsMark)
     }
-    return inputs(
-      candidateReads(stream, narrowed),
-      batches.size === 0 ? undefined : retainedStat,
-      pruned,
+    return inputs(candidateReads(stream, narrowed), {
+      retainedStat: batches.size === 0 ? undefined : retainedStat,
+      listing: pruned,
       refusedOperands,
-      batches.size > 0 && rg !== null ? retainedRead : undefined,
-    )
+      retainedRead: batches.size > 0 && rg !== null ? retainedRead : undefined,
+    })
   }
   if (
     pages &&
@@ -1759,7 +1778,7 @@ async function searchInputs(
     // The walk follows pages only once it has begun, so say now that it may.
     walk.enabled = true
     // Not one listing here is an index's, so `unpruned` stands for them all.
-    const around = inputs(stream, undefined, () => null)
+    const around = inputs(stream, { listing: () => null })
     return folderByFolder(around, dirs, walk, (dir) => answered([dir], dir))
   }
   return answered(dirs, paths.length === 1 ? dirs[0] : undefined)

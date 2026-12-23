@@ -22,8 +22,10 @@ from collections.abc import (
     Set,
 )
 from contextlib import suppress
+from dataclasses import dataclass
 from functools import partial
 from itertools import batched, product
+from typing import Protocol
 
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.rg import walk_filter
@@ -35,7 +37,7 @@ from mirage.commands.builtin.generic_bind.files import (
 from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.grep_pushdown import (
     CompiledHints,
-    PagedTree,
+    FolderListing,
     SearchBinding,
     SearchHints,
     SearchInputs,
@@ -234,11 +236,30 @@ def candidate_reads(
     return read
 
 
-type CappedReads = tuple[
-    ReadStreamFn,
-    Callable[..., int | None],
-    ReadStreamFn,
-]
+class ChargeRead(Protocol):
+    """Count a file the mount's search hands over in place of a read. It
+    answers how many more the walk may read under that operand, None for no
+    cap."""
+
+    def __call__(
+        self, path: PathSpec, batch: FileBatch | None, *, indexed: bool = False
+    ) -> int | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CappedReads:
+    """The readers of one search, which count each file once toward a limit.
+
+    Args:
+        walked (ReadStreamFn): reads a file the walk lists.
+        indexed (ReadStreamFn): reads a file a path-only index answer names,
+            like a current indexed candidate.
+        charge (ChargeRead): counts a file that is not read.
+    """
+
+    walked: ReadStreamFn
+    indexed: ReadStreamFn
+    charge: ChargeRead
 
 
 class ChargedReads:
@@ -298,12 +319,8 @@ def capped_reads(
     A file counts once against the deepest walked operand above it, so a
     file named as an operand counts nothing; the one past the limit
     raises WalkLimitError in its place, and grep or rg stops walking the
-    directory. The charge is returned too, for a file whose matching
-    lines the mount's search hands over in place of a read; a file the
-    search rules out is never read, so it costs nothing. It answers how
-    many more files the walk may read under that operand, None for no
-    cap, so what the search hands over is never fetched past the limit.
-    The last reader charges path-only hits like current indexed candidates.
+    directory. A file the search rules out is never read, so it costs
+    nothing.
 
     Args:
         stream (ReadStreamFn): the bound read op.
@@ -376,7 +393,7 @@ def capped_reads(
         return None
 
     if not capped:
-        return stream, charge, stream
+        return CappedReads(stream, stream, charge)
 
     async def read(
         path: PathSpec, *, indexed: bool = False
@@ -389,10 +406,8 @@ def capped_reads(
         finally:
             await close_quietly(chunks)
 
-    return (
-        read,
-        charge,
-        partial(read, indexed=True) if indexed_limits else read,
+    return CappedReads(
+        read, partial(read, indexed=True) if indexed_limits else read, charge
     )
 
 
@@ -1601,6 +1616,20 @@ def _passes_over(
     return lambda folder: admits is not None and not admits(folder, True)
 
 
+@dataclass(frozen=True, slots=True)
+class _EarlyAsk:
+    """A folder asked about before the walk reaches it.
+
+    Args:
+        folder (str): the folder's virtual path.
+        answer (asyncio.Task[SearchInputs | None]): its inputs, None once
+            the walk has left the folder before it.
+    """
+
+    folder: str
+    answer: asyncio.Task[SearchInputs | None]
+
+
 def _folder_by_folder(
     around: SearchInputs,
     folders: list[PathSpec],
@@ -1623,7 +1652,7 @@ def _folder_by_folder(
     at = -1
     within: str | None = None
     answer = around
-    early: tuple[str, asyncio.Task[SearchInputs | None]] | None = None
+    early: _EarlyAsk | None = None
 
     def inputs_for(path: PathSpec) -> SearchInputs:
         if within is not None and under_path(path.virtual, within):
@@ -1650,19 +1679,19 @@ def _folder_by_folder(
 
     async def asked_early(operand: str) -> SearchInputs | None:
         nonlocal early
-        if early is None:
+        ahead, early = early, None
+        if ahead is None:
             return None
-        (folder, asking), early = early, None
-        if folder == operand:
-            return await asking
+        if ahead.folder == operand:
+            return await ahead.answer
         # The walk passed over the folder asked for early, one deleted since.
         # `ask_after` logs a failure to ask.
         with suppress(Exception):
-            await asking
-        await walk.leave(folder)
+            await ahead.answer
+        await walk.leave(ahead.folder)
         return None
 
-    async def enter(operand: str) -> PagedTree | None:
+    async def enter(operand: str) -> FolderListing | None:
         nonlocal at, within, answer, early
         left, within, answer = within, None, around
         if left is not None:
@@ -1683,9 +1712,11 @@ def _folder_by_folder(
             async def ask_next() -> SearchInputs | None:
                 return await ask(following) if within == operand else None
 
-            early = (following.virtual, walk.ask_after(operand, ask_next))
+            early = _EarlyAsk(
+                following.virtual, walk.ask_after(operand, ask_next)
+            )
         refused_operands.update(answer.refused_operands)
-        return None if answer.enter is None else await answer.enter(operand)
+        return await answer.enter(operand)
 
     return SearchInputs(
         read,
@@ -1775,7 +1806,7 @@ async def search_inputs(
         refused_operands: Set[str] = frozenset(),
         retained_read: Callable[[PathSpec], Awaitable[bytes | None]]
         | None = None,
-        pages: SearchCursor | None = None,
+        pages: FolderListing | None = None,
     ) -> SearchInputs:
         read_tree = files.read_tree
         if early and whole and subtree_limit is None:
@@ -1836,12 +1867,8 @@ async def search_inputs(
             row = None if retained_stat is None else await retained_stat(path)
             return await stat(path) if row is None else row
 
-        async def enter(operand: str) -> PagedTree | None:
-            return (
-                None
-                if pages is None
-                else PagedTree(pages.children, pages.names_up_to)
-            )
+        async def enter(operand: str) -> FolderListing | None:
+            return pages
 
         return SearchInputs(
             reader,
@@ -1859,7 +1886,7 @@ async def search_inputs(
                 whole,
                 subtree_limit=subtree_limit,
             ),
-            None if pages is None else enter,
+            enter,
         )
 
     if isinstance(f, RgFlags) and f.list_files:
@@ -1876,7 +1903,8 @@ async def search_inputs(
             ctx.charge_walk_read,
             walk.charged,
         )
-    read, charge, indexed_read = walk.capped
+    capped = walk.capped
+    read, charge = capped.walked, capped.charge
     grouped = lookup == "grouped"
     containing = files.answers("files_containing")
     narrows = containing or crosses_mounts(ctx)
@@ -2116,7 +2144,7 @@ async def search_inputs(
                 ):
                     # Such an index may include backend-native symlinks.
                     return inputs(
-                        indexed_read,
+                        capped.indexed,
                         listing=lambda p: containing_tree.get(p.virtual, []),
                     )
                 budget = YieldBudget()
@@ -2139,7 +2167,7 @@ async def search_inputs(
                     )
 
                 return inputs(
-                    indexed_read,
+                    capped.indexed,
                     candidate_stat,
                     lambda p: containing_tree.get(p.virtual, []),
                 )
