@@ -504,3 +504,41 @@ async def test_lets_go_of_a_folder_deleted_after_it_was_asked_for(
     assert said[0] == _lines(["c/9", "b/6", "b/7", "b/8"])
     assert "/db/a" in said[1] and "No such file or directory" in said[1]
     assert db.most_open == 1
+
+
+# These print files without a match, so the walk reads every file and the index
+# is asked only whether it refuses.
+WITHOUT_MATCH = {"grep -rl": "grep -rlv", "rg -l": "rg --files-without-match"}
+
+
+@pytest.mark.parametrize(
+    "error,refused",
+    [
+        (eacces("/db/a"), False),
+        (PolicyDenied(errno.EACCES, "denied", "/db/a"), False),
+        (DriverError("connection reset"), True),
+    ],
+)
+async def test_an_index_asked_only_to_refuse_leaves_a_file_error_to_the_walk(
+    command, error, refused
+):
+    def prepare(db, ws):
+        def fail(folder):
+            if folder == "/db/a":
+                raise error
+
+        db.on_ask = fail
+
+    _, said = await _searched(
+        f"{WITHOUT_MATCH[command]} other /db/a /db/b", prepare
+    )
+    left = _lines([name for name in WALKED if name.startswith(("a/", "b/"))])
+    if refused:
+        name = command.split()[0]
+        assert said == (
+            _lines(["b/6", "b/7", "b/8"]),
+            f"{name}: /db/a: connection reset\n",
+            2,
+        )
+    else:
+        assert said == (left, "", 0)

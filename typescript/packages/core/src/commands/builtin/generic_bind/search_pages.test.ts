@@ -406,3 +406,28 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
     expect(db.mostOpen).toBe(1)
   })
 })
+
+// These print files without a match, so the walk reads every file and the
+// index is asked only whether it refuses.
+describe.each(['grep -rlv', 'rg --files-without-match'])('%s asks an index', (command) => {
+  const name = command.split(' ')[0] ?? ''
+  const searchedWith = (error: Error) =>
+    searched(`${command} other /db/a /db/b`, (db) => {
+      db.onAsk = (folder) => {
+        if (folder === '/db/a') throw error
+      }
+    })
+
+  it.each([
+    ['a filesystem error', eacces('/db/a')],
+    ['a policy denial', new PolicyDenied('denied', '/db/a')],
+  ])('and reads the folder after %s', async (_, error) => {
+    const { said } = await searchedWith(error)
+    expect(said).toEqual([lines(WALKED.filter((file) => /^[ab]\//.test(file))), '', 0])
+  })
+
+  it('and leaves the folder out after any other error', async () => {
+    const { said } = await searchedWith(new DriverError('connection reset'))
+    expect(said).toEqual([lines(['b/6', 'b/7', 'b/8']), `${name}: /db/a: connection reset\n`, 2])
+  })
+})
