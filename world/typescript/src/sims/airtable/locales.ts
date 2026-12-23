@@ -310,7 +310,7 @@ const CHANGED: Record<string, Changes> = {
       standalone: names(
         'sausis_vasaris_kovas_balandis_gegužė_birželis_liepa_rugpjūtis_rugsėjis_spalis_lapkritis_gruodis',
       ),
-      isFormat: /D[oD]?(\[[^[\]]*\]|\s+)+MMMM?/,
+      isFormat: /D[oD]?(\[[^[\]]*\]|\s)+MMMM?/,
     },
   },
   me: { longDateFormat: { L: 'DD. MM. YYYY' } },
