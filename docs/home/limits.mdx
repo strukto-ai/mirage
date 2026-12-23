@@ -191,38 +191,19 @@ their sum. The read cache has its own [limit](/home/infrastructure/file-cache),
 and a RAM [index](/home/infrastructure/file-index) sheds rows past a quarter
 of `max_memory`, keeping the folder it is writing.
 
-Running out of memory should never look like an empty answer. The command
-that runs out says so and fails, and the rest of the line still runs:
+When memory runs out:
 
-```bash
-jq -s length /data/big.json; echo "exit $?"
-# jq: memory exhausted
-# exit 1
-```
+- **A command** fails with `<command>: memory exhausted`, and the rest of the
+  line still runs. `grep` and `rg` exit 2, because their 1 means "no match".
+- **A write** fails with `Disk quota exceeded`.
+- **A program** gets its own error: `MemoryError` in `python3`,
+  `InternalError: out of memory` in `node`, and `awk: out of memory` with
+  exit 2 in `awk`.
+- **A `$( )` capture or a `read`** stops the whole line with
+  `line: memory exhausted` and exit 1.
 
-- **`grep` and `rg`** exit 2, because their exit 1 means "no match".
-- **`awk`** also exits 2, with `awk: out of memory`.
-- **`python3`** raises `MemoryError`, and **`node`** gets
-  `InternalError: out of memory`.
-- **A write** that does not fit fails with `Disk quota exceeded`.
-
-The shell itself can run out too, when a `$( )` capture or a `read` holds too
-much. Then the whole line stops with `line: memory exhausted` and exit 1:
-
-```bash
-x=$(cat /data/big.log); echo "exit $?"
-# line: memory exhausted
-```
-
-Some edge cases are not covered yet. A pattern file that is too big should fail
-only `grep`, but it still stops the whole line:
-
-```bash
-grep -f /data/patterns.txt /data/notes.txt; echo "exit $?"
-# line: memory exhausted
-```
-
-The same happens with `grep --exclude-from`, `rg -f`, `sed -f` and `awk -f`.
+Not covered yet: a `-f` or `--exclude-from` file that is too big, as in
+`grep -f patterns.txt notes.txt`, also stops the whole line.
 
 <Accordion title="What streams, and what still holds data whole">
   - `gzip`, `gunzip`, `zgrep`, `iconv -o`, `tar`, `sort`, `split`,
