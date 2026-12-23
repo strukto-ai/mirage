@@ -102,6 +102,9 @@ const ws = new Workspace({ '/pg': pg }, { mode: MountMode.READ })
 
 - Anyone who opens the page can read the connection string. Use a read-only
   demo role on Neon, and keep private credentials in a Node backend.
+- If you pass your own `driver`, return date, time and interval values as the
+  text Postgres sends. When a driver turns them into a `Date`, a search of a
+  table with such a column, or an array of them, reads the whole file.
 
 ## Integration
 
