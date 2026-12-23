@@ -14,6 +14,11 @@
 
 import { describe, expect, it } from 'vitest'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
+import { CLI, CLIHandler } from '../cli/types.ts'
+import { command } from '../config.ts'
+import { CommandSpec } from '../spec/types.ts'
+import type { ByteSource } from '../../io/types.ts'
 import { MountMode } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 
@@ -206,4 +211,171 @@ describe('a multi-operand read failure answers like GNU', () => {
       expect(io.exitCode).toBe(code)
     })
   }
+})
+
+/** A store whose listings answer and whose reads fail. */
+class UnreachableVFS extends RAMVFS {
+  override read(): Promise<ByteSource> {
+    return Promise.reject(new Error('store unreachable'))
+  }
+}
+
+describe('a failed search is told from no match', () => {
+  it.each([
+    ['grep x /far/a.txt', 2],
+    ['grep -r x /far', 2],
+    ['egrep x /far/a.txt', 2],
+    ['fgrep x /far/a.txt', 2],
+    ['rgrep x /far', 2],
+    ['zgrep x /far/a.txt', 2],
+    ['zegrep x /far/a.txt', 2],
+    ['zfgrep x /far/a.txt', 2],
+    ['rg x /far/a.txt', 2],
+    ['cat /far/a.txt', 1],
+  ])('%s exits %d', async (line, code) => {
+    const ws = new Workspace({ '/far': new UnreachableVFS() }, { mode: MountMode.WRITE })
+    await ws.vfs.write('/far/a.txt', new TextEncoder().encode('inner\n'))
+    const io = await ws.shell(line)
+    expect(io.stderrText).toContain('store unreachable')
+    expect(io.exitCode).toBe(code)
+    await ws.close()
+  })
+})
+
+/** A store that is lost once its files are written. */
+class LostVFS extends RAMVFS {
+  lost: Error | null = null
+
+  override read(...args: Parameters<RAMVFS['read']>): ReturnType<RAMVFS['read']> {
+    return this.lost === null ? super.read(...args) : Promise.reject(this.lost)
+  }
+
+  override stat(...args: Parameters<RAMVFS['stat']>): ReturnType<RAMVFS['stat']> {
+    return this.lost === null ? super.stat(...args) : Promise.reject(this.lost)
+  }
+
+  override readdir(...args: Parameters<RAMVFS['readdir']>): ReturnType<RAMVFS['readdir']> {
+    return this.lost === null ? super.readdir(...args) : Promise.reject(this.lost)
+  }
+}
+
+describe('a search that fails before it reads an operand', () => {
+  it.each([
+    ['grep -f /far/a.txt /ok/b.txt', '', 'grep: store unreachable\n'],
+    ['egrep -f /far/a.txt /ok/b.txt', '', 'grep: store unreachable\n'],
+    ['zgrep -f /far/a.txt /ok/b.txt', '', 'zgrep: store unreachable\n'],
+    ['rg -f /far/a.txt /ok/b.txt', '', 'rg: store unreachable\n'],
+    ['grep x --exclude-from=/far/a.txt /ok/b.txt', '', 'grep: store unreachable\n'],
+    ['grep -D skip x /far/a.txt /ok/b.txt', '/ok/b.txt:x\n', 'grep: store unreachable\n'],
+    ['grep -d skip x /far/a.txt /ok/b.txt', '/ok/b.txt:x\n', 'grep: store unreachable\n'],
+    ["grep --include='*.md' x /far/a.txt /ok/b.txt", '', 'grep: store unreachable\n'],
+    ['grep x /ok/b.txt /far/*.txt', '/ok/b.txt:x\n', 'grep: store unreachable\n'],
+    ['egrep x /ok/b.txt /far/*.txt', '/ok/b.txt:x\n', 'grep: store unreachable\n'],
+    ['zgrep x /ok/b.txt /far/*.txt', '', 'zgrep: store unreachable\n'],
+    ['rg x /ok/b.txt /far/*.txt', '/ok/b.txt:x\n', 'rg: store unreachable\n'],
+  ])('%s exits 2 and the line goes on', async (line, out, err) => {
+    const far = new LostVFS()
+    const ws = new Workspace({ '/far': far, '/ok': new RAMVFS() }, { mode: MountMode.WRITE })
+    await ws.vfs.write('/far/a.txt', new TextEncoder().encode('x\n'))
+    await ws.vfs.write('/ok/b.txt', new TextEncoder().encode('x\n'))
+    far.lost = new Error('store unreachable')
+    const io = await ws.shell(`${line}; echo after=$?`)
+    expect(io.stdoutText).toBe(`${out}after=2\n`)
+    expect(io.stderrText).toBe(err)
+    await ws.close()
+  })
+
+  it.each([
+    ['grep -D skip x /far/a.txt /ok/b.txt', '/ok/b.txt:x\n'],
+    ["grep --include='*.md' x /far/a.txt /ok/b.txt", ''],
+    ['grep x /far/a.txt /ok/b.txt', '/ok/b.txt:x\n'],
+    ['grep x /ok/b.txt /far/*.txt', '/ok/b.txt:x\n'],
+  ])('%s out of memory exits 2 and the line goes on', async (line, out) => {
+    const far = new LostVFS()
+    const ws = new Workspace({ '/far': far, '/ok': new RAMVFS() }, { mode: MountMode.WRITE })
+    await ws.vfs.write('/far/a.txt', new TextEncoder().encode('x\n'))
+    await ws.vfs.write('/ok/b.txt', new TextEncoder().encode('x\n'))
+    far.lost = new MemoryExhausted()
+    const io = await ws.shell(`${line}; echo after=$?`)
+    expect(io.stdoutText).toBe(`${out}after=2\n`)
+    expect(io.stderrText).toBe('grep: memory exhausted\n')
+    await ws.close()
+  })
+
+  it.each(['grep', 'zgrep', 'rg'])(
+    '%s whose glob reaches a lost nested mount exits 2',
+    async (name) => {
+      const inner = new LostVFS()
+      const ws = new Workspace({ '/ok': new RAMVFS(), '/ok/in': inner }, { mode: MountMode.WRITE })
+      await ws.vfs.write('/ok/in/a.txt', new TextEncoder().encode('x\n'))
+      inner.lost = new Error('store unreachable')
+      const io = await ws.shell(`${name} x /ok/*/a.txt; echo after=$?`)
+      expect(io.stdoutText).toBe('after=2\n')
+      expect(io.stderrText.startsWith(`${name}: `)).toBe(true)
+      await ws.close()
+    },
+  )
+
+  it('leaves patterns too large to hold to the line', async () => {
+    const ws = new Workspace({ '/ok': new RAMVFS() }, { mode: MountMode.WRITE, maxMemory: 4096 })
+    await ws.vfs.write('/ok/b.txt', new TextEncoder().encode('x\n'))
+    const io = await ws.shell('seq 1 5000 | grep -f - /ok/b.txt; echo after=$?')
+    expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual(['', 'line: memory exhausted\n', 1])
+    await ws.close()
+  })
+})
+
+it.each([
+  ['grep', 2],
+  ['rgrep', 2],
+  ['zegrep', 2],
+  ['rg', 2],
+  ['look', 1],
+])("a mount's own %s that fails exits %d", async (name, code) => {
+  const ws = new Workspace({ '/m': new RAMVFS() }, { mode: MountMode.WRITE })
+  const broken = command({
+    name,
+    vfs: 'ram',
+    spec: new CommandSpec(),
+    fn: () => Promise.reject(new Error('boom')),
+  })
+  ws.mount('/m').registerCommands(broken)
+  const io = await ws.shell(`cd /m && ${name}`)
+  expect([io.stderrText, io.exitCode]).toEqual([`${name}: boom\n`, code])
+  await ws.close()
+})
+
+it.each([
+  ['grep', 2],
+  ['rgrep', 2],
+  ['zegrep', 2],
+  ['zfgrep', 2],
+  ['look', 1],
+])("a mount's own %s that misses a file exits %d", async (name, code) => {
+  const ws = new Workspace({ '/m': new RAMVFS() }, { mode: MountMode.WRITE })
+  const broken = command({
+    name,
+    vfs: 'ram',
+    spec: new CommandSpec(),
+    fn: () => Promise.reject(Object.assign(new Error('nope'), { code: 'ENOENT' })),
+  })
+  ws.mount('/m').registerCommands(broken)
+  const io = await ws.shell(`cd /m && ${name}`)
+  expect(io.exitCode).toBe(code)
+  await ws.close()
+})
+
+it.each([
+  ['grep', 2],
+  ['look', 1],
+])("a mount's own command tree %s that fails exits %d", async (name, code) => {
+  const ws = new Workspace({ '/m': new RAMVFS() }, { mode: MountMode.WRITE })
+  const tree = new CLI({
+    spec: new CommandSpec({ name }),
+    handlers: { '': new CLIHandler({ fn: () => Promise.reject(new Error('boom')) }) },
+  })
+  ws.mount('/m').registerCommands([tree])
+  const io = await ws.shell(`cd /m && ${name}`)
+  expect([io.stderrText, io.exitCode]).toEqual([`${name}: boom\n`, code])
+  await ws.close()
 })

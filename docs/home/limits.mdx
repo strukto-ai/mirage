@@ -194,7 +194,9 @@ of `max_memory`, keeping the folder it is writing.
 - A write that would pass it fails with `Disk quota exceeded`.
 - A command whose object passes it fails with `<command>: memory exhausted`,
   and the line goes on; `awk` stops as mawk does, with `awk: out of memory`
-  and exit 2. A capture or `read` that passes it ends the line with
+  and exit 2. `rg` and the `grep` family exit 2, since 1 is their answer for
+  no match. A capture, a `read`, or a `-f` or `--exclude-from` file of
+  `grep`, `rg`, `sed` or `awk` that passes it ends the line with
   `line: memory exhausted` and exit 1.
 - A `python3` run raises `MemoryError`, and a `node` run gets
   `InternalError: out of memory`.

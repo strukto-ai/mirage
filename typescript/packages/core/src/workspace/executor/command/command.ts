@@ -58,6 +58,8 @@ import {
 } from '../../../context/session_context.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { framed, mountVoice } from './handler.ts'
+import { MemoryExhausted } from '../../../io/errors.ts'
+import { getLogger } from '../../../utils/log.ts'
 import type { EntryGate } from '../../../policy/types.ts'
 import { parseFind, type FindExpr } from '../../../rs/find.ts'
 import { encodeText, utf8Locale } from '../../../shell/bytes.ts'
@@ -143,6 +145,8 @@ import {
   type RunOnMountCtx,
 } from './run.ts'
 import { type ExecuteNodeFn, type ParsedCommand } from './types.ts'
+
+const logger = getLogger('mirage.workspace.executor.command.command')
 
 const JOB_HANDLERS = new Map<string, CommandWorker>([
   ['ps', handlePs],
@@ -465,6 +469,30 @@ async function expandOperand(
   return expanded.filter((p): p is PathSpec => typeof p !== 'string')
 }
 
+/**
+ * The result of a search that failed before it ran, on its mount or on a
+ * pattern file: grep's to report, as a failure met on an operand is. Another
+ * command's failure and what mountVoice passes go on to the line. Mirrors
+ * Python's `_search_failure`.
+ */
+function searchFailure(
+  cmdName: string,
+  cmdStr: string,
+  paths: readonly PathSpec[],
+  err: unknown,
+): RedirectResult {
+  const voice = mountVoice(cmdName, paths)
+  const searches = isSearchCommand(cmdName) || cmdName === 'zgrep'
+  if (!searches || voice.passes(err)) throw err
+  const [, stderr, exitCode] = voice.fail(err)
+  return failed(cmdStr, exitCode, stderr)
+}
+
+/**
+ * Check each operand's mount for a grammar the line cannot run under. A stat
+ * that fails decides nothing here: the search meets the same failure and
+ * reports it. Mirrors Python's `_validate_search_grammar`.
+ */
 async function validateSearchGrammar(
   cmdName: string,
   candidate: ParsedCommand,
@@ -483,10 +511,20 @@ async function validateSearchGrammar(
       continue
     const prefix = reader.mountOf(path)
     const owner = prefix === null ? null : registry.tryMountForPrefix(prefix, true)
-    await owner?.validateSearchGrammar(cmdName, path, candidate.flagKwargs, {
-      vfs: files,
-      session: view,
-    })
+    try {
+      await owner?.validateSearchGrammar(cmdName, path, candidate.flagKwargs, {
+        vfs: files,
+        session: view,
+      })
+    } catch (err) {
+      if (
+        err instanceof IncompatibleSearchGrammar ||
+        err instanceof UsageError ||
+        mountVoice(cmdName, [path]).passes(err)
+      )
+        throw err
+      logger.debug?.(`${cmdName} target metadata unavailable: ${String(err)}`)
+    }
   }
 }
 
@@ -952,10 +990,11 @@ function spanning(
   const err = encodeText(
     `${cmdName}: paths span multiple mounts (${prefixesStr}), cross-mount not supported\n`,
   )
+  const exitCode = failureExitCode(cmdName)
   return [
     null,
-    new IOResult({ exitCode: 1, stderr: err }),
-    new ExecutionNode({ command: cmdStr, exitCode: 1 }),
+    new IOResult({ exitCode, stderr: err }),
+    new ExecutionNode({ command: cmdStr, exitCode }),
   ]
 }
 
@@ -1296,14 +1335,21 @@ export async function handleCommand(
           const [msg, code] = refusal
           return failed(cmdStr, code, msg)
         }
-        const [texts, flags, remaining, error] = await prepareProgram(
-          cmdName,
-          prepared.texts,
-          prepared.flagKwargs,
-          stdin,
-          dispatch,
-          prepared.paths,
-        )
+        let program: Awaited<ReturnType<typeof prepareProgram>>
+        try {
+          program = await prepareProgram(
+            cmdName,
+            prepared.texts,
+            prepared.flagKwargs,
+            stdin,
+            dispatch,
+            prepared.paths,
+          )
+        } catch (err) {
+          if (err instanceof MemoryExhausted) throw err
+          return searchFailure(cmdName, cmdStr, prepared.paths, err)
+        }
+        const [texts, flags, remaining, error] = program
         if (error !== null) {
           return [
             null,
@@ -1411,7 +1457,7 @@ export async function handleCommand(
       const errBytes = encodeText(`${err.message}\n`)
       return failed(cmdStr, failureExitCode(cmdName), errBytes)
     }
-    throw err
+    return searchFailure(cmdName, cmdStr, pathScopes, err)
   }
   if (mount === null) {
     const err = encodeText(`${shellVoice()}${cmdName}: command not found`)
