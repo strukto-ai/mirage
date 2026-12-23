@@ -32,6 +32,7 @@ from mirage.context import (
 from mirage.errors.fs import MissingPathError, enoent
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
+from mirage.io.stream import close_quietly
 from mirage.observe.context import RecordingScope
 from mirage.policy import Policy, VfsResultContext
 from mirage.policy.mixin import SessionScopedMixin
@@ -290,6 +291,27 @@ async def test_counts_the_pages_of_the_folder_before(fits, handed) -> None:
         with pytest.raises(MemoryExhausted):
             await run_with_memory(budget, drain())
     assert pages == handed
+
+
+@pytest.mark.asyncio
+async def test_closes_the_cursor_of_pages_closed_before_the_first() -> None:
+    closed = []
+
+    class Cursor:
+        def __aiter__(self) -> "Cursor":
+            return self
+
+        async def __anext__(self) -> FileEntry:
+            raise AssertionError("pulled")
+
+        async def aclose(self) -> None:
+            closed.append(self)
+
+    collector = BatchCollector(1)
+    pages = collector.pages(Cursor(), 1 << 20)
+    await close_quietly(pages)
+    assert len(closed) == 1
+    assert collector.answered.is_set()
 
 
 @pytest.mark.asyncio

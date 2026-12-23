@@ -53,12 +53,13 @@ import { failureExitCode } from '../../commands/spec/usage.ts'
 import { boundedMap } from '../../concurrency/limiter.ts'
 import {
   awaitsAs,
+  bindCaller,
   type Caller,
+  callerIterator,
   callerSignal,
   currentCaller,
   effectiveMountMode,
   requirePathsWritable,
-  bindCaller,
   sessionVisibility,
   strongestModeUnder,
   withCaller,
@@ -2043,8 +2044,10 @@ export class MountEntry {
               result as AsyncIterable<FileEntry>,
               Number(kwargs.inline_bytes),
             )
-            const framed = withCaller(pages, currentCaller()) as AsyncIterable<unknown>
-            return this.activity.hold(withEgress(framed as AsyncIterable<Uint8Array>))
+            const framed = callerIterator(pages, currentCaller()) as AsyncIterator<unknown>
+            return this.activity.hold(
+              withEgress({ [Symbol.asyncIterator]: () => framed as AsyncIterator<Uint8Array> }),
+            )
           }
           return memory.candidates(result as AsyncIterable<FileEntry>, Number(kwargs.inline_bytes))
         }

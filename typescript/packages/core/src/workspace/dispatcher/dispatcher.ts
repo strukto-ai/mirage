@@ -2656,7 +2656,14 @@ export class Dispatcher {
     // The transfer already happened, so a limit changes what the caller
     // receives, not what the backend moved; the report above already
     // carries the moved count.
-    result = await boundary.complete(mark, call.path, call.write, result, call.issuer)
+    try {
+      result = await boundary.complete(mark, call.path, call.write, result, call.issuer)
+    } catch (err) {
+      // No caller gets a refused stream, which holds its mount until it closes.
+      if (result !== null && typeof result === 'object' && Symbol.asyncIterator in result)
+        await closeQuietly(result as AsyncIterable<unknown>)
+      throw err
+    }
     if (DISPATCH_READ_OPS.has(name) || READ_SHORTCUT_OPS.has(name)) {
       if (
         DISPATCH_READ_OPS.has(name) &&

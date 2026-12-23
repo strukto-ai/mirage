@@ -19,6 +19,7 @@ import pytest
 
 import mirage.workspace.dispatcher.search_batch as search_batch
 from mirage.errors.fs import eacces
+from mirage.policy import Deny, Policy
 from mirage.policy.errors import PolicyDenied, PolicyError
 from mirage.types import (
     FileEntry,
@@ -236,6 +237,28 @@ async def test_goes_on_to_the_next_folder_when_the_index_of_one_fails(
     out = _lines(["c/9", *found, "b/6", "b/7", "b/8"])
     assert said == (out, f"{command.split()[0]}: /db/a: {words}\n", 2)
     assert db.most_open == 1
+
+
+class NoIndex(Policy):
+    async def post_vfs(self, ctx):
+        if ctx.call.name == "search_files":
+            return Deny("no index")
+        return None
+
+
+async def test_lets_go_of_an_answer_a_policy_added_meanwhile_refuses(command):
+    db = PagedRAM()
+    ws = Workspace({"/db": db}, mode=MountMode.WRITE)
+    await ws.shell("mkdir /db/a; echo needle > /db/a/1")
+    db.on_ask = lambda folder: ws.policies.add(NoIndex())
+    result = await ws.shell(f"{command} needle /db/a")
+    assert result.stderr == (
+        f"{command.split()[0]}: /db/a: Permission denied\n".encode()
+    )
+    assert (result.exit_code, db.sent) == (2, 0)
+    # An unmount waits for the store's open answers.
+    await asyncio.wait_for(ws.unmount("/db"), 5)
+    await ws.close()
 
 
 @pytest.mark.parametrize("at", [0, 1, 5])

@@ -32,7 +32,7 @@ from mirage.errors.fs import MissingPathError, fs_strerror, is_aborting
 from mirage.errors.types import SearchIndexError
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import check_memory, memory_budget, memory_room
-from mirage.io.stream import close_quietly
+from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.yield_budget import YieldBudget
 from mirage.policy.errors import PolicyError
 from mirage.types import FileEntry, FileRead, FileStat, FileType, PathSpec
@@ -181,55 +181,76 @@ class BatchCollector:
             return exc
         return SearchIndexError(fs_strerror(exc) or str(exc))
 
-    async def pages(
+    def pages(
         self, stream: AsyncIterator[FileEntry], allowance: int
     ) -> AsyncIterator[list[FileEntry]]:
-        """Hand over a covering, ordered cursor a page at a time.
+        """Hand over a covering, ordered cursor a page at a time. Closing
+        the pages closes the cursor, even before the first is pulled.
 
         Args:
             stream (AsyncIterator[FileEntry]): the backend's search result.
             allowance (int): maximum bytes to retain across all candidates.
         """
-        page_files = WALK_ROWS if self.page_files is None else self.page_files
         answered = self.answered = asyncio.Event()
-        budget = YieldBudget()
         rows = aiter(stream)
-        try:
-            while not answered.is_set():
-                page: list[FileEntry] = []
-                size = files = 0
-                while (
-                    len(page) < WALK_ROWS
-                    and files < page_files
-                    and size < SEARCH_PAGE_BYTES
-                ):
-                    await budget.run()
-                    try:
-                        found = await anext(rows)
-                    except StopAsyncIteration:
-                        answered.set()
-                        break
-                    except Exception as exc:
-                        raise self.failure(exc)
-                    entry = _candidate(found, allowance)
-                    if entry.content is not None:
-                        allowance -= len(entry.content)
-                    row, weight = _weighed(entry)
-                    if not page:
-                        self._held.turn_page()
-                    self._held.keep_on_page(weight)
-                    size += weight
-                    page.append(cast(FileEntry, row))
-                    if (
-                        entry.stat is None
-                        or entry.stat.type is not FileType.DIRECTORY
-                    ):
-                        files += 1
-                if page:
-                    yield page
-        finally:
+
+        async def close() -> None:
             await close_quietly(rows)
             answered.set()
+
+        pages = self._each_page(rows, allowance, answered)
+        return cast(
+            AsyncIterator[list[FileEntry]],
+            OutputStream(cast(AsyncIterator[bytes], pages), close),
+        )
+
+    async def _each_page(
+        self,
+        rows: AsyncIterator[FileEntry],
+        allowance: int,
+        answered: asyncio.Event,
+    ) -> AsyncIterator[list[FileEntry]]:
+        """The pages of a cursor.
+
+        Args:
+            rows (AsyncIterator[FileEntry]): the cursor.
+            allowance (int): maximum bytes to retain across all candidates.
+            answered (asyncio.Event): set once it has sent all it has.
+        """
+        page_files = WALK_ROWS if self.page_files is None else self.page_files
+        budget = YieldBudget()
+        while not answered.is_set():
+            page: list[FileEntry] = []
+            size = files = 0
+            while (
+                len(page) < WALK_ROWS
+                and files < page_files
+                and size < SEARCH_PAGE_BYTES
+            ):
+                await budget.run()
+                try:
+                    found = await anext(rows)
+                except StopAsyncIteration:
+                    answered.set()
+                    break
+                except Exception as exc:
+                    raise self.failure(exc)
+                entry = _candidate(found, allowance)
+                if entry.content is not None:
+                    allowance -= len(entry.content)
+                row, weight = _weighed(entry)
+                if not page:
+                    self._held.turn_page()
+                self._held.keep_on_page(weight)
+                size += weight
+                page.append(cast(FileEntry, row))
+                if (
+                    entry.stat is None
+                    or entry.stat.type is not FileType.DIRECTORY
+                ):
+                    files += 1
+            if page:
+                yield page
 
     async def candidates(
         self, stream: AsyncIterator[FileEntry], allowance: int

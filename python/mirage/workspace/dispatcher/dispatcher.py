@@ -3280,7 +3280,16 @@ class Dispatcher:
                 if name == "stat"
                 else None
             )
-        result = await boundary.complete(mark, call.path, call.write, result)
+        try:
+            result = await boundary.complete(
+                mark, call.path, call.write, result
+            )
+        except BaseException:
+            # No caller gets a refused stream, which holds its mount until it
+            # closes.
+            if hasattr(result, "__aiter__"):
+                await close_quietly(result)
+            raise
         if name in DISPATCH_READ_OPS or name in READ_SHORTCUT_OPS:
             if (
                 name in DISPATCH_READ_OPS

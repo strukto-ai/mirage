@@ -14,6 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { eacces } from '../../../errors/fs.ts'
+import type { Policy } from '../../../policy/base.ts'
 import { PolicyDenied, PolicyError } from '../../../policy/errors.ts'
 import { type FileEntry, FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
@@ -197,6 +198,25 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
       expect(db.mostOpen).toBe(1)
     }
   })
+
+  it('lets go of an answer that a policy added meanwhile refuses', async () => {
+    const refuse: Policy = {
+      postVfs: (ctx) =>
+        ctx.call.name === 'search_files' ? { kind: 'deny', reason: 'no index' } : null,
+    }
+    const db = new PagedRAM()
+    const ws = new Workspace({ '/db': db }, { mode: MountMode.WRITE })
+    await ws.shell('mkdir /db/a; echo needle > /db/a/1')
+    db.onAsk = () => {
+      ws.policies.add(refuse)
+    }
+    const { stderrText, exitCode } = await ws.shell(`${command} needle /db/a`)
+    expect([stderrText, exitCode]).toEqual([`${name}: /db/a: Permission denied\n`, 2])
+    expect(db.sent).toBe(0)
+    // An unmount waits for the store's open answers.
+    await ws.unmount('/db')
+    await ws.close()
+  }, 5000)
 
   it.each([0, 1, 5])('ends the command on a broken policy at row %i', async (at) => {
     const broken = new PolicyError('rule went wrong')

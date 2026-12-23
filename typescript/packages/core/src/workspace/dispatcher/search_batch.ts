@@ -18,7 +18,7 @@ import { fsStrerror, MissingPathError } from '../../errors/fs.ts'
 import { CommandTimeoutError, SearchIndexError } from '../../errors/types.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { checkMemory, memoryBudget, memoryRoom } from '../../io/memory.ts'
-import { closeQuietly } from '../../io/stream.ts'
+import { closeQuietly, OutputStream } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { PolicyError } from '../../policy/errors.ts'
 import { type FileEntry, type FileRead, FileStat, FileType, type PathSpec } from '../../types.ts'
@@ -144,52 +144,62 @@ export class BatchCollector {
     return new SearchIndexError(message, { cause: error })
   }
 
-  /** Hand over a covering, ordered cursor a page at a time. */
-  async *pages(stream: AsyncIterable<FileEntry>, allowance: number): AsyncGenerator<FileEntry[]> {
-    const pageFiles = this.pageFiles ?? WALK_ROWS
+  /**
+   * Hand over a covering, ordered cursor a page at a time. Closing the pages
+   * closes the cursor, even before the first is pulled.
+   */
+  pages(stream: AsyncIterable<FileEntry>, allowance: number): AsyncIterableIterator<FileEntry[]> {
     let finish = (): void => undefined
     this.answered = new Promise((resolve) => {
       finish = resolve
     })
     const cursor = stream[Symbol.asyncIterator]()
-    const budget = new YieldBudget(callerSignal())
-    try {
-      let done = false
-      while (!done) {
-        const page: FileEntry[] = []
-        let size = 0
-        let files = 0
-        while (page.length < WALK_ROWS && files < pageFiles && size < SEARCH_PAGE_BYTES) {
-          const pause = budget.run()
-          if (pause !== undefined) await pause
-          let next: IteratorResult<FileEntry>
-          try {
-            next = await cursor.next()
-          } catch (error) {
-            throw this.failure(error)
-          }
-          if (next.done === true) {
-            done = true
-            break
-          }
-          let entry = candidate(next.value, allowance)
-          if (entry.content !== undefined) {
-            allowance -= entry.content.byteLength
-            entry = { ...entry, content: new Uint8Array(entry.content) }
-          }
-          const [row, bytes] = weighed(entry)
-          if (page.length === 0) this.held.turnPage()
-          this.held.keepOnPage(bytes)
-          size += bytes
-          page.push(row as FileEntry)
-          if (entry.stat?.type !== FileType.DIRECTORY) files += 1
-        }
-        if (done) finish()
-        if (page.length > 0) yield page
-      }
-    } finally {
+    return new OutputStream(this.eachPage(cursor, allowance, finish), async () => {
       await closeQuietly(cursor)
       finish()
+    })
+  }
+
+  /** The pages of a `cursor`; `finish` hears once it has sent all it has. */
+  private async *eachPage(
+    cursor: AsyncIterator<FileEntry>,
+    allowance: number,
+    finish: () => void,
+  ): AsyncGenerator<FileEntry[]> {
+    const pageFiles = this.pageFiles ?? WALK_ROWS
+    const budget = new YieldBudget(callerSignal())
+    let done = false
+    while (!done) {
+      const page: FileEntry[] = []
+      let size = 0
+      let files = 0
+      while (page.length < WALK_ROWS && files < pageFiles && size < SEARCH_PAGE_BYTES) {
+        const pause = budget.run()
+        if (pause !== undefined) await pause
+        let next: IteratorResult<FileEntry>
+        try {
+          next = await cursor.next()
+        } catch (error) {
+          throw this.failure(error)
+        }
+        if (next.done === true) {
+          done = true
+          break
+        }
+        let entry = candidate(next.value, allowance)
+        if (entry.content !== undefined) {
+          allowance -= entry.content.byteLength
+          entry = { ...entry, content: new Uint8Array(entry.content) }
+        }
+        const [row, bytes] = weighed(entry)
+        if (page.length === 0) this.held.turnPage()
+        this.held.keepOnPage(bytes)
+        size += bytes
+        page.push(row as FileEntry)
+        if (entry.stat?.type !== FileType.DIRECTORY) files += 1
+      }
+      if (done) finish()
+      if (page.length > 0) yield page
     }
   }
 

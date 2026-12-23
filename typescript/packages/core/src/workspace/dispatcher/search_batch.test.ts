@@ -274,6 +274,19 @@ it.each([
   expect(pages).toBe(handed)
 })
 
+it('closes the cursor of pages closed before the first', async () => {
+  let closed = 0
+  const cursor: AsyncIterableIterator<FileEntry> = {
+    [Symbol.asyncIterator]: () => cursor,
+    next: () => Promise.reject(new Error('pulled')),
+    return: () => Promise.resolve({ done: true, value: (closed += 1) }),
+  }
+  const collector = new BatchCollector(1)
+  await collector.pages(cursor, 1 << 20).return?.()
+  expect(closed).toBe(1)
+  await collector.answered
+})
+
 it('ends a page once its rows hold a megabyte', async () => {
   const stream = (async function* () {
     for (const name of ['1', '2', '3', '4', '5'])

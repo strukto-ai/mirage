@@ -95,20 +95,20 @@ export async function* counted(
  * (`pump`); the handler runner sets it for a stream that is not `paced`.
  * Mirrors Python's OutputStream.
  */
-export class OutputStream implements AsyncIterableIterator<Uint8Array> {
-  private closing: Promise<IteratorResult<Uint8Array>> | null = null
+export class OutputStream<T = Uint8Array> implements AsyncIterableIterator<T> {
+  private closing: Promise<IteratorResult<T>> | null = null
   constructor(
-    private readonly source: AsyncIterator<Uint8Array>,
+    private readonly source: AsyncIterator<T>,
     private readonly close: () => Promise<void>,
     readonly eager = false,
     readonly paced = false,
     readonly steady = false,
   ) {}
 
-  [Symbol.asyncIterator](): AsyncIterableIterator<Uint8Array> {
+  [Symbol.asyncIterator](): AsyncIterableIterator<T> {
     return this
   }
-  async next(): Promise<IteratorResult<Uint8Array>> {
+  async next(): Promise<IteratorResult<T>> {
     if (this.closing !== null) return { done: true, value: undefined }
     try {
       const next = await this.source.next()
@@ -119,11 +119,11 @@ export class OutputStream implements AsyncIterableIterator<Uint8Array> {
       throw error
     }
   }
-  return(): Promise<IteratorResult<Uint8Array>> {
+  return(): Promise<IteratorResult<T>> {
     this.closing ??= this.finish()
     return this.closing
   }
-  private async finish(): Promise<IteratorResult<Uint8Array>> {
+  private async finish(): Promise<IteratorResult<T>> {
     await this.close()
     return (await this.source.return?.()) ?? { done: true, value: undefined }
   }
