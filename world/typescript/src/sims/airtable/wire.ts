@@ -367,8 +367,9 @@ export function offsetToken(position: number, nextId: string): string {
   return `itr${String(position).padStart(14, '0')}/${nextId}`
 }
 
+// Null for one no page hands back: a next page never starts at position 0.
 export function parseOffset(raw: string, prefix: string): { position: number; id: string } | null {
-  const m = /^itr(\d{14})\/([A-Za-z]{3}[0-9A-Za-z]{14})$/.exec(raw)
+  const m = /^itr(?!0{14})(\d{14})\/([A-Za-z]{3}[0-9A-Za-z]{14})$/.exec(raw)
   if (m === null) return null
   const id = m[2] ?? ''
   if (!isId(prefix, id)) return null

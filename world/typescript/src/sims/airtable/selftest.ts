@@ -1236,6 +1236,9 @@ function liveFormulas(): void {
     'WORKDAY("2026-01-01", 50000000) => #ERROR',
     'WORKDAY_DIFF("-200000-01-01", "+200000-01-01") => #ERROR',
   ]
+  // What live Airtable answered on 2026-12-22, a formula to a line, as the text
+  // `IF(ISERROR(x), "#ERROR", x & "")` gives. Each was asked as a
+  // filterByFormula, read only; a formula that names a field is not among them.
   for (const line of [...LIVE_FORMULAS.trim().split('\n'), ...unasked]) {
     const [formula = '', want] = line.split(/ => ?/)
     const asked = `IF(ISERROR(${formula}), "#ERROR", (${formula}) & "")`
@@ -1506,6 +1509,9 @@ async function liveWrites(): Promise<void> {
       json: { epoch: '2026-12-23T00:00:00.250Z', world: { tables: liveBase() } },
       token: null,
     })
+    // What live Airtable said on 2026-12-23 of one cell in a create, as it was sent
+    // and with typecast: the cell it stored (null for none), or "!" and the refusal.
+    // <A> is the id of the release named A, <new> one the write made.
     const cells: Array<[string, string]> = LIVE_WRITES.trim()
       .split('\n')
       .map((line) => {
@@ -1553,11 +1559,12 @@ async function liveWrites(): Promise<void> {
       Modified: '2026-07-01T00:00:00.000Z',
     })
     // Live Airtable finds no date by its name, and leaves one it cannot read empty.
-    for (const Day of ['7/2/2026', '7/2/2026', 'x']) {
+    for (const Day of ['7/2/2026', '7/2/2026', '2026-07-02T00:00:00.000Z', 'x']) {
       await send('POST', { fields: { Day }, typecast: true })
     }
     const days = (await listAll(`${live}/Days`)).records.map((r) => fieldsOf(r).Day ?? null)
     eq('links by a date make their records', days.map(String).sort(), [
+      '2026-07-02',
       '2026-07-02',
       '2026-07-02',
       'null',
@@ -2630,6 +2637,12 @@ async function comments(origin: string): Promise<void> {
     'the last page says offset null',
     [ids(list(page2.comments)), 'offset' in page2 ? page2.offset : 'absent'],
     [['comFeat01Note0001'], null],
+  )
+  const unissued = `itr${'0'.repeat(14)}/com${'Z'.repeat(14)}`
+  eq(
+    'an offset never handed out has no comments',
+    (await http(`${on(1)}${qs([['offset', unissued]])}`)).body,
+    { comments: [], offset: null },
   )
   eq('a comment renders author, text and both times', list(page1.comments)[0], {
     id: 'comFeat01Note0005',

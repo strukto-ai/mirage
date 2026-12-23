@@ -359,6 +359,8 @@ function resume(ctx: Ctx, table: TableRow, raw: string): Listing & { start: numb
 }
 
 // Its id is drawn from what it holds, so a listing asked for again is kept once.
+// shortcut: kept until the run is reset, about 20 KB per 1,000 records; expire old
+// ones when a run lists large tables between thousands of writes.
 function keep(ctx: Ctx, table: TableRow, listing: Listing): string {
   const recordIds = JSON.stringify(listing.ids)
   const fieldIds = listing.only === null ? null : JSON.stringify(listing.only)

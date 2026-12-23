@@ -12,9 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// What live Airtable said on 2026-12-23 of one cell in a create, as it was sent
-// and with typecast: the cell it stored (null for none), or "!" and the refusal.
-// <A> is the id of the release named A, <new> one the write made.
 export const LIVE_WRITES = String.raw`
 Num "5" => "!INVALID_VALUE_FOR_COLUMN: Field \"Num\" cannot accept the provided value"
 typecast Num "5" => 5

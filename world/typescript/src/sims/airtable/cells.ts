@@ -430,10 +430,12 @@ function userRef(w: WriteCtx, field: FieldRow, raw: JsonValue): JsonValue {
 function recordNamed(w: WriteCtx, linked: TableRow, name: string): string {
   const primary = fieldById(linked, linked.primaryFieldId)
   if (primary === undefined) return refuse(badValue(linked.name))
-  const found = linked.records.find((r) => textOf(w.world, linked, r, primary, 0) === name)
-  if (found !== undefined) return found.id
-  // Live Airtable names a record by no date it cannot read, and leaves it empty.
+  // Live Airtable finds no record by its date, and leaves a date it cannot read empty.
   const dated = primary.type === 'date' || primary.type === 'dateTime'
+  const found = dated
+    ? undefined
+    : linked.records.find((r) => textOf(w.world, linked, r, primary, 0) === name)
+  if (found !== undefined) return found.id
   const unnamed = dated && !dateIn(w, primary, name).isValid()
   const cell = unnamed ? undefined : coerce(w, primary, name, undefined)
   return w.create(linked, cell === undefined ? {} : { [primary.id]: cell }).id

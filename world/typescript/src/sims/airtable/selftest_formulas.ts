@@ -12,9 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// What live Airtable answered on 2026-12-22, a formula to a line, as the text
-// `IF(ISERROR(x), "#ERROR", x & "")` gives. Each was asked as a
-// filterByFormula, read only; a formula that names a field is not here.
 export const LIVE_FORMULAS = String.raw`
 "P" & 2 + 3 * 4 & "!" => NaN!
 "x" & (1 / 0) => xInfinity
