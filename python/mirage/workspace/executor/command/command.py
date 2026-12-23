@@ -56,6 +56,7 @@ from mirage.commands.spec.builtins import (
 )
 from mirage.commands.spec.constants import (
     BZIP2_FAMILY,
+    FAILURE_EXIT,
     STANDARD_AFTER_SCAN,
 )
 from mirage.commands.spec.flag_view import FlagView, spread_operands
@@ -70,6 +71,7 @@ from mirage.context.session_context import (
 )
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
+from mirage.io.errors import MemoryExhausted
 from mirage.io.types import ByteSource, materialize
 from mirage.rs.find import FindExpr, parse_find
 from mirage.runtime.types import DispatchFn, RuntimeIdentity
@@ -1196,17 +1198,41 @@ def _spanning(
         f"{cmd_name}: paths span multiple mounts "
         f"({prefixes_str}), cross-mount not supported\n"
     )
+    code = failure_exit_code(cmd_name)
     return (
         None,
-        IOResult(exit_code=1, stderr=encode_text(span_err)),
-        ExecutionNode(command=cmd_str, exit_code=1),
+        IOResult(exit_code=code, stderr=encode_text(span_err)),
+        ExecutionNode(command=cmd_str, exit_code=code),
     )
+
+
+def _search_failure(
+    name: str, cmd_str: str, paths: list[PathSpec], exc: Exception
+) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
+    """The result of a search that failed before it ran, on its mount or on
+    a pattern file: grep's to report, as a failure met on an operand is.
+    Another command's failure and what ``mount_voice`` passes go on to the
+    line.
+
+    Args:
+        name (str): the command.
+        cmd_str (str): the command's text, for the record.
+        paths (list[PathSpec]): the operands as typed.
+        exc (Exception): the failure.
+    """
+    voice = mount_voice(name, paths)
+    if name not in FAILURE_EXIT or isinstance(exc, voice.passes):
+        raise exc
+    _, stderr, code = voice.fail(exc)
+    return _failed(cmd_str, code, stderr)
 
 
 async def _validate_search_grammar(
     name: str, parsed: ParsedCommand, registry: MountRegistry, files: Files
 ) -> None:
-    """Probe explicit targets under the admission and VFS policies.
+    """Probe explicit targets under the admission and VFS policies. A stat
+    that fails decides nothing here: the search meets the same failure and
+    reports it.
 
     Args:
         name (str): search command.
@@ -1217,6 +1243,11 @@ async def _validate_search_grammar(
     reader = reader_of(files)
     stat = vfs_stat_path(files, preserve_loop=True)
     assert stat is not None
+    passes: tuple[type[BaseException], ...] = (
+        IncompatibleSearchGrammar,
+        UsageError,
+        *mount_voice(name, parsed.paths).passes,
+    )
     for target in parsed.paths:
         if (
             target.walk_error is not None
@@ -1235,7 +1266,9 @@ async def _validate_search_grammar(
             await mount.validate_search_grammar(
                 name, target, parsed.flag_kwargs, stat
             )
-        except OSError:
+        except passes:
+            raise
+        except Exception:
             logging.getLogger(__name__).debug(
                 "%s target metadata unavailable", name, exc_info=True
             )
@@ -1619,14 +1652,19 @@ async def handle_command(
                 return _failed(cmd_str, 2, encode_text(f"{exc}\n"))
         if has_program_files:
             assert prepared is not None
-            result = await prepare_program(
-                cmd_name,
-                prepared.texts,
-                prepared.flag_kwargs,
-                stdin,
-                dispatch,
-                prepared.paths,
-            )
+            try:
+                result = await prepare_program(
+                    cmd_name,
+                    prepared.texts,
+                    prepared.flag_kwargs,
+                    stdin,
+                    dispatch,
+                    prepared.paths,
+                )
+            except MemoryExhausted:
+                raise
+            except Exception as exc:
+                return _search_failure(cmd_name, cmd_str, prepared.paths, exc)
             program_texts, program_flags, stdin, program_error = result
             if program_error is not None:
                 return (
@@ -1754,6 +1792,8 @@ async def handle_command(
     except (MountCommandUnsupported, MountCommandAmbiguous) as exc:
         err = encode_text(f"{exc}\n")
         return _failed(cmd_str, failure_exit_code(cmd_name), err)
+    except Exception as exc:
+        return _search_failure(cmd_name, cmd_str, path_scopes, exc)
     if mount is None:
         return (
             None,

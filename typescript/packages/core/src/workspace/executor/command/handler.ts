@@ -145,13 +145,14 @@ function mountFailure(name: string, paths: readonly PathSpec[], err: unknown): F
 
 /**
  * A CLI leaf's failure: a usage error in its own words and exit code,
- * anything else after the program's name with exit 1, and what the leaf
- * printed before it failed kept. Mirrors Python's `_leaf_failure`.
+ * anything else after the program's name with the exit code its name asks
+ * for, and what the leaf printed before it failed kept. Mirrors Python's
+ * `_leaf_failure`.
  */
 function leafFailure(prog: string, err: unknown): Failure {
   const printed = err instanceof StreamRefusal ? err.output : null
   if (err instanceof UsageError) return [printed, encodeText(`${err.message}\n`), err.exitCode]
-  return [printed, encodeText(`${prog}: ${leafMessage(err)}\n`), 1]
+  return [printed, encodeText(`${prog}: ${leafMessage(err)}\n`), failureExitCode(prog)]
 }
 
 /** The voice of a command a mount runs; `paths` are the operands as typed. */

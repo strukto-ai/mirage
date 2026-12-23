@@ -852,9 +852,20 @@ READ_FAIL_EXIT_ISDIR = {
 }
 
 # The exit code of a failure that has no number of its own, such as a handler
-# that raised. rg answers 1 for no match, so its failures are 2, as
-# ripgrep's are. Absent means 1.
-FAILURE_EXIT = {"rg": 2}
+# that raised or a command out of memory. grep and rg answer 1 for no match,
+# so their failures are 2, as GNU grep's and ripgrep's are. Absent means 1.
+# The name decides, as in READ_FAIL_EXIT, so a mount's own grep answers 2 too:
+# its caller reads 1 the same way.
+FAILURE_EXIT = {
+    "grep": 2,
+    "egrep": 2,
+    "fgrep": 2,
+    "rgrep": 2,
+    "zgrep": 2,
+    "zegrep": 2,
+    "zfgrep": 2,
+    "rg": 2,
+}
 
 # The exit code of a command refused on one operand before it ran (an
 # admission policy's Deny about a path or carrying an error): 1 for the

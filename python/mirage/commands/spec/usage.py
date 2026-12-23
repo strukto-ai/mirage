@@ -92,9 +92,9 @@ def operand_exit_code(cmd_name: str) -> int:
 # 's/o/O/0'` is exit 1, not sed's 2), and EACCES is as often a WRITE
 # refusal as a read one (`sed -i` on a read-only backend raises
 # PermissionError and is exit 1, not 4). EACCES on a genuine read is the
-# one case this leaves at 1 where GNU would answer the command's code;
-# that is the safe side to err on. A command that knows it was opening an
-# input asks ``input_fail_exit_code`` instead.
+# one case this leaves at ``failure_exit_code`` where GNU would answer the
+# command's code; that is the safe side to err on. A command that knows it
+# was opening an input asks ``input_fail_exit_code`` instead.
 _READ_FAIL_ERRORS = (
     FileNotFoundError,
     IsADirectoryError,
@@ -110,7 +110,7 @@ def _read_fail_code(cmd_name: str, is_dir: bool) -> int:
         code = READ_FAIL_EXIT_ISDIR.get(cmd_name)
         if code is not None:
             return code
-    return READ_FAIL_EXIT.get(cmd_name, 1)
+    return READ_FAIL_EXIT.get(cmd_name, failure_exit_code(cmd_name))
 
 
 def read_fail_exit_code(cmd_name: str, exc: BaseException) -> int:
@@ -137,10 +137,11 @@ def read_fail_exit_code(cmd_name: str, exc: BaseException) -> int:
 def input_fail_exit_code(cmd_name: str, exc: BaseException) -> int:
     """The exit code for a failure met opening or reading an input.
 
-    ``read_fail_exit_code`` leaves EACCES at 1, since at the executor's
-    chokepoints it is as often a write refusal; a command that was
-    opening its input knows it is a read, and answers the command's code
-    for it as GNU does (``xxd`` exits 2 on a file it may not read).
+    ``read_fail_exit_code`` leaves EACCES at ``failure_exit_code``, since
+    at the executor's chokepoints it is as often a write refusal; a command
+    that was opening its input knows it is a read, and answers the
+    command's code for it as GNU does (``xxd`` exits 2 on a file it may not
+    read).
     Mirrors ``inputFailExitCode`` in usage.ts.
 
     Args:

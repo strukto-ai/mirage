@@ -12,9 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from typing import Any
+
 import pytest
 
-from mirage.types import MountMode
+from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.config import command
+from mirage.commands.spec.types import CommandSpec
+from mirage.io.errors import MemoryExhausted
+from mirage.io.types import ByteSource, IOResult
+from mirage.types import FileStat, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
@@ -116,6 +123,10 @@ BARE_HERE = {
 # failure for it at all: `diff dirA dirB` exits 1 with the differences
 # on stdout, and `diff dir dir` exits 0. That is different semantics,
 # not a message bug.
+async def _boom(*args: Any, **kwargs: Any) -> None:
+    raise RuntimeError("boom")
+
+
 async def _ws() -> Workspace:
     ws = Workspace({"/ram/": RAMVFS()}, mode=MountMode.WRITE)
     ws.get_session(ws.default_session_id).cwd = "/"
@@ -281,3 +292,200 @@ async def test_a_bad_script_is_not_a_read_failure():
     ws = await _ws()
     result = await ws.shell("sed 's/o/O/0' /ram/dir/inner.txt")
     assert result.exit_code == 1
+
+
+class UnreachableVFS(RAMVFS):
+    """A store whose listings answer and whose reads fail."""
+
+    async def read(self, *args: Any, **kwargs: Any) -> ByteSource:
+        raise RuntimeError("store unreachable")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,code",
+    [
+        ("grep x /far/a.txt", 2),
+        ("grep -r x /far", 2),
+        ("egrep x /far/a.txt", 2),
+        ("fgrep x /far/a.txt", 2),
+        ("rgrep x /far", 2),
+        ("zgrep x /far/a.txt", 2),
+        ("zegrep x /far/a.txt", 2),
+        ("zfgrep x /far/a.txt", 2),
+        ("rg x /far/a.txt", 2),
+        ("cat /far/a.txt", 1),
+    ],
+)
+async def test_a_failed_search_is_told_from_no_match(line, code):
+    ws = Workspace({"/far/": UnreachableVFS()}, mode=MountMode.WRITE)
+    await ws.vfs.write("/far/a.txt", b"inner\n")
+    result = await ws.shell(line)
+    assert "store unreachable" in await result.stderr_str()
+    assert result.exit_code == code
+    await ws.close()
+
+
+class LostVFS(RAMVFS):
+    """A store that is lost once its files are written."""
+
+    lost: Exception | None = None
+
+    async def read(self, *args: Any, **kwargs: Any) -> ByteSource:
+        if self.lost is not None:
+            raise self.lost
+        return await super().read(*args, **kwargs)
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        if self.lost is not None:
+            raise self.lost
+        return await super().stat(path)
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        if self.lost is not None:
+            raise self.lost
+        return await super().readdir(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,out,err",
+    [
+        ("grep -f /far/a.txt /ok/b.txt", "", "grep"),
+        ("egrep -f /far/a.txt /ok/b.txt", "", "grep"),
+        ("zgrep -f /far/a.txt /ok/b.txt", "", "zgrep"),
+        ("rg -f /far/a.txt /ok/b.txt", "", "rg"),
+        ("grep x --exclude-from=/far/a.txt /ok/b.txt", "", "grep"),
+        ("grep -D skip x /far/a.txt /ok/b.txt", "/ok/b.txt:x\n", "grep"),
+        ("grep -d skip x /far/a.txt /ok/b.txt", "/ok/b.txt:x\n", "grep"),
+        ("grep --include='*.md' x /far/a.txt /ok/b.txt", "", "grep"),
+    ],
+)
+async def test_a_search_that_fails_before_an_operand_exits_2(line, out, err):
+    far = LostVFS()
+    ws = Workspace({"/far/": far, "/ok/": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.vfs.write("/far/a.txt", b"x\n")
+    await ws.vfs.write("/ok/b.txt", b"x\n")
+    far.lost = RuntimeError("store unreachable")
+    result = await ws.shell(f"{line}; echo after=$?")
+    assert await result.stdout_str() == f"{out}after=2\n"
+    assert await result.stderr_str() == f"{err}: store unreachable\n"
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,out",
+    [
+        ("grep -D skip x /far/a.txt /ok/b.txt", "/ok/b.txt:x\n"),
+        ("grep --include='*.md' x /far/a.txt /ok/b.txt", ""),
+        ("grep x /far/a.txt /ok/b.txt", "/ok/b.txt:x\n"),
+    ],
+)
+async def test_a_search_across_mounts_out_of_memory_exits_2(line, out):
+    far = LostVFS()
+    ws = Workspace({"/far/": far, "/ok/": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.vfs.write("/far/a.txt", b"x\n")
+    await ws.vfs.write("/ok/b.txt", b"x\n")
+    far.lost = MemoryExhausted()
+    result = await ws.shell(f"{line}; echo after=$?")
+    assert await result.stdout_str() == f"{out}after=2\n"
+    assert await result.stderr_str() == "grep: memory exhausted\n"
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "echo hi > /far/*.txt",
+        "echo /far/*.txt",
+        "grep x /ok/b.txt /far/*.txt",
+    ],
+)
+async def test_a_glob_the_shell_cannot_list_ends_the_line(line):
+    far = LostVFS()
+    ws = Workspace({"/far/": far, "/ok/": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.vfs.write("/far/a.txt", b"x\n")
+    await ws.vfs.write("/ok/b.txt", b"x\n")
+    far.lost = RuntimeError("store unreachable")
+    result = await ws.shell(f"{line}; echo after=$?")
+    assert await result.stdout_str() == ""
+    assert await result.stderr_str() == "store unreachable\n"
+    assert result.exit_code == 1
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_patterns_too_large_to_hold_are_left_to_the_line():
+    ws = Workspace({"/ok/": RAMVFS()}, mode=MountMode.WRITE, max_memory=4096)
+    await ws.vfs.write("/ok/b.txt", b"x\n")
+    result = await ws.shell("seq 1 5000 | grep -f - /ok/b.txt; echo after=$?")
+    assert await result.stdout_str() == ""
+    assert await result.stderr_str() == "line: memory exhausted\n"
+    assert result.exit_code == 1
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name,code",
+    [("grep", 2), ("rgrep", 2), ("zegrep", 2), ("rg", 2), ("look", 1)],
+)
+async def test_a_mounts_own_command_fails_under_its_name(name, code):
+    @command(name, vfs="ram", spec=CommandSpec())
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("boom")
+
+    ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
+    ws.mount("/m").register_commands([broken])
+    result = await ws.shell(f"cd /m && {name}")
+    assert await result.stderr_str() == f"{name}: boom\n"
+    assert result.exit_code == code
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name,code",
+    [("grep", 2), ("rgrep", 2), ("zegrep", 2), ("zfgrep", 2), ("look", 1)],
+)
+async def test_a_mounts_own_command_misses_a_file_under_its_name(name, code):
+    @command(name, vfs="ram", spec=CommandSpec())
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise FileNotFoundError("/m/nope")
+
+    ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
+    ws.mount("/m").register_commands([broken])
+    result = await ws.shell(f"cd /m && {name}")
+    assert result.exit_code == code
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["grep", "rgrep", "zegrep"])
+async def test_a_mounts_own_search_reports_a_mount_that_is_not_ready(name):
+    @command(name, vfs="ram", spec=CommandSpec())
+    async def own(*args: Any, **kwargs: Any) -> tuple[None, IOResult]:
+        return None, IOResult()
+
+    ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
+    ws.mount("/m").register_commands([own])
+    await ws.shell("cd /m")
+    ws.mount("/m").before_use = _boom
+    result = await ws.shell(f"{name}; echo after=$?")
+    assert await result.stdout_str() == "after=2\n"
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,code", [("grep", 2), ("look", 1)])
+async def test_a_mounts_own_command_tree_fails_under_its_name(name, code):
+    ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
+    ws.mount("/m").register_commands(
+        [CLI(CommandSpec(name=name), handlers={"": CLIHandler(fn=_boom)})]
+    )
+    result = await ws.shell(f"cd /m && {name}")
+    assert await result.stderr_str() == f"{name}: boom\n"
+    assert result.exit_code == code
+    await ws.close()

@@ -799,9 +799,9 @@ it.each([
   ['cd /a && grep hi /b/input', 0, '[[],["hi","/b/input"]]', ''],
   ['cd /b && grep -f /b/input /a/x', 0, '[[],["/a/x"]]', ''],
   ['cd /a && rg /a/patterns /b/input', 0, '/a/patterns\n', ''],
-  ['cd /a && rg /b/input', 1, '', SPAN],
-  ['cd /a && rg /b/input /a/patterns', 1, '', SPAN],
-  ['cd /a && rg -f /b/input /a/patterns', 1, '', SPAN],
+  ['cd /a && rg /b/input', 2, '', SPAN],
+  ['cd /a && rg /b/input /a/patterns', 2, '', SPAN],
+  ['cd /a && rg -f /b/input /a/patterns', 2, '', SPAN],
   ['cd /a && find //b/input -print0', 0, '//b/input\0', ''],
 ])('keeps `%s` on its own command', async (line, code, stdout, stderr) => {
   const ws = new Workspace({ '/a/': new RAMVFS(), '/b/': new RAMVFS() }, { mode: MountMode.WRITE })
@@ -1103,7 +1103,7 @@ it('checks private search spans against the session-visible namespace', async ()
       for (const args of ['/visible/log label', '--config=/visible/settings /private/log label']) {
         const ran = await ws.shell(`cd /private && grep ${args}`, { sessionId: 'filtered' })
         expect([ran.exitCode, ran.stdoutText, ran.stderrText]).toEqual([
-          1,
+          2,
           '',
           'grep: paths span multiple mounts (/private/, /visible/), cross-mount not supported\n',
         ])

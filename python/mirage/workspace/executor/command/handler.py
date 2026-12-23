@@ -136,8 +136,8 @@ def _mount_failure(
 
 def _leaf_failure(prog: str, exc: Exception) -> Failure:
     """A CLI leaf's failure: a usage error in its own words and exit
-    code, anything else after the program's name with exit 1, and what
-    the leaf printed before it failed kept.
+    code, anything else after the program's name with the exit code its
+    name asks for, and what the leaf printed before it failed kept.
 
     Args:
         prog (str): the program and its verb path.
@@ -146,7 +146,8 @@ def _leaf_failure(prog: str, exc: Exception) -> Failure:
     printed = exc.output if isinstance(exc, StreamRefusal) else None
     if isinstance(exc, UsageError):
         return printed, encode_text(f"{exc}\n"), exc.exit_code
-    return printed, encode_text(f"{prog}: {_leaf_message(exc)}\n"), 1
+    stderr = encode_text(f"{prog}: {_leaf_message(exc)}\n")
+    return printed, stderr, failure_exit_code(prog)
 
 
 def mount_voice(name: str, paths: list[PathSpec]) -> HandlerVoice:

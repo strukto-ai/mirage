@@ -5,6 +5,7 @@ from mirage.commands.spec.standard import help_page
 from mirage.commands.spec.usage import (
     ambiguous_option_error,
     extra_operand_error,
+    failure_exit_code,
     invalid_argument_error,
     invalid_float_error,
     invalid_int_error,
@@ -33,6 +34,15 @@ def test_exit_codes_match_gnu():
     assert usage_exit_code("ls") == 2
     assert usage_exit_code("sort") == 2
     assert usage_exit_code("tar") == 64
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["grep", "egrep", "fgrep", "rgrep", "zgrep", "zegrep", "zfgrep", "rg"],
+)
+def test_a_failed_search_is_never_no_match(name):
+    assert failure_exit_code(name) == 2
+    assert failure_exit_code("cat") == 1
 
 
 def test_unknown_long_option_reports_full_token():

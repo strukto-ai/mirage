@@ -191,13 +191,13 @@ their sum. The read cache has its own [limit](/home/infrastructure/file-cache),
 and a RAM [index](/home/infrastructure/file-index) sheds rows past a quarter
 of `max_memory`, keeping the folder it is writing.
 
-- A write that would pass it fails with `Disk quota exceeded`.
-- A command whose object passes it fails with `<command>: memory exhausted`,
-  and the line goes on; `awk` stops as mawk does, with `awk: out of memory`
-  and exit 2. A capture or `read` that passes it ends the line with
-  `line: memory exhausted` and exit 1.
-- A `python3` run raises `MemoryError`, and a `node` run gets
-  `InternalError: out of memory`.
+When a command runs out of memory, it fails with an error such as
+`grep: memory exhausted`, not an empty result. The `grep` family and `rg` exit
+2, as GNU `grep` does, because 1 means "no match".
+
+This covers the cases agents run into most. A few rare ones still exit 1, and
+we plan to fix them: if you hit one, please
+[open an issue](https://github.com/strukto-ai/mirage/issues).
 
 <Accordion title="What streams, and what still holds data whole">
   - `gzip`, `gunzip`, `zgrep`, `iconv -o`, `tar`, `sort`, `split`,

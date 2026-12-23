@@ -17,6 +17,7 @@ import {
   ambiguousOptionError,
   extraOperandError,
   missingOperandError,
+  failureExitCode,
   invalidFloatError,
   invalidIntError,
   wordRefusalError,
@@ -48,6 +49,16 @@ describe('usageExitCode', () => {
     expect(usageExitCode('sort')).toBe(2)
     expect(usageExitCode('tar')).toBe(64)
   })
+})
+
+describe('failureExitCode', () => {
+  it.each(['grep', 'egrep', 'fgrep', 'rgrep', 'zgrep', 'zegrep', 'zfgrep', 'rg'])(
+    '%s: never the no-match code',
+    (name) => {
+      expect(failureExitCode(name)).toBe(2)
+      expect(failureExitCode('cat')).toBe(1)
+    },
+  )
 })
 
 describe('unknownOptionError', () => {

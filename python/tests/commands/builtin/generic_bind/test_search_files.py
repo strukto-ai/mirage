@@ -317,7 +317,7 @@ async def test_index_lookup_and_matching_share_one_engine(
     monkeypatch.setattr(OpenStream, "__init__", track)
     db = IndexedSQLiteVFS(fail=fail)
     _, _, code = await _shell(db, CASES[name])
-    assert (code != 0) == fail
+    assert code == (2 if fail else 0)
     assert len(db.searches) == 1
     assert len(opened) == 1 and not opened[0].live
 
@@ -695,7 +695,7 @@ async def test_search_bounds_candidate_metadata_across_scopes() -> None:
         try:
             result = await ws.shell("grep -rq transcript /db /db/child")
             assert "memory exhausted" in await result.stderr_str()
-            assert not await result.stdout_str() and result.exit_code != 0
+            assert not await result.stdout_str() and result.exit_code == 2
             assert len(db.searches) == 2
             assert len(db.yielded) < 2 * 140
             assert db.active_cursors == 0 and not db.containing
@@ -706,7 +706,7 @@ async def test_search_bounds_candidate_metadata_across_scopes() -> None:
 async def test_a_failed_cursor_does_not_publish_or_retry_hits() -> None:
     db = IndexedSQLiteVFS(fail=True)
     stdout, stderr, code = await _shell(db, CASES["rg"])
-    assert not stdout and code != 0 and "search cursor failed" in stderr
+    assert not stdout and code == 2 and "search cursor failed" in stderr
     assert db.yielded == ["child/b"] and db.active_cursors == 0
     assert db.selects == [FIXTURE["rankSql"]]
     assert not db.containing and not db.listings and not db.reads

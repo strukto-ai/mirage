@@ -414,9 +414,9 @@ SPAN = (
         ("cd /a && grep hi /b/input", 0, b"[] ['hi', '/b/input']\n", b""),
         ("cd /b && grep -f /b/input /a/x", 0, b"[] ['/a/x']\n", b""),
         ("cd /a && rg /a/patterns /b/input", 0, b"/a/patterns\n", b""),
-        ("cd /a && rg /b/input", 1, b"", SPAN),
-        ("cd /a && rg /b/input /a/patterns", 1, b"", SPAN),
-        ("cd /a && rg -f /b/input /a/patterns", 1, b"", SPAN),
+        ("cd /a && rg /b/input", 2, b"", SPAN),
+        ("cd /a && rg /b/input /a/patterns", 2, b"", SPAN),
+        ("cd /a && rg -f /b/input /a/patterns", 2, b"", SPAN),
         ("cd /a && find //b/input -print0", 0, b"//b/input\x00", b""),
     ],
 )
@@ -762,7 +762,7 @@ async def test_private_search_spans_use_the_session_visible_namespace():
                     result.stdout or b"",
                     result.stderr,
                 ) == (
-                    1,
+                    2,
                     b"",
                     b"grep: paths span multiple mounts (/private/, /visible/), "
                     b"cross-mount not supported\n",

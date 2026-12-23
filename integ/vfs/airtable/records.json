@@ -342,7 +342,7 @@
         }
       ],
       "expect": {
-        "exit": 1,
+        "exit": 2,
         "stdout": "",
         "stderr": "grep: Airtable API error (GET /meta/bases/appOpsFinance0002/tables): HTTP 403: INVALID_PERMISSIONS_OR_MODEL_NOT_FOUND: Schema refused\n"
       }

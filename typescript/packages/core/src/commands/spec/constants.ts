@@ -861,9 +861,21 @@ export const BZIP2_FAMILY: ReadonlySet<string> = new Set(['bzip2', 'bunzip2', 'b
 export const OLD_OPTION_EXIT = 2
 
 // The exit code of a failure that has no number of its own, such as a handler
-// that threw. rg answers 1 for no match, so its failures are 2, as ripgrep's
-// are. Absent means 1. Mirrors Python's FAILURE_EXIT.
-export const FAILURE_EXIT: Readonly<Record<string, number>> = Object.freeze({ rg: 2 })
+// that threw or a command out of memory. grep and rg answer 1 for no match, so
+// their failures are 2, as GNU grep's and ripgrep's are. Absent means 1. The
+// name decides, as in READ_FAIL_EXIT, so a mount's own grep answers 2 too: its
+// caller reads 1 the same way.
+// Mirrors Python's FAILURE_EXIT.
+export const FAILURE_EXIT: Readonly<Record<string, number>> = Object.freeze({
+  grep: 2,
+  egrep: 2,
+  fgrep: 2,
+  rgrep: 2,
+  zgrep: 2,
+  zegrep: 2,
+  zfgrep: 2,
+  rg: 2,
+})
 
 // The exit code of a command refused on one operand before it ran (an
 // admission policy's operand-scoped Deny): 1 for the GNU tools, which
