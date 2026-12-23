@@ -91,7 +91,6 @@ import type { MountSyncConfig } from '../../machine/sync/types.ts'
 import {
   activeRecords,
   commandRecords,
-  keepRecord,
   record,
   recordingScope,
   startOp,
@@ -372,7 +371,7 @@ async function recorded<T>(
       try {
         return [await pull(), records] as const
       } finally {
-        if (outer !== null) for (const rec of records) keepRecord(outer, rec)
+        outer?.push(...records)
       }
     })
   return activeRecords() === undefined

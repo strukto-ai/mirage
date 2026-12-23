@@ -129,7 +129,6 @@ from mirage.machine.sync.upper import MachineChanges
 from mirage.observe.context import (
     RecordingScope,
     command_records,
-    keep_record,
     record,
     recording_active,
     start_op,
@@ -627,8 +626,7 @@ async def _recorded(
                 return await pull, records
             finally:
                 if outer is not None:
-                    for rec in records:
-                        keep_record(outer, rec)
+                    outer.extend(records)
     finally:
         scope.close()
 

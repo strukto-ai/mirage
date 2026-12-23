@@ -23,17 +23,13 @@ from mirage.context.session_context import (
     reset_caller,
 )
 from mirage.execution.types import ProcessId
-from mirage.observe.constants import LINE_RECORDS
 from mirage.observe.record import (
-    DROPPED,
     STAMP_FINGERPRINT_OPS,
-    LetGoBytes,
     LostPaths,
     OpLog,
     OpRecord,
     Recorder,
     RecordIndex,
-    changes_pin,
 )
 from mirage.types import PathSpec
 from mirage.utils.clock import Clock, SystemClock
@@ -106,7 +102,6 @@ def fresh_recorder(
         index=RecordIndex(sink),
         op_log=op_log,
         clock=clock if clock is not None else SYSTEM_CLOCK,
-        let_go=None if op_log is None else LetGoBytes(),
     )
 
 
@@ -137,12 +132,10 @@ class RecordingScope:
         clock: Clock | None = None,
     ) -> None:
         self.records: list[OpRecord] = []
-        self.let_go: LetGoBytes | None = None
         self._token = None
         if active:
             rec = fresh_recorder(op_log, clock)
             self.records = rec.sink
-            self.let_go = rec.let_go
             self._token = bind_caller(
                 current_caller().changed({"recorder": rec})
             )
@@ -276,7 +269,6 @@ def set_mount_context(mount_id: str | None) -> CallerToken:
                     lost=rec.lost,
                     index=rec.index,
                     clock=rec.clock,
-                    let_go=rec.let_go,
                 )
             }
         )
@@ -403,47 +395,7 @@ def finish_record(
     )
 
 
-def keep_record(
-    records: list[OpRecord], op_rec: OpRecord, line: Recorder | None = None
-) -> None:
-    """Add a record to a list, and let go of the one this makes too old to
-    keep: past the newest ``LINE_RECORDS`` only what a snapshot reads
-    stays. A line that lost a conditional write lets nothing go, since a
-    later read of the path lifts the loss.
-
-    Args:
-        records (list[OpRecord]): the list.
-        op_rec (OpRecord): the record.
-        line (Recorder | None): the line whose list it is, which keeps the
-            bytes of what it lets go; None for a command's own list.
-    """
-    if op_rec is DROPPED:
-        return
-    records.append(op_rec)
-    at = len(records) - 1 - LINE_RECORDS
-    if at < 0 or records[at] is DROPPED or changes_pin(records[at]):
-        return
-    if line is not None and line.lost.marks:
-        return
-    old, records[at] = records[at], DROPPED
-    if line is not None:
-        line.index.forget(old, at)
-        if line.let_go is not None:
-            line.let_go.count(old)
-
-
-def _collect(line: Recorder, op_rec: OpRecord) -> None:
-    """Add a record to the running line and the running command's own
-    records.
-
-    Args:
-        line (Recorder): the line.
-        op_rec (OpRecord): the record.
-    """
-    if line.let_go is None:
-        line.sink.append(op_rec)
-    else:
-        keep_record(line.sink, op_rec, line)
+def _charge(op_rec: OpRecord) -> None:
     context = current_caller().write_context
     if (
         op_rec.op != "read"
@@ -454,9 +406,9 @@ def _collect(line: Recorder, op_rec: OpRecord) -> None:
     held = current_caller().command_sink
     if held is not None:
         command, mine = held
-        keep_record(mine, op_rec)
+        mine.append(op_rec)
         if command is not None and command is not mine:
-            keep_record(command, op_rec)
+            command.append(op_rec)
 
 
 def adopt(records: list[OpRecord]) -> None:
@@ -472,7 +424,8 @@ def adopt(records: list[OpRecord]) -> None:
     if rec is None:
         return
     for op_rec in records:
-        _collect(rec, op_rec)
+        rec.sink.append(op_rec)
+        _charge(op_rec)
 
 
 def record(
@@ -511,7 +464,8 @@ def record(
         fingerprint=fingerprint,
         revision=revision,
     )
-    _collect(rec, op_rec)
+    rec.sink.append(op_rec)
+    _charge(op_rec)
 
 
 def record_stream(
@@ -562,7 +516,8 @@ def record_stream(
         process=_process_text(),
     )
     op_rec.complete = False
-    _collect(rec, op_rec)
+    rec.sink.append(op_rec)
+    _charge(op_rec)
     return op_rec
 
 

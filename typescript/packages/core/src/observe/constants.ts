@@ -41,10 +41,6 @@ export const TRACE_CONTENT_MAX_BYTES = 16 * 1024
 // lines arrive: 8 MiB keeps thousands of lines with their calls.
 export const RAM_LOG_BYTES = 8 * 1024 * 1024
 
-// The newest records a running line, or a command's own list, holds whatever
-// they are. An older one stays only while a snapshot reads it.
-export const LINE_RECORDS = 16 * 1024
-
 // The most records a workspace's op log holds of those no snapshot
 // reads. Past it the oldest go first, down to three quarters of it: a few
 // megabytes, however many files a long-lived workspace reads.

@@ -17,7 +17,7 @@ import { WriteBatch } from '../cache/write_batch.ts'
 import { type ByteSource, IOResult, OpReport } from '../io/types.ts'
 import { closeQuietly, ensureStream } from '../io/stream.ts'
 import { OpLog, type OpRecord, type Recorder } from '../observe/record.ts'
-import { finishRecord, keepRecord, OpTimer, record } from '../observe/context.ts'
+import { finishRecord, OpTimer, record } from '../observe/context.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
 import { asyncContextIsolatesTasks } from '../utils/async_context.ts'
 import type { FileStat, SetAttrFields } from '../types.ts'
@@ -454,7 +454,7 @@ export class Files {
       if (fallback && mine.length === 0 && report.completed && source !== null) {
         callsAs(caller, record)(op, ran, source, bytes, timer)
       }
-      if (enclosing !== null) for (const rec of mine) keepRecord(enclosing, rec)
+      enclosing?.push(...mine)
       if (own === null || own.records.length === 0) return
       const records = own.records.splice(0)
       this.recorded.add(records)

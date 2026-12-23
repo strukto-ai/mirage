@@ -1768,7 +1768,7 @@ async def run_prepared_line(
             effective_session._expand_aliases_marks.clear()
         reset_caller(session_token)
         await ws.sessions.end_line(session_id, parent is None)
-        ws.records.add(scope.records, scope.let_go)
+        ws.records.add(scope.records)
         if recorded:
             await _end_record(
                 ws,

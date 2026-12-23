@@ -38,8 +38,8 @@ import {
 } from '../../context/session_context.ts'
 import { withFlagsOf } from '../../io/stream.ts'
 import { type ByteSource, type OutputState, IOResult, materialize } from '../../io/types.ts'
-import { commandRecords, keepRecord } from '../../observe/context.ts'
-import { heldRecords, type OpRecord } from '../../observe/record.ts'
+import { commandRecords } from '../../observe/context.ts'
+import type { OpRecord } from '../../observe/record.ts'
 import {
   type Claimant,
   type Deny,
@@ -1163,8 +1163,7 @@ async function runArgv(
       // A function hands back its last command's node, which keeps the
       // records that command made.
       node.exitCode = io.exitCode
-      const kept = heldRecords(mine)
-      for (const item of kept) node.records.push(item)
+      for (const item of mine) node.records.push(item)
       const late = io.stderr ?? new Uint8Array()
       const said = io.stderrPieces ?? []
       if (
@@ -1185,7 +1184,7 @@ async function runArgv(
           ...ctx,
           exitCode: io.exitCode,
           stderr: new TextDecoder().decode(concat([stderr, ...(io.stderrPieces ?? [])])),
-          records: kept.map((r) => r.toDict()),
+          records: mine.map((r) => r.toDict()),
         },
         claimant,
         signal,
@@ -1214,7 +1213,7 @@ async function runArgv(
             try {
               return await pulled.next()
             } finally {
-              for (const item of more) keepRecord(mine, item)
+              for (const item of more) mine.push(item)
             }
           }, true)
           if (next.done === true) {

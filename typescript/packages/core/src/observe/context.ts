@@ -18,11 +18,7 @@ import {
   liveCallers,
   bindCaller,
 } from '../context/session_context.ts'
-import { LINE_RECORDS } from './constants.ts'
 import {
-  changesPin,
-  DROPPED,
-  LetGoBytes,
   LostPaths,
   type OpLog,
   OpRecord,
@@ -91,7 +87,6 @@ export function lineVersion(
 
 const lostByLine = new WeakMap<readonly OpRecord[], LostPaths>()
 const indexByLine = new WeakMap<readonly OpRecord[], RecordIndex>()
-const letGoByLine = new WeakMap<readonly OpRecord[], LetGoBytes>()
 
 /** The version index of the line whose records these are; one per line. */
 export function recordIndex(records: readonly OpRecord[]): RecordIndex {
@@ -310,45 +305,12 @@ export function finishRecord(
   })
 }
 
-/** The bytes of the records a line let go. Mirrors Python's `Recorder.let_go`. */
-export function letGoBytes(records: readonly OpRecord[]): LetGoBytes {
-  let bytes = letGoByLine.get(records)
-  if (bytes === undefined) {
-    bytes = new LetGoBytes()
-    letGoByLine.set(records, bytes)
-  }
-  return bytes
-}
-
-/**
- * Add `rec` to `records`, and let go of the record this makes too old to
- * keep: past the newest LINE_RECORDS only what a snapshot reads stays. The
- * bytes of one let go stay in `letGoBytes`. A line that lost a conditional
- * write lets nothing go, since a later read of the path lifts the loss.
- * Mirrors Python's `keep_record`.
- */
-export function keepRecord(records: OpRecord[], rec: OpRecord): void {
-  if (rec === DROPPED) return
-  records.push(rec)
-  const at = records.length - 1 - LINE_RECORDS
-  const old = records[at]
-  if (old === undefined || old === DROPPED || changesPin(old)) return
-  if ((lostByLine.get(records)?.marks.size ?? 0) > 0) return
-  records[at] = DROPPED
-  indexByLine.get(records)?.forget(old, at)
-  letGoBytes(records).count(old)
-}
-
-/** Add `rec` to the running line and the running command's own records. */
-function collect(line: Recorder, rec: OpRecord): void {
-  // A recorder without a log hands every record it made to its caller.
-  if (line.opLog === null) line.records.push(rec)
-  else keepRecord(line.records, rec)
+function charge(rec: OpRecord): void {
   if (rec.op !== 'read') currentCaller().write?.context?.observe?.(rec)
   const held = currentCaller().commandSink
   if (held !== null) {
-    keepRecord(held[1], rec)
-    if (held[0] !== null && held[0] !== held[1]) keepRecord(held[0], rec)
+    held[1].push(rec)
+    if (held[0] !== null && held[0] !== held[1]) held[0].push(rec)
   }
 }
 
@@ -361,7 +323,10 @@ function collect(line: Recorder, rec: OpRecord): void {
 export function adopt(records: readonly OpRecord[]): void {
   const state = currentCaller().recording
   if (state === null) return
-  for (const rec of records) collect(state, rec)
+  for (const rec of records) {
+    state.records.push(rec)
+    charge(rec)
+  }
 }
 
 /**
@@ -379,7 +344,9 @@ export function record(
 ): void {
   const state = currentCaller().recording
   if (state === null) return
-  collect(state, finishRecord(op, path, source, nbytes, timer, options))
+  const rec = finishRecord(op, path, source, nbytes, timer, options)
+  state.records.push(rec)
+  charge(rec)
 }
 
 /**
@@ -409,7 +376,8 @@ export function recordStream(
     process: processText(),
   })
   rec.complete = false
-  collect(state, rec)
+  state.records.push(rec)
+  charge(rec)
   return rec
 }
 

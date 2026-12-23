@@ -62,9 +62,7 @@ def latest_fingerprint(
     neither does the entry, whatever an earlier read stamped. The
     backend did not vouch for the bytes stored, and an older read's
     token would label bytes it never described, which a later revert to
-    that token serves as fresh. A line lets go of plain reads older than
-    its newest ``LINE_RECORDS``, so a fill that outlasts that many reads
-    can miss one that carried no token.
+    that token serves as fresh.
 
     Args:
         records (list[OpRecord] | None): the records the read emitted.

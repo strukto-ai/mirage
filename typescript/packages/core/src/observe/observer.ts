@@ -54,7 +54,7 @@ import {
   TRACE_CONTENT_MAX_BYTES_ENV,
   TRACER_NAME,
 } from './constants.ts'
-import { heldRecords, type OpRecord } from './record.ts'
+import type { OpRecord } from './record.ts'
 import { RAMObserverStore, type ObserverStore } from './store.ts'
 import { getLogger } from '../utils/log.ts'
 
@@ -692,7 +692,7 @@ export class Observer {
     }
 
     const budget = new YieldBudget()
-    for (const rec of heldRecords(opRecords)) {
+    for (const rec of opRecords) {
       const pending = budget.run()
       if (pending !== undefined) await pending
       const write = stage(

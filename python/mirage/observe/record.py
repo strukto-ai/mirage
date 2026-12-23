@@ -143,48 +143,6 @@ class OpRecord:
         }
 
 
-# What stands in a list for each record it let go: a plain read of no path
-# that moved nothing, so the positions readers remember stay right. It never
-# leaves the list (``held_records``).
-DROPPED = OpRecord(
-    op="read", path="", source="", bytes=0, timestamp=0, duration_ms=0
-)
-
-
-def held_records(records: Iterable[OpRecord]) -> list[OpRecord]:
-    """The records a list still holds, for a reader outside the running
-    line.
-
-    Args:
-        records (Iterable[OpRecord]): the list.
-    """
-    return [rec for rec in records if rec is not DROPPED]
-
-
-@dataclass(slots=True)
-class LetGoBytes:
-    """The bytes moved by the records a line or the op log let go.
-
-    Args:
-        network (int): those moved over the network.
-        cache (int): those served from cache.
-    """
-
-    network: int = 0
-    cache: int = 0
-
-    def count(self, rec: OpRecord) -> None:
-        """Count a record let go.
-
-        Args:
-            rec (OpRecord): the record.
-        """
-        if rec.is_cache:
-            self.cache += rec.bytes
-        else:
-            self.network += rec.bytes
-
-
 def changes_pin(rec: OpRecord) -> bool:
     """Whether a snapshot's fingerprint capture changes a path's pin by
     ``rec``: it retracts one, changes the bytes, or stamps a token. A
@@ -258,22 +216,16 @@ class OpLog:
         self._oldest = 0
         self._settling = 0
         self._settled = 0
-        self._let_go = LetGoBytes()
+        self._network_bytes = 0
+        self._cache_bytes = 0
 
-    def add(
-        self, records: Iterable[OpRecord], let_go: LetGoBytes | None = None
-    ) -> None:
+    def add(self, records: Iterable[OpRecord]) -> None:
         """Take the records of an op or a line that ended.
 
         Args:
             records (Iterable[OpRecord]): what it recorded, oldest first.
-            let_go (LetGoBytes | None): the bytes of the records the line
-                let go while it ran.
         """
-        if let_go is not None:
-            self._let_go.network += let_go.network
-            self._let_go.cache += let_go.cache
-        taken = held_records(records)
+        taken = list(records)
         self.records.extend(taken)
         unpinned = sum(not changes_pin(rec) for rec in taken)
         self._unpinned += unpinned
@@ -296,7 +248,7 @@ class OpLog:
         for at, rec in enumerate(self.records):
             pins = settled[at]
             if pins and last[pins[0]] != (rec.timestamp, at):
-                self._let_go.count(rec)
+                self._dropped(rec)
                 continue
             if not pins and oldest is None:
                 oldest = len(kept)
@@ -321,21 +273,27 @@ class OpLog:
                 kept.append(rec)
             else:
                 excess -= 1
-                self._let_go.count(rec)
+                self._dropped(rec)
         self.records[start:at] = kept
         self._oldest = start + len(kept)
+
+    def _dropped(self, rec: OpRecord) -> None:
+        if rec.is_cache:
+            self._cache_bytes += rec.bytes
+        else:
+            self._network_bytes += rec.bytes
 
     @property
     def network_bytes(self) -> int:
         """Bytes every record it took moved over the network."""
-        return self._let_go.network + sum(
+        return self._network_bytes + sum(
             r.bytes for r in self.records if not r.is_cache
         )
 
     @property
     def cache_bytes(self) -> int:
         """Bytes every record it took was served from cache."""
-        return self._let_go.cache + sum(
+        return self._cache_bytes + sum(
             r.bytes for r in self.records if r.is_cache
         )
 
@@ -349,15 +307,13 @@ class RecordIndex:
 
     Args:
         records (list[OpRecord]): the line's records, oldest first; only
-            ever appended to or let go in place (``forget``).
+            ever appended to.
     """
 
     def __init__(self, records: list[OpRecord]) -> None:
         self._records = records
         self._seen = 0
         self._at: dict[str, int] = {}
-        # Where each path's newest record that no line lets go stands.
-        self._pinned: dict[str, int] = {}
         self._subtree: list[int] = []
 
     def _absorb(self) -> None:
@@ -365,27 +321,9 @@ class RecordIndex:
             rec = self._records[i]
             if rec.op in VERSION_OPS:
                 self._at[rec.path] = i
-                if changes_pin(rec):
-                    self._pinned[rec.path] = i
             if rec.op in SUBTREE_RETRACT_OPS:
                 self._subtree.append(i)
         self._seen = len(self._records)
-
-    def forget(self, rec: OpRecord, i: int) -> None:
-        """The line lets go of a record: its path goes by the older one
-        held.
-
-        Args:
-            rec (OpRecord): the record.
-            i (int): where it stood.
-        """
-        if self._at.get(rec.path) != i:
-            return
-        held = self._pinned.get(rec.path)
-        if held is None:
-            del self._at[rec.path]
-        else:
-            self._at[rec.path] = held
 
     def newest_version(self, key: str) -> OpRecord | None:
         """The newest record that says which version of ``key`` the line knows.
@@ -515,9 +453,6 @@ class Recorder:
             recorder, which no other call joins.
         clock (Clock): the workspace clock every op recorded here is
             timed and stamped on.
-        let_go (LetGoBytes | None): the bytes of the records the line let
-            go; None for a file call's own recorder, which hands every
-            record it made to its caller.
     """
 
     sink: list[OpRecord]
@@ -526,4 +461,3 @@ class Recorder:
     mount_id: str | None = None
     op_log: OpLog | None = None
     clock: Clock = field(default_factory=SystemClock)
-    let_go: LetGoBytes | None = None
