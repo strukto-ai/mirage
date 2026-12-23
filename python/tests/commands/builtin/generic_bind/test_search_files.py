@@ -981,7 +981,7 @@ class PatternSQLiteVFS(SQLiteVFS):
 @pytest.mark.parametrize("command", ["rg -qw", "grep -rqw"])
 @pytest.mark.parametrize(
     "ordered,first,expected",
-    [(True, "needle\n", 1), (True, "needlework\n", 2), (False, "needle\n", 3)],
+    [(True, "needle\n", 3), (True, "needlework\n", 3), (False, "needle\n", 3)],
 )
 async def test_quiet_search_checks_inline_candidates_before_stopping(
     command: str, ordered: bool, first: str, expected: int

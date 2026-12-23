@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Set
 from dataclasses import dataclass
 from typing import Literal
 
@@ -130,6 +130,20 @@ def rg_originals(
 
 
 @dataclass(frozen=True, slots=True)
+class PagedTree:
+    """A tree walked from a search index's pages.
+
+    Args:
+        children (Callable): a folder's entries, as the pages reach them.
+        names_up_to (Callable): the names in a folder up to a last one,
+            known before its first entry is handed over.
+    """
+
+    children: Callable[[str], AsyncGenerator[str, None]]
+    names_up_to: Callable[[str, str], Awaitable[list[str]]]
+
+
+@dataclass(frozen=True, slots=True)
 class SearchInputs:
     """What a grep or rg walk reads through once its search is bound.
 
@@ -137,7 +151,7 @@ class SearchInputs:
         read (ReadStreamFn): the file reader.
         readdir (ReaddirFn): the listing the walk takes.
         stat (StatFn): the stat the walk takes.
-        refused_operands (frozenset[str]): directory operands refused at
+        refused_operands (Set[str]): directory operands refused at
             their mount's walk limit, by virtual path.
         refusals (Mapping[str, str]): directory operands whose mount
             refused the search, by virtual path, each with the mount's
@@ -147,15 +161,20 @@ class SearchInputs:
         unpruned (tuple[ReaddirFn, StatFn] | None): the listing and stat of
             every file, where ``readdir`` names only the files a search
             index found; None where it names them all.
+        enter (Callable | None): called when the walk reaches a folder
+            operand, for its tree as a search index's pages name it; None
+            from it lists each folder with ``readdir``. A mount that
+            refuses the search is in ``refusals`` once this answers.
     """
 
     read: ReadStreamFn
     readdir: ReaddirFn
     stat: StatFn
-    refused_operands: frozenset[str]
+    refused_operands: Set[str]
     refusals: Mapping[str, str]
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None = None
     unpruned: tuple[ReaddirFn, StatFn] | None = None
+    enter: Callable[[str], Awaitable[PagedTree | None]] | None = None
 
 
 @dataclass(frozen=True, slots=True)

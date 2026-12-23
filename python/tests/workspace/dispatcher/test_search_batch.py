@@ -30,6 +30,8 @@ from mirage.context import (
     set_current_session,
 )
 from mirage.errors.fs import MissingPathError, enoent
+from mirage.io.errors import MemoryExhausted
+from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.observe.context import RecordingScope
 from mirage.policy import Policy, VfsResultContext
 from mirage.policy.mixin import SessionScopedMixin
@@ -52,7 +54,13 @@ from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
-from mirage.workspace.dispatcher.search_batch import BatchCollector, FileBatch
+from mirage.workspace.dispatcher.search_batch import (
+    SEARCH_PAGE_BYTES,
+    BatchCollector,
+    FileBatch,
+    SearchRowsHeld,
+    _weighed,
+)
 from mirage.workspace.session import SessionState
 
 
@@ -225,6 +233,95 @@ async def test_a_failed_answer_releases_what_its_rows_held() -> None:
         assert mount.searches == 2
     finally:
         await ws.close()
+
+
+async def _rows(*rows: FileEntry) -> AsyncIterator[FileEntry]:
+    for row in rows:
+        yield row
+
+
+# Python counts a row a little apart from TypeScript, so the budget is a
+# multiple of what this one weighs.
+_ROW = hit("/db/0", "0", b"x" * 1000)
+_ROW_BYTES = _weighed(_ROW)[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fits,handed", [(4, 9), (3, 3)])
+async def test_counts_every_page_a_search_still_holds(fits, handed) -> None:
+    # The walk's page, the one before it, the one read ahead and the next
+    # folder's first count toward max_memory together.
+    rows = [hit(f"/db/{i}", str(i), b"x" * 1000) for i in range(9)]
+    pages = 0
+
+    async def drain() -> None:
+        nonlocal pages
+        async for page in BatchCollector().pages(_rows(*rows), 1 << 20, 1):
+            pages += len(page)
+
+    budget = MemoryBudget(fits * _ROW_BYTES, lambda: 0)
+    if handed == len(rows):
+        await run_with_memory(budget, drain())
+    else:
+        with pytest.raises(MemoryExhausted):
+            await run_with_memory(budget, drain())
+    assert pages == handed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fits,handed", [(4, 4), (3, 3)])
+async def test_counts_the_pages_of_the_folder_before(fits, handed) -> None:
+    held = SearchRowsHeld()
+    pages = 0
+
+    async def drain() -> None:
+        nonlocal pages
+        for folder in ("a", "b"):
+            rows = [hit(f"/{folder}/{n}", n, b"x" * 1000) for n in "12"]
+            collector = BatchCollector(1, held)
+            async for page in collector.pages(_rows(*rows), 1 << 20, 1):
+                pages += len(page)
+
+    # These paths are a few bytes shorter than the row weighed above.
+    budget = MemoryBudget(fits * _ROW_BYTES, lambda: 0)
+    if handed == 4:
+        await run_with_memory(budget, drain())
+    else:
+        with pytest.raises(MemoryExhausted):
+            await run_with_memory(budget, drain())
+    assert pages == handed
+
+
+@pytest.mark.asyncio
+async def test_ends_a_page_once_its_rows_hold_a_megabyte() -> None:
+    half = b"x" * (SEARCH_PAGE_BYTES // 2)
+    stream = _rows(*(hit(f"/{n}", n, half) for n in "12345"))
+    pages = BatchCollector(9).pages(stream, 1 << 30, 9)
+    assert [len(page) async for page in pages] == [2, 2, 1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first,second",
+    [("whole", "whole"), ("whole", "paged"), ("paged", "whole")],
+)
+async def test_counts_whole_and_paged_answers_together(first, second) -> None:
+    held = SearchRowsHeld()
+
+    async def take(kind: str) -> None:
+        collector = BatchCollector(None, held)
+        stream = _rows(*(hit(f"/{n}", n, b"x" * 1000) for n in "12"))
+        if kind == "whole":
+            await collector.candidates(stream, 1 << 20)
+        else:
+            assert [page async for page in collector.pages(stream, 1 << 20, 9)]
+
+    async def both() -> None:
+        await take(first)
+        with pytest.raises(MemoryExhausted):
+            await take(second)
+
+    await run_with_memory(MemoryBudget(3 * _ROW_BYTES, lambda: 0), both())
 
 
 @pytest.mark.asyncio

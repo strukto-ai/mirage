@@ -58,7 +58,8 @@ from mirage.execution.types import MachineName
 from mirage.io import IOResult
 from mirage.io.stream import with_flags_of
 from mirage.io.types import ByteSource, OutputState, materialize
-from mirage.observe.context import command_records
+from mirage.observe.context import command_records, keep_record
+from mirage.observe.record import held_records
 from mirage.policy import (
     CommandResultContext,
     Deny,
@@ -1332,7 +1333,8 @@ async def _run_argv(
             # A function hands back its last command's node, which keeps
             # the records that command made.
             node.exit_code = io.exit_code
-            node.records.extend(mine)
+            kept = held_records(mine)
+            node.records.extend(kept)
             late = b"" if io.stderr is None else io.stderr
             if (
                 node.stderr is saved
@@ -1359,7 +1361,7 @@ async def _run_argv(
                     stderr=(stderr + b"".join(io.stderr_pieces or ())).decode(
                         errors="replace"
                     ),
-                    records=tuple(r.to_dict() for r in mine),
+                    records=tuple(r.to_dict() for r in kept),
                 ),
                 claimant,
                 cancel,
@@ -1389,7 +1391,8 @@ async def _run_argv(
                         try:
                             chunk = await anext(pulled, None)
                         finally:
-                            mine.extend(more)
+                            for rec in more:
+                                keep_record(mine, rec)
                     if chunk is None:
                         done = True
                         return

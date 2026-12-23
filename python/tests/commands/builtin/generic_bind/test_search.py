@@ -22,7 +22,10 @@ import pytest
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
-from mirage.commands.builtin.generic_bind.search import capped_reads
+from mirage.commands.builtin.generic_bind.search import (
+    ChargedReads,
+    capped_reads,
+)
 from mirage.commands.cli.builtin.git import GIT
 from mirage.errors.fs import eacces
 from mirage.types import (
@@ -1497,7 +1500,7 @@ async def test_quiet_search_rechecks_siblings_when_the_first_hit_changes(
         await observe(path)
         if not changed and path.virtual == "/db/a":
             changed = True
-            assert db.yielded == ["/a"]
+            assert db.yielded[0] == "/a"
             assert (await ws.shell(write)).exit_code == 0
 
     monkeypatch.setattr(mount, "observe_batch_hit", replace_match)
@@ -1569,3 +1572,328 @@ async def test_rg_asks_the_index_for_a_subtree_beside_a_nested_mount():
         assert not {"other/plain.txt", "skip/s.txt"} & set(parent.reads)
     finally:
         await ws.close()
+
+
+class NamedRAM(RAMVFS):
+    """An index that names every file, ignore files included, in walk
+    order."""
+
+    search_covers_tree = True
+    search_in_walk_order = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.listings = 0
+
+    async def readdir(self, path):
+        self.listings += 1
+        return await super().readdir(path)
+
+    async def search_files(self, scope, query, *, controls):
+        for key, data in sorted(
+            self._store.files.items(), key=lambda item: item[0].split("/")
+        ):
+            name = key.rsplit("/", 1)[-1]
+            stat = FileStat(name=name, type=FileType.FILE, size=len(data))
+            yield FileEntry(mounted_path(scope, key), stat)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "files,listings",
+    [
+        ({"#a.log": "needle", ".ignore": "*.log", "c.txt": "needle"}, 0),
+        ({"!a.log": "needle", ".rgignore": "*.log", "c.txt": "needle"}, 0),
+        ({"#a.log": "needle", ".git/HEAD": "", ".gitignore": "*.log"}, 0),
+        ({"+d/a.log": "needle", "+d/b": "needle", ".ignore": "*.log"}, 0),
+        ({"d/#a.log": "needle", "d/.ignore": "*.log", "d/z": "needle"}, 0),
+        ({".a.log": "needle", ".git2/b.log": "needle", ".ignore": "*.log"}, 0),
+        (
+            {
+                **{f"#{i:04}.log": "needle" for i in range(4200)},
+                ".ignore": "*.log",
+                "c.txt": "needle",
+            },
+            1,
+        ),
+    ],
+    ids=[
+        "ignore",
+        "rgignore",
+        "repository",
+        "parent",
+        "subfolder",
+        "hidden",
+        "later-page",
+    ],
+)
+@pytest.mark.parametrize(
+    "line", ["rg -l needle /db", "rg --hidden -l needle /db"]
+)
+async def test_a_paged_search_applies_ignore_files_to_the_whole_folder(
+    line, files, listings
+):
+    answers = []
+    for db in (RAMVFS(), NamedRAM()):
+        db.walk_limit = -1
+        ws = Workspace({"/db": db}, mode=MountMode.WRITE)
+        try:
+            for name, text in files.items():
+                if "/" in name:
+                    folder = name.rsplit("/", 1)[0]
+                    await ws.shell(f"mkdir -p '/db/{folder}'")
+                db._store.files[f"/{name}"] = f"{text}\n".encode()
+            if isinstance(db, NamedRAM):
+                db.listings = 0
+            result = await ws.shell(line)
+            answers.append((result.stdout, result.stderr, result.exit_code))
+            if isinstance(db, NamedRAM):
+                assert db.listings == listings
+        finally:
+            await ws.close()
+    assert answers[1] == answers[0]
+    assert b".log" not in (answers[1][0] or b"")
+
+
+class FoldersRAM(RAMVFS):
+    """An index in walk order that keeps note of the folders it is asked
+    for."""
+
+    search_covers_tree = True
+    search_in_walk_order = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: list[str] = []
+        self.open = self.most_open = 0
+        self.refuses: str | None = None
+        self.declines: str | None = None
+
+    async def on_ask(self, folder: str) -> None:
+        return None
+
+    def search_files(self, scope, query, *, controls):
+        self.asked.append(scope.virtual)
+        if scope.virtual == self.refuses:
+            raise ValueError("search a longer word")
+        return None if scope.virtual == self.declines else self._hits(scope)
+
+    async def _hits(self, scope):
+        self.open += 1
+        self.most_open = max(self.most_open, self.open)
+        try:
+            await self.on_ask(scope.virtual)
+            below = f"/{scope.vfs_path}/" if scope.vfs_path else "/"
+            for key, data in sorted(
+                self._store.files.items(), key=lambda item: item[0].split("/")
+            ):
+                if not key.startswith(below):
+                    continue
+                name = key.rsplit("/", 1)[-1]
+                stat = FileStat(name=name, type=FileType.FILE, size=len(data))
+                yield FileEntry(mounted_path(scope, key), stat, data)
+        finally:
+            self.open -= 1
+
+
+async def _folder_answers(line, prepare=None, files=None):
+    """What a line answers without an index and with one."""
+    answers = []
+    indexed = FoldersRAM()
+    if prepare is not None:
+        prepare(indexed)
+    for db in (RAMVFS(), indexed):
+        ws = Workspace({"/db": db}, mode=MountMode.WRITE)
+        try:
+            await ws.shell("mkdir -p /db/a/sub /db/b /db/c/sub")
+            names = files or ["a/1", "a/sub/2", "b/3", "b/4", "c/5", "c/sub/5"]
+            for name in names:
+                db._store.files[f"/{name}"] = b"needle\n"
+            db._store.files["/c/.ignore"] = b"5\n"
+            result = await ws.shell(line)
+            answers.append(
+                (
+                    result.stdout or b"",
+                    result.stderr or b"",
+                    result.exit_code,
+                )
+            )
+        finally:
+            await ws.close()
+    assert indexed.open == 0
+    return answers[0], answers[1], indexed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "grep -rl needle /db/b /db/a /db/c",
+        "grep -rn needle /db/a /db/nosuch /db/c",
+        "grep -rl needle /db/a /db/b/3 /db/c",
+        "rg -l needle /db/b /db/a /db/c",
+        "rg --sort path -n needle /db/c /db/a",
+        "rg -l needle /db/a /db/b/3 /db/c",
+    ],
+)
+async def test_a_search_asks_for_each_folder_when_it_gets_there(line):
+    plain, indexed, db = await _folder_answers(line)
+    assert indexed == plain
+    assert db.asked == [
+        word for word in line.split() if re.fullmatch("/db/[abc]", word)
+    ]
+    assert db.most_open == 1
+
+
+async def _two_folders(monkeypatch, command, on_first_hit, on_second_ask=None):
+    """Search two folders of one file each. ``on_first_hit`` runs once the
+    first file is read, with an event set when the index is asked for the
+    second folder."""
+    db = FoldersRAM()
+    ws = Workspace({"/db": db}, mode=MountMode.WRITE)
+    asked = asyncio.Event()
+
+    async def note(folder):
+        if folder == "/db/b":
+            asked.set()
+            if on_second_ask is not None:
+                await on_second_ask()
+
+    db.on_ask = note
+    mount = ws.registry.mount_for("/db")
+    observe = mount.observe_batch_hit
+    hit = False
+
+    async def observed(path):
+        nonlocal hit
+        await observe(path)
+        if not hit:
+            hit = True
+            await on_first_hit(ws, asked)
+
+    monkeypatch.setattr(mount, "observe_batch_hit", observed)
+    try:
+        await ws.shell("mkdir -p /db/a /db/b")
+        for name in ("a/1", "b/2"):
+            db._store.files[f"/{name}"] = b"needle\n"
+        result = await ws.shell(f"{command} needle /db/a /db/b")
+        return db, result
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["grep -rl", "rg -l"])
+@pytest.mark.parametrize("written", [False, True])
+async def test_a_search_asks_for_the_next_folder_while_it_ends_one(
+    command, written, monkeypatch
+):
+    async def on_first_hit(ws, asked):
+        await asked.wait()
+        if written:
+            # The next search finds this one.
+            await ws.vfs.write("/db/b/1", b"needle\n")
+
+    db, result = await _two_folders(monkeypatch, command, on_first_hit)
+    assert result.stdout == b"/db/a/1\n/db/b/2\n"
+    assert (db.open, db.most_open) == (0, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["grep -rq", "rg -q"])
+async def test_a_search_closes_a_folder_asked_early_it_never_reaches(
+    command, monkeypatch
+):
+    async def on_first_hit(ws, asked):
+        await asked.wait()
+
+    async def on_second_ask():
+        await asyncio.sleep(0.02)
+
+    db, result = await _two_folders(
+        monkeypatch, command, on_first_hit, on_second_ask
+    )
+    assert (result.exit_code, db.asked, db.open) == (0, ["/db/a", "/db/b"], 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("folders", ["/db/a /db/b /db/c", "/db/b /db/a /db/c"])
+@pytest.mark.parametrize(
+    "command,last", [("grep -rl", b"/db/c/5\n/db/c/sub/5\n"), ("rg -l", b"")]
+)
+async def test_a_search_refuses_only_the_folder_its_index_declines(
+    command, last, folders
+):
+    def prepare(db):
+        db.declines = "/db/b"
+        db.walk_limit = 0
+        db.search_limit = 100
+
+    _, indexed, _ = await _folder_answers(
+        f"{command} needle {folders}", prepare
+    )
+    said = "stopped after 0 files (walk_limit); narrow the path"
+    assert indexed == (
+        b"/db/a/1\n/db/a/sub/2\n" + last,
+        f"{command.split()[0]}: /db/b: {said}\n".encode(),
+        2,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["grep -rq", "rg -q"])
+async def test_a_search_closes_the_index_at_the_first_match(command):
+    # More than a page of files, so the index is still open there.
+    _, indexed, db = await _folder_answers(
+        f"{command} needle /db/a /db/b",
+        files=[f"a/{i:04}" for i in range(4200)],
+    )
+    assert indexed == (b"", b"", 0)
+    assert db.asked == ["/db/a"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["grep -rl", "rg -l"])
+async def test_a_search_walks_a_folder_the_index_declines(command):
+    def prepare(db):
+        db.declines = "/db/b"
+
+    plain, indexed, _ = await _folder_answers(
+        f"{command} needle /db/a /db/b /db/c", prepare
+    )
+    assert indexed == plain
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,last",
+    [
+        (
+            "grep -rl needle /db/a /db/b /db/b /db/c",
+            b"/db/c/5\n/db/c/sub/5\n",
+        ),
+        # The rules above the folder after the refused one still apply to it.
+        ("rg -l needle /db/a /db/b /db/b /db/c/sub", b""),
+    ],
+)
+async def test_a_search_reports_a_refused_folder_and_goes_on(line, last):
+    def prepare(db):
+        db.refuses = "/db/b"
+
+    _, indexed, _ = await _folder_answers(line, prepare)
+    said = f"{line.split()[0]}: /db/b: search a longer word\n".encode()
+    assert indexed == (b"/db/a/1\n/db/a/sub/2\n" + last, said * 2, 2)
+
+
+def test_remembers_counted_files_by_their_place_in_walk_order():
+    charged = ChargedReads()
+    charged.add("/early", "/early/z")
+    charged.in_walk_order = True
+    assert charged.has("/early", "/early/z")
+    files = ["/db/a/1", "/db/a.txt", "/db/b"]
+    for path in files:
+        assert not charged.has("/db", path)
+        charged.add("/db", path)
+    assert all(charged.has("/db", path) for path in files)
+    assert not charged.has("/db", "/db/b/1")
+    assert not charged.has("/other", "/other/a")

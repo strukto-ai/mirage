@@ -1,0 +1,398 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import asyncio
+
+import pytest
+
+import mirage.workspace.dispatcher.search_batch as search_batch
+from mirage.errors.fs import eacces
+from mirage.types import (
+    FileEntry,
+    FileStat,
+    FileType,
+    Limit,
+    MountMode,
+    PathSpec,
+)
+from mirage.utils.abort import MirageAbortError
+from mirage.utils.key_prefix import mounted_path
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
+
+NAMES = [
+    "a/1",
+    "a/2",
+    "a/sub/3",
+    "a/sub/4",
+    "a/sub/5",
+    "a.txt",
+    "b/6",
+    "b/7",
+    "b/8",
+    "c/9",
+    "d",
+    "e",
+]
+# The walk visits a folder before a file whose name goes on from the folder's.
+WALKED = sorted(NAMES, key=lambda name: name.split("/"))
+
+pytestmark = [
+    pytest.mark.asyncio,
+    pytest.mark.parametrize("command", ["grep -rl", "rg -l"]),
+]
+
+
+@pytest.fixture(autouse=True)
+def four_rows_a_page(monkeypatch):
+    """A few files reach the later pages of an index's answer."""
+    monkeypatch.setattr(search_batch, "WALK_ROWS", 4)
+
+
+class DriverError(Exception):
+    """An index driver's own error class."""
+
+
+class PagedRAM(RAMVFS):
+    """An index in walk order, whose rows a test can add to, stop or follow
+    with a change."""
+
+    search_covers_tree = True
+    search_in_walk_order = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: list[str] = []
+        self.listed: list[str] = []
+        self.open = self.most_open = self.sent = 0
+        self.first: list[FileEntry] = []
+        self.extra: list[FileEntry] = []
+
+    async def on_row(self, row: int) -> None:
+        return None
+
+    async def readdir(self, path):
+        self.listed.append(path.virtual)
+        return await super().readdir(path)
+
+    async def search_files(self, scope, query, *, controls):
+        self.asked.append(scope.virtual)
+        self.open += 1
+        self.most_open = max(self.most_open, self.open)
+        try:
+            below = f"/{scope.vfs_path}/" if scope.vfs_path else "/"
+            files = [
+                key
+                for key, data in self._store.files.items()
+                if key.startswith(below) and data[:1] == b"n"
+            ]
+            for entry in self.first:
+                yield entry
+            files.sort(key=lambda key: key.split("/"))
+            for row, key in enumerate(files, 1):
+                await self.on_row(row)
+                self.sent += 1
+                yield _entry(mounted_path(scope, key))
+            for entry in self.extra:
+                yield entry
+        finally:
+            self.open -= 1
+
+
+def _entry(path: PathSpec, kind: FileType = FileType.FILE) -> FileEntry:
+    size = 7 if kind is FileType.FILE else None
+    name = path.virtual.rsplit("/", 1)[-1]
+    return FileEntry(path, FileStat(name=name, type=kind, size=size))
+
+
+def _row(key: str, kind: FileType = FileType.FILE) -> FileEntry:
+    path = f"/db/{key}"
+    return _entry(PathSpec(virtual=path, directory=path, vfs_path=key), kind)
+
+
+def _lines(names: list[str]) -> str:
+    return "".join(f"/db/{name}\n" for name in names)
+
+
+async def _searched(line, prepare=None, cancel=None, **limits):
+    db = PagedRAM()
+    # A mount's limits are read when it is mounted.
+    for name, limit in limits.items():
+        setattr(db, name, limit)
+    ws = Workspace(
+        {"/db": db},
+        mode=MountMode.WRITE,
+        command_limits={"@all": Limit(max_lines=None, max_bytes=None)},
+    )
+    try:
+        await ws.shell("mkdir -p /db/a/sub /db/b /db/c")
+        for name in NAMES:
+            db._store.files[f"/{name}"] = b"needle\n"
+        if prepare is not None:
+            prepare(db, ws)
+        try:
+            result = await ws.shell(line, cancel=cancel)
+        finally:
+            assert db.open == 0
+        return db, (
+            (result.stdout or b"").decode(),
+            (result.stderr or b"").decode(),
+            result.exit_code,
+        )
+    finally:
+        await ws.close()
+
+
+async def test_finds_what_each_page_names_in_order(command):
+    db, said = await _searched(f"{command} needle /db")
+    assert said == (_lines(WALKED), "", 0)
+    assert db.asked == ["/db"]
+
+
+@pytest.mark.parametrize(
+    "key,message",
+    [
+        ("e", "search index named 'e' twice"),
+        ("b/7", "search index named 'b/7' out of walk order"),
+        ("../f", "search index named an invalid path"),
+    ],
+)
+async def test_fails_on_a_row_that_breaks_the_promise(command, key, message):
+    def prepare(db, ws):
+        db.extra = [_row(key)]
+
+    _, (out, err, code) = await _searched(f"{command} needle /db", prepare)
+    assert out and _lines(WALKED).startswith(out)
+    assert f"{command.split()[0]}: /db: {message}" in err
+    assert code == 2
+
+
+FAILURES = [
+    (RuntimeError("index went away"), "index went away"),
+    (DriverError("connection reset"), "connection reset"),
+    (TypeError("fetch failed"), "fetch failed"),
+    (eacces("/db/a"), "Permission denied"),
+]
+
+
+@pytest.mark.parametrize("error,words", FAILURES)
+async def test_keeps_what_came_before_a_failure_between_pages(
+    command, error, words
+):
+    def prepare(db, ws):
+        async def fail(row):
+            if row == 9:
+                raise error
+
+        db.on_row = fail
+
+    _, said = await _searched(f"{command} needle /db", prepare)
+    name = command.split()[0]
+    assert said == (_lines(WALKED[:8]), f"{name}: /db: {words}\n", 2)
+
+
+@pytest.mark.parametrize("error,words", FAILURES)
+@pytest.mark.parametrize(
+    "at,found", [(1, []), (5, ["a/1", "a/2", "a/sub/3", "a/sub/4"])]
+)
+async def test_goes_on_to_the_next_folder_when_the_index_of_one_fails(
+    command, error, words, at, found
+):
+    def prepare(db, ws):
+        async def fail(row):
+            if row == at and db.asked[-1] == "/db/a":
+                raise error
+
+        db.on_row = fail
+
+    db, said = await _searched(f"{command} needle /db/c /db/a /db/b", prepare)
+    out = _lines(["c/9", *found, "b/6", "b/7", "b/8"])
+    assert said == (out, f"{command.split()[0]}: /db/a: {words}\n", 2)
+    assert db.most_open == 1
+
+
+@pytest.mark.parametrize(
+    "folder,key,kind",
+    [
+        ("/db", "", FileType.DIRECTORY),
+        ("/db/a", "a", FileType.DIRECTORY),
+        ("/db/a", "a", FileType.FILE),
+        ("/db/a", "a", None),
+    ],
+)
+async def test_passes_over_the_row_of_the_searched_folder(
+    command, folder, key, kind
+):
+    own = _row(key, kind or FileType.FILE)
+
+    def prepare(db, ws):
+        db.first = [FileEntry(own.path) if kind is None else own]
+
+    _, said = await _searched(f"{command} needle {folder}", prepare)
+    below = [name for name in WALKED if not key or name.startswith(f"{key}/")]
+    assert said == (_lines(below), "", 0)
+
+
+async def test_passes_over_rows_from_beside_the_searched_folder(command):
+    def prepare(db, ws):
+        db.first = [_row("a/1"), _row("c/9")]
+
+    _, said = await _searched(f"{command} needle /db/b", prepare)
+    assert said == (_lines(["b/6", "b/7", "b/8"]), "", 0)
+
+
+@pytest.mark.parametrize("at", [1, 5, 9, 12])
+async def test_leaves_a_file_written_meanwhile_to_the_next_search(command, at):
+    # The index's answer is a snapshot, so no write sends the walk to a
+    # listing.
+    def prepare(db, ws):
+        db._store.files["/dd"] = b"plain\n"
+
+        async def write(row):
+            if row != at:
+                return
+            await ws.vfs.write("/db/0", b"needle\n")
+            await ws.vfs.write("/db/zz", b"needle\n")
+            # The index named this one: its text is read as it is now.
+            await ws.vfs.write("/db/e", b"plain\n")
+
+        db.on_row = write
+
+    db, said = await _searched(
+        f"{command} needle /db", prepare, walk_limit=0, search_limit=100
+    )
+    assert said == (_lines([name for name in WALKED if name != "e"]), "", 0)
+    assert db.asked == ["/db"]
+    assert db.listed == []
+
+
+async def test_goes_on_while_a_loop_edits_the_files_it_finds(command):
+    line = (
+        f"{command} needle /db | while read f; do echo plain > $f; "
+        "echo $f; done"
+    )
+    db, said = await _searched(line, walk_limit=0, search_limit=100)
+    assert said == (_lines(WALKED), "", 0)
+    assert db.listed == []
+
+
+@pytest.mark.parametrize("other", ["e", "gone"])
+async def test_pages_one_folder_beside_another_path(command, other):
+    def prepare(db, ws):
+        for i in range(1000):
+            db._store.files[f"/a/f{i}{'x' * 200}"] = b"needle\n"
+
+    db, _ = await _searched(
+        f"{command} needle /db/a /db/{other} | head -n 1", prepare
+    )
+    assert db.sent < 1000
+
+
+@pytest.mark.parametrize("limit,code", [(12, 0), (11, 2)])
+async def test_counts_each_file_once_toward_a_search_limit(
+    command, limit, code
+):
+    _, said = await _searched(f"{command} needle /db", search_limit=limit)
+    assert (said[0], said[2]) == (_lines(WALKED[:limit]), code)
+
+
+@pytest.mark.parametrize("at", [5, 6, 9, 12])
+async def test_goes_on_with_its_answer_after_a_link_is_made(command, at):
+    def prepare(db, ws):
+        async def link(row):
+            if row == at:
+                await ws.shell("ln -s /db/a /link")
+                await ws.vfs.write("/db/zz", b"needle\n")
+
+        db.on_row = link
+
+    _, said = await _searched(f"{command} needle /db", prepare)
+    assert said == (_lines(WALKED), "", 0)
+
+
+async def test_reports_a_store_unmounted_between_pages(command):
+    unmounts = []
+
+    def prepare(db, ws):
+        async def unmount(row):
+            if row != 6:
+                return
+            # The unmount ends only once this search has let go of the store.
+            unmounts.append(asyncio.create_task(ws.unmount("/db")))
+            while any(mount.prefix == "/db/" for mount in ws.mounts()):
+                await asyncio.sleep(0)
+
+        db.on_row = unmount
+
+    _, said = await _searched(f"{command} needle /db", prepare)
+    await asyncio.gather(*unmounts)
+    err = f"{command.split()[0]}: /db: No such file or directory\n"
+    assert said == (_lines(WALKED[:4]), err, 2)
+
+
+async def test_closes_the_index_when_its_reader_leaves(command):
+    # Names long enough to fill the pipe, so the search waits on its reader.
+    def prepare(db, ws):
+        for i in range(1000):
+            db._store.files[f"/f{i}{'x' * 200}"] = b"needle\n"
+
+    db, said = await _searched(f"{command} needle /db | head -n 1", prepare)
+    assert said == (_lines(WALKED[:1]), "", 0)
+    assert db.sent < 1000
+
+
+async def test_closes_the_index_when_the_command_is_cancelled(command):
+    stop = asyncio.Event()
+
+    def prepare(db, ws):
+        async def cancel(row):
+            if row == 6:
+                stop.set()
+
+        db.on_row = cancel
+
+    with pytest.raises(MirageAbortError):
+        await _searched(f"{command} needle /db", prepare, cancel=stop)
+
+
+async def test_lets_go_of_a_folder_deleted_after_it_was_asked_for(
+    command, monkeypatch
+):
+    asked = asyncio.Event()
+
+    def prepare(db, ws):
+        async def note(row):
+            if db.asked[-1] == "/db/a":
+                asked.set()
+
+        db.on_row = note
+        mount = ws.registry.mount_for("/db")
+        observe = mount.observe_batch_hit
+        deleted = False
+
+        async def delete(path):
+            nonlocal deleted
+            await observe(path)
+            if deleted:
+                return
+            deleted = True
+            await asked.wait()
+            await ws.shell("rm -r /db/a")
+
+        monkeypatch.setattr(mount, "observe_batch_hit", delete)
+
+    db, said = await _searched(f"{command} needle /db/c /db/a /db/b", prepare)
+    assert said[0] == _lines(["c/9", "b/6", "b/7", "b/8"])
+    assert "/db/a" in said[1] and "No such file or directory" in said[1]
+    assert db.most_open == 1

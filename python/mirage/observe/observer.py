@@ -49,7 +49,7 @@ from mirage.observe.log_entry import (
     STDOUT_TRUNCATE,
     LogEntry,
 )
-from mirage.observe.record import OpRecord
+from mirage.observe.record import OpRecord, held_records
 from mirage.observe.store import ObserverStore, RAMObserverStore
 from mirage.utils.abort import ABORT_JOIN_SECONDS, run_abort_cleanup
 from mirage.utils.clock import Clock, SystemClock
@@ -555,7 +555,7 @@ class Observer:
 
         budget = YieldBudget()
         try:
-            for rec in op_records:
+            for rec in held_records(op_records):
                 await budget.run()
                 await stage(
                     LogEntry.from_op_record(rec, session, cwd, line),

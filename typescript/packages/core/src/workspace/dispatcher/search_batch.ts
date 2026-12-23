@@ -150,7 +150,12 @@ export class BatchCollector {
           try {
             next = await cursor.next()
           } catch (error) {
-            throw indexFailure(error)
+            // A stopped command or a full memory budget ends the whole command.
+            if (error instanceof MemoryExhausted || isAborting(error) || hasAborted(callerSignal()))
+              throw error
+            const message =
+              fsStrerror(error) ?? (error instanceof Error ? error.message : String(error))
+            throw new SearchIndexError(message, { cause: error })
           }
           if (next.done === true) {
             done = true
@@ -326,15 +331,6 @@ export class FileBatch {
   get coversTree(): boolean {
     return this.canPrune()
   }
-}
-
-/** What an index's failure tells the walk: that this folder's search ends here. A
- * stopped command or a full memory budget ends the whole command instead. */
-function indexFailure(error: unknown): unknown {
-  if (error instanceof MemoryExhausted || isAborting(error) || hasAborted(callerSignal()))
-    return error
-  const message = fsStrerror(error) ?? (error instanceof Error ? error.message : String(error))
-  return new SearchIndexError(message, { cause: error })
 }
 
 /** Holds a paged answer to its promise of unique paths in walk order. */

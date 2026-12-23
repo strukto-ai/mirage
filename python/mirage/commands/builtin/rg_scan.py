@@ -16,9 +16,11 @@ import asyncio
 import logging
 import posixpath
 from collections.abc import AsyncIterator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Protocol
 
+from mirage.commands.builtin.grep_pushdown import PagedTree
 from mirage.commands.builtin.rg_filetypes import FileTypes
 from mirage.commands.builtin.rg_glob import (
     DirRules,
@@ -31,7 +33,7 @@ from mirage.commands.builtin.rg_glob import (
     walk_candidate,
 )
 from mirage.commands.builtin.utils.links import LinkResolver
-from mirage.commands.builtin.utils.tree import Nested, depth_first
+from mirage.commands.builtin.utils.tree import Nested, depth_first, each_entry
 from mirage.commands.builtin.utils.types import AsyncReaddirFn
 from mirage.errors.classify import classify
 from mirage.errors.constants import WALK_ERRORS
@@ -325,6 +327,17 @@ class IgnoreReader(Protocol):
 _GIT_DIR = ".git"
 
 
+def _last_rule_name(sources: IgnoreSources) -> str:
+    """The last name, in walk order, that can hold a folder's rules
+    (``dir_rules``).
+
+    Args:
+        sources (IgnoreSources): which files the walk reads.
+    """
+    custom = (sources.custom or _GIT_DIR).split("/")[0]
+    return max(_GIT_DIR, ".gitignore", ".ignore", custom)
+
+
 def _joined(dir_: str, name: str) -> str:
     return f"/{name}" if dir_ == "/" else f"{dir_}/{name}"
 
@@ -525,6 +538,7 @@ async def walk_haystacks(
     logical_root: str | None = None,
     stack: IgnoreStack | None = None,
     whole: Callable[[str], bool] | None = None,
+    paged: PagedTree | None = None,
 ) -> AsyncIterator[Haystack]:
     """The files a walk of one directory operand searches, in walk order.
 
@@ -570,6 +584,8 @@ async def walk_haystacks(
             they are read already.
         whole (Callable | None): whether a directory the walk keeps is one
             entry, handed over instead of entered; None enters every one.
+        paged (PagedTree | None): the tree as a search index's pages name
+            it; None lists each folder with ``readdir_fn``.
     """
     if visit is not None and not visit(root):
         return
@@ -590,6 +606,7 @@ async def walk_haystacks(
         operand_index,
         visit,
         whole,
+        paged,
     )
     if stack is None and ignore is not None:
         stack = await root_stack(root, *ignore)
@@ -638,6 +655,8 @@ class _Walker:
         operand_index (int | None): index of this walk's operand.
         visit (Callable | None): whether to enter an effective path in this walk.
         whole (Callable | None): whether a kept directory is one entry.
+        paged (PagedTree | None): the operand's tree from a search index's
+            pages.
     """
 
     readdir_fn: AsyncReaddirFn
@@ -656,6 +675,7 @@ class _Walker:
     operand_index: int | None = None
     visit: Callable[[str], bool] | None = None
     whole: Callable[[str], bool] | None = None
+    paged: PagedTree | None = None
 
     async def rules(
         self,
@@ -759,11 +779,17 @@ class _Walker:
         if self.walk.max_depth is not None and depth >= self.walk.max_depth:
             return
         resolver = self.resolver if linked else None
+        paged = None if linked else self.paged
+        entries: list[str] = []
         try:
             if resolver is not None:
                 entries = await resolver.readdir(here)
-            else:
+            elif paged is None:
                 entries = await self.readdir_fn(here)
+            elif stack is not None:
+                entries = await paged.names_up_to(
+                    here, _last_rule_name(stack.sources)
+                )
         except WALK_ERRORS as exc:
             self.warn(walk_error_line(chain[0][1], exc, self.parallel))
             return
@@ -772,64 +798,69 @@ class _Walker:
         rules = await self.rules(
             respell_one(here, base, walked), entries, stack, chain[0][1]
         )
-        for entry in entries:
-            # box/dropbox readdir marks folders with a trailing slash.
-            child = entry.rstrip("/") or entry
-            shown = respell_one(child, base, shown_base)
-            ruled = respell_one(child, base, walked)
-            if self.is_link(child):
-                if self.follow:
-                    yield self.through(
-                        child, shown, depth, chain, rules, ruled
+        async with aclosing(
+            each_entry(entries) if paged is None else paged.children(here)
+        ) as named:
+            async for entry in named:
+                # box/dropbox readdir marks folders with a trailing slash.
+                child = entry.rstrip("/") or entry
+                shown = respell_one(child, base, shown_base)
+                ruled = respell_one(child, base, walked)
+                if self.is_link(child):
+                    if self.follow:
+                        yield self.through(
+                            child, shown, depth, chain, rules, ruled
+                        )
+                    continue
+                if self.visit is not None and not self.visit(child):
+                    continue
+                try:
+                    if resolver is not None:
+                        s = await resolver.stat(entry)
+                    else:
+                        s = await self.stat_fn(entry)
+                except WALK_ERRORS as exc:
+                    self.warn(
+                        walk_error_line(self.named(shown), exc, self.parallel)
                     )
-                continue
-            if self.visit is not None and not self.visit(child):
-                continue
-            try:
-                if resolver is not None:
-                    s = await resolver.stat(entry)
-                else:
-                    s = await self.stat_fn(entry)
-            except WALK_ERRORS as exc:
-                self.warn(
-                    walk_error_line(self.named(shown), exc, self.parallel)
+                    continue
+                name = posixpath.basename(child)
+                candidate = walk_candidate(shown, self.cwd)
+                is_dir = s.type == FileType.DIRECTORY
+                files = (
+                    Verdict.NONE
+                    if rules is None
+                    else rules.verdict(ruled, is_dir)
                 )
-                continue
-            name = posixpath.basename(child)
-            candidate = walk_candidate(shown, self.cwd)
-            is_dir = s.type == FileType.DIRECTORY
-            files = (
-                Verdict.NONE if rules is None else rules.verdict(ruled, is_dir)
-            )
-            if is_dir:
-                if self.boundary is not None and self.boundary(child):
+                if is_dir:
+                    if self.boundary is not None and self.boundary(child):
+                        continue
+                    if not self.walk.admits(candidate, name, True, files):
+                        continue
+                    if self.whole is None or not self.whole(child):
+                        yield self.below(
+                            child,
+                            base,
+                            shown_base,
+                            depth + 1,
+                            ((child, self.named(shown)), *chain),
+                            linked,
+                            rules,
+                            logical,
+                        )
+                        continue
+                elif s.type is not FileType.FILE or not self.walk.admits_file(
+                    candidate, name, s, files, child
+                ):
                     continue
-                if not self.walk.admits(candidate, name, True, files):
-                    continue
-                if self.whole is None or not self.whole(child):
-                    yield self.below(
-                        child,
-                        base,
-                        shown_base,
-                        depth + 1,
-                        ((child, self.named(shown)), *chain),
-                        linked,
-                        rules,
-                        logical,
-                    )
-                    continue
-            elif s.type is not FileType.FILE or not self.walk.admits_file(
-                candidate, name, s, files, child
-            ):
-                continue
-            yield Haystack(
-                child,
-                shown,
-                s,
-                resolver=resolver,
-                operand_index=self.operand_index,
-                logical=ruled if logical is not None else None,
-            )
+                yield Haystack(
+                    child,
+                    shown,
+                    s,
+                    resolver=resolver,
+                    operand_index=self.operand_index,
+                    logical=ruled if logical is not None else None,
+                )
 
     async def through(
         self,

@@ -129,6 +129,7 @@ from mirage.machine.sync.upper import MachineChanges
 from mirage.observe.context import (
     RecordingScope,
     command_records,
+    keep_record,
     record,
     recording_active,
     start_op,
@@ -626,7 +627,8 @@ async def _recorded(
                 return await pull, records
             finally:
                 if outer is not None:
-                    outer.extend(records)
+                    for rec in records:
+                        keep_record(outer, rec)
     finally:
         scope.close()
 
@@ -3298,6 +3300,18 @@ class MountEntry:
                                 continue
                             if name == "search_files":
                                 memory = search_budget or BatchCollector()
+                                if memory.page_files is not None:
+                                    # The index runs on each pull, after this
+                                    # call is gone.
+                                    return _wrap_stream(
+                                        memory.pages(
+                                            result,
+                                            kwargs["inline_bytes"],
+                                            memory.page_files,
+                                        ),
+                                        self.mount_id,
+                                        self.activity,
+                                    )
                                 return await memory.candidates(
                                     result, kwargs["inline_bytes"]
                                 )

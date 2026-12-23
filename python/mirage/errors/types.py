@@ -115,6 +115,13 @@ class GlobLimitError(Exception):
         )
 
 
+class SearchIndexError(Exception):
+    """A search index that failed, or broke its promise, while its answer
+    was read a page at a time. The search of that folder ends there, and
+    the command goes on to the next.
+    """
+
+
 class WalkLimitError(Exception):
     """A walk past its mount's ``walk_limit``. The message is the line
     the command prints where it stopped; grep and rg raise it to stop

@@ -37,6 +37,7 @@ from mirage.observe.context import (
     OpTimer,
     command_records,
     fresh_recorder,
+    keep_record,
     record,
 )
 from mirage.observe.record import OpLog, OpRecord, Recorder
@@ -551,7 +552,8 @@ class Files:
                 op ran in, None outside one.
         """
         if outer is not None:
-            outer.extend(mine)
+            for rec in mine:
+                keep_record(outer, rec)
         if own is None or not own.sink:
             return
         records = list(own.sink)
