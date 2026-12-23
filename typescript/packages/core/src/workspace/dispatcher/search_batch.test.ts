@@ -245,7 +245,7 @@ it.each([
       yield* rows
       await Promise.resolve()
     })()
-    for await (const page of collector.pages(stream, 1 << 20)) pages += page.length
+    for await (const page of collector.pages(stream, 1 << 20)) pages += page.rows.length
   })
   if (handed === rows.length) await drain
   else await expect(drain).rejects.toThrow(MemoryExhausted)
@@ -265,7 +265,7 @@ it.each([
           yield await Promise.resolve(hit(`/${folder}/${name}`, name, 'x'.repeat(1000)))
       })()
       const collector = new BatchCollector(1, held)
-      for await (const page of collector.pages(stream, 1 << 20)) pages += page.length
+      for await (const page of collector.pages(stream, 1 << 20)) pages += page.rows.length
     }
   })
   if (handed === 4) await drain
@@ -283,7 +283,6 @@ it('closes the cursor of pages closed before the first', async () => {
   const collector = new BatchCollector(1)
   await collector.pages(cursor, 1 << 20).return?.()
   expect(closed).toBe(1)
-  await collector.answered
 })
 
 it('ends a page once its rows hold a megabyte', async () => {
@@ -293,7 +292,7 @@ it('ends a page once its rows hold a megabyte', async () => {
   })()
   const pages: number[] = []
   const collector = new BatchCollector(9)
-  for await (const page of collector.pages(stream, 1 << 30)) pages.push(page.length)
+  for await (const page of collector.pages(stream, 1 << 30)) pages.push(page.rows.length)
   expect(pages).toEqual([2, 2, 1])
 })
 

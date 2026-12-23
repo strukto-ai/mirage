@@ -112,11 +112,15 @@ export class SearchRowsHeld {
   }
 }
 
+/** One page of an index's answer. */
+export interface SearchPage {
+  readonly rows: readonly FileEntry[]
+  /** Whether the index has sent all it has. */
+  readonly last: boolean
+}
+
 /** Validate and collect file rows within the command’s memory budget. */
 export class BatchCollector {
-  /** Settles once the index paged last has no more rows to send, or is closed. */
-  answered: Promise<void> = Promise.resolve()
-
   /**
    * @param pageFiles the most files one page may name; null collects the whole answer.
    * @param held what the command's other searches hold beside this one's rows.
@@ -147,32 +151,23 @@ export class BatchCollector {
    * Hand over a covering, ordered cursor a page at a time. Closing the pages
    * closes the cursor, even before the first is pulled.
    */
-  pages(stream: AsyncIterable<FileEntry>, allowance: number): AsyncIterableIterator<FileEntry[]> {
-    let finish = (): void => undefined
-    this.answered = new Promise((resolve) => {
-      finish = resolve
-    })
+  pages(stream: AsyncIterable<FileEntry>, allowance: number): AsyncIterableIterator<SearchPage> {
     const cursor = stream[Symbol.asyncIterator]()
-    return new OutputStream(this.eachPage(cursor, allowance, finish), async () => {
-      await closeQuietly(cursor)
-      finish()
-    })
+    return new OutputStream(this.eachPage(cursor, allowance), () => closeQuietly(cursor))
   }
 
-  /** The pages of a `cursor`; `finish` hears once it has sent all it has. */
   private async *eachPage(
     cursor: AsyncIterator<FileEntry>,
     allowance: number,
-    finish: () => void,
-  ): AsyncGenerator<FileEntry[]> {
+  ): AsyncGenerator<SearchPage> {
     const pageFiles = this.pageFiles ?? WALK_ROWS
     const budget = new YieldBudget(callerSignal())
-    let done = false
-    while (!done) {
-      const page: FileEntry[] = []
+    let last = false
+    while (!last) {
+      const rows: FileEntry[] = []
       let size = 0
       let files = 0
-      while (page.length < WALK_ROWS && files < pageFiles && size < SEARCH_PAGE_BYTES) {
+      while (rows.length < WALK_ROWS && files < pageFiles && size < SEARCH_PAGE_BYTES) {
         const pause = budget.run()
         if (pause !== undefined) await pause
         let next: IteratorResult<FileEntry>
@@ -182,7 +177,7 @@ export class BatchCollector {
           throw this.failure(error)
         }
         if (next.done === true) {
-          done = true
+          last = true
           break
         }
         let entry = candidate(next.value, allowance)
@@ -191,14 +186,13 @@ export class BatchCollector {
           entry = { ...entry, content: new Uint8Array(entry.content) }
         }
         const [row, bytes] = weighed(entry)
-        if (page.length === 0) this.held.turnPage()
+        if (rows.length === 0) this.held.turnPage()
         this.held.keepOnPage(bytes)
         size += bytes
-        page.push(row as FileEntry)
+        rows.push(row as FileEntry)
         if (entry.stat?.type !== FileType.DIRECTORY) files += 1
       }
-      if (done) finish()
-      if (page.length > 0) yield page
+      yield { rows, last }
     }
   }
 
@@ -372,23 +366,41 @@ export class PageOrder {
  * takes one away, and each is still admitted when it is read.
  */
 export class SearchCursor {
-  private page: FileBatch | null
+  private page: FileBatch | null = null
   /** The page's paths, and the place of the first one the walk has not taken. */
-  private names: readonly string[]
+  private names: readonly string[] = []
   private at = 0
   private folder: string | null = null
   private ended = false
+  private end = (): void => undefined
   private readonly order = new PageOrder()
+  /** Settles once the index has sent all it has, or is closed. */
+  readonly answered = new Promise<void>((resolve) => {
+    this.end = () => {
+      this.ended = true
+      resolve()
+    }
+  })
 
+  /** `hold` checks a page's rows and holds them for the walk. */
   constructor(
-    first: readonly FileEntry[],
-    private readonly pages: AsyncIterator<FileEntry[]>,
+    private readonly pages: AsyncIterator<SearchPage>,
     private readonly hold: (rows: readonly FileEntry[], after: PageOrder) => FileBatch | null,
-    /** Settles once the index has no more rows to send, or is closed. */
-    readonly answered: Promise<void> = Promise.resolve(),
-  ) {
-    this.page = hold(first, this.order)
-    this.names = [...(this.page?.paths ?? [])]
+  ) {}
+
+  /** Take the next page, the first before the walk begins. A failure closes the index. */
+  async turn(): Promise<void> {
+    try {
+      const next = await this.pages.next()
+      const { rows, last } = next.done === true ? { rows: [], last: true } : next.value
+      this.page = this.hold(rows, this.order)
+      this.names = [...(this.page?.paths ?? [])]
+      this.at = 0
+      if (last) this.end()
+    } catch (error) {
+      await this.close()
+      throw error
+    }
   }
 
   /** Whether the first page named nothing. */
@@ -417,16 +429,7 @@ export class SearchCursor {
   }
 
   private async peek(): Promise<string | null> {
-    while (this.head === null && !this.ended) {
-      const next = await this.pages.next()
-      if (next.done === true) {
-        this.ended = true
-        break
-      }
-      this.page = this.hold(next.value, this.order)
-      this.names = [...(this.page?.paths ?? [])]
-      this.at = 0
-    }
+    while (this.head === null && !this.ended) await this.turn()
     return this.head
   }
 
@@ -465,7 +468,7 @@ export class SearchCursor {
   }
 
   async close(): Promise<void> {
-    this.ended = true
     await closeQuietly(this.pages)
+    this.end()
   }
 }

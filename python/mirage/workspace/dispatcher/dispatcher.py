@@ -246,6 +246,7 @@ from mirage.workspace.dispatcher.search_batch import (
     FileBatch,
     PageOrder,
     SearchCursor,
+    SearchPage,
     walk_place,
 )
 from mirage.workspace.dispatcher.stream import (
@@ -2581,7 +2582,7 @@ class Dispatcher:
             [],
             Awaitable[
                 list[FileEntry | MissingPathError]
-                | AsyncIterator[list[FileEntry]]
+                | AsyncIterator[SearchPage]
                 | None
             ],
         ],
@@ -2661,19 +2662,11 @@ class Dispatcher:
         if isinstance(collector, BatchCollector) and not isinstance(
             result, list
         ):
-            # A paged answer hands over its first page here and the rest to
-            # its cursor.
-            try:
-                collector.cursor = SearchCursor(
-                    await anext(result, []),
-                    result,
-                    functools.partial(self._held_batch, answer),
-                    collector.answered,
-                )
-                return collector.cursor
-            except BaseException:
-                await close_quietly(result)
-                raise
+            collector.cursor = SearchCursor(
+                result, functools.partial(self._held_batch, answer)
+            )
+            await collector.cursor.turn()
+            return collector.cursor
         if self._namespace.try_mount_for(scope) is not mount:
             return None
         return self._held_batch(answer, cast(list[Any], result))

@@ -210,7 +210,13 @@ import {
   XATTR_OPS,
 } from './constants.ts'
 import { type HeldFile, READ_AHEAD_BYTES, READ_AHEAD_HELD, ReadBatch } from './read_batch.ts'
-import { BatchCollector, FileBatch, type PageOrder, SearchCursor } from './search_batch.ts'
+import {
+  BatchCollector,
+  FileBatch,
+  type PageOrder,
+  SearchCursor,
+  type SearchPage,
+} from './search_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -2092,22 +2098,16 @@ export class Dispatcher {
       covering,
       policyGeneration,
     }
-    // A paged answer hands over its first page here and the rest to its cursor.
-    const ask = async (): Promise<{
-      rows: (FileEntry | MissingPathError)[] | null
-      pages: AsyncIterator<FileEntry[]> | null
-    }> => {
-      const found = await collect()
-      if (found === null || Array.isArray(found))
-        return { rows: found as FileEntry[] | null, pages: null }
-      const pages = (found as AsyncIterable<FileEntry[]>)[Symbol.asyncIterator]()
-      const first = await pages.next()
-      return { rows: first.done === true ? [] : first.value, pages }
+    let result = await collect()
+    if (result !== null && !Array.isArray(result)) {
+      // A paged answer is a snapshot, which no write makes stale.
+      const pages = (result as AsyncIterable<SearchPage>)[Symbol.asyncIterator]()
+      const cursor = new SearchCursor(pages, (rows, after) => this.heldBatch(answer, rows, after))
+      await cursor.turn()
+      return cursor
     }
-    let found = await ask()
     if (
-      found.rows !== null &&
-      found.pages === null &&
+      result !== null &&
       !explicit &&
       changes.reachedSince(count, [scope]) &&
       this.policies.generation === policyGeneration &&
@@ -2122,30 +2122,15 @@ export class Dispatcher {
       // which costs one search where the walk reads every file, as long as
       // the search is still admitted as it was (no policy, hide or mount
       // changed since) and no file policy applies to the session now, which
-      // a fresh search would have to answer to. A paged answer is a snapshot,
-      // which no write makes stale.
+      // a fresh search would have to answer to.
       count = changes.count
       links = this.namespace.symlinkTargets()
-      found = await ask()
+      result = await collect()
     }
     answer.count = count
     answer.links = links
-    const { rows: result, pages } = found
-    if (pages !== null && result !== null) {
-      try {
-        return new SearchCursor(
-          result as FileEntry[],
-          pages,
-          (rows, after) => this.heldBatch(answer, rows, after),
-          collector instanceof BatchCollector ? collector.answered : undefined,
-        )
-      } catch (err) {
-        await closeQuietly(pages)
-        throw err
-      }
-    }
     if (result === null || this.namespace.tryMountFor(scope) !== mount) return null
-    return this.heldBatch(answer, result)
+    return this.heldBatch(answer, result as (FileEntry | MissingPathError)[])
   }
 
   /**

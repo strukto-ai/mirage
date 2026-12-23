@@ -25,6 +25,7 @@ from collections.abc import (
     Set,
 )
 from dataclasses import dataclass
+from functools import partial
 from typing import cast
 
 from mirage.cache.index.config import row_json
@@ -141,6 +142,19 @@ class SearchRowsHeld:
         check_memory(self._whole + sum(self._pages))
 
 
+@dataclass(frozen=True, slots=True)
+class SearchPage:
+    """One page of an index's answer.
+
+    Args:
+        rows (list[FileEntry]): the rows.
+        last (bool): whether the index has sent all it has.
+    """
+
+    rows: list[FileEntry]
+    last: bool
+
+
 class BatchCollector:
     """Validate and collect file rows within the command’s memory budget.
 
@@ -158,9 +172,6 @@ class BatchCollector:
     ) -> None:
         self.page_files = page_files
         self._held = SearchRowsHeld() if held is None else held
-        # Set once the index paged last has no more rows to send, or is
-        # closed.
-        self.answered = asyncio.Event()
         # The answer handed over in pages, for the command to close if it is
         # stopped before it gets it.
         self.cursor: SearchCursor | None = None
@@ -181,7 +192,7 @@ class BatchCollector:
 
     def pages(
         self, stream: AsyncIterator[FileEntry], allowance: int
-    ) -> AsyncIterator[list[FileEntry]]:
+    ) -> AsyncIterator[SearchPage]:
         """Hand over a covering, ordered cursor a page at a time. Closing
         the pages closes the cursor, even before the first is pulled.
 
@@ -189,47 +200,32 @@ class BatchCollector:
             stream (AsyncIterator[FileEntry]): the backend's search result.
             allowance (int): maximum bytes to retain across all candidates.
         """
-        answered = self.answered = asyncio.Event()
-        rows = aiter(stream)
-
-        async def close() -> None:
-            await close_quietly(rows)
-            answered.set()
-
-        pages = self._each_page(rows, allowance, answered)
+        cursor = aiter(stream)
+        pages = cast(AsyncIterator[bytes], self._each_page(cursor, allowance))
         return cast(
-            AsyncIterator[list[FileEntry]],
-            OutputStream(cast(AsyncIterator[bytes], pages), close),
+            AsyncIterator[SearchPage],
+            OutputStream(pages, partial(close_quietly, cursor)),
         )
 
     async def _each_page(
-        self,
-        rows: AsyncIterator[FileEntry],
-        allowance: int,
-        answered: asyncio.Event,
-    ) -> AsyncIterator[list[FileEntry]]:
-        """The pages of a cursor.
-
-        Args:
-            rows (AsyncIterator[FileEntry]): the cursor.
-            allowance (int): maximum bytes to retain across all candidates.
-            answered (asyncio.Event): set once it has sent all it has.
-        """
+        self, cursor: AsyncIterator[FileEntry], allowance: int
+    ) -> AsyncIterator[SearchPage]:
         page_files = WALK_ROWS if self.page_files is None else self.page_files
         budget = YieldBudget()
-        while not answered.is_set():
-            page: list[FileEntry] = []
+        last = False
+        while not last:
+            rows: list[FileEntry] = []
             size = files = 0
             while (
-                len(page) < WALK_ROWS
+                len(rows) < WALK_ROWS
                 and files < page_files
                 and size < SEARCH_PAGE_BYTES
             ):
                 await budget.run()
                 try:
-                    found = await anext(rows)
+                    found = await anext(cursor)
                 except StopAsyncIteration:
-                    answered.set()
+                    last = True
                     break
                 except Exception as exc:
                     raise self.failure(exc)
@@ -237,18 +233,17 @@ class BatchCollector:
                 if entry.content is not None:
                     allowance -= len(entry.content)
                 row, weight = _weighed(entry)
-                if not page:
+                if not rows:
                     self._held.turn_page()
                 self._held.keep_on_page(weight)
                 size += weight
-                page.append(cast(FileEntry, row))
+                rows.append(cast(FileEntry, row))
                 if (
                     entry.stat is None
                     or entry.stat.type is not FileType.DIRECTORY
                 ):
                     files += 1
-            if page:
-                yield page
+            yield SearchPage(rows, last)
 
     async def candidates(
         self, stream: AsyncIterator[FileEntry], allowance: int
@@ -467,40 +462,44 @@ class SearchCursor:
     read.
 
     Args:
-        first (Sequence[FileEntry]): the first page's rows.
-        pages (AsyncIterator[list[FileEntry]]): the pages after it.
-        hold (Callable): holds a page's rows for the walk.
-        answered (asyncio.Event): set once the index has no more rows to
-            send, or is closed.
+        pages (AsyncIterator[SearchPage]): the index's pages.
+        hold (Callable): checks a page's rows and holds them for the walk.
     """
 
     def __init__(
         self,
-        first: Sequence[FileEntry],
-        pages: AsyncIterator[list[FileEntry]],
+        pages: AsyncIterator[SearchPage],
         hold: Callable[[Sequence[FileEntry], PageOrder], FileBatch | None],
-        answered: asyncio.Event,
     ) -> None:
-        self.answered = answered
+        # Set once the index has sent all it has, or is closed.
+        self.answered = asyncio.Event()
         self._pages = pages
         self._hold = hold
         self._order = PageOrder()
+        self._page: FileBatch | None = None
         # The page's paths, and the place of the first the walk has not taken.
         self._names: tuple[str, ...] = ()
         self._at = 0
         self._folder: str | None = None
-        self._ended = False
-        self._turn(first)
 
     @property
     def empty(self) -> bool:
         """Whether the first page named nothing."""
         return not self._names
 
-    def _turn(self, rows: Sequence[FileEntry]) -> None:
-        self._page = self._hold(rows, self._order)
+    async def turn(self) -> None:
+        """Take the next page, the first before the walk begins. A failure
+        closes the index."""
+        try:
+            page = await anext(self._pages, SearchPage([], True))
+            self._page = self._hold(page.rows, self._order)
+        except BaseException:
+            await self.aclose()
+            raise
         self._names = () if self._page is None else tuple(self._page.paths)
         self._at = 0
+        if page.last:
+            self.answered.set()
 
     def batch_for(self, path: PathSpec) -> FileBatch | None:
         """The page holding ``path``, None for a file the ordinary reads
@@ -529,12 +528,8 @@ class SearchCursor:
     async def _head(self) -> str | None:
         """The next path the walk has to take, from the next page once this
         one is done."""
-        while self._at == len(self._names) and not self._ended:
-            rows = await anext(self._pages, None)
-            if rows is None:
-                self._ended = True
-            else:
-                self._turn(rows)
+        while self._at == len(self._names) and not self.answered.is_set():
+            await self.turn()
         return self._names[self._at] if self._at < len(self._names) else None
 
     async def names_up_to(self, folder: str, last: str) -> list[str]:
@@ -583,5 +578,5 @@ class SearchCursor:
 
     async def aclose(self) -> None:
         """Close the index's stream."""
-        self._ended = True
         await close_quietly(self._pages)
+        self.answered.set()

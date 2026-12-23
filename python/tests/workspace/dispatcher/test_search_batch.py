@@ -259,7 +259,7 @@ async def test_counts_every_page_a_search_still_holds(fits, handed) -> None:
     async def drain() -> None:
         nonlocal pages
         async for page in BatchCollector(1).pages(_rows(*rows), 1 << 20):
-            pages += len(page)
+            pages += len(page.rows)
 
     budget = MemoryBudget(fits * _ROW_BYTES, lambda: 0)
     if handed == len(rows):
@@ -282,7 +282,7 @@ async def test_counts_the_pages_of_the_folder_before(fits, handed) -> None:
             rows = [hit(f"/{folder}/{n}", n, b"x" * 1000) for n in "12"]
             collector = BatchCollector(1, held)
             async for page in collector.pages(_rows(*rows), 1 << 20):
-                pages += len(page)
+                pages += len(page.rows)
 
     # These paths are a few bytes shorter than the row weighed above.
     budget = MemoryBudget(fits * _ROW_BYTES, lambda: 0)
@@ -312,7 +312,6 @@ async def test_closes_the_cursor_of_pages_closed_before_the_first() -> None:
     pages = collector.pages(Cursor(), 1 << 20)
     await close_quietly(pages)
     assert len(closed) == 1
-    assert collector.answered.is_set()
 
 
 @pytest.mark.asyncio
@@ -320,7 +319,7 @@ async def test_ends_a_page_once_its_rows_hold_a_megabyte() -> None:
     half = b"x" * (SEARCH_PAGE_BYTES // 2)
     stream = _rows(*(hit(f"/{n}", n, half) for n in "12345"))
     pages = BatchCollector(9).pages(stream, 1 << 30)
-    assert [len(page) async for page in pages] == [2, 2, 1]
+    assert [len(page.rows) async for page in pages] == [2, 2, 1]
 
 
 @pytest.mark.asyncio
