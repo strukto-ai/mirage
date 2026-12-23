@@ -614,18 +614,23 @@ function regexExtract(source: Arg, pattern: Arg): Value {
   return m.group(m.groupCount() > 0 ? 1 : 0)
 }
 
-// The replacement is JavaScript's: $1 is a group, $& the match and $$ a dollar.
+// The replacement is JavaScript's: $1 or $01 is a group, $10 the tenth where there
+// is one, $& the match and $$ a dollar.
 function regexReplace(source: Arg, pattern: Arg, by: Arg): string {
   const [s, replacement] = [text(source), text(by)]
   const m = matcherOf(source, pattern)
   let out = ''
   let from = 0
   while (m.find()) {
-    const filled = replacement.replace(/\$([$&]|\d)/g, (whole, ref: string) => {
+    const filled = replacement.replace(/\$([$&]|\d\d?)/g, (whole, ref: string) => {
       if (ref === '$') return '$'
       if (ref === '&') return m.group(0) ?? ''
-      const at = Number(ref)
-      return at < 1 || at > m.groupCount() ? whole : (m.group(at) ?? '')
+      const digits = [ref, ref.slice(0, 1)].find(
+        (d) => Number(d) >= 1 && Number(d) <= m.groupCount(),
+      )
+      return digits === undefined
+        ? whole
+        : (m.group(Number(digits)) ?? '') + ref.slice(digits.length)
     })
     out += s.slice(from, m.start()) + filled
     from = m.end()

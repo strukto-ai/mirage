@@ -1709,6 +1709,24 @@ async function liveWrites(): Promise<void> {
     const one = fieldsOf((await http(`${url}/${a}`)).body).Next ?? null
     const two = fieldsOf((await http(`${url}/${b}`)).body).Prev ?? null
     eq('a link outlives the next record of its batch', [one, two], [[b], [a]])
+
+    const [from = '', to = ''] = await rows(
+      ['put 1', 'put 2'].map((Name) => ({ fields: { Name } })),
+    )
+    const put = await send('PUT', {
+      records: [
+        { id: from, fields: { Name: 'put 1', Next: [to] } },
+        { id: to, fields: { Name: 'put 2' } },
+      ],
+    })
+    eq(
+      'PUT clears a link that an earlier record of its batch made',
+      [
+        put.status,
+        ...list(obj(put.body).records).map((r) => fieldsOf(r).Next ?? fieldsOf(r).Prev ?? null),
+      ],
+      [200, null, null],
+    )
     for (const [name, order] of [
       [
         'L1',
@@ -1899,13 +1917,15 @@ async function formulaFields(): Promise<void> {
       },
     },
   ]
-  // The Features rows stand in the reverse of the order they were created in.
+  // The Features rows stand in the reverse of the order they were created in, and
+  // the fourth was made in the second of the fifth, later by its milliseconds.
   world.records = list(world.records).map((row) => {
     const record = obj(row)
     if (record.tableId !== FEATURES) return record
     const summary = { state: 'generated', value: 'Search', isStale: false }
     const cells = { ...obj(record.fields), ...(record.id === F(1) && { 'Name summary': summary }) }
-    return { ...record, fields: cells, seq: 9 - Number(record.seq) }
+    const late = record.id === F(4) && { createdTime: '2026-04-05T09:00:00.900Z' }
+    return { ...record, ...late, fields: cells, seq: 9 - Number(record.seq) }
   })
   // The Features table gains the formula fields after its own and trades its
   // views for two; every other table keeps its rows.

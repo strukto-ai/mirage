@@ -331,9 +331,8 @@ function byId(a: RecordRow, b: RecordRow): number {
 // view or not: by the second a record was created in, then by its id, never the
 // row order a view shows (2026-12-23).
 function byCreation(rows: readonly RecordRow[]): RecordRow[] {
-  return [...rows].sort(
-    (a, b) => Date.parse(a.createdTime) - Date.parse(b.createdTime) || byId(a, b),
-  )
+  const second = (r: RecordRow): number => Math.floor(Date.parse(r.createdTime) / 1000)
+  return [...rows].sort((a, b) => second(a) - second(b) || byId(a, b))
 }
 
 // A listing under way: its records' ids in order, and the fields it shows.

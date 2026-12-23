@@ -198,12 +198,12 @@ function syncInverse(
 
 // The cells a write changes, undefined to clear one, validated but not applied.
 // They are no whole record: a link in the same request may change another cell
-// of it first. PUT clears every writable field the request leaves out.
+// of it first. PUT clears every writable field the request leaves out, also one
+// that such a link fills.
 function prepare(b: Batch, before: JsonObject, fields: JsonObject, destructive: boolean): Changes {
   const changes: Changes = {}
-  for (const key of destructive ? Object.keys(before) : []) {
-    const field = fieldById(b.table, key)
-    if (field === undefined || !COMPUTED.has(field.type)) changes[key] = undefined
+  for (const field of destructive ? b.table.fields : []) {
+    if (!COMPUTED.has(field.type)) changes[field.id] = undefined
   }
   for (const [key, value] of Object.entries(fields)) {
     const field = fieldByRef(b.table, key) ?? refuse(unknownField(key))
