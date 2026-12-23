@@ -54,6 +54,7 @@ class PagedRAM extends RAMVFS {
   open = 0
   mostOpen = 0
   sent = 0
+  onAsk: (folder: string) => unknown = () => undefined
   onRow: (row: number) => unknown = () => undefined
   first: FileEntry[] = []
   extra: FileEntry[] = []
@@ -63,9 +64,10 @@ class PagedRAM extends RAMVFS {
     return super.readdir(...args)
   }
 
-  override searchFiles(scope: PathSpec): Promise<AsyncIterable<FileEntry>> {
+  override async searchFiles(scope: PathSpec): Promise<AsyncIterable<FileEntry>> {
     this.asked.push(scope.virtual)
-    return Promise.resolve(this.hits(scope))
+    await this.onAsk(scope.virtual)
+    return this.hits(scope)
   }
 
   private async *hits(scope: PathSpec): AsyncIterable<FileEntry> {
@@ -169,14 +171,23 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
     ['a driver error', new DriverError('connection reset'), 'connection reset'],
     ['a type error', new TypeError('fetch failed'), 'fetch failed'],
     ['a filesystem error', eacces('/db/a'), 'Permission denied'],
+    ['an abort of its own', new DOMException('client gave up', 'AbortError'), 'client gave up'],
   ])('goes on to the next folder when the index of one fails with %s', async (_, error, words) => {
+    // Row 0 fails when asked, before any row.
     for (const [at, found] of [
+      [0, []],
       [1, []],
       [5, ['a/1', 'a/2', 'a/sub/3', 'a/sub/4']],
     ] as const) {
       const { db, said } = await searched(`${command} needle /db/c /db/a /db/b`, (each) => {
+        const fail = (row: number, folder: string) => {
+          if (row === at && folder === '/db/a') throw error
+        }
+        each.onAsk = (folder) => {
+          fail(0, folder)
+        }
         each.onRow = (row) => {
-          if (row === at && each.asked.at(-1) === '/db/a') throw error
+          fail(row, String(each.asked.at(-1)))
         }
       })
       const all = ['c/9', ...found, 'b/6', 'b/7', 'b/8']

@@ -3285,14 +3285,19 @@ class MountEntry:
                                     if room is None
                                     else min(requested, room),
                                 )
-                            result = await self._run(
-                                name,
-                                fn,
-                                scope,
-                                args,
-                                kwargs,
-                                handed,
-                            )
+                            try:
+                                result = await self._run(
+                                    name,
+                                    fn,
+                                    scope,
+                                    args,
+                                    kwargs,
+                                    handed,
+                                )
+                            except Exception as exc:
+                                if search_budget is None:
+                                    raise
+                                raise search_budget.failure(exc)
                             handed = None
                             if result is None:
                                 continue
@@ -3303,9 +3308,7 @@ class MountEntry:
                                     # call is gone.
                                     return _wrap_stream(
                                         memory.pages(
-                                            result,
-                                            kwargs["inline_bytes"],
-                                            memory.page_files,
+                                            result, kwargs["inline_bytes"]
                                         ),
                                         self.mount_id,
                                         self.activity,

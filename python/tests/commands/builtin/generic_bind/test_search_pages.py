@@ -79,6 +79,9 @@ class PagedRAM(RAMVFS):
         self.first: list[FileEntry] = []
         self.extra: list[FileEntry] = []
 
+    def on_ask(self, folder: str) -> None:
+        return None
+
     async def on_row(self, row: int) -> None:
         return None
 
@@ -86,8 +89,12 @@ class PagedRAM(RAMVFS):
         self.listed.append(path.virtual)
         return await super().readdir(path)
 
-    async def search_files(self, scope, query, *, controls):
+    def search_files(self, scope, query, *, controls):
         self.asked.append(scope.virtual)
+        self.on_ask(scope.virtual)
+        return self._hits(scope)
+
+    async def _hits(self, scope):
         self.open += 1
         self.most_open = max(self.most_open, self.open)
         try:
@@ -204,17 +211,23 @@ async def test_keeps_what_came_before_a_failure_between_pages(
 
 @pytest.mark.parametrize("error,words", FAILURES)
 @pytest.mark.parametrize(
-    "at,found", [(1, []), (5, ["a/1", "a/2", "a/sub/3", "a/sub/4"])]
+    "at,found", [(0, []), (1, []), (5, ["a/1", "a/2", "a/sub/3", "a/sub/4"])]
 )
 async def test_goes_on_to_the_next_folder_when_the_index_of_one_fails(
     command, error, words, at, found
 ):
     def prepare(db, ws):
-        async def fail(row):
+        # Row 0 fails when asked, before any row.
+        def fail_ask(folder):
+            if at == 0 and folder == "/db/a":
+                raise error
+
+        async def fail_row(row):
             if row == at and db.asked[-1] == "/db/a":
                 raise error
 
-        db.on_row = fail
+        db.on_ask = fail_ask
+        db.on_row = fail_row
 
     db, said = await _searched(f"{command} needle /db/c /db/a /db/b", prepare)
     out = _lines(["c/9", *found, "b/6", "b/7", "b/8"])

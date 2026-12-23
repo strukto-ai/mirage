@@ -164,16 +164,32 @@ class BatchCollector:
         # stopped before it gets it.
         self.cursor: SearchCursor | None = None
 
+    def failure(self, exc: Exception) -> Exception:
+        """What a failure of the index becomes. Read in pages, it ends the
+        search of its folder alone, unless the command was stopped or its
+        memory is full.
+
+        Args:
+            exc (Exception): what the index raised.
+        """
+        if (
+            self.page_files is None
+            or isinstance(exc, MemoryExhausted)
+            or is_aborting(exc)
+        ):
+            return exc
+        return SearchIndexError(fs_strerror(exc) or str(exc))
+
     async def pages(
-        self, stream: AsyncIterator[FileEntry], allowance: int, page_files: int
+        self, stream: AsyncIterator[FileEntry], allowance: int
     ) -> AsyncIterator[list[FileEntry]]:
         """Hand over a covering, ordered cursor a page at a time.
 
         Args:
             stream (AsyncIterator[FileEntry]): the backend's search result.
             allowance (int): maximum bytes to retain across all candidates.
-            page_files (int): the most files one page may name.
         """
+        page_files = WALK_ROWS if self.page_files is None else self.page_files
         answered = self.answered = asyncio.Event()
         budget = YieldBudget()
         rows = aiter(stream)
@@ -193,15 +209,7 @@ class BatchCollector:
                         answered.set()
                         break
                     except Exception as exc:
-                        # A stopped command or a full memory budget ends the
-                        # whole command.
-                        if isinstance(exc, MemoryExhausted) or is_aborting(
-                            exc
-                        ):
-                            raise
-                        raise SearchIndexError(
-                            fs_strerror(exc) or str(exc)
-                        ) from exc
+                        raise self.failure(exc)
                     entry = _candidate(found, allowance)
                     if entry.content is not None:
                         allowance -= len(entry.content)

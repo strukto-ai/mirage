@@ -256,7 +256,7 @@ async def test_counts_every_page_a_search_still_holds(fits, handed) -> None:
 
     async def drain() -> None:
         nonlocal pages
-        async for page in BatchCollector().pages(_rows(*rows), 1 << 20, 1):
+        async for page in BatchCollector(1).pages(_rows(*rows), 1 << 20):
             pages += len(page)
 
     budget = MemoryBudget(fits * _ROW_BYTES, lambda: 0)
@@ -279,7 +279,7 @@ async def test_counts_the_pages_of_the_folder_before(fits, handed) -> None:
         for folder in ("a", "b"):
             rows = [hit(f"/{folder}/{n}", n, b"x" * 1000) for n in "12"]
             collector = BatchCollector(1, held)
-            async for page in collector.pages(_rows(*rows), 1 << 20, 1):
+            async for page in collector.pages(_rows(*rows), 1 << 20):
                 pages += len(page)
 
     # These paths are a few bytes shorter than the row weighed above.
@@ -296,7 +296,7 @@ async def test_counts_the_pages_of_the_folder_before(fits, handed) -> None:
 async def test_ends_a_page_once_its_rows_hold_a_megabyte() -> None:
     half = b"x" * (SEARCH_PAGE_BYTES // 2)
     stream = _rows(*(hit(f"/{n}", n, half) for n in "12345"))
-    pages = BatchCollector(9).pages(stream, 1 << 30, 9)
+    pages = BatchCollector(9).pages(stream, 1 << 30)
     assert [len(page) async for page in pages] == [2, 2, 1]
 
 
@@ -309,12 +309,12 @@ async def test_counts_whole_and_paged_answers_together(first, second) -> None:
     held = SearchRowsHeld()
 
     async def take(kind: str) -> None:
-        collector = BatchCollector(None, held)
+        collector = BatchCollector(None if kind == "whole" else 9, held)
         stream = _rows(*(hit(f"/{n}", n, b"x" * 1000) for n in "12"))
         if kind == "whole":
             await collector.candidates(stream, 1 << 20)
         else:
-            assert [page async for page in collector.pages(stream, 1 << 20, 9)]
+            assert [page async for page in collector.pages(stream, 1 << 20)]
 
     async def both() -> None:
         await take(first)

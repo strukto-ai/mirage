@@ -2016,7 +2016,12 @@ export class MountEntry {
             ? Math.max(0, Math.min(requested, memoryRoom() ?? requested))
             : 0
         }
-        const result = await this.run(name, call, scope, args, kwargs, index, found)
+        let result: unknown
+        try {
+          result = await this.run(name, call, scope, args, kwargs, index, found)
+        } catch (error) {
+          throw searchBudget instanceof BatchCollector ? searchBudget.failure(error) : error
+        }
         found = null
         if (result === null || result === undefined) continue
         if (level) {
@@ -2037,7 +2042,6 @@ export class MountEntry {
             const pages = memory.pages(
               result as AsyncIterable<FileEntry>,
               Number(kwargs.inline_bytes),
-              memory.pageFiles,
             )
             const framed = withCaller(pages, currentCaller()) as AsyncIterable<unknown>
             return this.activity.hold(withEgress(framed as AsyncIterable<Uint8Array>))

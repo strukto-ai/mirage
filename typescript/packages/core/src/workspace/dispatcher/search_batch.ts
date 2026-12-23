@@ -14,8 +14,8 @@
 
 import { rowJson } from '../../cache/index/config.ts'
 import { callerSignal } from '../../context/session_context.ts'
-import { fsStrerror, isAborting, MissingPathError } from '../../errors/fs.ts'
-import { SearchIndexError } from '../../errors/types.ts'
+import { fsStrerror, MissingPathError } from '../../errors/fs.ts'
+import { CommandTimeoutError, SearchIndexError } from '../../errors/types.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { checkMemory, memoryBudget, memoryRoom } from '../../io/memory.ts'
 import { closeQuietly } from '../../io/stream.ts'
@@ -125,12 +125,25 @@ export class BatchCollector {
     private readonly held = new SearchRowsHeld(),
   ) {}
 
+  /**
+   * What a failure of the index becomes. Read in pages, it ends the search of
+   * its folder alone, unless the command was stopped or its memory is full.
+   */
+  failure(error: unknown): unknown {
+    if (
+      this.pageFiles === null ||
+      error instanceof MemoryExhausted ||
+      error instanceof CommandTimeoutError ||
+      hasAborted(callerSignal())
+    )
+      return error
+    const message = fsStrerror(error) ?? (error instanceof Error ? error.message : String(error))
+    return new SearchIndexError(message, { cause: error })
+  }
+
   /** Hand over a covering, ordered cursor a page at a time. */
-  async *pages(
-    stream: AsyncIterable<FileEntry>,
-    allowance: number,
-    pageFiles: number,
-  ): AsyncGenerator<FileEntry[]> {
+  async *pages(stream: AsyncIterable<FileEntry>, allowance: number): AsyncGenerator<FileEntry[]> {
+    const pageFiles = this.pageFiles ?? WALK_ROWS
     let finish = (): void => undefined
     this.answered = new Promise((resolve) => {
       finish = resolve
@@ -150,12 +163,7 @@ export class BatchCollector {
           try {
             next = await cursor.next()
           } catch (error) {
-            // A stopped command or a full memory budget ends the whole command.
-            if (error instanceof MemoryExhausted || isAborting(error) || hasAborted(callerSignal()))
-              throw error
-            const message =
-              fsStrerror(error) ?? (error instanceof Error ? error.message : String(error))
-            throw new SearchIndexError(message, { cause: error })
+            throw this.failure(error)
           }
           if (next.done === true) {
             done = true

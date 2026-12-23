@@ -239,14 +239,14 @@ it.each([
   const rows = Array.from({ length: 9 }, (_, i) =>
     hit(`/db/${String(i)}`, String(i), 'x'.repeat(1000)),
   )
-  const collector = new BatchCollector()
+  const collector = new BatchCollector(1)
   let pages = 0
   const drain = runWithMemory(new MemoryBudget(fits * 1250 + 500, () => 0), async () => {
     const stream = (async function* () {
       yield* rows
       await Promise.resolve()
     })()
-    for await (const page of collector.pages(stream, 1 << 20, 1)) pages += page.length
+    for await (const page of collector.pages(stream, 1 << 20)) pages += page.length
   })
   if (handed === rows.length) await drain
   else await expect(drain).rejects.toThrow(MemoryExhausted)
@@ -266,7 +266,7 @@ it.each([
           yield await Promise.resolve(hit(`/${folder}/${name}`, name, 'x'.repeat(1000)))
       })()
       const collector = new BatchCollector(1, held)
-      for await (const page of collector.pages(stream, 1 << 20, 1)) pages += page.length
+      for await (const page of collector.pages(stream, 1 << 20)) pages += page.length
     }
   })
   if (handed === 4) await drain
@@ -281,7 +281,7 @@ it('ends a page once its rows hold a megabyte', async () => {
   })()
   const pages: number[] = []
   const collector = new BatchCollector(9)
-  for await (const page of collector.pages(stream, 1 << 30, 9)) pages.push(page.length)
+  for await (const page of collector.pages(stream, 1 << 30)) pages.push(page.length)
   expect(pages).toEqual([2, 2, 1])
 })
 
@@ -293,14 +293,14 @@ it.each([
   const held = new SearchRowsHeld()
   await runWithMemory(new MemoryBudget(3500, () => 0), async () => {
     const take = async (kind: string) => {
-      const collector = new BatchCollector(null, held)
+      const collector = new BatchCollector(kind === 'whole' ? null : 9, held)
       const stream = (async function* () {
         for (const name of ['1', '2'])
           yield await Promise.resolve(hit(`/${name}`, name, 'x'.repeat(1000)))
       })()
       if (kind === 'whole') return collector.candidates(stream, 1 << 20)
       const pages = []
-      for await (const page of collector.pages(stream, 1 << 20, 9)) pages.push(page)
+      for await (const page of collector.pages(stream, 1 << 20)) pages.push(page)
       return pages
     }
     await take(kinds[0])
