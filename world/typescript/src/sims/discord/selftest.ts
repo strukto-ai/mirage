@@ -16,6 +16,7 @@ import { deepStrictEqual } from 'node:assert'
 import { start } from '../../engine/index.ts'
 import type { JsonValue, Started } from '../../engine/index.ts'
 import { discordSim } from './sim.ts'
+import { check, passed } from '../../testkit.ts'
 
 const AUTH = { Authorization: 'Bot selftest-token' }
 const GUILD_ID = '100000000000000001'
@@ -25,15 +26,6 @@ const EMPTY_CH = '200000000000000003'
 const FUTURE_CH = '200000000000000004'
 const OPEN_MSG_WITH_ATT = '1510972430745600000'
 const FUTURE_MSG = '1600000000000000000'
-
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`discord selftest failed: ${name} ${detail}`)
-}
 
 async function api(
   base: string,
@@ -644,7 +636,7 @@ async function main(): Promise<void> {
     await checkLastMessageId(started)
     await checkSearchAclAndErrorOrder(started.endpoint)
     await checkAttachmentResolutionAndRanges(started.endpoint)
-    process.stdout.write(`discord selftest: ${String(checks)} checks passed\n`)
+    passed('discord')
   } finally {
     await started.close()
   }

@@ -198,30 +198,26 @@ export function epochOfLocal(seconds: number, zone: Zone): number {
   return Math.floor(at.getTime() / 1000)
 }
 
-// Inverse of epochToIso; a naive stamp (no Z/offset, e.g. a `touch -t`
-// overlay time) is read as UTC so this matches the Python isoToEpoch. JS
-// interprets an offset-less date-time as local, so append Z when absent.
-// Truncated to whole seconds to mirror epochToIso.
+// Inverse of epochToIso, floored to whole seconds to mirror it; NaN when the
+// text is no date.
 export function isoToEpoch(iso: string): number {
-  const text = /(Z|[+-]\d\d:?\d\d)$/.test(iso) ? iso : `${iso}Z`
-  return Math.floor(Date.parse(text) / 1000)
+  return Math.floor(isoTimestamp(iso) ?? Number.NaN)
 }
 
 /** A stat's modification time in epoch seconds, null where it holds no date. */
 export function statEpoch(modified: string | null): number | null {
-  if (modified === null || modified === '') return null
-  const epoch = isoToEpoch(modified)
-  return Number.isNaN(epoch) ? null : epoch
+  const seconds = isoTimestamp(modified)
+  return seconds === null ? null : Math.floor(seconds)
 }
 
-// A date the user typed, as an epoch second, or null when it is not a date at
-// all. Mirrors Python's isoTimestamp: an offset-less stamp is read as UTC and
-// anything unparseable is null rather than NaN, so a caller can tell "not a
-// date" from "the epoch".
+// A date as an epoch second, or null when it is not a date at all, so a caller
+// can tell "not a date" from "the epoch". Mirrors Python's iso_timestamp: a
+// stamp that names no zone is UTC. JS reads a date-time like that as local, so
+// it gets a Z; a bare date is UTC already, and JavaScriptCore refuses a Z on it.
 export function isoTimestamp(value: string | null | undefined): number | null {
   if (value === undefined || value === null || value === '') return null
-  const text = /(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`
-  const ms = Date.parse(text)
+  const asIs = /^\d{4}-\d\d-\d\d$|(Z|[+-]\d\d:?\d\d)$/.test(value)
+  const ms = Date.parse(asIs ? value : `${value}Z`)
   return Number.isNaN(ms) ? null : ms / 1000
 }
 

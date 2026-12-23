@@ -14,7 +14,7 @@
 
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue, SQLOutputValue, StatementSync } from 'node:sqlite'
-import { tablesOf } from './schema.ts'
+import { quoted, tablesOf } from './schema.ts'
 import type { Column, Table } from './schema.ts'
 
 /**
@@ -88,10 +88,6 @@ export function bytes(value: Uint8Array | null): [number, Uint8Array | null] {
 
 /** A column value as a write takes it: a boolean is stored as 0 or 1. */
 export type Cell = SQLInputValue | boolean | undefined
-
-function quoted(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`
-}
 
 // How one column is read back: a TEXT through its bytes, a BIGINT through its
 // text, a BOOLEAN from 0 or 1, anything else as SQLite answers it.

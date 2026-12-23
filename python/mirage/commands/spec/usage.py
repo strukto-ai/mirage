@@ -93,8 +93,7 @@ def operand_exit_code(cmd_name: str) -> int:
 # refusal as a read one (`sed -i` on a read-only backend raises
 # PermissionError and is exit 1, not 4). EACCES on a genuine read is the
 # one case this leaves at 1 where GNU would answer the command's code;
-# that is the safe side to err on, and it is what the executor already
-# did before the tables existed. A command that knows it was opening an
+# that is the safe side to err on. A command that knows it was opening an
 # input asks ``input_fail_exit_code`` instead.
 _READ_FAIL_ERRORS = (
     FileNotFoundError,

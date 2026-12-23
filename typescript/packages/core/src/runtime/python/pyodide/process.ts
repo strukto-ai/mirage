@@ -5,7 +5,7 @@ import { classify } from '../../../errors/index.ts'
 import type { Context } from '../../../commands/config.ts'
 import { currentCaller } from '../../../context/session_context.ts'
 import { SIGKILL, SIGSTOP } from '../../../shell/constants.ts'
-import { PipeClosed } from '../../../shell/errors.ts'
+import { PipeClosed } from '../../../io/errors.ts'
 import { PathSpec } from '../../../types.ts'
 import { decodeBase64, encodeBase64 } from '../../../utils/base64.ts'
 

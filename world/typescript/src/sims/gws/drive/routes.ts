@@ -24,14 +24,15 @@ import type { JsonObj } from '../wire/json.ts'
 import type { Schema } from '../wire/fields.ts'
 import { FOLDER_MIME } from '../wire/mime.ts'
 import {
-  NOT_FOUND,
   driveError,
   fileNotFound,
   googleError,
   header,
+  invalidArgument,
   isReply,
   media,
   noContent,
+  NOT_FOUND,
 } from '../wire/reply.ts'
 import { among, demoteOwner, may, notAllowed } from './access.ts'
 import { createDriveItem, deleteTree, freshId, isWellFormedId, pushRevision } from './item.ts'
@@ -76,8 +77,8 @@ import {
 } from './schema.ts'
 import type { GwsCtx } from '../wire/route.ts'
 
-// The old sim spelled a resource id `[^/:]+`, so a path whose id half holds
-// an in-segment verb matched no route rather than being read as an id.
+// A resource id holds no colon, so a path whose id half holds an in-segment
+// verb matches no route rather than being read as an id.
 const ID: RouteOpts = { classes: { id: 'id' } }
 const ID_WRITE: RouteOpts = { classes: { id: 'id' }, write: true }
 const FILE_WRITE: RouteOpts = { write: true, driveFilesOnly: true }
@@ -349,7 +350,7 @@ function createFile(ctx: GwsCtx): Reply {
   // which is the only reason that method is useful.
   const pinned = asStr(body.id)
   if (pinned !== undefined && !isWellFormedId(pinned)) {
-    return googleError(400, 'Invalid file id.', 'INVALID_ARGUMENT')
+    return invalidArgument('Invalid file id.')
   }
   if (pinned !== undefined && (ctx.db.files.has(pinned) || ctx.db.drives.has(pinned))) {
     return googleError(409, 'A file with that id already exists.', 'ALREADY_EXISTS')

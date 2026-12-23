@@ -18,9 +18,14 @@ import { SecretsError } from './errors.ts'
 import { OnePasswordConfig } from './config.ts'
 import {
   TOKEN_VAR,
+  fieldsFromItem,
+  findItemId,
+  findVaultId,
+  parseOpRef,
   readOnepassword,
   serviceAccountToken,
   type OnePasswordClient,
+  type OnePasswordItem,
 } from './onepassword.ts'
 
 // The SDK's reads themselves are node's tests (packages/node), through
@@ -34,6 +39,84 @@ const client: OnePasswordClient = {
     get: () => Promise.resolve({ fields: [{ title: 'credential', value: 'xoxb' }], notes: '' }),
   },
 }
+
+function item(fields: OnePasswordItem['fields'], notes = ''): OnePasswordItem {
+  return { fields, notes }
+}
+
+describe('parseOpRef', () => {
+  it.each<[string, [string, string, string]]>([
+    ['op://mirage/SLACK_BOT_TOKEN', ['mirage', 'SLACK_BOT_TOKEN', '']],
+    ['op://mirage/tok/credential', ['mirage', 'tok', 'credential']],
+    ['op://mirage/aws/keys/access_key_id', ['mirage', 'aws', 'access_key_id']],
+  ])('%s splits to %j', (ref, [vault, item, field]) => {
+    expect(parseOpRef(ref)).toEqual({ vault, item, field })
+  })
+
+  it.each<[string, RegExp]>([
+    ['', /needs a ref/],
+    ['mirage/tok', /op:\/\/ url/],
+    ['op://mirage', /a vault and an item/],
+    ['op://mirage/', /a vault and an item/],
+    ['op:///tok', /a vault and an item/],
+  ])('refuses %s', (ref, message) => {
+    expect(() => parseOpRef(ref)).toThrow(SecretsError)
+    expect(() => parseOpRef(ref)).toThrow(message)
+  })
+})
+
+describe('fieldsFromItem', () => {
+  it('keys every labelled field by its label', () => {
+    expect(
+      fieldsFromItem(
+        item([
+          { title: 'username', value: 'u' },
+          { title: 'credential', value: 'shh' },
+        ]),
+      ),
+    ).toEqual({ username: 'u', credential: 'shh' })
+  })
+
+  it('folds the note in as notesPlain', () => {
+    expect(fieldsFromItem(item([{ title: 'credential', value: 'shh' }], 'hi'))).toEqual({
+      credential: 'shh',
+      notesPlain: 'hi',
+    })
+  })
+
+  it('skips an unlabelled field', () => {
+    expect(
+      fieldsFromItem(
+        item([
+          { title: '', value: 'x' },
+          { title: 'credential', value: 'shh' },
+        ]),
+      ),
+    ).toEqual({ credential: 'shh' })
+  })
+
+  it('keeps a __proto__ field as an own property', () => {
+    // Keyed assignment would run the prototype setter and leave no own
+    // property, so a `key: __proto__` would report the field missing;
+    // python's dict keeps the label like any other.
+    const fields = fieldsFromItem(item([{ title: '__proto__', value: 'shh' }]))
+    expect(Object.hasOwn(fields, '__proto__')).toBe(true)
+    expect(fields.__proto__).toBe('shh')
+  })
+
+  it('keeps a notesPlain field over the note', () => {
+    expect(
+      fieldsFromItem(item([{ title: 'notesPlain', value: 'from-field' }], 'from-note')),
+    ).toEqual({ notesPlain: 'from-field' })
+  })
+})
+
+describe('findVaultId and findItemId', () => {
+  it('report the name they could not match', async () => {
+    await expect(findVaultId(client, 'gone')).rejects.toThrow(/vault 'gone' not found/)
+    await expect(findItemId(client, 'v1', 'gone')).rejects.toThrow(/item 'gone' not found/)
+  })
+})
 
 describe('readOnepassword', () => {
   it('resolves a field ref as itself, and an item ref as its fields', async () => {

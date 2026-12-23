@@ -14,8 +14,8 @@
 
 from enum import Enum
 
-from mirage.io.stream import discard_io, discard_streams, drain, materialize
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.stream import discard_io, discard_streams, drain
+from mirage.io.types import ByteSource, IOResult, materialize
 
 
 class BarrierPolicy(Enum):

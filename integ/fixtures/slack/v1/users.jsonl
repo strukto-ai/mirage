@@ -8,7 +8,7 @@
 {"id":"U13","name":"jack","realName":"Jack Jones","email":"jack@kestrel.example.com"}
 {"id":"U14","name":"kara","realName":"Kara King","email":"kara@kestrel.example.com"}
 {"id":"U16","name":"mia","realName":"Mia Moore","email":"mia@kestrel.example.com"}
-{"id":"U17","name":"noah","realName":"Noah Nguyen","email":"noah@kestrel.example.com"}
+{"id":"U17","name":"noah","realName":"Noah Nguyen","email":"noah@kestrel.example.com","displayName":"Noah N.","tz":"Asia/Kolkata","isAdmin":true}
 {"id":"U6","name":"erin","realName":"Erin Evans","email":"erin@kestrel.example.com","deleted":true}
 {"id":"U9","name":"frank","realName":"Frank Foster","email":"frank@kestrel.example.com","deleted":true}
 {"id":"U10","name":"grace","realName":"Grace Green","email":"grace@kestrel.example.com","deleted":true}

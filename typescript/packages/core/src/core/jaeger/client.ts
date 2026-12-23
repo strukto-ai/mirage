@@ -16,7 +16,7 @@ import type { JsonObject } from '../../types.ts'
 import { asObject, records, stringOf } from '../../utils/records.ts'
 import type { JaegerConfig } from '../../vfs/jaeger/config.ts'
 import { apiRequest, buildUrl } from '../api/client.ts'
-import { ApiError } from '../api/errors.ts'
+import { ApiError, errorBody } from '../api/errors.ts'
 
 const TRACE_ID_RE = /^[0-9a-f]{16}$|^[0-9a-f]{32}$/i
 
@@ -44,15 +44,11 @@ export interface JaegerTransport {
 }
 
 function errorOf(response: Response, text: string): JaegerApiError {
-  const fallback = `Jaeger API error: HTTP ${String(response.status)}`
-  let body: unknown
-  try {
-    body = JSON.parse(text)
-  } catch {
-    return new JaegerApiError(fallback, response.status)
-  }
-  const error = asObject(asObject(body).error)
-  return new JaegerApiError(stringOf(error, 'message') || fallback, response.status)
+  const message = stringOf(asObject(errorBody(text).error), 'message')
+  return new JaegerApiError(
+    message || `Jaeger API error: HTTP ${String(response.status)}`,
+    response.status,
+  )
 }
 
 export class HttpJaegerTransport implements JaegerTransport {

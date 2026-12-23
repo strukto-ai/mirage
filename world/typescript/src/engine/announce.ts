@@ -15,7 +15,7 @@
 import { advertiseHost, authorityHost } from './bind.ts'
 import type { Announce } from './types.ts'
 
-export const ANNOUNCE_SUFFIX = '_URL'
+const ANNOUNCE_SUFFIX = '_URL'
 
 // The runners strip this prefix off the sim's first stdout line to learn the
 // endpoint, so it is one regex in one place rather than a per-service literal.

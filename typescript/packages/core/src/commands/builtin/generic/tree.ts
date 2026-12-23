@@ -653,8 +653,6 @@ interface Drawing {
   unopened: number
 }
 
-// One directory's own entries, in the order they are drawn. Mirrors Python's
-// `_open_dir`.
 /** The mount roots on a directory reached through a followed link, named as
  * the walk draws them, null for one that was not. A mount holds where the link
  * leads, not at the name it is drawn under. They only mark a boundary: such an
@@ -671,6 +669,8 @@ function linkedMounts(treeOpts: TreeOpts, directory: string): string[] | null {
   )
 }
 
+// One directory's own entries, in the order they are drawn. Mirrors Python's
+// `_open_dir`.
 async function openDir(
   readdir: ReaddirFn<[p: PathSpec, nofollow?: boolean, limit?: number]>,
   stat: StatFn,
@@ -1349,6 +1349,7 @@ export async function treeGeneric(
   stat: (p: PathSpec) => Promise<FileStat>,
   read: ReadStreamFn | null = null,
   reads: SiblingReads | null = null,
+  statPath: ReturnType<typeof vfsStatPath> = vfsStatPath(ctx.vfs),
 ): Promise<CommandFnResult> {
   const utf8 = utf8Locale(ctx.env)
   const flags: TreeFlags = {
@@ -1386,7 +1387,6 @@ export async function treeGeneric(
           }),
         ]
   const readdirPath = vfsReaddirPath(ctx.vfs)
-  const statPath = vfsStatPath(ctx.vfs)
   const links = linksOf(ctx)
   const treeOpts: TreeOpts = {
     flags,

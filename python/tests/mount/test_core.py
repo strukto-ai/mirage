@@ -208,15 +208,16 @@ async def test_a_sync_hands_back_each_landing_that_failed():
     small = await core.open("/small.txt", creating)
     await core.write("/big.bin", b"x" * 50, 0, big)
     await core.write("/small.txt", b"ok", 0, small)
-    ((fh, path, err),) = await core.sync()
-    assert (fh, path, strerror_of(err)) == (
-        big,
-        "/big.bin",
-        "Disk quota exceeded",
-    )
+    ((path, err),) = await core.sync()
+    assert (path, strerror_of(err)) == ("/big.bin", "Disk quota exceeded")
     assert await ws.vfs.read("/small.txt") == b"ok"
     with pytest.raises(OSError):
         await core.release(big)
+    # A release's failure its caller keeps is told once, and not again for
+    # a handle a sync already named.
+    core.lose(big, path, err)
+    core.lose(small, "/small.txt", err)
+    assert await core.sync() == [("/small.txt", err)]
     assert await core.sync() == []
 
 

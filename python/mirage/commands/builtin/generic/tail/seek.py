@@ -1,7 +1,7 @@
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing
-from typing import Any, Callable
+from typing import Any
 
 from mirage.commands.builtin.generic.tail.constants import MAX_WINDOW
 from mirage.commands.builtin.generic.tail.types import TailCounts

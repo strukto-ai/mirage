@@ -12,16 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-# This layer reports what the server said and never decides whether that is an
-# error: curl treats a 404 as a successful transfer (exit 0, body on stdout)
-# while wget treats it as exit 8, so the status has to reach the command. An
-# earlier version called raise_for_status() here, which made both tools fail on
-# any 4xx and leaked httpx's exception text (complete with a documentation URL)
-# onto stderr.
-
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -34,7 +28,13 @@ from mirage.commands.builtin.utils.cookie import (
     cookie_value,
     same_origin,
 )
-from mirage.io.stream import prime_stream
+from mirage.io.stream import (
+    OutputStream,
+    close_quietly,
+    counted,
+    ensure_stream,
+    prime_stream,
+)
 from mirage.io.types import ByteSource
 
 DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -119,11 +119,28 @@ async def http_request(
     cookies: CookieJar | None = None,
     stream: bool = False,
 ) -> HttpResponse:
-    # A None timeout is no deadline at all (curl's `--max-time 0`), which
-    # is what httpx spells it as too. `verify=False` is curl's -k: the
-    # server's certificate is not checked. `stream` hands the final body
-    # over as it arrives instead of holding all of it first, so a download
-    # costs one chunk of memory however large it is.
+    """Send a request and answer what the server said, never deciding
+    whether that is an error: curl treats a 404 as a successful transfer
+    (exit 0, body on stdout) while wget treats it as exit 8, so the
+    status has to reach the command.
+
+    Args:
+        url (str): where to send it.
+        method (str): the request's method.
+        headers (dict[str, str] | None): the only headers sent.
+        data (bytes | None): the request's body.
+        timeout (float | None): seconds before it is given up; None is
+            no deadline at all (curl's ``--max-time 0``).
+        follow_redirects (bool): follow each hop, kept in ``history``.
+        verify (bool): False skips the check of the server's
+            certificate (curl's -k).
+        form_data (dict[str, str] | None): a form sent as the body.
+        cookies (CookieJar | None): the jar every hop sends from and
+            keeps the Set-Cookie headers in.
+        stream (bool): hand the final body over as it arrives instead
+            of holding all of it first, so a download costs one chunk
+            of memory however large it is.
+    """
     host, port = _endpoint(url)
     started = time.monotonic()
     event_hooks: dict[str, list[Any]] = {}
@@ -250,3 +267,27 @@ async def http_get(
         follow_redirects=follow_redirects,
         stream=stream,
     )
+
+
+def delivered(
+    resp: HttpResponse, received: list[int], cut: list[HttpConnectError]
+) -> OutputStream:
+    """A response's body as it arrives, counted. A transfer that breaks off
+    keeps what came, as curl's and wget's output does. Closing the body
+    lets the connection go, whether or not it was ever read.
+
+    Args:
+        resp (HttpResponse): the final response.
+        received (list[int]): one slot, the body bytes read so far.
+        cut (list[HttpConnectError]): takes the failure that cut the
+            transfer short, which the status reports once it ends.
+    """
+
+    async def body() -> AsyncIterator[bytes]:
+        try:
+            async for chunk in counted(ensure_stream(resp.body), received):
+                yield chunk
+        except HttpConnectError as exc:
+            cut.append(exc)
+
+    return OutputStream(body(), partial(close_quietly, resp.body), paced=True)

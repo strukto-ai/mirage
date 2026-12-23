@@ -14,6 +14,7 @@
 
 import { sleep } from '../../utils/abort.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
+import { asObject, stringOf } from '../../utils/records.ts'
 import {
   apiRequest,
   headerDelay,
@@ -21,7 +22,7 @@ import {
   type ApiRequestOptions,
   type RetryPolicy,
 } from '../api/client.ts'
-import { ApiError } from '../api/errors.ts'
+import { ApiError, errorBody } from '../api/errors.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { graphApi } from './config.ts'
 import { MAX_BACKOFF, RETRY_STATUSES } from './constants.ts'
@@ -70,16 +71,12 @@ function policy(config: ReturnType<typeof resolveMsGraphConfig>): RetryPolicy {
 }
 
 function graphErrorOf(method: string, url: string, response: Response, text: string): GraphError {
-  let code = 'unknownError'
-  let message = `${method} ${url}`
-  try {
-    const payload = JSON.parse(text) as { error?: { code?: unknown; message?: unknown } }
-    if (typeof payload.error?.code === 'string') code = payload.error.code
-    if (typeof payload.error?.message === 'string') message = payload.error.message
-  } catch {
-    message = `${method} ${url}`
-  }
-  return new GraphError(response.status, code, message)
+  const error = asObject(errorBody(text).error)
+  return new GraphError(
+    response.status,
+    stringOf(error, 'code') || 'unknownError',
+    stringOf(error, 'message') || `${method} ${url}`,
+  )
 }
 
 // Graph answers 204 and the odd empty 200 for calls that worked; the caller

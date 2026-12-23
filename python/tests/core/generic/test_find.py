@@ -21,7 +21,7 @@ from mirage.core.generic.find import (
     folder_test,
     walk_find,
 )
-from mirage.core.generic.types import FindArgs
+from mirage.core.generic.types import Empty, FindArgs, Type
 from mirage.io.yield_budget import YIELD_CALLS
 from mirage.types import FileStat, FileType, PathSpec
 
@@ -168,7 +168,7 @@ async def test_a_run_ends_before_empty_lists_a_directory(
         PathSpec.from_str_path("/"),
         readdir=readdir,
         stat=_empty_file_or_root,
-        args=FindArgs(empty=True, depth_first=depth_first),
+        args=FindArgs(tree=Empty(), depth_first=depth_first),
     ):
         seen.append((run, list(listed)))
 
@@ -188,7 +188,7 @@ async def test_a_run_holds_at_most_run_rows():
             PathSpec.from_str_path("/"),
             readdir=readdir,
             stat=_file_or_root,
-            args=FindArgs(type="f"),
+            args=FindArgs(tree=Type("f")),
         )
     ]
 

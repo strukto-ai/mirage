@@ -274,6 +274,17 @@ it('renders the ISO and format time styles', () => {
   expect(styledTime(null, 'long-iso')).toBe('1970-01-01 00:00')
 })
 
+it('reads a time that names no zone as UTC, wherever the host runs', () => {
+  const saved = process.env.TZ
+  process.env.TZ = 'America/Los_Angeles'
+  try {
+    expect(styledTime('2001-09-09T01:46:40', 'long-iso')).toBe('2001-09-09 01:46')
+  } finally {
+    if (saved === undefined) delete process.env.TZ
+    else process.env.TZ = saved
+  }
+})
+
 // --author repeats the owner after the group, and -Z adds a security context
 // no backend reports, `?`, as GNU ls 9.7 prints one it cannot read.
 it('carries the author and context columns', () => {

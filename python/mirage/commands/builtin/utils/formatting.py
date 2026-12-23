@@ -39,7 +39,6 @@ from mirage.types import (
     LsTimeKind,
 )
 from mirage.utils.clock import system_now
-from mirage.utils.dates import iso_timestamp
 from mirage.utils.stat_view import (
     ALL_MODE_BITS,
     BLOCK_UNIT,
@@ -211,7 +210,8 @@ def ls_mode_string(s: FileStat) -> str:
 
 
 def _parse_when(modified: str | None) -> datetime | None:
-    """A stat timestamp as an aware UTC datetime, None when unreadable.
+    """A stat timestamp as an aware datetime, None when unreadable; one
+    with no offset is UTC.
 
     Args:
         modified (str | None): the ISO timestamp, None when unknown.
@@ -219,10 +219,27 @@ def _parse_when(modified: str | None) -> datetime | None:
     if not modified:
         return None
     try:
-        text = modified.replace("Z", "+00:00")
-        return datetime.fromisoformat(text).astimezone(timezone.utc)
+        when = datetime.fromisoformat(modified)
     except (ValueError, TypeError):
         return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when
+
+
+def _on_clock(when: datetime, zone: tzinfo | None) -> datetime:
+    """A moment on ``zone``'s clock, UTC's when None; one the zone would
+    carry past year 9999 keeps the clock it came with.
+
+    Args:
+        when (datetime): the moment, aware.
+        zone (tzinfo | None): the zone the command's ``TZ`` names.
+    """
+    try:
+        return when.astimezone(zone or timezone.utc)
+    except OverflowError as exc:
+        logger.debug("%s does not fit a datetime in %s: %s", when, zone, exc)
+        return when
 
 
 def _is_recent(when: float, *, find_rule: bool) -> bool:
@@ -262,10 +279,7 @@ def _ls_time_string(
     dt = _parse_when(modified)
     if dt is None:
         return constants.EPOCH_LS_TIME
-    try:
-        dt = dt.astimezone(zone)
-    except OverflowError as exc:
-        logger.debug("%s does not fit a datetime in %s: %s", dt, zone, exc)
+    dt = _on_clock(dt, zone)
     month = constants.MONTHS[dt.month - 1]
     day = f"{dt.day:>2}"
     if _is_recent(dt.timestamp(), find_rule=find_rule):
@@ -300,23 +314,12 @@ def full_iso_time(modified: str | None, zone: tzinfo | None = None) -> str:
         modified (str | None): the ISO timestamp, None when unknown.
         zone (tzinfo | None): the zone the command's ``TZ`` names.
     """
-    stamp = _EPOCH
-    digits = ""
-    if modified and iso_timestamp(modified) is not None:
-        stamp = datetime.fromisoformat(modified)
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=timezone.utc)
-        match = _FRACTION.search(modified)
-        digits = match.group(1) if match else ""
-    whole = stamp.replace(microsecond=0)
-    try:
-        whole = whole.astimezone(zone or timezone.utc)
-    except OverflowError as exc:
-        logger.debug(
-            "%s does not fit a datetime in %s: %s", modified, zone, exc
-        )
-    fraction = digits.ljust(9, "0")[:9]
-    return gnu_strftime(whole, f"%Y-%m-%d %H:%M:%S.{fraction} %z")
+    when = _parse_when(modified)
+    nanoseconds = 0 if when is None else nanoseconds_of(modified)
+    return gnu_strftime(
+        _on_clock(when or _EPOCH, zone),
+        f"%Y-%m-%d %H:%M:%S.{nanoseconds:09d} %z",
+    )
 
 
 def context_time(modified: str | None, zone: tzinfo | None = None) -> str:
@@ -327,19 +330,8 @@ def context_time(modified: str | None, zone: tzinfo | None = None) -> str:
         modified (str | None): the ISO timestamp, None when unknown.
         zone (tzinfo | None): the zone the command's ``TZ`` names.
     """
-    stamp = _EPOCH
-    if modified and iso_timestamp(modified) is not None:
-        stamp = datetime.fromisoformat(modified)
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=timezone.utc)
-    whole = stamp.replace(microsecond=0)
-    try:
-        whole = whole.astimezone(zone or timezone.utc)
-    except OverflowError as exc:
-        logger.debug(
-            "%s does not fit a datetime in %s: %s", modified, zone, exc
-        )
-    return gnu_strftime(whole, "%a %b %e %H:%M:%S %Y")
+    when = _on_clock(_parse_when(modified) or _EPOCH, zone)
+    return gnu_strftime(when, "%a %b %e %H:%M:%S %Y")
 
 
 def styled_time(
@@ -364,11 +356,7 @@ def styled_time(
         return _ls_time_string(modified, zone=zone)
     if style == "full-iso":
         return full_iso_time(modified, zone)
-    dt = _parse_when(modified) or _EPOCH
-    try:
-        dt = dt.astimezone(zone)
-    except OverflowError as exc:
-        logger.debug("%s does not fit a datetime in %s: %s", dt, zone, exc)
+    dt = _on_clock(_parse_when(modified) or _EPOCH, zone)
     if style == "long-iso":
         return gnu_strftime(dt, "%Y-%m-%d %H:%M")
     recent = _is_recent(dt.timestamp(), find_rule=False)

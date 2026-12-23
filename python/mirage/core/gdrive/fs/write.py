@@ -13,14 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import posixpath
-from collections.abc import AsyncIterator
 
 from mirage.accessor.gdrive import GDriveAccessor
 from mirage.core.gdrive.fingerprint import NATIVE_RESOURCE_TYPES
 from mirage.core.gdrive.fs.readdir import live_row, stat_from_item
 from mirage.core.gdrive.resolve import eacces_on_denied, parent_folder
 from mirage.errors.fs import eacces, eisdir
-from mirage.io.stream import close_quietly, ensure_stream
+from mirage.io.stream import close_quietly, counted, ensure_stream
 from mirage.io.types import ByteSource
 from mirage.observe.context import record, start_op
 from mirage.types import FileStat, FileType, PathSpec
@@ -51,14 +50,8 @@ async def write(
     """
     virtual = path.virtual
     key = path.vfs_path
-    size = 0
-
-    async def counted() -> AsyncIterator[bytes]:
-        nonlocal size
-        async for part in ensure_stream(data):
-            size += len(part)
-            yield part
-
+    size = [0]
+    body = counted(ensure_stream(data), size)
     try:
         if not key:
             raise eisdir(virtual)
@@ -76,15 +69,15 @@ async def write(
             raise eacces(virtual)
         if entry is not None:
             reply = await drive.update_file_content(
-                entry.extra["file_id"], counted()
+                entry.extra["file_id"], body
             )
         else:
             parent_id, _ = await parent_folder(accessor, path, parent)
             reply = await drive.upload_file(
-                posixpath.basename(key), parent_id, counted()
+                posixpath.basename(key), parent_id, body
             )
     finally:
         await close_quietly(data)
     token = upload_token(reply, stat_from_item, virtual)
-    record("write", virtual, "gdrive", size, timer, fingerprint=token)
+    record("write", virtual, "gdrive", size[0], timer, fingerprint=token)
     return stat_from_item(reply) if isinstance(reply, dict) else None

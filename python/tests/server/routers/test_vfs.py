@@ -10,8 +10,8 @@ from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FileTooLargeError, FsCondition, StaleWriteError
 from mirage.server.app import build_app
 from mirage.server.routers import vfs
+from mirage.types import Effect
 from mirage.vfs.call import vfs_call
-from mirage.vfs.types import Effect
 
 
 @pytest.mark.asyncio

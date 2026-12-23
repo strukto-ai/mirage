@@ -55,7 +55,8 @@ from mirage.workspace.agent.io_text import (
     replace_text,
 )
 from mirage.workspace.files import Files, path_mode
-from mirage.workspace.mount.registry import DEV_PREFIX, MountEntry
+from mirage.workspace.mount.mount import MountEntry
+from mirage.workspace.mount.registry import DEV_PREFIX
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.catalog import ToolEntry, search_tools, sources
 from mirage.workspace.tools.constants import (

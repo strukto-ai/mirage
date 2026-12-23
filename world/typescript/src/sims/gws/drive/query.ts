@@ -20,13 +20,13 @@ import { storedParent } from './parents.ts'
 import { pdfText } from './pdf.ts'
 import { colleague } from './resource.ts'
 
-export interface QueryClause {
+interface QueryClause {
   field: string
   op: string
   value: string
 }
 
-export function unescapeQ(value: string): string {
+function unescapeQ(value: string): string {
   let out = ''
   for (let i = 0; i < value.length; i += 1) {
     if (value[i] === '\\' && i + 1 < value.length) {
@@ -201,7 +201,7 @@ export function matchQuery(st: GwsState, item: DriveItem, query: QueryExpression
 // Doc's text across every tab, a Sheet's cell values, a deck's slide text, and
 // an uploaded file's bytes.
 // Case-insensitive, the way the real search index answers.
-export function fullTextOf(st: GwsState, item: DriveItem): string {
+function fullTextOf(st: GwsState, item: DriveItem): string {
   const parts: string[] = [item.name, item.description]
   const doc = st.docs.get(item.id)
   if (doc !== undefined) parts.push(docPlainText(doc))

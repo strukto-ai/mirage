@@ -4,10 +4,11 @@ from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
     Awaitable,
+    Callable,
     Mapping,
 )
 from contextlib import aclosing
-from typing import Any, Callable
+from typing import Any
 
 from mirage.commands.builtin.generic.tail.types import TailFlags
 from mirage.commands.builtin.utils.constants import STDIN_HEADER_NAME
@@ -21,8 +22,13 @@ from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.fs import enoent, fs_strerror
 from mirage.execution.process.session import SessionProcesses
 from mirage.io.cooperative import chunks
-from mirage.io.stream import OutputStream, close_quietly, slice_stream
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.stream import (
+    OutputStream,
+    close_quietly,
+    counted,
+    slice_stream,
+)
+from mirage.io.types import IOResult, materialize
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.types import (
@@ -56,22 +62,7 @@ def _note(io: IOResult, message: str) -> None:
     io.add_stderr(encode_text(message))
 
 
-async def counted(source: Any, box: list[int]) -> AsyncGenerator[bytes, None]:
-    """Pass a source through, adding up the bytes it yields.
-
-    Args:
-        source (Any): bytes, an awaitable of bytes, or an async iterator.
-        box (list[int]): one-slot counter the total lands in.
-    """
-    if inspect.isawaitable(source):
-        source = await source
-    async with aclosing(chunks(source)) as stream:
-        async for chunk in stream:
-            box[0] += len(chunk)
-            yield chunk
-
-
-def _past(
+async def _past(
     read: Callable[..., Any],
     path: PathSpec,
     offset: int,
@@ -92,7 +83,10 @@ def _past(
             dropped ones included, which is the file's length once a
             window to the end is drained.
     """
-    return slice_stream(counted(read(path), seen), offset, size)
+    source = read(path)
+    if inspect.isawaitable(source):
+        source = await source
+    return slice_stream(counted(chunks(source), seen), offset, size)
 
 
 async def polled_stat(dispatch: DispatchFn, path: PathSpec) -> FileStat:
@@ -157,22 +151,6 @@ async def polled_read(
             yield part
 
 
-async def _advancing(
-    source: ByteSource, box: list[int]
-) -> AsyncGenerator[bytes, None]:
-    """``source`` a chunk at a time, the position ``box`` holds moved
-    past each chunk handed on.
-
-    Args:
-        source (ByteSource): what a poll read.
-        box (list[int]): one slot, the position.
-    """
-    async with aclosing(chunks(source)) as parts:
-        async for part in parts:
-            box[0] += len(part)
-            yield part
-
-
 async def _gained(
     read_range: ReadStreamFn, io: IOResult, p: PathSpec, box: list[int]
 ) -> AsyncGenerator[bytes, None]:
@@ -190,7 +168,7 @@ async def _gained(
     """
     pos = box[0]
     async with aclosing(
-        _advancing(ranged_stream(read_range, p, pos, None), box)
+        counted(chunks(ranged_stream(read_range, p, pos, None)), box)
     ) as gained:
         async for part in gained:
             yield part
@@ -203,7 +181,7 @@ async def _gained(
     _note(io, f"tail: {p.raw_path}: file truncated\n")
     box[0] = 0
     async with aclosing(
-        _advancing(ranged_stream(read_range, p, 0, None), box)
+        counted(chunks(ranged_stream(read_range, p, 0, None)), box)
     ) as whole:
         async for part in whole:
             yield part
@@ -247,7 +225,7 @@ async def _catch_up(
     if read_range is None and size is None:
         seen = [0]
         async with aclosing(
-            _advancing(_past(read, p, pos, None, seen), box)
+            counted(await _past(read, p, pos, None, seen), box)
         ) as rest:
             async for part in rest:
                 yield part
@@ -263,9 +241,9 @@ async def _catch_up(
     window = (
         ranged_stream(read_range, p, pos, size)
         if read_range is not None
-        else _past(read, p, pos, size - pos, [0])
+        else await _past(read, p, pos, size - pos, [0])
     )
-    async with aclosing(_advancing(window, box)) as rest:
+    async with aclosing(counted(chunks(window), box)) as rest:
         async for part in rest:
             yield part
 

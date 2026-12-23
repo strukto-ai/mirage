@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { displayWidth } from '../git/ref_format.ts'
+import { textWidth } from '../../../../utils/width.ts'
 
 const INDICATOR = '…'
 const MIN_FREE_CHARS = 2
@@ -56,7 +56,7 @@ function splitLongWord(allowed: number, word: string): [string, string] {
   const chars = Array.from(word)
   let taken = 0
   for (let index = 0; index < chars.length; index += 1) {
-    taken += displayWidth(chars[index] ?? '')
+    taken += textWidth(chars[index] ?? '')
     if (taken > allowed) return [chars.slice(0, index).join(''), chars.slice(index).join('')]
   }
   return [word, '']
@@ -79,7 +79,7 @@ export function splitLine(line: string, width: number): string[] {
   let length = 0
   while (words.length > 0) {
     const word = words.pop() ?? ''
-    const wordLength = displayWidth(word)
+    const wordLength = textWidth(word)
     const added = wordLength + length + (current !== '' ? 1 : 0)
     let remaining = width - length
     if (current !== '') remaining = Math.max(remaining - 1, 0)
@@ -136,10 +136,10 @@ function longestAfterSplit(average: number, column: number, rows: readonly Row[]
     const one = entry.cells[column]
     if (one === undefined) continue
     for (const line of contentLines(one)) {
-      if (displayWidth(line) > average) {
-        for (const part of splitLine(line, average)) longest = Math.max(longest, displayWidth(part))
+      if (textWidth(line) > average) {
+        for (const part of splitLine(line, average)) longest = Math.max(longest, textWidth(part))
       } else {
-        longest = Math.max(longest, displayWidth(line))
+        longest = Math.max(longest, textWidth(line))
       }
     }
   }
@@ -159,7 +159,7 @@ export function arrangedWidths(
     for (const entry of rows) {
       const one = entry.cells[column]
       if (one === undefined) continue
-      for (const line of contentLines(one)) widest = Math.max(widest, displayWidth(line))
+      for (const line of contentLines(one)) widest = Math.max(widest, textWidth(line))
     }
     natural.push(widest)
   }
@@ -217,14 +217,14 @@ export function arrangedWidths(
 }
 
 function truncated(line: string, width: number): string {
-  const indicator = displayWidth(INDICATOR) > width ? '' : INDICATOR
-  let length = displayWidth(indicator)
+  const indicator = textWidth(INDICATOR) > width ? '' : INDICATOR
+  let length = textWidth(indicator)
   let cut = 0
   let fits = false
   const chars = Array.from(line)
   for (let index = 0; index < chars.length; index += 1) {
     cut = index
-    const wider = length + displayWidth(chars[index] ?? '')
+    const wider = length + textWidth(chars[index] ?? '')
     if (wider > width) break
     length = wider
     if (index === chars.length - 1) fits = true
@@ -235,7 +235,7 @@ function truncated(line: string, width: number): string {
 function cellLines(one: Cell, width: number, maxHeight: number | null): string[] {
   const lines: string[] = []
   for (const line of contentLines(one)) {
-    if (displayWidth(line) > width) lines.push(...splitLine(line, width))
+    if (textWidth(line) > width) lines.push(...splitLine(line, width))
     else lines.push(line)
   }
   if (maxHeight !== null && lines.length > maxHeight) {
@@ -243,7 +243,7 @@ function cellLines(one: Cell, width: number, maxHeight: number | null): string[]
     lines[lines.length - 1] = truncated(lines[lines.length - 1] ?? '', width)
   }
   return lines.map((line) => {
-    const gap = ' '.repeat(Math.max(width - displayWidth(line), 0))
+    const gap = ' '.repeat(Math.max(width - textWidth(line), 0))
     return one.right === true ? ` ${gap}${line} ` : ` ${line}${gap} `
   })
 }

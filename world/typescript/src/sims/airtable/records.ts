@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, exec, one } from '../../engine/index.ts'
+import { all, exec, isObject, one } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { authenticate, baseFor, recordOf, requireIds, tableOf } from './access.ts'
 import { cellValue, compileIn, envOf, isEmpty, renderRecord, scalar } from './cells.ts'
@@ -40,7 +40,6 @@ import {
   guard,
   invalidRequest,
   isListKey,
-  isObject,
   iteratorGone,
   listBodyOf,
   listParam,
@@ -151,7 +150,7 @@ function fieldsFromQuery(query: URLSearchParams): string[] | undefined {
   return undefined
 }
 
-export function queryParams(q: URLSearchParams): ListParams {
+function queryParams(q: URLSearchParams): ListParams {
   checkCellFormat(textParam(q, 'cellFormat'))
   for (const key of q.keys()) {
     for (const name of ['fields', 'recordMetadata']) {
@@ -192,7 +191,7 @@ function optStrings(value: JsonValue | undefined): string[] | undefined {
 // POST .../listRecords: the same parameters, in a JSON body, for a formula or
 // field list too long for a URL. A type or a key the query would let pass is
 // refused here.
-export function bodyParams(body: JsonObject): ListParams {
+function bodyParams(body: JsonObject): ListParams {
   onlyKeys(body, BODY_KEYS, invalidRequest)
   checkCellFormat(body.cellFormat)
   optStr(body.timeZone)
@@ -223,7 +222,7 @@ export function bodyParams(body: JsonObject): ListParams {
   }
 }
 
-export function compileFilter(table: TableRow, src: string): Compiled {
+function compileFilter(table: TableRow, src: string): Compiled {
   try {
     return compileIn(table, src)
   } catch (err: unknown) {
@@ -238,7 +237,7 @@ export function compileFilter(table: TableRow, src: string): Compiled {
   }
 }
 
-export function passes(world: World, table: TableRow, rec: RecordRow, formula: Compiled): boolean {
+function passes(world: World, table: TableRow, rec: RecordRow, formula: Compiled): boolean {
   try {
     return truthy(evaluate(formula, envOf(world, table, rec)))
   } catch (err: unknown) {
@@ -289,7 +288,7 @@ function compareCells(
 }
 
 // Records the keys leave tied stay in the order they came in.
-export function sortRecords(
+function sortRecords(
   world: World,
   table: TableRow,
   rows: readonly RecordRow[],

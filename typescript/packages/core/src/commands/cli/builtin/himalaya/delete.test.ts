@@ -19,8 +19,10 @@ import { materialize, type IOResult } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import type { Context } from '../../../config.ts'
-import { messageDelete } from './delete.ts'
 import { HIMALAYA } from './index.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+
+const messageDelete = leafVerb(HIMALAYA, 'message delete')
 
 const client = vi.hoisted(() => ({
   listFolderEntries: vi.fn(),

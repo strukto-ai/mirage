@@ -12,11 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import posixpath
-
 from pydantic import ConfigDict, SecretStr, field_validator
 
 from mirage.core.api.config import TimeoutConfig
+from mirage.utils.key_prefix import normalize_root_path
 
 
 class TiDBFilesystemConfig(TimeoutConfig):
@@ -41,13 +40,4 @@ class TiDBFilesystemConfig(TimeoutConfig):
     def strip_host(cls, value: str) -> str:
         return value.rstrip("/")
 
-    @field_validator("root_path")
-    @classmethod
-    def normalize_root_path(cls, value: str) -> str:
-        stripped = value.strip("/")
-        if not stripped:
-            return "/"
-        if any(part == ".." for part in stripped.split("/")):
-            raise ValueError("root_path must not contain '..' segments")
-        normalized = posixpath.normpath("/" + stripped)
-        return "/" if normalized == "/." else normalized
+    _normalize_root_path = field_validator("root_path")(normalize_root_path)

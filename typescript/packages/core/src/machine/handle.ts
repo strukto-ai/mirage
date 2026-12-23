@@ -52,6 +52,7 @@ import {
   MACHINE_STOP_WAIT_SECONDS,
   NOT_RUNNING_STATUS,
   PIPE_SIGNAL,
+  PROCESS,
   RESOURCE_WAIT_SECONDS,
   RUN_DRAIN_SECONDS,
   RUN_PID_HOLD,
@@ -334,6 +335,10 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   // starts, one paused), which the doctor never does: it checks such a
   // machine only while this handle is connected to it.
   readonly startsOnConnect: boolean = false
+  // Whether aborting a line stops only the shell the machine's exec started
+  // (E2B, a Cloudflare container), so a line whose caller gave no `PROCESS`
+  // tag runs under one of its own, which stops it.
+  protected readonly stopsByTag: boolean = false
   // Set by a provider's connect that reached the machine; close hands it to `pausable` for the pause after.
   protected reached = false
   // Where the workspace keeps the machines Mirage started for it; null for a handle no workspace bound.
@@ -1250,7 +1255,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * @param bounded hold what it keeps to the workspace's memory room, for a
    *   line that reads a file's content.
    */
-  execLine(
+  async execLine(
     line: string,
     stdin: ByteSource | null,
     env: Record<string, string>,
@@ -1258,21 +1263,21 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     signal?: AbortSignal,
     bounded = false,
   ): Promise<RunAnswer> {
-    return this.idle.busyWith(() =>
-      answerOf(
-        (output, errors) =>
-          this.execArgv(
-            ['/bin/sh', '-c', line],
-            stdin,
-            { ...env, PWD: cwd },
-            cwd,
-            output,
-            errors,
-            signal,
-          ),
-        bounded,
-      ),
-    )
+    const tag =
+      this.stopsByTag && env[PROCESS] === undefined ? crypto.randomUUID().replaceAll('-', '') : null
+    const run = { ...env, ...(tag === null ? {} : { [PROCESS]: tag }), PWD: cwd }
+    try {
+      return await this.idle.busyWith(() =>
+        answerOf(
+          (output, errors) =>
+            this.execArgv(['/bin/sh', '-c', line], stdin, run, cwd, output, errors, signal),
+          bounded,
+        ),
+      )
+    } catch (error) {
+      if (tag !== null && signal?.aborted === true) await this.stop(tag, 15)
+      throw error
+    }
   }
 
   /**

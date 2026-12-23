@@ -20,8 +20,9 @@ import posixpath
 import struct
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 from mirage.errors.fs import enoent, enotdir
 from mirage.errors.wasi import errno_for
@@ -314,7 +315,7 @@ class WasiFs:
         self._asking = b""
         self._answers = b""
         self.exit_code: int | None = None
-        self._memory: "wasmtime.Memory | None" = None
+        self._memory: wasmtime.Memory | None = None
         self._fds: FileTable[FdEntry] = FileTable(first_id=4)
         self._fds.set(
             0, FdEntry(kind="stdin", pipe=stdin or (lambda size: b""))

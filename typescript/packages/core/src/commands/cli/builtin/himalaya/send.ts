@@ -19,6 +19,7 @@ import { FlagView } from '../../../spec/index.ts'
 import { IOResult, materialize, type ByteSource } from '../../../../io/types.ts'
 import type { EmailAccessor } from '../../../../accessor/email.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { crlfNormalized } from './builder.ts'
 import { appendMessage } from './deliver.ts'
 import { IMAP_FLAGS } from './flag.ts'
 import { ChainedError, rendered } from './printer.ts'
@@ -28,15 +29,6 @@ import { finishMessage } from './util.ts'
 const EMPTY_MESSAGE = 'Message is empty'
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
-
-function crlf(data: Uint8Array): Uint8Array {
-  const out: number[] = []
-  data.forEach((byte, index) => {
-    if (byte === 0x0a && (index === 0 || data[index - 1] !== 0x0d)) out.push(0x0d)
-    out.push(byte)
-  })
-  return Uint8Array.from(out)
-}
 
 async function readMessage(
   vfs: Files | undefined,
@@ -48,9 +40,9 @@ async function readMessage(
     const inline = texts.join(' ').replace(/\\r/g, '').replace(/\\n/g, '\r\n')
     if (vfs !== undefined) {
       const path = PathSpecClass.fromStrPath(inline, undefined, cwd)
-      if (await vfs.exists(path)) return crlf(await vfs.read(path))
+      if (await vfs.exists(path)) return crlfNormalized(await vfs.read(path))
     }
-    return crlf(ENC.encode(inline))
+    return crlfNormalized(ENC.encode(inline))
   }
   return stdin === null ? new Uint8Array(0) : await materialize(stdin)
 }

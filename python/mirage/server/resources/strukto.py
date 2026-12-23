@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
 from typing import Any
 
 from pydantic import BaseModel
@@ -21,6 +20,7 @@ from mirage.config import WorkspaceConfig
 from mirage.connections.config import resolve_connections
 from mirage.connections.errors import InvalidConnection
 from mirage.connections.types import Connection
+from mirage.core.render.json import value_text
 from mirage.resources.base import ResourceStore
 from mirage.resources.constants import ENTRY_KINDS, NAME, STRUKTO
 from mirage.resources.errors import ResourceError
@@ -30,7 +30,6 @@ from mirage.secrets.errors import SecretsError
 from mirage.secrets.sources import is_config_pointer
 from mirage.secrets.types import ResolvedSecret
 from mirage.server.schemas import check_config
-from mirage.types import JsonValue
 
 
 class StruktoSourceConfig(BaseModel):
@@ -62,18 +61,6 @@ async def fetch_strukto(
     if fields is None:
         raise SecretsError(f"no saved entry named {ref!r}")
     return ResolvedSecret(fields=fields)
-
-
-def _flat(value: JsonValue) -> str:
-    """A saved value as a secret's field holds it: a string as it is,
-    anything else as JSON.
-
-    Args:
-        value (JsonValue): the saved value.
-    """
-    if isinstance(value, str):
-        return value
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
 def _inline(value: Any, plain: dict[str, Fields]) -> Any:
@@ -201,7 +188,7 @@ async def open_entries(
         entry = await _saved_entry(store, ref)
         plain[ref] = entry.fields
         every = {**entry.fields, **entry.sealed}
-        opened[ref] = {k: _flat(v) for k, v in every.items()}
+        opened[ref] = {k: value_text(v) for k, v in every.items()}
     return _inline(written, plain), {
         STRUKTO: SecretSource(source=STRUKTO, config={"entries": opened}),
     }

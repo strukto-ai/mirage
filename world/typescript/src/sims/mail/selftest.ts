@@ -12,17 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import type { ChildProcessByStdio } from 'node:child_process'
 import { join } from 'node:path'
-import type { Readable } from 'node:stream'
 import { ImapFlow } from 'imapflow'
 import { createTransport } from 'nodemailer'
 import { writeFixture } from '../../engine/fixture.ts'
-import type { JsonValue } from '../../engine/types.ts'
-import { PACKAGE, TSX, serveArgv } from '../../paths.ts'
+import { announced, check, eq, passed, type Server, serving, urlIn } from '../../testkit.ts'
 
 // This sim has no corpus case at all yet, and even once the email battery
 // points at it, the battery cannot reach the two things that make it worth
@@ -34,21 +30,6 @@ const OTHER = 'alpha@example.com'
 const RUN_A = 'runa'
 const RUN_B = 'runb'
 
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`mail selftest failed: ${name} ${detail}`)
-}
-
-function eq(name: string, got: JsonValue, want: JsonValue): void {
-  const a = JSON.stringify(got)
-  const b = JSON.stringify(want)
-  check(name, a === b, a === b ? a : `got ${a} want ${b}`)
-}
-
 function detailOf(err: unknown): string {
   const text = (err as { responseText?: string }).responseText
   if (typeof text === 'string' && text !== '') return text
@@ -56,45 +37,22 @@ function detailOf(err: unknown): string {
 }
 
 interface Sim {
-  child: ChildProcessByStdio<null, Readable, Readable>
+  child: Server
   http: string
   imapPort: number
   smtpPort: number
 }
 
 async function launch(extraArgs: string[] = []): Promise<Sim> {
-  const child = spawn(
-    TSX,
-    serveArgv('mail', '--port', '0', '--imap-port', '0', '--smtp-port', '0', ...extraArgs),
-    { cwd: PACKAGE, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env } },
-  )
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  const lines = await new Promise<string[]>((ok, bad) => {
-    let out = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      const got = out.split('\n').filter((one) => one !== '')
-      if (got.length >= 3) ok(got)
-    })
-    child.on('exit', (code) => {
-      bad(new Error(`sim exited ${String(code)} before announcing\n${err}`))
-    })
-  })
-  const at = (token: string): string =>
-    (lines.find((one) => one.startsWith(`${token}=`)) ?? '').split('=').slice(1).join('=')
-  const http = at('MAIL_URL')
-  const imap = at('MAIL_IMAP_URL')
-  const smtp = at('MAIL_SMTP_URL')
+  const child = serving('mail', '--imap-port', '0', '--smtp-port', '0', ...extraArgs)
+  const { lines } = await announced(child, 3)
+  const imap = urlIn(lines, 'MAIL_IMAP_URL')
+  const smtp = urlIn(lines, 'MAIL_SMTP_URL')
   check('the imap announce carries its own scheme', imap.startsWith('imap://'), imap)
   check('the smtp announce carries its own scheme', smtp.startsWith('smtp://'), smtp)
   return {
     child,
-    http,
+    http: urlIn(lines, 'MAIL_URL'),
     imapPort: Number(new URL(imap).port),
     smtpPort: Number(new URL(smtp).port),
   }
@@ -451,7 +409,7 @@ async function main(): Promise<void> {
     await accountChecks()
     await domainChecks()
     await portChecks()
-    process.stdout.write(`mail selftest: ${String(checks)} checks passed\n`)
+    passed('mail')
   } finally {
     sim.child.kill('SIGTERM')
   }
@@ -730,28 +688,16 @@ async function domainChecks(): Promise<void> {
 // A launch that must die before announcing, spawned with EXACTLY these args:
 // `launch` cannot say this, because it puts `--imap-port 0 --smtp-port 0`
 // first and the scan reads a flag's FIRST occurrence. Announcing anything is
-// the regression, so a stdout line resolves empty and fails the check.
+// the regression, so one that does answers empty and fails the check.
 async function dies(args: string[]): Promise<string> {
-  const child = spawn(TSX, serveArgv('mail', '--port', '0', ...args), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
-  })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  return new Promise<string>((ok) => {
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', () => {
-      child.kill('SIGTERM')
-      ok('')
-    })
-    child.on('exit', () => {
-      ok(err)
-    })
-  })
+  const child = serving('mail', ...args)
+  try {
+    await announced(child)
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+  child.kill('SIGTERM')
+  return ''
 }
 
 // The engine's port scan is strict on the arm flags too: parseInt's tolerated

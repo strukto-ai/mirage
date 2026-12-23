@@ -143,10 +143,6 @@ export class GitHubAccessor extends Accessor {
     this.account.join(peers)
   }
 
-  get isDefaultBranch(): boolean {
-    return this.ref !== null && this.ref === this.defaultBranch
-  }
-
   /** Drop the tree with the mount's caches, so the next listing fetches it again. */
   override forget(): void {
     super.forget?.()

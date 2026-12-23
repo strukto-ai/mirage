@@ -204,18 +204,6 @@ def find_start_points(
     return parse_flags(head, spec, "find", cwd).paths
 
 
-def scalar_find_flags(
-    flag_kwargs: dict[str, FlagValue],
-) -> dict[str, FlagValue]:
-    # `multiple=True` on find value-flags makes parse_to_kwargs emit
-    # lists; bespoke backend wrappers read these as scalars. Migrated
-    # backends read the expression from `texts` and ignore flag_kwargs.
-    return {
-        k: (v[-1] if isinstance(v, list) and v else v)
-        for k, v in flag_kwargs.items()
-    }
-
-
 def nested_shell(execute_fn: ExecuteFn, session_id: str) -> ShellFn:
     """The entry point a command handler runs a nested line through
     (``ctx.shell``): a line it asks for runs in the handler's session,
@@ -381,8 +369,6 @@ async def run_on_mount(
                     f"{shell_voice()}{cmd_name}: command not found"
                 ),
             )
-    if cmd_name == "find":
-        flag_kwargs = scalar_find_flags(flag_kwargs)
 
     routing = context.frame.routing
     assert routing is not None

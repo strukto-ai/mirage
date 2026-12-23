@@ -39,6 +39,7 @@ import {
 import { MountCore } from './core.ts'
 import { messageCondition } from './errors.ts'
 import type { MountAttrs, ServedPrefix } from './types.ts'
+import { overlaps } from './changes.ts'
 import { rstripSlash } from '../utils/slash.ts'
 import { getLogger } from '../utils/log.ts'
 
@@ -133,13 +134,6 @@ function child(dir: string, name: string): string {
   return dir.endsWith('/') ? dir + name : `${dir}/${name}`
 }
 
-/** Whether a change at `path` reaches what is under `prefix`. */
-function overlaps(path: string, prefix: string): boolean {
-  const a = rstripSlash(path)
-  const b = rstripSlash(prefix)
-  return a === b || b.startsWith(`${a}/`) || a.startsWith(`${b}/`)
-}
-
 /** Whether `path` is `prefix` or inside it. */
 function under(path: string, prefix: string): boolean {
   const base = rstripSlash(prefix)
@@ -209,8 +203,6 @@ export class FsprotoServer {
   private readonly reading = new Map<Promise<void>, number | null>()
   private readonly answering = new Set<Promise<void>>()
   private readonly readOnly = new Set<number>()
-  private lost = new Map<number, [string, unknown]>()
-  private readonly told = new Set<number>()
   // The host's requests to the client waiting for their replies, by `hid`:
   // a barrier and every read of the upper layer share them.
   private readonly pending = new Map<number, (reply: Frame | null) => void>()
@@ -392,16 +384,8 @@ export class FsprotoServer {
    * @returns the path and error of each landing that failed since the last
    *   sync, at a release or here.
    */
-  async sync(): Promise<[string, unknown][]> {
-    const failed = await this.core.sync()
-    const lost = this.lost
-    this.lost = new Map()
-    for (const [fd, path, err] of failed) {
-      if (this.told.has(fd)) continue
-      this.told.add(fd)
-      lost.set(fd, [path, err])
-    }
-    return [...lost.values()]
+  sync(): Promise<[string, unknown][]> {
+    return this.core.sync()
   }
 
   private send(head: Head, body: Uint8Array = EMPTY): void {
@@ -774,7 +758,7 @@ export class FsprotoServer {
         try {
           await core.release(fd)
         } catch (err) {
-          if (!this.told.has(fd)) this.lost.set(fd, [held, err])
+          core.lose(fd, held, err)
           throw err
         }
         return [{}, EMPTY]

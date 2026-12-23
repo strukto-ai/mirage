@@ -17,14 +17,13 @@ import { setCurrentSession } from '../context/session_context.ts'
 import { enoent } from '../errors/fs.ts'
 import { SessionProfile } from '../policy/profile.ts'
 import type { Action, VfsContext } from '../policy/types.ts'
-import { FileStat, FileType, MountMode, PathSpec } from '../types.ts'
+import { Effect, FileStat, FileType, MountMode, PathSpec, Target } from '../types.ts'
 import { MountEntry } from '../workspace/mount/mount.ts'
 import { SessionState } from '../workspace/session/session.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { BaseVFS } from './base.ts'
 import { callNames, declaredCalls, vfsCall } from './call.ts'
 import { RAMVFS } from './ram/ram.ts'
-import { Effect, Target } from './types.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

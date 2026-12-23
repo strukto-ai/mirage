@@ -12,8 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import os
-import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from stat import S_IFDIR, S_IFIFO, S_IFREG
@@ -44,24 +42,6 @@ UTC_NS = int(
     datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc).timestamp()
     * 1_000_000_000
 )
-
-
-@pytest.fixture
-def new_york_clock():
-    # Force a non-UTC host zone so a translator that reads an
-    # offset-less stamp as LOCAL time is off by hours instead of
-    # passing by accident on a UTC CI runner.
-    if not hasattr(time, "tzset"):
-        pytest.skip("tzset unavailable on this platform")
-    previous = os.environ.get("TZ")
-    os.environ["TZ"] = "America/New_York"
-    time.tzset()
-    yield
-    if previous is None:
-        os.environ.pop("TZ", None)
-    else:
-        os.environ["TZ"] = previous
-    time.tzset()
 
 
 def test_offsetless_stamp_reads_as_utc(new_york_clock):

@@ -170,6 +170,10 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     return sqlReadTree(this.accessor, path, handed?.limit)
   }
 
+  override supportsMetadataProjection(): boolean {
+    return this.stat === SqlVFS.prototype.stat && this.readdir === SqlVFS.prototype.readdir
+  }
+
   override listingStatVersion(): number | null {
     // Another workspace can borrow even an owned in-memory driver.
     // Its writes advance the driver counter outside our change log.
@@ -209,7 +213,11 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   }
 
   override batchesStats(): boolean {
-    return !this.windowedBatchesOnly()
+    return !this.windowedBatchesOnly() || this.canBatchStats()
+  }
+
+  private canBatchStats(): boolean {
+    return this.listingStatVersion() !== null && this.read === SqlVFS.prototype.read
   }
 
   override readMany(
@@ -217,15 +225,15 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
   ): AsyncIterable<FileRead> | null {
     if (
-      options.firstLines === 0 ||
+      (options.firstLines === 0 && (paths.length < 2 || !this.canBatchStats())) ||
       (options.firstLines === undefined && (!options.lastLines || paths.length < 2))
     )
       return null
     return sqlReadMany(this.accessor, paths, options)
   }
 
-  override stat(path: PathSpec): Promise<FileStat> {
-    return sqlStat(this.accessor, path)
+  override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
+    return sqlStat(this.accessor, path, handed?.metadataFields)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
@@ -258,45 +266,48 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     )
   }
 
-  // A capped write walks its path once: the walk that measures the file
-  // before the write is the one the write lands through, and the bytes it
-  // took say what the file holds after. The write takes that walk only while
-  // no entry has gone or moved since it was read.
-  private land(path: PathSpec, data: ByteSource, append: boolean, atomic: boolean): Promise<void> {
+  /**
+   * What a capped write measures its file by, and the walk it measured by,
+   * which the write lands through, so it walks its path once. The write takes
+   * that walk only while no entry has gone or moved since it was read. Mirrors
+   * Python's `_measured`.
+   */
+  private measured(path: PathSpec): [() => Promise<number>, () => Walk | undefined] {
     let found: Walk | undefined
     let mark = -1
-    return this.charge(
-      path,
-      async (held) => {
-        const walked = mark === this.accessor.structure() ? found : undefined
-        await sqlWrite(this.accessor, path, held.stream(data, append), append, atomic, walked)
-        held.after = (append ? held.before : 0) + held.written
-      },
+    return [
       async () => {
         mark = this.accessor.structure()
         found = await walk(this.accessor, path)
         return sqlSizeOf(this.accessor, path, found)
       },
+      () => (mark === this.accessor.structure() ? found : undefined),
+    ]
+  }
+
+  // The bytes the write took say what the file holds after.
+  private land(path: PathSpec, data: ByteSource, append: boolean, atomic: boolean): Promise<void> {
+    const [sizeOf, walked] = this.measured(path)
+    return this.charge(
+      path,
+      async (held) => {
+        await sqlWrite(this.accessor, path, held.stream(data, append), append, atomic, walked())
+        held.after = (append ? held.before : 0) + held.written
+      },
+      sizeOf,
     )
   }
 
-  // As a capped write does, a capped pwrite walks its path once, and the
-  // size it answers is what the file holds after.
+  // The size the pwrite answers is what the file holds after.
   override pwrite(path: PathSpec, data: Uint8Array, offset: number): Promise<void> {
-    let found: Walk | undefined
-    let mark = -1
+    const [sizeOf, walked] = this.measured(path)
     return this.charge(
       path,
       async (held) => {
         if (data.byteLength > 0) held.growTo(offset + data.byteLength)
-        const walked = mark === this.accessor.structure() ? found : undefined
-        held.after = await sqlPwrite(this.accessor, path, data, offset, walked)
+        held.after = await sqlPwrite(this.accessor, path, data, offset, walked())
       },
-      async () => {
-        mark = this.accessor.structure()
-        found = await walk(this.accessor, path)
-        return sqlSizeOf(this.accessor, path, found)
-      },
+      sizeOf,
     )
   }
 

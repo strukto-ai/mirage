@@ -43,19 +43,15 @@ import { PipeClosed } from '@struktoai/mirage-core/io/errors'
 import { BytePipe } from '@struktoai/mirage-core/io/pipe'
 import type { StreamName } from '@struktoai/mirage-core/io/types'
 import { FileType, type FileStat } from '@struktoai/mirage-core/types'
+import { isoTimestamp } from '@struktoai/mirage-core/utils/dates'
 import { posixNormpath, resolvePath } from '@struktoai/mirage-core/utils/path'
 import { singleQuote } from '@struktoai/mirage-core/utils/quote'
 import { decisionLine } from '@struktoai/mirage-core/workspace/agent/io_text'
+import { ensureParents } from '@struktoai/mirage-core/workspace/agent/operations'
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 import { toFileError } from './errors.ts'
 import { PollingWatcher, resolveTargets } from './watch.ts'
-import {
-  ensureParents,
-  type EnvExecution,
-  type EnvFiles,
-  type EnvShell,
-  type EnvWorld,
-} from './world.ts'
+import type { EnvExecution, EnvFiles, EnvShell, EnvWorld } from './world.ts'
 
 /**
  * Options for `MirageExecutionEnv`: `cwd` (default `/`), `sessionId`,
@@ -101,13 +97,12 @@ function closedResult(what: string, path: string): Result<never, FileError> {
 function infoOf(path: string, stat: FileStat, size?: number): Result<FileInfo, FileError> {
   const kind = KINDS[stat.type]
   if (kind === undefined) return err(new FileError('invalid', 'Unsupported file type', path))
-  const mtimeMs = stat.modified === null ? Number.NaN : Date.parse(stat.modified)
   return ok({
     name: path.slice(path.lastIndexOf('/') + 1),
     path,
     kind,
     size: size ?? stat.size ?? 0,
-    mtimeMs: Number.isNaN(mtimeMs) ? 0 : mtimeMs,
+    mtimeMs: Math.round((isoTimestamp(stat.modified) ?? 0) * 1000),
   })
 }
 

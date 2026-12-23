@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { count, create, first, insert, select, update } from '../../engine/index.ts'
+import { basename, count, create, first, insert, select, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
 import { crc32 } from 'node:zlib'
 import { YAMLException, load as yamlLoad } from 'js-yaml'
@@ -255,20 +255,14 @@ export async function workflowsOf(db: Db, tenant: string, repo: RepoRow): Promis
 
 // The REST routes name a workflow by its id or its file's base name, never by
 // its display name: gh resolves a name to an id itself before it asks.
-async function findWorkflow(ctx: Ctx, repo: RepoRow, value: string): Promise<Workflow | null> {
-  const rows = await workflowsOf(ctx.sql, ctx.tenant, repo)
-  const match = rows.find(
-    (r) => value === String(r.id) || value === r.path.slice(r.path.lastIndexOf('/') + 1),
-  )
-  return match ?? null
-}
-
-export async function findWorkflowRow(
+export async function findWorkflow(
   ctx: Ctx,
   repo: RepoRow,
   value: string,
 ): Promise<Workflow | null> {
-  return findWorkflow(ctx, repo, value)
+  const rows = await workflowsOf(ctx.sql, ctx.tenant, repo)
+  const match = rows.find((r) => value === String(r.id) || value === basename(r.path))
+  return match ?? null
 }
 
 export async function runRow(ctx: Ctx, repo: RepoRow, id: number): Promise<RunRow | null> {
@@ -291,17 +285,6 @@ async function runRows(ctx: Ctx, repo: RepoRow): Promise<RunRow[]> {
     ctx.tenant,
     repo.fullName,
   ) as RunRow[]
-}
-
-async function runById(ctx: Ctx, repo: RepoRow, id: number): Promise<RunRow | null> {
-  return first<GithubRun>(
-    ctx.sql,
-    'GithubRun',
-    '"tenant" = ? AND "repo" = ? AND "id" = ?',
-    ctx.tenant,
-    repo.fullName,
-    id,
-  ) as RunRow | null
 }
 
 async function topSeq(ctx: Ctx, repo: RepoRow): Promise<number> {
@@ -399,7 +382,7 @@ function idParam(ctx: Ctx, name: string): number | null {
 
 async function getRun(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const id = idParam(ctx, 'run_id')
-  const row = id === null ? null : await runById(ctx, repo, id)
+  const row = id === null ? null : await runRow(ctx, repo, id)
   return row === null ? fail(404, 'Not Found') : { status: 200, body: runJson(repo, row) }
 }
 
@@ -408,7 +391,7 @@ async function getRun(ctx: Ctx, repo: RepoRow): Promise<Reply> {
 async function attemptOf(ctx: Ctx, repo: RepoRow): Promise<RunRow | null> {
   const id = idParam(ctx, 'run_id')
   const attempt = idParam(ctx, 'attempt')
-  const row = id === null ? null : await runById(ctx, repo, id)
+  const row = id === null ? null : await runRow(ctx, repo, id)
   if (row === null || attempt === null || attempt < 1 || attempt > row.runAttempt) return null
   return row
 }
@@ -421,7 +404,7 @@ async function getAttempt(ctx: Ctx, repo: RepoRow): Promise<Reply> {
 
 async function listArtifacts(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const id = idParam(ctx, 'run_id')
-  const run = id === null ? null : await runById(ctx, repo, id)
+  const run = id === null ? null : await runRow(ctx, repo, id)
   if (run === null) return fail(404, 'Not Found')
   const parsed = JSON.parse(run.artifactsJson) as unknown
   return pagedReply(ctx, Array.isArray(parsed) ? (parsed as JsonValue[]) : [], 'artifacts')
@@ -474,7 +457,7 @@ async function listJobs(ctx: Ctx, repo: RepoRow): Promise<Reply> {
       ? await attemptOf(ctx, repo)
       : id === null
         ? null
-        : await runById(ctx, repo, id)
+        : await runRow(ctx, repo, id)
   if (run === null) return fail(404, 'Not Found')
   return pagedReply(
     ctx,
@@ -512,7 +495,7 @@ async function runLogs(ctx: Ctx, repo: RepoRow): Promise<Reply> {
       ? await attemptOf(ctx, repo)
       : id === null
         ? null
-        : await runById(ctx, repo, id)
+        : await runRow(ctx, repo, id)
   if (run === null || run.status !== 'completed') return fail(404, 'Not Found')
   const entries: Array<[string, Buffer]> = []
   jobsOf(run).forEach((job, ordinal) => {
@@ -595,7 +578,7 @@ function storedZip(entries: Array<[string, Buffer]>): Buffer {
 async function rerun(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const byJob = param(ctx, 'job_id') !== ''
   const id = idParam(ctx, 'run_id')
-  const row = id === null ? null : await runById(ctx, repo, id)
+  const row = id === null ? null : await runRow(ctx, repo, id)
   if (row === null) return byJob ? { status: 201, body: {} } : fail(404, 'Not Found')
   update(
     ctx.sql,
@@ -639,7 +622,7 @@ async function checkRuns(ctx: Ctx, repo: RepoRow): Promise<Reply> {
  * A repository counts its own `seq`, so the order they were set in across two
  * repositories is the table's.
  */
-export async function statusesOf(
+async function statusesOf(
   ctx: { sql: Db; tenant: string },
   repos: RepoRow[],
   sha: string,

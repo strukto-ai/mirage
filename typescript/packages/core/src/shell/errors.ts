@@ -11,8 +11,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-export { PipeClosed } from '../io/errors.ts'
-
 import { shellVoice } from './voice.ts'
 import type { ByteSource } from '../io/types.ts'
 import { encodeText } from './bytes.ts'

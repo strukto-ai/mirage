@@ -4,6 +4,8 @@ mod namespace;
 mod ram_index;
 #[cfg(target_arch = "wasm32")]
 mod session;
+#[cfg(target_arch = "wasm32")]
+mod wire;
 
 use mirage_rs::shell::parse::{Options, Parse, SourceMap, Tree};
 use std::cell::RefCell;

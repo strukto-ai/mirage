@@ -18,6 +18,7 @@ import { hiddenUnder, pathVisible, visibleLinks } from '../utils/hidden.ts'
 import { getAdmission, sessionVisibility } from '../context/session_context.ts'
 import { eloop } from '../errors/fs.ts'
 import { CycleError, normDir } from '../utils/path.ts'
+import { entryName } from '../utils/remnants.ts'
 import type { LinkView, NamespaceLinks } from './types.ts'
 import { compareCodePoints } from '../utils/sort.ts'
 
@@ -138,7 +139,7 @@ export function mergeReaddir(
   links: NamespaceLinks | null,
   parent: string,
 ): string[] {
-  const present = new Set(entries.map((e) => stripEntry(e)))
+  const present = new Set(entries.map(entryName))
   const base = rstripSlash(parent)
   const merged = [...entries]
   for (const name of namespaceNames(vis, prefixes, links, parent)) {
@@ -147,12 +148,6 @@ export function mergeReaddir(
     merged.push(`${base}/${name}`)
   }
   return merged
-}
-
-function stripEntry(entry: string): string {
-  const trimmed = rstripSlash(entry)
-  const slash = trimmed.lastIndexOf('/')
-  return slash === -1 ? trimmed : trimmed.slice(slash + 1)
 }
 
 /**

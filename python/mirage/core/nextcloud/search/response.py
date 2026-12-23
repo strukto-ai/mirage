@@ -68,7 +68,7 @@ def modified_text(value: str | None) -> str | None:
         modified = parsedate_to_datetime(value)
     except (TypeError, ValueError):
         try:
-            modified = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            modified = datetime.fromisoformat(value)
         except ValueError as exc:
             raise ValueError(
                 f"invalid Nextcloud Files Search timestamp: {value}"

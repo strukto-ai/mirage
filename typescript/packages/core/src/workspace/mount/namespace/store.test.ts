@@ -272,7 +272,7 @@ describe('RecordNamespaceStore over S3', () => {
     expect(entries.get('s')?.cwd).toBe('/x')
   })
 
-  it('treats a legacy record without generation as generation 0', async () => {
+  it('treats a record without generation as generation 0', async () => {
     const store = makeStore()
     await store.set('s', { session_id: 's' })
     expect(await store.casSet('s', { session_id: 's', generation: 1 }, 0)).toBe(true)

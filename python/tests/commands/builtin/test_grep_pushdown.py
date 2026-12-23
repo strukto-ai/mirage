@@ -33,7 +33,9 @@ def test_short_alternative_prevents_filtering() -> None:
         ("tie", re.I | re.ASCII, True, True, (("tie",), True)),
     ],
 )
-def test_legacy_hints_only_include_safe_terms(pattern, flags, w, i, expected):
+def test_containing_hints_only_include_safe_terms(
+    pattern, flags, w, i, expected
+):
     view = FlagView(
         dict(extended_regexp=True, word_regexp=w, ignore_case=i),
         spec=SPECS["grep"],
@@ -42,11 +44,11 @@ def test_legacy_hints_only_include_safe_terms(pattern, flags, w, i, expected):
         parse_flags(view, False),
         pattern,
         not flags & re.ASCII,
-        lookup="legacy",
+        lookup="containing",
     )
     stream, _ = open_grep(config)
     try:
-        hint = compiled_hints(stream).legacy
+        hint = compiled_hints(stream).containing
         assert (
             None if hint is None else (hint.texts, hint.whole_word)
         ) == expected

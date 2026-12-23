@@ -299,9 +299,6 @@ def test_snapshot_restores_mounts_outside_the_manifest(tmp_path):
             assert state.snapshot_fingerprint is None
             await client.delete(session)
             await ws.vfs.write("/data/value", b"changed")
-            # Simulate state persisted by an older adapter.
-            state.snapshot_fingerprint = "old-tree-fingerprint"
-            state.snapshot_fingerprint_version = "workspace_tar_sha256_v2"
             resumed = await client.resume(state)
             await resumed.start()
             assert await ws.vfs.read("/workspace/task") == b"task"

@@ -27,7 +27,7 @@ import type { Mount } from '../mount/spec.ts'
 export interface MountArgs {
   tools?: Record<string, ToolRegistration>
   mountArgs: Record<string, Mount>
-  defaultSessionId: string | undefined
+  defaultSessionId: string
   writeDefault: WritePolicy
   // The saved scratch root is among the mounts, to be marked once built.
   anchored?: boolean

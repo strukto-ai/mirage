@@ -113,7 +113,7 @@ async def _mint(account: GitHubAccount) -> MintedToken:
         json_body=body,
         session=account.pool,
     )
-    expires = datetime.fromisoformat(data["expires_at"].replace("Z", "+00:00"))
+    expires = datetime.fromisoformat(data["expires_at"])
     return data["token"], expires.timestamp()
 
 

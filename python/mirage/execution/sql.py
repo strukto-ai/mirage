@@ -26,6 +26,7 @@ from mirage.execution.buffered import (
 )
 from mirage.execution.constants import HISTORY_MAX_RECORDS, HISTORY_SECONDS
 from mirage.execution.job.constants import LEASE_SECONDS
+from mirage.execution.serde import console_names
 from mirage.shell.console.sql import SqlConsoleStore
 from mirage.utils.clock import Clock, SystemClock
 from mirage.vfs.sql.types import (
@@ -118,18 +119,6 @@ def _schema(dialect: SqlDialect) -> list[SqlStatement]:
             f" data {blob} NOT NULL, PRIMARY KEY (scope, name, seq))"
         ),
     ]
-
-
-def _console_names(fields: RecordFields | None) -> set[str]:
-    """The consoles a job list names, its disowned jobs' included.
-
-    Args:
-        fields (RecordFields | None): the list, or None.
-    """
-    if fields is None:
-        return set()
-    listed = {job["console"] for job in fields.get("jobs", {}).values()}
-    return listed | set(fields.get("disowned", {}))
 
 
 class SqlExecutionStore(BufferedExecutionStore):
@@ -252,7 +241,7 @@ class SqlExecutionStore(BufferedExecutionStore):
             )
         if not landed:
             return False
-        await self._drop(_console_names(stored) - _console_names(fields))
+        await self._drop(console_names(stored) - console_names(fields))
         return True
 
     async def delete(self, session_id: str, expected_generation: int) -> bool:
@@ -260,9 +249,7 @@ class SqlExecutionStore(BufferedExecutionStore):
             "delete_at", (session_id, expected_generation)
         )
         if rows:
-            await self._drop(
-                _console_names(json.loads(str(rows[0]["fields"])))
-            )
+            await self._drop(console_names(json.loads(str(rows[0]["fields"]))))
             return True
         return (
             expected_generation == 0

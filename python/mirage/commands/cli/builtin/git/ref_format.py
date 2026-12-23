@@ -350,15 +350,6 @@ class ValueTable:
         return field_value(field, item, self.ctx)
 
 
-def display_width(text: str) -> int:
-    """How many terminal columns a name takes.
-
-    Args:
-        text (str): the text.
-    """
-    return text_width(text)
-
-
 def _ascii_folded(text: str) -> str:
     return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in text)
 

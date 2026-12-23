@@ -83,6 +83,19 @@ def operand_name(path: PathSpec) -> str:
     return path.virtual.rstrip("/").rsplit("/", 1)[-1] or "/"
 
 
+def names_output(operands: Sequence[str | PathSpec]) -> bool:
+    """Whether a line of an input and an output (uniq, xxd) names the
+    output, which a pattern the backend expands may name too; a quoted
+    name is no pattern.
+
+    Args:
+        operands (Sequence[str | PathSpec]): the line's operands.
+    """
+    return len(operands) > 1 or any(
+        isinstance(w, PathSpec) and w.pattern is not None for w in operands
+    )
+
+
 async def operand_stat(
     path: PathSpec,
     *,

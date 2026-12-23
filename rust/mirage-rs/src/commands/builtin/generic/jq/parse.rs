@@ -2230,7 +2230,8 @@ fn literal(ch: u8) -> bool {
     !whitespace(ch) && !structure(ch) && ch != b'"'
 }
 
-fn frame(tag: u8, payload: &[u8], out: &mut Vec<u8>) {
+/// `payload` behind its tag and its length, as the hosts split an output.
+pub(super) fn frame(tag: u8, payload: &[u8], out: &mut Vec<u8>) {
     out.push(tag);
     out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
     out.extend_from_slice(payload);

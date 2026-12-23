@@ -18,7 +18,7 @@ import type { Policy } from '@struktoai/mirage-core/policy/base'
 import type { Route } from '@struktoai/mirage-core/policy/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
-import { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 import { Workspace } from '@struktoai/mirage-node'
 import { describe, expect, it } from 'vitest'
 import {

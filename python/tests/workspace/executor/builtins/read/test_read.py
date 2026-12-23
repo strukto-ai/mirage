@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.workspace.executor.builtins.read import handle_read
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.state import session_view

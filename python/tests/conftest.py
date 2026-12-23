@@ -20,6 +20,7 @@ import math
 import os
 import re
 import resource
+import time
 import uuid
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -477,3 +478,21 @@ def exact_cloud_paths(monkeypatch):
             )
     for module in modules:
         monkeypatch.setattr(module, "check_path", AsyncMock(return_value=None))
+
+
+@pytest.fixture
+def new_york_clock():
+    # Force a non-UTC host zone so a translator that reads an
+    # offset-less stamp as LOCAL time is off by hours instead of
+    # passing by accident on a UTC CI runner.
+    if not hasattr(time, "tzset"):
+        pytest.skip("tzset unavailable on this platform")
+    previous = os.environ.get("TZ")
+    os.environ["TZ"] = "America/New_York"
+    time.tzset()
+    yield
+    if previous is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = previous
+    time.tzset()

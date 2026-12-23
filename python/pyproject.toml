@@ -267,6 +267,12 @@ cache-keys = [
   { file = "../rust/vendor/imara-diff/src/**/*.rs" },
 ]
 
+# e2b caps wcmatch below 13, where matching several `**` against a long path
+# stopped taking polynomial time (GHSA-5fhc-4v76-7q52). deepagents and
+# pydantic-ai-backend match agent-named paths with it: drop this once e2b
+# allows 13.
+override-dependencies = ["wcmatch>=13.0,<14"]
+
 # chromadb-client's own requirements, with orjson replaced: its newest release
 # (3.13.0) has an unpatched heap overflow (GHSA-x24x-6cph-g679), and
 # meteorjson[orjson], Trail of Bits' patched fork, answers `import orjson` in
@@ -323,7 +329,6 @@ addopts = "-q --import-mode=importlib"
 # a hang names its test instead of only stopping the run at 99%.
 faulthandler_timeout = 300
 markers = [
-    "network: tests that require network access",
     "runtime_assets: tests requiring the downloaded CPython WASI or QuickJS build",
     "no_host_override: skip the tests/server/conftest autouse MIRAGE_ALLOWED_HOSTS=* override",
     "no_auth_override: skip the tests/server/conftest autouse MIRAGE_AUTH_MODE=local-with-no-token override",

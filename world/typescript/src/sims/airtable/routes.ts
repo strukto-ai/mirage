@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, compilePath, route, unroutedLine } from '../../engine/index.ts'
+import { all, route, unroutedLine } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { authenticate, baseFor, granted, requireIds } from './access.ts'
 import { createComment, deleteComment, listComments, updateComment } from './comments.ts'
@@ -153,7 +153,7 @@ function catchAll(): Route[] {
 // its own client writes to `/{table}/`.
 // The twin keeps the documented path, by which a fault or a hold finds it.
 function slashed(spec: Route): Route[] {
-  return [spec, { ...spec, pattern: compilePath(`${spec.path}/`).pattern }]
+  return [spec, { ...spec, pattern: route(spec.method, `${spec.path}/`, spec.handler).pattern }]
 }
 
 // Order matters twice: /v0/meta/... and /v0/bases/... must precede

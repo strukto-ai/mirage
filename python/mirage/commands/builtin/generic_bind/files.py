@@ -44,6 +44,7 @@ from mirage.commands.builtin.utils.links import (
     mounts_of,
     owed_names,
 )
+from mirage.commands.builtin.utils.paths import resolve_path_stat
 from mirage.commands.builtin.utils.stream import is_stdin, regular_size
 from mirage.commands.config import Context
 from mirage.context import session_visibility
@@ -67,6 +68,7 @@ from mirage.types import (
     FileSearchQuery,
     FileStat,
     FileType,
+    MetadataFields,
     PathSpec,
     ReaddirFn,
     ReadStreamFn,
@@ -75,7 +77,8 @@ from mirage.types import (
 )
 from mirage.utils.glob_walk import ResolveGlobFn, make_resolve_glob
 from mirage.utils.hidden import move_reveals
-from mirage.view.types import SessionAccess
+from mirage.view.constants import WALK_METADATA_FIELDS
+from mirage.view.types import SessionAccess, StatPath, _WalkMetadata
 from mirage.workspace.dispatcher.read_batch import (
     READ_AHEAD_BYTES,
     READ_AHEAD_HELD,
@@ -118,6 +121,7 @@ class CommandFiles:
 
     Args:
         stat (StatFn): the entry at a path itself, as lstat answers.
+        stat_path (StatPath): a walk root through this command's dispatcher.
         exists (Callable): whether an entry is at a path.
         readdir (ReaddirFn): ``readdir(path, nofollow=False)``.
         read (ReadStreamFn): ``read(path, offset=0, size=None)``, the
@@ -196,6 +200,7 @@ class CommandFiles:
     """
 
     stat: StatFn
+    stat_path: StatPath
     exists: Callable[[PathSpec], Awaitable[bool]]
     readdir: ReaddirFn
     read: ReadStreamFn
@@ -403,6 +408,7 @@ class ReadAhead:
         concurrent_reads (Callable[[str], int] | None): how many listings
             the mount serving a path reads at once, which is how far ahead
             of its reads a walk lists; None for a walk that lists none.
+        metadata_fields (MetadataFields): fields observed by this command.
         consume_all (bool): request EOF, subject to the copy reader still draining.
         copy_pipe (BytePipe | None): the pipe receiving a direct copy.
         output_pipe (BytePipe | None): the command's own stdout pipe.
@@ -417,10 +423,12 @@ class ReadAhead:
         concurrent_reads: Callable[[str], int] | None = None,
         *,
         consume_all: bool = False,
+        metadata_fields: MetadataFields = MetadataFields.ALL,
         copy_pipe: BytePipe | None = None,
         output_pipe: BytePipe | None = None,
     ):
         self.inner = dispatch
+        self.metadata_fields = metadata_fields
         self.consume_all = consume_all
         self.copy_pipe = copy_pipe
         self.output_pipe = output_pipe
@@ -589,6 +597,14 @@ class ReadAhead:
                     or (pipe.drains_to_eof and not pipe.closed_reader)
                 ):
                     options["consume_all"] = True
+        if self.metadata_fields != MetadataFields.ALL and (
+            name in ("stat", "readdir")
+            or (name == "read_tree" and options.get("level"))
+            or (name == "read_many" and options.get("first_lines") == 0)
+        ):
+            options[WALK_METADATA_FIELDS] = _WalkMetadata(
+                path, self.metadata_fields
+            )
         result, io = await self.inner(name, path, **options)
         if not self.kept:
             return result, io
@@ -1411,6 +1427,7 @@ def command_files(
     paths: Sequence[PathSpec] = (),
     *,
     consume_all: bool = False,
+    metadata_fields: MetadataFields = MetadataFields.ALL,
     pipe_copy: Literal["early_stop", "follow_reader"] | None = None,
 ) -> CommandFiles:
     """The files of the command ``ctx`` runs, its operands ``paths``.
@@ -1428,6 +1445,7 @@ def command_files(
     Args:
         ctx (Context): the invocation's context.
         paths (Sequence[PathSpec]): the command's path operands.
+        metadata_fields (MetadataFields): fields observed by this command.
         consume_all (bool): each opened operand is read through EOF
             before its result is emitted, as for counts or digests.
             A pipe reader can close before that point.
@@ -1470,12 +1488,23 @@ def command_files(
         and not crossing
         else None
     )
+    # What the mount can do is the serving mount's to say: an option can
+    # route the command to it with no operand there (`shuf -i 1-1
+    # -o /ram/out` typed on another mount).
+    home = mount_root(ctx)
+    anchor = home + "/"
+
     ahead = ReadAhead(
         vfs.dispatch,
         paths,
         None if mounts is None else mounts.walk_limit,
         excluded_by(mounts),
         None if mounts is None else mounts.concurrent_reads,
+        metadata_fields=metadata_fields
+        if mounts is not None
+        and mounts.answers is not None
+        and mounts.answers(anchor, "metadata_projection")
+        else MetadataFields.ALL,
         consume_all=consume_all
         if pipe is None
         else copy_pipe is not None and pipe_copy == "follow_reader",
@@ -1492,11 +1521,6 @@ def command_files(
     prefix: int | None = None
     suffix: int | None = None
     search_budget: BatchCollector | None = None
-    # What the mount can do is the serving mount's to say: an option can
-    # route the command to it with no operand there (`shuf -i 1-1
-    # -o /ram/out` typed on another mount).
-    home = mount_root(ctx)
-    anchor = home + "/"
 
     async def call(name: str, path: PathSpec, /, **kwargs: Any) -> Any:
         return await dispatched_call(dispatch, name, path, **kwargs)
@@ -1914,8 +1938,15 @@ def command_files(
         read_tree = defer_subtrees(
             read_tree, streamed=walk_tree if answers("walk_tree") else None
         )
+
+    async def stat_path(path: str | PathSpec) -> FileStat | None:
+        return await resolve_path_stat(
+            dispatch, PathSpec.from_str_path(path, cwd="/")
+        )
+
     return CommandFiles(
         stat=raw_stat,
+        stat_path=stat_path,
         exists=exists,
         readdir=raw_readdir,
         read=read,

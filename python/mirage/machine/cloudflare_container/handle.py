@@ -14,7 +14,6 @@
 
 import asyncio
 import logging
-import uuid
 from collections.abc import Awaitable, Callable, Mapping
 
 from mirage.context.session_context import current_caller
@@ -51,7 +50,7 @@ from mirage.machine.handle import MachineHandle
 from mirage.machine.mixin import PipeTransportMixin
 from mirage.machine.types import MachinePipe
 from mirage.runtime.binding import answer_of
-from mirage.runtime.types import OutputFn, RunAnswer, RunResult
+from mirage.runtime.types import OutputFn, RunResult
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +164,7 @@ class ContainerMachine(MachineHandle, PipeTransportMixin):
     provider = "cloudflare_container"
     config_cls = ContainerConfig
     starts_on_connect = True
+    stops_by_tag = True
     config: ContainerConfig
 
     def __init__(
@@ -424,40 +424,6 @@ class ContainerMachine(MachineHandle, PipeTransportMixin):
         except ConnectionLostError as exc:
             self._disconnected()
             await errors(f"cloudflare_container: {exc}\n".encode())
-            raise
-
-    async def exec_line(
-        self,
-        line: str,
-        stdin: ByteSource | None,
-        env: dict[str, str],
-        cwd: str,
-        *,
-        bounded: bool = False,
-    ) -> RunAnswer:
-        """Execute one shell line, under a ``PROCESS`` tag of its own
-        when the caller gave none: a cancel kills only the shell exec
-        started, so a cancelled line is stopped by that tag.
-
-        Args:
-            line (str): the raw shell line.
-            stdin (ByteSource | None): bytes piped into the line.
-            env (dict[str, str]): the merged environment.
-            cwd (str): the working directory, passed through verbatim.
-            bounded (bool): hold what it keeps to the workspace's memory
-                room, for a line that reads a file's content.
-        """
-        if PROCESS in env:
-            return await super().exec_line(
-                line, stdin, env, cwd, bounded=bounded
-            )
-        tag = uuid.uuid4().hex
-        try:
-            return await super().exec_line(
-                line, stdin, {**env, PROCESS: tag}, cwd, bounded=bounded
-            )
-        except asyncio.CancelledError:
-            await asyncio.shield(self.stop(tag, 15))
             raise
 
     async def close(self) -> None:

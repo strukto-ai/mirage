@@ -18,20 +18,12 @@ import { Clock, Minter, open, start } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { onedriveSim } from './sim.ts'
 import { writeFile } from './store.ts'
+import { check, passed } from '../../testkit.ts'
 
 const TENANT = 'selftest-onedrive'
 const AUTH = { Authorization: `Bearer ${TENANT}` }
 
 type Json = Record<string, JsonValue>
-
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`onedrive selftest failed: ${name} ${detail}`)
-}
 
 async function rawGet(
   url: string,
@@ -1681,7 +1673,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     await checkVersionsExpand(started.endpoint)
     await checkWildcardAndPathSafety(started.endpoint)
     await checkSharePointMultiSite(started.endpoint)
-    process.stdout.write(`onedrive selftest: ${String(checks)} checks passed\n`)
+    passed('onedrive')
   } finally {
     await started.close()
   }

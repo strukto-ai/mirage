@@ -76,7 +76,7 @@ export const ${camel}Sim: Sim = {
 function routesTs(model: string, camel: string): string {
   return `${HEADER}
 
-import { all, exec, one, route } from '../../engine/index.ts'
+import { all, exec, obj, one, route, str } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 
 interface NoteRow {
@@ -108,18 +108,12 @@ function getNote(ctx: Ctx): Reply {
     : { status: 200, body: noteJson(row) }
 }
 
-function field(sent: JsonValue, name: string): string {
-  if (typeof sent !== 'object' || sent === null || Array.isArray(sent)) return ''
-  const value = sent[name]
-  return typeof value === 'string' ? value : ''
-}
-
 function createNote(ctx: Ctx): Reply {
-  const sent = ctx.json()
+  const sent = obj(ctx.json())
   const note = {
     id: ctx.minter.mint('note'),
-    title: field(sent, 'title'),
-    body: field(sent, 'body'),
+    title: str(sent.title),
+    body: str(sent.body),
   }
   const next = one<{ n: number }>(
     ctx.sql,

@@ -17,7 +17,12 @@ import pytest
 
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.commands.spec.constants import OPERAND, REFUSED
-from mirage.commands.spec.flag_view import FlagBag, FlagView, spec_flag_names
+from mirage.commands.spec.flag_view import (
+    FlagBag,
+    FlagView,
+    spec_flag_names,
+    typed_values,
+)
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.types import PathSpec
 
@@ -226,3 +231,8 @@ def test_a_copied_bag_keeps_its_operands():
         ("args", True),
         (OPERAND, "a"),
     ]
+
+
+def test_typed_values_leave_out_an_option_typed_with_no_word():
+    typed = [("n", "5"), ("follow", True), ("v", 2), ("c", "+3")]
+    assert typed_values(typed) == [("n", "5"), ("v", "2"), ("c", "+3")]

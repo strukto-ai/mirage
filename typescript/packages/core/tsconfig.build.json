@@ -4,6 +4,7 @@
     "types": [],
     "rootDir": "src"
   },
+  "references": [],
   "exclude": ["src/**/*.test.ts"],
   "include": ["src"]
 }

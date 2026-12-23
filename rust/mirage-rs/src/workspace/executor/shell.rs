@@ -119,12 +119,6 @@ impl Shell {
         self.functions = Arc::new(frame.functions);
     }
 
-    /// What a finished statement leaves: `$?`, and a `PIPESTATUS` of one.
-    pub fn record_status(&mut self, status: i32) {
-        self.status = status;
-        self.vars.stamp_pipe_status(status);
-    }
-
     /// What a finished pipeline leaves: `$?`, and each stage's status in
     /// `PIPESTATUS`.
     pub fn record_pipeline(&mut self, status: i32, statuses: Vec<i32>) {

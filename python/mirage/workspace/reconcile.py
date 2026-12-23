@@ -23,17 +23,18 @@ from mirage.cache.index.ram import ListingCheckStore
 from mirage.errors.fs import enoent
 from mirage.errors.types import OperationNotSupportedError
 from mirage.types import (
+    Effect,
     FileChangeKind,
     FileStat,
     FileType,
     ListingVersion,
     PathSpec,
     ReadPolicy,
+    Target,
 )
 from mirage.utils.path import ancestors
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import call_names, declared_calls
-from mirage.vfs.types import Effect, Target
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.mount.namespace import Namespace
 
@@ -217,21 +218,18 @@ class Reconciler:
     async def may_serve_cached(self, mount: MountEntry, path: str) -> bool:
         """Gate a cached read: is the cached copy still valid to serve?
 
-        Under ``bounded`` the cache is trusted within its bound. Under
-        ``fresh`` a backend probe (reused within its command until a write)
-        supplies the fingerprint: a match serves the cached copy, a
-        mismatch evicts it, a path the backend no longer has GCs and
-        raises, and a backend that answers no fingerprint at all -- or no
-        ``stat`` at all -- cannot be verified, so the copy is dropped and
-        the caller re-reads.
+        Under ``bounded`` the cache is trusted: the store expires the
+        entry at the bound it was stored with. Under ``fresh`` a backend
+        probe (reused within its command until a write) supplies the
+        fingerprint: a match serves the cached copy, a mismatch evicts it,
+        a path the backend no longer has GCs and raises, and a backend that
+        answers no fingerprint at all -- or no ``stat`` at all -- cannot be
+        verified, so the copy is dropped and the caller re-reads.
 
-        ``supports_snapshot`` deliberately does not appear here. It used
-        to short-circuit this function, dropping every cached copy on a
-        resource that declares it False. That is a proxy for "the stat
-        carries no content token", and it is the wrong one: box, dropbox
-        and ssh all stamp a fingerprint without setting the flag,
-        so the shortcut threw away entries this probe can verify. The
-        backends that really cannot be checked are answered by
+        ``supports_snapshot`` deliberately does not appear here: it is
+        no proxy for "the stat carries no content token", since box,
+        dropbox and ssh all stamp a fingerprint without setting the
+        flag. The backends that really cannot be checked are answered by
         ``_probe``'s own UNKNOWN arm, one stat later.
 
         Args:
@@ -242,17 +240,6 @@ class Reconciler:
             bool: True when the cached bytes may be served.
         """
         if mount.read.policy is not ReadPolicy.FRESH:
-            # Bounded: the store expires the entry on its own, except for
-            # one population it cannot. Nothing stamped a ttl before this
-            # policy existed, and `_set_cached_locked` short-circuits a
-            # warm read rather than re-setting it, so a bound-less entry
-            # would never acquire one and never expire. Removing it --
-            # not merely declining to serve it -- is what makes the cold
-            # read that follows stamp the bound; refusing alone would
-            # leave the entry in place and refetch on every read forever.
-            if await self._cache.is_unbounded(path):
-                await self._cache.remove(path)
-                return False
             return True
         verdict = await self._probe_or_unknown(mount, path)
         if verdict is Verdict.GONE:

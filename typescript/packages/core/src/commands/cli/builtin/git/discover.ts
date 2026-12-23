@@ -37,8 +37,7 @@ const DEC = new TextDecoder('utf-8', { fatal: false })
  *
  * A `.git` that is a file rather than a directory holds one `gitdir: <path>`
  * line. git writes one for every linked worktree (`git worktree add`) and every
- * submodule, so the real git directory sits outside the tree being worked in,
- * and reading the file as if it were a directory is how this used to fail.
+ * submodule, so the real git directory sits outside the tree being worked in.
  */
 async function followGitfile(vfs: Files, gitfile: PathSpec): Promise<PathSpec> {
   const line = DEC.decode(await readFile(vfs, gitfile)).trim()

@@ -729,17 +729,6 @@ async function runSingleMount(
     findExpr !== null
       ? findStartPoints(parts.slice(1), findExpr.start, mount.specFor(cmdName), session.cwd)
       : parsedPaths
-  if (findExpr !== null) {
-    // `multiple: true` on find value-flags makes parseToKwargs emit arrays;
-    // bespoke backend wrappers read these as scalars. Migrated backends read
-    // the expression from `texts` and ignore flagKwargs.
-    for (const [key, value] of Object.entries(flagKwargs)) {
-      if (Array.isArray(value)) {
-        const last = value.at(-1)
-        if (last !== undefined) flagKwargs[key] = last
-      }
-    }
-  }
   const warnBytes =
     parseWarnings.length > 0
       ? encodeText(parseWarnings.map((w) => `${cmdName}: ${w}\n`).join(''))
@@ -1042,7 +1031,6 @@ export async function handleCommand(
     return {
       shell: nestedShell(executeFn, session, cliSignal),
       ...(cliSignal !== undefined ? { signal: cliSignal } : {}),
-      commandLimits: registry.commandLimits,
       ids: registry.ids,
       vfs,
       session: view,

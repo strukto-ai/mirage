@@ -15,4 +15,4 @@
 export { isCrossMount } from './detect.ts'
 
 export { handleCrossMount } from './route.ts'
-export type { DispatchFn, RunSingle } from './types.ts'
+export type { RunSingle } from './types.ts'

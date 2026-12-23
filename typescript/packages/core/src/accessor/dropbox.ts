@@ -14,6 +14,7 @@
 
 import { TokenAccessor } from './base.ts'
 import type { DropboxTokenManager } from '../core/dropbox/client.ts'
+import { normalizeRootPath } from '../utils/key_prefix.ts'
 
 /**
  * Normalize a subfolder-mount root to the Dropbox API convention:
@@ -21,11 +22,8 @@ import type { DropboxTokenManager } from '../core/dropbox/client.ts'
  * `/seg/seg` with no trailing slash.
  */
 export function normalizeDropboxRootPath(value: string | undefined): string {
-  const parts = (value ?? '').split('/').filter((p) => p !== '' && p !== '.')
-  if (parts.some((p) => p === '..')) {
-    throw new Error("rootPath must not contain '..' segments")
-  }
-  return parts.length === 0 ? '' : '/' + parts.join('/')
+  const root = normalizeRootPath(value ?? '')
+  return root === '/' ? '' : root
 }
 
 export class DropboxAccessor extends TokenAccessor {

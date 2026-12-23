@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "outDir": "dist-node",
+    "rootDir": "src"
+  },
+  "files": []
+}

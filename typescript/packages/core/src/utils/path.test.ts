@@ -19,8 +19,12 @@ import {
   endsAtDot,
   expandTilde,
   globPrefixMatch,
+  gnuBasename,
+  gnuDirname,
+  norm,
   normDir,
   ownerPrefix,
+  parent,
   posixNormpath,
   respellOne,
   resolvePath,
@@ -122,6 +126,53 @@ describe('globPrefixMatch', () => {
   it('matches intermediate segment globs', () => {
     expect(globPrefixMatch('/a/one/b.txt', '/a/*/b.txt')).toBe(true)
     expect(globPrefixMatch('/a/one/c.txt', '/a/*/b.txt')).toBe(false)
+  })
+})
+
+describe('norm, parent and the basename split', () => {
+  it.each([
+    ['a/b', '/a/b'],
+    ['/a/b/', '/a/b'],
+    ['///a///', '/a'],
+    ['', '/'],
+    ['/', '/'],
+  ])('norm hands back %s as %s', (path, normalized) => {
+    expect(norm(path)).toBe(normalized)
+  })
+
+  it.each([
+    ['/a/b/c', '/a/b'],
+    ['/a/b', '/a'],
+    ['/a', '/'],
+    ['/', '/'],
+  ])('the parent of %s is %s', (path, above) => {
+    expect(parent(path)).toBe(above)
+  })
+
+  it.each([
+    ['/a/b/c.txt', undefined, 'c.txt'],
+    ['c.txt', undefined, 'c.txt'],
+    ['/a/b/', undefined, 'b'],
+    ['/a/b///', undefined, 'b'],
+    ['/', undefined, '/'],
+    ['', undefined, ''],
+    ['/a/b/c.txt', '.txt', 'c'],
+    ['/a/.txt', '.txt', '.txt'],
+    ['/a/c.txt', '.md', 'c.txt'],
+  ])('the basename of %s without %s is %s', (path, suffix, base) => {
+    expect(gnuBasename(path, suffix)).toBe(base)
+  })
+
+  it.each([
+    ['/a/b/c.txt', '/a/b'],
+    ['a/b', 'a'],
+    ['/a/b/', '/a'],
+    ['/a', '/'],
+    ['a', '.'],
+    ['/', '/'],
+    ['', '.'],
+  ])('the dirname of %s is %s', (path, above) => {
+    expect(gnuDirname(path)).toBe(above)
   })
 })
 

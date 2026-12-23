@@ -3,11 +3,11 @@ use std::collections::HashSet;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyInt, PyIterator, PyList, PyTuple};
 use streams::workspace::dispatcher::{
-    self, Checked, Entry, Errno, Event, Held, Op, PathSpec, StatAnswer, Subject, Walk, Which,
+    self, Checked, Entry, Event, Held, Op, PathSpec, StatAnswer, Subject, Walk, Which,
 };
 use streams::workspace::mount::namespace::{Change, Namespace as Inner, NodeMeta, Owner, Patch};
 
-use crate::text::{from_utf8, utf8_of};
+use crate::text::{from_utf8, maybe_text, texts_of, utf8_of};
 
 /// An owner or group: a number as its id, refused past what an `i64`
 /// holds, or a name.
@@ -26,20 +26,6 @@ fn owner_py<'py>(py: Python<'py>, owner: &Option<Owner>) -> PyResult<Bound<'py, 
         None => Ok(py.None().into_bound(py)),
         Some(Owner::Id(id)) => Ok(id.into_pyobject(py)?.into_any()),
         Some(Owner::Name(name)) => from_utf8(py, name),
-    }
-}
-
-fn texts_of(values: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<u8>>> {
-    values
-        .try_iter()?
-        .map(|value| Ok(utf8_of(&value?)?.into_owned()))
-        .collect()
-}
-
-fn maybe_text<'py>(py: Python<'py>, value: Option<&[u8]>) -> PyResult<Bound<'py, PyAny>> {
-    match value {
-        Some(value) => from_utf8(py, value),
-        None => Ok(py.None().into_bound(py)),
     }
 }
 
@@ -233,21 +219,6 @@ fn which_py(which: Which) -> i64 {
     }
 }
 
-fn errno_py(errno: Errno) -> u8 {
-    match errno {
-        Errno::Enoent => 0,
-        Errno::Eacces => 1,
-        Errno::Eisdir => 2,
-        Errno::Enotdir => 3,
-        Errno::Einval => 4,
-        Errno::Eexist => 5,
-        Errno::Eloop => 6,
-        Errno::DotEnoent => 7,
-        Errno::DotEnotdir => 8,
-        Errno::Walk => 9,
-    }
-}
-
 fn subject_py<'py>(py: Python<'py>, subject: &Subject) -> PyResult<Bound<'py, PyTuple>> {
     match subject {
         Subject::Typed(which) => (0, which_py(*which)).into_pyobject(py),
@@ -271,7 +242,7 @@ fn events_py<'py>(py: Python<'py>, events: &[Event]) -> PyResult<Bound<'py, PyLi
                 (1, named).into_pyobject(py)?
             }
             Event::Refuse(errno, subject) => {
-                (2, errno_py(*errno), subject_py(py, subject)?).into_pyobject(py)?
+                (2, errno.code(), subject_py(py, subject)?).into_pyobject(py)?
             }
             Event::Walked(which, text) => {
                 (3, which_py(*which), from_utf8(py, text)?).into_pyobject(py)?

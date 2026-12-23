@@ -163,13 +163,17 @@ export const IN_ORDER_OPERANDS: ReadonlySet<string> = new Set([
   'unzip',
 ])
 
-// The option words an IN_ORDER_OPERANDS program's own loop reads by their
-// spelling, so the tape keeps each one where it was typed, as [SPELLED, word]
-// just before the occurrence it spells. GNU join reads a `-j1` or `-j2` typed
+// The option words a program's own loop reads by their spelling, so the tape
+// keeps each one where it was typed, as [SPELLED, word] just before the
+// occurrence it spells. bzip2 reads `--fast` and `--best` after every digit, so
+// `--best -2` is -9 (1.0.8). GNU join reads a `-j1` or `-j2` typed
 // as a word of its own as the obsolete `-j1 FIELD` when a third operand needs
 // the room (`join -j1 2 a b`), while `-j 1` and `-ij1` are always both files'
 // field 1, and it reads every operand after `--` as a file (coreutils 9.7).
 export const SPELLED_WORDS: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
+  ...Object.fromEntries(
+    ['bzip2', 'bunzip2', 'bzcat'].map((name) => [name, new Set(['--fast', '--best'])]),
+  ),
   join: new Set(['-j1', '-j2', '--']),
 })
 
@@ -242,8 +246,6 @@ const AMBIGUOUS_NAMES: Readonly<Record<string, string>> = Object.freeze({
   '1': 'args_1',
 })
 
-// Numeric shorthand token like `-5` (head/tail count), never a flag
-// cluster or a path.
 /**
  * Map a flag name to its dispatcher kwarg name.
  *
@@ -256,6 +258,8 @@ export function flagKwargName(flag: string): string {
   return Object.hasOwn(AMBIGUOUS_NAMES, clean) ? (AMBIGUOUS_NAMES[clean] ?? clean) : clean
 }
 
+// Numeric shorthand token like `-5` (head/tail count), never a flag
+// cluster or a path.
 export const NUMERIC_SHORT = /^-\d+$/
 
 // GNU echo is not getopt, so its option surface is a word shape, not a

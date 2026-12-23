@@ -16,7 +16,7 @@ import { eacces } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import { windowFor } from '../../utils/ranges.ts'
 import { apiRequest, apiStream } from '../api/client.ts'
-import { ApiError } from '../api/errors.ts'
+import { ApiError, errorBody } from '../api/errors.ts'
 
 export const REFUSED_ERRORS: ReadonlySet<string> = new Set([
   'not_in_channel',
@@ -79,14 +79,8 @@ function formatSlackErrorMessage(
 // Slack reports failures as ok:false payloads, usually with a 200; a
 // non-2xx that still carries one keeps Slack's own wording.
 function errorOf(endpoint: string, response: Response, text: string): SlackApiError {
-  let data: unknown = null
-  try {
-    data = JSON.parse(text)
-  } catch {
-    data = null
-  }
-  if (data !== null && typeof data === 'object') {
-    const payload = data as SlackResponse
+  const payload = errorBody(text) as SlackResponse
+  if ('ok' in payload) {
     return new SlackApiError(
       endpoint,
       payload.error ?? 'unknown_error',

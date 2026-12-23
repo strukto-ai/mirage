@@ -560,9 +560,9 @@ class Linear(Service):
         found = await self.ask(
             "IssueHistory", issueId=issue["id"], first=EVERY
         )
-        return ((found.get("issue") or {}).get("history") or {}).get(
-            "nodes"
-        ) or []
+        history = (found.get("issue") or {}).get("history") or {}
+        # Linear lists the newest move first.
+        return (history.get("nodes") or [])[::-1]
 
     async def lifecycle(self, issue: dict, view: View) -> wire.Lifecycle:
         """The issue's lifecycle, moved through each state it was moved to

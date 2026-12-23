@@ -32,17 +32,13 @@ from mirage.errors.fs import is_aborting, strerror_of
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import PipeInput, SharedInput, share
 from mirage.io.errors import PipeClosed
-from mirage.io.stream import (
-    async_chain,
-    close_quietly,
-    discard_streams,
-    materialize,
-)
+from mirage.io.stream import async_chain, close_quietly, discard_streams
 from mirage.io.types import (
     ByteSource,
     DirectoryInput,
     PipeStream,
     UnreadableInput,
+    materialize,
 )
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.types import DispatchFn

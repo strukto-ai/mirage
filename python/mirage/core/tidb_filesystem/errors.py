@@ -13,31 +13,21 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import aiohttp
-from pydantic import BaseModel, ConfigDict, ValidationError
 
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
+from mirage.utils.records import string_of
 
 
 class TiDBFilesystemApiError(ApiError):
     """A TiDB filesystem API call that failed."""
 
 
-class _ErrorBody(BaseModel):
-    model_config = ConfigDict(strict=True)
-    error: str | None = None
-
-
 def error_of(
     response: aiohttp.ClientResponse, text: str
 ) -> TiDBFilesystemApiError:
-    try:
-        body = _ErrorBody.model_validate_json(text)
-    except ValidationError:
-        return TiDBFilesystemApiError(
-            text or f"HTTP {response.status}", response.status
-        )
+    message = string_of(error_body(text), "error")
     return TiDBFilesystemApiError(
-        body.error or text or f"HTTP {response.status}", response.status
+        message or text or f"HTTP {response.status}", response.status
     )
 
 

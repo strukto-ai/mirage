@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { facts } from '../../generic/gunzip.ts'
+import { facts } from '../../generic/gzip.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { bindGzip } from './gzip.ts'
 

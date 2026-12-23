@@ -20,6 +20,7 @@ import { classify } from '@struktoai/mirage-core/errors/classify'
 import { shellJoin } from '@struktoai/mirage-core/shell/join'
 import { JobOutput } from '@struktoai/mirage-core/shell/console/terminal'
 import { FileType, PathSpec, type JsonValue } from '@struktoai/mirage-core/types'
+import { percentEncoded } from '@struktoai/mirage-core/utils/encoding'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
 import type { MountAttrs } from '@struktoai/mirage-core/mount/types'
@@ -102,12 +103,7 @@ export function toPath(uri: JsonValue): string {
 
 /** A workspace path as a `file:` URI, each segment percent-encoded. */
 export function toUri(path: string): string {
-  const quote = (part: string): string =>
-    encodeURIComponent(part).replace(
-      /[!'()*]/g,
-      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-    )
-  return FILE_SCHEME + path.split('/').map(quote).join('/')
+  return FILE_SCHEME + path.split('/').map(percentEncoded).join('/')
 }
 
 function isKind(value: JsonValue, kind: keyof Kinds): boolean {

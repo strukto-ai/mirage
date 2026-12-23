@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue, Reply } from './types.ts'
+import { isObject } from './json.ts'
 
 export const HOLDS_PATH = '/_world/holds'
 
@@ -42,10 +43,6 @@ interface Hold extends HoldPlan {
   caught: HeldRequest | null
   waiters: ((caught: HeldRequest | null) => void)[]
   release: ((how: Release | undefined) => void) | null
-}
-
-function isObject(v: JsonValue | undefined): v is Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 // What a hold body names: `{"routes": [[method, route], ...]}`, each a route

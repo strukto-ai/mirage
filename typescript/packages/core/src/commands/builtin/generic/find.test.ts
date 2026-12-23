@@ -75,14 +75,14 @@ function unlisted(stat: FileStat) {
     )
 }
 
-function optsWith(stat: FileStat | null, flags: Record<string, unknown> = {}): Context {
+function optsWith(stat: FileStat | null): Context {
   const dispatch: DispatchFn = (op, path) =>
     op === 'stat' && stat !== null
       ? Promise.resolve([stat, new IOResult()])
       : Promise.reject(enoent(path.virtual))
   return {
     stdin: null,
-    flags,
+    flags: {},
     cwd: PathSpec.fromStrPath('/'),
     vfs: new Files(dispatch, null, null, { logOps: false }),
   } as unknown as Context
@@ -166,35 +166,29 @@ describe('generic command find', () => {
     it.each([null, 0, 1])('-empty requires known zero size (%s)', async (size) => {
       const result = await findGeneric(
         [spec('/mnt/a.txt')],
-        [],
-        optsWith(new FileStat({ name: 'a.txt', type: FileType.FILE, size }), { empty: true }),
+        ['-empty'],
+        optsWith(new FileStat({ name: 'a.txt', type: FileType.FILE, size })),
         unreachedFind,
       )
       expect(DEC.decode(result?.[0] ?? undefined)).toBe(size === 0 ? '/mnt/a.txt\n' : '')
     })
 
-    // The flag form passes the value through, so `-type l` (a namespace
-    // symlink, which no backend entry ever is) filters instead of reading as
-    // "no filter" and printing everything.
     it.each([
-      [[], {}, '/mnt/a.txt\n'],
-      [['-type', 'f'], {}, '/mnt/a.txt\n'],
-      [['-type', 'd'], {}, ''],
-      [['-type', 'l'], {}, ''],
-      [[], { maxdepth: '0' }, '/mnt/a.txt\n'],
-      [[], { mindepth: '1' }, ''],
-      [[], { size: '+1c' }, '/mnt/a.txt\n'],
-      [[], { size: '+99c' }, ''],
-      [[], { name: 'a.txt' }, '/mnt/a.txt\n'],
-      [[], { name: 'nope' }, ''],
-      [[], { type: 'f' }, '/mnt/a.txt\n'],
-      [[], { type: 'd' }, ''],
-      [[], { type: 'l' }, ''],
-    ])('tests %j %o without asking the backend to walk it', async (texts, flags, expected) => {
+      [[], '/mnt/a.txt\n'],
+      [['-type', 'f'], '/mnt/a.txt\n'],
+      [['-type', 'd'], ''],
+      [['-type', 'l'], ''],
+      [['-maxdepth', '0'], '/mnt/a.txt\n'],
+      [['-mindepth', '1'], ''],
+      [['-size', '+1c'], '/mnt/a.txt\n'],
+      [['-size', '+99c'], ''],
+      [['-name', 'a.txt'], '/mnt/a.txt\n'],
+      [['-name', 'nope'], ''],
+    ])('tests %j without asking the backend to walk it', async (texts, expected) => {
       const result = await findGeneric(
         [spec('/mnt/a.txt')],
         texts,
-        optsWith(fileStat, flags),
+        optsWith(fileStat),
         unreachedFind,
       )
       expect(result?.[1].exitCode).toBe(0)

@@ -16,7 +16,7 @@ import type { Accessor } from '../../accessor/base.ts'
 import type { FileStat } from '../../types.ts'
 import { DirListing, FileType, PathSpec } from '../../types.ts'
 import { eisdir, enoent } from '../../errors/fs.ts'
-import { mountKey, mountPrefixOf, mountedPath } from '../../utils/key_prefix.ts'
+import { childSpec, mountKey, mountPrefixOf, mountedPath } from '../../utils/key_prefix.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 
 export type ReaddirFn<A extends Accessor> = (
@@ -79,7 +79,7 @@ export async function rowAt<A extends Accessor>(
     if (row === null) return [null, entry]
     parent = entry
     entry = row
-    current = mountedPath(path, `${rstripSlash(current.mountPath)}/${name}`)
+    current = childSpec(current, name)
   }
   return [entry, parent]
 }

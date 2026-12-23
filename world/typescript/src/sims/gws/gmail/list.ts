@@ -16,7 +16,7 @@ import type { JsonValue, Reply } from '../../../engine/index.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailMessage } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError, ok } from '../wire/reply.ts'
+import { invalidArgument, ok } from '../wire/reply.ts'
 import { asksForTrash, gmailQuery } from './query.ts'
 
 const DEFAULT_MAX_RESULTS = 100
@@ -61,7 +61,7 @@ export function listPage<T>(
   const rawToken = query.get('pageToken')
   const start = rawToken === null ? 0 : parseInt(rawToken, 10)
   if (Number.isNaN(start) || start < 0) {
-    return googleError(400, `Invalid page token: ${rawToken ?? ''}`, 'INVALID_ARGUMENT')
+    return invalidArgument(`Invalid page token: ${rawToken ?? ''}`)
   }
   const page = items.slice(start, start + maxResults)
   const out: JsonObj = { resultSizeEstimate: items.length }

@@ -20,29 +20,19 @@ import {
   paramOf,
   WorkspaceMissing,
 } from '@struktoai/mirage-server/errors'
-import type {
-  BodySchema,
-  RouteApp,
-  RouteConfig,
-  RouteHandler,
-  RouteMethod,
-  RouteOptions,
-  RouteReply,
-  RouteRequest,
+import {
+  type BodySchema,
+  type RouteConfig,
+  RouteTable,
+  type TableRoute,
+  WebReply,
+  webRequest,
 } from '@struktoai/mirage-server/routes'
 
 /** Fastify's default: the largest body a route reads unless it names its own. */
 const BODY_LIMIT = 1024 * 1024
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
 const RAW_BODIES = ['multipart/', 'application/octet-stream']
-
-interface Route {
-  readonly method: string
-  readonly pattern: RegExp
-  readonly keys: readonly string[]
-  readonly config: RouteConfig
-  readonly handler: RouteHandler
-}
 
 class RouteError extends Error {
   constructor(
@@ -52,28 +42,6 @@ class RouteError extends Error {
   ) {
     super(message)
   }
-}
-
-function compile(path: string): { pattern: RegExp; keys: string[] } {
-  const keys: string[] = []
-  const source = path
-    .split('/')
-    .map((segment) => {
-      if (!segment.startsWith(':')) return segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      keys.push(segment.slice(1))
-      return '([^/]+)'
-    })
-    .join('/')
-  return { pattern: new RegExp(`^${source}$`), keys }
-}
-
-function queryOf(params: URLSearchParams): Record<string, string | string[]> {
-  const query: Record<string, string | string[]> = {}
-  for (const [key, value] of params) {
-    const held = query[key]
-    query[key] = held === undefined ? value : Array.isArray(held) ? [...held, value] : [held, value]
-  }
-  return query
 }
 
 function typeOf(value: unknown): string {
@@ -175,59 +143,6 @@ async function parseBody(request: Request, config: RouteConfig): Promise<unknown
   }
 }
 
-class WebReply implements RouteReply {
-  statusCode = 200
-  sent = false
-  readonly headers = new Headers()
-  payload: unknown = undefined
-
-  status(code: number): this {
-    this.statusCode = code
-    return this
-  }
-
-  code(code: number): this {
-    return this.status(code)
-  }
-
-  header(name: string, value: string | number): this {
-    this.headers.set(name, String(value))
-    return this
-  }
-
-  type(contentType: string): this {
-    return this.header('content-type', contentType)
-  }
-
-  send(payload?: unknown): this {
-    this.payload = payload
-    this.sent = true
-    return this
-  }
-
-  /** The answer as a web Response, serialized the way Fastify serializes it. */
-  response(): Response {
-    const payload = this.payload
-    if (payload instanceof Response) return payload
-    const headers = this.headers
-    const status = this.statusCode
-    if (payload === undefined || status === 204 || status === 304) {
-      return new Response(null, { status, headers })
-    }
-    if (payload instanceof ReadableStream) return new Response(payload, { status, headers })
-    if (payload instanceof Uint8Array) {
-      if (!headers.has('content-type')) headers.set('content-type', 'application/octet-stream')
-      return new Response(payload as Uint8Array<ArrayBuffer>, { status, headers })
-    }
-    if (typeof payload === 'string') {
-      if (!headers.has('content-type')) headers.set('content-type', 'text/plain; charset=utf-8')
-      return new Response(payload, { status, headers })
-    }
-    if (!headers.has('content-type')) headers.set('content-type', 'application/json; charset=utf-8')
-    return new Response(JSON.stringify(payload), { status, headers })
-  }
-}
-
 function failure(error: unknown, config: RouteConfig): WebReply {
   const reply = new WebReply()
   if (
@@ -245,36 +160,20 @@ function failure(error: unknown, config: RouteConfig): WebReply {
  * registers through the same contract Fastify satisfies on Node, and
  * `fetch` answers a request the way the Node daemon would.
  */
-export class WebRoutes implements RouteApp {
-  private readonly routes: Route[] = []
-
+export class WebRoutes extends RouteTable {
   /**
    * @param stopped Whether an account's workspace that is not live is
    *   stopped, so a route that needs it answers 409 rather than 404, as
    *   the Node server's error handler does.
    */
-  constructor(
-    private readonly stopped?: (id: string, account: string | null) => Promise<boolean>,
-  ) {}
-
-  readonly get = this.method('GET')
-  readonly post = this.method('POST')
-  readonly put = this.method('PUT')
-  readonly patch = this.method('PATCH')
-  readonly delete = this.method('DELETE')
-
-  route<S extends object>(options: RouteOptions<S>): void {
-    const { method, url, handler, ...config } = options
-    const { pattern, keys } = compile(url)
-    for (const name of typeof method === 'string' ? [method] : method) {
-      this.routes.push({ method: name, pattern, keys, config, handler: handler as RouteHandler })
-    }
+  constructor(private readonly stopped?: (id: string, account: string | null) => Promise<boolean>) {
+    super()
   }
 
   /** Answer `request` as `account` (null when the auth mode names none). */
   async fetch(request: Request, account: string | null): Promise<Response> {
     const url = new URL(request.url)
-    let found: [Route, Record<string, string>] | null
+    let found: [TableRoute, Record<string, string>] | null
     try {
       found = this.match(request.method === 'HEAD' ? 'GET' : request.method, url.pathname)
     } catch (error) {
@@ -292,26 +191,10 @@ export class WebRoutes implements RouteApp {
       let body = await parseBody(request, route.config)
       const schema = route.config.schema?.body
       if (schema !== undefined) body = validate(body, schema)
-      const headers: Record<string, string> = {}
-      for (const [name, value] of request.headers) headers[name] = value
-      const req: RouteRequest = {
-        body,
-        query: queryOf(url.searchParams),
-        params,
-        headers,
-        url: url.pathname + url.search,
-        method: request.method,
+      const req = {
+        ...webRequest(request, url, params, account),
         ip: request.headers.get('cf-connecting-ip') ?? '',
-        protocol: url.protocol.slice(0, -1),
-        host: url.host,
-        account,
-        raw: (request.body ??
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.close()
-            },
-          })) as unknown as AsyncIterable<Uint8Array>,
-        closed: request.signal,
+        body,
       }
       const answer = await route.handler(req, reply)
       if (!reply.sent && answer !== undefined && answer !== reply) reply.send(answer)
@@ -323,32 +206,5 @@ export class WebRoutes implements RouteApp {
       reply = failure(stopped ? error.stopped() : error, route.config)
     }
     return reply.response()
-  }
-
-  private method(name: string): RouteMethod {
-    return (path: string, configOrHandler: RouteConfig | RouteHandler, handler?: RouteHandler) => {
-      const [config, run] =
-        handler === undefined
-          ? [{}, configOrHandler as RouteHandler]
-          : [configOrHandler as RouteConfig, handler]
-      this.route({ method: name, url: path, ...config, handler: run })
-    }
-  }
-
-  /** The route a path takes, a static segment winning over a parameter as Fastify's does. */
-  private match(method: string, path: string): [Route, Record<string, string>] | null {
-    let best: [Route, Record<string, string>] | null = null
-    for (const route of this.routes) {
-      if (route.method !== method) continue
-      const hit = route.pattern.exec(path)
-      if (hit === null) continue
-      if (best !== null && best[0].keys.length <= route.keys.length) continue
-      const params: Record<string, string> = {}
-      route.keys.forEach((key, i) => {
-        params[key] = decodeURIComponent(hit[i + 1] ?? '')
-      })
-      best = [route, params]
-    }
-    return best
   }
 }

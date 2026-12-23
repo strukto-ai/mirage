@@ -545,8 +545,8 @@ export class PyodideRuntime extends PythonRuntime<undefined> {
         if (py.loadPackagesFromImports !== undefined) {
           try {
             await py.loadPackagesFromImports(code, { messageCallback: () => undefined })
-          } catch {
-            // best-effort
+          } catch (error) {
+            logger.debug?.('a package of the bootstrap did not load', error)
           }
         }
         await py.runPythonAsync(code)
@@ -836,8 +836,9 @@ export class PyodideRuntime extends PythonRuntime<undefined> {
     const filtered = stripDeniedImports(code, this.denyPackages)
     try {
       await pyodide.loadPackagesFromImports(filtered, { messageCallback: () => undefined })
-    } catch {
-      // best-effort: missing/unknown packages will surface as ImportError in user code
+    } catch (error) {
+      // The program's own import raises for a package that is not there.
+      logger.debug?.('a package the program imports did not load', error)
     }
   }
 

@@ -17,11 +17,8 @@ import { runDu } from '../../commands/builtin/generic/crossmount/du.ts'
 import { linksCrossMount } from '../../commands/builtin/generic/crossmount/scopes.ts'
 import { runFind } from '../../commands/builtin/generic/crossmount/find.ts'
 import { handleCrossMount } from '../../commands/builtin/generic/crossmount/route.ts'
-import type {
-  RunSingle,
-  DispatchFn,
-  OperandOrigin,
-} from '../../commands/builtin/generic/crossmount/types.ts'
+import type { RunSingle, OperandOrigin } from '../../commands/builtin/generic/crossmount/types.ts'
+import type { DispatchFn } from '../../runtime/types.ts'
 import type { FindExpr } from '../../rs/find.ts'
 import { runDispatch } from '../../commands/builtin/generic_bind/dispatch.ts'
 import { UsageError } from '../../commands/errors.ts'

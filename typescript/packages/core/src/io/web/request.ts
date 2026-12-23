@@ -43,3 +43,49 @@ export function currentRequest(): IncomingRequest | null {
 export function withinRequest<T>(answer: () => Promise<T>): Promise<T> {
   return currentRequest() === null ? inRequest(answer) : answer()
 }
+
+/**
+ * The open clients of one service: one that every call outside a request
+ * shares, as on Node, and one for each incoming request, let go with it, since
+ * an edge runtime cancels a socket with the request that opened it.
+ */
+export class RequestClients<T> {
+  private shared: Promise<T> | null = null
+  private perRequest = new WeakMap<IncomingRequest, Promise<T>>()
+
+  /**
+   * The client of the request being answered, opened on first use and again
+   * once the last one failed to open or `open` called the `drop` it is given.
+   */
+  get(open: (drop: () => void) => Promise<T>): Promise<T> {
+    const request = currentRequest()
+    const current = this.slot(request)
+    if (current !== null) return current
+    const drop = (): void => {
+      if (this.slot(request) !== pending) return
+      if (request === null) this.shared = null
+      else this.perRequest.delete(request)
+    }
+    const pending = open(drop)
+    if (request === null) this.shared = pending
+    else this.perRequest.set(request, pending)
+    pending.catch(drop)
+    return pending
+  }
+
+  /**
+   * Let every client go and answer this request's, or the shared one outside a
+   * request, for the caller to close: closing another request's from here is
+   * I/O an edge runtime refuses.
+   */
+  take(): Promise<T> | null {
+    const current = this.slot(currentRequest())
+    this.shared = null
+    this.perRequest = new WeakMap()
+    return current
+  }
+
+  private slot(request: IncomingRequest | null): Promise<T> | null {
+    return request === null ? this.shared : (this.perRequest.get(request) ?? null)
+  }
+}

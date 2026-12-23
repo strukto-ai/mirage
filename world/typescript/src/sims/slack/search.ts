@@ -15,17 +15,25 @@
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { matchesWords, parseQuery, withinDates } from './query.ts'
 import type { ParsedQuery, Place } from './query.ts'
-import { personOf } from './reads.ts'
-import { channels, filesSharedIn, messagesBy, sharesOf, users } from './store.ts'
+import { isReply, personOf, workspaceUrl } from './reads.ts'
+import { channels, filesSharedIn, messagesOf, sharesOf, users } from './store.ts'
 import type { MessageRow } from './store.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
-import { argsOf, fail, peerOf, reactionsOf, requestToken, seenBy } from './wire.ts'
+import { argsOf, fail, nowSeconds, peerOf, reactionsOf, requestToken, seenBy } from './wire.ts'
+
+const MAX_COUNT = 100
+const MAX_PAGE = 100
+
+interface Page {
+  count: number
+  page: number
+  warnings: string[]
+}
 
 interface Scope {
   parsed: ParsedQuery
   fromUserId?: string
   fromMissing: boolean
-  count: number
   display: (id: string) => string
   isPrivate: (id: string) => boolean
   // Whether the query looks in the conversation, by its `in:` and `-in:`.
@@ -40,11 +48,44 @@ function userToken(ctx: Ctx): boolean {
   return /^xox[pc]-/.test(requestToken(ctx.headers, ctx.url, ctx.body) ?? '')
 }
 
-function searchPage(ctx: Ctx, matches: JsonValue[], count: number): JsonValue {
-  const page = Math.max(1, Number.parseInt(argsOf(ctx).get('page') ?? '1', 10) || 1)
+// The page a search asks for, null for a `count` or `page` that is no whole number.
+// One past its limit falls back to the default, with a warning, as live Slack did
+// on 2026-12-22.
+function pageOf(args: URLSearchParams): Page | null {
+  const given = [args.get('count') ?? '20', args.get('page') ?? '1']
+  if (!given.every((value) => /^-?\d+$/.test(value))) return null
+  const [count, page] = given.map(Number) as [number, number]
+  return {
+    count: count > MAX_COUNT ? 20 : count < 0 ? 1 : count,
+    page: page > MAX_PAGE ? 1 : Math.max(1, page),
+    warnings: [
+      ...(count > MAX_COUNT ? ['max_count_limit'] : []),
+      ...(page > MAX_PAGE ? ['max_page_limit'] : []),
+    ],
+  }
+}
+
+// The page a search asks for, or why Slack refuses it.
+function askedOf(ctx: Ctx): Page | string {
+  if (!userToken(ctx)) return 'not_allowed_token_type'
+  const args = argsOf(ctx)
+  const query = args.get('query')
+  const page = pageOf(args)
+  const ways = ['', 'asc', 'desc']
+  if (query === null || page === null || !ways.includes(args.get('sort_dir') ?? '')) {
+    return 'invalid_arguments'
+  }
+  return query.trim() === '' ? 'no_query' : page
+}
+
+function searchPage(asked: Page, matches: JsonValue[]): JsonValue {
+  const { count, page } = asked
   const total = matches.length
-  const pages = Math.ceil(total / count)
+  const pages = count === 0 ? 0 : Math.ceil(total / count)
+  const warnings = [...asked.warnings, ...(pages > 0 && page > pages ? ['max_total_pages'] : [])]
+  const warned = warnings.length === 0 ? {} : { warnings }
   const start = (page - 1) * count
+  const shown = matches.slice(start, start + count)
   return {
     total,
     pagination: {
@@ -52,19 +93,22 @@ function searchPage(ctx: Ctx, matches: JsonValue[], count: number): JsonValue {
       page,
       page_count: pages,
       per_page: count,
-      first: total ? start + 1 : 0,
-      last: Math.min(start + count, total),
+      first: start + 1,
+      last: start + shown.length,
+      ...warned,
     },
-    paging: { count, total, page, pages },
-    matches: matches.slice(start, start + count),
+    paging: { count, total, page, pages, ...warned },
+    matches: shown,
   }
 }
 
 async function scopeOf(ctx: Ctx): Promise<Scope> {
-  const parsed = parseQuery(argsOf(ctx).get('query') ?? '')
   const person = await personOf(ctx)
   const chans: ChannelRow[] = await channels(ctx.sql, ctx.tenant)
   const people: UserRow[] = await users(ctx.sql, ctx.tenant)
+  const zone = people.find((u) => u.id === person)?.tz ?? null
+  const now = new Date(nowSeconds(ctx) * 1000)
+  const parsed = parseQuery(argsOf(ctx).get('query') ?? '', now, zone)
   const userName = new Map(people.map((u) => [u.id, u.name]))
   const byId = new Map(chans.map((c) => [c.id, c]))
   // The name of a DM's other side, null for any other conversation.
@@ -95,11 +139,9 @@ async function scopeOf(ctx: Ctx): Promise<Scope> {
     if (from !== undefined) fromUserId = from.id
     else fromMissing = true
   }
-  const raw = argsOf(ctx).get('count')
   const out: Scope = {
     parsed,
     fromMissing,
-    count: Math.min(100, Math.max(1, Number.parseInt(raw ?? '20', 10) || 20)),
     display,
     isPrivate: (id) => {
       const ch = byId.get(id)
@@ -131,16 +173,21 @@ function searchText(text: string, names: Map<string, string>): string {
 }
 
 export async function searchMessages(ctx: Ctx): Promise<Reply> {
-  if (!userToken(ctx)) return fail('not_allowed_token_type')
-  const way = argsOf(ctx).get('sort_dir') ?? 'desc'
-  if (way !== 'asc' && way !== 'desc') return fail('invalid_arguments')
+  const asked = askedOf(ctx)
+  if (typeof asked === 'string') return fail(asked)
   const s = await scopeOf(ctx)
+  const way = argsOf(ctx).get('sort_dir') === 'asc' ? 1 : -1
   const rows: MessageRow[] = s.fromMissing
     ? []
-    : await messagesBy(ctx.sql, ctx.tenant, s.fromUserId)
+    : await messagesOf(ctx.sql, nowSeconds(ctx), ctx.tenant)
+  const threads = new Set(rows.filter(isReply).map((m) => `${m.channelId}/${m.threadTs ?? ''}`))
+  // Once it has a reply, a message is in the thread it starts.
+  const threadOf = (m: MessageRow): string | null =>
+    threads.has(`${m.channelId}/${m.ts}`) ? m.ts : m.threadTs
   const matches = rows
     .filter(
       (m) =>
+        (s.fromUserId === undefined || m.userId === s.fromUserId) &&
         s.seen(m.channelId) &&
         matchesWords([m.text], s.parsed) &&
         !s.parsed.notFrom.some((who) => who === m.userId || who === s.userName.get(m.userId)) &&
@@ -153,13 +200,13 @@ export async function searchMessages(ctx: Ctx): Promise<Reply> {
         withinDates(Number(m.ts), s.parsed),
     )
     // Newest first, whichever `sort` is asked for, unless `sort_dir` turns it.
-    .sort((a, b) => (Number(a.ts) - Number(b.ts)) * (way === 'asc' ? 1 : -1))
+    .sort((a, b) => (Number(a.ts) - Number(b.ts)) * way)
     .map((m) => ({
       type: 'message',
       ...(m.subtype ? { subtype: m.subtype } : {}),
       permalink:
-        `${ctx.url.origin}/archives/${m.channelId}/p${m.ts.replace('.', '')}` +
-        (m.threadTs ? `?thread_ts=${m.threadTs}` : ''),
+        `${workspaceUrl(ctx)}/archives/${m.channelId}/p${m.ts.replace('.', '')}` +
+        (threadOf(m) ? `?thread_ts=${threadOf(m) ?? ''}` : ''),
       user: m.userId,
       username: s.userName.get(m.userId) ?? m.userId,
       ts: m.ts,
@@ -171,13 +218,14 @@ export async function searchMessages(ctx: Ctx): Promise<Reply> {
     body: {
       ok: true,
       query: argsOf(ctx).get('query') ?? '',
-      messages: searchPage(ctx, matches, s.count),
+      messages: searchPage(asked, matches),
     },
   }
 }
 
 export async function searchFiles(ctx: Ctx): Promise<Reply> {
-  if (!userToken(ctx)) return fail('not_allowed_token_type')
+  const asked = askedOf(ctx)
+  if (typeof asked === 'string') return fail(asked)
   const s = await scopeOf(ctx)
   // search.files has no author or reaction field in this model, so a from:
   // or has:: query can never match a file; return an empty set rather than
@@ -232,13 +280,12 @@ export async function searchFiles(ctx: Ctx): Promise<Reply> {
     body: {
       ok: true,
       query: argsOf(ctx).get('query') ?? '',
-      files: searchPage(ctx, matches, s.count),
+      files: searchPage(asked, matches),
     },
   }
 }
 
 export async function searchAll(ctx: Ctx): Promise<Reply> {
-  if (!userToken(ctx)) return fail('not_allowed_token_type')
   const messages = await searchMessages(ctx)
   if ((messages.body as Record<string, JsonValue>).ok === false) return messages
   const files = await searchFiles(ctx)

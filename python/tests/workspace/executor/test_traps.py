@@ -17,10 +17,10 @@ import pytest
 from mirage.context.session_context import run_as_process
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
-from mirage.io.errors import LineEnded
+from mirage.io.errors import LineEnded, PipeClosed
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole, Terminal
-from mirage.shell.errors import ExitSignal, PipeClosed
+from mirage.shell.errors import ExitSignal
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

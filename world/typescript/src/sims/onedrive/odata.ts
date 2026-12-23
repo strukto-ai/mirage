@@ -12,27 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
-
-export type Json = Record<string, JsonValue>
-
-export class QueryError extends Error {
-  readonly code: string
-
-  constructor(code: string, message: string) {
-    super(message)
-    this.code = code
-  }
-}
+import type { Ctx, Reply } from '../../engine/index.ts'
+import { QueryError, type Json } from '../graph.ts'
 
 export class ConflictError extends Error {
   constructor(message = 'Name already exists') {
     super(message)
   }
-}
-
-export function badRequest(err: QueryError): Reply {
-  return { status: 400, body: { error: { code: err.code, message: err.message } } }
 }
 
 export function selected(raw: string | null): string[] | null {
@@ -193,7 +179,7 @@ export function canonicalLinkParams(ctx: Ctx): URLSearchParams {
   return params
 }
 
-export function nextLink(ctx: Ctx, baseUrl: string, nextOffset: number): string {
+function nextLink(ctx: Ctx, baseUrl: string, nextOffset: number): string {
   const params = canonicalLinkParams(ctx)
   params.set('$skiptoken', `skip:${String(nextOffset)}`)
   return `${baseUrl}${ctx.url.pathname}?${params.toString()}`

@@ -75,9 +75,15 @@ from mirage.policy.types import (
     policy_caller,
 )
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS
-from mirage.types import FileType, Limit, MountMode, PathSpec, PolicyDecision
+from mirage.types import (
+    FileType,
+    Limit,
+    MountMode,
+    PathSpec,
+    PolicyDecision,
+    VfsCall,
+)
 from mirage.utils.abort import MirageAbortError
-from mirage.vfs.types import VfsCall
 from mirage.view.types import FileView, SessionView
 from mirage.workspace.session.session import SessionState
 

@@ -641,7 +641,7 @@ async def files_containing(
         return None
     try:
         return await _search(accessor, text, queries, under)
-    except (SlackApiError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+    except (SlackApiError, aiohttp.ClientError, TimeoutError) as exc:
         logger.debug("slack search failed (%s); reading every file", exc)
         return None
 

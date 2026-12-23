@@ -15,7 +15,6 @@
 import pytest
 
 from mirage.commands.builtin.rg_filetypes import (
-    DEFAULT_TYPES,
     INVALID_DEFINITION,
     FileTypes,
     add_definition,
@@ -23,6 +22,7 @@ from mirage.commands.builtin.rg_filetypes import (
 )
 from mirage.commands.builtin.rg_glob import Verdict
 from mirage.commands.errors import UsageError
+from mirage.utils.generated.rg_types import DEFAULT_TYPES
 
 
 def test_a_selected_type_keeps_its_files_and_drops_the_rest():

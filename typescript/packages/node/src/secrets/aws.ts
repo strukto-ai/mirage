@@ -16,7 +16,7 @@ import { fieldsFromSecretString } from '@struktoai/mirage-core/secrets/aws'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 import type { ResolvedSecret } from '@struktoai/mirage-core/secrets/types'
 
-import type { AWSSMConfig } from './config.ts'
+import type { AWSSMConfig } from '@struktoai/mirage-core/secrets/config'
 
 export { fieldsFromSecretString }
 

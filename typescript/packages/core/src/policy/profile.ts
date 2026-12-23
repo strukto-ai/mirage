@@ -256,9 +256,8 @@ function stringList(raw: unknown, where: string, names?: string): readonly strin
  * anchored `secrets/*` would otherwise be read from the root (`/xxx`,
  * `/secrets/*`), which is never what a relative spelling meant. There is
  * no relative spelling anywhere: a mount section spells its paths in
- * full and they are checked against the mount root (`underMount`),
- * which is what a rebase used to do silently and wrongly (`/repo/secret`
- * under `/repo` became `/repo/repo/secret`).
+ * full and they are checked against the mount root (`underMount`), never
+ * rebased onto it.
  */
 function absolutePaths(entries: readonly string[], where: string): void {
   validateDocument('absolute', entries, where)
@@ -472,9 +471,8 @@ export function ProfileMount(raw: unknown, root: string, where: string): Profile
 /**
  * Normalize a profile's `mounts` mapping: prefix to its settings, with a
  * bare mode string as sugar for a section carrying only a mode. A bare
- * list used to mean "only these mounts" and now means nothing at all,
- * so it fails loudly rather than quietly dropping the confinement it
- * used to carry.
+ * list would read as "only these mounts" and confine nothing, so it fails
+ * loudly.
  */
 export function parseProfileMounts(
   raw: unknown,

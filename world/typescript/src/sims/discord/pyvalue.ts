@@ -66,7 +66,7 @@ const SHORT_ESCAPES: Record<string, string> = {
   '\t': '\\t',
 }
 
-export function pyFloat(n: number): string {
+function pyFloat(n: number): string {
   if (Number.isNaN(n)) return 'nan'
   if (n === Infinity) return 'inf'
   if (n === -Infinity) return '-inf'
@@ -100,7 +100,7 @@ function numberRepr(num: PyNumber): string {
 // double. Non-ASCII stays verbatim, which is what python does for every
 // printable code point; a non-printable one above 7 bits is the one shape this
 // does not reproduce and no fixture or caller carries one.
-export function pyStrRepr(s: string): string {
+function pyStrRepr(s: string): string {
   const quote = s.includes("'") && !s.includes('"') ? '"' : "'"
   let out = ''
   for (const ch of s) {
@@ -117,7 +117,7 @@ function isPyMapping(v: PyValue): v is { [key: string]: PyValue } {
   return typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof PyNumber)
 }
 
-export function pyRepr(v: PyValue): string {
+function pyRepr(v: PyValue): string {
   if (v === null) return 'None'
   if (v === true) return 'True'
   if (v === false) return 'False'
@@ -129,7 +129,7 @@ export function pyRepr(v: PyValue): string {
     .join(', ')}}`
 }
 
-export function pyStr(v: PyValue | undefined): string {
+function pyStr(v: PyValue | undefined): string {
   if (v === undefined) return ''
   return typeof v === 'string' ? v : pyRepr(v)
 }

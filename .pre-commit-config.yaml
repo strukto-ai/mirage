@@ -15,7 +15,6 @@ repos:
         exclude: |
           (?x)^(
               typescript/.*|
-              integ/truth\.txt|
               integ/fixtures/.*|
               world/typescript/src/sims/hf_hub/captured/.*
           )$
@@ -25,7 +24,6 @@ repos:
         exclude: |
           (?x)^(
               typescript/.*|
-              integ/truth\.txt|
               integ/fixtures/.*|
               world/typescript/src/sims/hf_hub/captured/.*
           )$
@@ -34,7 +32,6 @@ repos:
         exclude: |
           (?x)^(
               typescript/.*|
-              integ/truth\.txt|
               integ/fixtures/.*|
               world/typescript/src/sims/hf_hub/captured/.*
           )$
@@ -42,12 +39,7 @@ repos:
         name: Check toml
       - id: check-yaml
         name: Check yaml
-        exclude: |
-          (?x)^(
-              conda/pytorch-geometric/meta.yaml|
-              conda/pyg/meta.yaml|
-              typescript/.*
-          )$
+        exclude: ^typescript/
 
   - repo: https://github.com/adrienverge/yamllint.git
     rev: v1.37.1
@@ -62,7 +54,7 @@ repos:
     hooks:
       - id: pyupgrade
         name: Upgrade Python syntax
-        args: [--py38-plus]
+        args: [--py312-plus]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.16.9
@@ -87,7 +79,6 @@ repos:
           - mdformat_footnote
         exclude: |
           (?x)^(
-              test/data/cursor\.md|
               typescript/.*|
               integ/fixtures/.*|
               world/typescript/src/sims/hf_hub/captured/.*|

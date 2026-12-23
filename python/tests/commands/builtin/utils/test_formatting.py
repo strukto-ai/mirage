@@ -150,6 +150,18 @@ def test_full_iso_time_never_rounds_into_the_next_second(stamp, shown):
     assert formatting.styled_time(stamp, "full-iso") == shown
 
 
+def test_a_moment_a_zone_carries_past_year_9999_keeps_its_own_clock():
+    zone = resolve_tz("Asia/Hong_Kong")
+    stamp = "9999-12-31T23:59:59Z"
+    shown = "9999-12-31 23:59:59.000000000 +0000"
+    assert formatting.full_iso_time(stamp, zone) == shown
+    assert formatting.context_time(stamp, zone) == "Fri Dec 31 23:59:59 9999"
+    assert formatting.styled_time(stamp, "long-iso", zone) == (
+        "9999-12-31 23:59"
+    )
+    assert formatting.styled_time(stamp, "locale", zone) == "Dec 31  9999"
+
+
 # Read off GNU coreutils 9.7 (`ls -lh` on a file of each size, debian
 # stable-slim). The three rows that matter are the ones a plain
 # divide-and-format gets wrong: no suffix under 1024, rounding *up* to
@@ -364,6 +376,11 @@ def test_the_iso_and_format_time_styles():
         recent.isoformat(), "+%Y\n%H:%M"
     ) == recent.strftime("%H:%M")
     assert formatting.styled_time(None, "long-iso") == "1970-01-01 00:00"
+
+
+def test_a_time_that_names_no_zone_reads_as_utc(new_york_clock):
+    shown = formatting.styled_time("2001-09-09T01:46:40", "long-iso")
+    assert shown == "2001-09-09 01:46"
 
 
 def test_an_ls_column_picks_its_time():

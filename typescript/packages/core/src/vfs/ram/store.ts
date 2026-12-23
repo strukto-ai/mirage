@@ -14,6 +14,7 @@
 
 import { Made } from '../../utils/dates.ts'
 import { sortedPrefix } from '../../utils/key_prefix.ts'
+import { parent } from '../../utils/path.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { StorageUsage } from '../capacity.ts'
 
@@ -28,10 +29,6 @@ class KeyIndex {
     const ordered = (this.ordered ??= [...keys].sort(compareCodePoints))
     yield* sortedPrefix(ordered, prefix)
   }
-}
-
-function parentKey(key: string): string {
-  return key.slice(0, key.lastIndexOf('/')) || '/'
 }
 
 /**
@@ -52,8 +49,8 @@ export class RAMDirs extends Set<string> {
     if (this.has(key)) return this
     this.index.ordered = null
     if (key !== '/') {
-      const parent = parentKey(key)
-      this.subdirs.set(parent, (this.subdirs.get(parent) ?? 0) + 1)
+      const folder = parent(key)
+      this.subdirs.set(folder, (this.subdirs.get(folder) ?? 0) + 1)
     }
     return super.add(key)
   }
@@ -62,10 +59,10 @@ export class RAMDirs extends Set<string> {
     if (!this.has(key)) return false
     this.index.ordered = null
     if (key !== '/') {
-      const parent = parentKey(key)
-      const left = (this.subdirs.get(parent) ?? 0) - 1
-      if (left > 0) this.subdirs.set(parent, left)
-      else this.subdirs.delete(parent)
+      const folder = parent(key)
+      const left = (this.subdirs.get(folder) ?? 0) - 1
+      if (left > 0) this.subdirs.set(folder, left)
+      else this.subdirs.delete(folder)
     }
     return super.delete(key)
   }

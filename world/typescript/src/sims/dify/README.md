@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `e42ab24dc590b4a1b55309c5c3094dfce28c8b3232aaf25d928556d2d0b15ed8`. A world that holds another digest in a
+Schema sha256: `f3bd41ef362d121691ac9f42410d76d1665844546f3440a4dab885105a2a4ab2`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -31,7 +31,7 @@ Table `DifyDocument`; key `id`.
 | Column | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | string | yes |  |  |
-| `datasetId` | string | no |  |  |
+| `datasetId` | string | yes |  |  |
 | `name` | string | yes |  |  |
 | `slug` | string | no |  |  |
 | `metadataName` | string | no | `"slug"` |  |
@@ -64,7 +64,7 @@ Table `DifyRetrievalRule`; key `id`.
 | Column | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | string | yes |  |  |
-| `datasetId` | string | no |  |  |
+| `datasetId` | string | yes |  |  |
 | `keywords` | string | yes |  |  |
 | `searchMethod` | string | no |  |  |
 | `seq` | int64 | no |  | its line number unless stated |

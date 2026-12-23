@@ -20,9 +20,7 @@ def format_records(records: Sequence[str]) -> bytes:
 
     A line that came through ``decode_text`` holds a byte that is not
     valid UTF-8 as a surrogate escape, and GNU grep and ripgrep print
-    that byte as itself; a strict encode raised on it, and the
-    ``printable`` step that used to guard against that printed U+FFFD
-    instead. Ordinary text encodes exactly as before.
+    that byte as itself, where a strict encode would raise.
 
     Args:
         records (Sequence[str]): the lines, without terminators.

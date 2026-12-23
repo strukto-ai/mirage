@@ -1,8 +1,14 @@
 import functools
 import inspect
-from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass
-from typing import Any, Callable, TypeAlias
+from typing import Any, TypeAlias
 
 from mirage.commands.builtin.utils.files0 import listed_names
 from mirage.commands.builtin.utils.links import mounts_of

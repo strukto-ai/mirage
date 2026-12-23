@@ -730,39 +730,6 @@ def test_bounded_walk_costs_no_per_file_stat():
     assert calls.get("get_object", 0) == 0
 
 
-def test_bounded_drops_an_entry_that_carries_no_bound():
-    """The self-heal: entries written before the policy existed.
-
-    Nothing stamped a ttl before this, and a warm read short-circuits
-    rather than re-setting, so such an entry would never acquire a bound
-    and never expire. It has to be removed, not merely refused: refusing
-    alone leaves it in place and refetches on every read forever.
-    """
-    objects = {"a.txt": b"v1\n"}
-    session, ws = _bounded_mount(objects, ttl=30)
-    client = session._client
-
-    async def run() -> tuple[dict[str, int], int | None]:
-        with patch_s3_session(session):
-            await ws.shell("cat /s3/a.txt")
-            # An entry as a pre-D1 deployment left it: no bound.
-            ws.cache._entries["/s3/a.txt"].ttl = None
-            client.calls.clear()
-            assert (await ws.shell("cat /s3/a.txt")).stdout == b"v1\n"
-            replacement = ws.cache._entries["/s3/a.txt"].ttl
-            await ws.close()
-            return dict(client.calls), replacement
-
-    calls, replacement = asyncio.run(run())
-    assert calls["get_object"] == 1, (
-        "the bound-less entry is dropped and read cold, once"
-    )
-    assert replacement == 30, (
-        "the cold read must re-stamp the bound, or the drop repeats on "
-        "every read forever"
-    )
-
-
 def test_two_mounts_carry_two_different_bounds():
     """The headline claim: the bound is per mount, not per workspace.
 

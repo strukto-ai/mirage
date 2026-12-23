@@ -13,9 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import aiohttp
-from pydantic import BaseModel, ConfigDict, ValidationError
 
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
+from mirage.utils.records import pick_string, string_of
 
 
 class DatabricksVolumeCredentialError(RuntimeError):
@@ -32,25 +32,14 @@ class DatabricksVolumeApiError(ApiError):
         self.error_code = error_code
 
 
-class _ErrorBody(BaseModel):
-    model_config = ConfigDict(strict=True)
-    error_code: str | None = None
-    message: str | None = None
-
-
 def error_of(
     response: aiohttp.ClientResponse, text: str
 ) -> DatabricksVolumeApiError:
-    try:
-        body = _ErrorBody.model_validate_json(text)
-    except ValidationError:
-        return DatabricksVolumeApiError(
-            text or f"HTTP {response.status}", response.status
-        )
+    body = error_body(text)
     return DatabricksVolumeApiError(
-        body.message or text or f"HTTP {response.status}",
+        string_of(body, "message") or text or f"HTTP {response.status}",
         response.status,
-        body.error_code,
+        pick_string(body, "error_code"),
     )
 
 

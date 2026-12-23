@@ -12,7 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DEFAULT_RUN, DEFAULT_TENANT, RUN_QUERY, TENANT_QUERY } from '../../engine/index.ts'
+import {
+  DEFAULT_RUN,
+  DEFAULT_TENANT,
+  obj,
+  RUN_QUERY,
+  str,
+  TENANT_QUERY,
+} from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { BOT_USER_ID, POST_TS_BASE } from './config.ts'
 import {
@@ -21,6 +28,8 @@ import {
   addPin,
   addUpload,
   channelById,
+  channels,
+  createChannel,
   deleteMessage,
   deletePin,
   deleteUpload,
@@ -30,12 +39,29 @@ import {
   pinAt,
   setMessageText,
   setReactions,
+  tsAt,
+  tsTaken,
   uploadById,
 } from './store.ts'
 import type { NewMessage } from './store.ts'
 import { targetOf } from './conversations.ts'
-import { hiddenFrom, personOf } from './reads.ts'
-import { argsOf, authed, channelJson, fail, isIn, obj, reactionsOf, seenBy, str } from './wire.ts'
+import { hiddenFrom, holderRow, personOf } from './reads.ts'
+import {
+  argsOf,
+  authed,
+  channelJson,
+  fail,
+  fieldsOf,
+  formAuthed,
+  hasClock,
+  isIn,
+  nowSeconds,
+  reactionsOf,
+  seenBy,
+} from './wire.ts'
+import type { ChannelRow, Reaction } from './wire.ts'
+
+const MAX_NAME = 80
 
 export async function postMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
@@ -61,7 +87,7 @@ export async function postMessage(ctx: Ctx): Promise<Reply> {
 }
 
 // A token may only change what its own user posted: the bot, or the person it
-// names. Slack also lets an admin delete others' messages; no one is one here.
+// names.
 export async function chatUpdate(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
@@ -70,7 +96,7 @@ export async function chatUpdate(ctx: Ctx): Promise<Reply> {
   const text = str(payload.text)
   const writer = await personOf(ctx)
   if (await hiddenFrom(ctx, writer, channel)) return fail('channel_not_found')
-  const msg = await messageAt(ctx.sql, ctx.tenant, channel, ts)
+  const msg = await messageAt(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, ts)
   if (msg === null) return fail('message_not_found')
   if (msg.userId !== (writer ?? BOT_USER_ID)) return fail('cant_update_message')
   await setMessageText(ctx.sql, ctx.tenant, channel, ts, text)
@@ -80,21 +106,25 @@ export async function chatUpdate(ctx: Ctx): Promise<Reply> {
   }
 }
 
+// An admin also deletes others' messages in a channel or group DM they are in.
 export async function chatDelete(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
   const channel = str(payload.channel)
   const ts = str(payload.ts)
-  const writer = await personOf(ctx)
-  if (await hiddenFrom(ctx, writer, channel)) return fail('channel_not_found')
-  const msg = await messageAt(ctx.sql, ctx.tenant, channel, ts)
+  const writer = await holderRow(ctx)
+  const row = await channelById(ctx.sql, ctx.tenant, channel)
+  if (row === null || !seenBy(writer?.id, row)) return fail('channel_not_found')
+  const msg = await messageAt(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, ts)
   if (msg === null) return fail('message_not_found')
-  if (msg.userId !== (writer ?? BOT_USER_ID)) return fail('cant_delete_message')
+  const moderates = writer?.isAdmin === true && row.kind !== 'im' && isIn(writer.id, row)
+  if (msg.userId !== (writer?.id ?? BOT_USER_ID) && !moderates) return fail('cant_delete_message')
   await deleteMessage(ctx.sql, ctx.tenant, channel, ts)
   return { status: 200, body: { ok: true, channel, ts } }
 }
 
-// A message from `user`, at the next synthetic ts.
+// A message from `user`, at the next synthetic ts. A world that sets a clock
+// gives the second, where the channel may already hold a message at that ts.
 function messageFrom(
   ctx: Ctx,
   user: string,
@@ -103,8 +133,13 @@ function messageFrom(
   threadTs: string | null,
   subtype: string | null,
 ): NewMessage {
-  const seq = ctx.minter.next('post')
-  const ts = `${String(POST_TS_BASE)}.${String(seq).padStart(6, '0')}`
+  const clocked = hasClock(ctx)
+  const second = clocked ? Math.floor(ctx.clock.nowMs() / 1000) : POST_TS_BASE
+  let seq = ctx.minter.next('post')
+  while (clocked && tsTaken(ctx.sql, ctx.tenant, channel, tsAt(second, seq))) {
+    seq = ctx.minter.next('post')
+  }
+  const ts = tsAt(second, seq)
   return { channelId: channel, ts, userId: user, text, threadTs, subtype, seq }
 }
 
@@ -119,6 +154,10 @@ async function post(
   const message = messageFrom(ctx, user, channel, text, threadTs, subtype)
   await addMessage(ctx.sql, ctx.tenant, message)
   return message.ts
+}
+
+function joinMessage(ctx: Ctx, user: string, channel: string): NewMessage {
+  return messageFrom(ctx, user, channel, `<@${user}> has joined the channel`, null, 'channel_join')
 }
 
 // conversations.join: the token's user joins a public channel, whose history
@@ -138,36 +177,118 @@ export async function conversationsJoin(ctx: Ctx): Promise<Reply> {
     return { status: 200, body: { ok: true, channel: channelJson(row, person), ...again } }
   }
   const user = person ?? BOT_USER_ID
-  const text = `<@${user}> has joined the channel`
-  const message = messageFrom(ctx, user, channel, text, null, 'channel_join')
+  const message = joinMessage(ctx, user, channel)
   await joinChannel(ctx.sql, ctx.tenant, row, person, message)
   const joined = (await channelById(ctx.sql, ctx.tenant, channel)) ?? row
   return { status: 200, body: { ok: true, channel: channelJson(joined, person) } }
 }
 
-export async function reactionsAdd(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return fail('not_authed')
-  const payload = obj(ctx.json())
+// Why Slack refuses a new channel's name, null when it does not.
+function nameError(name: string): string | null {
+  if (name === '') return 'invalid_name_required'
+  if ([...name].length > MAX_NAME) return 'invalid_name_maxlength'
+  if (/[^\p{Ll}\p{Lm}\p{Lo}\p{M}\p{N}_-]/u.test(name)) return 'invalid_name_specials'
+  return /^[_-]+$/.test(name) ? 'invalid_name_punctuation' : null
+}
+
+// conversations.create: a channel whose creator is in it, as the first message
+// of its history says.
+export async function conversationsCreate(ctx: Ctx): Promise<Reply> {
+  if (!formAuthed(ctx)) return fail('not_authed')
+  const payload = fieldsOf(ctx)
+  if (payload.name === undefined) return fail('invalid_arguments')
+  const name = str(payload.name)
+  const refused = nameError(name)
+  if (refused !== null) return fail(refused)
+  const rows = await channels(ctx.sql, ctx.tenant)
+  if (rows.some((row) => row.kind === 'channel' && row.name === name)) return fail('name_taken')
+  const person = await personOf(ctx)
+  const creator = person ?? BOT_USER_ID
+  let seq = ctx.minter.next('conversation')
+  while (rows.some((row) => row.id === `CNEW${String(seq)}`)) seq = ctx.minter.next('conversation')
+  const id = `CNEW${String(seq)}`
+  const message = joinMessage(ctx, creator, id)
+  const isPrivate = ['true', '1'].includes(String(payload.is_private))
+  const made = { id, name, isPrivate, created: Math.floor(Number(message.ts)), seq }
+  await createChannel(ctx.sql, ctx.tenant, made, person, message)
+  const row = await channelById(ctx.sql, ctx.tenant, id)
+  if (row === null) throw new Error(`slack sim: ${id} was not created`)
+  const channel = { ...obj(channelJson(row, person)), creator, is_member: true }
+  return { status: 200, body: { ok: true, channel } }
+}
+
+interface Reacting {
+  row: ChannelRow
+  timestamp: string
+  name: string
+  user: string
+  reactions: Reaction[]
+}
+
+// What a reaction call names: the message, its reactions and who is asking, or
+// why Slack refuses it, checked in the order live Slack did on 2026-12-22. An
+// argument left out is told from a blank one.
+async function reactingTo(ctx: Ctx, required: string[]): Promise<Reacting | string> {
+  if (!formAuthed(ctx)) return 'not_authed'
+  const payload = fieldsOf(ctx)
+  if (required.some((key) => payload[key] === undefined)) return 'invalid_arguments'
+  if (payload.channel === undefined) return 'no_item_specified'
   const channel = str(payload.channel)
   const timestamp = str(payload.timestamp)
   const name = str(payload.name)
   const writer = await personOf(ctx)
   const row = await channelById(ctx.sql, ctx.tenant, channel)
-  if (row === null || !seenBy(writer, row)) return fail('channel_not_found')
-  if (writer === undefined && !row.isMember) return fail('not_in_channel')
-  const msg = await messageAt(ctx.sql, ctx.tenant, channel, timestamp)
-  if (msg === null) return fail('message_not_found')
-  const user = writer ?? BOT_USER_ID
+  if (row === null || !seenBy(writer, row)) return 'channel_not_found'
+  if (writer === undefined && !row.isMember) return 'not_in_channel'
+  if (Number(timestamp) === 0) return 'bad_timestamp'
+  const msg = await messageAt(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, timestamp)
+  if (msg === null) return 'message_not_found'
+  if (name === '') return 'invalid_name'
   const reactions = reactionsOf(msg.reactionsJson)
+  return { row, timestamp, name, user: writer ?? BOT_USER_ID, reactions }
+}
+
+async function keepReactions(ctx: Ctx, to: Reacting, reactions: Reaction[]): Promise<Reply> {
+  await setReactions(ctx.sql, ctx.tenant, to.row.id, to.timestamp, JSON.stringify(reactions))
+  return { status: 200, body: { ok: true } }
+}
+
+// The caller's own reaction: a world may list one emoji twice.
+function madeBy(to: Reacting): Reaction | undefined {
+  return to.reactions.find((r) => r.name === to.name && r.users.includes(to.user))
+}
+
+// reactions.add: refuses `:eyes:`, whose name is `eyes`. An archived channel
+// takes a reaction, as live Slack does though its reference lists is_archived.
+export async function reactionsAdd(ctx: Ctx): Promise<Reply> {
+  const to = await reactingTo(ctx, ['name', 'timestamp', 'channel'])
+  if (typeof to === 'string') return fail(to)
+  const { name, user, reactions } = to
+  if (name.startsWith(':')) return fail('invalid_name')
+  if (madeBy(to) !== undefined) return fail('already_reacted')
   const existing = reactions.find((r) => r.name === name)
-  if (existing !== undefined && existing.users.includes(user)) return fail('already_reacted')
   if (existing === undefined) reactions.push({ name, users: [user], count: 1 })
   else {
     existing.users.push(user)
-    existing.count = existing.users.length
+    existing.count += 1
   }
-  await setReactions(ctx.sql, ctx.tenant, channel, timestamp, JSON.stringify(reactions))
-  return { status: 200, body: { ok: true } }
+  return await keepReactions(ctx, to, reactions)
+}
+
+// reactions.remove: takes back the caller's own reaction, and the emoji with it
+// when no one else used it.
+export async function reactionsRemove(ctx: Ctx): Promise<Reply> {
+  const to = await reactingTo(ctx, ['name'])
+  if (typeof to === 'string') return fail(to)
+  const held = madeBy(to)
+  if (held === undefined) return fail('no_reaction')
+  held.users = held.users.filter((id) => id !== to.user)
+  held.count -= 1
+  return await keepReactions(
+    ctx,
+    to,
+    to.reactions.filter((r) => r !== held || r.count > 0),
+  )
 }
 
 export function pins(add: boolean) {
@@ -178,7 +299,7 @@ export function pins(add: boolean) {
     const timestamp = str(payload.timestamp)
     const writer = await personOf(ctx)
     if (await hiddenFrom(ctx, writer, channel)) return fail('channel_not_found')
-    if ((await messageAt(ctx.sql, ctx.tenant, channel, timestamp)) === null) {
+    if ((await messageAt(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, timestamp)) === null) {
       return fail('message_not_found')
     }
     const pinned = await pinAt(ctx.sql, ctx.tenant, channel, timestamp)
@@ -229,7 +350,7 @@ function uploadUrl(ctx: Ctx, id: string): string {
 // files.getUploadURLExternal: reserve a file id for `filename` of `length`
 // bytes and hand back where to send them.
 export async function getUploadUrl(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return fail('not_authed')
+  if (!formAuthed(ctx)) return fail('not_authed')
   const args = argsOf(ctx)
   const name = args.get('filename') ?? ''
   const length = Number.parseInt(args.get('length') ?? '', 10)
@@ -252,10 +373,7 @@ export async function receiveUpload(ctx: Ctx): Promise<Reply> {
 // string, form fields or a JSON body; `files` is a JSON string in the first
 // two and an array in the last. null when that string does not parse.
 function completeArgs(ctx: Ctx): Record<string, JsonValue> | null {
-  const args: Record<string, JsonValue> = Object.fromEntries(argsOf(ctx))
-  const raw = ctx.headers['content-type']
-  const type = Array.isArray(raw) ? raw[0] : raw
-  if (type?.startsWith('application/json') === true) Object.assign(args, obj(ctx.json()))
+  const args = fieldsOf(ctx)
   if (typeof args.files !== 'string') return args
   try {
     args.files = JSON.parse(args.files) as JsonValue
@@ -269,7 +387,7 @@ function completeArgs(ctx: Ctx): Record<string, JsonValue> | null {
 // one message of the sender's carrying `initial_comment`, in `thread_ts` when given.
 // Without a channel the files complete unshared, so nothing lists them.
 export async function completeUpload(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return fail('not_authed')
+  if (!formAuthed(ctx)) return fail('not_authed')
   const args = completeArgs(ctx)
   if (args === null) return fail('invalid_arguments')
   const asked = args.files

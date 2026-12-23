@@ -213,12 +213,6 @@ class RedisFileCacheStore(RedisVFS, FileCacheMixin):
             return False
         return _text(fp) == remote_fingerprint
 
-    async def is_unbounded(self, key: str) -> bool:
-        # Redis answers this natively and distinguishes the two cases
-        # that matter: -1 is present with no expiry, -2 is absent.
-        ttl = cast(int, await self._cache_client.ttl(self._data_key(key)))
-        return ttl == -1
-
     async def clear(self) -> None:
         """Drop every entry but the bytes a staged landing kept for a
         restart (``KEPT_KEY``): its record still names them until a start

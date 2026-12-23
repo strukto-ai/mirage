@@ -15,6 +15,7 @@
 import asyncio
 import logging
 from collections.abc import (
+    AsyncGenerator,
     AsyncIterator,
     Awaitable,
     Callable,
@@ -28,7 +29,7 @@ from typing import Any, Generic, TypeVar, cast
 from mirage.concurrency.limiter import owned_task, settle
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput
-from mirage.io.types import ByteSource, materialize  # noqa: F401
+from mirage.io.types import ByteSource
 from mirage.io.yield_budget import YieldBudget
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,24 @@ async def close_quietly(stream: bytes | AsyncIterator[_T] | None) -> None:
         # closing a drained stream is cleanup; failures must not mask the
         # consumer's own result
         logger.debug("stream closer failed: %s", exc)
+
+
+async def counted(
+    source: AsyncIterator[bytes], count: list[int]
+) -> AsyncGenerator[bytes, None]:
+    """``source`` passed on, its bytes added up, and closed with this.
+
+    Args:
+        source (AsyncIterator[bytes]): the bytes.
+        count (list[int]): one slot, a part's bytes added before the
+            part goes on.
+    """
+    try:
+        async for part in source:
+            count[0] += len(part)
+            yield part
+    finally:
+        await close_quietly(source)
 
 
 class InlineAwait(Generic[_T]):

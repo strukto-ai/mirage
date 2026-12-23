@@ -24,6 +24,7 @@ import { serviceData } from './services.ts'
 import type { ServiceInput } from './services.ts'
 import { hasAccounts } from './world.ts'
 import type { ServiceData, Seed } from './world.ts'
+import { isObject } from '../engine/json.ts'
 
 const WORLD_KEYS = ['name', 'services', 'epoch', 'accounts', 'extras']
 
@@ -43,10 +44,6 @@ function seed(data: JsonValue, here: string): Seed {
   if (typeof data === 'string') return resolve(here, data)
   if (isObject(data)) return data as Record<string, JsonValue[]>
   throw new Error('service data must be a folder or rows')
-}
-
-function isObject(v: JsonValue | undefined): v is Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 // What each of `calls` answers, in order; every call settles before the first
@@ -276,7 +273,7 @@ export class World {
       )
     }
     for (const [service, one] of taken) {
-      if (typeof one !== 'object' || one === null || Array.isArray(one)) {
+      if (!isObject(one)) {
         throw new Error(`world snapshot ${service} must be an object`)
       }
     }

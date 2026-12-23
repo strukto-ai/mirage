@@ -189,9 +189,6 @@ export interface PipelineStages {
   readonly lead: readonly [TSNodeLike, string | null, TSNodeLike] | null
 }
 
-// Shell builtin command names: commands that don't touch the
-// filesystem, handled by the executor and never dispatched to a mount.
-// Listed by tier and group; BUILTIN_GROUP below is the source of truth.
 /**
  * Which way a process substitution carries bytes. `<(cmd)` is INPUT
  * (the inner command's stdout feeds our stdin), `>(cmd)` is OUTPUT
@@ -203,6 +200,9 @@ export const ProcessSubDirection = {
 } as const
 export type ProcessSubDirection = (typeof ProcessSubDirection)[keyof typeof ProcessSubDirection]
 
+// Shell builtin command names: commands that don't touch the
+// filesystem, handled by the executor and never dispatched to a mount.
+// Listed by group; BUILTIN_GROUP is the source of truth.
 export const ShellBuiltin = Object.freeze({
   // grammar: the shell's own language
   // -- working directory
@@ -214,7 +214,7 @@ export const ShellBuiltin = Object.freeze({
   LOCAL: 'local',
   // declare / typeset / readonly are parser-owned (the declaration node
   // runs them, they never reach the executor's table); rows here so
-  // `type` reports them and the tiers file them as grammar.
+  // `type` reports them.
   DECLARE: 'declare',
   TYPESET: 'typeset',
   READONLY: 'readonly',
@@ -296,29 +296,11 @@ export const ShellBuiltin = Object.freeze({
 
 export type ShellBuiltin = (typeof ShellBuiltin)[keyof typeof ShellBuiltin]
 
-// Which of two things a shell builtin is, as taxonomy. GRAMMAR is the
-// shell's own language: it moves session state, control flow, or the
-// line's own streams, and never reaches a backend except through the op
-// dispatcher. TOOL is a program the line invokes that a real system
-// ships as a separate binary, or that reaches beyond the session (an
-// interpreter, the job table, the history recording). The permission
-// layer reads no tier: every builtin is a subject of a command
-// allowlist exactly like an installed command, and both tiers are
-// deniable by name.
-export const BuiltinTier = Object.freeze({
-  GRAMMAR: 'grammar',
-  TOOL: 'tool',
-} as const)
-
-export type BuiltinTier = (typeof BuiltinTier)[keyof typeof BuiltinTier]
-
-// The family a shell builtin belongs to, one level below the tier.
-// Every group sits in exactly one tier (GROUP_TIER), so filing a word in
-// a group also files its tier; BUILTIN_GROUP is the one row per word. A
-// rule can name a group where it would otherwise have to spell out the
+// The family a shell builtin belongs to, one row per word in BUILTIN_GROUP,
+// so a table can name a family (NESTED_SHELLS) rather than spell out its
 // words.
 export const BuiltinGroup = Object.freeze({
-  // grammar
+  // grammar: the shell's own language
   WORKING_DIRECTORY: 'working-directory',
   VARIABLES: 'variables',
   SHELL_STATE: 'shell-state',
@@ -327,7 +309,7 @@ export const BuiltinGroup = Object.freeze({
   RUNNING_LINES: 'running-lines',
   NAME_LOOKUP: 'name-lookup',
   CONTROL_FLOW: 'control-flow',
-  // tools
+  // tools: programs the line invokes
   ENVIRONMENT: 'environment',
   MANUALS_AND_HISTORY: 'manuals-and-history',
   JOB_CONTROL: 'job-control',

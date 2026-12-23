@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,7 +28,8 @@ import {
 } from './selftest_formulas.ts'
 import { LIVE_WRITES } from './selftest_writes.ts'
 import { mintedId as NEW } from './writes.ts'
-import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
+import { fixtures } from '../../paths.ts'
+import { announced, check, passed, serving, urlIn } from '../../testkit.ts'
 
 const FIXTURES = fixtures()
 
@@ -157,15 +157,6 @@ const invalidFormula = (detail: string): Json => ({
 })
 const FORMULA_INVALID = invalidFormula('Invalid formula. Please check your formula text.')
 const formulaUnknown = (names: string): Json => invalidFormula(`Unknown field names: ${names}`)
-
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(3, '0')} ${name}`
-  process.stdout.write(detail === '' || ok ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`airtable selftest failed: ${name} ${detail}`)
-}
 
 function eq(name: string, got: JsonValue | undefined, want: JsonValue | undefined): void {
   const same = isDeepStrictEqual(got, want)
@@ -2973,35 +2964,16 @@ async function routes(origin: string): Promise<void> {
 }
 
 async function announce(): Promise<void> {
-  const child = spawn(TSX, serveArgv('airtable', '--port', '0'), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
+  const child = serving('airtable')
+  const { lines } = await announced(child)
   try {
-    const first = await new Promise<string>((ok, bad) => {
-      let out = ''
-      child.stdout.setEncoding('utf8')
-      child.stdout.on('data', (d: string) => {
-        out += d
-        const nl = out.indexOf('\n')
-        if (nl !== -1) ok(out.slice(0, nl))
-      })
-      child.on('exit', (code) => {
-        bad(new Error(`main.ts exited ${String(code)} before announcing\n${err}`))
-      })
-    })
+    const first = lines[0] ?? ''
     check(
       'main.ts announces AIRTABLE_URL',
       ANNOUNCE_RE.test(first) && first.startsWith('AIRTABLE_URL='),
       first,
     )
-    const url = first.split('=').slice(1).join('=')
-    const r = await http(`${url}/v0/meta/bases`)
+    const r = await http(`${urlIn(lines, 'AIRTABLE_URL')}/v0/meta/bases`)
     eq('the standalone sim serves the fixture at once', list(obj(r.body).bases).length, 3)
   } finally {
     child.kill('SIGTERM')
@@ -3028,4 +3000,4 @@ liveFormulas()
 await formulaFields()
 await liveFields()
 await liveWrites()
-process.stdout.write(`airtable selftest: ${String(checks)} checks passed\n`)
+passed('airtable')

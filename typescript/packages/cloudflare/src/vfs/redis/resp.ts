@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { judgeSocket } from '@struktoai/mirage-core/io/web/network'
-import { currentRequest, type IncomingRequest } from '@struktoai/mirage-core/io/web/request'
+import { RequestClients } from '@struktoai/mirage-core/io/web/request'
 import { concat } from '@struktoai/mirage-core/utils/bytes'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
@@ -193,37 +193,15 @@ interface Connection {
  * no request shares one.
  */
 export class RespClient {
-  // The connection outside any incoming request, shared by every call.
-  private shared: Promise<Connection> | null = null
-  private perRequest = new WeakMap<IncomingRequest, Promise<Connection>>()
+  private readonly connections = new RequestClients<Connection>()
 
   constructor(
     readonly url: string,
     private readonly connect: Connect,
   ) {}
 
-  private slot(request: IncomingRequest | null): Promise<Connection> | null {
-    return request === null ? this.shared : (this.perRequest.get(request) ?? null)
-  }
-
-  private setSlot(request: IncomingRequest | null, conn: Promise<Connection> | null): void {
-    if (request === null) this.shared = conn
-    else if (conn === null) this.perRequest.delete(request)
-    else this.perRequest.set(request, conn)
-  }
-
   private connection(): Promise<Connection> {
-    const request = currentRequest()
-    const current = this.slot(request)
-    if (current !== null) return current
-    const pending = this.open(() => {
-      if (this.slot(request) === pending) this.setSlot(request, null)
-    })
-    this.setSlot(request, pending)
-    pending.catch(() => {
-      if (this.slot(request) === pending) this.setSlot(request, null)
-    })
-    return pending
+    return this.connections.get((drop) => this.open(drop))
   }
 
   private async open(drop: () => void): Promise<Connection> {
@@ -315,11 +293,7 @@ export class RespClient {
 
   /** Close this request's connection, or the shared one outside a request. */
   async close(): Promise<void> {
-    // Another request's connection is let go: closing it from here is I/O
-    // a Worker refuses.
-    const current = this.slot(currentRequest())
-    this.shared = null
-    this.perRequest = new WeakMap()
+    const current = this.connections.take()
     if (current === null) return
     let conn: Connection
     try {

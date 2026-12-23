@@ -17,7 +17,7 @@ import type { SimConfig } from './config.ts'
 import { TenantError } from './errors.ts'
 import type { TenantKind } from './types.ts'
 
-export const RUN_HEADER = 'x-simworld-run'
+const RUN_HEADER = 'x-simworld-run'
 export const TENANT_HEADER = 'x-simworld-tenant'
 export const RUN_QUERY = '_run'
 export const TENANT_QUERY = '_tenant'
@@ -38,15 +38,25 @@ export function runId(): string {
   return randomUUID().replace(/-/g, '').slice(0, 8)
 }
 
-function headerValue(headers: Headers, name: string): string | undefined {
+/** The header `name`'s first value, undefined when it is absent or empty. */
+export function headerOf(headers: Headers, name: string): string | undefined {
   const raw = headers[name]
   if (raw === undefined) return undefined
   const one = Array.isArray(raw) ? raw[0] : raw
   return one === undefined || one === '' ? undefined : one
 }
 
+// Whether a request carries a bearer token at all. The tenant is resolved from
+// this same header, but a MISSING one still has to be the vendor's 401 rather
+// than a silent fall back to the default account: a client that forgot to
+// authenticate must be told.
+export function hasBearer(headers: Headers): boolean {
+  const auth = headerOf(headers, 'authorization') ?? ''
+  return auth.startsWith('Bearer ') && auth.length > 'Bearer '.length
+}
+
 function bearer(headers: Headers): string | undefined {
-  const auth = headerValue(headers, 'authorization')
+  const auth = headerOf(headers, 'authorization')
   if (auth === undefined) return undefined
   const m = /^Bearer\s+(\S+)$/i.exec(auth)
   return m === null ? undefined : m[1]
@@ -88,14 +98,9 @@ export function splitRunPath(pathname: string): { run?: string; path: string } {
 // and never reaches a WHERE clause. The path segment wins over the header and
 // the query because it is the one a mount can carry, so a base URL naming a
 // run cannot be overridden by an ambient header the caller forgot to drop.
-export function resolveRun(
-  headers: Headers,
-  url: URL,
-  fromPath?: string,
-  fromToken?: string,
-): string {
+function resolveRun(headers: Headers, url: URL, fromPath?: string, fromToken?: string): string {
   if (fromPath !== undefined) return fromPath
-  const raw = headerValue(headers, RUN_HEADER) ?? url.searchParams.get(RUN_QUERY) ?? undefined
+  const raw = headerOf(headers, RUN_HEADER) ?? url.searchParams.get(RUN_QUERY) ?? undefined
   return raw === undefined || raw === ''
     ? fromToken === undefined
       ? DEFAULT_RUN
@@ -118,13 +123,13 @@ export function resolveRun(
 // tenants and every search would read an empty one. The pattern's first capture
 // group is the tenant; a token that does not match falls back to the default,
 // exactly as an illegal one does.
-export function tenantFromToken(token: string, pattern: string): string | undefined {
+function tenantFromToken(token: string, pattern: string): string | undefined {
   if (pattern === '') return token
   const m = new RegExp(pattern).exec(token)
   return m === null ? undefined : m[1]
 }
 
-export function resolveTenant(
+function resolveTenant(
   headers: Headers,
   url: URL,
   kind: TenantKind,
@@ -134,8 +139,7 @@ export function resolveTenant(
   credentialTenant?: string,
 ): string {
   if (kind === 'none') return DEFAULT_TENANT
-  const named =
-    headerValue(headers, TENANT_HEADER) ?? url.searchParams.get(TENANT_QUERY) ?? undefined
+  const named = headerOf(headers, TENANT_HEADER) ?? url.searchParams.get(TENANT_QUERY) ?? undefined
   if (named !== undefined && named !== '') return checkName('tenant', named)
   if (credentialTenant !== undefined) return checkName('tenant', credentialTenant)
   if (!fromBearer) return DEFAULT_TENANT
@@ -143,10 +147,9 @@ export function resolveTenant(
   // header or the query parameter has asked for a tenant and gets told when the
   // name is illegal; a vendor auth header that happens to be a Bearer has asked
   // for nothing, so a token that is not a legal name selects the default rather
-  // than failing the request. Throwing here reached the 500 envelope from
-  // OUTSIDE the reset try/catch, so `Authorization: Bearer a/b` answered 500 on
-  // every route of every pk-column sim, where the sims it replaces answered
-  // their own 401.
+  // than failing the request. Throwing here would reach the 500 envelope from
+  // OUTSIDE the reset try/catch, so `Authorization: Bearer a/b` would answer
+  // 500 on every route of every pk-column sim.
   const raw = bearer(headers) ?? requestToken
   if (raw === undefined) return DEFAULT_TENANT
   const token = tenantFromToken(raw, tokenPattern)
@@ -154,7 +157,7 @@ export function resolveTenant(
 }
 
 function authToken(headers: Headers): string | undefined {
-  const auth = headerValue(headers, 'authorization')
+  const auth = headerOf(headers, 'authorization')
   return /^(?:Bearer|token)\s+(\S+)$/i.exec(auth ?? '')?.[1]
 }
 
@@ -181,8 +184,7 @@ export function resolveIdentity(
       config.tenantFromBearer,
       config.tenantTokenPattern,
       requestToken,
-      groups?.tenant ??
-        (config.tenantHeader ? headerValue(headers, config.tenantHeader) : undefined),
+      groups?.tenant ?? (config.tenantHeader ? headerOf(headers, config.tenantHeader) : undefined),
     ),
   }
 }
@@ -211,18 +213,18 @@ export function identityNeedsRequestToken(
   const groupsCouldUseRequestToken = config.runTokenPattern !== '' && fromAuth === undefined
   const hasExplicitRun =
     fromPath !== undefined ||
-    headerValue(headers, RUN_HEADER) !== undefined ||
+    headerOf(headers, RUN_HEADER) !== undefined ||
     (url.searchParams.get(RUN_QUERY) ?? '') !== ''
   if (groupsCouldUseRequestToken && !hasExplicitRun) return true
   if (config.tenantKind === 'none') return false
   const hasSimworldTenant =
-    headerValue(headers, TENANT_HEADER) !== undefined ||
+    headerOf(headers, TENANT_HEADER) !== undefined ||
     (url.searchParams.get(TENANT_QUERY) ?? '') !== ''
   if (hasSimworldTenant) return false
   if (groupsCouldUseRequestToken && patternCapturesTenant(config.runTokenPattern)) return true
   const hasVendorTenant =
     groupsFromAuth?.tenant !== undefined ||
-    (config.tenantHeader !== '' && headerValue(headers, config.tenantHeader) !== undefined)
+    (config.tenantHeader !== '' && headerOf(headers, config.tenantHeader) !== undefined)
   if (hasVendorTenant) return false
   return config.tenantFromBearer && bearer(headers) === undefined
 }

@@ -26,7 +26,6 @@ from mirage.core.generic.types import (
     Count,
     Effects,
     Empty,
-    FindArgs,
     FindEntry,
     Ids,
     Lname,
@@ -55,6 +54,7 @@ from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
     FileType,
+    MetadataFields,
     PathSpec,
 )
 from mirage.utils.dates import in_mtime_window, iso_timestamp
@@ -474,6 +474,51 @@ def tree_has_time(node: PredNode) -> bool:
     return tree_has(node, (Mtime,))
 
 
+def tree_metadata_fields(node: PredNode) -> MetadataFields:
+    """Combine the fields every branch can read, including negated tests.
+
+    Args:
+        node (PredNode): the parsed predicate tree.
+    """
+    fields = MetadataFields.BASIC
+    for test in _nodes(node):
+        if isinstance(test, (And, Or, Not, TrueNode, Name, Path, Regex, Type)):
+            continue
+        if isinstance(test, (Size, Empty)):
+            fields |= MetadataFields.SIZE
+        elif isinstance(test, Mtime):
+            # Access and change times fall back to the modification time.
+            fields |= MetadataFields.MODIFIED
+            if test.field == "a":
+                fields |= MetadataFields.ATIME
+            elif test.field == "c":
+                fields |= MetadataFields.CTIME
+        elif isinstance(test, Used):
+            fields |= (
+                MetadataFields.MODIFIED
+                | MetadataFields.ATIME
+                | MetadataFields.CTIME
+            )
+        elif isinstance(test, Perm):
+            fields |= MetadataFields.MODE
+        elif isinstance(test, (Owner, NoOwner)):
+            fields |= MetadataFields.GID if test.group else MetadataFields.UID
+        elif isinstance(test, Count) and test.field == "links":
+            fields |= MetadataFields.NLINK
+        elif isinstance(test, Count) and test.field in ("uid", "gid"):
+            fields |= (
+                MetadataFields.GID
+                if test.field == "gid"
+                else MetadataFields.UID
+            )
+        elif isinstance(test, Lname):
+            fields |= MetadataFields.EXTRA
+        else:
+            # Actions, link traversal and unknown tests keep the full stat.
+            return MetadataFields.ALL
+    return fields
+
+
 def tree_reads_stat(node: PredNode) -> bool:
     """Whether a test reads the entry's stat: a time, its size, mode,
     links, owner or a link's target.
@@ -798,54 +843,6 @@ def emit_start_path(
     results.append(start_key)
     if reached is not None:
         reached.extend(found)
-
-
-def build_tree(
-    *,
-    name: str | None = None,
-    iname: str | None = None,
-    path_pattern: str | None = None,
-    type: str | None = None,
-    name_exclude: str | None = None,
-    or_names: list[str] | None = None,
-    empty: bool = False,
-) -> PredNode:
-    kids: list[PredNode] = []
-    if or_names:
-        kids.append(Or([Name(pat) for pat in or_names]))
-    elif name is not None:
-        kids.append(Name(name))
-    if iname is not None:
-        kids.append(Name(iname, icase=True))
-    if path_pattern is not None:
-        kids.append(Path(path_pattern))
-    if type in ("file", "directory"):
-        type = "f" if type == "file" else "d"
-    if type is not None:
-        kids.append(Type(type))
-    if name_exclude is not None:
-        kids.append(Not(Name(name_exclude)))
-    if empty:
-        kids.append(Empty())
-    if not kids:
-        return TrueNode()
-    if len(kids) == 1:
-        return kids[0]
-    return And(kids)
-
-
-def args_to_tree(args: FindArgs) -> PredNode:
-    if args.tree is not None:
-        return args.tree
-    return build_tree(
-        name=args.name,
-        iname=args.iname,
-        path_pattern=args.path_pattern,
-        type=args.type,
-        name_exclude=args.name_exclude,
-        or_names=args.or_names,
-        empty=args.empty,
-    )
 
 
 def unrespell_raw(row: str, virtual: str, raw: str) -> str:

@@ -21,7 +21,15 @@ import type { SheetTab } from '../store/types.ts'
 import { asGrid, asNum, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { SHEET_MIME } from '../wire/mime.ts'
-import { NOT_FOUND, googleError, idVerbOf, ok, unknownRoute, verbOf } from '../wire/reply.ts'
+import {
+  googleError,
+  idVerbOf,
+  invalidArgument,
+  NOT_FOUND,
+  ok,
+  unknownRoute,
+  verbOf,
+} from '../wire/reply.ts'
 import { parseA1, rangeLabel, spanLabel } from './a1.ts'
 import type { A1Range } from './a1.ts'
 import { copySheetTo, sheetsBatchUpdate } from './batch.ts'
@@ -39,8 +47,8 @@ import {
 } from './values.ts'
 import type { GwsCtx } from '../wire/route.ts'
 
-// The old sim spelled a spreadsheet id `[^/:]+` and the values range `(.+)`:
-// the range is the rest of the path, and it holds colons of its own.
+// A spreadsheet id holds no colon. A values range is the rest of the path, and
+// it holds colons of its own.
 const ID: RouteOpts = { classes: { id: 'id' } }
 const ID_WRITE: RouteOpts = { classes: { id: 'id' }, write: true }
 const RANGE: RouteOpts = { classes: { range: 'rest' } }
@@ -196,19 +204,15 @@ function askedTabs(asked: JsonObj[]): SheetTab[] | Reply {
   const ids = props.map((one) => asNum(one.sheetId))
   for (const [i, title] of titles.entries()) {
     if (title !== undefined && titles.indexOf(title) !== i) {
-      return googleError(
-        400,
+      return invalidArgument(
         `Invalid sheets[${String(i)}]: A sheet with the name "${title}" already exists. Please enter another name.`,
-        'INVALID_ARGUMENT',
       )
     }
   }
   for (const [i, id] of ids.entries()) {
     if (id !== undefined && ids.indexOf(id) !== i) {
-      return googleError(
-        400,
+      return invalidArgument(
         `Invalid sheets[${String(i)}]: Sheet with id ${String(id)} already exists.`,
-        'INVALID_ARGUMENT',
       )
     }
   }
@@ -275,7 +279,7 @@ export function sheetsRoutes(): Route[] {
           return ok(fmtSpreadsheet(sheet, id, ctx.query.get('includeGridData') === 'true', ranges))
         const paths = parseMask(fields, true)
         if (badField(paths, SPREADSHEET, true) !== null)
-          return googleError(400, 'Request contains an invalid argument.', 'INVALID_ARGUMENT')
+          return invalidArgument('Request contains an invalid argument.')
         const grid = paths.some(
           ([head, part]) =>
             head === '*' ||

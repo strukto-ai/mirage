@@ -74,6 +74,13 @@ def test_lists_repeat_bools_read_as_json_and_null_is_left_out(items):
     )
 
 
+def test_a_number_is_spelled_as_javascript_spells_it(items):
+    request = request_of(
+        _operation(items, "list-items"), {"limit": [2.0, 1e-7, 1.5]}
+    )
+    assert [value for _, value in request.query] == ["2", "1e-7", "1.5"]
+
+
 @pytest.mark.parametrize(
     "arguments, reason",
     [

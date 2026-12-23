@@ -17,7 +17,8 @@ import { createRequire } from 'node:module'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 import { registerSecrets } from '@struktoai/mirage-core/secrets/registry'
 
-import { AWSSMConfig, DotenvConfig, EnvConfig, OnePasswordConfig } from './config.ts'
+import { DotenvConfig, EnvConfig } from './config.ts'
+import { AWSSMConfig, OnePasswordConfig } from '@struktoai/mirage-core/secrets/config'
 
 // Builtin fetchers load lazily: each registered fetch dynamically
 // imports its module on first use, so a source's SDK loads only when a

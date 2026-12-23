@@ -57,7 +57,6 @@ import {
   inLanding,
   isProgramInvocation,
   redirectPathsFor,
-  redirectTargetJudged,
   setProgramInvocation,
   runLanding,
   setAdmission,
@@ -474,11 +473,9 @@ describe('redirect targets on the fallback storage', () => {
     const outB = PathSpec.fromStrPath('/b/out.txt')
     const [hold, release] = gate()
     let pathsInA: readonly PathSpec[] = []
-    let judgedInA = false
     const runA = setRedirectPaths(nodeA, [outA], async () => {
       await hold
       pathsInA = redirectPathsFor(nodeA)
-      judgedInA = redirectTargetJudged(outA.virtual)
     })
     const runB = setRedirectPaths(nodeB, [outB], () => {
       expect(redirectPathsFor(nodeB)).toEqual([outB])
@@ -488,8 +485,6 @@ describe('redirect targets on the fallback storage', () => {
     })
     await Promise.all([runA, runB])
     expect(pathsInA).toEqual([outA])
-    expect(judgedInA).toBe(true)
-    expect(redirectTargetJudged(outA.virtual)).toBe(false)
     expect(redirectPathsFor(nodeA)).toEqual([])
   })
 })

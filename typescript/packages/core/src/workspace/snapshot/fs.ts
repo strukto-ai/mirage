@@ -32,7 +32,6 @@ interface FileHandle {
 
 interface NodeFs {
   readFile(path: string): Promise<Uint8Array>
-  writeFile(path: string, data: Uint8Array): Promise<void>
   open(path: string, flags: string | number): Promise<FileHandle>
   stat(path: string): Promise<{ size: number }>
   mkdir(path: string, options: { recursive: true }): Promise<unknown>
@@ -72,11 +71,6 @@ const nodeFs: NodeFs | null = await tryLoadFs()
 export async function readFileBytes(path: string): Promise<Uint8Array> {
   if (nodeFs === null) throw new Error('readFileBytes: not available (node:fs unavailable)')
   return nodeFs.readFile(path)
-}
-
-export async function writeFileBytes(path: string, data: Uint8Array): Promise<void> {
-  if (nodeFs === null) throw new Error('writeFileBytes: not available (node:fs unavailable)')
-  await nodeFs.writeFile(path, data)
 }
 
 function requireFs(caller: string): NodeFs {

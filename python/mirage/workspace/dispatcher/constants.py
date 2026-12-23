@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from mirage.types import Effect, Target, VfsCall
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import call_names, declared_calls
 from mirage.vfs.constants import WRITE_EFFECTS
-from mirage.vfs.types import Effect, Target, VfsCall
 
 # The ops the namespace answers itself, declared the way ``vfs_call``
 # declares a VFS function: a link and an extended attribute live on the

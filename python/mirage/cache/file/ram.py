@@ -19,7 +19,7 @@ from mirage.cache.file.entry import CacheEntry, Holds
 from mirage.cache.file.invalidation import Invalidation, with_fill_guard
 from mirage.cache.file.mixin import FileCacheMixin, validate_max_drain_bytes
 from mirage.cache.file.utils import token_or_none
-from mirage.cache.lock import KeyLockMixin
+from mirage.cache.lock import KeyLock
 from mirage.io.yield_budget import YieldBudget
 from mirage.types import PathSpec
 from mirage.utils.clock import Clock, SystemClock
@@ -28,7 +28,7 @@ from mirage.utils.size import parse_limit
 from mirage.vfs.ram import RAMVFS
 
 
-class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
+class RAMFileCacheStore(RAMVFS, FileCacheMixin):
     """RAMVFS with LRU cache tracking.
 
     Data lives in inherited _store.files (RAMStore).
@@ -56,6 +56,7 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
         self._cache_size: int = 0
         self._invalidation = Invalidation()
         self._entries: OrderedDict[str, CacheEntry] = OrderedDict()
+        self._key_lock = KeyLock()
         self._clock: Clock = clock if clock is not None else SystemClock()
         self.max_drain_bytes: int | None = max_drain_bytes
 
@@ -64,7 +65,7 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
         return int(self._clock.now())
 
     async def get(self, key: str) -> bytes | None:
-        if key not in self._entries and key not in self._key_locks:
+        if key not in self._entries and not self._key_lock.held(key):
             return None
         held = await self.get_versioned(key)
         return held[0] if held is not None else None
@@ -72,7 +73,7 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
     async def get_versioned(self, key: str) -> tuple[bytes, str | None] | None:
         # The lookup and LRU update never suspend. Join an existing queue
         # so a read cannot pass an earlier writer.
-        if key in self._key_locks:
+        if self._key_lock.held(key):
             async with self._key_lock.with_lock(key):
                 result = self._read_entry(key)
         else:
@@ -121,7 +122,7 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
     ) -> None:
         # Only a queued install can suspend. Stamp before waiting so an
         # intervening invalidation discards the bytes it read earlier.
-        if key in self._key_locks:
+        if self._key_lock.held(key):
             with with_fill_guard(self._invalidation, [key]) as is_live:
                 async with self._key_lock.with_lock(key):
                     if not is_live(key):
@@ -253,10 +254,6 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
             and entry.fingerprint == remote_fingerprint
         )
 
-    async def is_unbounded(self, key: str) -> bool:
-        entry = self._entries.get(key)
-        return entry is not None and entry.has_bytes and entry.ttl is None
-
     async def clear(self) -> None:
         self._invalidation.invalidate_all()
         self._entries.clear()
@@ -302,7 +299,7 @@ class RAMFileCacheStore(RAMVFS, FileCacheMixin, KeyLockMixin):
                     continue
                 batch += 1
                 key = next(iter(self._entries))
-                if key not in self._key_locks:
+                if not self._key_lock.held(key):
                     self._drop_entry(key)
                     continue
                 async with self._key_lock.with_lock(key):

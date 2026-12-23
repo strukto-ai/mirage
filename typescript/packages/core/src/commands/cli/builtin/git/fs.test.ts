@@ -94,6 +94,25 @@ const opts = (): { fs: never; dir: string; gitdir: string } => ({
 })
 
 describe('gitFs', () => {
+  it('reads a time that names no zone as UTC, wherever the host runs', async () => {
+    const vfs = new RAMVFS()
+    const files = new Workspace({ '/w': vfs }, { mode: MountMode.WRITE }).vfs
+    await files.write('/w/a.txt', 'a')
+    vfs.store.modified.set('/a.txt', '2001-09-09T01:46:40.250')
+    const stat = gitFs(files).promises.stat as unknown as (path: string) => Promise<unknown>
+    const saved = process.env.TZ
+    process.env.TZ = 'America/Los_Angeles'
+    try {
+      expect(await stat('/w/a.txt')).toMatchObject({
+        mtimeMs: 1_000_000_000_250,
+        mtimeSeconds: 1_000_000_000,
+      })
+    } finally {
+      if (saved === undefined) delete process.env.TZ
+      else process.env.TZ = saved
+    }
+  })
+
   it('reads history out of a mount', async () => {
     const log = await git.log(opts())
     expect(log.map((c) => c.commit.message.trim())).toEqual([

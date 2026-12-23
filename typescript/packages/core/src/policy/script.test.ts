@@ -19,13 +19,13 @@ import {
   FileType,
   type JsonValue,
   PathSpec,
+  type VfsCall,
 } from '../types.ts'
 import type { SessionView } from '../view/types.ts'
 import { classifyPaths } from '../utils/hidden.ts'
 import { Files } from '../workspace/files.ts'
 import { readers } from '../test-utils.ts'
 import { CALLS } from '../workspace/dispatcher/constants.ts'
-import type { VfsCall } from '../vfs/types.ts'
 import { registerSecrets } from '../secrets/registry.ts'
 import { CTX_ENV, DEFAULT_ASK_REASON, DEFAULT_DENY_REASON } from './constants.ts'
 import { Policies } from './policies.ts'

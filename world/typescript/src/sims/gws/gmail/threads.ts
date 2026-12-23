@@ -17,7 +17,7 @@ import type { GwsState } from '../store/state.ts'
 import type { GmailMessage } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { asObj, asStr, asStrArr } from '../wire/json.ts'
-import { googleError, isReply, noContent, ok } from '../wire/reply.ts'
+import { googleError, invalidArgument, isReply, noContent, ok } from '../wire/reply.ts'
 import { route } from '../wire/route.ts'
 import { historyId, relabel } from './history.ts'
 import { listPage, messagesFor, newestFirst } from './list.ts'
@@ -46,8 +46,7 @@ export function labelEdit(st: GwsState, body: JsonObj): LabelEdit | Reply {
   const add = asStrArr(body.addLabelIds) ?? []
   const remove = asStrArr(body.removeLabelIds) ?? []
   const unknown = [...add, ...remove].find((id) => !st.labels.has(id))
-  if (unknown !== undefined)
-    return googleError(400, `Invalid label: ${unknown}`, 'INVALID_ARGUMENT')
+  if (unknown !== undefined) return invalidArgument(`Invalid label: ${unknown}`)
   return { add, remove }
 }
 
@@ -130,9 +129,8 @@ function modifyThread(ctx: GwsCtx): Reply {
 function batchModify(ctx: GwsCtx): Reply {
   const body = asObj(ctx.json())
   const ids = asStrArr(body.ids) ?? []
-  if (ids.length === 0) return googleError(400, 'No message ids specified', 'INVALID_ARGUMENT')
-  if (ids.length > MAX_BATCH)
-    return googleError(400, 'Too many message ids specified', 'INVALID_ARGUMENT')
+  if (ids.length === 0) return invalidArgument('No message ids specified')
+  if (ids.length > MAX_BATCH) return invalidArgument('Too many message ids specified')
   const edit = labelEdit(ctx.db, body)
   if (isReply(edit)) return edit
   for (const id of ids) {

@@ -20,7 +20,3 @@ export const config = parseConfig({
   defaultPort: 5093,
   tenantKind: 'pk-column',
 })
-
-// Built-in dataset IDs used by committed legacy fixtures (v1 -> kb-7f3a,
-// unit -> dataset-1) whose JSONL rows omit datasetId.
-export const LEGACY_DATASET_IDS = new Set(['kb-7f3a', 'dataset-1'])

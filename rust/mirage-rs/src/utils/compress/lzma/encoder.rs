@@ -6,7 +6,7 @@
 
 use super::constants::{CHUNK_MAX, MATCH_LEN_MAX};
 use super::range::{self, PROBABILITY_START, RangeEncoder};
-use super::window::{Match, MatchFinder, Sizes, Tables, Window};
+use super::window::{Match, MatchFinder, Sizes, Tables, Window, equal_run};
 
 pub(super) const MATCH_LEN_MIN: u32 = 2;
 pub(super) const REPS: usize = 4;
@@ -756,12 +756,4 @@ impl LzmaEncoder {
 
 fn change_pair(small_dist: u32, big_dist: u32) -> bool {
     (big_dist >> 7) > small_dist
-}
-
-pub(super) fn equal_run(buffer: &[u8], a: usize, b: usize, len: u32, limit: u32) -> u32 {
-    let mut len = len;
-    while len < limit && buffer[a + len as usize] == buffer[b + len as usize] {
-        len += 1;
-    }
-    len
 }

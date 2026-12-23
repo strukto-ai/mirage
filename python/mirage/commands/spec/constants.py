@@ -154,14 +154,20 @@ IN_ORDER_OPERANDS = frozenset({"find", "jq", "join", "uniq", "unzip"})
 # --no-recursion d --recursion e` stores d alone and all of e).
 TAPED_OPERANDS = frozenset({"tar"})
 
-# The option words an IN_ORDER_OPERANDS program's own loop reads by their
-# spelling, so the tape keeps each one where it was typed, as (SPELLED,
-# word) just before the occurrence it spells. GNU join reads a `-j1` or
+# The option words a program's own loop reads by their spelling, so the
+# tape keeps each one where it was typed, as (SPELLED, word) just before
+# the occurrence it spells. bzip2 reads `--fast` and `--best` after every
+# digit, so `--best -2` is -9 (1.0.8). GNU join reads a `-j1` or
 # `-j2` typed as a word of its own as the obsolete `-j1 FIELD` when a
 # third operand needs the room (`join -j1 2 a b`), while `-j 1` and
 # `-ij1` are always both files' field 1, and it reads every operand
 # after `--` as a file (coreutils 9.7).
-SPELLED_WORDS = {"join": frozenset({"-j1", "-j2", "--"})}
+SPELLED_WORDS = {
+    **dict.fromkeys(
+        ("bzip2", "bunzip2", "bzcat"), frozenset({"--fast", "--best"})
+    ),
+    "join": frozenset({"-j1", "-j2", "--"}),
+}
 
 # The programs whose option loop reads a dash-led word as options only when
 # a letter follows the dash, and any other one as an operand where it sits:
@@ -254,10 +260,9 @@ ECHO_OPTION = re.compile(r"-[neE]+")
 # an operand, so `expr` and `sleep` are indistinguishable that way. The
 # `@command` decorator also injects `--help`/`--version` into every
 # registered spec, so no spec declares zero by the time the parser
-# reads it. Ten of the thirteen commands the old rest-operand-kind
-# predicate reached (basename, dirname, csplit, numfmt, sleep, pwd, bc,
-# history, bash, printf) are strict, which is why this is an exception
-# list and not a rule.
+# reads it. Nor does a rest operand tell them apart: basename, dirname,
+# csplit, numfmt, sleep, pwd, bc, history, bash and printf are all
+# strict, which is why this is an exception list and not a rule.
 NO_LONG_OPTIONS = frozenset({"echo", "unzip"})
 
 # The programs whose long options are parsed ONLY when the line carries

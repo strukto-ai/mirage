@@ -19,7 +19,26 @@ import { LinearAccount } from '../../../../../tests/core/linear/account.ts'
 import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import type { CommandFnResult } from '../../../config.ts'
-import * as reads from './reads.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+import { LINEAR } from './index.ts'
+
+const reads = {
+  commentList: leafVerb(LINEAR, 'comment list'),
+  cycleCurrent: leafVerb(LINEAR, 'cycle current'),
+  cycleGet: leafVerb(LINEAR, 'cycle get'),
+  cycleList: leafVerb(LINEAR, 'cycle list'),
+  documentGet: leafVerb(LINEAR, 'document get'),
+  documentList: leafVerb(LINEAR, 'document list'),
+  issueGet: leafVerb(LINEAR, 'issue get'),
+  issueList: leafVerb(LINEAR, 'issue list'),
+  labelList: leafVerb(LINEAR, 'label list'),
+  projectGet: leafVerb(LINEAR, 'project get'),
+  projectList: leafVerb(LINEAR, 'project list'),
+  teamGet: leafVerb(LINEAR, 'team get'),
+  teamMembers: leafVerb(LINEAR, 'team members'),
+  userGet: leafVerb(LINEAR, 'user get'),
+  userList: leafVerb(LINEAR, 'user list'),
+}
 
 type Row = Record<string, unknown>
 

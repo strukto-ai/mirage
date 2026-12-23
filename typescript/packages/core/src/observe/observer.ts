@@ -34,6 +34,7 @@ import { ABORT_JOIN_MS, settledWithin } from '../utils/abort.ts'
 import { concat } from '../utils/bytes.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
 import { utcDateFolder } from '../utils/dates.ts'
+import { percentEncoded } from '../utils/encoding.ts'
 import { sha256Hex } from '../utils/hash.ts'
 import { compareCodePoints } from '../utils/sort.ts'
 import {
@@ -208,18 +209,14 @@ function callSpan(
 }
 
 /**
- * The name a session's log goes under in each day: its id percent-quoted
- * as Python's `quote(safe="")` does, so no id spans folders or ends like
- * another's. One that quotes past `NAME_LIMIT` keeps its start and ends
- * in a hash of the whole id, a character longer than the limit, so the
- * name fits a filesystem and meets no shorter one. Mirrors Python's
- * `_session_file`.
+ * The name a session's log goes under in each day: its id percent-quoted, so
+ * no id spans folders or ends like another's. One that quotes past
+ * `NAME_LIMIT` keeps its start and ends in a hash of the whole id, a character
+ * longer than the limit, so the name fits a filesystem and meets no shorter
+ * one. Mirrors Python's `_session_file`.
  */
 async function sessionFile(session: string): Promise<string> {
-  let quoted = encodeURIComponent(session).replace(
-    /[!'()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
+  let quoted = percentEncoded(session)
   if (quoted.length > NAME_LIMIT) {
     const digest = await sha256Hex(new TextEncoder().encode(session))
     quoted = `${quoted.slice(0, NAME_LIMIT - digest.length)}~${digest}`

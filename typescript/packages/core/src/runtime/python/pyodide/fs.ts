@@ -14,11 +14,11 @@
 
 import { epochToIso } from '../../../utils/dates.ts'
 import { FileStat, type SetAttrFields } from '../../../types.ts'
-import { FLAGS, LINK_MODE, SEEK_CUR, SEEK_END, UMASK } from './constants.ts'
+import { FLAGS, SEEK_CUR, SEEK_END, UMASK } from './constants.ts'
 import { errnoError } from './errors.ts'
 import { classify } from '../../../errors/index.ts'
 import { entryName } from '../../../utils/remnants.ts'
-import { S_IFCHR } from '../../../utils/stat_view.ts'
+import { LINK_MODE, S_IFCHR } from '../../../utils/stat_view.ts'
 import { openMode } from '../../handles/mode.ts'
 import type { VFSEntry, VFSStat } from '../../types.ts'
 import type { MirageMutation, MutationJournal } from './journal.ts'

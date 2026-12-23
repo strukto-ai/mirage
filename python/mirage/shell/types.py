@@ -282,8 +282,8 @@ class ShellBuiltin(StrEnum):
 
     Commands that don't touch the filesystem.
     Handled directly by the executor, not dispatched
-    to mounts. Listed by tier and group (``BUILTIN_GROUP``
-    below is the source of truth).
+    to mounts. Listed by group (``BUILTIN_GROUP`` is the
+    source of truth).
     """
 
     # grammar: the shell's own language
@@ -296,7 +296,7 @@ class ShellBuiltin(StrEnum):
     LOCAL = "local"
     # declare / typeset / readonly are parser-owned (the declaration
     # node runs them, they never reach the executor's table); rows here
-    # so `type` reports them and the tiers file them as grammar.
+    # so `type` reports them.
     DECLARE = "declare"
     TYPESET = "typeset"
     READONLY = "readonly"
@@ -376,33 +376,12 @@ class ShellBuiltin(StrEnum):
     TIMEOUT = "timeout"
 
 
-class BuiltinTier(StrEnum):
-    """Which of two things a shell builtin is, as taxonomy.
-
-    ``GRAMMAR`` is the shell's own language: it moves session state,
-    control flow, or the line's own streams, and never reaches a backend
-    except through the op dispatcher. ``TOOL`` is a program the line
-    invokes that a real system ships as a separate binary, or that
-    reaches beyond the session (an interpreter, the job table, the
-    history recording). The permission layer reads no tier: every
-    builtin is a subject of a command allowlist exactly like an
-    installed command, and both tiers are deniable by name.
-    """
-
-    GRAMMAR = "grammar"
-    TOOL = "tool"
-
-
 class BuiltinGroup(StrEnum):
-    """The family a shell builtin belongs to, one level below the tier.
+    """The family a shell builtin belongs to, one row per word in
+    ``BUILTIN_GROUP``, so a table can name a family (``NESTED_SHELLS``)
+    rather than spell out its words."""
 
-    Every group sits in exactly one tier (``GROUP_TIER``), so filing a
-    word in a group also files its tier; ``BUILTIN_GROUP`` is the one
-    row per word. A rule can name a group where it would otherwise have
-    to spell out the words.
-    """
-
-    # grammar
+    # grammar: the shell's own language
     WORKING_DIRECTORY = "working-directory"
     VARIABLES = "variables"
     SHELL_STATE = "shell-state"
@@ -411,7 +390,7 @@ class BuiltinGroup(StrEnum):
     RUNNING_LINES = "running-lines"
     NAME_LOOKUP = "name-lookup"
     CONTROL_FLOW = "control-flow"
-    # tools
+    # tools: programs the line invokes
     ENVIRONMENT = "environment"
     MANUALS_AND_HISTORY = "manuals-and-history"
     JOB_CONTROL = "job-control"

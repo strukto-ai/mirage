@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.fs import stat as disk_stat
 from mirage.core.disk.fs.capacity import count as _count
 from mirage.core.disk.fs.capacity import is_counted
 from mirage.core.disk.fs.capacity import size_of as _size_of
@@ -37,7 +38,6 @@ from mirage.core.disk.fs.rename import rename as _rename
 from mirage.core.disk.fs.rm import rm_r as _rm_r
 from mirage.core.disk.fs.rmdir import rmdir as _rmdir
 from mirage.core.disk.fs.set_attrs import set_attrs as _set_attrs
-from mirage.core.disk.fs.stat import stat as _stat
 from mirage.core.disk.fs.stream import read_stream as _read_stream
 from mirage.core.disk.fs.truncate import truncate as _truncate
 from mirage.core.disk.fs.unlink import unlink as _unlink
@@ -58,6 +58,7 @@ from mirage.types import (
     FileSearchQuery,
     FileStat,
     ListingVersion,
+    MetadataFields,
     PathSpec,
     VFSName,
 )
@@ -65,7 +66,7 @@ from mirage.vfs.base import BaseVFS
 from mirage.vfs.capacity import Charge, charge, storage_usage
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
 from mirage.vfs.errors import VFSConfigError
-from mirage.vfs.types import FileSearchControls
+from mirage.vfs.types import FileSearchControls, ReadDirOptions
 
 
 class DiskVFS(BaseVFS):
@@ -138,8 +139,19 @@ class DiskVFS(BaseVFS):
             0 if getattr(self.stat, "__func__", None) is DiskVFS.stat else None
         )
 
-    async def readdir(self, path: PathSpec) -> DirListing:
-        return await _readdir(self.accessor, path)
+    @property
+    def supports_metadata_projection(self) -> bool:
+        return (
+            getattr(self.stat, "__func__", None) is DiskVFS.stat
+            and getattr(self.readdir, "__func__", None) is DiskVFS.readdir
+        )
+
+    async def readdir(
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
+    ) -> DirListing:
+        return await _readdir(
+            self.accessor, path, metadata_fields=options.metadata_fields
+        )
 
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
@@ -153,8 +165,15 @@ class DiskVFS(BaseVFS):
     ) -> dict[str, bytes]:
         return await _batch_read(self.accessor, paths, limit, room)
 
-    async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
+    async def stat(
+        self,
+        path: PathSpec,
+        *,
+        metadata_fields: MetadataFields = MetadataFields.ALL,
+    ) -> FileStat:
+        return await disk_stat.stat(
+            self.accessor, path, metadata_fields=metadata_fields
+        )
 
     async def exists(self, path: PathSpec) -> bool:
         return await _exists(self.accessor, path)

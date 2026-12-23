@@ -15,7 +15,7 @@
 import { FlagView } from '../../../spec/flag_view.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { folderTest, TreeCursor, walkFind } from '../../../../core/generic/find.ts'
-import { argsToTree, treeHas } from '../../../../core/generic/find_eval.ts'
+import { treeHas, treeMetadataFields } from '../../../../core/generic/find_eval.ts'
 import { facts, findGeneric, streams } from '../../generic/find.ts'
 import { landingRoot, linksOf, mountsOf } from '../../utils/links.ts'
 import {
@@ -25,7 +25,7 @@ import {
   WalkBudget,
 } from '../../../../workspace/planner/walk.ts'
 import { WALK_ROWS } from '../../../../workspace/planner/constants.ts'
-import { FileType, type FileStat, type PathSpec } from '../../../../types.ts'
+import { FileType, MetadataFields, type FileStat, type PathSpec } from '../../../../types.ts'
 import type { CommandFn, CommandFnResult, Context } from '../../../config.ts'
 import { type GenericCommand } from '../adapter.ts'
 import { type CommandFiles, commandFiles, resolveOrEmpty } from '../files.ts'
@@ -35,8 +35,23 @@ import { norm, resolvePath } from '../../../../utils/path.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.builders.find')
 
+function metadataFields(ctx: Context, texts: string[]): MetadataFields {
+  const expr = ctx.find
+  if (expr === undefined) {
+    return texts.length || Object.keys(ctx.flags).length ? MetadataFields.ALL : MetadataFields.BASIC
+  }
+  if (expr.actions.length) return MetadataFields.ALL
+  let fields = treeMetadataFields(expr.tree)
+  // Flat bounds can be applied outside the predicate tree.
+  if (expr.usesEmpty || expr.minSize !== null || expr.maxSize !== null)
+    fields |= MetadataFields.SIZE
+  if (expr.mtimeMin !== null || expr.mtimeMax !== null || expr.newer.length)
+    fields |= MetadataFields.MODIFIED
+  return fields
+}
+
 const find: CommandFn = async (_accessor, paths, texts, ctx) => {
-  const files = commandFiles(ctx, paths)
+  const files = commandFiles(ctx, paths, { metadataFields: metadataFields(ctx, texts) })
   return findWalk(files, await resolveOrEmpty(files, paths), texts, ctx)
 }
 
@@ -84,11 +99,10 @@ export function findWalk(
     texts,
     ctx,
     async function* (root, options, start, reads) {
-      const expression = argsToTree(options)
       // A walk that prunes reads a level at a time, listing each folder it
       // enters: a whole or streamed subtree read would list the folders it
       // prunes, which it never opens (a `-prune` under `-depth` prunes nothing).
-      const prunes = treeHas(expression, ['prune']) && options.depthFirst !== true
+      const prunes = treeHas(options.tree, ['prune']) && options.depthFirst !== true
       const whole = files.answers('read_tree') && options.maxDepth == null && !prunes
       const depthBound = options.maxDepth ?? 0
       const advisesDepth =
@@ -104,11 +118,11 @@ export function findWalk(
       let batches: Awaited<ReturnType<CommandFiles['walkTree']>> = null
       if (
         !prunes &&
-        streams(options, expression, follow, bounded) &&
+        streams(options, follow, bounded) &&
         files.answers('walk_tree') &&
         start?.type === FileType.DIRECTORY &&
         (links === null || links.subtree(root.virtual).length === 0) &&
-        (bound === null || (bound > WALK_ROWS + 1 && !treeHas(expression, ['quit'])))
+        (bound === null || (bound > WALK_ROWS + 1 && !treeHas(options.tree, ['quit'])))
       ) {
         try {
           if (((await reads?.ahead(files.readTree, root, bound ?? undefined)) ?? null) === null)
@@ -178,21 +192,20 @@ export function findWalk(
       return places
     },
     (options, targets) => {
-      const expression = argsToTree(options)
-      const prunes = treeHas(expression, ['prune']) && options.depthFirst !== true
+      const prunes = treeHas(options.tree, ['prune']) && options.depthFirst !== true
       const subtrees = files.answers('read_tree') && options.maxDepth == null && !prunes
       const opens = prunes ? folderTest(targets, options) : null
       // A walk that knows which folders it opens as it lists them can list
       // several at once. Every action waits for the walk to end but -quit,
       // which ends it.
       const listsAhead =
-        !treeHas(expression, ['quit']) &&
+        !treeHas(options.tree, ['quit']) &&
         (subtrees ||
           !(
             bounded ||
             follow ||
             (prunes && opens === null) ||
-            (options.maxDepth != null && treeHas(expression, ['empty']))
+            (options.maxDepth != null && treeHas(options.tree, ['empty']))
           ))
       const local = targets.some((root) => listsLocally(mounts, root))
       return new SiblingReads(
@@ -205,5 +218,6 @@ export function findWalk(
         },
       )
     },
+    files.statPath,
   )
 }

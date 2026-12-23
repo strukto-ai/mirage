@@ -14,7 +14,6 @@
 from collections.abc import Awaitable
 from typing import TypeVar
 
-from mirage.io.errors import PipeClosed  # noqa: F401
 from mirage.io.types import ByteSource
 from mirage.shell.bytes import encode_text
 from mirage.shell.voice import shell_voice

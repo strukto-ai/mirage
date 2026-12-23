@@ -56,7 +56,7 @@ function changeOne(db: Db, sql: string, ...params: string[]): void {
  * content instead would make two identical commits share a sha, which git
  * avoids only because its commit object carries a timestamp and a parent.
  */
-export function mintSha(minter: Minter): string {
+function mintSha(minter: Minter): string {
   return String(minter.next('commit')).padStart(40, '0')
 }
 

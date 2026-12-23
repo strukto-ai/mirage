@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.workspace.workspace.workspace import Session, VFSMount, Workspace
+from mirage.workspace.workspace.types import VFSMount
+from mirage.workspace.workspace.workspace import Session, Workspace
 
 __all__ = ["VFSMount", "Session", "Workspace"]

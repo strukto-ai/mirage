@@ -14,12 +14,18 @@
 
 import type { Accessor } from '../../../accessor/base.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
-import { OutputStream, asyncChain, closeQuietly, ensureStream } from '../../../io/stream.ts'
+import { OutputStream, asyncChain, closeQuietly } from '../../../io/stream.ts'
 import { PathSpec } from '../../../types.ts'
 import { command, type CommandFnResult, type Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { HttpConnectError, HttpTimeoutError } from '../errors.ts'
-import { type HttpResponse, httpFormRequest, httpRequest, isHttpError } from '../utils/http.ts'
+import {
+  type HttpResponse,
+  delivered,
+  httpFormRequest,
+  httpRequest,
+  isHttpError,
+} from '../utils/http.ts'
 import { HTTP_TIMEOUT_SECONDS } from '../utils/constants.ts'
 import { CookieJar, sameOrigin } from '../utils/cookie.ts'
 import { resolveTarget } from '../utils/paths.ts'
@@ -136,12 +142,11 @@ export function requestLines(
 ): string[] {
   let target = url
   let host = ''
-  try {
+  // A word fetch could not parse either is shown as it came.
+  if (URL.canParse(url)) {
     const parsed = new URL(url)
     target = `${parsed.pathname}${parsed.search}`
     host = parsed.port !== '' ? `${parsed.hostname}:${parsed.port}` : parsed.hostname
-  } catch {
-    // Not a URL fetch could parse either; the request line shows the word.
   }
   const lines = [`${method} ${target} HTTP/1.1`, `Host: ${host}`]
   for (const [k, v] of headers) lines.push(`${k}: ${v}`)
@@ -509,8 +514,8 @@ async function curl(
   const started = performance.now()
   // The body bytes read so far, and the failure that cut the transfer short:
   // the status, the message and -w report both once it ends.
-  let received = 0
-  let cut: HttpConnectError | null = null
+  const received: [number] = [0]
+  const cut: HttpConnectError[] = []
   // Written once, when the transfer ends or when its reader lets it go
   // first, as curl writes the jar at cleanup either way.
   let jarKept = false
@@ -520,14 +525,15 @@ async function curl(
     return await saveCookies(ctx, cookieJar, jar)
   }
   const settle = async (io: IOResult, response?: HttpResponse): Promise<Uint8Array> => {
-    if (cut !== null) {
+    const [failure] = cut
+    if (failure !== undefined) {
       let line: string
-      if (cut instanceof HttpTimeoutError) {
+      if (failure instanceof HttpTimeoutError) {
         io.exitCode = EXIT_TIMEOUT
-        line = timedOut(cut, received, response ?? null)
+        line = timedOut(failure, received[0], response ?? null)
       } else {
         io.exitCode = EXIT_CONNECT
-        line = unreachable(cut)
+        line = unreachable(failure)
       }
       io.stderr = concat([await materialize(io.stderr), said(quiet, line)])
     }
@@ -537,7 +543,7 @@ async function curl(
       response_code: code,
       url_effective: response?.url ?? url,
       num_redirects: String(response?.history.length ?? 0),
-      size_download: String(received),
+      size_download: String(received[0]),
       content_type: response?.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '',
       method:
         response?.method ?? request ?? (head ? 'HEAD' : hasData || form !== null ? 'POST' : 'GET'),
@@ -617,22 +623,7 @@ async function curl(
       new IOResult({ exitCode: EXIT_CONNECT, stderr: said(quiet, unreachable(err)) }),
     )
   }
-  const final = resp
-  // The final body as it arrives, counted for -w. A transfer that breaks off
-  // keeps what came, as curl's output does.
-  async function* delivered(): AsyncGenerator<Uint8Array> {
-    try {
-      for await (const chunk of ensureStream(final.body)) {
-        received += chunk.byteLength
-        yield chunk
-      }
-    } catch (err) {
-      if (!(err instanceof HttpConnectError)) throw err
-      cut = err
-    }
-  }
-  // Closing it lets the connection go, whether or not it was ever read.
-  const bodyOut = new OutputStream(delivered(), () => closeQuietly(final.body), false, true)
+  const bodyOut = delivered(resp, received, cut)
   const hops = [...resp.history, resp]
   // The first request is the one this handler built; each redirect's is
   // the one the client reports, at the URL the server named.

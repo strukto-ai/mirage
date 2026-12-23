@@ -26,10 +26,11 @@ from mirage.accessor.onenote import OneNoteAccessor
 from mirage.accessor.outlook import OutlookAccessor
 from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.api.client import RetryPolicy, api_request, header_delay
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
 from mirage.core.msgraph.config import MsGraphConfig, graph_api
 from mirage.core.msgraph.constants import MAX_BACKOFF, RETRY_STATUSES
 from mirage.utils.ranges import ByteWindow
+from mirage.utils.records import as_object, string_of
 from mirage.vfs.secrets import reveal_secret
 
 
@@ -99,19 +100,11 @@ def _policy(config: MsGraphConfig) -> RetryPolicy:
 def _graph_error_of(
     resp: aiohttp.ClientResponse, text: str, *, method: str, url: str
 ) -> Exception:
-    try:
-        data = json.loads(text)
-    except ValueError:
-        data = None
-    err = data.get("error") if isinstance(data, dict) else None
-    if not isinstance(err, dict):
-        err = {}
-    code = err.get("code")
-    message = err.get("message")
+    error = as_object(error_body(text).get("error"))
     return GraphError(
         resp.status,
-        code if isinstance(code, str) else "unknownError",
-        message if isinstance(message, str) else f"{method} {url}",
+        string_of(error, "code") or "unknownError",
+        string_of(error, "message") or f"{method} {url}",
     )
 
 

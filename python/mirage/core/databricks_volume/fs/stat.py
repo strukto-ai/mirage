@@ -26,6 +26,7 @@ from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.dates import to_iso_z
 from mirage.utils.filetype import content_type_for_path
+from mirage.utils.remnants import entry_name
 
 
 def modified_to_iso(value: str | int | None) -> str | None:
@@ -52,10 +53,6 @@ def modified_to_iso(value: str | int | None) -> str | None:
     return to_iso_z(parsed)
 
 
-def _name_from_backend_path(path: str) -> str:
-    return path.rstrip("/").rsplit("/", 1)[-1]
-
-
 async def _directory_stat_or_raise(
     accessor: DatabricksVolumeAccessor,
     remote_path: str,
@@ -67,9 +64,7 @@ async def _directory_stat_or_raise(
         if is_not_found(exc):
             raise enoent(path) from exc
         raise
-    return FileStat(
-        name=_name_from_backend_path(remote_path), type=FileType.DIRECTORY
-    )
+    return FileStat(name=entry_name(remote_path), type=FileType.DIRECTORY)
 
 
 async def stat(accessor: DatabricksVolumeAccessor, path: PathSpec) -> FileStat:
@@ -83,7 +78,7 @@ async def stat(accessor: DatabricksVolumeAccessor, path: PathSpec) -> FileStat:
         if is_not_found(exc):
             return await _directory_stat_or_raise(accessor, remote_path, path)
         raise
-    name = _name_from_backend_path(remote_path)
+    name = entry_name(remote_path)
     size = metadata.content_length
     modified = modified_to_iso(metadata.last_modified)
     return FileStat(

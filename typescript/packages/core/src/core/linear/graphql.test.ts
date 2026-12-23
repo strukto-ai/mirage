@@ -15,7 +15,7 @@
 import { expect, it, vi } from 'vitest'
 import { HttpLinearTransport } from './graphql.ts'
 
-it.each([null, {}, { data: [] }, { data: null }])(
+it.each([null, {}, { data: [] }, { data: null }, { data: null, errors: null }])(
   'rejects an invalid GraphQL response body %j',
   async (body) => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(body))
@@ -27,3 +27,20 @@ it.each([null, {}, { data: [] }, { data: null }])(
     }
   },
 )
+
+it.each([
+  ['{"errors":[{"message":"Entity not found"}]}', 'Entity not found'],
+  ['{"errors":null}', 'Linear API error: HTTP 400'],
+  ['<html>bad gateway</html>', 'Linear API error: HTTP 400'],
+])("says Linear's message, else the status, of an HTTP failure: %s", async (body, message) => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 400 }))
+  try {
+    const transport = new HttpLinearTransport({ apiKey: 'token' })
+    await expect(transport.graphql('query { viewer { id } }')).rejects.toMatchObject({
+      message,
+      status: 400,
+    })
+  } finally {
+    fetch.mockRestore()
+  }
+})

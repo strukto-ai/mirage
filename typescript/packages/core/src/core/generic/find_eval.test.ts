@@ -17,7 +17,6 @@ import { FileType, FileStat } from '../../types.ts'
 import { DIR_SIZE } from '../../utils/stat_view.ts'
 import {
   bindTree,
-  buildTree,
   displayPath,
   emitStartPath,
   evaluate,
@@ -192,13 +191,6 @@ describe('empty', () => {
     expect(evaluate({ op: 'empty' }, entry({ isEmpty: true }), effects())).toBe(true)
     expect(evaluate({ op: 'empty' }, entry({ isEmpty: false }), effects())).toBe(false)
     expect(evaluate({ op: 'empty' }, entry({}), effects())).toBe(false)
-  })
-
-  it('buildTree empty combines with type', () => {
-    const tree = buildTree({ type: 'd', empty: true })
-    expect(evaluate(tree, entry({ kind: 'd', isEmpty: true }), effects())).toBe(true)
-    expect(evaluate(tree, entry({ kind: 'd', isEmpty: false }), effects())).toBe(false)
-    expect(evaluate(tree, entry({ kind: 'f', isEmpty: true }), effects())).toBe(false)
   })
 })
 
@@ -413,36 +405,6 @@ describe('keep', () => {
     expect(keep(e, { op: 'true' }, null)).toBe(true)
     expect(keep(e, { op: 'true' }, 1)).toBe(true)
     expect(keep(e, { op: 'true' }, 2)).toBe(false)
-  })
-})
-
-describe('buildTree', () => {
-  it('empty options is true', () => {
-    expect(evaluate(buildTree({}), entry(), effects())).toBe(true)
-  })
-
-  it('name and type', () => {
-    const tree = buildTree({ name: '*.txt', type: 'f' })
-    expect(evaluate(tree, entry({ kind: 'f' }), effects())).toBe(true)
-    expect(evaluate(tree, entry({ name: 'a.md', kind: 'f' }), effects())).toBe(false)
-    expect(evaluate(tree, entry({ kind: 'd' }), effects())).toBe(false)
-  })
-
-  it('nameExclude is negated', () => {
-    const tree = buildTree({ nameExclude: '*.txt' })
-    expect(evaluate(tree, entry({ name: 'a.txt' }), effects())).toBe(false)
-    expect(evaluate(tree, entry({ name: 'a.md' }), effects())).toBe(true)
-  })
-
-  it('orNames', () => {
-    const tree = buildTree({ orNames: ['*.md', '*.txt'] })
-    expect(evaluate(tree, entry({ name: 'a.txt' }), effects())).toBe(true)
-    expect(evaluate(tree, entry({ name: 'a.rst' }), effects())).toBe(false)
-  })
-
-  it('iname', () => {
-    const tree = buildTree({ iname: '*.txt' })
-    expect(evaluate(tree, entry({ name: 'A.TXT' }), effects())).toBe(true)
   })
 })
 

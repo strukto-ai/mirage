@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -20,7 +19,7 @@ import aiohttp
 
 from mirage.accessor.notion import NotionAccessor
 from mirage.core.api.client import RetryPolicy, api_request
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
 from mirage.core.api.paginate import cursor_items
 from mirage.core.notion.constants import API_VERSION, MAX_PAGE_SIZE
 from mirage.types import JsonValue
@@ -46,11 +45,7 @@ class NotionAPIError(ApiError):
 
 
 def _error_of(resp: aiohttp.ClientResponse, body: str) -> Exception:
-    try:
-        data = json.loads(body)
-    except ValueError:
-        data = None
-    payload = data if isinstance(data, dict) else {}
+    payload = error_body(body)
     message = payload.get("message") or f"Notion API error: HTTP {resp.status}"
     return NotionAPIError(
         message, status=resp.status, code=payload.get("code")

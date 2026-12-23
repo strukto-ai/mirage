@@ -12,21 +12,35 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+
 import pytest
 
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.cache.index.scope import command_scope, command_started
+from mirage.cache.manager import CacheManager
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
 from mirage.commands.config import command
 from mirage.commands.spec import SPECS
-from mirage.errors.fs import eacces
+from mirage.errors.fs import eacces, enoent
 from mirage.io import IOResult
+from mirage.policy import Policy
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
-from mirage.types import Limit, MountMode, PathSpec
+from mirage.policy.mixin import SessionScopedMixin
+from mirage.types import (
+    FileRead,
+    FileStat,
+    FileType,
+    Limit,
+    MetadataFields,
+    MountMode,
+    PathSpec,
+)
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
+from mirage.vfs.types import ReadDirOptions
 from mirage.workspace import Workspace
 from tests.fixtures.vfs_io import install, replaces
 
@@ -238,6 +252,257 @@ async def test_a_cached_file_is_read_from_the_cache_instead():
             b"3 /m/f\n",
         )
         assert vfs.asked == []
+    finally:
+        await ws.close()
+
+
+class _SparseVFS(BaseVFS):
+    """Uncached stat/readdir only. One file has no measured size or date."""
+
+    index_ttl = 0
+    sizes = {"empty": 0, "large": 12, "unknown": None}
+
+    def __init__(self):
+        super().__init__(name="sparse")
+        self.listings: list[MetadataFields] = []
+        self.stats: list[tuple[str, MetadataFields]] = []
+
+    @property
+    def supports_metadata_projection(self) -> bool:
+        return True
+
+    def _file(self, key: str, fields: MetadataFields) -> FileStat:
+        return FileStat(
+            name=key,
+            type=FileType.FILE,
+            size=self.sizes[key] if fields & MetadataFields.SIZE else None,
+            modified=(
+                "2020-01-01T00:00:00Z"
+                if key == "empty" and fields & MetadataFields.MODIFIED
+                else None
+            ),
+            nlink=3
+            if key == "empty" and fields & MetadataFields.NLINK
+            else None,
+            blocks=2
+            if key == "large" and fields & MetadataFields.BLOCKS
+            else None,
+        )
+
+    async def stat(
+        self,
+        path: PathSpec,
+        *,
+        metadata_fields: MetadataFields = MetadataFields.ALL,
+    ) -> FileStat:
+        key = path.vfs_path
+        if not key:
+            return FileStat(name="/", type=FileType.DIRECTORY)
+        if key not in self.sizes:
+            raise enoent(path)
+        self.stats.append((key, metadata_fields))
+        return self._file(key, metadata_fields)
+
+    async def readdir(
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
+    ) -> list[FileStat]:
+        if path.vfs_path:
+            raise enoent(path)
+        self.listings.append(options.metadata_fields)
+        return [self._file(k, options.metadata_fields) for k in self.sizes]
+
+
+_BASIC = MetadataFields.BASIC
+_SIZED = _BASIC | MetadataFields.SIZE
+_NAMES = b"/m/empty\n/m/large\n/m/unknown\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,fields,stdout",
+    [
+        ("find /m -type f", _BASIC, _NAMES),
+        ("find /m -size +0c -type f", _SIZED, b"/m/large\n"),
+        ("find /m -type f -empty", _SIZED, b"/m/empty\n"),
+        (
+            r"find /m -type f \( -size +0c -o -mtime +1 \)",
+            _SIZED | MetadataFields.MODIFIED,
+            b"/m/empty\n/m/large\n",
+        ),
+        ("find /m -type f -print", MetadataFields.ALL, _NAMES),
+        ("ls -1 /m", _BASIC, b"empty\nlarge\nunknown\n"),
+        (
+            "tree -i --noreport /m",
+            _BASIC | MetadataFields.EXTRA,
+            b"/m\nempty\nlarge\nunknown\n",
+        ),
+        ("du -sb /m", _SIZED, b"12\t/m\n"),
+        ("du -s /m", _SIZED | MetadataFields.BLOCKS, b"5\t/m\n"),
+        ("rg --files --no-ignore --sort path /m", _BASIC, _NAMES),
+        (
+            "rg --files --no-ignore --max-filesize 1 /m",
+            _SIZED,
+            b"/m/empty\n/m/unknown\n",
+        ),
+    ],
+)
+async def test_uncached_walk_projects_metadata(line, fields, stdout):
+    vfs = _SparseVFS()
+    ws = Workspace({"/m": vfs})
+    try:
+        result = await ws.shell(line)
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            0,
+            stdout,
+            b"",
+        )
+        assert vfs.listings == [fields]
+        # An unknown size is a valid answer, so -empty must neither match
+        # it nor retry with a full stat.
+        if line == "find /m -type f -empty":
+            assert vfs.stats == [(key, fields) for key in vfs.sizes]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args,fields,stdout",
+    [
+        ("-c %s /m/large", _SIZED, b"12\n"),
+        (
+            "-c '%n %s' /m/empty /m/unknown",
+            _SIZED,
+            b"/m/empty 0\n/m/unknown -\n",
+        ),
+        ("-c %h /m/empty", _BASIC | MetadataFields.NLINK, b"3\n"),
+        ("-c %Y /m/empty", _BASIC | MetadataFields.MODIFIED, b"1577836800\n"),
+        ("-c %06s /m/large", MetadataFields.ALL, b"000012\n"),
+        ("-c '%s %q' /m/large", MetadataFields.ALL, b"12 ?\n"),
+        ("--printf %s /m/large", MetadataFields.ALL, b"12"),
+        ("-L -c %s /m/large", MetadataFields.ALL, b"12\n"),
+        ("-f -c %s /m/large", MetadataFields.ALL, b"?\n"),
+    ],
+)
+async def test_stat_projects_only_simple_formats(args, fields, stdout):
+    vfs = _SparseVFS()
+    ws = Workspace({"/m": vfs})
+    try:
+        result = await ws.shell(f"stat {args}")
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            0,
+            stdout,
+            b"",
+        )
+        assert {mask for _, mask in vfs.stats} == {fields}
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_policy_installed_during_cache_sizing_sees_full_stat(
+    monkeypatch,
+):
+    vfs = _SparseVFS()
+    vfs.caches_reads = True
+    ws = Workspace({"/m": vfs}, cache=CacheConfig())
+    seen = []
+
+    class Observe(Policy):
+        async def post_vfs(self, ctx):
+            if ctx.call.name == "stat" and ctx.path.virtual == "/m/empty":
+                seen.append(ctx.result.nlink)
+
+    async def lookup(manager, paths):
+        ws.policies.add(Observe())
+        return [None] * len(paths)
+
+    monkeypatch.setattr(CacheManager, "cached_sizes", lookup)
+    try:
+        result = await ws.shell("stat -c %n /m/empty")
+        assert (result.exit_code, result.stdout) == (0, b"/m/empty\n")
+        assert seen == [3]
+        assert vfs.stats == [("empty", _BASIC), ("empty", MetadataFields.ALL)]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("install", [False, True])
+async def test_projected_stat_checks_the_session_once(install):
+    vfs = _SparseVFS()
+    ws = Workspace({"/m": vfs})
+    seen = []
+    checks = 0
+
+    class Observe(Policy):
+        async def post_vfs(self, ctx):
+            if ctx.call.name == "stat" and ctx.path.virtual == "/m/empty":
+                seen.append(ctx.result.nlink)
+
+    class Dormant(Policy, SessionScopedMixin):
+        async def wants_for(self, method, session_id):
+            nonlocal checks
+            if (
+                method == "post_vfs"
+                and vfs.stats
+                and vfs.stats[-1][1] == _BASIC
+            ):
+                checks += 1
+                if install and checks == 1:
+                    # Add an observer while this scope check is suspended.
+                    asyncio.get_running_loop().call_soon(
+                        ws.policies.add, Observe()
+                    )
+                    await asyncio.sleep(0)
+            return False
+
+        async def post_vfs(self, ctx):
+            return None
+
+    ws.policies.add(Dormant())
+    try:
+        result = await ws.shell("stat -c %n /m/empty")
+        assert (result.exit_code, result.stdout) == (0, b"/m/empty\n")
+        assert checks == 1
+        assert seen == ([3] if install else [])
+        expected = [("empty", _BASIC)]
+        if install:
+            expected.append(("empty", MetadataFields.ALL))
+        assert vfs.stats == expected
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_metadata_batch_falls_back_only_for_an_omitted_path():
+    batches = []
+
+    class Batched(_SparseVFS):
+        async def read_many(
+            self,
+            paths,
+            *,
+            first_lines=None,
+            last_lines=None,
+            metadata_fields=MetadataFields.ALL,
+        ):
+            batches.append((first_lines, metadata_fields))
+            for path in reversed(paths):
+                if path.vfs_path != "large":
+                    yield FileRead(
+                        path, b"", self._file(path.vfs_path, metadata_fields)
+                    )
+
+    vfs = Batched()
+    ws = Workspace({"/m": vfs})
+    try:
+        result = await ws.shell(
+            "stat -c %s /m/empty /m/large /m/unknown /m/empty"
+        )
+        assert (result.exit_code, result.stdout) == (0, b"0\n12\n-\n0\n")
+        assert batches == [(0, _SIZED)]
+        assert vfs.stats == [("large", _SIZED)]
     finally:
         await ws.close()
 

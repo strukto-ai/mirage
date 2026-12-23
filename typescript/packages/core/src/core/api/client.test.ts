@@ -14,12 +14,11 @@
 
 import { createServer } from 'node:http'
 import { gzipSync } from 'node:zlib'
-import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
+import { MAX_BODY_BYTES, MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { assert, describe, expect, it, vi } from 'vitest'
 import { CHUNK_SIZE } from '../../io/cooperative.ts'
 import {
-  MAX_BODY_BYTES,
   ERROR_BODY_BYTES,
   NO_RETRY,
   apiRequest,

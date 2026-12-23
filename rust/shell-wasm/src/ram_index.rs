@@ -6,6 +6,7 @@ use mirage_rs::cache::index::view::{Ask, Stored, Tree, View};
 use mirage_rs::workspace::executor::codec::{Args, Item, one};
 
 use crate::ARGS;
+use crate::wire::{Wire, read_float, read_maybe_text, read_texts, text};
 
 type Reply = Result<Item, String>;
 
@@ -23,36 +24,8 @@ thread_local! {
     static REPLY: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-fn text(bytes: &[u8]) -> Item {
-    match std::str::from_utf8(bytes) {
-        Ok(_) => Item::Text(bytes.to_vec()),
-        Err(_) => Item::Raw(bytes.to_vec()),
-    }
-}
-
-fn read_float(args: &mut Args) -> Result<Option<f64>, String> {
-    args.maybe()?
-        .map(|item| {
-            let bytes = one(item, Args::bytes)?;
-            let bytes: [u8; 8] = bytes.try_into().map_err(|_| "a float is not 8 bytes")?;
-            Ok::<_, String>(f64::from_le_bytes(bytes))
-        })
-        .transpose()
-}
-
 fn read_now(args: &mut Args) -> Result<f64, String> {
     read_float(args)?.ok_or_else(|| "no time".to_string())
-}
-
-fn read_maybe_text(args: &mut Args) -> Result<Option<Vec<u8>>, String> {
-    args.maybe()?.map(|item| one(item, Args::bytes)).transpose()
-}
-
-fn read_texts(args: &mut Args) -> Result<Vec<Vec<u8>>, String> {
-    args.list()?
-        .into_iter()
-        .map(|item| one(item, Args::bytes))
-        .collect()
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -189,48 +162,6 @@ fn store_call(store: &mut RAMIndex<u32>, op: &str, args: &mut Args) -> Reply {
         }
         _ => return Err(format!("no index op {op}")),
     })
-}
-
-/// A dedicated read's arguments in the args buffer, read in order:
-/// numbers little endian, a text as its `u32` length then its bytes, a
-/// missing text as the length `u32::MAX`.
-struct Wire<'a> {
-    bytes: &'a [u8],
-}
-
-impl<'a> Wire<'a> {
-    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
-        let (head, rest) = self.bytes.split_at_checked(len)?;
-        self.bytes = rest;
-        Some(head)
-    }
-
-    fn byte(&mut self) -> Option<u8> {
-        self.take(1).map(|byte| byte[0])
-    }
-
-    fn word(&mut self) -> Option<u32> {
-        self.take(4)
-            .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
-    }
-
-    fn float(&mut self) -> Option<f64> {
-        self.take(8)
-            .and_then(|bytes| bytes.try_into().ok())
-            .map(f64::from_le_bytes)
-    }
-
-    fn text(&mut self) -> Option<&'a [u8]> {
-        let len = self.word()?;
-        self.take(len as usize)
-    }
-
-    fn maybe_text(&mut self) -> Option<Option<&'a [u8]>> {
-        match self.word()? {
-            u32::MAX => Some(None),
-            len => self.take(len as usize).map(Some),
-        }
-    }
 }
 
 fn lay_text(reply: &mut Vec<u8>, text: Option<&[u8]>) {

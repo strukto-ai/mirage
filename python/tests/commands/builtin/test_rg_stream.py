@@ -60,7 +60,7 @@ def test_compiled_terms_describe_safe_backend_candidates(
 ) -> None:
     program = open_rg(pattern, False, _flags(**flags))
     try:
-        assert compiled_hints(program.stream).legacy == want
+        assert compiled_hints(program.stream).containing == want
     finally:
         program.stream.close()
 
@@ -85,7 +85,7 @@ def test_grouped_literals_follow_smart_case(pattern: str, folds: bool) -> None:
     program = open_rg(pattern, False, flags)
     try:
         hints = compiled_hints(program.stream)
-        assert (hints.grouped or hints.legacy) == SearchHints(
+        assert (hints.grouped or hints.containing) == SearchHints(
             (pattern,), True, folds
         )
     finally:

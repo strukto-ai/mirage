@@ -25,11 +25,8 @@ import { afterRows } from './seed.ts'
 // the Linear GraphQL schema via graphql-js before any handler runs, and each
 // active selection is resolved and projected strictly through its selection set.
 const graphql = async (ctx: Ctx): Promise<Reply> => {
-  // A body the old sim could not read was a crash, not a refusal: it called
-  // request.json() and then .get() on the result, so an empty body, a
-  // malformed one, and a JSON array all answered 500. The engine's envelope is
-  // that 500; only its body differs, and aiohttp's crash page is not JSON at
-  // all so no shape could match it.
+  // A body that cannot be read is a crash, not a refusal: an empty body, a
+  // malformed one, and a JSON array all answer 500 in the engine's envelope.
   if (ctx.body.length === 0) throw new PyError('request body is not JSON')
   const body = pyDict(ctx.json())
   const query = pyStrOr(body.query)

@@ -17,8 +17,9 @@ import logging
 import math
 import sys
 import time
+from collections.abc import Callable
 from enum import StrEnum
-from typing import Any, Callable, NoReturn, cast
+from typing import Any, NoReturn, cast
 
 import httpx
 import typer
@@ -54,6 +55,19 @@ def emit(obj: Any, human: Callable[[Any], str] | None = None) -> None:
         typer.echo(human(obj))
         return
     typer.echo(json.dumps(obj, indent=2, default=str, ensure_ascii=False))
+
+
+def write_body(response: httpx.Response) -> None:
+    """Write an answer's bytes to stdout as they arrive, as they are, so a
+    big or binary one passes through whole.
+
+    Args:
+        response (httpx.Response): the streamed answer.
+    """
+    out = sys.stdout.buffer
+    for chunk in response.iter_bytes():
+        out.write(chunk)
+        out.flush()
 
 
 def show(obj: Any, output: Output | None, human: Callable[[Any], str]) -> None:

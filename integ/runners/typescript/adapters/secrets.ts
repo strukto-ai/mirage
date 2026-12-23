@@ -17,9 +17,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as z from '@struktoai/mirage-core/zod'
+import type { EnvEntries } from '@struktoai/mirage-core/secrets/config'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 import { registerSecrets } from '@struktoai/mirage-core/secrets/registry'
-import type { EnvEntries, ResolvedSecret } from '@struktoai/mirage-core/secrets/types'
+import type { ResolvedSecret } from '@struktoai/mirage-core/secrets/types'
 
 const CounterConfig = z.strictObject({})
 type CounterConfig = z.infer<typeof CounterConfig>

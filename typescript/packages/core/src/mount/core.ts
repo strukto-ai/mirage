@@ -119,6 +119,10 @@ export class MountCore {
   private readonly opening = new Map<string, Set<Promise<void>>>()
   // The releases still letting their handle go, which a sync waits out.
   private readonly releasing = new Set<Promise<void>>()
+  // Each released handle whose writes failed to land, until a sync, and the
+  // handles whose failure a sync handed back.
+  private lost = new Map<number, [string, unknown]>()
+  private readonly told = new Set<number>()
   private readonly uid: number
   private readonly gid: number
   // The mounts that refused an append, which land one as a write.
@@ -1818,6 +1822,15 @@ export class MountCore {
   }
 
   /**
+   * Keep a release's failure for the next sync, unless a sync already
+   * reported its handle: for a client whose close(2) has returned, so nobody
+   * hears the release.
+   */
+  lose(fd: number, path: string, err: unknown): void {
+    if (!this.told.has(fd)) this.lost.set(fd, [path, err])
+  }
+
+  /**
    * Land what every open handle holds, as sync(2) does, for a client whose
    * close(2) returns before it releases the handle (sshfs). A landing that
    * fails does not stop the rest, and its bytes stay on the handle for its
@@ -1825,10 +1838,14 @@ export class MountCore {
    * handle go, each of which hands its own failure to its caller before
    * this returns.
    *
-   * @returns each handle whose landing failed, with its path and the
-   *   error, for the caller to report.
+   * shortcut: a handle reports its first failure only, and lines running at
+   * once in one sandbox share the failures; key them by line if a sandbox
+   * runs concurrent lines that write.
+   *
+   * @returns the path and error of each landing that failed since the last
+   *   sync, at a release its caller kept (`lose`) or here.
    */
-  async sync(): Promise<[number, string, unknown][]> {
+  async sync(): Promise<[string, unknown][]> {
     const failed: [number, string, unknown][] = []
     for (const [fd, ctx] of [...this.handles.items()]) {
       try {
@@ -1838,6 +1855,14 @@ export class MountCore {
       }
     }
     await Promise.allSettled([...this.releasing])
-    return failed
+    const lost = this.lost
+    this.lost = new Map()
+    for (const [fd, path, err] of failed) {
+      if (this.told.has(fd)) continue
+      this.told.add(fd)
+      // Keyed by handle: a close that raced this sync counts once.
+      lost.set(fd, [path, err])
+    }
+    return [...lost.values()]
   }
 }

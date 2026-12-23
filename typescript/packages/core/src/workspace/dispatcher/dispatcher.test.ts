@@ -48,7 +48,6 @@ import { READ_AHEAD_BYTES } from './read_batch.ts'
 import { commandScope } from '../../cache/index/scope.ts'
 import { vfsCall } from '../../vfs/call.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { Effect } from '../../vfs/types.ts'
 import { SERVED_BY } from '../../mount/changes.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { apiRequest } from '../../core/api/client.ts'
@@ -81,6 +80,7 @@ import {
   ReadPolicy,
   VFSName,
   WritePolicy,
+  Effect,
 } from '../../types.ts'
 import type { OpRecord } from '../../observe/record.ts'
 import { SessionState } from '../session/session.ts'

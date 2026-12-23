@@ -1,7 +1,7 @@
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.shell.call_stack import CallStack
 from mirage.shell.variable import VarAttr
 from mirage.workspace.executor.builtins.getopts import handle_getopts

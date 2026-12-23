@@ -64,7 +64,8 @@ interface LinkInfo {
 
 const TABLES = new WeakMap<DatabaseSync, Table[]>()
 
-function quoted(name: string): string {
+/** `name` as SQLite takes an identifier. */
+export function quoted(name: string): string {
   return `"${name.replaceAll('"', '""')}"`
 }
 

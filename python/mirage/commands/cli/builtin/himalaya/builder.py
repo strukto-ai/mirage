@@ -456,7 +456,7 @@ def _base64_wrapped(data: bytes) -> bytes:
     return b"".join(line + b"\r\n" for line in lines)
 
 
-def _crlf_normalized(data: bytes) -> bytes:
+def crlf_normalized(data: bytes) -> bytes:
     return data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
 
 
@@ -467,7 +467,7 @@ def _encoded_text(data: bytes, is_body: bool) -> bytes:
         return head + _base64_wrapped(data)
     if encoding == "quoted-printable":
         return head + _quoted_printable(data, is_body)
-    return head + (_crlf_normalized(data) if is_body and bare_feed else data)
+    return head + (crlf_normalized(data) if is_body and bare_feed else data)
 
 
 def _parameter(key: str, value: str) -> str:

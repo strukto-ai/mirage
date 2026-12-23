@@ -27,6 +27,7 @@ import { CLI, PACKAGE, SRC, TSX, fixtures } from '../paths.ts'
 import { launch as launchUnder, raceAbort } from './launch.ts'
 import { knownSims, staleReadmes } from './registry.ts'
 import { API_KEY } from '../sims/wandb/store.ts'
+import { announced, check, eq, passed, urlIn } from '../testkit.ts'
 
 // What a launched sim has to be is INDISTINGUISHABLE from a standalone one,
 // so most of this asserts the properties a merge could quietly break: two
@@ -37,21 +38,6 @@ const FIXTURES = fixtures()
 
 // Every launch here reads the fixture root this selftest was run with.
 const launch: typeof launchUnder = (config, announce) => launchUnder(config, announce, FIXTURES)
-
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`launcher selftest failed: ${name} ${detail}`)
-}
-
-function eq(name: string, got: JsonValue, want: JsonValue): void {
-  const a = JSON.stringify(got)
-  const b = JSON.stringify(want)
-  check(name, a === b, a === b ? a : `got ${a} want ${b}`)
-}
 
 function urlOf(lines: Map<string, string>, token: string): string {
   const v = lines.get(token)
@@ -336,36 +322,15 @@ async function spawned(): Promise<void> {
     cwd: PACKAGE,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
   try {
-    const lines = await new Promise<string[]>((ok, bad) => {
-      let out = ''
-      child.stdout.setEncoding('utf8')
-      child.stdout.on('data', (d: string) => {
-        out += d
-        const got = out.split('\n').filter((l) => l !== '')
-        if (got.length >= 2) ok(got)
-      })
-      child.on('exit', (code) => {
-        bad(new Error(`launcher exited ${String(code)} before announcing\n${err}`))
-      })
-    })
+    const { lines } = await announced(child, 2)
     check('the spawned launcher announced both sims', lines.length === 2, lines.join(' '))
     check(
       'both lines match the announce contract',
       lines.every((l) => ANNOUNCE_RE.test(l)),
       lines.join(' '),
     )
-    const box =
-      lines
-        .find((l) => l.startsWith('BOX_URL='))
-        ?.split('=')
-        .slice(1)
-        .join('=') ?? ''
+    const box = urlIn(lines, 'BOX_URL')
     const r = await fetch(`${box}/2.0/folders/0`, { headers: { authorization: 'Bearer x' } })
     check('the spawned box sim answers', r.status === 200, String(r.status))
   } finally {
@@ -386,35 +351,14 @@ async function stopOnStdinClose(): Promise<void> {
       stdio: ['pipe', 'pipe', 'pipe'],
     },
   )
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
   const exited = new Promise<number | null>((ok) => {
     child.on('exit', (code) => {
       ok(code)
     })
   })
   try {
-    const lines = await new Promise<string[]>((ok, bad) => {
-      let out = ''
-      child.stdout.setEncoding('utf8')
-      child.stdout.on('data', (d: string) => {
-        out += d
-        const got = out.split('\n').filter((l) => l !== '')
-        if (got.length >= 2) ok(got)
-      })
-      child.on('exit', (code) => {
-        bad(new Error(`launcher exited ${String(code)} before announcing\n${err}`))
-      })
-    })
-    const box =
-      lines
-        .find((l) => l.startsWith('BOX_URL='))
-        ?.split('=')
-        .slice(1)
-        .join('=') ?? ''
+    const { lines } = await announced(child, 2)
+    const box = urlIn(lines, 'BOX_URL')
     const r = await fetch(`${box}/2.0/folders/0`, { headers: { authorization: 'Bearer x' } })
     check('the stdin-watched launcher answers before EOF', r.status === 200, String(r.status))
     child.stdin.end()
@@ -515,11 +459,6 @@ async function stopDuringStartup(): Promise<void> {
       stdio: ['pipe', 'pipe', 'pipe'],
     },
   )
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
   const exited = new Promise<number | null>((ok) => {
     child.on('exit', (code) => {
       ok(code)
@@ -527,23 +466,17 @@ async function stopDuringStartup(): Promise<void> {
   })
   try {
     let out = ''
-    const first = await new Promise<string>((ok, bad) => {
-      child.stdout.setEncoding('utf8')
-      child.stdout.on('data', (d: string) => {
-        out += d
-        const line = out.split('\n').find((l) => l.startsWith('BOX_URL='))
-        if (line !== undefined) ok(line)
-      })
-      child.on('exit', (code) => {
-        bad(new Error(`launcher exited ${String(code)} before first announce\n${err}`))
-      })
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (d: string) => {
+      out += d
     })
+    const { lines } = await announced(child)
     const gateDeadline = Date.now() + 10_000
     while (!existsSync(gateFile) && Date.now() < gateDeadline) {
       await new Promise((ok) => setTimeout(ok, 20))
     }
     check('second service reached the startup gate', existsSync(gateFile))
-    const box = first.split('=').slice(1).join('=')
+    const box = urlIn(lines, 'BOX_URL')
     const r = await fetch(`${box}/2.0/folders/0`, { headers: { authorization: 'Bearer x' } })
     await r.body?.cancel()
     check('first launched sim answers while second is blocked', r.status === 200, String(r.status))
@@ -595,4 +528,4 @@ await readmesAreCurrent()
 await spawned()
 await stopOnStdinClose()
 await stopDuringStartup()
-process.stdout.write(`launcher selftest: ${String(checks)} checks passed\n`)
+passed('launcher')

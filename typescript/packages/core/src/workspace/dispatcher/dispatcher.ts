@@ -141,15 +141,19 @@ import {
   type CapacityResult,
   CapacityState,
   DEFAULT_READ_TTL,
+  Effect,
   FileChangeKind,
   type FileEntry,
   FileStat,
   FileType,
+  MetadataFields,
   LINK_TARGET_KEY,
   MountMode,
   PathSpec,
   ReadPolicy,
   type SearchQuery,
+  Target,
+  type VfsCall,
   VFSName,
   WritePolicy,
 } from '../../types.ts'
@@ -169,9 +173,8 @@ import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import { declared } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
-import { Effect, Target, type VfsCall } from '../../vfs/types.ts'
 import { mergeReaddir, namespaceListing } from '../../view/namespace_view.ts'
-import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
+import { WALK_METADATA_FIELDS, WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import { type OpKwargs, type SessionAccess, WalkRows } from '../../view/types.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
@@ -387,6 +390,17 @@ async function folderHeld(mount: MountEntry, path: string, name: string): Promis
   }
 }
 
+/** Only accept a built-in command's hint for its original operand. */
+function requestedMetadata(kwargs: OpKwargs | undefined, path: PathSpec): MetadataFields {
+  const hint = kwargs?.[WALK_METADATA_FIELDS]
+  return hint?.path === path &&
+    Number.isInteger(hint.fields) &&
+    hint.fields > 0 &&
+    hint.fields < MetadataFields.ALL
+    ? hint.fields | MetadataFields.BASIC
+    : MetadataFields.ALL
+}
+
 /**
  * `row` with the fields the namespace sets on it, its modified time written as
  * the stamp a row carries. Mirrors Python's `_patched`.
@@ -469,8 +483,6 @@ async function collected(data: unknown, limit: number, path: PathSpec): Promise<
   return concat(chunks)
 }
 
-// The id of the session this dispatcher serves, empty for the unbound host
-// view; the same binding the hides and modes above read.
 /** The stats of the files the caller's redirects and its session's `exec`
  * opened to read. Mirrors Python's _opened. */
 function opened(caller: Caller): OpenedStat[] {
@@ -525,6 +537,8 @@ function carryOpened(
   }
 }
 
+// The id of the session this dispatcher serves, empty for the unbound host
+// view; the same binding the hides and modes above read.
 function sessionId(): string {
   return getCurrentSession()?.sessionId ?? ''
 }
@@ -892,6 +906,8 @@ interface Call {
    */
   egress: Egress | null
   readRecords: OpRecord[]
+  /** The provider was allowed to return partial metadata. */
+  projected?: boolean
   readonly name: string
   /** The op's path: walked, then followed. */
   path: PathSpec
@@ -1471,10 +1487,16 @@ export class Dispatcher {
         first_lines?: number
         last_lines?: number
       }
-      const offered = await this.readMany([path, ...(paths ?? [])], issuer, caller, {
-        ...(first_lines === undefined ? {} : { firstLines: first_lines }),
-        ...(last_lines === undefined ? {} : { lastLines: last_lines }),
-      })
+      const offered = await this.readMany(
+        [path, ...(paths ?? [])],
+        issuer,
+        caller,
+        {
+          ...(first_lines === undefined ? {} : { firstLines: first_lines }),
+          ...(last_lines === undefined ? {} : { lastLines: last_lines }),
+        },
+        requestedMetadata(kwargs as OpKwargs | undefined, path),
+      )
       return [offered, new IOResult()]
     }
     if (name === 'batch_read') {
@@ -1831,6 +1853,7 @@ export class Dispatcher {
     issuer: symbol | undefined,
     caller: Caller | undefined,
     options: { firstLines?: number; lastLines?: number },
+    metadataFields: MetadataFields,
   ): Promise<FileBatch | null> {
     const generation = this.policies.generation
     const first = paths[0]
@@ -1852,13 +1875,24 @@ export class Dispatcher {
       (options.firstLines === undefined &&
         options.lastLines === undefined &&
         mount.vfs.windowedBatchesOnly()) ||
-      !mount.vfs.supports('read') ||
+      !(
+        mount.vfs.supports('read') ||
+        (options.firstLines === 0 &&
+          mount.vfs.supportsMetadataProjection() &&
+          mount.vfs.supports('stat'))
+      ) ||
       mount.cachesReads ||
       keepsVersions(mount.write) ||
       mount.read.policy === ReadPolicy.FRESH
     )
       return null
     await mount.ensureReady()
+    const project =
+      options.firstLines === 0 &&
+      metadataFields !== MetadataFields.ALL &&
+      mount.index.ttl === 0 &&
+      mount.revisions.size === 0 &&
+      mount.vfs.supportsMetadataProjection()
     const mark = declared(mount.vfs.constructor, 'read') ?? CALLS.get('read')
     if (mark === undefined) throw new Error('missing read call definition')
     const admitted = new Map<string, Call>()
@@ -1886,7 +1920,13 @@ export class Dispatcher {
         mount,
         false,
         generation,
-        () => mount.readMany(names, READ_AHEAD_BYTES, options, true),
+        () =>
+          mount.readMany(
+            names,
+            READ_AHEAD_BYTES,
+            project ? { ...options, metadataFields } : options,
+            true,
+          ),
         true,
       )
     } catch (err) {
@@ -2001,6 +2041,8 @@ export class Dispatcher {
   ): Promise<FileBatch | null> {
     const prefix = rstripSlash(mount.prefix)
     const scope = explicit ? prefix || '/' : call.path.virtual
+    // A versioned driver may be changed outside workspace operations.
+    const version = explicit ? mount.vfs.listingStatVersion() : null
     const changes = this.namespace.registry.changes
     let count = changes.count
     let links = this.namespace.symlinkTargets()
@@ -2085,6 +2127,7 @@ export class Dispatcher {
     }
 
     const candidatesCurrent = (path?: PathSpec): boolean => {
+      if (version !== null && mount.vfs.listingStatVersion() !== version) return false
       const virtual = path?.virtual ?? scope
       // Hits go through live admission. Omissions skip it.
       if (
@@ -2512,6 +2555,22 @@ export class Dispatcher {
     }
     await this.dateMade(made, false)
     if (!CALLS.has(name)) result = this.customAnswer(call, vfs.name, result)
+    if (call.projected && (name === 'stat' || name === 'read_tree') && result != null) {
+      // Make one decision for the projected row. A second scope
+      // check in complete() could suspend on a different snapshot.
+      const policies = boundary.policies
+      const generation = policies.generation
+      if (
+        !(await policies.wantsFor('postVfs', boundary.sessionId)) &&
+        policies.generation === generation
+      )
+        return result
+      // Decline a held level so every child is admitted again.
+      result =
+        name === 'stat'
+          ? this.filter(call, (await this.callBackend(call, mount, vfs, scope, mode))[0])
+          : null
+    }
     // The transfer already happened, so a limit changes what the caller
     // receives, not what the backend moved; the report above already
     // carries the moved count.
@@ -4265,7 +4324,42 @@ export class Dispatcher {
           fullKwargs.files = await this.fullWalkFiles(mount, vfs, call)
         if (names(call, this.caller)) await this.reconciler.reconcileRead(mount, p.virtual)
         const answered = probed(call, mount)
-        result = answered ?? (await run(fullKwargs))
+        // A partial row belongs to this call alone. Never seed the mount's
+        // shared index or the current command's full-stat probe with it.
+        const fields = call.projected
+          ? MetadataFields.ALL
+          : requestedMetadata(kwargs as OpKwargs | undefined, call.typed)
+        const project =
+          fields !== MetadataFields.ALL &&
+          (name === 'stat' ||
+            name === 'readdir' ||
+            (name === 'read_tree' && kwargs?.level === true)) &&
+          vfs.supportsMetadataProjection() &&
+          !call.fresh &&
+          kwargs?.index === undefined &&
+          mount.index.ttl === 0 &&
+          mount.read.policy !== ReadPolicy.FRESH &&
+          mount.revisions.size === 0 &&
+          call.typed.virtual === scope.virtual &&
+          scope.pattern === null &&
+          this.explaining() === null &&
+          !(await this.policies.wantsFor('preVfs', this.sessionId(), call.ruleGate !== null)) &&
+          !(await this.policies.wantsFor('postVfs', this.sessionId()))
+        if (project) call.projected = true
+        result =
+          answered ??
+          (await run(
+            project
+              ? {
+                  ...fullKwargs,
+                  index: new ListingCheckStore(),
+                  [WALK_METADATA_FIELDS]: {
+                    path: scope,
+                    fields,
+                  },
+                }
+              : fullKwargs,
+          ))
         if (call.fresh) {
           await this.reconciler.onFreshStat(
             mount,

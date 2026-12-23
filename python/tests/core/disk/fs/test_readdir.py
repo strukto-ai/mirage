@@ -99,11 +99,11 @@ async def test_cancel_during_scan_keeps_the_workspace_usable(tmp_path):
     cancel = asyncio.Event()
     resume = Event()
 
-    def hold_scan(root, path, versioned):
+    def hold_scan(root, path, versioned, metadata_fields):
         loop.call_soon_threadsafe(entered.set)
         resume.wait()
         try:
-            return _scan(root, path, versioned)
+            return _scan(root, path, versioned, metadata_fields)
         finally:
             loop.call_soon_threadsafe(drained.set)
 

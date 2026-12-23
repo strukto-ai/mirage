@@ -1,20 +1,15 @@
 -- Schema for the dify sim (world/typescript/src/sims/dify/, fixtures/dify/v1/). The
--- documents, their segments and the retrieval answers were module constants in
--- the python sim this replaces; holding them as rows makes a knowledge-base
--- edit a fixture edit rather than a code edit.
+-- documents, their segments and the retrieval answers are rows, so editing a
+-- knowledge base is a fixture edit rather than a code edit.
 --
--- Retrieval is the part worth explaining. The python sim decided its answer
--- with an if/elif chain over substrings of the lowercased query, so the rules
--- were ordered and the first match won. That is expressible as rows: a rule
--- carries the substrings that fire it and the hits it answers with, and both
--- carry seq because both orders are caller-visible.
+-- Retrieval is the part worth explaining. A rule carries the substrings that
+-- fire it and the hits it answers with, and the first rule a query fires wins.
+-- Both carry seq because both orders are caller-visible.
 
 CREATE TABLE "DifyDocument" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,
-  -- Dataset this document belongs to. Null preserves legacy fixtures that
-  -- omit datasetId and are queried through the built-in legacy dataset IDs.
-  "datasetId" TEXT,
+  "datasetId" TEXT NOT NULL,
   "name" TEXT NOT NULL,
   -- The virtual path this document maps to. Null means the document has no
   -- slug metadata and falls back to its name, which CHANGELOG.md exercises.
@@ -53,11 +48,9 @@ CREATE INDEX "DifySegment_tenant_documentId_idx" ON "DifySegment" ("tenant", "do
 CREATE TABLE "DifyRetrievalRule" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,
-  -- Dataset this rule belongs to; null matches legacy dataset IDs only.
-  "datasetId" TEXT,
+  "datasetId" TEXT NOT NULL,
   -- Space-separated lowercase substrings. The rule fires when the lowercased
-  -- query contains any of them, and the lowest seq that fires wins, which is
-  -- what the python if/elif chain did.
+  -- query contains any of them, and the lowest seq that fires wins.
   "keywords" TEXT NOT NULL,
   -- Optional retrieval search_method pin (null matches any valid method).
   "searchMethod" TEXT,

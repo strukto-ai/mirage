@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { BaseVFS } from '../vfs/base.ts'
 import { callNames, declaredCalls } from '../vfs/call.ts'
-import { Effect } from '../vfs/types.ts'
+import { Effect } from '../types.ts'
 import { METADATA_OPS } from './constants.ts'
 
 const CALLS = declaredCalls(BaseVFS)

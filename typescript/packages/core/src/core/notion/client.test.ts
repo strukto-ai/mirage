@@ -17,13 +17,14 @@ import { auth } from '@modelcontextprotocol/client'
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
+import { onLog } from '../../test-utils.ts'
 import {
   HttpNotionTransport,
   MCPNotionTransport,
-  MemoryOAuthClientProvider,
   NotionAPIError,
   NotionMCPError,
 } from './client.ts'
+import { MemoryOAuthClientProvider } from '../api/oauth.ts'
 
 interface CallToolParams {
   name: string
@@ -113,6 +114,19 @@ describe('MCPNotionTransport', () => {
     expect(recovering.connectCalls).toBe(1)
     expect(r1).toEqual({ ok: 1 })
     expect(r2).toEqual({ ok: 2 })
+  })
+
+  it('reports the connect failure when closing the client fails too', async () => {
+    const transport = new TestTransport({ authProvider: fakeAuthProvider })
+    transport.inject({
+      connect: () => Promise.reject(new Error('no route')),
+      close: () => Promise.reject(new Error('already gone')),
+    })
+    const diagnostic = vi.fn()
+    const stopLog = onLog('mirage.core.notion.client', 'debug', diagnostic)
+    await expect(transport.callTool('API-get-self', {})).rejects.toThrow('no route')
+    stopLog()
+    expect(diagnostic.mock.calls).toEqual([['MCP client close failed: Error: already gone']])
   })
 
   it('prefers structuredContent when both structuredContent and content are present', async () => {

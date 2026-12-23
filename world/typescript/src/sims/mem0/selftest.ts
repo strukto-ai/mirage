@@ -16,14 +16,7 @@ import assert from 'node:assert/strict'
 import { start } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { mem0Sim } from './sim.ts'
-
-let checks = 0
-
-function check(name: string, fn: () => void): void {
-  fn()
-  checks += 1
-  process.stdout.write(`  ok   ${String(checks).padStart(2, '0')} ${name}\n`)
-}
+import { asserts, passed } from '../../testkit.ts'
 
 async function postJson(
   url: string,
@@ -51,7 +44,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     const v1List = await postJson(`${base}/v3/memories/`, {
       filters: { user_id: 'integ-user' },
     })
-    check('legacy v1 fixture returns 3 memories with unchanged JSON byte size', () => {
+    asserts('legacy v1 fixture returns 3 memories with unchanged JSON byte size', () => {
       assert.equal(v1List.status, 200)
       assert.deepEqual(idsOf(v1List.body), ['mem-alpha', 'mem-beta', 'mem-gamma'])
       const beta = (v1List.body.results as Array<Record<string, JsonValue>>)[1]
@@ -133,7 +126,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     const byUser = await postJson(`${run}/v3/memories/`, { filters: { user_id: 'u1' } })
     const byAgent = await postJson(`${run}/v3/memories/`, { filters: { agent_id: 'a1' } })
     const byRun = await postJson(`${run}/v3/memories/`, { filters: { run_id: 'r1' } })
-    check('listMemories honors user_id, agent_id, and run_id independently', () => {
+    asserts('listMemories honors user_id, agent_id, and run_id independently', () => {
       assert.deepEqual(idsOf(byUser.body), ['m-user', 'm-both'])
       assert.deepEqual(idsOf(byAgent.body), ['m-agent', 'm-both'])
       assert.deepEqual(idsOf(byRun.body), ['m-run', 'm-u2'])
@@ -150,7 +143,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       filters: { run_id: 'r1' },
       top_k: 1,
     })
-    check('searchMemories honors agent_id and run_id with threshold and top_k', () => {
+    asserts('searchMemories honors agent_id and run_id with threshold and top_k', () => {
       assert.deepEqual(idsOf(searchAgent.body), ['m-agent'])
       assert.deepEqual(idsOf(searchRun.body), ['m-run'])
     })
@@ -167,7 +160,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       filters: { OR: [{ agent_id: 'a1' }, { run_id: 'r1' }] },
       top_k: 10,
     })
-    check('compound predicates (flat multi-key, AND, OR) work on list and search', () => {
+    asserts('compound predicates (flat multi-key, AND, OR) work on list and search', () => {
       assert.deepEqual(idsOf(flatCompound.body), ['m-both'])
       assert.deepEqual(idsOf(explicitAnd.body), ['m-u2'])
       assert.deepEqual(idsOf(explicitOr.body), ['m-agent', 'm-both', 'm-run', 'm-u2'])
@@ -213,7 +206,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
         OR: Array.from({ length: 65 }, (_, i) => ({ user_id: `u${String(i)}` })),
       },
     })
-    check('negative scope and malformed/deep/wide filters behave accurately', () => {
+    asserts('negative scope and malformed/deep/wide filters behave accurately', () => {
       assert.equal(wrongAgent.status, 200)
       assert.deepEqual(idsOf(wrongAgent.body), [])
       assert.equal(emptyFilters.status, 200)
@@ -230,7 +223,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       const badPage = await postJson(`${run}/v3/memories/?${qs}`, {
         filters: { user_id: 'u1' },
       })
-      check(`invalid pagination query ${qs} returns 400`, () => {
+      asserts(`invalid pagination query ${qs} returns 400`, () => {
         assert.equal(badPage.status, 400)
       })
     }
@@ -258,7 +251,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     const p2 = await postJson(String(p1.body.next), bodyFilter)
     const p3 = await postJson(String(p2.body.next), bodyFilter)
     const backToP1 = await postJson(String(p2.body.previous), bodyFilter)
-    check('listMemories populates run-prefixed next and previous links across 3 pages', () => {
+    asserts('listMemories populates run-prefixed next and previous links across 3 pages', () => {
       assert.deepEqual(idsOf(p1.body), ['p1', 'p2'])
       assert.equal(p1.body.previous, null)
       assert.equal(p1.body.next, `${run}/v3/memories/?page=2&page_size=2`)
@@ -298,7 +291,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     const qp1 = await postJson(`${base}/v3/memories/?_run=qrun&_tenant=alice&page_size=2`, qpFilter)
     const qp2 = await postJson(String(qp1.body.next), qpFilter)
     const qpBack = await postJson(String(qp2.body.previous), qpFilter)
-    check('pagination links preserve _run and _tenant query selectors', () => {
+    asserts('pagination links preserve _run and _tenant query selectors', () => {
       assert.deepEqual(idsOf(qp1.body), ['q1', 'q2'])
       assert.ok(String(qp1.body.next).includes('_run=qrun'))
       assert.ok(String(qp1.body.next).includes('_tenant=alice'))
@@ -308,7 +301,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       assert.deepEqual(idsOf(qpBack.body), ['q1', 'q2'])
     })
 
-    process.stdout.write(`mem0 selftest: ${String(checks)} checks passed\n`)
+    passed('mem0')
   } finally {
     await started.close()
   }

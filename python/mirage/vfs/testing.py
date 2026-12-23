@@ -22,7 +22,7 @@ from mirage.errors.types import StaleWriteError
 from mirage.io.stream import close_quietly
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 from mirage.utils.filetype import get_extension
-from mirage.utils.key_prefix import mount_prefix_of
+from mirage.utils.key_prefix import child_spec, mount_prefix_of
 from mirage.vfs.base import BaseVFS
 
 logger = logging.getLogger(__name__)
@@ -301,21 +301,6 @@ _OTHER = b"replaced\n"
 _LOST = "0" * 32
 
 
-def _child(directory: PathSpec, name: str) -> PathSpec:
-    """The file ``name`` in ``directory``, keyed below the same mount.
-
-    Args:
-        directory (PathSpec): the scratch directory.
-        name (str): the file's name.
-    """
-    key = f"{directory.vfs_path.strip('/')}/{name}".lstrip("/")
-    return PathSpec(
-        virtual=directory.child(name),
-        directory=directory.virtual,
-        vfs_path=key,
-    )
-
-
 async def _rejects(
     call: Awaitable[Any], error: type[BaseException], message: str
 ) -> None:
@@ -411,7 +396,7 @@ class _Checker:
         self.written: dict[str, PathSpec] = {}
 
     def path(self, name: str) -> PathSpec:
-        path = _child(self.fixture.directory, name)
+        path = child_spec(self.fixture.directory, name)
         self.written[path.virtual] = path
         return path
 

@@ -21,6 +21,6 @@ export const config = parseConfig({
   tenantKind: 'pk-column',
 })
 
-// What aiohttp's web.Response(text=...) sent, and therefore what every golden
-// recorded against a handler that returned text rather than bytes.
+// The content type of a route that answers text rather than bytes, as the
+// goldens record it.
 export const TEXT = 'text/plain; charset=utf-8'

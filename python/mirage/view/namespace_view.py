@@ -25,6 +25,7 @@ from mirage.utils.hidden import (
     visible_links,
 )
 from mirage.utils.path import CycleError, norm_dir
+from mirage.utils.remnants import entry_name
 from mirage.view.types import LinkView, NamespaceLinks
 
 
@@ -177,7 +178,7 @@ def merge_readdir(
         links (NamespaceLinks | None): the namespace symlink table.
         parent (str): the directory that was listed, as a virtual path.
     """
-    present = {_strip_entry(e) for e in entries}
+    present = {entry_name(e) for e in entries}
     base = parent.rstrip("/")
     merged = list(entries)
     for name in namespace_names(vis, prefixes, links, parent):
@@ -186,15 +187,6 @@ def merge_readdir(
         present.add(name)
         merged.append(f"{base}/{name}")
     return merged
-
-
-def _strip_entry(entry: str) -> str:
-    """An entry's final path segment, whatever shape its backend gave it.
-
-    Args:
-        entry (str): a bare name, a trailing-slash name or a full path.
-    """
-    return entry.rstrip("/").rsplit("/", 1)[-1]
 
 
 def namespace_listing(

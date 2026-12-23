@@ -55,7 +55,6 @@ from mirage.commands.cli.builtin.git.ref_filter import (
 )
 from mirage.commands.cli.builtin.git.ref_format import (
     ValueTable,
-    display_width,
     format_refs,
     listing_format,
     sort_refs,
@@ -138,6 +137,7 @@ from mirage.shell.bytes import decode_text
 from mirage.types import PathSpec
 from mirage.utils.clock import system_now
 from mirage.utils.glob_walk import GLOB_CHARS
+from mirage.utils.width import text_width
 
 REMOTE = "remotes/"
 AUTO_SETUP_MERGE = "branch.autosetupmerge"
@@ -896,7 +896,7 @@ def branch_rows(
             else list(items)
         )
         labels = [_row_label(item, ctx, prefix) for item in ordered]
-        width = max(map(display_width, labels), default=0)
+        width = max(map(text_width, labels), default=0)
         for item, label in zip(ordered, labels, strict=True):
             current = item.kind is RefKind.DETACHED or item.name == ctx.head
             elsewhere = item.kind is RefKind.BRANCH and bool(item.worktree)
@@ -906,7 +906,7 @@ def branch_rows(
                 arrow = f" -> {target}" if target else ""
                 rows.append(f"{marker}{label}{arrow}\n")
                 continue
-            padded = label + " " * (width - display_width(label))
+            padded = label + " " * (width - text_width(label))
             if target and item.kind is RefKind.REMOTE:
                 rows.append(f"{marker}{padded} -> {target}\n")
                 continue

@@ -12,4 +12,5 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+WALK_METADATA_FIELDS = "_walk_metadata_fields"
 WALK_REMAINING_DEPTH = "_directory_read_depth"

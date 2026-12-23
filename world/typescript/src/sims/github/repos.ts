@@ -13,10 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import {
+  arr,
   count,
   create,
   first,
   insert,
+  isObject,
   matched,
   remove,
   select,
@@ -94,7 +96,7 @@ export function accountId(login: string): number {
  * One account as `/users/{login}` reports it. `public_repos` counts the
  * repositories the account owns here.
  */
-export function accountJson(account: AccountRow, repos: RepoRow[]): JsonValue {
+function accountJson(account: AccountRow, repos: RepoRow[]): JsonValue {
   const login = account.login
   const api = `https://api.github.com/users/${login}`
   const text = (value: string): string | null => (value === '' ? null : value)
@@ -290,7 +292,7 @@ export async function repositoryNode(
   const email = `${DEFAULT_LOGIN}@users.noreply.github.com`
   const where = '"tenant" = ? AND "repo" = ?'
   const at = [ctx.tenant, repo.fullName]
-  const topics = Array.isArray(meta.topics) ? meta.topics.map(String) : []
+  const topics = arr(meta.topics).map(String)
   const owned = repo.owner === DEFAULT_LOGIN
   const user = { id: nodeId('04:User', DEFAULT_LOGIN), login: DEFAULT_LOGIN, name: DEFAULT_LOGIN }
   // A fork records its source by seq, the identity a rename keeps, so the
@@ -556,21 +558,17 @@ export function repoRoutes(): Route[] {
     ),
     // The API root, so a client probing it gets "this is a GitHub API" rather
     // than a 404, which reads as the host not being there at all.
-    // The python sim registers the root as "/" bare and as "/api/v3/" with a
-    // trailing slash, and the engine router matches a path exactly, so the two
-    // spellings are not interchangeable.
-    // The URL map is built from the bare origin at BOTH spellings: the python
-    // sim answers its own base URL, which never carried the Enterprise prefix,
-    // and a template that suddenly gained one would send a client somewhere it
-    // was not sent before.
+    // The root is "/" bare and "/api/v3/" with a trailing slash. The engine
+    // router matches a path exactly, so the two spellings are not
+    // interchangeable. The URL map is built from the bare origin at BOTH: it
+    // never carries the Enterprise prefix.
     route('GET', p === '' ? '/' : `${p}/`, (ctx) => {
       const host = ctx.headers.host ?? '127.0.0.1'
       // Every url in this map is one the client is expected to follow, so the
       // run rides them too. This is the API root: a scoped client that starts
       // here and follows current_user_repositories_url would otherwise walk
       // straight into the default run and read another world's repositories.
-      // runPrefix is '' for an unscoped request, so the map is unchanged for
-      // one, which is what the Enterprise-prefix note below is about.
+      // runPrefix is '' for an unscoped request, so the map is unchanged for one.
       const base = `http://${String(host)}${ctx.runPrefix}`
       return {
         status: 200,
@@ -840,9 +838,7 @@ const VISIBILITIES = ['public', 'private', 'internal']
 
 function editType(kind: string, value: JsonValue): string | null {
   if (kind === 'boolean') return typeof value === 'boolean' ? null : 'boolean'
-  if (kind === 'object') {
-    return typeof value === 'object' && value !== null && !Array.isArray(value) ? null : 'object'
-  }
+  if (kind === 'object') return isObject(value) ? null : 'object'
   if (typeof value === 'string' || (kind === 'nullable' && value === null)) return null
   return kind === 'nullable' ? 'string or null' : 'string'
 }
@@ -909,7 +905,7 @@ const updateRepo: Handler = authed(
 const repoTopics: Handler = authed(
   withRepo((_ctx, repo) => {
     const topics = metaOf(repo).topics
-    return { status: 200, body: { names: Array.isArray(topics) ? topics : [] } }
+    return { status: 200, body: { names: arr(topics) } }
   }),
 )
 

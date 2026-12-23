@@ -18,17 +18,19 @@ import logging
 import math
 import re
 from collections.abc import Callable
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 import aiohttp
 
 from mirage.core.api.client import ApiResponse, api_request
 from mirage.core.api.config import OAuthConfig, carries_credentials
 from mirage.core.api.constants import OAUTH_EARLY
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
 from mirage.core.api.oauth import TokenManager
 from mirage.secrets.summary import mask_values
 from mirage.types import JsonValue
+from mirage.utils.encoding import percent_encoded
+from mirage.utils.records import string_of
 
 logger = logging.getLogger(__name__)
 
@@ -53,20 +55,12 @@ def described(text: str) -> str:
     Args:
         text (str): the refusal's body.
     """
-    try:
-        answer = json.loads(text)
-    except ValueError:
-        logger.debug("the token endpoint's refusal is not JSON")
+    answer = error_body(text)
+    code = string_of(answer, "error")
+    if not code:
         return ""
-    if not isinstance(answer, dict):
-        return ""
-    code = answer.get("error")
-    if not isinstance(code, str) or not code:
-        return ""
-    description = answer.get("error_description")
-    if isinstance(description, str) and description:
-        return f": {code} ({description})"
-    return f": {code}"
+    description = string_of(answer, "error_description")
+    return f": {code} ({description})" if description else f": {code}"
 
 
 def _error_of(response: aiohttp.ClientResponse, text: str) -> Exception:
@@ -80,15 +74,6 @@ def _metadata_error_of(
     response: aiohttp.ClientResponse, text: str
 ) -> Exception:
     return OAuthGrantError(f"answered {response.status}", response.status)
-
-
-def encoded(text: str) -> str:
-    """Escape a credential for a query or a form with RFC 3986 encoding.
-
-    Args:
-        text (str): the field name or value.
-    """
-    return quote(text, safe="")
 
 
 def token_request(
@@ -122,12 +107,13 @@ def token_request(
         pairs.append(("client_id", oauth.client_id))
     else:
         secret = oauth.client_secret.get_secret_value()
-        pair = f"{encoded(oauth.client_id)}:{encoded(secret)}"
+        pair = f"{percent_encoded(oauth.client_id)}:{percent_encoded(secret)}"
         headers["Authorization"] = (
             f"Basic {base64.b64encode(pair.encode()).decode()}"
         )
     body = "&".join(
-        f"{encoded(name)}={encoded(value)}" for name, value in pairs
+        f"{percent_encoded(name)}={percent_encoded(value)}"
+        for name, value in pairs
     )
     return headers, body.encode()
 
@@ -388,11 +374,11 @@ class GrantTokenManager(TokenManager):
             for text in held
             for form in (
                 text,
-                encoded(text),
+                percent_encoded(text),
                 re.sub(
                     r"%[0-9A-F]{2}",
                     lambda m: m.group().lower(),
-                    encoded(text),
+                    percent_encoded(text),
                 ),
             )
         ]

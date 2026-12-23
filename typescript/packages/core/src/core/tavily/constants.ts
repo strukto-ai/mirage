@@ -20,7 +20,6 @@ export const KEYLESS_CLIENT_SOURCE = 'mirage-keyless'
 // long without a byte needs a pool that waits as long.
 export const DEFAULT_TIMEOUT = 150
 export const SEARCH_TIMEOUT = 60
-export const SEARCH_MAX_TIMEOUT = 120
 export const EXTRACT_TIMEOUT = 30
 export const SITE_TIMEOUT = 150
 export const RESEARCH_GET_TIMEOUT = 60

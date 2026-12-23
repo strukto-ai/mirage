@@ -13,11 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one, transaction } from '../../engine/index.ts'
+import { basename, BYTES, all, bytes, dirname, exec, one, transaction } from '../../engine/index.ts'
 import type { Clock, JsonValue, Minter } from '../../engine/index.ts'
 import { DEFAULT_DRIVE, ENRICH_MARKER, OFFICE_EXTENSIONS, SITE_ID } from './config.ts'
-import { ConflictError, QueryError } from './odata.ts'
-import { baseName, dirName, joinPath, norm } from './paths.ts'
+import { QueryError } from '../graph.ts'
+import { ConflictError } from './odata.ts'
+import { norm } from './paths.ts'
 
 // The run's file over node:sqlite (engine sql.ts). The tables are the ones
 // schema.sql declares.
@@ -34,7 +35,7 @@ export interface FileRow {
   seq: number
 }
 
-export interface VersionRow {
+interface VersionRow {
   drive: string
   path: string
   versionId: string
@@ -415,6 +416,7 @@ function fileAtSync(db: Db, tenant: string, drive: string, path: string): FileRo
   )
 }
 
+/** Record that an item changed and where it now is, for the next /delta read. */
 function noteChangeSync(ctx: Ctx0, drive: string, itemId: string, path: string): void {
   exec(
     ctx.db,
@@ -428,11 +430,11 @@ function noteChangeSync(ctx: Ctx0, drive: string, itemId: string, path: string):
 }
 
 function ensureParentsSync(ctx: Ctx0, drive: string, path: string): void {
-  let parent = dirName(norm(path))
+  let parent = dirname(norm(path))
   const missing: string[] = []
   while (parent !== '') {
     missing.push(parent)
-    parent = dirName(parent)
+    parent = dirname(parent)
   }
   for (const dir of missing.reverse()) {
     if (fileAtSync(ctx.db, ctx.tenant, drive, dir) !== null) {
@@ -443,10 +445,6 @@ function ensureParentsSync(ctx: Ctx0, drive: string, path: string): void {
       noteChangeSync(ctx, drive, folderId(drive, dir), dir)
     }
   }
-}
-
-export async function ensureParents(ctx: Ctx0, drive: string, path: string): Promise<void> {
-  ensureParentsSync(ctx, drive, path)
 }
 
 function addDirSync(ctx: Ctx0, drive: string, path: string): void {
@@ -488,16 +486,6 @@ export async function fileById(
   const seq = Number(id.slice(prefix.length))
   if (!Number.isInteger(seq)) return null
   return one<FileRow>(db, `${FILE} WHERE tenant = ? AND drive = ? AND seq = ?`, tenant, drive, seq)
-}
-
-/** Record that an item changed and where it now is, for the next /delta read. */
-export async function noteChange(
-  ctx: Ctx0,
-  drive: string,
-  itemId: string,
-  path: string,
-): Promise<void> {
-  noteChangeSync(ctx, drive, itemId, path)
 }
 
 /** Each change after `after`, oldest first. */
@@ -713,7 +701,7 @@ export async function childNames(
     drive,
   )
   for (const f of files) {
-    if (dirName(f.path) === d) names.add(baseName(f.path))
+    if (dirname(f.path) === d) names.add(basename(f.path))
   }
   const dirs = all<{ path: string }>(
     db,
@@ -722,7 +710,7 @@ export async function childNames(
     drive,
   )
   for (const row of dirs) {
-    if (row.path !== '' && dirName(row.path) === d) names.add(baseName(row.path))
+    if (row.path !== '' && dirname(row.path) === d) names.add(basename(row.path))
   }
   return [...names].sort()
 }
@@ -874,15 +862,6 @@ function moveFileSync(ctx: Ctx0, drive: string, src: string, dest: string): File
   })
 }
 
-export async function moveFile(
-  ctx: Ctx0,
-  drive: string,
-  src: string,
-  dest: string,
-): Promise<FileRow | null> {
-  return moveFileSync(ctx, drive, src, dest)
-}
-
 function moveVersionsSync(ctx: Ctx0, drive: string, src: string, dest: string): void {
   const tenant = ctx.tenant
   const vers = all<VersionRow>(
@@ -993,10 +972,6 @@ function moveDirSync(ctx: Ctx0, drive: string, src: string, dest: string): void 
   })
 }
 
-export async function moveDir(ctx: Ctx0, drive: string, src: string, dest: string): Promise<void> {
-  moveDirSync(ctx, drive, src, dest)
-}
-
 export async function patchMove(
   ctx: Ctx0,
   drive: string,
@@ -1052,16 +1027,6 @@ function copyDirSync(
       addDirSync(ctx, toDrive, `${toPath}${row.path.slice(fromPath.length)}`)
     }
   })
-}
-
-export async function copyDir(
-  ctx: Ctx0,
-  fromDrive: string,
-  toDrive: string,
-  src: string,
-  dest: string,
-): Promise<void> {
-  copyDirSync(ctx, fromDrive, toDrive, src, dest)
 }
 
 export async function commitCopy(
@@ -1327,5 +1292,3 @@ export async function conflictFree(
 ): Promise<boolean> {
   return (await fileAt(db, tenant, drive, path)) === null && !(await dirAt(db, tenant, drive, path))
 }
-
-export { joinPath }

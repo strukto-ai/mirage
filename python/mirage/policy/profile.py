@@ -76,9 +76,7 @@ def _absolute_paths(entries: tuple[str, ...], where: str) -> None:
     (``/xxx``, ``/secrets/*``), which is never what a relative spelling
     meant. There is no relative spelling anywhere: a mount section
     spells its paths in full and they are checked against the mount
-    root (``_under_mount``), which is what a rebase used to do silently
-    and wrongly (``/repo/secret`` under ``/repo`` became
-    ``/repo/repo/secret``).
+    root (``_under_mount``), never rebased onto it.
 
     Args:
         entries (tuple[str, ...]): the entries as written.
@@ -541,9 +539,8 @@ def parse_profile_mounts(v: Any) -> Any:
     if v is None:
         return None
     if not isinstance(v, Mapping):
-        # A bare list used to mean "only these mounts", and now
-        # means nothing at all, so it fails loudly rather than
-        # quietly dropping the confinement it used to carry.
+        # A bare list would read as "only these mounts" and confine
+        # nothing, so it fails loudly.
         raise ValueError("mounts must be a mapping of prefix to its settings")
     entries: dict[str, Any] = {}
     for prefix, entry in v.items():

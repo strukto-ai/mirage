@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue } from '../../engine/index.ts'
+import { arr, num, obj, str } from '../../engine/index.ts'
 
 // The markdown the Hugging Face MCP server answers with. Every shape here was
 // captured from the live server (huggingface.co/mcp 0.4.15) rather than
@@ -31,7 +32,7 @@ import type { JsonValue } from '../../engine/index.ts'
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 /** "2 Mar, 2022", the live server's date column. The day is not zero-padded. */
-export function humanDate(iso: string): string {
+function humanDate(iso: string): string {
   const at = new Date(iso)
   if (Number.isNaN(at.getTime())) return iso
   return `${String(at.getUTCDate())} ${MONTHS[at.getUTCMonth()] ?? ''}, ${String(at.getUTCFullYear())}`
@@ -40,7 +41,7 @@ export function humanDate(iso: string): string {
 // Downloads abbreviate and likes do not, which is the live server's own split:
 // it renders "Downloads: 3197.6M" rather than moving to a G tier, so there is
 // no third step here either.
-export function humanCount(n: number): string {
+function humanCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
   return String(n)
@@ -48,7 +49,7 @@ export function humanCount(n: number): string {
 
 // Binary units with one decimal, and BYTES spelled out below 1 KiB
 // ("570 bytes", "1.6 KB", "4.6 GB").
-export function humanSize(n: number): string {
+function humanSize(n: number): string {
   if (n < 1024) return `${String(n)} bytes`
   const units = ['KB', 'MB', 'GB', 'TB']
   let value = n / 1024
@@ -68,26 +69,14 @@ export function humanSize(n: number): string {
 // of every dot and hyphen in a Hub listing. `|` is escaped for a reason the
 // capture cannot show, since no upstream filename contained one: an unescaped
 // pipe ends the table cell.
-export function escapeCell(s: string): string {
+function escapeCell(s: string): string {
   return s.replace(/([\\`*_|])/g, '\\$1')
 }
 
 const MAX_TAGS = 20
 
-function obj(v: JsonValue | undefined): Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : {}
-}
-
 function strList(v: JsonValue | undefined): string[] {
-  return Array.isArray(v) ? v.map((one) => String(one)) : []
-}
-
-function str(v: JsonValue | undefined, fallback = ''): string {
-  return typeof v === 'string' ? v : fallback
-}
-
-function num(v: JsonValue | undefined): number {
-  return typeof v === 'number' ? v : 0
+  return arr(v).map((one) => String(one))
 }
 
 // The plural section heading the live server uses per repo type.
@@ -250,7 +239,7 @@ export const LIST_TRUNCATED =
 // as the sentence above, from `search hf://datasets "toolace" --limit 2`: no
 // ceiling is quoted, because search's own is 1,000 rather than the listing's
 // 10,000 and upstream simply does not name it here.
-export const SEARCH_TRUNCATED = 'Result truncated: limit.'
+const SEARCH_TRUNCATED = 'Result truncated: limit.'
 
 /**
  * A repository row, which is what the discovery scopes list instead of files.

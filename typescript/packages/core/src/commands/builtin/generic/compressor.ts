@@ -15,7 +15,7 @@
 import { fsStrerror, isEbadf, isEisdir, isFsError } from '../../../errors/fs.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
 import { ByteSpool } from '../../../io/spool.ts'
-import { OutputStream, closeQuietly, drain } from '../../../io/stream.ts'
+import { OutputStream, closeQuietly, counted, drain } from '../../../io/stream.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -206,10 +206,12 @@ export function compressorFacts(
   })
 }
 
-/** Of a family where the last one typed wins, that one's key. */
+/** Of a family where the last one typed wins, that one's key. Read off the
+ * flag tape: an object lists its integer-like keys first and in numeric
+ * order, so typedOrder cannot rank the digits. */
 export function lastTyped(fl: FlagView, ...names: string[]): string | null {
-  const typed = fl.typedOrder(...names).filter((name) => fl.asBool(name))
-  return typed[typed.length - 1] ?? null
+  const typed = fl.occurrences(...names).filter(([, value]) => value === true)
+  return typed.at(-1)?.[0] ?? null
 }
 
 /** Whether `raw` ends in `ending` as the program judges a name. */
@@ -346,7 +348,7 @@ function exitAfter(tool: Tool, current: number, code: number): number {
 
 /** What hears a decoder's count of the input it took, kept in `count`
  * over the bytes read. Mirrors Python's _taken_into. */
-function takenInto(count: number[]): (facts: GzipFacts) => void {
+function takenInto(count: [number]): (facts: GzipFacts) => void {
   return (facts) => {
     count[0] = facts.compressed
   }
@@ -354,20 +356,6 @@ function takenInto(count: number[]): (facts: GzipFacts) => void {
 
 function renamed(path: string, ending: string, addition: string): string {
   return path.slice(0, path.length - ending.length) + addition
-}
-
-async function* counted(
-  source: AsyncIterable<Uint8Array>,
-  count: number[],
-): AsyncGenerator<Uint8Array> {
-  try {
-    for await (const chunk of source) {
-      count[0] = (count[0] ?? 0) + chunk.byteLength
-      yield chunk
-    }
-  } finally {
-    await closeQuietly(source)
-  }
 }
 
 /** An input's first chunk with the chunks after it up to `size` bytes, as far
@@ -616,8 +604,8 @@ export async function compressFiles(
             ? await inputInfo(files.stat, p, link, resolver)
             : null
         const size = info?.size ?? null
-        const readIn = [0]
-        const written = [0]
+        const readIn: [number] = [0]
+        const written: [number] = [0]
         const heard: CodecNotes[] = []
         const hear = (notes: CodecNotes): void => {
           heard.push(notes)
@@ -657,7 +645,7 @@ export async function compressFiles(
               flags,
               longest,
               ...(why === undefined ? {} : { why }),
-              written: written[0] ?? 0,
+              written: written[0],
               size,
             })
             refuse(refused)
@@ -665,7 +653,7 @@ export async function compressFiles(
             if (refused.stands !== true || refused.returnsEarly === true) continue
           }
           yield* flushed()
-          told(name, readIn[0] ?? 0, written[0] ?? 0)
+          told(name, readIn[0], written[0])
           continue
         }
         if (files.write === undefined || files.unlink === undefined)
@@ -685,7 +673,7 @@ export async function compressFiles(
               out: shown(wanted),
               flags,
               longest,
-              written: written[0] ?? 0,
+              written: written[0],
               size,
             })
             refuse(refused)
@@ -709,7 +697,7 @@ export async function compressFiles(
         await keepAttributes(files.setAttrs, out, info)
         if (!returnedEarly) {
           openTraced(name, heard)
-          told(name, readIn[0] ?? 0, written[0] ?? 0)
+          told(name, readIn[0], written[0])
         }
         if (!flags.keep) await removeInput(p, link, files.unlink, resolver)
       } finally {

@@ -58,7 +58,7 @@ export function requireOneAccount(registry: WorkspaceRegistry): void {
 }
 
 /** Run a store call; a refusal answers by its code, anything else propagates. */
-async function stored<T>(registry: WorkspaceRegistry, run: () => Promise<T>): Promise<T> {
+export async function stored<T>(registry: WorkspaceRegistry, run: () => Promise<T>): Promise<T> {
   requireOneAccount(registry)
   try {
     return await run()

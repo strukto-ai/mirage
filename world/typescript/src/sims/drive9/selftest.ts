@@ -13,12 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { createInterface } from 'node:readline'
-import { ANNOUNCE_RE } from '../../engine/announce.ts'
-import { PACKAGE, TSX, serveArgv } from '../../paths.ts'
 import { DEFAULT_FS_ID, DEFAULT_PART_SIZE, DEFAULT_TOKEN } from './config.ts'
+import { check, passed, serving, simOf } from '../../testkit.ts'
 
 const TENANT = 'selftest-drive9'
 const EPOCH = '2026-03-01T00:00:00Z'
@@ -30,8 +26,6 @@ const OCTETS = { 'Content-Type': 'application/octet-stream' }
 const ROWS = '/_world/rows'
 const LARGE_FILE = '/assembled'
 const LARGE = 'drive9-data\n'.repeat(5000)
-
-let checks = 0
 
 interface Entry {
   name: string
@@ -101,7 +95,7 @@ class Client {
     const message = await response.text()
     const label = `${method} ${path} returns ${String(expected)}`
     assert.equal(response.status, expected, `${label}: ${message.slice(0, 500)}`)
-    process.stdout.write(`  ok ${String(++checks).padStart(2, '0')} ${label}\n`)
+    check(label, true)
     return { headers: response.headers, body: message }
   }
 
@@ -578,22 +572,9 @@ async function headerRunIsolation(client: Client): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const child = spawn(TSX, serveArgv('drive9', '--port', '0'), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
-  const output = createInterface({ input: child.stdout })
-  const closed = once(child, 'close')
+  const sim = await simOf(serving('drive9'))
   try {
-    const [line] = await Promise.race([
-      once(output, 'line', { signal: AbortSignal.timeout(10000) }),
-      closed.then(([code]) => {
-        throw new Error(`drive9 exited before announcing: ${String(code)}`)
-      }),
-    ])
-    assert.ok(typeof line === 'string')
-    assert.match(line, ANNOUNCE_RE)
-    const client = new Client(line.slice(line.indexOf('=') + 1))
+    const client = new Client(sim.endpoint)
     await client.reset()
     await readOnly(client)
     await tokenIsolation(client)
@@ -605,11 +586,9 @@ async function main(): Promise<void> {
     await extent(client)
     await runIsolation(client)
     await headerRunIsolation(client)
-    process.stdout.write(`drive9 selftest: ${String(checks)} HTTP checks passed\n`)
+    passed('drive9')
   } finally {
-    output.close()
-    child.kill('SIGTERM')
-    await closed
+    sim.child.kill('SIGTERM')
   }
 }
 

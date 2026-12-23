@@ -9,7 +9,7 @@ dependencies = [
   "httpx",
   "mcp>=1.25,<2",
   "pydantic-settings",
-  "pypdf==7.1.1",
+  "pypdf==7.4.2",
   "python-frontmatter",
   "sqlalchemy[asyncio]>=2.0",
 ]

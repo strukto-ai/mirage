@@ -12,15 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { spawn } from 'node:child_process'
-import type { ChildProcessByStdio } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import type { Readable } from 'node:stream'
-import { ANNOUNCE_RE } from '../../engine/announce.ts'
 import type { JsonValue } from '../../engine/types.ts'
-import { PACKAGE, TSX, serveArgv } from '../../paths.ts'
 import { config } from './config.ts'
+import { check, eq, passed, serving, simOf } from '../../testkit.ts'
+import { arr, obj } from '../../engine/json.ts'
 
 // A fixture member's email, which the sim takes as its key.
 const SAM = 'sam@strukto.ai'
@@ -76,69 +73,9 @@ const DOCS: Readonly<Record<string, string>> = {
   }`,
 }
 
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`linear selftest failed: ${name} ${detail}`)
-}
-
-function eq(name: string, got: JsonValue | undefined, want: JsonValue): void {
-  const a = JSON.stringify(got)
-  const b = JSON.stringify(want)
-  check(name, a === b, a === b ? '' : `got ${a} want ${b}`)
-}
-
-function obj(value: JsonValue | undefined): Obj {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
-}
-
 // A field's value, null when the object has none.
 function field(o: Obj, key: string): JsonValue {
   return o[key] ?? null
-}
-
-function arr(value: JsonValue | undefined): JsonValue[] {
-  return Array.isArray(value) ? value : []
-}
-
-interface Sim {
-  child: ChildProcessByStdio<null, Readable, Readable>
-  endpoint: string
-}
-
-async function launch(): Promise<Sim> {
-  const child = spawn(TSX, serveArgv('linear', '--port', '0'), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
-  })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  const first = await new Promise<string>((ok, bad) => {
-    let out = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      const nl = out.indexOf('\n')
-      if (nl !== -1) ok(out.slice(0, nl))
-    })
-    child.on('exit', (code) => {
-      bad(new Error(`sim exited ${String(code)} before announcing\n${err}`))
-    })
-  })
-  try {
-    check('the sim announces its endpoint', ANNOUNCE_RE.test(first), first)
-  } catch (error) {
-    child.kill()
-    throw error
-  }
-  return { child, endpoint: first.split('=').slice(1).join('=') }
 }
 
 interface RawReply {
@@ -239,9 +176,10 @@ async function replies(at: string): Promise<void> {
   )
 }
 
+// An issue's moves from the first, where the sim answers the last one first.
 async function moves(at: string, issueId: string): Promise<JsonValue[]> {
   const found = obj(data(await ask(at, 'IssueHistory', { issueId })).issue)
-  return arr(obj(found.history).nodes).map((node) => {
+  return [...arr(obj(found.history).nodes)].reverse().map((node) => {
     const move = obj(node)
     return [obj(move.fromState).name ?? null, obj(move.toState).name ?? null]
   })
@@ -264,7 +202,7 @@ async function history(at: string): Promise<void> {
   const first = obj(
     arr(
       obj(obj(data(await ask(at, 'IssueHistory', { issueId: 'PLAT-1' })).issue).history).nodes,
-    )[0],
+    ).at(-1),
   )
   eq(
     'a move carries who made it, when, and an id of its place in the history',
@@ -292,7 +230,10 @@ async function history(at: string): Promise<void> {
     null,
   )
   const kept = await ask(at, 'IssueUpdate', { id: 'iss_plat_1', input: { stateId: [] } })
-  const repaired = await ask(at, 'IssueUpdate', { id: 'iss_plat_1', input: { stateId: 'st_done' } })
+  const repaired = await ask(at, 'IssueUpdate', {
+    id: 'iss_plat_1',
+    input: { stateId: 'st_done' },
+  })
   await ask(at, 'IssueUpdate', { id: 'iss_plat_1', input: { stateId: null } })
   eq(
     'a state that is no id, its repair and a cleared state each move the issue',
@@ -308,6 +249,395 @@ async function history(at: string): Promise<void> {
     'an issue whose state is no id is marked a duplicate, and the move is kept',
     [errorOf(duplicate), (await moves(at, 'iss_plat_1')).at(-1) ?? null],
     ['', [null, 'Duplicate']],
+  )
+}
+
+// An issue's estimate and the times it entered a state, as a world's rows give
+// them and as its moves change them.
+async function lifecycle(at: string): Promise<void> {
+  const load = async (rows: Obj): Promise<number> =>
+    (
+      await fetch(`${at}/_world/rows`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: SAM },
+        body: JSON.stringify(rows),
+      })
+    ).status
+  const read = async (id: string): Promise<JsonValue[]> => {
+    const reply = await rawGraphql(at, {
+      query: `query($id: String!) {
+        issue(id: $id) { estimate startedAt completedAt canceledAt }
+      }`,
+      variables: { id },
+    })
+    if (errorOf(reply.body) !== '') return [errorOf(reply.body)]
+    const issue = obj(data(reply.body).issue)
+    return ['estimate', 'startedAt', 'completedAt', 'canceledAt'].map((key) => field(issue, key))
+  }
+  const put = async (id: string, input: Obj): Promise<JsonValue[]> => {
+    const error = errorOf(await ask(at, 'IssueUpdate', { id, input }))
+    return error === '' ? read(id) : [error]
+  }
+  const began = '2026-05-04T09:00:00.000Z'
+  const ended = '2026-05-06T17:00:00.000Z'
+  const now = '2026-06-19T00:00:00.000Z'
+  const seeded = {
+    teamId: 'team_web',
+    title: 'Seeded',
+    stateId: 'st_web_done',
+    estimate: 3,
+    startedAt: began,
+    completedAt: ended,
+  }
+  const states = [
+    ['st_web_triage', 'triage'],
+    ['st_web_todo2', 'unstarted'],
+    ['st_web_prog', 'started'],
+    ['st_web_review', 'started'],
+    ['st_web_shipped', 'completed'],
+    ['st_web_no', 'canceled'],
+    ['st_web_never', 'canceled'],
+  ].map(([id, type]) => ({ teamId: 'team_web', id: id!, name: id!, type: type! }))
+  eq(
+    'a world states what an issue is estimated at and when it began and ended',
+    [
+      await load({
+        states,
+        issues: [
+          { ...seeded, id: 'iss_life', identifier: 'WEB-90' },
+          { ...seeded, id: 'iss_half', identifier: 'WEB-91', estimate: 0.5 },
+        ],
+      }),
+      await read('iss_life'),
+      (await read('iss_half'))[0] ?? null,
+      await read('iss_plat_2'),
+    ],
+    [200, [3, began, ended, null], 0.5, [null, null, null, null]],
+  )
+  const move = (stateId: string | null): Promise<JsonValue[]> => put('iss_life', { stateId })
+  eq(
+    'each move keeps, sets or clears the times its state answers for',
+    [
+      await move('st_web_shipped'),
+      await move('st_web_review'),
+      await move('st_web_backlog'),
+      await move('st_web_done'),
+      await move('st_web_no'),
+      await move('st_web_prog'),
+      await move('st_web_todo2'),
+      await move('st_web_triage'),
+      await move('st_none'),
+    ],
+    [
+      [3, began, ended, null],
+      [3, began, null, null],
+      [3, null, null, null],
+      [3, null, now, null],
+      [3, null, null, now],
+      [3, now, null, null],
+      [3, null, null, null],
+      [3, null, null, null],
+      [3, null, null, null],
+    ],
+  )
+  await move('st_web_prog')
+  eq('and none is left without a state', await move(null), [3, null, null, null])
+  await move('st_web_done')
+  await put('iss_life', { title: 'Renamed', estimate: 5 })
+  eq('an update sets the estimate alone', await read('iss_life'), [5, null, now, null])
+  eq('and clears it', (await put('iss_life', { estimate: null }))[0] ?? null, null)
+  const link = { issueId: 'iss_life', relatedIssueId: 'iss_web_1', type: 'duplicate' }
+  const made = obj(data(await ask(at, 'CreateIssueRelation', { input: link })).issueRelationCreate)
+  const marked = await read('iss_life')
+  await ask(at, 'DeleteIssueRelation', { id: field(obj(made.issueRelation), 'id') })
+  eq(
+    'a duplicate is canceled, and undoing that puts it in the default state',
+    [marked, await read('iss_life'), (await moves(at, 'iss_life')).at(-1) ?? null],
+    [
+      [null, null, null, now],
+      [null, null, null, null],
+      ['Duplicate', 'Backlog'],
+    ],
+  )
+  for (const estimate of [1, 64]) {
+    eq(
+      `${String(estimate)} is an estimate`,
+      (await put('iss_life', { estimate }))[0] ?? null,
+      estimate,
+    )
+  }
+  const refusals: JsonValue[] = []
+  for (const input of [
+    { estimate: 65 },
+    { estimate: -1 },
+    { estimate: 0 },
+    { stateId: 'duplicate_team_web' },
+  ]) {
+    for (const [name, variables] of [
+      ['issueCreate', { input: { teamId: 'team_web', title: 'Refused', ...input } }],
+      ['issueUpdate', { id: 'iss_life', input }],
+    ] as const) {
+      const type = name === 'issueCreate' ? 'IssueCreateInput' : 'IssueUpdateInput'
+      const id = name === 'issueCreate' ? ['', ''] : ['$id: String!, ', 'id: $id, ']
+      const reply = await rawGraphql(at, {
+        query: `mutation(${id[0]}$input: ${type}!) { ${name}(${id[1]}input: $input) { success } }`,
+        variables,
+      })
+      const error = obj(arr(obj(reply.body).errors)[0])
+      refusals.push([error.message ?? null, obj(error.extensions).userPresentableMessage ?? null])
+    }
+  }
+  const high = ['Argument Validation Error', 'estimate must not be greater than 64.']
+  const low = ['Argument Validation Error', 'estimate must not be less than 0.']
+  const zero = ['invalid issue estimate', "Team doesn't allow estimates to be 0."]
+  eq('an estimate is 1 to 64, and no issue is made a duplicate', refusals, [
+    high,
+    high,
+    low,
+    low,
+    zero,
+    zero,
+    ['invalid state', 'Cannot create an issue in a duplicate state.'],
+    [
+      'missing duplicate relation',
+      'Issues can only be moved to a duplicate state when a duplicate issue relation exists.',
+    ],
+  ])
+  for (const estimate of ['100', 2.5, true]) {
+    const value = JSON.stringify(estimate)
+    const whole =
+      `Variable "$input" got invalid value ${value} at "input.estimate"; ` +
+      `Int cannot represent non-integer value: ${value}`
+    const input = { teamId: 'team_web', title: 'Refused', estimate }
+    const mutation =
+      'mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success } }'
+    const made = await rawGraphql(at, { query: mutation, variables: { input } })
+    eq(
+      `${value} is no estimate`,
+      [errorOf(made.body), ...(await put('iss_life', { estimate }))],
+      [whole, whole],
+    )
+  }
+  const create = async (stateId: string | null): Promise<JsonValue[]> => {
+    const reply = await rawGraphql(at, {
+      query: 'mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { id } } }',
+      variables: {
+        input: {
+          teamId: 'team_web',
+          title: 'Made',
+          estimate: 8,
+          ...(stateId === null ? {} : { stateId }),
+        },
+      },
+    })
+    if (errorOf(reply.body) !== '') return [errorOf(reply.body)]
+    return read(String(obj(obj(data(reply.body).issueCreate).issue).id))
+  }
+  eq(
+    'an issue is made with an estimate and in the times of its state',
+    [await create('st_web_prog'), await create('st_web_done'), await create(null)],
+    [
+      [8, now, null, null],
+      [8, null, now, null],
+      [8, null, null, null],
+    ],
+  )
+
+  const past = (issueId: string, id: string, day: string, from: string, to: string): Obj => ({
+    issueId,
+    id,
+    fromStateId: from,
+    toStateId: to,
+    actorId: 'usr_sam',
+    createdAt: `2026-05-${day}T09:00:00.000Z`,
+  })
+  eq(
+    'a world states the moves an issue made',
+    [
+      await load({
+        issueHistories: [
+          past('iss_half', 'iss_half-move-3', '04', 'st_web_todo2', 'st_web_prog'),
+          past('iss_web_1', 'h_other', '05', 'st_web_todo2', 'st_web_prog'),
+          past('iss_half', 'h_done', '06', 'st_web_prog', 'st_web_done'),
+        ],
+      }),
+      await moves(at, 'iss_half'),
+    ],
+    [
+      200,
+      [
+        ['st_web_todo2', 'st_web_prog'],
+        ['st_web_prog', 'Done'],
+      ],
+    ],
+  )
+  await load({
+    issueHistories: [past('iss_half', 'h_first', '01', 'st_web_triage', 'st_web_todo2')],
+  })
+  const page = async (after: JsonValue): Promise<JsonValue[]> => {
+    const reply = await ask(at, 'IssueHistory', { issueId: 'iss_half', first: 2, after })
+    const { nodes, pageInfo } = obj(obj(data(reply).issue).history)
+    return [...arr(nodes).map((node) => field(obj(node), 'id')), obj(pageInfo).hasNextPage ?? null]
+  }
+  eq(
+    'moves are listed newest first by when they were made, page by page',
+    [await page(null), await page('iss_half-move-3')],
+    [
+      ['h_done', 'iss_half-move-3', true],
+      ['h_first', false],
+    ],
+  )
+  await put('iss_half', { stateId: 'st_web_review' })
+  await put('iss_half', { stateId: 'st_web_done' })
+  eq('and the moves made since come after them', await moves(at, 'iss_half'), [
+    ['st_web_triage', 'st_web_todo2'],
+    ['st_web_todo2', 'st_web_prog'],
+    ['st_web_prog', 'Done'],
+    ['Done', 'st_web_review'],
+    ['st_web_review', 'Done'],
+  ])
+
+  const tie = { teamId: 'team_web', id: 'iss_tie', identifier: 'WEB-92', stateId: 'st_web_prog' }
+  await load({
+    issues: [tie],
+    issueHistories: [
+      { ...past('iss_tie', 'h_tie', '01', 'st_web_todo2', 'st_web_prog'), createdAt: now },
+    ],
+  })
+  await put('iss_tie', { stateId: 'st_web_review' })
+  eq('of two moves at one time the later is the newer', await moves(at, 'iss_tie'), [
+    ['st_web_todo2', 'st_web_prog'],
+    ['st_web_prog', 'st_web_review'],
+  ])
+
+  await load({
+    issues: [{ ...tie, id: 'iss_fine', identifier: 'WEB-94' }],
+    issueHistories: [
+      {
+        ...past('iss_fine', 'h_fine', '01', 'st_web_todo2', 'st_web_prog'),
+        createdAt: now.replace('Z', '9Z'),
+      },
+    ],
+  })
+  await put('iss_fine', { stateId: 'st_web_review' })
+  eq('nor is a move older by less than a millisecond', await moves(at, 'iss_fine'), [
+    ['st_web_todo2', 'st_web_prog'],
+    ['st_web_prog', 'st_web_review'],
+  ])
+
+  const ahead = '2026-11-20T09:00:00.000Z'
+  await load({
+    issues: [{ ...tie, id: 'iss_ahead', identifier: 'WEB-93' }],
+    issueHistories: [
+      { ...past('iss_ahead', 'h_ahead', '01', 'st_web_todo2', 'st_web_prog'), createdAt: ahead },
+    ],
+  })
+  await put('iss_ahead', { stateId: 'st_web_review' })
+  eq(
+    'a move is never older than the one before it, even one dated past the clock',
+    [await moves(at, 'iss_ahead'), await put('iss_ahead', { stateId: 'st_web_done' })],
+    [
+      [
+        ['st_web_todo2', 'st_web_prog'],
+        ['st_web_prog', 'st_web_review'],
+      ],
+      [null, ahead, ahead, null],
+    ],
+  )
+  await load({ issues: [{ ...tie, id: 'iss_begun', identifier: 'WEB-95', startedAt: ahead }] })
+  eq(
+    'nor does an issue end before the start its row states',
+    await put('iss_begun', { stateId: 'st_web_done' }),
+    [null, ahead, ahead, null],
+  )
+  const copy = { issueId: 'iss_ahead', relatedIssueId: 'iss_web_1', type: 'duplicate' }
+  const linked = obj(
+    data(await ask(at, 'CreateIssueRelation', { input: copy })).issueRelationCreate,
+  )
+  const doubled = await read('iss_ahead')
+  await ask(at, 'DeleteIssueRelation', { id: field(obj(linked.issueRelation), 'id') })
+  eq(
+    'nor is one a duplicate relation makes or undoes',
+    [doubled, (await moves(at, 'iss_ahead')).slice(-2)],
+    [
+      [null, ahead, null, ahead],
+      [
+        ['Done', 'Duplicate'],
+        ['Duplicate', 'Backlog'],
+      ],
+    ],
+  )
+}
+
+// A world that starts at an epoch: its writes are made then, and come after the
+// moves its rows state.
+async function started(at: string): Promise<void> {
+  const send = async (path: string, body: Obj): Promise<number> =>
+    (
+      await fetch(`${at}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: SAM },
+        body: JSON.stringify(body),
+      })
+    ).status
+  const past = (issueId: string, id: string, createdAt: string): Obj => ({
+    issueId,
+    id,
+    createdAt,
+    fromStateId: 'st_todo',
+    toStateId: 'st_prog',
+  })
+  const reset = await send('/reset', { epoch: '2026-12-01T00:00:00.000Z' })
+  const issue = {
+    teamId: 'team_web',
+    id: 'iss_shut',
+    identifier: 'WEB-80',
+    stateId: 'st_web_never',
+    canceledAt: '2026-11-02T00:00:00.000Z',
+  }
+  const states = ['st_web_never', 'st_web_no'].map((id) => ({
+    teamId: 'team_web',
+    id,
+    name: id,
+    type: 'canceled',
+  }))
+  const issueHistories = [
+    past('iss_plat_1', 'iss_plat_1-move-2', '2026-11-01T10:00:00+02:00'),
+    past('iss_plat_2', 'iss_plat_1-move-3', '2026-11-01T09:00:00Z'),
+    past('iss_plat_1', 'h_late', '2026-11-01T09:00:00Z'),
+  ]
+  const loaded = await send('/_world/rows', { states, issues: [issue], issueHistories })
+  const ids = async (): Promise<JsonValue[]> => {
+    const found = obj(data(await ask(at, 'IssueHistory', { issueId: 'iss_plat_1' })).issue)
+    return arr(obj(found.history).nodes).map((node) => field(obj(node), 'id'))
+  }
+  eq(
+    'moves are in order of time, whatever zone states it',
+    [reset, loaded, await ids()],
+    [200, 200, ['h_late', 'iss_plat_1-move-2']],
+  )
+  const made = await ask(at, 'IssueUpdate', { id: 'iss_plat_1', input: { stateId: 'st_done' } })
+  await ask(at, 'IssueUpdate', { id: 'iss_shut', input: { stateId: 'st_web_no' } })
+  eq(
+    'a move is made at the time of the world, under an id no row holds',
+    [errorOf(made), await ids()],
+    ['', ['iss_plat_1-move-4', 'h_late', 'iss_plat_1-move-2']],
+  )
+  const reply = await rawGraphql(at, {
+    query: `{
+      done: issue(id: "iss_plat_1") { updatedAt completedAt history(first: 1) { nodes { createdAt } } }
+      shut: issue(id: "iss_shut") { canceledAt }
+    }`,
+  })
+  const { done, shut } = data(reply.body)
+  const when = '2026-12-01T00:00:01.000Z'
+  eq(
+    'one write has one time, and an issue canceled already keeps when it was',
+    [done, shut] as JsonValue,
+    [
+      { updatedAt: when, completedAt: when, history: { nodes: [{ createdAt: when }] } },
+      { canceledAt: '2026-11-02T00:00:00.000Z' },
+    ],
   )
 }
 
@@ -1200,13 +1530,15 @@ function indexes(): void {
   }
 }
 
-const sim = await launch()
+const sim = await simOf(serving('linear'))
 try {
   await replies(sim.endpoint)
   await history(sim.endpoint)
   await projection(sim.endpoint)
+  await lifecycle(sim.endpoint)
+  await started(sim.endpoint)
   indexes()
-  process.stdout.write(`linear selftest: ${String(checks)} checks passed\n`)
+  passed('linear')
 } finally {
   sim.child.kill()
 }

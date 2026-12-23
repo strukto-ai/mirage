@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
 import logging
 
 import aiohttp
@@ -25,18 +24,12 @@ from mirage.core.outlook.fs.readdir import readdir
 from mirage.core.outlook.fs.stat import stat
 from mirage.core.outlook.scope import detect_scope
 from mirage.types import DirListing, FileStat, PathSpec
-from mirage.utils.key_prefix import mounted_path
+from mirage.utils.key_prefix import child_spec, mounted_path
 
 logger = logging.getLogger(__name__)
 
 # The directories above a message, walked down to its files.
 WALKED = frozenset({ROOT, "folder", "day"})
-
-
-def _child_of(directory: PathSpec, name: str) -> PathSpec:
-    return mounted_path(
-        directory, f"{directory.mount_path.rstrip('/')}/{name}"
-    )
 
 
 def _parent_of(path: PathSpec) -> PathSpec:
@@ -101,7 +94,7 @@ async def files_containing(
             )
             seeds = listed.seeds if isinstance(listed, DirListing) else {}
             for child_row in rows_of(listed):
-                child = _child_of(current, child_row.name)
+                child = child_spec(current, child_row.name)
                 kind = detect_scope(child).kind
                 if kind in WALKED:
                     pending.append(
@@ -116,7 +109,7 @@ async def files_containing(
     except (
         aiohttp.ClientError,
         GraphError,
-        asyncio.TimeoutError,
+        TimeoutError,
         FileNotFoundError,
     ) as exc:
         logger.debug("outlook listing failed (%s); reading every file", exc)

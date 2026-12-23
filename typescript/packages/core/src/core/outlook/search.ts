@@ -15,7 +15,7 @@
 import type { OutlookAccessor } from '../../accessor/outlook.ts'
 import { isEnoent } from '../../errors/fs.ts'
 import { DirListing, type FileStat, type PathSpec } from '../../types.ts'
-import { mountedPath } from '../../utils/key_prefix.ts'
+import { childSpec, mountedPath } from '../../utils/key_prefix.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { rowAt, rowsOf } from '../hierarchy/probe.ts'
 import { ROOT } from '../hierarchy/scope.ts'
@@ -29,10 +29,6 @@ const logger = getLogger('mirage.core.outlook.search')
 
 // The directories above a message, walked down to its files.
 const WALKED: ReadonlySet<string> = new Set([ROOT, 'folder', 'day'])
-
-function childOf(directory: PathSpec, name: string): PathSpec {
-  return mountedPath(directory, `${rstripSlash(directory.mountPath)}/${name}`)
-}
 
 function parentOf(path: PathSpec): PathSpec {
   const mount = rstripSlash(path.mountPath)
@@ -58,7 +54,7 @@ export async function filesContaining(
   text: string,
   under: readonly PathSpec[],
 ): Promise<PathSpec[] | null> {
-  if (/[\u0080-￿]/.test(text) || under.length === 0) return null
+  if (/[\u0080-\uffff]/.test(text) || under.length === 0) return null
   const needle = text.toLowerCase()
   const found: PathSpec[] = []
   try {
@@ -80,7 +76,7 @@ export async function filesContaining(
       const seeds =
         listed instanceof DirListing ? listed.seeds : new Map<string, readonly FileStat[]>()
       for (const childRow of rowsOf(listed)) {
-        const child = childOf(current, childRow.name)
+        const child = childSpec(current, childRow.name)
         const kind = detectScope(child).kind
         if (WALKED.has(kind)) pending.push([child, childRow, seeds.get(childRow.name)])
         else if (kind === 'message') {

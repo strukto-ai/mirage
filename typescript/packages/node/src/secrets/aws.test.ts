@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 
-import { AWSSMConfig } from './config.ts'
+import { AWSSMConfig } from '@struktoai/mirage-core/secrets/config'
 import { fetchAwsSm, fieldsFromSecretString } from './aws.ts'
 
 interface FakeState {

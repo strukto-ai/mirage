@@ -24,8 +24,10 @@ from mirage.commands.builtin.utils.cookie import CookieJar
 from mirage.commands.builtin.utils.http import (
     HttpResponse,
     _endpoint,
+    delivered,
     http_request,
 )
+from mirage.io.stream import close_quietly
 from mirage.io.types import materialize
 from mirage.utils.abort import MirageAbortError
 
@@ -463,3 +465,38 @@ async def test_a_typed_cookie_comes_back_with_the_first_origin(httpx_mock):
         cookies=CookieJar(False),
     )
     assert _cookies_sent(httpx_mock) == ["x=1", None, "x=1"]
+
+
+@pytest.mark.asyncio
+async def test_a_body_that_breaks_off_keeps_what_came():
+    lost = HttpConnectError("x.test", 80)
+
+    async def body():
+        yield b"abc"
+        raise lost
+
+    received, cut = [0], []
+    out = delivered(
+        HttpResponse(200, "OK", body(), "http://x.test/"), received, cut
+    )
+    assert await materialize(out) == b"abc"
+    assert (received, cut) == ([3], [lost])
+
+
+@pytest.mark.asyncio
+async def test_closing_a_body_nobody_read_lets_the_connection_go():
+    closed: list[bool] = []
+
+    class Body:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            pytest.fail("read a body nobody asked for")
+
+        async def aclose(self):
+            closed.append(True)
+
+    out = delivered(HttpResponse(200, "OK", Body(), "http://x.test/"), [0], [])
+    await close_quietly(out)
+    assert closed

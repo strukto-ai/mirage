@@ -105,8 +105,7 @@ describe('the mount bound reaches the cache through a shell read', () => {
         snapshotEntries(): { key: string; entry: { ttl: number | null } }[]
       }
       // The value the mount declared, not merely "some bound". A stamp
-      // that hardcoded the default would leave `isUnbounded` false and
-      // make a per-mount `ttl:` cosmetic.
+      // that hardcoded the default would make a per-mount `ttl:` cosmetic.
       expect(store.snapshotEntries().find((e) => e.key === '/r/a.txt')?.entry.ttl).toBe(45)
     } finally {
       await ws.close()
@@ -147,32 +146,6 @@ describe('the mount bound reaches the cache through a shell read', () => {
       await ws.shell('cat /slow/a.txt')
       expect(boundOf(ws, '/fast/a.txt')).toBe(30)
       expect(boundOf(ws, '/slow/a.txt')).toBe(90)
-    } finally {
-      await ws.close()
-    }
-  })
-
-  // The self-heal, end to end: an entry written before the bound existed
-  // is dropped on the next read and refilled with one. Only refusing to
-  // serve it would refetch forever without ever stamping.
-  it('drops and re-stamps a bound-less entry on the next read', async () => {
-    const ram = new RAMVFS()
-    ;(ram as unknown as { cachesReads: boolean }).cachesReads = true
-    const ws = new Workspace(
-      { '/r': ram },
-      { cache: {}, mode: MountMode.WRITE, read: { policy: ReadPolicy.BOUNDED, ttl: 45 } },
-    )
-    try {
-      await ops(ram).write(PathSpec.fromStrPath('/a.txt'), ENC.encode('v1\n'))
-      // The same bytes the backend holds: that is what an entry written
-      // before bounds existed looks like, and it is the case where a
-      // refusal alone cannot heal, because the refill short-circuits on
-      // equal bytes rather than re-setting.
-      await ws.cache.set('/r/a.txt', ENC.encode('v1\n'))
-      expect(await ws.cache.isUnbounded('/r/a.txt')).toBe(true)
-
-      expect(DEC.decode((await ws.shell('cat /r/a.txt')).stdout)).toContain('v1')
-      expect(await ws.cache.isUnbounded('/r/a.txt')).toBe(false)
     } finally {
       await ws.close()
     }

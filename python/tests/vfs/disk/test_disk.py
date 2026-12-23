@@ -15,20 +15,31 @@
 import asyncio
 import functools
 import os
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from mirage import MountMode, Workspace
 from mirage.cache.index import IndexConfig
 from mirage.commands.builtin.utils.links import mount_view
+from mirage.core.disk.fs import stat as disk_stat
 from mirage.errors.types import QuotaExceededError
-from mirage.types import FileSearchQuery, PathSpec
+from mirage.policy import Policy
+from mirage.types import (
+    LINK_TARGET_KEY,
+    ContentType,
+    FileSearchQuery,
+    FileStat,
+    FileType,
+    MetadataFields,
+    PathSpec,
+)
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.disk import disk as disk_module
 from mirage.vfs.errors import VFSConfigError
 from mirage.vfs.ram import RAMVFS
+from mirage.vfs.types import ReadDirOptions
 from mirage.workspace.planner.walk import dispatched_read_tree, tree_walk
 
 
@@ -501,6 +512,161 @@ async def test_zero_ttl_disk_walk_reuses_rows_only_for_a_sole_writer(
         assert lookup.await_count == (0 if sole_writer else 1)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_disk_stat_projects_only_the_requested_metadata(tmp_path):
+    disk = DiskVFS(str(tmp_path))
+    host = tmp_path / "item.txt"
+    host.write_text("data")
+    path = PathSpec.from_str_path("/item.txt")
+    fields = (
+        MetadataFields.BASIC | MetadataFields.MODIFIED | MetadataFields.MODE
+    )
+    with patch.object(disk_stat, "token_of") as token:
+        row = await disk.stat(path, metadata_fields=fields)
+        token.assert_not_called()
+    assert row.modified is not None
+    assert row == FileStat(
+        name="item.txt",
+        type=FileType.FILE,
+        size=4,
+        mode=host.stat().st_mode & 0o7777,
+        modified=row.modified,
+    )
+
+    full = await disk.stat(path)
+    assert full.modified == row.modified
+    assert full.content == ContentType.TEXT
+    assert full.atime is not None and full.ctime is not None
+    assert full.nlink == host.stat().st_nlink
+    host.write_text("changed")
+    assert (await disk.stat(path, metadata_fields=fields)).size == 7
+
+
+@pytest.mark.asyncio
+async def test_basic_disk_listing_keeps_sizes_and_safe_links(tmp_path):
+    disk = DiskVFS(str(tmp_path))
+    (tmp_path / "item.txt").write_text("data")
+    (tmp_path / "link").symlink_to("item.txt")
+    (tmp_path / "outside").symlink_to("../outside")
+    listing = await disk.readdir(
+        PathSpec.from_str_path("/"),
+        options=ReadDirOptions(metadata_fields=MetadataFields.BASIC),
+    )
+    item, link = listing.entries
+    assert item == FileStat(name="item.txt", type=FileType.FILE, size=4)
+    assert link.name == "link" and link.type == FileType.SYMLINK
+    assert link.extra[LINK_TARGET_KEY] == "item.txt"
+    assert link.size == len(b"item.txt") and link.modified is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ttl", [0, 60])
+async def test_shallow_walk_only_counts_directory_links_when_needed(
+    tmp_path, monkeypatch, ttl
+):
+    # Exercise the non-Linux fallback even on hosts with native nlink.
+    monkeypatch.setattr(disk_stat, "LINUX", False)
+    child = tmp_path / "child"
+    (child / "nested").mkdir(parents=True)
+    (tmp_path / "file").write_text("text")
+    ws = Workspace(
+        {"/work": DiskVFS(str(tmp_path))}, index=IndexConfig(ttl=ttl)
+    )
+    try:
+        with patch.object(
+            disk_stat, "_folder_links", wraps=disk_stat._folder_links
+        ) as counts:
+            for cmd in (
+                "find /work -maxdepth 1 -type f",
+                "rg --files --max-depth 1 /work",
+            ):
+                result = await ws.shell(cmd)
+                assert (result.exit_code, result.stdout) == (
+                    0,
+                    b"/work/file\n",
+                )
+                assert any(
+                    call.args[0] == str(child)
+                    for call in counts.call_args_list
+                ) == (ttl > 0)
+            if ttl == 0:
+                (tmp_path / "file").write_text("changed")
+                size = await ws.shell("stat -c %s /work/file")
+                assert (size.exit_code, size.stdout) == (0, b"7\n")
+            result = await ws.shell(
+                "find /work -maxdepth 1 -mindepth 1 -links 3 -type d"
+            )
+            assert (result.exit_code, result.stdout) == (0, b"/work/child\n")
+            counts.assert_any_call(str(child))
+            for cmd in (
+                "stat -c %h /work/child",
+                "find /work/child -maxdepth 0 -printf '%n\\n'",
+            ):
+                result = await ws.shell(cmd)
+                assert (result.exit_code, result.stdout) == (0, b"3\n")
+        with pytest.raises(TypeError, match="metadata_fields"):
+            await ws.vfs.dispatch(
+                "stat",
+                PathSpec.from_str_path("/work"),
+                metadata_fields=MetadataFields.BASIC,
+            )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("late", [False, True])
+async def test_a_walk_keeps_directory_links_for_a_policy(
+    tmp_path, monkeypatch, late
+):
+    monkeypatch.setattr(disk_stat, "LINUX", False)
+    (tmp_path / "child" / "nested").mkdir(parents=True)
+    seen = []
+
+    class Observe(Policy):
+        async def post_vfs(self, ctx):
+            if ctx.call.name == "stat" and ctx.path.virtual == "/work/child":
+                seen.append(ctx.result.nlink)
+
+    ws = Workspace({"/work": DiskVFS(str(tmp_path))}, index=IndexConfig(ttl=0))
+    if late:
+        original = disk_stat.stat
+
+        async def observe_after_stat(accessor, path, **kwargs):
+            row = await original(accessor, path, **kwargs)
+            if (
+                path.virtual == "/work/child"
+                and kwargs["metadata_fields"] != MetadataFields.ALL
+            ):
+                ws.policies.add(Observe())
+            return row
+
+        monkeypatch.setattr(disk_stat, "stat", observe_after_stat)
+    else:
+        ws.policies.add(Observe())
+    try:
+        result = await ws.shell("find /work -maxdepth 1 -type d")
+        assert result.exit_code == 0
+        assert seen == [3]
+    finally:
+        await ws.close()
+
+
+def test_disk_overrides_receive_their_normal_arguments(tmp_path):
+    assert DiskVFS(str(tmp_path)).supports_metadata_projection
+
+    class CustomStat(DiskVFS):
+        async def stat(self, path):
+            return await super().stat(path)
+
+    class CustomListing(DiskVFS):
+        async def readdir(self, path):
+            return await super().readdir(path)
+
+    for provider in (CustomStat, CustomListing):
+        assert not provider(str(tmp_path)).supports_metadata_projection
 
 
 @pytest.mark.asyncio

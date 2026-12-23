@@ -14,14 +14,10 @@
 
 import type { DatabaseSync } from 'node:sqlite'
 import { SeedError } from './errors.ts'
-import { tablesOf } from './schema.ts'
+import { quoted, tablesOf } from './schema.ts'
 import type { Table } from './schema.ts'
 import { exec } from './sql.ts'
 import { TENANT_FIELD } from './tenant.ts'
-
-function identifier(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`
-}
 
 // The precondition a scoped reset cannot check at compile time. Recreating the
 // run file "cannot leave a table the sim forgot to clear"; deleting by tenant
@@ -41,7 +37,7 @@ export function untenanted(tables: readonly Table[]): string[] {
 export function clearTables(db: DatabaseSync, only: readonly string[]): number {
   let removed = 0
   for (const { name } of tablesOf(db)) {
-    if (only.includes(name)) removed += exec(db, `DELETE FROM ${identifier(name)}`)
+    if (only.includes(name)) removed += exec(db, `DELETE FROM ${quoted(name)}`)
   }
   return removed
 }
@@ -65,11 +61,7 @@ export function clearTenants(
   for (const { name } of tables) {
     if (only !== undefined && !only.includes(name)) continue
     for (const tenant of tenants) {
-      removed += exec(
-        db,
-        `DELETE FROM ${identifier(name)} WHERE ${identifier(TENANT_FIELD)} = ?`,
-        tenant,
-      )
+      removed += exec(db, `DELETE FROM ${quoted(name)} WHERE ${quoted(TENANT_FIELD)} = ?`, tenant)
     }
   }
   return removed

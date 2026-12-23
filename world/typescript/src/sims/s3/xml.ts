@@ -56,7 +56,7 @@ function unescapeXml(value: string): string | null {
   return valid ? result : null
 }
 
-export function encodeS3(value: string): string {
+function encodeS3(value: string): string {
   return encodeURIComponent(value).replace(/%2F|[!'()*]/g, (part) =>
     part === '%2F' ? '/' : '%' + part.charCodeAt(0).toString(16).toUpperCase(),
   )

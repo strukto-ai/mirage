@@ -12,7 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { CacheManager } from '../../../cache/manager.ts'
 import { commandStarted, commandScope } from '../../../cache/index/scope.ts'
 import { command } from '../../config.ts'
 import { SPECS } from '../../spec/index.ts'
@@ -22,12 +23,14 @@ import { BUILDERS } from './builders/index.ts'
 import { ALL_COMMANDS } from '../../../policy/builtin/output_cap.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { runDispatch } from './dispatch.ts'
-import { type FileStat, Limit, MountMode, PathSpec } from '../../../types.ts'
+import { FileStat, FileType, Limit, MetadataFields, MountMode, PathSpec } from '../../../types.ts'
 import { BaseVFS } from '../../../vfs/base.ts'
-import type { Handed } from '../../../vfs/types.ts'
-import { eacces } from '../../../errors/fs.ts'
+import type { Handed, ReadDirOptions } from '../../../vfs/types.ts'
+import { eacces, enoent } from '../../../errors/fs.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import type { Policy } from '../../../policy/base.ts'
+import { SESSION_SCOPED, type SessionScopedMixin } from '../../../policy/mixin.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 
 it('reads the output inside the running command', async () => {
@@ -228,6 +231,240 @@ it('reads a cached file from the cache instead', async () => {
     ]
     expect(out).toEqual(['a\nb\n', 'c\n', '3 /m/f\n'])
     expect(vfs.asked).toEqual([])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Uncached stat/readdir only. One file has no measured size or date.
+class SparseVFS extends BaseVFS {
+  override readonly indexTtl = 0
+  readonly sizes = new Map([
+    ['empty', 0],
+    ['large', 12],
+    ['unknown', null],
+  ])
+  readonly listings: MetadataFields[] = []
+  readonly stats: [string, MetadataFields][] = []
+
+  constructor() {
+    super({ name: 'sparse' })
+  }
+
+  override supportsMetadataProjection(): boolean {
+    return true
+  }
+
+  protected file(key: string, fields: MetadataFields): FileStat {
+    return new FileStat({
+      name: key,
+      type: FileType.FILE,
+      size: fields & MetadataFields.SIZE ? (this.sizes.get(key) ?? null) : null,
+      modified: key === 'empty' && fields & MetadataFields.MODIFIED ? '2020-01-01T00:00:00Z' : null,
+      nlink: key === 'empty' && fields & MetadataFields.NLINK ? 3 : null,
+      blocks: key === 'large' && fields & MetadataFields.BLOCKS ? 2 : null,
+    })
+  }
+
+  override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
+    const key = path.vfsPath
+    if (!key) return Promise.resolve(new FileStat({ name: '/', type: FileType.DIRECTORY }))
+    if (!this.sizes.has(key)) return Promise.reject(enoent(path))
+    const fields = handed?.metadataFields ?? MetadataFields.ALL
+    this.stats.push([key, fields])
+    return Promise.resolve(this.file(key, fields))
+  }
+
+  override readdir(path: PathSpec, options?: ReadDirOptions): Promise<FileStat[]> {
+    if (path.vfsPath) return Promise.reject(enoent(path))
+    const fields = options?.metadataFields ?? MetadataFields.ALL
+    this.listings.push(fields)
+    return Promise.resolve(Array.from(this.sizes.keys(), (key) => this.file(key, fields)))
+  }
+}
+
+const BASIC = MetadataFields.BASIC
+const SIZED = BASIC | MetadataFields.SIZE
+const NAMES = '/m/empty\n/m/large\n/m/unknown\n'
+
+it.each([
+  ['find /m -type f', BASIC, NAMES],
+  ['find /m -size +0c -type f', SIZED, '/m/large\n'],
+  ['find /m -type f -empty', SIZED, '/m/empty\n'],
+  [
+    'find /m -type f \\( -size +0c -o -mtime +1 \\)',
+    SIZED | MetadataFields.MODIFIED,
+    '/m/empty\n/m/large\n',
+  ],
+  ['find /m -type f -print', MetadataFields.ALL, NAMES],
+  ['ls -1 /m', BASIC, 'empty\nlarge\nunknown\n'],
+  ['tree -i --noreport /m', BASIC | MetadataFields.EXTRA, '/m\nempty\nlarge\nunknown\n'],
+  ['du -sb /m', SIZED, '12\t/m\n'],
+  ['du -s /m', SIZED | MetadataFields.BLOCKS, '5\t/m\n'],
+  ['rg --files --no-ignore --sort path /m', BASIC, NAMES],
+  ['rg --files --no-ignore --max-filesize 1 /m', SIZED, '/m/empty\n/m/unknown\n'],
+])('uncached walk projects metadata for %s', async (line, fields, stdout) => {
+  const vfs = new SparseVFS()
+  const ws = new Workspace({ '/m': vfs })
+  const dec = new TextDecoder()
+  try {
+    const result = await ws.shell(line)
+    expect([result.exitCode, dec.decode(result.stdout), dec.decode(result.stderr)]).toEqual([
+      0,
+      stdout,
+      '',
+    ])
+    expect(vfs.listings).toEqual([fields])
+    // An unknown size is a valid answer, so -empty must neither match
+    // it nor retry with a full stat.
+    if (line === 'find /m -type f -empty') {
+      expect(vfs.stats).toEqual(Array.from(vfs.sizes.keys(), (key) => [key, fields]))
+    }
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each([
+  ['-c %s /m/large', SIZED, '12\n'],
+  ["-c '%n %s' /m/empty /m/unknown", SIZED, '/m/empty 0\n/m/unknown -\n'],
+  ['-c %h /m/empty', BASIC | MetadataFields.NLINK, '3\n'],
+  ['-c %Y /m/empty', BASIC | MetadataFields.MODIFIED, '1577836800\n'],
+  ['-c %06s /m/large', MetadataFields.ALL, '000012\n'],
+  ["-c '%s %q' /m/large", MetadataFields.ALL, '12 ?\n'],
+  ['--printf %s /m/large', MetadataFields.ALL, '12'],
+  ['-L -c %s /m/large', MetadataFields.ALL, '12\n'],
+  ['-f -c %s /m/large', MetadataFields.ALL, '?\n'],
+])('stat projects only simple formats for %s', async (args, fields, stdout) => {
+  const vfs = new SparseVFS()
+  const ws = new Workspace({ '/m': vfs })
+  const dec = new TextDecoder()
+  try {
+    const result = await ws.shell('stat ' + args)
+    expect([result.exitCode, dec.decode(result.stdout), dec.decode(result.stderr)]).toEqual([
+      0,
+      stdout,
+      '',
+    ])
+    expect(new Set(vfs.stats.map(([, mask]) => mask))).toEqual(new Set([fields]))
+  } finally {
+    await ws.close()
+  }
+})
+
+it('gives a policy installed during cache sizing a full stat', async () => {
+  class Cached extends SparseVFS {
+    override readonly cachesReads = true
+  }
+  const vfs = new Cached()
+  const ws = new Workspace({ '/m': vfs }, { cache: {} })
+  const seen: (number | null)[] = []
+  const lookup = vi.spyOn(CacheManager.prototype, 'cachedSizes').mockImplementation((paths) => {
+    ws.policies.add({
+      postVfs(ctx) {
+        if (
+          ctx.call.name === 'stat' &&
+          ctx.path.virtual === '/m/empty' &&
+          ctx.result instanceof FileStat
+        )
+          seen.push(ctx.result.nlink)
+        return null
+      },
+    })
+    return Promise.resolve(paths.map(() => null))
+  })
+  try {
+    const result = await ws.shell('stat -c %n /m/empty')
+    expect([result.exitCode, result.stdoutText]).toEqual([0, '/m/empty\n'])
+    expect(seen).toEqual([3])
+    expect(vfs.stats).toEqual([
+      ['empty', MetadataFields.BASIC],
+      ['empty', MetadataFields.ALL],
+    ])
+  } finally {
+    lookup.mockRestore()
+    await ws.close()
+  }
+})
+
+it.each([false, true])(
+  'checks the session once for a projected stat (install observer=%s)',
+  async (install) => {
+    const vfs = new SparseVFS()
+    const ws = new Workspace({ '/m': vfs })
+    const seen: (number | null)[] = []
+    const observer: Policy = {
+      postVfs(ctx) {
+        if (
+          ctx.call.name === 'stat' &&
+          ctx.path.virtual === '/m/empty' &&
+          ctx.result instanceof FileStat
+        )
+          seen.push(ctx.result.nlink)
+        return null
+      },
+    }
+    let checks = 0
+    const dormant: Policy & SessionScopedMixin = {
+      [SESSION_SCOPED]: true,
+      async wantsFor(method) {
+        if (method === 'postVfs' && vfs.stats.at(-1)?.[1] === BASIC) {
+          checks++
+          if (install && checks === 1) {
+            // Add an observer while this scope check is suspended.
+            await Promise.resolve().then(() => {
+              ws.policies.add(observer)
+            })
+          }
+        }
+        return false
+      },
+      postVfs() {
+        return null
+      },
+    }
+    ws.policies.add(dormant)
+    try {
+      const result = await ws.shell('stat -c %n /m/empty')
+      expect([result.exitCode, result.stdoutText]).toEqual([0, '/m/empty\n'])
+      expect(checks).toBe(1)
+      expect(seen).toEqual(install ? [3] : [])
+      const expected: [string, MetadataFields][] = [['empty', BASIC]]
+      if (install) expected.push(['empty', MetadataFields.ALL])
+      expect(vfs.stats).toEqual(expected)
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+it('falls back only for an omitted metadata batch path', async () => {
+  const batches: [number | undefined, MetadataFields][] = []
+  class Batched extends SparseVFS {
+    override async *readMany(
+      paths: readonly PathSpec[],
+      {
+        firstLines,
+        metadataFields = MetadataFields.ALL,
+      }: { firstLines?: number; metadataFields?: MetadataFields },
+    ) {
+      batches.push([firstLines, metadataFields])
+      await Promise.resolve()
+      for (const path of [...paths].reverse()) {
+        if (path.vfsPath && path.vfsPath !== 'large') {
+          yield { path, data: new Uint8Array(), stat: this.file(path.vfsPath, metadataFields) }
+        }
+      }
+    }
+  }
+  const vfs = new Batched()
+  const ws = new Workspace({ '/m': vfs })
+  try {
+    const result = await ws.shell('stat -c %s /m/empty /m/large /m/unknown /m/empty')
+    expect([result.exitCode, result.stdoutText]).toEqual([0, '0\n12\n-\n0\n'])
+    const fields = MetadataFields.BASIC | MetadataFields.SIZE
+    expect(batches).toEqual([[0, fields]])
+    expect(vfs.stats).toEqual([['large', fields]])
   } finally {
     await ws.close()
   }

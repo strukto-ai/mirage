@@ -16,9 +16,9 @@ import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
 import type { GwsState } from '../store/state.ts'
 import type { CalendarEntry, CalendarEvent } from '../store/types.ts'
-import { asObj, asObjArr, asStr } from '../wire/json.ts'
+import { asObj, asObjArr, asStr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError, isReply, noContent, ok } from '../wire/reply.ts'
+import { googleError, invalidArgument, isReply, noContent, ok } from '../wire/reply.ts'
 import {
   calendarOr404,
   detailsOf,
@@ -54,7 +54,7 @@ function createEvent(ctx: GwsCtx): Reply {
   // in the account.
   const pinned = asStr(body.id)
   if (pinned !== undefined && !isEventId(pinned)) {
-    return googleError(400, 'Invalid resource id value.', 'INVALID_ARGUMENT')
+    return invalidArgument('Invalid resource id value.')
   }
   if (pinned !== undefined && eventIdTaken(ctx.db, pinned)) {
     return googleError(409, 'The requested identifier already exists.', 'ALREADY_EXISTS')
@@ -83,10 +83,8 @@ function withEvent(
 // What a patch leaves of a field: an object keeps the keys the patch does not
 // name and loses the ones it sets to null; a list or a value is replaced.
 function patched(held: JsonValue | undefined, sent: JsonValue): JsonValue {
-  const plain = (value: JsonValue | undefined): value is JsonObj =>
-    typeof value === 'object' && value !== null && !Array.isArray(value)
-  if (!plain(sent)) return sent
-  const kept: JsonObj = plain(held) ? { ...held } : {}
+  if (!isObj(sent)) return sent
+  const kept: JsonObj = { ...asObj(held) }
   for (const [key, value] of Object.entries(sent)) {
     if (value === null) delete kept[key]
     else kept[key] = patched(kept[key], value)
@@ -138,7 +136,7 @@ function patchCalendar(ctx: GwsCtx): Reply {
   const summary = asStr(body.summary)
   const timeZone = asStr(body.timeZone)
   if (timeZone !== undefined && !isIanaZone(timeZone)) {
-    return googleError(400, 'Bad Request', 'INVALID_ARGUMENT')
+    return invalidArgument('Bad Request')
   }
   if (summary !== undefined) cal.summary = summary
   if (timeZone !== undefined) cal.timeZone = timeZone

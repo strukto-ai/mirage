@@ -43,8 +43,7 @@ async def _follow_gitfile(vfs: Files, gitfile: PathSpec) -> PathSpec:
     A ``.git`` that is a file rather than a directory holds one
     ``gitdir: <path>`` line. git writes one for every linked worktree
     (``git worktree add``) and every submodule, so the real git
-    directory sits outside the tree being worked in, and reading the
-    file as if it were a directory is how this used to fail.
+    directory sits outside the tree being worked in.
 
     Args:
         vfs (Files): the session's files.

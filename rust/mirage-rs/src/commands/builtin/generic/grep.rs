@@ -75,11 +75,11 @@ struct Config {
 }
 
 impl Config {
-    // Legacy files_containing receives grep's -w request even in the C
+    // files_containing receives grep's -w request even in the C
     // locale. A grouped index can use Unicode tokens, which would miss
     // NEEDLE in NEEDLEſ. Use substrings there, including on a decline.
     fn can_use_word_index(&self) -> bool {
-        self.utf8 || self.line || self.lookup == Lookup::Legacy
+        self.utf8 || self.line || self.lookup == Lookup::Containing
     }
 
     fn summary(&self) -> bool {
@@ -451,7 +451,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             .map(|pattern| std::str::from_utf8(pattern).ok())
             .collect::<Option<Vec<_>>>()
             .and_then(|patterns| {
-                SearchHints::legacy_words(
+                SearchHints::containing_words(
                     patterns,
                     config.syntax == Syntax::Fixed,
                     true,
@@ -462,8 +462,10 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     } else {
         None
     };
-    let legacy = words.or_else(|| SearchHints::substrings(compiled.needles?, config.ignore_case));
-    let search = SearchMetadata::for_index(compiled.grouped, legacy, config.can_use_word_index());
+    let containing =
+        words.or_else(|| SearchHints::substrings(compiled.needles?, config.ignore_case));
+    let search =
+        SearchMetadata::for_index(compiled.grouped, containing, config.can_use_word_index());
     let mut stderr = Vec::new();
     for warning in compiled.warnings {
         stderr.extend_from_slice(b"grep: warning: ");
@@ -1277,7 +1279,7 @@ mod tests {
                 "lookup": "grouped",
             });
             let hints = metadata(config);
-            assert_eq!(hints["legacy"], Value::Null);
+            assert_eq!(hints["containing"], Value::Null);
             assert_eq!(
                 hints["grouped"],
                 json!({"texts": terms, "whole_word": false, "ignore_case": true}),
@@ -1304,24 +1306,24 @@ mod tests {
         let word = json!({"texts": ["alpha"], "whole_word": true, "ignore_case": true});
         assert_eq!(
             metadata(config.clone()),
-            json!({"grouped":null, "legacy":substring})
+            json!({"grouped":null, "containing":substring})
         );
         config["word"] = json!(true);
         assert_eq!(
             metadata(config.clone()),
-            json!({"grouped":word, "legacy":substring})
+            json!({"grouped":word, "containing":substring})
         );
         config["patterns"] = json!(["ALPHA", "alpha"]);
         config["syntax"] = json!("fixed");
-        assert_eq!(metadata(config), json!({"grouped":null, "legacy":word}));
+        assert_eq!(metadata(config), json!({"grouped":null, "containing":word}));
     }
 
     #[test]
     fn grep_word_hints_respect_the_index_contract() {
         for (lookup, text, utf8, whole) in [
-            ("legacy", "NEEDLE", false, true),
+            ("containing", "NEEDLE", false, true),
             ("grouped", "NEEDLE", false, false),
-            ("legacy", "foo!", false, false),
+            ("containing", "foo!", false, false),
             ("grouped", "foo!", true, false),
             ("grouped", "alpha", true, true),
         ] {
@@ -1329,13 +1331,13 @@ mod tests {
                 "patterns":[text], "syntax":"fixed", "word":true,
                 "ignore_case":true, "utf8":utf8, "lookup":lookup,
             }));
-            assert_eq!(hints["legacy"]["whole_word"], whole, "{lookup} {text}");
+            assert_eq!(hints["containing"]["whole_word"], whole, "{lookup} {text}");
             assert_eq!(hints["grouped"], Value::Null);
         }
     }
 
     #[test]
-    fn grep_hints_keep_legacy_substrings_conservative() {
+    fn grep_hints_keep_containing_substrings_conservative() {
         let mut config = json!({
             "patterns": ["alpha[0-9]"],
             "syntax": "extended",
@@ -1349,7 +1351,7 @@ mod tests {
             metadata(config.clone()),
             json!({
                 "grouped": null,
-                "legacy": {"texts": ["alpha"], "whole_word": false, "ignore_case": true}
+                "containing": {"texts": ["alpha"], "whole_word": false, "ignore_case": true}
             })
         );
         for pattern in ["alpha|", "alpha|a.", "ÿÿ|alpha", "alpha|a*"] {
@@ -1365,13 +1367,13 @@ mod tests {
             metadata(config.clone()),
             json!({
                 "grouped": null,
-                "legacy": {"texts": ["go"], "whole_word": true, "ignore_case": true}
+                "containing": {"texts": ["go"], "whole_word": true, "ignore_case": true}
             })
         );
         config["syntax"] = json!("perl");
         config["patterns"] = json!(["alpha(?=!)"]);
         assert_eq!(
-            metadata(config)["legacy"],
+            metadata(config)["containing"],
             json!({"texts": ["alpha"], "whole_word": false, "ignore_case": true})
         );
     }

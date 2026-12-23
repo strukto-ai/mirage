@@ -67,7 +67,7 @@ import {
 } from './http.ts'
 import { base64Bytes, recordCommit, writeFile } from './contents.ts'
 import { rebuildOnPush } from './pages.ts'
-import { count, first, insert, remove, stripSlash, update } from '../../engine/index.ts'
+import { count, first, insert, isObject, remove, stripSlash, update } from '../../engine/index.ts'
 import type { GithubCommit } from './rows.ts'
 
 // A blob is written on its own, before any tree names it, which is how a
@@ -148,8 +148,8 @@ const createTree = withRepo(async (ctx, repo) => {
         }
       : subtreeOf(named, named.at)
   for (const raw of entries) {
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue
-    const entry = raw as Record<string, unknown>
+    if (!isObject(raw)) continue
+    const entry: Record<string, unknown> = raw
     const path = stripSlash(String(entry.path ?? ''))
     if (path === '') continue
     if ('sha' in entry && entry.sha === null) {

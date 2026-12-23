@@ -92,9 +92,13 @@ export interface Issue {
   title: string | null
   description: string | null
   priority: number | null
+  estimate: number | null
   url: string | null
   createdAt: string | null
   updatedAt: string | null
+  startedAt: string | null
+  completedAt: string | null
+  canceledAt: string | null
   stateId: string | null
   projectId: string | null
   cycleId: string | null
@@ -124,7 +128,6 @@ export interface IssueRelation {
   issueId: string
   relatedIssueId: string
   type: string
-  previousStateId: string | null
   seq: number
 }
 

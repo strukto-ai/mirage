@@ -36,14 +36,14 @@ const SearchHints = z.object({
 })
 const HINTS = z.object({
   grouped: SearchHints.nullable(),
-  legacy: SearchHints.nullable(),
+  containing: SearchHints.nullable(),
   outer_ignore_case: z.boolean().nullish(),
 })
 const DEC = new TextDecoder()
 export type SearchHints = z.infer<typeof SearchHints>
 export type CompiledHints = z.infer<typeof HINTS>
 
-export type SearchLookup = 'none' | 'legacy' | 'grouped'
+export type SearchLookup = 'none' | 'containing' | 'grouped'
 
 export interface SearchOriginals {
   readonly patterns: readonly string[]

@@ -22,16 +22,18 @@ from mirage.context import reset_caller, set_current_session
 from mirage.policy import Action, Policy
 from mirage.policy.types import VfsContext
 from mirage.types import (
+    Effect,
     FileStat,
     FileType,
     HiddenPaths,
     PathSpec,
+    Target,
+    VfsCall,
     Visibility,
 )
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import call_names, declared, declared_calls, vfs_call
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.types import Effect, Target, VfsCall
 from mirage.workspace.mount import MountEntry
 from mirage.workspace.session import SessionState
 from tests.fixtures.vfs_io import served

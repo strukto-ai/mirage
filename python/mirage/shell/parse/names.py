@@ -339,7 +339,7 @@ def arith_reads(node: TSNodeLike) -> frozenset[str]:
     Arithmetic resolution recurses through values (``name=TOKEN;
     $((name))`` reads TOKEN), so these names are the ones whose stored
     values a fill plan must chase. The contexts mirror where the
-    executor calls ``evaluate_arith``: ``$((...))`` and ``$[...]``
+    executor calls ``session_arith``: ``$((...))`` and ``$[...]``
     expansions, the ``((...))`` command, a c-style for's header, a
     subscript's index, a ``${v:offset:length}`` offset, the ``[[``
     numeric comparators, and ``let``'s operands. ``test``/``[`` are

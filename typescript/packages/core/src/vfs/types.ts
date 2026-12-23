@@ -2,9 +2,7 @@ import type { Accessor } from '../accessor/base.ts'
 import type { IndexCacheStore } from '../cache/index/store.ts'
 import type { CLI } from '../commands/cli/types.ts'
 import type { Command } from '../commands/config.ts'
-import type { FileStat, PathSpec, SearchQuery } from '../types.ts'
-
-export { Effect, Target, type VfsCall } from '../types.ts'
+import type { FileStat, MetadataFields, PathSpec, SearchQuery } from '../types.ts'
 
 /** The two registration forms a backend hands to a mount. */
 export type MountCommand = Command | CLI
@@ -48,6 +46,8 @@ export interface Handed {
   /** Check a verified remaining byte count before fetching more of a direct copy.
    * May throw to stop the transfer. Mirrors Python's check_remaining. */
   readonly checkRemaining?: (remaining: number) => void
+  /** Requested stat or listing fields. Omission requests ordinary full metadata. */
+  readonly metadataFields?: MetadataFields
 }
 
 /**
@@ -109,20 +109,16 @@ export interface ConfigState<C> {
 /**
  * The two keys the snapshot machinery reads out of a VFS's state.
  *
- * `type` is the registry name, and it is what rebuilds the VFS:
- * Python's `_vfs_class_for` looks it up in the registry first and
- * only falls back to the mount's `vfs_class` import path when it
- * misses. `config` is what `vfsStateRequiresOverride` scans for the
+ * `type` is the registry name, which rebuilds a VFS whose mount recorded
+ * no `vfs_ref`. `config` is what `vfsStateRequiresOverride` scans for the
  * `<REDACTED>` marker, which is what makes load demand a fresh config
  * instead of silently substituting an empty mount.
  *
- * This lived as a private interface in `workspace/snapshot/types.ts`,
- * where `VFSState` still widens it with each backend's own keys; it
- * moved here so the `BaseVFS` contract and the snapshot format name
- * one shape rather than two identical ones. Python needs no such type —
- * `get_state` is annotated `dict[str, Any]` — but a TS interface is not
- * assignable to `Record<string, unknown>` (no implicit index signature),
- * so the literal twin would reject every named `XVFSState`.
+ * `VFSState` in `workspace/snapshot/types.ts` widens it with each
+ * backend's own keys. Python needs no such type, since `get_state` is
+ * annotated `dict[str, Any]`; a TS interface is not assignable to
+ * `Record<string, unknown>` (no implicit index signature), so the literal
+ * twin would reject every named `XVFSState`.
  */
 export interface VFSStateBase {
   type: string

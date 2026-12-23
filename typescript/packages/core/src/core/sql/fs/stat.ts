@@ -13,14 +13,21 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SqlAccessor } from '../../../accessor/sql.ts'
-import type { FileStat, PathSpec } from '../../../types.ts'
+import { MetadataFields, type FileStat, type PathSpec } from '../../../types.ts'
 import { inodeStat, subdirCounts, syncAttrs } from '../inode.ts'
 import { found, walk } from '../path.ts'
 
-export async function stat(accessor: SqlAccessor, path: PathSpec): Promise<FileStat> {
+export async function stat(
+  accessor: SqlAccessor,
+  path: PathSpec,
+  metadataFields: MetadataFields = MetadataFields.ALL,
+): Promise<FileStat> {
   const w = await walk(accessor, path)
   const node = found(w, path)
-  const counts = await subdirCounts(accessor, [node])
+  const subdirs =
+    (metadataFields & MetadataFields.NLINK) !== 0
+      ? ((await subdirCounts(accessor, [node])).get(node.ino) ?? 0)
+      : null
   const attrs = await syncAttrs(accessor, [node])
-  return inodeStat(w.p, node, counts.get(node.ino) ?? 0, attrs.get(node.ino) ?? null)
+  return inodeStat(w.p, node, subdirs, attrs.get(node.ino) ?? null)
 }

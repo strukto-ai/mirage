@@ -15,6 +15,7 @@
 import { apiRequest, apiStream } from '../api/client.ts'
 import type { HfAccountAccessor } from '../../accessor/hf_hub.ts'
 import type { ApiResponse, RetryPolicy } from '../api/client.ts'
+import { percentEncoded } from '../../utils/encoding.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
 import { API_SEGMENTS, MAX_RETRIES, RESOLVE_SEGMENTS, RETRY_STATUSES } from './constants.ts'
 import { lstripSlash, rstripSlash } from '../../utils/slash.ts'
@@ -105,15 +106,10 @@ export function apiUrl(endpoint: string, repoType: string, repoId: string, suffi
  * A git ref may hold a slash (`feature/foo`, `refs/pr/1`), and every Hub
  * route reads the segment after the verb as the whole revision, so an
  * unencoded one splits: `/tree/feature/foo` names revision `feature` and
- * subtree `foo`. The extra replace is what makes this identical to
- * python's `quote(revision, safe="")`, which encodes the four characters
- * `encodeURIComponent` leaves alone.
+ * subtree `foo`.
  */
 export function revSegment(revision: string): string {
-  return encodeURIComponent(revision).replace(
-    /[!'()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
+  return percentEncoded(revision)
 }
 
 /**

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { currentRequest, inRequest, withinRequest } from './request.ts'
+import { currentRequest, inRequest, RequestClients, withinRequest } from './request.ts'
 
 describe('withinRequest', () => {
   it('binds a request of its own when none is bound', async () => {
@@ -31,5 +31,45 @@ describe('withinRequest', () => {
       const outer = currentRequest()
       expect(await withinRequest(() => Promise.resolve(currentRequest()))).toBe(outer)
     })
+  })
+})
+
+describe('RequestClients', () => {
+  it('shares one client outside a request and keeps one per request', async () => {
+    const clients = new RequestClients<number>()
+    let opened = 0
+    const open = (): Promise<number> => Promise.resolve((opened += 1))
+    const twice = async (): Promise<number[]> => [await clients.get(open), await clients.get(open)]
+    expect(await twice()).toEqual([1, 1])
+    expect(await inRequest(twice)).toEqual([2, 2])
+    expect(await inRequest(twice)).toEqual([3, 3])
+    expect(await twice()).toEqual([1, 1])
+  })
+
+  it('opens again once a client failed to open or was dropped', async () => {
+    const clients = new RequestClients<string>()
+    await expect(clients.get(() => Promise.reject(new Error('refused')))).rejects.toThrow('refused')
+    let lost = (): void => undefined
+    const first = await clients.get((drop) => {
+      lost = drop
+      return Promise.resolve('first')
+    })
+    expect(first).toBe('first')
+    lost()
+    expect(await clients.get(() => Promise.resolve('second'))).toBe('second')
+    // The first client's late failure leaves the one that replaced it.
+    lost()
+    expect(await clients.get(() => Promise.resolve('third'))).toBe('second')
+  })
+
+  it('takes the client to close and forgets the rest', async () => {
+    const clients = new RequestClients<string>()
+    expect(clients.take()).toBeNull()
+    await clients.get(() => Promise.resolve('shared'))
+    await inRequest(async () => {
+      await clients.get(() => Promise.resolve('own'))
+      expect(await clients.take()).toBe('own')
+    })
+    expect(clients.take()).toBeNull()
   })
 })

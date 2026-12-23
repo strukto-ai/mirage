@@ -41,22 +41,17 @@ export const FIELD_NORMALIZERS = z.registry<FieldNormalizer>()
  *
  * Every registry entry calls this with its backend's schema, so a config
  * that reaches a VFS has been checked the way pydantic checks the python
- * twin on construction. It used to be `normalizeFields` alone in 56 of 60
- * normalizers, which let `bucket: 123`, `timeout: "abc"` and a Google
- * config naming no credential at all reach their clients unrefused, and
- * left every requiredness rule in these schemas unreachable from the mount
- * path -- `GitHubConfigSchema` required `owner` and nothing ever asked it.
- * The renames come from the schema's {@link FIELD_NORMALIZERS} entry.
+ * twin on construction. The renames come from the schema's
+ * {@link FIELD_NORMALIZERS} entry.
  *
  * Unknown keys are refused, as every python config refuses them with
- * `extra="forbid"`: they used to be stripped, so a typo'd `team_idz` built
- * a mount that exposed every team, with no error on either side. The check
- * runs on the input before the renames, so a snake_case spelling of a
- * declared field is known and an unknown key is named as the block wrote
- * it. A callable a config carries (a token provider, a refresh hook) must
- * be declared in the schema through `secretSchema(z.custom(...))` or it is
- * an unknown key too -- the declaration is also what keeps it out of
- * snapshot state.
+ * `extra="forbid"`: stripped, a typo'd `team_idz` would build a mount that
+ * exposes every team. The check runs on the input before the renames, so a
+ * snake_case spelling of a declared field is known and an unknown key is
+ * named as the block wrote it. A callable a config carries (a token
+ * provider, a refresh hook) must be declared in the schema through
+ * `secretSchema(z.custom(...))` or it is an unknown key too -- the
+ * declaration is also what keeps it out of snapshot state.
  */
 export function parseConfigWithSchema<T extends ZodRawShape>(
   schema: ZodObject<T>,
@@ -138,15 +133,6 @@ export function refuseRepeatedFields(input: Record<string, unknown>): void {
   if (issues.length > 0) throw new z.ZodError(issues)
 }
 
-/** A string field trimmed, refused when nothing is left. */
-export function normalizeNonEmpty(value: string, field: string): string {
-  const normalized = value.trim()
-  if (normalized === '') {
-    throw new Error(`${field} cannot be empty`)
-  }
-  return normalized
-}
-
 export function redactedConfigDump<S extends ZodObject>(
   schema: S,
   config: unknown,
@@ -171,9 +157,8 @@ export function hasRedactedSecret(value: unknown): boolean {
  * state at all — which in TypeScript is true of every config-backed
  * backend, because `buildMountArgs` substitutes a `RAMVFS` for any
  * mount it was not given (`snapshot/state.ts`). Python instead
- * reconstructs the class from `vfs_state["type"]` via its registry
- * (`_vfs_class_for`), so the field is inert there and only four of
- * its VFS classes bother to write it; TypeScript has to read it or a live
+ * reconstructs the class (`_saved_class`), so only the VFS classes it
+ * cannot rebuild write the field; TypeScript has to read it or a live
  * database mount comes back as an empty directory.
  *
  * The lasting fix is to give `buildMountArgs` a VFS factory, which

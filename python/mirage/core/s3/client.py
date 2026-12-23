@@ -154,11 +154,11 @@ def create_s3_client(config: S3Config) -> AbstractAsyncContextManager[Any]:
 async def closing_body(body: Any) -> AsyncIterator[Any]:
     """Yield a streaming body and release it however that body can be released.
 
-    The client outlives a single operation now that it is cached on the
-    accessor, so a read that raises or is cancelled before EOF no longer has
-    its connection reclaimed by the client closing. Each caller has to hand
-    the pool slot back itself, or a few transport failures exhaust the pool
-    and every later operation blocks waiting for a connection.
+    The client is cached on the accessor and outlives an operation, so
+    nothing reclaims the connection of a read that raises or is cancelled
+    before EOF. Each caller has to hand the pool slot back itself, or a few
+    transport failures exhaust the pool and every later operation blocks
+    waiting for a connection.
 
     Args:
         body (Any): the response body, which may be an async context manager

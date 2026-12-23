@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.shell.errors import ExitSignal
 from mirage.workspace.executor.builtins.shift import handle_shift
 from mirage.workspace.session.session import SessionState

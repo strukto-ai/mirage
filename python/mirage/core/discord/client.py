@@ -28,7 +28,7 @@ from mirage.core.api.client import (
     api_request,
     status_error,
 )
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
 from mirage.core.discord.constants import (
     DISCORD_API,
     GONE_STATUS,
@@ -82,11 +82,7 @@ def _discord_error(
         return status_error(resp, body)
     if retried:
         return ApiError(f"Rate limited after {MAX_RETRIES} retries", 429)
-    try:
-        data = json.loads(body)
-    except ValueError:
-        data = None
-    retry = data.get("retry_after", 1) if isinstance(data, dict) else 1
+    retry = error_body(body).get("retry_after", 1)
     return ApiError(f"Rate limited, retry after {retry}s", 429)
 
 

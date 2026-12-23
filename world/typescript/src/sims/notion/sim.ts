@@ -31,9 +31,8 @@ export const notionSim: Sim = {
     users: 'NotionUser',
   },
   // The token both the conformance runner and the MCP parity run authenticate
-  // with. A bare start therefore serves the fixture under the same name the
-  // sim this replaces seeded at startup; the battery resets to a per-run
-  // tenant on top of it.
+  // with. A bare start therefore serves the fixture under that name; the
+  // battery resets to a per-run tenant on top of it.
   defaultTenants: ['integ-test'],
   // Notion cannot tell an unknown token from a malformed one, and says the
   // same thing about both, so this is word for word what `unauthorized`

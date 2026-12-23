@@ -32,7 +32,7 @@ async def test_cold_misses_leave_no_locks_and_wait_for_a_queued_write():
     cache = RAMFileCacheStore()
     for i in range(100):
         assert await cache.get(f"/missing/{i}") is None
-    assert not cache._key_locks
+    assert not cache._key_lock._locks
     async with cache._key_lock.with_lock("/a"):
         writer = owned_task(cache.set("/a", b"data"))
         reader = owned_task(cache.get("/a"))
@@ -55,7 +55,7 @@ async def test_removal_releases_bytes_metadata_and_locks(clear):
         await cache.remove("/a")
     assert not cache._store.files
     assert not cache._entries
-    assert not cache._key_locks
+    assert not cache._key_lock._locks
     assert cache.cache_size == 0
 
 
@@ -72,7 +72,7 @@ async def test_eviction_rechecks_the_oldest_key_after_a_queued_read():
     await write
     assert await cache.sizes(["/a", "/b", "/c", "/d"]) == [1, None, None, 2]
     assert cache.cache_size == 3
-    assert not cache._key_locks
+    assert not cache._key_lock._locks
 
 
 @pytest.mark.asyncio
@@ -135,7 +135,7 @@ async def test_cancelled_eviction_leaves_the_cache_within_its_limit():
             await write
     assert cache.cache_size == 1
     assert await cache.sizes(["/a", "/b"]) == [1, None]
-    assert not cache._key_locks
+    assert not cache._key_lock._locks
 
 
 @pytest.mark.asyncio
@@ -369,29 +369,12 @@ async def test_a_tokenless_entry_answers_no_whatever_it_is_asked(remote):
 
 
 @pytest.mark.asyncio
-async def test_is_unbounded_distinguishes_absent_from_boundless():
-    """One question, not `exists` plus a ttl lookup.
-
-    A warm bounded read asks this on every serve, so it costs one store
-    round trip; and a missing entry must answer False rather than reading
-    as unbounded, or the gate would evict nothing and refuse everything.
-    """
-    cache = RAMFileCacheStore()
-    assert await cache.is_unbounded("/absent") is False
-    await cache.set("/no-bound", b"x")
-    assert await cache.is_unbounded("/no-bound") is True
-    await cache.set("/bounded", b"x", ttl=30)
-    assert await cache.is_unbounded("/bounded") is False
-
-
-@pytest.mark.asyncio
 async def test_a_version_kept_without_bytes_is_never_read():
     cache = RAMFileCacheStore()
     await cache.keep_fingerprints({"/a": "v1"})
     assert not await cache.exists("/a")
     assert await cache.get("/a") is None
     assert not await cache.is_fresh("/a", "v1")
-    assert not await cache.is_unbounded("/a")
     assert (await cache.fingerprints(["/a"]))[0] == "v1"
     await cache.set("/a", b"read", fingerprint="v1")
     assert await cache.get("/a") == b"read"
@@ -482,7 +465,7 @@ async def test_ttl_boundary_is_exact_on_the_store_clock():
     assert await cache.exists("/f.txt") is False
     assert await cache.get("/f.txt") is None
     assert cache.cache_size == 0
-    assert not cache._key_locks
+    assert not cache._key_lock._locks
 
 
 @pytest.mark.asyncio

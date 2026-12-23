@@ -15,7 +15,7 @@
 from collections.abc import Mapping
 
 from mirage.core.openapi.constants import FORM_MEDIA
-from mirage.core.render.json import compact_json_text
+from mirage.core.render.json import value_text
 from mirage.types import JsonValue
 
 
@@ -28,16 +28,6 @@ def is_form(media: str | None) -> bool:
     return (
         media is not None and media.split(";")[0].strip().lower() == FORM_MEDIA
     )
-
-
-def scalar(value: JsonValue) -> str:
-    """One value as a query, header or form string: a string as it is,
-    anything else as compact JSON (``true``, ``3``).
-
-    Args:
-        value (JsonValue): the value.
-    """
-    return value if isinstance(value, str) else compact_json_text(value)
 
 
 def form_pairs(
@@ -68,4 +58,4 @@ def _entries_of(key: str, value: JsonValue) -> list[tuple[str, str]]:
             for index, item in enumerate(value)
             for pair in _entries_of(f"{key}[{index}]", item)
         ]
-    return [(key, scalar(value))]
+    return [(key, value_text(value))]

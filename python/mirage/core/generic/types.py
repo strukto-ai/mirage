@@ -379,18 +379,11 @@ class Effects:
 
 @dataclass
 class FindArgs:
-    name: str | None = None
-    iname: str | None = None
-    path_pattern: str | None = None
-    type: str | None = None
+    tree: PredNode = TrueNode()
     min_size: int | None = None
     max_size: int | None = None
     mtime_min: float | None = None
     mtime_max: float | None = None
     maxdepth: int | None = None
     mindepth: int | None = None
-    name_exclude: str | None = None
-    or_names: list[str] | None = None
-    empty: bool = False
-    tree: PredNode | None = None
     depth_first: bool = False

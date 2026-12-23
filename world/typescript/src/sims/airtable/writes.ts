@@ -33,7 +33,6 @@ import {
   guard,
   invalidRequest,
   isId,
-  isObject,
   listParam,
   noFields,
   ok,
@@ -44,6 +43,7 @@ import {
   unknownField,
 } from './wire.ts'
 import type { JsonObject } from './wire.ts'
+import { arr, isObject } from '../../engine/index.ts'
 
 const ID_LETTERS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 
@@ -139,7 +139,7 @@ function seconds(now: string): string {
 }
 
 function linkIds(v: JsonValue | undefined): string[] {
-  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  return arr(v).filter((x): x is string => typeof x === 'string')
 }
 
 function touch(rec: RecordRow, now: string): void {

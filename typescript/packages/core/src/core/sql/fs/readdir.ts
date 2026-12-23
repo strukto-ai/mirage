@@ -14,7 +14,7 @@
 
 import type { SqlAccessor } from '../../../accessor/sql.ts'
 import { memoryRoom } from '../../../io/memory.ts'
-import { DirListing, type FileStat, type PathSpec } from '../../../types.ts'
+import { DirListing, MetadataFields, type FileStat, type PathSpec } from '../../../types.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import type { SqlRow } from '../../../vfs/sql/types.ts'
@@ -68,11 +68,12 @@ export async function readdir(
     if (child !== null) entries.push([String(row.name), child])
   }
   const prefix = under(w.p)
+  const links = ((options?.metadataFields ?? MetadataFields.ALL) & MetadataFields.NLINK) !== 0
   if (options !== undefined && (options.remainingDepth ?? 1) > 1 && path.pattern === null) {
     const seeds = await seedListings(accessor, entries, options)
     if (seeds.size > 0) {
       try {
-        return await listingStats(accessor, prefix, entries, seeds)
+        return await listingStats(accessor, prefix, entries, seeds, links)
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') throw err
         logger.debug?.(
@@ -81,7 +82,7 @@ export async function readdir(
       }
     }
   }
-  return listingStats(accessor, prefix, entries, new Map())
+  return listingStats(accessor, prefix, entries, new Map(), links)
 }
 
 async function listingStats(
@@ -89,16 +90,22 @@ async function listingStats(
   prefix: string,
   entries: [string, Inode][],
   seeds: Map<string, [string, Inode][]>,
+  links: boolean,
 ): Promise<FileStat[] | DirListing> {
   const nodes = entries.map(([, child]) => child)
   for (const children of seeds.values()) for (const [, child] of children) nodes.push(child)
-  const counts = await subdirCounts(accessor, nodes)
+  const counts = links ? await subdirCounts(accessor, nodes) : null
   const attrs = await syncAttrs(accessor, nodes)
   const stats = (folder: string, listing: [string, Inode][]): FileStat[] =>
     listing
       .sort(([a], [b]) => compareCodePoints(a, b))
       .map(([name, child]) =>
-        inodeStat(folder + name, child, counts.get(child.ino) ?? 0, attrs.get(child.ino) ?? null),
+        inodeStat(
+          folder + name,
+          child,
+          counts === null ? null : (counts.get(child.ino) ?? 0),
+          attrs.get(child.ino) ?? null,
+        ),
       )
   const root = stats(prefix, entries)
   if (seeds.size === 0) return root

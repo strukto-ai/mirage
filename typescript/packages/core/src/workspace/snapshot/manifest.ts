@@ -43,13 +43,12 @@ export function splitManifestAndBlobs(
   state: JsonObject,
 ): [JsonObject, Record<string, Uint8Array | string>] {
   const archive = new BlobAllocator()
-  const cache = (state[StateKey.CACHE] as JsonObject | undefined) ?? {}
-  const cacheEntries = (cache[CacheKey.ENTRIES] as JsonObject[] | undefined) ?? []
-  const jobs = (state[StateKey.JOBS] as JsonObject[] | undefined) ?? []
-  const mounts = (state[StateKey.MOUNTS] as JsonObject[] | undefined) ?? []
+  const cache = state[StateKey.CACHE] as JsonObject
+  const cacheEntries = cache[CacheKey.ENTRIES] as JsonObject[]
+  const jobs = state[StateKey.JOBS] as JsonObject[]
+  const mounts = state[StateKey.MOUNTS] as JsonObject[]
 
   const manifest: JsonObject = { ...state }
-  manifest[StateKey.HISTORY] ??= null
   manifest[StateKey.MOUNTS] = mounts.map((m) => mountToManifest(m, archive))
   manifest[StateKey.CACHE] = {
     ...cache,

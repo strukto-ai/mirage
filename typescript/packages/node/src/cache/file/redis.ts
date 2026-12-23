@@ -299,13 +299,6 @@ export class RedisFileCacheStore extends RedisVFS implements FileCacheMixin {
     return fp === remoteFingerprint
   }
 
-  async isUnbounded(key: string): Promise<boolean> {
-    // Redis answers this natively and distinguishes the two cases that
-    // matter: -1 is present with no expiry, -2 is absent.
-    const c = await this.cacheClient()
-    return (await c.ttl(this.dataKey(key))) === -1
-  }
-
   /**
    * Delete the data and meta keys of every entry under `prefix`.
    *

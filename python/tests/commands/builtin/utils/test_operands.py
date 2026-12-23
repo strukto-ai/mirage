@@ -23,6 +23,7 @@ from mirage.commands.builtin.utils.operands import (
     each_operand,
     in_order,
     mount_points,
+    names_output,
     normalized_read,
     operands_io,
     split_readable,
@@ -307,3 +308,13 @@ async def test_each_operand_raises_the_first_failure_in_operand_order():
     with pytest.raises(ValueError, match="first"):
         await each_operand([0, 1, 2], fn)
     assert cancelled.is_set()
+
+
+def test_names_output_counts_a_pattern_as_more_than_one_name():
+    one = PathSpec.from_str_path("/a")
+    glob = PathSpec(virtual="/a*", directory="/", vfs_path="a*", pattern="a*")
+    assert not names_output([])
+    assert not names_output([one])
+    assert not names_output(["a*"])
+    assert names_output([one, "b"])
+    assert names_output([glob])

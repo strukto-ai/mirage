@@ -42,11 +42,10 @@ from mirage.core.ssh.fs.unlink import unlink as _unlink
 from mirage.core.ssh.fs.write import write as _write
 from mirage.core.ssh.search import files_containing as _files_containing
 from mirage.io.types import ByteSource
-from mirage.types import CapacityResult, FileStat, PathSpec, VFSName
+from mirage.types import CapacityResult, Effect, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import vfs_call
 from mirage.vfs.ssh.config import SSHConfig
-from mirage.vfs.types import Effect
 
 
 class SSHVFS(BaseVFS):

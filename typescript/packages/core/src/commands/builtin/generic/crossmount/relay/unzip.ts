@@ -17,7 +17,8 @@ import { IOResult } from '../../../../../io/types.ts'
 import { Files } from '../../../../../workspace/files.ts'
 import { unzipGeneric } from '../../unzip.ts'
 import { crossOpts, fileStreamOp, flatScopes } from '../utils.ts'
-import type { CrossResult, DispatchFn } from '../types.ts'
+import type { CrossResult } from '../types.ts'
+import type { DispatchFn } from '../../../../../runtime/types.ts'
 import type { FlagValue } from '../../../../spec/types.ts'
 
 /**

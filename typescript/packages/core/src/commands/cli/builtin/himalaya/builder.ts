@@ -412,13 +412,13 @@ function base64Wrapped(data: Uint8Array): number[] {
   return out
 }
 
-function crlfNormalized(data: Uint8Array): number[] {
+export function crlfNormalized(data: Uint8Array): Uint8Array {
   const out: number[] = []
   data.forEach((byte, index) => {
     if (byte === 0x0a && (index === 0 || data[index - 1] !== 0x0d)) out.push(0x0d)
     out.push(byte)
   })
-  return out
+  return Uint8Array.from(out)
 }
 
 function encodedText(data: Uint8Array, isBody: boolean): number[] {

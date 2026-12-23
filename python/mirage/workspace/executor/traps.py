@@ -19,7 +19,7 @@ from mirage.context import current_caller, is_program_invocation, voice_name
 from mirage.execution.job.constants import IGNORED_SIGNALS
 from mirage.execution.process.handle import ProcessHandle
 from mirage.io import IOResult
-from mirage.io.errors import LineEnded
+from mirage.io.errors import LineEnded, PipeClosed
 from mirage.io.stream import async_chain
 from mirage.io.types import ByteSource, materialize
 from mirage.shell.barrier import BarrierPolicy, apply_barrier
@@ -34,7 +34,7 @@ from mirage.shell.constants import (
     SIGPIPE_STATUS,
     SIGSTOP,
 )
-from mirage.shell.errors import ExitSignal, PipeClosed, ReturnSignal
+from mirage.shell.errors import ExitSignal, ReturnSignal
 from mirage.shell.node_kind import NodeKind, node_kind
 from mirage.shell.types import NodeType as NT
 from mirage.shell.types import TSNodeLike

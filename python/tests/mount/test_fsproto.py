@@ -242,6 +242,22 @@ async def test_a_file_reads_whole_and_a_write_lands_by_its_release():
 
 
 @pytest.mark.asyncio
+async def test_a_release_that_fails_is_handed_to_the_next_sync_once():
+    ws, server, end, serving = await served(vfs=RAMVFS(capacity=20))
+    made = await end.call(
+        {"op": "create", "path": "/notes/big.bin", "mode": 0o644}
+    )
+    fh = made.head["fh"]
+    await end.call({"op": "write", "fh": fh, "offset": 0}, b"x" * 50)
+    released = await end.call({"op": "release", "fh": fh})
+    assert released.head["errno"] == "EDQUOT"
+    ((path, err),) = await server.sync()
+    assert (path, err.errno) == ("/notes/big.bin", errno.EDQUOT)
+    assert await server.sync() == []
+    await end.end(serving)
+
+
+@pytest.mark.asyncio
 async def test_a_read_only_open_carries_the_first_bytes_it_asks_for():
     ws, server, end, serving = await served()
     path = "/notes/plan.txt"

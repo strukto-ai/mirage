@@ -47,9 +47,9 @@ const QUOTE_ESCAPES = new Map<string, string>([
 // It sits directly under `commands/` because both halves of the tree need
 // it: every builtin that refuses a flag value, and the shared word-choice
 // renderer in `commands/spec/usage.ts`. A leaf beside `commands/errors.ts`
-// is reachable from `spec` and from `builtin` alike, where the old home
-// under `commands/builtin/utils/` would have made `spec` import `builtin`
-// -- the one direction nothing in this tree takes.
+// is reachable from `spec` and from `builtin` alike, where one under
+// `commands/builtin/utils/` would make `spec` import `builtin` -- the one
+// direction nothing in this tree takes.
 //
 // The rule is per byte, which is why this takes a byte view: a two-byte
 // character is two octal escapes (`expr '(' <e-acute>` names `\303\251`,

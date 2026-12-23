@@ -5,11 +5,11 @@
 use super::constants::MATCH_LEN_MAX;
 use super::encoder::{
     ALIGN_BITS, ALIGN_MASK, ALIGN_SIZE, DIST_MODEL_END, DIST_MODEL_START, DIST_STATES,
-    FULL_DISTANCES, LzmaEncoder, OPTS, REPS, dist_slot, dist_state, equal_run, is_literal_state,
+    FULL_DISTANCES, LzmaEncoder, OPTS, REPS, dist_slot, dist_state, is_literal_state,
     update_literal, update_long_rep, update_match, update_short_rep,
 };
 use super::range::{self, INFINITY_PRICE};
-use super::window::Window;
+use super::window::{Window, equal_run};
 
 const DIST_SLOT_BITS: u32 = 6;
 

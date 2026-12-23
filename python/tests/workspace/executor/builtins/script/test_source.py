@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

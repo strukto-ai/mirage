@@ -19,8 +19,26 @@ from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.generic_bind.search import search_binding
 from mirage.commands.config import Context
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import PathSpec
+from mirage.types import MetadataFields, PathSpec
+
+
+def _metadata_fields(flags: FlagView) -> MetadataFields:
+    if not flags.as_bool("files"):
+        return MetadataFields.ALL
+    fields = MetadataFields.BASIC
+    for name, value in flags.occurrences("max_filesize", "sort", "sortr"):
+        if name == "max_filesize":
+            fields |= MetadataFields.SIZE
+        elif value == "modified":
+            fields |= MetadataFields.MODIFIED
+        elif value == "accessed":
+            fields |= MetadataFields.ATIME
+        elif value not in ("path", "none"):
+            return MetadataFields.ALL
+    return fields
 
 
 async def rg(
@@ -29,7 +47,8 @@ async def rg(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    files = command_files(ctx, paths)
+    flags = FlagView(ctx.flags, spec=SPECS["rg"])
+    files = command_files(ctx, paths, metadata_fields=_metadata_fields(flags))
     if paths:
         paths = await files.resolve_glob(paths)
     return await search_binding(

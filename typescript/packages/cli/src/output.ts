@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { debuglog } from 'node:util'
 
 const logger = { debug: debuglog('mirage') }
@@ -22,6 +24,15 @@ export function emit<T = unknown>(obj: T, human?: (obj: T) => string): void {
     return
   }
   process.stdout.write(JSON.stringify(obj, null, 2) + '\n')
+}
+
+/**
+ * Write an answer's bytes to stdout as they arrive, as they are, so a big or
+ * binary one passes through whole. Mirrors Python's `write_body`.
+ */
+export async function writeBody(response: Response): Promise<void> {
+  if (response.body === null) return
+  await pipeline(Readable.fromWeb(response.body), process.stdout, { end: false })
 }
 
 /** The help of an `<id>` argument. */

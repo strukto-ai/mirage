@@ -5,7 +5,7 @@
 -- not read back insertion order.
 --
 -- A record's cells are ONE JSON object per record (`fields`), keyed by field
--- NAME in the fixture and rewritten to field ID by afterSeed, which is also
+-- NAME in the fixture and rewritten to field ID by afterRows, which is also
 -- where every fixture cell is validated against its field's type. Storing by
 -- id is what the vendor does; it keeps a cell attached to its field whatever
 -- the field is called, and it is the key both returnFieldsByFieldId and the
@@ -106,7 +106,7 @@ CREATE INDEX "AirtableView_tenant_tableId_idx" ON "AirtableView" ("tenant", "tab
 
 -- createdTime, modifiedTime and autoNumber are the record's own facts, which
 -- the createdTime, lastModifiedTime and autoNumber FIELDS render; a fixture
--- that omits the last two gets createdTime and seq + 1 from afterSeed.
+-- that omits the last two gets createdTime and seq + 1 from afterRows.
 CREATE TABLE "AirtableRecord" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,

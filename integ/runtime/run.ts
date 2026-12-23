@@ -893,7 +893,7 @@ class PathOnlyRAMVFS extends ShortcutRAMVFS {
   }
 }
 
-/** A complete index with no legacy file or line search shortcuts. */
+/** A complete index that answers no files_containing or lines_containing lookup. */
 class IndexedRAMVFS extends RAMVFS {
   override readonly searchCoversTree = true
   override readonly searchLimit: number | null

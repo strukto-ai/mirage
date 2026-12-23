@@ -1,5 +1,4 @@
 import type { PrintfKind } from '../../utils/stat_view.ts'
-export type { PrintfKind } from '../../utils/stat_view.ts'
 import type { FileStat } from '../../types.ts'
 
 /** find's row actions: -print, -print0, -ls and -delete. */
@@ -27,21 +26,20 @@ export interface FindEntry {
 
 export type ActionKind = RowActionKind | 'exec' | 'printf'
 
-// `-mtime`, `-newermt` and a resolved `-newer`: an inclusive epoch-second
-// window over the entry's modification time. Only a test in the top-level
-// `-a` chain also narrows the expression's flat window
-// (`FindExpr.mtimeMin`/`mtimeMax`), which is what a backend pushes down and
-// the generic post-filters with; the tree decides the rest, so a walk fetches
-// mtimes whenever the tree holds one of these. An entry whose mtime is
-// unknown passes here. The node also orders prunes: a `-prune` after it fires
-// only for a directory the test holds for, and one before it fires
-// regardless, as GNU orders them. A prune reached past an undecided test
-// still counts, the most a walk without that time can say.
 /**
  * `-mtime`, `-newermt` and a resolved `-newer`: an inclusive epoch-second
  * window over the entry's modification time, or over its access or
  * change time for `-atime`, `-ctime` and their minute twins (`field` `a`
  * or `c`, read from the entry's stat).
+ *
+ * Only a test in the top-level `-a` chain also narrows the expression's
+ * flat window (`FindExpr.mtimeMin`/`mtimeMax`), which is what a backend
+ * pushes down and the generic post-filters with; the tree decides the rest,
+ * so a walk fetches mtimes whenever the tree holds one of these. An entry
+ * whose mtime is unknown passes here. The node also orders prunes: a
+ * `-prune` after it fires only for a directory the test holds for, and one
+ * before it fires regardless, as GNU orders them. A prune reached past an
+ * undecided test still counts, the most a walk without that time can say.
  */
 export interface Mtime {
   op: 'mtime'
@@ -329,18 +327,11 @@ export interface Effects {
 
 /** What a find walk filters by: the expression's predicates, parsed. */
 export interface FindArgs {
-  name?: string | null
-  type?: string | null
+  tree: PredNode
   minSize?: number | null
   maxSize?: number | null
   maxDepth?: number | null
   minDepth?: number | null
-  nameExclude?: string | null
-  orNames?: string[] | null
-  iname?: string | null
-  pathPattern?: string | null
-  empty?: boolean | null
-  tree?: PredNode | null
   mtimeMin?: number | null
   mtimeMax?: number | null
   depthFirst?: boolean | null

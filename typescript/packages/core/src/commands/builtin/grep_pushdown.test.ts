@@ -25,7 +25,7 @@ it('rejects an incomplete query if any alternative is too short', () => {
   expect(searchTerms(['long', 'abc'])).toEqual(['long', 'abc'])
 })
 
-describe('legacy hints', () => {
+describe('containing hints', () => {
   it.each<[string, string, boolean, boolean, [string[], boolean] | null]>([
     ['ada\nbob', 'u', true, false, [['ada', 'bob'], true]],
     ['conn.*refused', '', false, false, [['refused'], false]],
@@ -46,10 +46,10 @@ describe('legacy hints', () => {
       { extended_regexp: true, word_regexp: w, ignore_case: i },
       specOf('grep'),
     )
-    const config = streamConfig(parseFlags(view), pattern, flags.includes('u'), 'legacy')
+    const config = streamConfig(parseFlags(view), pattern, flags.includes('u'), 'containing')
     const [stream] = await openGrep(config)
     try {
-      const hint = compiledHints(stream).legacy
+      const hint = compiledHints(stream).containing
       expect(hint === null ? null : [hint.texts, hint.whole_word]).toEqual(expected)
     } finally {
       stream.close()

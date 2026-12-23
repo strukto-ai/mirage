@@ -295,6 +295,15 @@ jobs:
         working-directory: typescript
         run: pnpm -r build
 
+      # The rest-* legs build core and node without server/cli; this flag makes
+      # missing dist, server/dist, or cli/dist fail loudly in the typecheck leg.
+      - name: Run Node packaging tests
+        if: matrix.typecheck
+        working-directory: typescript
+        env:
+          MIRAGE_REQUIRE_PACKAGED_DIST: "1"
+        run: pnpm --filter @struktoai/mirage-node exec vitest run tests/packaging.test.ts
+
       # --no-bail: this is now the only place integ's own
       # `tsc -p tsconfig.check.json` runs, and a bailing recursive run
       # aborts in packages/core before ever reaching ../integ.
@@ -475,6 +484,9 @@ jobs:
   # Merge hits for each source file across all shards and packages.
   coverage:
     needs: test
+    # The default condition also skips this job when `wasm`, which `test`
+    # needs, was skipped, as it is whenever its modules are cached.
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

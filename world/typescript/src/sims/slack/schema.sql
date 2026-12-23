@@ -44,6 +44,11 @@ CREATE TABLE "User" (
   "email" TEXT NOT NULL,
   "isBot" BOOLEAN NOT NULL DEFAULT false,
   "deleted" BOOLEAN NOT NULL DEFAULT false,
+  -- What Slack shows in place of the handle, `name`; empty when unset.
+  "displayName" TEXT,
+  -- An IANA zone, `Europe/London`; its label and offset are of the world's now.
+  "tz" TEXT,
+  "isAdmin" BOOLEAN NOT NULL DEFAULT false,
   "seq" INTEGER NOT NULL,
   PRIMARY KEY ("tenant", "id")
 );

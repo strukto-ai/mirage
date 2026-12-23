@@ -26,11 +26,12 @@ import type {
   FileSearchQuery,
   FileRead,
   FileStat,
+  MetadataFields,
   PathSpec,
   SearchQuery,
   SetAttrFields,
 } from '../types.ts'
-import { CapacityState, FileType, ListingVersion } from '../types.ts'
+import { CapacityState, Effect, FileType, ListingVersion, Target } from '../types.ts'
 import { methodName, vfsCall } from './call.ts'
 import type { StorageUsage } from './capacity.ts'
 import { UNSEARCHABLE, WALK_LIMIT } from './constants.ts'
@@ -38,12 +39,14 @@ import type { RedactedSchema } from './secrets.ts'
 import { redactedConfigDump } from './secrets.ts'
 import type {
   BatchStream,
+  ConfigState,
   FileSearchControls,
+  Handed,
   MountCommand,
+  ReadDirOptions,
   VFSStateBase,
   WriteResult,
 } from './types.ts'
-import { type ConfigState, Effect, type Handed, type ReadDirOptions, Target } from './types.ts'
 
 // The accessor a driver that brings none runs over: the default Python's
 // `BaseVFS.accessor` class attribute carries too, so a mount and a caller
@@ -113,7 +116,7 @@ export interface VFSOptions<A extends Accessor = Accessor> {
  *
  * - `readTree` lists every entry and its metadata below a directory.
  * - `searchFiles` finds possible content matches below a directory.
- * - `readMany` fetches bytes for paths the command already knows.
+ * - `readMany` batches metadata or bytes for known paths.
  * - `walkTree` streams `readTree`'s rows in a walk's order.
  *
  * A method marked `@vfsCall` is also reachable by name through the
@@ -426,6 +429,13 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return Promise.reject(enotsup(this.name, 'readdir', path))
   }
 
+  /** Opt in to metadataFields on stat and readdir for uncached walks.
+   * Always supply name and type. Preserve symlinks, errors and requested
+   * values (including unknowns). Return ordinary rows by default. */
+  supportsMetadataProjection(): boolean {
+    return false
+  }
+
   /**
    * Return null to require stat, or a version for a zero-TTL walk.
    * A sole writer can reuse rows that preserve stat metadata and errors
@@ -654,7 +664,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * implicit directory.
    * firstLines or lastLines requests just that many lines, preserving
    * line endings and counting a final unterminated line. `firstLines: 0`
-   * asks for each file's stat alone: a row without a stat answers nothing.
+   * asks for each file's stat alone. An opted-in provider can inspect
+   * metadataFields for this case. A row without a stat answers nothing.
    * `inlineBytes` is the batch's byte budget; rows past it are dropped and
    * read again. Set `boundedReadAhead` only if the hook can enforce that
    * limit before fetching bytes. A bounded hook can answer a whole file
@@ -664,7 +675,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   readMany(
     _paths: readonly PathSpec[],
-    _options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+    _options: {
+      firstLines?: number
+      lastLines?: number
+      inlineBytes?: number
+      metadataFields?: MetadataFields
+    },
   ): BatchStream<FileRead | MissingPathError> {
     return null
   }

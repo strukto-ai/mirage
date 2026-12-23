@@ -165,6 +165,14 @@ it('sorts undated headers last rather than raising', () => {
   expect(sortHeaders([undated, ...HEADERS], []).at(-1)).toBe(undated)
 })
 
+it('sorts a date in an unknown zone as UTC', () => {
+  const headers = [
+    { uid: '1', date: 'Mon, 02 Feb 2026 10:00:00 -0000' },
+    { uid: '2', date: 'Mon, 02 Feb 2026 12:00:00 +0000' },
+  ] as unknown as Headers
+  expect(uids(sortHeaders(headers, []))).toEqual(['2', '1'])
+})
+
 it('counts pages from one', () => {
   const items = [1, 2, 3, 4, 5]
   expect(pageSlice(items, 1, 2)).toEqual([1, 2])

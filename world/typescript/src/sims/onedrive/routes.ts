@@ -12,13 +12,22 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Router, rangeReply, route } from '../../engine/index.ts'
+import {
+  arr,
+  basename,
+  dirname,
+  headerOf,
+  obj,
+  Router,
+  rangeReply,
+  route,
+  wholeWordHit,
+} from '../../engine/index.ts'
 import type { Ctx, Handler, JsonValue, Route, Reply } from '../../engine/index.ts'
+import { badRequest, QueryError, type Json } from '../graph.ts'
 import { DEFAULT_DRIVE, DRIVE_BYTES, SITE_ID, SITE_NAME } from './config.ts'
 import {
   ConflictError,
-  QueryError,
-  badRequest,
   canonicalLinkParams,
   compareIsoTime,
   expandedVersions,
@@ -29,11 +38,11 @@ import {
   parseTop,
   pick,
   selected,
-  type Json,
   type Order,
 } from './odata.ts'
 import {
   childItems,
+  compareText,
   fileItem,
   folderItem,
   itemAt,
@@ -75,13 +84,10 @@ import {
 } from './store.ts'
 import type { Ctx0, SiteRow } from './store.ts'
 import {
-  baseName,
-  dirName,
   joinPath,
   nameExists,
   norm,
   notFound,
-  objOf,
   parseItemPath,
   preconditionFailed,
   refDrive,
@@ -223,11 +229,9 @@ async function siteDrives(ctx: Ctx): Promise<Reply> {
 
 // The provisioning channel, and the only route here that is not a vendor one.
 // Which drives a SharePoint site has is deployment state: real Graph has no
-// endpoint that creates one, and the sim this replaces was configured through
-// an in-process `add_drive` the adapter called directly. That call has to
-// cross a socket now that the server is shared, so it is a route. It stays a
-// declaration rather than becoming implicit-on-touch, because an unknown drive
-// answering 404 is the behavior the client is written against.
+// endpoint that creates one, so a run declares its own here. It is a
+// declaration rather than implicit-on-touch, because an unknown drive answering
+// 404 is the behavior the client is written against.
 async function declareDrive(ctx: Ctx): Promise<Reply> {
   const key = ctx.params.drive ?? ''
   if (key === '') return notFound()
@@ -294,8 +298,7 @@ async function uploadChunk(ctx: Ctx): Promise<Reply> {
   const buffer = new Uint8Array(session.buffer.length + ctx.body.length)
   buffer.set(session.buffer, 0)
   buffer.set(new Uint8Array(ctx.body), session.buffer.length)
-  const raw = ctx.headers['content-range']
-  const contentRange = (Array.isArray(raw) ? raw[0] : raw) ?? ''
+  const contentRange = headerOf(ctx.headers, 'content-range') ?? ''
   const total = contentRange.includes('/')
     ? Number(contentRange.split('/').slice(-1)[0])
     : buffer.length
@@ -313,8 +316,8 @@ async function uploadChunk(ctx: Ctx): Promise<Reply> {
 }
 
 async function createUpload(ctx: Ctx, drive: string, path: string): Promise<Reply> {
-  const body = ctx.body.length === 0 ? {} : objOf(ctx.json())
-  const item = objOf(body.item)
+  const body = ctx.body.length === 0 ? {} : obj(ctx.json())
+  const item = obj(body.item)
   const token = await createUploadSession(
     base(ctx),
     drive,
@@ -330,7 +333,7 @@ async function createUpload(ctx: Ctx, drive: string, path: string): Promise<Repl
 async function mkdir(ctx: Ctx, drive: string, parent: string): Promise<Reply> {
   const p = norm(parent)
   if (p !== '' && !(await dirAt(ctx.sql, ctx.tenant, drive, p))) return notFound()
-  const body = objOf(ctx.json())
+  const body = obj(ctx.json())
   const name = strOf(body.name)
   const behavior = strOf(body['@microsoft.graph.conflictBehavior'], 'fail')
   let target = joinPath(p, name)
@@ -377,10 +380,10 @@ async function patchItem(ctx: Ctx, drive: string, item: string): Promise<Reply> 
   if (!isFile && !(await dirAt(ctx.sql, ctx.tenant, drive, p))) return notFound()
   const refused = staleIfMatch(ctx, file)
   if (refused !== null) return refused
-  const body = objOf(ctx.json())
-  const name = strOf(body.name, baseName(p))
-  const ref = objOf(body.parentReference)
-  const parent = 'path' in ref ? refParent(strOf(ref.path)) : dirName(p)
+  const body = obj(ctx.json())
+  const name = strOf(body.name, basename(p))
+  const ref = obj(body.parentReference)
+  const parent = 'path' in ref ? refParent(strOf(ref.path)) : dirname(p)
   const dest = joinPath(parent, name)
   let replaceDest = false
   if (dest !== p) {
@@ -410,12 +413,12 @@ async function copyItem(ctx: Ctx, drive: string, item: string): Promise<Reply> {
   const src = await fileAt(ctx.sql, ctx.tenant, drive, p)
   const isFile = src !== null
   if (!isFile && !(await dirAt(ctx.sql, ctx.tenant, drive, p))) return notFound()
-  const body = objOf(ctx.json())
-  const name = strOf(body.name, baseName(p))
-  const ref = objOf(body.parentReference)
+  const body = obj(ctx.json())
+  const name = strOf(body.name, basename(p))
+  const ref = obj(body.parentReference)
   const named = strOf(ref.driveId) || (refDrive(strOf(ref.path)) ?? '')
   // A destination drive the account does not have falls back to the source
-  // drive, which is what the sim this replaces did: `drives.get(key, g)`.
+  // drive.
   const destDrive = named === '' || !(await hasDrive(ctx.sql, ctx.tenant, named)) ? drive : named
   const dest = joinPath(refParent(strOf(ref.path)), name)
   if (!isFile && destDrive === drive && dest.startsWith(`${p}/`)) {
@@ -487,15 +490,6 @@ async function versionContent(
 
 const DEC = new TextDecoder()
 
-function wholeWordHit(query: string, text: string): boolean {
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`).test(text)
-}
-
-function compareText(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0
-}
-
 function sortSearchHits(
   hits: { id: string; name: string; size: number; modified: string; item: Json }[],
   order: Order | null,
@@ -540,7 +534,7 @@ async function searchItems(ctx: Ctx, drive: string, item: string, action: string
   }[] = []
   for (const row of rows) {
     if (p !== '' && !row.path.startsWith(`${p}/`)) continue
-    const name = baseName(row.path)
+    const name = basename(row.path)
     const hit =
       name.toLowerCase().includes(text) || wholeWordHit(text, DEC.decode(row.content).toLowerCase())
     if (hit) {
@@ -556,7 +550,7 @@ async function searchItems(ctx: Ctx, drive: string, item: string, action: string
           name,
           size: row.size,
           lastModifiedDateTime: row.modified,
-          parentReference: { id: folderId(drive, dirName(row.path)), driveId: drive },
+          parentReference: { id: folderId(drive, dirname(row.path)), driveId: drive },
           file: { mimeType: 'application/octet-stream' },
         },
       })
@@ -647,7 +641,7 @@ async function delta(ctx: Ctx, drive: string, folder: string): Promise<Reply> {
     const found = await itemInScope(ctx, drive, id, scope, opts)
     value.push(
       found === null
-        ? pick({ id, name: baseName(path), deleted: {} }, fields, ['id', 'deleted'])
+        ? pick({ id, name: basename(path), deleted: {} }, fields, ['id', 'deleted'])
         : pick(found, fields, extra),
     )
   }
@@ -812,8 +806,8 @@ function parseBatchUrl(rawUrl: string, origin: string): URL {
 }
 
 async function batch(ctx: Ctx): Promise<Reply> {
-  const requests = objOf(ctx.json()).requests
-  const asked = Array.isArray(requests) ? requests : []
+  const requests = obj(ctx.json()).requests
+  const asked = arr(requests)
   if (asked.length > BATCH_LIMIT) {
     return {
       status: 400,
@@ -822,7 +816,7 @@ async function batch(ctx: Ctx): Promise<Reply> {
   }
   const seenIds = new Set<string>()
   for (const raw of asked) {
-    const id = strOf(objOf(raw).id)
+    const id = strOf(obj(raw).id)
     const key = id.toLowerCase()
     if (seenIds.has(key)) {
       return {
@@ -837,7 +831,7 @@ async function batch(ctx: Ctx): Promise<Reply> {
   const router = new Router(onedriveRoutes())
   const responses: JsonValue[] = []
   for (const raw of asked) {
-    const request = objOf(raw)
+    const request = obj(raw)
     let url: URL
     try {
       url = parseBatchUrl(strOf(request.url), ctx.url.origin)

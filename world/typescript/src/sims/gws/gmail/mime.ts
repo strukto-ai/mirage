@@ -22,14 +22,14 @@ export function b64urlDecode(data: string): Buffer {
   return Buffer.from(data.replace(/-/g, '+').replace(/_/g, '/'), 'base64')
 }
 
-export interface MimePart {
+interface MimePart {
   headers: Map<string, string>
   /** Every header line, a repeated one's each, by lower-case name. */
   lines: [string, string][]
   body: Buffer
 }
 
-export interface ParsedAttachment {
+interface ParsedAttachment {
   filename: string
   mimeType: string
   data: Buffer
@@ -41,7 +41,7 @@ export interface ParsedMessage {
   attachments: ParsedAttachment[]
 }
 
-export function splitMime(raw: Buffer): MimePart {
+function splitMime(raw: Buffer): MimePart {
   let sep = raw.indexOf('\r\n\r\n')
   let sepLen = 4
   if (sep === -1) {
@@ -67,7 +67,7 @@ export function splitMime(raw: Buffer): MimePart {
   }
 }
 
-export function decodePartBody(part: MimePart): Buffer {
+function decodePartBody(part: MimePart): Buffer {
   const cte = (part.headers.get('content-transfer-encoding') ?? '').toLowerCase()
   if (cte === 'base64') {
     return Buffer.from(part.body.toString('ascii').replace(/\s+/g, ''), 'base64')
@@ -80,7 +80,7 @@ export function decodePartBody(part: MimePart): Buffer {
   return body
 }
 
-export function filenameOf(part: MimePart): string {
+function filenameOf(part: MimePart): string {
   const disposition = part.headers.get('content-disposition') ?? ''
   const m = /filename="?([^";]+)"?/.exec(disposition)
   if (m !== null) return m[1] as string

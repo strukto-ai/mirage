@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ResetBodyError, SeedError, all, insert, one, update } from '../../engine/index.ts'
+import { arr, ResetBodyError, SeedError, all, insert, one, update } from '../../engine/index.ts'
 import type { JsonValue, RowsWritten } from '../../engine/index.ts'
 import { COMPUTED, DERIVED, coerce, compileIn } from './cells.ts'
 import type { WriteCtx } from './cells.ts'
@@ -30,15 +30,6 @@ import {
 import type { Db, World } from './store.ts'
 import { Refusal, isId } from './wire.ts'
 import type { JsonObject } from './wire.ts'
-
-// seedFixture returns its counts sorted so the /reset body is byte-stable, and
-// a row this hook adds after the fact would land at the end of that order. The
-// caller holds this exact object, so it is re-sorted in place.
-function resort(counts: Record<string, number>): void {
-  const sorted = Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1))
-  for (const key of Object.keys(counts)) delete counts[key]
-  for (const [key, value] of sorted) counts[key] = value
-}
 
 function need(ok: boolean, what: string): void {
   if (!ok) throw new SeedError(`airtable fixture: ${what}`)
@@ -70,7 +61,6 @@ function applyMeta(
   if (meta === null) {
     insert(sql, 'AirtableMeta', { tenant, pageCap: cap ?? DEFAULT_PAGE_CAP })
     counts.AirtableMeta = 1
-    resort(counts)
     return
   }
   need(meta.pageCap >= 1, 'meta.pageCap must be at least 1')
@@ -90,7 +80,7 @@ function checkAccounts(sql: Db, tenant: string, baseIds: Set<string>): Set<strin
     need(userIds.has(t.userId), `token ${t.token} names no user ${t.userId}`)
     const bases = parseJson(t.bases)
     need(bases === null || Array.isArray(bases), `token ${t.token} bases must be a list`)
-    for (const b of Array.isArray(bases) ? bases : []) {
+    for (const b of arr(bases)) {
       need(
         typeof b === 'string' && baseIds.has(b),
         `token ${t.token} grants unknown base ${String(b)}`,
@@ -181,7 +171,7 @@ function convertBase(world: World): void {
       if (linked === undefined || inverse === undefined) continue
       for (const rec of table.records) {
         const ids = rec.cells[field.id]
-        for (const id of Array.isArray(ids) ? ids : []) {
+        for (const id of arr(ids)) {
           const other = typeof id === 'string' ? recordIn(linked, id) : undefined
           const back = other?.cells[inverse.id]
           need(

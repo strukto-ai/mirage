@@ -18,16 +18,6 @@ import { config } from './config.ts'
 import { trelloRoutes } from './routes.ts'
 import type { Db } from './views.ts'
 
-// seedFixture returns its counts sorted so the /reset body is byte-stable, and
-// a row this hook adds after the fact would land at the end of that order. The
-// caller holds this exact object, so it is re-sorted in place rather than
-// replaced.
-function resort(counts: Record<string, number>): void {
-  const sorted = Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1))
-  for (const key of Object.keys(counts)) delete counts[key]
-  for (const [key, value] of sorted) counts[key] = value
-}
-
 // Board membership is stated per board in the fixture and the same person sits
 // on two of them, so the global people table an id lookup reads is derived
 // from the link rows rather than restated. Each link adds its person or
@@ -71,10 +61,7 @@ export const trelloSim: Sim = {
   // names read back as an empty table in the /reset body.
   afterRows: (sql, tenant, written) => {
     const members = deriveMembers(sql, tenant)
-    if (members > 0) {
-      written.counts.TrelloMember = members
-      resort(written.counts)
-    }
+    if (members > 0) written.counts.TrelloMember = members
   },
   routes: trelloRoutes,
 }

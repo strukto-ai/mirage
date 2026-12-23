@@ -32,7 +32,7 @@ const ENC = new TextEncoder()
  * Whether a change at `path` reaches what is under `prefix`: it is the prefix,
  * under it, or above it.
  */
-function overlaps(path: string, prefix: string): boolean {
+export function overlaps(path: string, prefix: string): boolean {
   const a = rstripSlash(path)
   const b = rstripSlash(prefix)
   return a === b || b.startsWith(`${a}/`) || a.startsWith(`${b}/`)

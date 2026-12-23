@@ -64,3 +64,14 @@ export function holdsWords(
   const wanted = spaced(phrase, form)
   return wanted.trim() === '' || spaced(text, form).includes(wanted)
 }
+
+// Whether `text` holds `query` as whole words. Box, Dropbox and OneDrive index
+// content that way, so `foo` never matches `foobar`. Modelling it is what lets
+// the battery prove a grep or rg push-down cannot silently drop a substring
+// match; a sim that matched substrings would agree with a full scan and test
+// nothing. A name is still matched by substring: an extra hit there only
+// over-fetches, and the local scan filters it.
+export function wholeWordHit(query: string, text: string): boolean {
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`).test(text)
+}

@@ -115,16 +115,6 @@ export interface RouteMatch {
   runPrefix: string
 }
 
-export type Handler = (m: RouteMatch) => Promise<Reply> | Reply
-
-export interface RouteSpec {
-  method: string
-  pattern: RegExp
-  params: string[]
-  handler: Handler
-  write?: boolean
-}
-
 export interface Announce {
   token: string
   url: string

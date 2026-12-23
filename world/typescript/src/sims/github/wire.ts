@@ -15,6 +15,7 @@
 import { createHash } from 'node:crypto'
 import type { JsonValue } from '../../engine/index.ts'
 import { DEFAULT_LOGIN, ROOT_COMMIT_DATE, WRITE_COMMIT_DATE } from './config.ts'
+import { isObject } from '../../engine/index.ts'
 
 // Real git object ids, so shas look plausible and stay stable across runs.
 export function blobSha(data: Uint8Array): string {
@@ -69,7 +70,7 @@ export function reactionGroups(): JsonValue[] {
 }
 
 // The pull request keywords the vendor reads as "merging this closes #n".
-export const CLOSING_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/gi
+const CLOSING_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/gi
 
 /** The issue numbers a pull request body says merging it closes. */
 export function closedNumbers(body: string): number[] {
@@ -114,7 +115,7 @@ export function page<T>(
 
 export const EMPTY_PAGE = { hasNextPage: false, endCursor: null }
 
-export function commitPerson(name: string, when: string): JsonValue {
+function commitPerson(name: string, when: string): JsonValue {
   const handle = name.toLowerCase().replace(/ /g, '-')
   return { name, email: `${handle}@users.noreply.github.com`, date: when }
 }
@@ -144,7 +145,7 @@ export function bodyPerson(
 ): GitPerson | null | typeof INVALID_PERSON {
   const raw = body[key]
   if (raw === undefined || raw === null) return null
-  if (typeof raw !== 'object' || Array.isArray(raw)) return INVALID_PERSON
+  if (!isObject(raw)) return INVALID_PERSON
   const pick = (k: string, fallback: string): string => {
     const v = raw[k]
     return typeof v === 'string' && v !== '' ? v : fallback
@@ -176,7 +177,7 @@ export function personJson(person: GitPerson | null): string {
 export function parsePerson(raw: string): GitPerson | null {
   if (raw === '') return null
   const parsed = JSON.parse(raw) as JsonValue
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+  if (!isObject(parsed)) return null
   const pick = (k: string): string => {
     const v = parsed[k]
     return typeof v === 'string' ? v : ''
@@ -189,7 +190,7 @@ export function parsePerson(raw: string): GitPerson | null {
 // a supplied committer reads as the endpoint's default identity: both are the
 // vendor's own defaults, and both keep a one-sided body from rendering half a
 // commit.
-export function commitPeople(row: {
+function commitPeople(row: {
   authorJson: string
   committerJson: string
 }): { author: JsonValue; committer: JsonValue } | null {
@@ -328,5 +329,3 @@ export function rootCommit(sha: string): CommitRow {
 export function errorBody(message: string): JsonValue {
   return { message, documentation_url: 'https://docs.github.com/rest' }
 }
-
-export const DEFAULT_USER = DEFAULT_LOGIN

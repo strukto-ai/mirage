@@ -14,9 +14,8 @@
 
 import { route } from '../../engine/index.ts'
 import type { Ctx, Handler, Route, Reply } from '../../engine/index.ts'
+import { guarded, nextLink, selected, skipped, type Json } from '../graph.ts'
 import {
-  QueryError,
-  badRequest,
   expandedAttachments,
   newestFirst,
   notFound,
@@ -24,10 +23,7 @@ import {
   pick,
   prefersText,
   receivedBounds,
-  selected,
-  skipped,
   within,
-  type Json,
 } from './odata.ts'
 import { attachmentContent, attachmentJson, folderJson, messageJson } from './render.ts'
 import {
@@ -53,30 +49,13 @@ function applied(ctx: Ctx): Record<string, string> {
 }
 
 // One page of a collection: `$skip` and `$top` cut it, and a page that leaves
-// items behind links the next one, under the run's path so a client that
-// follows it stays in the run.
+// items behind links the next one.
 function page(ctx: Ctx, items: Json[]): Reply {
   const top = pageSize(ctx.query.get('$top'))
   const skip = skipped(ctx.query.get('$skip'))
   const body: Json = { value: items.slice(skip, skip + top) }
-  if (skip + top < items.length) {
-    const next = new URL(ctx.url.href)
-    next.pathname = `${ctx.runPrefix}${ctx.url.pathname}`
-    next.searchParams.set('$skip', String(skip + top))
-    body['@odata.nextLink'] = next.toString()
-  }
+  if (skip + top < items.length) body['@odata.nextLink'] = nextLink(ctx, skip + top)
   return { status: 200, body, headers: applied(ctx) }
-}
-
-function guarded(handler: Handler): Handler {
-  return async (ctx) => {
-    try {
-      return await handler(ctx)
-    } catch (err: unknown) {
-      if (err instanceof QueryError) return badRequest(err)
-      throw err
-    }
-  }
 }
 
 function folderList(ctx: Ctx, parentId: string): Reply {

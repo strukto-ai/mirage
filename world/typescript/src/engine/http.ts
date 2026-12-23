@@ -59,9 +59,10 @@ import {
 import type { Headers } from './tenant.ts'
 import { unrouted } from './unrouted.ts'
 import type { JsonValue, Reply, ResetRequest, RunSnapshot } from './types.ts'
+import { isObject } from './json.ts'
 
 export const HEALTH_PATH = '/_world/health'
-export const RESET_PATH = '/reset'
+const RESET_PATH = '/reset'
 // A request a test sends to set its world up rather than one from the code
 // under test: it is served like any other, and no request list, hold or
 // fault plan counts it.
@@ -227,14 +228,11 @@ export function makeRuntime(
 // for a body that parseResetBody will reject; an invalid body is a 400 that
 // still must not jump the queue.
 function runOfReset(body: JsonValue): string {
-  if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
-    const named = (body as Record<string, JsonValue>).run
-    if (typeof named === 'string' && named !== '') return named
-  }
-  return DEFAULT_RUN
+  const named = isObject(body) ? body.run : undefined
+  return typeof named === 'string' && named !== '' ? named : DEFAULT_RUN
 }
 
-export function parseBody(raw: Buffer): JsonValue {
+function parseBody(raw: Buffer): JsonValue {
   if (raw.length === 0) return {}
   return JSON.parse(raw.toString('utf8')) as JsonValue
 }
@@ -298,9 +296,7 @@ async function runOp(
     let into: JsonValue | undefined
     try {
       const body = parseBody(raw)
-      if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
-        if (Object.keys(body).join() === 'run') into = body.run
-      }
+      if (isObject(body) && Object.keys(body).join() === 'run') into = body.run
     } catch {
       into = undefined
     }
@@ -368,7 +364,7 @@ function clockEndpoint(clock: Clock, method: string, raw: Buffer): Reply {
     return { status: 405, body: { error: 'method_not_allowed', method, path: CLOCK_PATH } }
   }
   const body = endpointBody(raw)
-  const given = body !== null && typeof body === 'object' && !Array.isArray(body) ? body.now : null
+  const given = isObject(body) ? body.now : null
   const now = typeof given === 'string' ? Date.parse(given) : Number.NaN
   if (!startable(now)) {
     return {
@@ -416,7 +412,7 @@ async function rowsEndpoint(
       if (method !== 'PATCH') return refused
     } else if (method !== 'PUT' && method !== 'POST') return refused
     const body = endpointBody(raw)
-    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    if (!isObject(body)) {
       const shape = table === undefined ? '{<table>: [<row>]}' : '{<column>: <value>}'
       return { status: 400, body: { error: 'bad_rows', message: `the body is ${shape}` } }
     }
@@ -548,9 +544,8 @@ function serializeReply(reply: Reply, head: boolean): SerializedReply {
     payload = Buffer.from(JSON.stringify(reply.body), 'utf8')
     if (!typed) headers['Content-Type'] = 'application/json'
   }
-  // RFC 7230 forbids Content-Length on a 204 or a 304, and every aiohttp sim
-  // this engine replaces omitted it there, so a caller diffing the two sees the
-  // same headers. A HEAD still carries the length its GET would have.
+  // A 204 and a 304 carry no Content-Length. A HEAD still carries the length
+  // its GET would have.
   const bodylessStatus = reply.status === 204 || reply.status === 304
   if (!bodylessStatus) {
     headers['Content-Length'] = String(payload.length)

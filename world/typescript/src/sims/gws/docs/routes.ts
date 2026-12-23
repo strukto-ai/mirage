@@ -28,7 +28,7 @@ function wantsTabs(url: URL): boolean {
   return url.searchParams.get('includeTabsContent') === 'true'
 }
 
-// The old sim spelled a document id `[^/:]+`.
+// A document id holds no colon.
 const ID: RouteOpts = { classes: { id: 'id' } }
 
 export function docsRoutes(): Route[] {

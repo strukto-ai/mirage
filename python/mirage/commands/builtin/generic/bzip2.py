@@ -35,6 +35,7 @@ from mirage.commands.builtin.generic.compressor import (
 from mirage.commands.builtin.utils.links import LinkResolver
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
+from mirage.commands.spec.constants import SPELLED
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -92,7 +93,8 @@ EMPTY_STREAM_TRACE = "    final combined CRC = 0x00000000\n   "
 def parse_flags(fl: FlagView, command: str) -> CompressorFlags:
     """bzip2's options as ``command`` reads them; ``-z``, ``-d`` and
     ``-t`` are a family where the last typed wins, and the name sets
-    where each starts.
+    where each starts. ``--fast`` and ``--best`` are read after every
+    digit, wherever they are typed.
 
     Args:
         fl (FlagView): the line's flags.
@@ -100,7 +102,8 @@ def parse_flags(fl: FlagView, command: str) -> CompressorFlags:
     """
     decompress, to_stdout = NAMES[command]
     mode = last_typed(fl, "compress", "decompress", "test")
-    level = last_typed(fl, *LEVELS)
+    spelled = [text[2:] for _, text in fl.texts(SPELLED)]
+    level = spelled[-1] if spelled else last_typed(fl, *LEVELS)
     return CompressorFlags(
         decompress=mode == "decompress" or (mode is None and decompress),
         test=mode == "test",

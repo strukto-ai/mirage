@@ -28,6 +28,7 @@ import { formatRecords } from '../utils/output.ts'
 import { STDIN_OPERAND } from '../utils/constants.ts'
 import { stdinStream } from '../utils/stream.ts'
 import { GZIP_SUFFIX } from '../constants.ts'
+import { lastTyped } from './compressor.ts'
 import {
   askBeforeWalks,
   besideLink,
@@ -49,7 +50,7 @@ import {
   walked,
 } from './decompress.ts'
 import { ByteSpool } from '../../../io/spool.ts'
-import { OutputStream, closeQuietly, drain } from '../../../io/stream.ts'
+import { OutputStream, closeQuietly, counted, drain } from '../../../io/stream.ts'
 
 export interface GzipFlags {
   readonly decompress: boolean
@@ -71,9 +72,7 @@ const LAST_STAMP = 0xffffffff
 const UNDATED = 'warning: file timestamp out of range for gzip format'
 
 // -1..-9, the last one typed, as the reference's option loop keeps it; -1
-// and -9 are --fast and --best, keyed by those names. Read off the flag
-// tape: an object lists its integer-like keys first and in numeric order, so
-// typedOrder cannot rank the digits.
+// and -9 are --fast and --best, keyed by those names.
 const LEVELS = new Map<string, number>([
   ['fast', 1],
   ...Array.from({ length: 7 }, (_, i): [string, number] => [String(i + 2), i + 2]),
@@ -81,14 +80,8 @@ const LEVELS = new Map<string, number>([
 ])
 
 function extractLevel(fl: FlagView): number | null {
-  const last = lastOf(fl, ...LEVELS.keys())
+  const last = lastTyped(fl, ...LEVELS.keys())
   return last === null ? null : (LEVELS.get(last) ?? null)
-}
-
-// Of a family where the last one typed wins, that one's key.
-function lastOf(fl: FlagView, ...names: string[]): string | null {
-  const typed = fl.occurrences(...names).filter(([, value]) => value === true)
-  return typed.at(-1)?.[0] ?? null
 }
 
 /** gzip's options for `command`: gunzip always decompresses and zcat also
@@ -96,8 +89,8 @@ function lastOf(fl: FlagView, ...names: string[]): string | null {
  * one typed wins. Mirrors Python's parse_flags. */
 export function parseFlags(bag: Record<string, FlagValue>, command = 'gzip'): GzipFlags {
   const fl = new FlagView(bag, specOf(command))
-  const loud = lastOf(fl, 'quiet', 'verbose')
-  const name = lastOf(fl, 'no_name', 'name')
+  const loud = lastTyped(fl, 'quiet', 'verbose')
+  const name = lastTyped(fl, 'no_name', 'name')
   return {
     decompress: command !== 'gzip' || fl.asBool('decompress'),
     keep: fl.asBool('keep'),
@@ -111,16 +104,6 @@ export function parseFlags(bag: Record<string, FlagValue>, command = 'gzip'): Gz
     named: name === null ? null : name === 'name',
     suffix: fl.asStr('suffix') ?? GZIP_SUFFIX,
     level: extractLevel(fl),
-  }
-}
-
-async function* counted(
-  source: AsyncIterable<Uint8Array>,
-  count: number[],
-): AsyncGenerator<Uint8Array> {
-  for await (const chunk of source) {
-    count[0] = (count[0] ?? 0) + chunk.byteLength
-    yield chunk
   }
 }
 
@@ -225,8 +208,8 @@ export async function gzipGeneric(
         const started = verbose && undated ? `${p.rawPath}:\t` : ''
         const warning = `${started}gzip: ${p.rawPath}: ${UNDATED}`
         const name = onStdin || named === false ? '' : gnuBasename(p.rawPath)
-        const readIn = [0]
-        const written = [0]
+        const readIn: [number] = [0]
+        const written: [number] = [0]
         const compressed = counted(
           gzipCompressStream(
             counted(input, readIn),
@@ -237,7 +220,7 @@ export async function gzipGeneric(
           written,
         )
         const header = 18 + (name === '' ? 0 : new TextEncoder().encode(name).byteLength + 1)
-        const ratio = (): string => gzipRatio(readIn[0] ?? 0, written[0] ?? 0, header)
+        const ratio = (): string => gzipRatio(readIn[0], written[0], header)
         if (!inPlace) {
           if (undated) report(warning, 2, true)
           try {

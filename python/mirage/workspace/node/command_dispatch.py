@@ -1717,7 +1717,7 @@ def _target_machine(target: ExecutionTarget) -> MachineName | None:
     external = target.fallback if isinstance(target, PathTarget) else target
     if not isinstance(external, ExternalTarget) or external.runtime is None:
         return None
-    if getattr(external.runtime, "reach", "workspace") == "workspace":
+    if external.runtime.reach == "workspace":
         return None
     return external.runtime.machine
 
@@ -1785,9 +1785,9 @@ def _running_machine(
     if not name or routing is None:
         return None
     runtime = program_runtime(registry, [name, *args], session, routing)
-    if getattr(runtime, "reach", "workspace") == "workspace":
+    if runtime is None or runtime.reach == "workspace":
         return None
-    return None if runtime is None else runtime.machine
+    return runtime.machine
 
 
 async def _held_machine(

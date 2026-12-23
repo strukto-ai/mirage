@@ -33,7 +33,7 @@ import errno
 import logging
 import os
 import subprocess
-from typing import Callable
+from collections.abc import Callable
 
 from mirage import Mount, MountBackend, MountMode, Workspace
 from mirage.fuse.backend import check_sizes

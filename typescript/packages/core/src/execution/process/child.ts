@@ -1,4 +1,4 @@
-import { PipeClosed } from '../../shell/errors.ts'
+import { PipeClosed } from '../../io/errors.ts'
 import { materialize } from '../../io/types.ts'
 import type { ProcessHandle } from './handle.ts'
 import type { Process } from './types.ts'

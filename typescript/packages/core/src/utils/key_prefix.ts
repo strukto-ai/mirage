@@ -50,6 +50,17 @@ export function normalizeKeyPrefix(raw: string | undefined): string | undefined 
   return normalize(raw) || undefined
 }
 
+/**
+ * Normalize a configured root folder to an absolute path with no trailing
+ * slash, `/` for the whole backend; a `..` segment is refused. Mirrors
+ * Python's `normalize_root_path`.
+ */
+export function normalizeRootPath(value: string): string {
+  const parts = value.split('/').filter((part) => part !== '' && part !== '.')
+  if (parts.includes('..')) throw new Error("root_path must not contain '..' segments")
+  return `/${parts.join('/')}`
+}
+
 /** Prepend a normalized prefix to a virtual path. */
 export function apply(prefix: string, path: string): string {
   return prefix + lstripSlash(path)
@@ -210,7 +221,7 @@ export function childSpec(spec: PathSpec, name: string): PathSpec {
   const key = rstripSlash(spec.vfsPath)
   return new PathSpec({
     virtual: `${base}/${name}`,
-    directory: spec.virtual,
+    directory: `${base}/`,
     vfsPath: key === '' ? name : `${key}/${name}`,
   })
 }

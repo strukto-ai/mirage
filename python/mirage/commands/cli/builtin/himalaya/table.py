@@ -14,7 +14,7 @@
 
 from dataclasses import dataclass
 
-from mirage.commands.cli.builtin.git.ref_format import display_width
+from mirage.utils.width import text_width
 
 INDICATOR = "…"
 MIN_FREE_CHARS = 2
@@ -67,7 +67,7 @@ def format_size(size: int) -> str:
 def _split_long_word(allowed: int, word: str) -> tuple[str, str]:
     taken = 0
     for index, char in enumerate(word):
-        taken += display_width(char)
+        taken += text_width(char)
         if taken > allowed:
             return word[:index], word[index:]
     return word, ""
@@ -96,7 +96,7 @@ def split_line(line: str, width: int) -> list[str]:
     length = 0
     while words:
         word = words.pop()
-        word_length = display_width(word)
+        word_length = text_width(word)
         added = word_length + length + (1 if current else 0)
         remaining = width - length
         if current:
@@ -149,11 +149,11 @@ def _longest_after_split(average: int, column: int, rows: list[Row]) -> int:
         if column >= len(row.cells):
             continue
         for line in _content_lines(row.cells[column]):
-            if display_width(line) > average:
+            if text_width(line) > average:
                 for part in split_line(line, average):
-                    longest = max(longest, display_width(part))
+                    longest = max(longest, text_width(part))
             else:
-                longest = max(longest, display_width(line))
+                longest = max(longest, text_width(line))
     return longest
 
 
@@ -171,7 +171,7 @@ def arranged_widths(
     natural = [
         max(
             (
-                max(map(display_width, _content_lines(row.cells[column])))
+                max(map(text_width, _content_lines(row.cells[column])))
                 for row in rows
                 if column < len(row.cells)
             ),
@@ -232,13 +232,13 @@ def arranged_widths(
 
 
 def _truncated(line: str, width: int) -> str:
-    indicator = "" if display_width(INDICATOR) > width else INDICATOR
-    length = display_width(indicator)
+    indicator = "" if text_width(INDICATOR) > width else INDICATOR
+    length = text_width(indicator)
     cut = 0
     fits = False
     for index, char in enumerate(line):
         cut = index
-        wider = length + display_width(char)
+        wider = length + text_width(char)
         if wider > width:
             break
         length = wider
@@ -250,7 +250,7 @@ def _truncated(line: str, width: int) -> str:
 def _cell_lines(cell: Cell, width: int, max_height: int | None) -> list[str]:
     lines: list[str] = []
     for line in _content_lines(cell):
-        if display_width(line) > width:
+        if text_width(line) > width:
             lines.extend(split_line(line, width))
         else:
             lines.append(line)
@@ -259,7 +259,7 @@ def _cell_lines(cell: Cell, width: int, max_height: int | None) -> list[str]:
         lines[-1] = _truncated(lines[-1], width)
     padded = []
     for line in lines:
-        gap = " " * max(width - display_width(line), 0)
+        gap = " " * max(width - text_width(line), 0)
         padded.append(f" {gap}{line} " if cell.right else f" {line}{gap} ")
     return padded
 

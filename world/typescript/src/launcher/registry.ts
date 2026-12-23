@@ -37,7 +37,7 @@ export interface Instance {
   close: () => Promise<void>
 }
 
-export interface EntryOpts {
+interface EntryOpts {
   port: number
   fixture: string | undefined
   fixtureRoot: string | undefined

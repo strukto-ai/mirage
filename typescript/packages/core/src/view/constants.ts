@@ -14,3 +14,4 @@
 
 /** Internal advice from a walk frame, subject to dispatch admission at the named path. */
 export const WALK_REMAINING_DEPTH = Symbol('walk remaining depth')
+export const WALK_METADATA_FIELDS = Symbol('walk metadata fields')

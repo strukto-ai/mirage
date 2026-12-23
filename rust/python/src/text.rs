@@ -50,3 +50,22 @@ pub(crate) fn from_utf8<'py>(py: Python<'py>, bytes: &[u8]) -> PyResult<Bound<'p
         Err(_) => PyBytes::new(py, bytes).call_method1("decode", ("utf-8", "surrogatepass")),
     }
 }
+
+/// Each of a host's texts as UTF-8.
+pub(crate) fn texts_of(values: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<u8>>> {
+    values
+        .try_iter()?
+        .map(|value| Ok(utf8_of(&value?)?.into_owned()))
+        .collect()
+}
+
+/// UTF-8 as text, or None.
+pub(crate) fn maybe_text<'py>(
+    py: Python<'py>,
+    value: Option<&[u8]>,
+) -> PyResult<Bound<'py, PyAny>> {
+    match value {
+        Some(value) => from_utf8(py, value),
+        None => Ok(py.None().into_bound(py)),
+    }
+}

@@ -14,14 +14,14 @@
 
 import type { Accessor } from '../../../accessor/base.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
-import { OutputStream, closeQuietly, drain, ensureStream } from '../../../io/stream.ts'
+import { OutputStream, closeQuietly, drain } from '../../../io/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { PathSpec } from '../../../types.ts'
 import { command, type CommandFnResult, type Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { HttpConnectError, HttpTimeoutError } from '../errors.ts'
 import { HTTP_TIMEOUT_SECONDS } from '../utils/constants.ts'
-import { httpGet, isHttpError } from '../utils/http.ts'
+import { delivered, httpGet, isHttpError } from '../utils/http.ts'
 import { UsageError } from '../../errors.ts'
 import { resolveTarget } from '../utils/paths.ts'
 import { said } from './curl.ts'
@@ -93,29 +93,16 @@ async function wget(
     const line = `Connecting to ${err.host}:${String(err.port)}... failed: ${reason}.\n`
     return [null, new IOResult({ exitCode: EXIT_NETWORK, stderr: said(q, line) })]
   }
-  const final = resp
   // The body bytes read so far, and the failure that cut the transfer short,
   // which the status reports once it ends.
-  let received = 0
-  let cut: HttpConnectError | null = null
-  async function* delivered(): AsyncGenerator<Uint8Array> {
-    try {
-      for await (const chunk of ensureStream(final.body)) {
-        received += chunk.byteLength
-        yield chunk
-      }
-    } catch (err) {
-      if (!(err instanceof HttpConnectError)) throw err
-      cut = err
-    }
-  }
-  // Closing it lets the connection go, whether or not it was ever read.
-  const body = new OutputStream(delivered(), () => closeQuietly(final.body), false, true)
+  const received: [number] = [0]
+  const cut: HttpConnectError[] = []
+  const body = delivered(resp, received, cut)
   const broke = async (io: IOResult): Promise<void> => {
-    if (cut === null) return
+    if (cut.length === 0) return
     const reason =
-      cut instanceof HttpTimeoutError ? 'Connection timed out' : 'Connection reset by peer'
-    const line = `Read error at byte ${String(received)} (${reason}). Giving up.\n`
+      cut[0] instanceof HttpTimeoutError ? 'Connection timed out' : 'Connection reset by peer'
+    const line = `Read error at byte ${String(received[0])} (${reason}). Giving up.\n`
     io.exitCode = EXIT_NETWORK
     io.stderr = concat([await materialize(io.stderr), said(q, line)])
   }
@@ -184,7 +171,7 @@ async function wget(
   await broke(io)
   if (io.exitCode !== 0) return [null, io]
   // Real wget puts its progress report on stderr and nothing on stdout.
-  io.stderr = said(q, `'${dest}' saved [${String(received)}/${String(received)}]\n`)
+  io.stderr = said(q, `'${dest}' saved [${String(received[0])}/${String(received[0])}]\n`)
   return [null, io]
 }
 

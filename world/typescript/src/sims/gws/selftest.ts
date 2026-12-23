@@ -13,11 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
-import type { ChildProcessByStdio } from 'node:child_process'
-import type { Readable } from 'node:stream'
-import { ANNOUNCE_RE } from '../../engine/announce.ts'
 import { start } from '../../engine/serve.ts'
 import { count, select } from '../../engine/sql.ts'
 import { DEFAULT_RUN, DEFAULT_TENANT } from '../../engine/tenant.ts'
@@ -45,7 +41,9 @@ import { CELL_DATA, CELL_FORMAT, canonical } from './sheets/fields.ts'
 import { badField, parseMask } from './sheets/mask.ts'
 import { formatNumber } from './sheets/number.ts'
 import { formatEventTime, slotMs } from './calendar/zone.ts'
-import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
+import { fixtures } from '../../paths.ts'
+import { check, eq, passed, serving, simOf } from '../../testkit.ts'
+import { arr, obj } from '../../engine/json.ts'
 
 const FIXTURES = fixtures()
 
@@ -65,63 +63,7 @@ const FIXTURES = fixtures()
 const EPOCH = '2026-02-01T00:00:00Z'
 const OTHER_EPOCH = '2031-07-04T00:00:00Z'
 
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`gws selftest failed: ${name} ${detail}`)
-}
-
-function eq(name: string, got: JsonValue, want: JsonValue): void {
-  const a = JSON.stringify(got)
-  const b = JSON.stringify(want)
-  check(name, a === b, a === b ? a : `got ${a} want ${b}`)
-}
-
-interface Sim {
-  child: ChildProcessByStdio<null, Readable, Readable>
-  endpoint: string
-  stderr: () => string
-}
-
-async function launch(): Promise<Sim> {
-  const child = spawn(TSX, serveArgv('gws', '--port', '0'), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
-  })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  const first = await new Promise<string>((ok, bad) => {
-    let out = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      const nl = out.indexOf('\n')
-      if (nl !== -1) ok(out.slice(0, nl))
-    })
-    child.on('exit', (code) => {
-      bad(new Error(`sim exited ${String(code)} before announcing\n${err}`))
-    })
-  })
-  check('announce line matches ANNOUNCE_RE', ANNOUNCE_RE.test(first), first)
-  return { child, endpoint: first.split('=').slice(1).join('='), stderr: () => err }
-}
-
 type Obj = Record<string, JsonValue>
-
-function obj(value: JsonValue | undefined): Obj {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Obj) : {}
-}
-
-function arr(value: JsonValue | undefined): JsonValue[] {
-  return Array.isArray(value) ? value : []
-}
 
 function field(rows: JsonValue | undefined, name: string): string[] {
   return arr(rows).map((row) => String(obj(row)[name] ?? ''))
@@ -2089,7 +2031,7 @@ async function main(): Promise<void> {
   searchesAsGoogle()
   sheetsFormatsDirect()
   formulaLimitsDirect()
-  const sim = await launch()
+  const sim = await simOf(serving('gws'))
   const at = sim.endpoint
   const seed = { tenants: ['t1'], epoch: EPOCH, extras: { forms: FORMS } }
   try {
@@ -2934,7 +2876,6 @@ async function main(): Promise<void> {
       !sim.stderr().includes('read route advanced'),
       sim.stderr().slice(0, 200),
     )
-    process.stdout.write(`gws selftest: ${String(checks)} checks passed\n`)
   } finally {
     sim.child.kill('SIGTERM')
   }
@@ -3723,6 +3664,28 @@ async function testMailboxes(): Promise<void> {
       }
     }
 
+    // A snippet is escaped, and ends at the last word that leaves it 201 long;
+    // a first word longer than that leaves none.
+    const twelve = Array<string>(20).fill("it's 9 chars").join(' ')
+    for (const [subject, text, want] of [
+      ['Escaped', 'a <b> & "c"\r\nd\'s', 'a &lt;b&gt; &amp; &quot;c&quot; d&#39;s'],
+      ['Long', `${'word '.repeat(39)}sixsix end`, `${'word '.repeat(39)}sixsix`],
+      ['Longer', `${'word '.repeat(39)}sevenn7 end`, 'word '.repeat(39).trim()],
+      ['Word', 'x'.repeat(300), ''],
+      ['Second', `hi ${'x'.repeat(300)}`, 'hi'],
+      ['Marks', '&'.repeat(300), ''],
+      ['Typeset', 'It’s “soft\u00adly” put', 'It&#39;s “softly” put'],
+      ['Unspaced', '摘要长度，'.repeat(60), `${'摘要长度，'.repeat(40)}摘`],
+      ['Mixed', `hi ${'摘要'.repeat(150)}`, `hi ${'摘要'.repeat(99)}`],
+      ['Halfwidth', `hi ${'ｶﾀｶﾅ'.repeat(75)}`, `hi ${'ｶﾀｶﾅ'.repeat(49)}ｶﾀ`],
+      ['Quoted', twelve, `${'it&#39;s 9 chars '.repeat(11)}it&#39;s 9`],
+    ] as const) {
+      await as(carlos, 'POST', `${box}/messages/send`, {
+        raw: Buffer.from(`To: ${eve}\r\nSubject: ${subject}\r\n\r\n${text}`).toString('base64url'),
+      })
+      assert.equal((await newest(eve, `subject:${subject}`)).snippet, want)
+    }
+
     const total = (await find(carlos)).length
     const nobody = await as(carlos, 'POST', `${box}/messages/send`, { raw: raw({ Subject: 'x' }) })
     assert.deepEqual(
@@ -3782,6 +3745,27 @@ async function testMailboxes(): Promise<void> {
     const path = `${box}/messages/${String(attached.id)}/attachments/`
     const data = await as(dan, 'GET', `${path}${String(obj(part.body).attachmentId)}`)
     assert.equal(data.body.data, 'YSxi')
+
+    const pair = ['one', 'two']
+    const b64 = (text: string): string => Buffer.from(text).toString('base64')
+    const repeated = await add({
+      messages: pair.map((id) => ({ id, mailbox: dan, threadId: id, internalDate: time })),
+      attachments: pair.map((id) => ({
+        messageId: id,
+        attachmentId: 'att-1',
+        filename: `${id}.txt`,
+        mimeType: 'text/plain',
+        data: b64(id),
+      })),
+    })
+    assert.equal(repeated.status, 200, await repeated.text())
+    const fileOf = async (id: string): Promise<JsonValue | undefined> =>
+      (await as(dan, 'GET', `${box}/messages/${id}/attachments/att-1`)).body.data
+    assert.deepEqual([await fileOf('one'), await fileOf('two')], pair.map(b64))
+    assert.equal((await as(dan, 'DELETE', `${box}/messages/one`)).status, 204)
+    assert.equal((await as(dan, 'GET', `${box}/messages/one/attachments/att-1`)).status, 404)
+    assert.equal((await add({ gmailUsers: [{ email: 'new@acme.test' }] })).status, 200)
+    assert.equal(await fileOf('two'), b64('two'), 'an attachment id is named with its message')
 
     for (const who of [carlos, teresa]) {
       const label = await as(who, 'POST', `${box}/labels`, { name: 'Leases' })
@@ -3875,3 +3859,4 @@ await testSharedWorld()
 await testMailboxes()
 await testAuthentication()
 await testDocsRevisions()
+passed('gws')

@@ -1,6 +1,7 @@
 import type { JsonValue, Reply } from '../../engine/index.ts'
 import type { BlockSpec, Json } from './types.ts'
 import { apiError } from './wire.ts'
+import { isObject } from '../../engine/index.ts'
 
 const HEADINGS = new Set(['heading_1', 'heading_2', 'heading_3'])
 const CONTAINERS = new Set([
@@ -38,10 +39,6 @@ export const BLOCK_TYPES = new Set([
   'table_row',
   'video',
 ])
-
-function isObject(value: JsonValue | undefined): value is Json {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 export function validation(message: string): Reply {
   // Status and envelope follow the documented API; wording is not live-probed.

@@ -160,12 +160,6 @@ export function covers(
   )
 }
 
-export function lineage(handed: HandOff | null): HandOff[] {
-  const out: HandOff[] = []
-  for (let h = handed; h !== null; h = h.parent) out.push(h)
-  return out
-}
-
 export function sameOccurrence(a: Occurrence | null, b: Occurrence | null): boolean {
   let x = a
   let y = b

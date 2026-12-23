@@ -19,6 +19,7 @@ from mirage.utils.key_prefix import (
     child_spec,
     mount_key,
     normalize,
+    normalize_root_path,
     raw_path_of,
     rekey,
     strip_mount,
@@ -148,8 +149,7 @@ def test_rekey_matches_mount_key():
 def test_child_spec_appends_to_the_vfs_key():
     parent = PathSpec(virtual="/m/d", directory="/m", vfs_path="d")
     child = child_spec(parent, "x")
-    assert child.virtual == "/m/d/x"
-    assert child.vfs_path == "d/x"
+    assert child == PathSpec.from_str_path("/m/d/x", "d/x")
     root = PathSpec(virtual="/m", directory="/", vfs_path="")
     assert child_spec(root, "x").vfs_path == "x"
 
@@ -169,3 +169,22 @@ def test_raw_path_of_keeps_the_typed_spelling_below_the_mount(
 ):
     path = PathSpec(virtual=virtual, directory=virtual, vfs_path=vfs_path)
     assert raw_path_of(path) == raw
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("", "/"),
+        ("/", "/"),
+        ("team/x", "/team/x"),
+        ("//team/./x//", "/team/x"),
+        ("/a..b", "/a..b"),
+    ],
+)
+def test_normalize_root_path(raw, expected):
+    assert normalize_root_path(raw) == expected
+
+
+def test_normalize_root_path_refuses_a_way_out():
+    with pytest.raises(ValueError, match="must not contain '..'"):
+        normalize_root_path("/team/../x")

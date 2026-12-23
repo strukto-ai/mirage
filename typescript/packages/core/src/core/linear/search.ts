@@ -15,7 +15,7 @@
 import type { LinearAccessor } from '../../accessor/linear.ts'
 import { isFsError } from '../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
-import { mountedPath } from '../../utils/key_prefix.ts'
+import { childSpec, mountedPath } from '../../utils/key_prefix.ts'
 import { mayHold, recordQueries } from '../../utils/record_search.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { rowAt, rowsOf } from '../hierarchy/probe.ts'
@@ -24,7 +24,6 @@ import { searchIssues } from './client.ts'
 import { LinearApiError } from './errors.ts'
 import { readdir } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
-import { rstripSlash } from '../../utils/slash.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.core.linear.search')
@@ -48,10 +47,6 @@ export const RECORD_KEYS: ReadonlySet<string> = new Set([
 // A team's directories whose files' rows keep their text (`keptText`).
 export const KEPT_DIRS: readonly string[] = ['members', 'projects', 'cycles', 'documents']
 
-function child(directory: PathSpec, name: string): PathSpec {
-  return mountedPath(directory, `${rstripSlash(directory.mountPath)}/${name}`)
-}
-
 // A path, its row and its directory's row.
 type Walked = [PathSpec, FileStat, FileStat | null][]
 
@@ -63,7 +58,7 @@ async function listed(
   parent: FileStat | null,
 ): Promise<Walked> {
   const rows = rowsOf(await readdir(accessor, directory, entry, parent))
-  return rows.map((row) => [child(directory, row.name), row, entry])
+  return rows.map((row) => [childSpec(directory, row.name), row, entry])
 }
 
 // The `issues` directories and the kept-text directories under `scope`, each
@@ -155,7 +150,7 @@ async function found(
     }
   }
   const out = (held.length > 0 ? held : issues.map(([path]) => path)).map((path) =>
-    child(path, 'issue.json'),
+    childSpec(path, 'issue.json'),
   )
   for (const [directory, row, above] of keptDirs) {
     for (const [path, file] of await listed(accessor, directory, row, above)) {

@@ -21,7 +21,7 @@ import type { Schema } from '../wire/fields.ts'
 // nothing selectable inside, exportLinks' map included; `keys` is a map
 // whose keys the caller names (appProperties, properties).
 
-export const USER: Schema = {
+const USER: Schema = {
   displayName: null,
   emailAddress: null,
   kind: null,
@@ -366,7 +366,7 @@ export const DRIVE: Schema = {
   themeId: null,
 }
 
-export const CHANGE: Schema = {
+const CHANGE: Schema = {
   changeType: null,
   drive: DRIVE,
   driveId: null,

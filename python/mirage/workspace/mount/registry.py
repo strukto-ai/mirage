@@ -61,8 +61,9 @@ from mirage.policy import Decisions, MountRootPolicy, Policies
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.rs.diff_types import DiffComputer
 from mirage.runtime.base import Runtime
+from mirage.runtime.constants import CODE_MODE
 from mirage.runtime.stored import StoredValues
-from mirage.runtime.types import CODE_MODE, CodeMode, DispatchFn
+from mirage.runtime.types import CodeMode, DispatchFn
 from mirage.types import (
     DEFAULT_READ_SPEC,
     Ceilings,

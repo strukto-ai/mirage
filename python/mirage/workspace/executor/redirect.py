@@ -40,13 +40,14 @@ from mirage.io.cooperative import chunks as byte_chunks
 from mirage.io.errors import PipeClosed
 from mirage.io.pipe import BytePipe
 from mirage.io.spool import spooled_pair
-from mirage.io.stream import async_chain, discard_streams, materialize
+from mirage.io.stream import async_chain, discard_streams
 from mirage.io.types import (
     ByteSource,
     DeviceInput,
     DirectoryInput,
     PipeStream,
     UnreadableInput,
+    materialize,
 )
 from mirage.io.writer import ByteWriter
 from mirage.machine.sync.errors import SyncModeNotImplementedError
@@ -270,7 +271,7 @@ class PipeRecorder(Recorder):
         self.file: FileDescription | None = None
         self.failure: Exception | None = None
         self.streaming = asyncio.Lock()
-        self.route: "JobRoute | None" = None
+        self.route: JobRoute | None = None
 
     async def consume(self, file: FileDescription, source: ByteSource) -> None:
         # The write is the redirect's own, so it waits on no hold of its
@@ -2086,8 +2087,8 @@ def _redirect_error_line(scope: PathSpec, exc: Exception) -> bytes:
 
     The label is the target's own spelling, never the exception's message:
     backends raise write failures with prose in ``str(exc)`` (``parent
-    directory does not exist: /nodir``), which used to reach the user as
-    the path. A store's own error (an SDK's, an HTTP status on upload)
+    directory does not exist: /nodir``), which is not the path. A
+    store's own error (an SDK's, an HTTP status on upload)
     names no condition, so its message is the only cause there is.
 
     Args:
@@ -2155,7 +2156,7 @@ def _shell_failure(
     IOResult rather than letting the error propagate is what keeps the
     rest of the line alive; it also stops the workspace-level ``OSError``
     handler from stamping the line's first word onto the message
-    (``cd /data && cat < missing`` used to report ``cd:``).
+    (``cd /data && cat < missing`` would report ``cd:``).
 
     Args:
         line (bytes): the diagnostic, already in the shell's voice.

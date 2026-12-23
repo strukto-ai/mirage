@@ -577,7 +577,7 @@ const LIMIT_FIELDS: readonly (keyof NonNullable<ConstructorParameters<typeof Lim
  *
  * The mapped type is what makes this a table rather than a second copy of the
  * field list: declaring a new bound on Limit without adding its rule here is a
- * compile error, where the old inline literal would have silently dropped it.
+ * compile error.
  */
 const LIMIT_AGGR: {
   [K in Exclude<keyof Limit, 'kind' | 'fieldsSet'>]: (present: readonly Limit[]) => Limit[K]
@@ -843,6 +843,31 @@ export const FileType = Object.freeze({
 } as const)
 
 export type FileType = (typeof FileType)[keyof typeof FileType]
+
+/** Fields a caller observes. BASIC is mandatory. ALL preserves the provider's
+ * usual metadata, including null for unknown attributes. */
+export const MetadataFields = Object.freeze({
+  NAME: 1 << 0,
+  TYPE: 1 << 1,
+  SIZE: 1 << 2,
+  MODIFIED: 1 << 3,
+  MODE: 1 << 4,
+  UID: 1 << 5,
+  GID: 1 << 6,
+  ATIME: 1 << 7,
+  CTIME: 1 << 8,
+  BIRTHTIME: 1 << 9,
+  DEV: 1 << 10,
+  NLINK: 1 << 11,
+  BLOCKS: 1 << 12,
+  FINGERPRINT: 1 << 13,
+  REVISION: 1 << 14,
+  CONTENT: 1 << 15,
+  EXTRA: 1 << 16,
+  BASIC: (1 << 0) | (1 << 1),
+  ALL: (1 << 17) - 1,
+})
+export type MetadataFields = number
 
 /**
  * A regular file's content shape: the rendering hint (file/ls color).

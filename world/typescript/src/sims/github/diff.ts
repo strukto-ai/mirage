@@ -15,6 +15,7 @@
 import type { JsonValue } from '../../engine/index.ts'
 import { blobSha } from './wire.ts'
 import type { Tree } from './store.ts'
+import { basename, encodePath } from '../../engine/index.ts'
 
 // git's defaults: three lines of context, a blob is binary when its first
 // 8000 bytes hold a NUL, and a hunk header carries at most 80 bytes of the
@@ -632,11 +633,10 @@ export function diffTrees(before: Tree, after: Tree): FileChange[] {
       }
       continue
     }
-    const name = (p: string): string => p.slice(p.lastIndexOf('/') + 1)
     const same = removed.filter(
       (old) => !renamedFrom.has(old) && now !== undefined && before.get(old)?.equals(now),
     )
-    const source = same.find((old) => name(old) === name(path)) ?? same[0]
+    const source = same.find((old) => basename(old) === basename(path)) ?? same[0]
     if (source !== undefined) {
       renamedFrom.add(source)
       out.push(change(path, source, 'renamed', before.get(source), now))
@@ -769,10 +769,6 @@ export function patchLines(c: FileChange): PatchLine[] {
   return out
 }
 
-function urlPath(path: string): string {
-  return path.split('/').map(encodeURIComponent).join('/')
-}
-
 /**
  * One changed file as the REST API lists it for a pull request, a comparison
  * or a commit. `before` and `after` are the commits either side of the
@@ -786,7 +782,7 @@ export function changeJson(
   after: string,
 ): JsonValue {
   const ref = c.status === 'removed' ? before : after
-  const path = urlPath(c.filename)
+  const path = encodePath(c.filename)
   const patch = patchOf(c)
   return {
     sha: c.status === 'removed' ? c.before : c.after,

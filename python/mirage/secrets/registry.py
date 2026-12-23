@@ -104,8 +104,7 @@ async def fetch_secret(
     ``source`` names a declared instance first and a source second, so
     a deployment with one account of a platform can leave the
     ``secrets:`` block out entirely and still spell ``from: aws-sm``.
-    An undeclared name builds its config from ambient defaults, which
-    is what every source did before the block existed.
+    An undeclared name builds its config from ambient defaults.
 
     Args:
         source (str): a managed env entry's ``from`` value: an instance

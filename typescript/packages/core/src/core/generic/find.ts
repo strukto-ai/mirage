@@ -20,14 +20,13 @@ import { YieldBudget } from '../../io/yield_budget.ts'
 import { FileType, PathSpec, type FileStat } from '../../types.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { inMtimeWindow } from '../../utils/dates.ts'
-import { DIR_SIZE } from '../../utils/stat_view.ts'
+import { inMtimeWindow, isoTimestamp } from '../../utils/dates.ts'
+import { DIR_SIZE, type PrintfKind } from '../../utils/stat_view.ts'
 import { followedStat } from '../../view/namespace_view.ts'
 import type { LinkView } from '../../view/types.ts'
 import {
   bindTree,
   verdict,
-  argsToTree,
   primeRegexes,
   printfKind,
   quitFired,
@@ -39,7 +38,7 @@ import {
   treeReadsStat,
   timeTestsFailing,
 } from './find_eval.ts'
-import { type FindArgs, type FindEntry, type PredNode, type PrintfKind } from './types.ts'
+import { type FindArgs, type FindEntry, type PredNode } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { walkKey } from '../object_store/fs/readdir.ts'
 
@@ -100,12 +99,7 @@ export interface WalkFindDeps {
 }
 
 export function modifiedTs(modified: string | null): number | null {
-  // Naive timestamps are UTC, mirroring the Python implementation.
-  if (modified === null || modified === '') return null
-  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/.test(modified)
-  const iso = hasTz ? modified : modified.includes(':') ? `${modified}Z` : `${modified}T00:00:00Z`
-  const ts = Date.parse(iso) / 1000
-  return Number.isNaN(ts) ? null : ts
+  return isoTimestamp(modified)
 }
 
 async function statEntry(deps: WalkFindDeps, path: string): Promise<FileStat | null> {
@@ -351,7 +345,7 @@ export const RUN_ROWS = 128
 export async function* walkFind(
   path: PathSpec,
   found: WalkFindDeps,
-  options: FindArgs = {},
+  options: FindArgs = { tree: { op: 'true' } },
 ): AsyncGenerator<string[]> {
   const links = found.follow
   // The last directory read and its names: -empty and the walk each read a
@@ -371,7 +365,7 @@ export async function* walkFind(
   // root), so `-maxdepth 0` prints just the root and `-name` can match
   // the root's own basename.
   const rootPath = path.virtual !== '/' ? rstripSlash(path.virtual) : '/'
-  const tree = bindTree(argsToTree(options), '', path.virtual, path.rawPath)
+  const tree = bindTree(options.tree, '', path.virtual, path.rawPath)
   const quits = treeHas(tree, ['quit'])
   const regexes = treeHas(tree, ['regex'])
   const needEmpty = treeHasEmpty(tree)
@@ -646,12 +640,11 @@ export function folderTest(
   searches: readonly PathSpec[],
   options: FindArgs,
 ): ((virtual: string, row: FileStat) => boolean) | null {
-  const expression = argsToTree(options)
-  if (treeHas(expression, ['empty', 'regex']) || treeReadsLink(expression)) return null
-  const timed = treeHasTime(expression)
+  if (treeHas(options.tree, ['empty', 'regex']) || treeReadsLink(options.tree)) return null
+  const timed = treeHasTime(options.tree)
   const trees = new Map<string, { tree: PredNode; failing: PredNode }[]>()
   for (const search of searches) {
-    const tree = bindTree(expression, '', search.virtual, search.rawPath)
+    const tree = bindTree(options.tree, '', search.virtual, search.rawPath)
     const bound = { tree, failing: timeTestsFailing(tree) }
     const root = rstripSlash(search.virtual)
     const held = trees.get(root)

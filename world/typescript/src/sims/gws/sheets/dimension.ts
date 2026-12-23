@@ -16,7 +16,7 @@ import type { Reply } from '../../../engine/index.ts'
 import type { SheetTab, Spreadsheet } from '../store/types.ts'
 import { asArr, asNum, asObj, asStr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError, isReply } from '../wire/reply.ts'
+import { invalidArgument, isReply } from '../wire/reply.ts'
 import { CELL_DATA, DIMENSION_PROPERTIES, canonical, ordered } from './fields.ts'
 import { writeCell } from './format.ts'
 import { ROW_PIXELS, COLUMN_PIXELS, tabGrid } from './grid.ts'
@@ -56,7 +56,7 @@ export function resolveDimensionRange(
 // delete and move cannot drift apart. Banded ranges, the basic filter and
 // conditional rules keep the ranges they were given: live Sheets moves them
 // with the rows, which is not modeled here.
-export function remapCells(
+function remapCells(
   tab: SheetTab,
   dimension: Dimension,
   mapIndex: (index: number) => number | null,
@@ -209,7 +209,7 @@ export function autoResizeDimensions(
   if (isReply(tab)) return tab
   const dimension = asStr(raw.dimension)
   if (dimension !== 'ROWS' && dimension !== 'COLUMNS') {
-    return googleError(400, 'Invalid dimension.', 'INVALID_ARGUMENT')
+    return invalidArgument('Invalid dimension.')
   }
   const grid = tabGrid(tab)
   const limit = dimension === 'ROWS' ? grid.rows : grid.cols
@@ -222,7 +222,7 @@ export function autoResizeDimensions(
     end <= start ||
     end > limit
   ) {
-    return googleError(400, 'Invalid dimension range.', 'INVALID_ARGUMENT')
+    return invalidArgument('Invalid dimension range.')
   }
   const measured = new Map<number, number>()
   for (const [key, value] of tab.cells) {

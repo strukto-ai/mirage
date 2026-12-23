@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '../types.ts'
-import { childSpec, normalize, rawPathOf } from './key_prefix.ts'
+import { childSpec, normalize, normalizeRootPath, rawPathOf } from './key_prefix.ts'
 
 // The one key-prefix rule, mirrored by python/tests/utils/test_key_prefix.py.
 // A root-spelled prefix is no prefix: '/' used to normalize to '/', and every
@@ -38,9 +38,7 @@ describe('normalize', () => {
 describe('childSpec', () => {
   it('appends to the VFS key', () => {
     const parent = new PathSpec({ virtual: '/m/d', directory: '/m', vfsPath: 'd' })
-    const child = childSpec(parent, 'x')
-    expect(child.virtual).toBe('/m/d/x')
-    expect(child.vfsPath).toBe('d/x')
+    expect(childSpec(parent, 'x')).toEqual(PathSpec.fromStrPath('/m/d/x', 'd/x'))
     const root = new PathSpec({ virtual: '/m', directory: '/', vfsPath: '' })
     expect(childSpec(root, 'x').vfsPath).toBe('x')
   })
@@ -55,5 +53,21 @@ describe('rawPathOf', () => {
     ['/a.txt', 'a.txt', '/a.txt'],
   ])('%s (key %s) keeps the typed spelling below the mount', (virtual, vfsPath, raw) => {
     expect(rawPathOf(new PathSpec({ virtual, directory: virtual, vfsPath }))).toBe(raw)
+  })
+})
+
+describe('normalizeRootPath', () => {
+  it.each([
+    ['', '/'],
+    ['/', '/'],
+    ['team/x', '/team/x'],
+    ['//team/./x//', '/team/x'],
+    ['/a..b', '/a..b'],
+  ])('%j -> %j', (raw, expected) => {
+    expect(normalizeRootPath(raw)).toBe(expected)
+  })
+
+  it('refuses a way out', () => {
+    expect(() => normalizeRootPath('/team/../x')).toThrow("must not contain '..'")
   })
 })

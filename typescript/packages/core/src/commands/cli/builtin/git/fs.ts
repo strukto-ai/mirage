@@ -31,6 +31,7 @@ import {
   writeFile as writePath,
 } from './io.ts'
 import { concat } from '../../../../utils/bytes.ts'
+import { isoTimestamp } from '../../../../utils/dates.ts'
 import { toHex, fromHex } from '../../../../utils/hex.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 import { posixNormpath } from '../../../../utils/path.ts'
@@ -575,7 +576,7 @@ class GitStat {
     this.type = dir ? 'dir' : 'file'
     this.mode = stat.mode ?? (dir ? 0o040755 : 0o100644)
     this.size = stat.size ?? 0
-    const ms = stat.modified === null ? 0 : Date.parse(stat.modified) || 0
+    const ms = Math.round((isoTimestamp(stat.modified) ?? 0) * 1000)
     this.ctimeMs = ms
     this.mtimeMs = ms
     this.ctimeSeconds = Math.floor(ms / 1000)

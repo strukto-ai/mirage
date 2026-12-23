@@ -14,7 +14,6 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type * as ClientModule from '@struktoai/mirage-core/core/email/client'
-import type * as FoldersModule from '@struktoai/mirage-core/core/email/folders'
 
 function message(
   overrides: Partial<Awaited<ReturnType<typeof ClientModule.fetchMessage>>>,
@@ -55,14 +54,8 @@ vi.mock('@struktoai/mirage-core/core/email/client', async () => {
     ...actual,
     listMessageUids: vi.fn(() => Promise.resolve(['101'])),
     fetchHeaders: vi.fn(() => Promise.resolve(headersList)),
+    listFolders: vi.fn(() => Promise.resolve(['INBOX'])),
   }
-})
-
-vi.mock('@struktoai/mirage-core/core/email/folders', async () => {
-  const actual = await vi.importActual<typeof FoldersModule>(
-    '@struktoai/mirage-core/core/email/folders',
-  )
-  return { ...actual, listFolders: vi.fn(() => Promise.resolve(['INBOX'])) }
 })
 
 import { DirListing, FileStat, FileType, PathSpec } from '@struktoai/mirage-core/types'

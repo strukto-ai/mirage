@@ -139,7 +139,7 @@ pub(crate) struct Compiled {
 pub(crate) enum Lookup {
     #[default]
     None,
-    Legacy,
+    Containing,
     Grouped,
 }
 

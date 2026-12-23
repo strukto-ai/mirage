@@ -27,10 +27,11 @@ import type {
 } from '@struktoai/mirage-core/workspace/store/base'
 import { RAMExecutionStore } from '@struktoai/mirage-core/execution/ram'
 import type { ExecutionStore } from '@struktoai/mirage-core/execution/base'
+import { percentEncoded } from '@struktoai/mirage-core/utils/encoding'
 import { expandTilde } from '@struktoai/mirage-core/utils/path'
 import { DiskObserverStore } from '../../observe/disk_store.ts'
 import { DiskNamespaceStore } from '../mount/namespace/disk.ts'
-import { DiskRecordClient, quoteName } from '../record/disk.ts'
+import { DiskRecordClient } from '../record/disk.ts'
 
 export const DEFAULT_STATE_ROOT = '~/.mirage/state'
 
@@ -85,7 +86,7 @@ export class DiskWorkspaceStateStore extends WorkspaceStateStore {
     // the dot names are the escapes quoting keeps, and deleting a
     // workspace removes this directory whole, so they are refused.
     if (DOT_IDS.has(workspaceId)) throw new Error(`invalid workspace id: ${workspaceId}`)
-    return path.join(this.root, 'workspaces', quoteName(workspaceId))
+    return path.join(this.root, 'workspaces', percentEncoded(workspaceId))
   }
 
   private metaClient(workspaceId: string): DiskRecordClient {

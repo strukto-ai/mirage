@@ -1778,6 +1778,7 @@ async def tree_generic(
     stat: StatFn,
     read: ReadStreamFn | None = None,
     reads: SiblingReads | None = None,
+    stat_path: StatPath | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run tree over resolved operands.
 
@@ -1791,6 +1792,7 @@ async def tree_generic(
         read (ReadStreamFn | None): the mount's reader, for
             ``--gitignore``.
         reads (SiblingReads | None): the listings ``readdir`` reads ahead.
+        stat_path (StatPath | None): resolve a start point through the walk.
     """
     output = parsed.output
     if output is not None:
@@ -1827,7 +1829,7 @@ async def tree_generic(
             identity=identity_of(ctx),
         ),
         read=read,
-        stat_path=vfs_stat_path(ctx.vfs),
+        stat_path=stat_path or vfs_stat_path(ctx.vfs),
         readdir_path=vfs_readdir_path(ctx.vfs),
         mounts=mounts_of(ctx),
         links=links_of(ctx),

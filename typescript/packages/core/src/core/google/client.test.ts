@@ -118,7 +118,7 @@ describe('refreshAccessToken — clientSecret optionality', () => {
     expect(bodyAsParams(fakeFetch).has('client_secret')).toBe(false)
   })
 
-  it('includes client_secret when supplied (Node-style backwards compat)', async () => {
+  it('includes client_secret when supplied', async () => {
     const fakeFetch = fakeOk({ access_token: 'atk', expires_in: 3600 })
     globalThis.fetch = fakeFetch
     await refreshAccessToken({ clientId: 'id', clientSecret: 'secret', refreshToken: 'rt' })
@@ -511,6 +511,14 @@ describe('google retry policy', () => {
     })
     expect(fake).toHaveBeenCalledTimes(1)
     expect(waits).toEqual([])
+  })
+
+  it.each([
+    [[{ domain: 'global' }], 'unknown'],
+    [[{ domain: 'global' }, { reason: 'notFound' }], 'notFound'],
+  ])('skips an error entry without a reason: %j', async (errors, why) => {
+    serve(reply(404, JSON.stringify({ error: { errors } })))
+    await expect(googleGet(tm, FILES)).rejects.toMatchObject({ reason: why })
   })
 
   it.each([

@@ -19,7 +19,7 @@ import { IOResult } from '../io/types.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { MountMode, VFSName } from '../types.ts'
 import { stderrStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
-import type { ExecuteResult } from './workspace/workspace.ts'
+import type { ExecuteResult } from './workspace/types.ts'
 import { Workspace } from './workspace/workspace.ts'
 
 const ENC = new TextEncoder()

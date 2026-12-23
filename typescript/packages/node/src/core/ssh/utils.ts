@@ -74,16 +74,18 @@ export async function openForWrite(
     })
   } catch (err) {
     if (isNoSuchFile(err)) throw enoent(p)
-    if (isFailure(err)) {
-      const isDir = await new Promise<boolean>((resolveFn) => {
-        sftp.stat(remote, (statErr, attrs) => {
-          resolveFn(statErr ? false : modeType(attrs.mode) === FileType.DIRECTORY)
-        })
-      })
-      if (isDir) throw eisdir(p)
-    }
+    if (isFailure(err) && (await isDir(sftp, remote))) throw eisdir(p)
     throw err
   }
+}
+
+/** Whether `remote` is a directory; false when it will not stat. */
+export function isDir(sftp: SFTPWrapper, remote: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    sftp.stat(remote, (err, attrs) => {
+      resolve(err ? false : modeType(attrs.mode) === FileType.DIRECTORY)
+    })
+  })
 }
 
 /**

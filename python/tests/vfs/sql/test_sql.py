@@ -38,7 +38,7 @@ from mirage.core.sql.constants import (
 )
 from mirage.core.sql.fs.pwrite import pwrite
 from mirage.core.sql.path import walk
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.observe.context import RecordingScope
 from mirage.types import (
     CapacityState,
@@ -47,6 +47,7 @@ from mirage.types import (
     FileSearchQuery,
     FileType,
     Limit,
+    MetadataFields,
     MountMode,
     PathSpec,
 )
@@ -2266,6 +2267,118 @@ async def test_path_probes_share_a_missing_ancestor_until_it_is_created():
         assert (await vfs.stat(at("/usr/bin/wc"))).size == 3
     finally:
         driver.close()
+
+
+@pytest.mark.asyncio
+async def test_sql_stat_groups_siblings_without_fetching_file_data():
+    vfs = SqlVFS()
+    ws = Workspace({"/work": vfs})
+    try:
+        for name in ("a", "bb", "ccc"):
+            await vfs.write(at("/" + name), name.encode())
+        with patch.object(
+            vfs.accessor, "query", wraps=vfs.accessor.query
+        ) as query:
+            result = await ws.shell(
+                "stat -c %s /work/ccc /work/a /work/bb /work/a"
+            )
+        assert (result.exit_code, result.stdout) == (0, b"3\n1\n2\n1\n")
+        (call,) = query.call_args_list
+        assert "d.name IN" in call.args[0] and "fs_data" not in call.args[0]
+        assert set(call.args[1][1:]) == {"a", "bb", "ccc"}
+
+        stat = vfs.stat
+        seen = []
+
+        async def counted(path: PathSpec):
+            seen.append(path.virtual)
+            return await stat(path)
+
+        with patch.object(vfs, "stat", counted):
+            assert vfs.read_many([at("/a"), at("/bb")], first_lines=0) is None
+            result = await ws.shell("stat -c %s /work/a /work/bb")
+            assert (result.exit_code, result.stdout) == (0, b"1\n2\n")
+            assert seen == ["/work/a", "/work/bb"]
+        with patch.object(vfs, "read", wraps=vfs.read):
+            assert vfs.read_many([at("/a"), at("/bb")], first_lines=0) is None
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_sql_walks_skip_unobserved_directory_counts():
+    vfs = SqlVFS()
+    ws = Workspace({"/work": vfs})
+    try:
+        await vfs.mkdir(at("/d/sub"), parents=True)
+        with patch.object(
+            vfs.accessor, "query", wraps=vfs.accessor.query
+        ) as query:
+            short = await ws.shell("ls /work")
+            assert (short.exit_code, short.stdout) == (0, b"d\n")
+            found = await ws.shell("find /work -maxdepth 1 -type d")
+            assert (found.exit_code, found.stdout) == (0, b"/work\n/work/d\n")
+            tree = await ws.shell("tree -L 1 /work")
+            assert tree.exit_code == 0 and b"d" in tree.stdout
+            assert not any(
+                "AS subdirs" in q.args[0] for q in query.call_args_list
+            )
+            long = await ws.shell("ls -l /work")
+            assert long.exit_code == 0 and b" 3 root " in long.stdout
+            assert any("AS subdirs" in q.args[0] for q in query.call_args_list)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_sql_stat_drops_a_batch_when_a_borrower_writes():
+    vfs = SqlVFS()
+    ws = Workspace({"/work": vfs})
+    borrower = SqlVFS(driver=vfs.accessor.driver)
+    query = vfs.accessor.query
+    changed = False
+
+    async def race(sql: str, params: Sequence[SqlValue] = ()) -> list[SqlRow]:
+        nonlocal changed
+        rows = await query(sql, params)
+        if "d.name IN" in sql and not changed:
+            changed = True
+            await borrower.write(at("/a"), b"longer")
+        return rows
+
+    try:
+        await vfs.write(at("/a"), b"x")
+        await vfs.write(at("/b"), b"xx")
+        assert borrower.read_many([at("/a"), at("/b")], first_lines=0) is None
+        with patch.object(vfs.accessor, "query", race):
+            result = await ws.shell("stat -c %s /work/a /work/b")
+        assert changed
+        assert (result.exit_code, result.stdout) == (0, b"6\n2\n")
+    finally:
+        await borrower.close()
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_projected_sql_listings_skip_directory_counts(vfs: SqlVFS):
+    await vfs.mkdir(at("/d/sub"), parents=True)
+    options = ReadDirOptions(
+        remaining_depth=2, metadata_fields=MetadataFields.BASIC
+    )
+    with patch.object(
+        vfs.accessor, "query", wraps=vfs.accessor.query
+    ) as query:
+        directory = await vfs.stat(
+            at("/d"), metadata_fields=MetadataFields.BASIC
+        )
+        listing = await vfs.readdir(at("/"), options=options)
+    assert directory.nlink is None
+    assert isinstance(listing, DirListing)
+    assert listing.entries[0].nlink is None
+    assert listing.seeds["d"][0].nlink is None
+    assert not any("AS subdirs" in q.args[0] for q in query.call_args_list)
+    assert (await vfs.stat(at("/d"))).nlink == 3
+    assert (await vfs.readdir(at("/")))[0].nlink == 3
 
 
 @pytest.mark.asyncio

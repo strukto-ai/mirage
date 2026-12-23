@@ -14,9 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { MemoryExhausted } from '../../io/errors.ts'
+import { MemoryExhausted, PipeClosed } from '../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
-import { PipeClosed } from '../errors.ts'
 import { JobConsole } from './job_console.ts'
 import { PipeConsole } from './pipe.ts'
 import { Channel } from './types.ts'

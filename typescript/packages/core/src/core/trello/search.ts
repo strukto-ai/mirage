@@ -15,7 +15,7 @@
 import type { TrelloAccessor } from '../../accessor/trello.ts'
 import { isFsError } from '../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
-import { mountedPath } from '../../utils/key_prefix.ts'
+import { childSpec } from '../../utils/key_prefix.ts'
 import { mayHold, recordQueries } from '../../utils/record_search.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { rowAt, rowsOf } from '../hierarchy/probe.ts'
@@ -23,7 +23,6 @@ import { ROOT } from '../hierarchy/scope.ts'
 import { TrelloApiError, searchCards } from './client.ts'
 import { readdir } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
-import { rstripSlash } from '../../utils/slash.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.core.trello.search')
@@ -67,10 +66,9 @@ async function cards(
   if (kind === 'card') return [[scope, entry]]
   if (kind === 'card_json' || kind === 'comments_jsonl') return null
   if (!WALKED.has(kind) && kind !== 'cards') return []
-  const base = rstripSlash(scope.mountPath)
   const found: [PathSpec, FileStat | null][] = []
   for (const row of rowsOf(await readdir(accessor, scope, entry, parent))) {
-    const below = await cards(accessor, mountedPath(scope, `${base}/${row.name}`), row, entry)
+    const below = await cards(accessor, childSpec(scope, row.name), row, entry)
     if (below === null) return null
     for (const item of below) found.push(item)
   }
@@ -118,7 +116,7 @@ export async function filesContaining(
           if (typeof kept !== 'string') return null
           if (!mayHold(asked, named, String(row.extra.card_id), kept)) continue
         }
-        found.push(mountedPath(path, `${rstripSlash(path.mountPath)}/card.json`))
+        found.push(childSpec(path, 'card.json'))
       }
     }
   } catch (err) {

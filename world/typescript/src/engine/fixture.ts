@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { FixtureError, SeedError } from './errors.ts'
 import { checkName } from './tenant.ts'
 import type { AccountData, JsonValue, World } from './types.ts'
+import { isObject } from './json.ts'
 
 // A world is a folder. Its top-level JSONL files are its tables, one row a
 // line: <world>/<table>.jsonl. Every other file in it is one a row may name by
@@ -184,10 +185,6 @@ export function filesUnder(files: ReadonlyMap<string, Buffer>, dir: string): Map
     .sort(([a], [b]) => bySegments(a, b))
   if (under.length === 0) throw new SeedError(`the world has no folder ${dir}`)
   return new Map(under)
-}
-
-function isObject(v: JsonValue | undefined): v is Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/

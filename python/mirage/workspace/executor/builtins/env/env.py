@@ -133,9 +133,8 @@ def env_vars(
 ) -> dict[str, ShellVar]:
     """The session's variables as ``env``'s command sees them.
 
-    Only the scalars are replaced: arrays were never part of the env
-    the old two-container store swapped, and bash does not put one in
-    a child's environment either. A still-unfetched managed entry is
+    Only the scalars are replaced: bash puts no array in a child's
+    environment. A still-unfetched managed entry is
     a scalar in waiting, so it is replaced too: surviving the swap
     would let the inner line fetch and read a name `-i` or `-u` just
     cleared.

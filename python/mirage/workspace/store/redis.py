@@ -15,7 +15,8 @@
 import hashlib
 import json
 import os
-from typing import Any, Awaitable, cast
+from collections.abc import Awaitable
+from typing import Any, cast
 
 import redis.asyncio as aioredis
 

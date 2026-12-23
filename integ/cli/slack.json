@@ -40,7 +40,7 @@
       "command": "slack member-info --user U8",
       "expect": {
         "exit": 0,
-        "stdout": "{\"id\":\"U8\",\"name\":\"marcus\",\"real_name\":\"Marcus Webb\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Marcus Webb\",\"display_name\":\"marcus\",\"email\":\"marcus@kestrel.example.com\"}}",
+        "stdout": "{\"id\":\"U8\",\"name\":\"marcus\",\"real_name\":\"Marcus Webb\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Marcus Webb\",\"display_name\":\"\",\"email\":\"marcus@kestrel.example.com\"},\"is_admin\":false}",
         "stderr": ""
       }
     },
@@ -51,7 +51,7 @@
       "command": "slack list-members --query priya",
       "expect": {
         "exit": 0,
-        "stdout": "[{\"id\":\"U7\",\"name\":\"priya\",\"real_name\":\"Priya Nair\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Priya Nair\",\"display_name\":\"priya\",\"email\":\"priya@kestrel.example.com\"}}]",
+        "stdout": "[{\"id\":\"U7\",\"name\":\"priya\",\"real_name\":\"Priya Nair\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Priya Nair\",\"display_name\":\"\",\"email\":\"priya@kestrel.example.com\"},\"is_admin\":false}]",
         "stderr": ""
       }
     },
@@ -539,6 +539,175 @@
         "exit": 0,
         "stdout": "who has the keys\nfront desk\nsame size\n1\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "sl_member_info_names_a_zone_and_an_admin",
+      "seq": 110000534,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "slack member-info --user U17 | jq -c '[.profile.display_name, .tz, .tz_label, .tz_offset, .is_admin]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"Noah N.\",\"Asia/Kolkata\",\"India Standard Time\",19800,true]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_search_links_a_thread",
+      "seq": 110000535,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "ts=$(slack send-message --channel C2 --text 'plinth spotted' | jq -r .ts); links() { slack search --query plinth | jq -r '.messages.matches[].permalink' | sed -E \"s|^https://[a-z0-9-]+\\.slack\\.com|slack|; s/p${ts/./}/pROOT/; s/$ts/ROOT/; s/p[0-9]+/pREPLY/\"; }; links; slack send-message --channel C2 --thread-ts $ts --text 'plinth moved' > /dev/null; links",
+      "expect": {
+        "exit": 0,
+        "stdout": "slack/archives/C2/pROOT\nslack/archives/C2/pREPLY?thread_ts=ROOT\nslack/archives/C2/pROOT?thread_ts=ROOT\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_search_finds_nothing_from_one_to_none",
+      "seq": 110000536,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "slack search --query zzqxnothing | jq -c '.messages | [.total, .pagination.first, .pagination.last, .pagination.page_count]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[0,1,0,0]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_react_refusals",
+      "seq": 110000537,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "ts=$(slack send-message --channel C2 --text 'react to me' | jq -r .ts); slack react --channel C2 --ts $ts --emoji :eyes:; slack react --channel C2 --ts $ts --emoji ''; slack react --channel C2 --ts '' --emoji eyes; slack react --channel C404 --ts '' --emoji ''; slack react --channel C2 --ts $ts --emoji eyes; slack react --channel C2 --ts $ts --emoji eyes",
+      "expect": {
+        "exit": 1,
+        "stdout": "{\"ok\":true}",
+        "stderr": "slack react: Slack API error (reactions.add): invalid_name\nslack react: Slack API error (reactions.add): invalid_name\nslack react: Slack API error (reactions.add): bad_timestamp\nslack react: Slack API error (reactions.add): channel_not_found\nslack react: Slack API error (reactions.add): already_reacted\n"
+      }
+    },
+    {
+      "id": "sl_react_in_an_archived_channel",
+      "seq": 110000538,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "slack react --channel C6 --ts 1762259676.000007 --emoji eyes; slack reactions --channel C6 --ts 1762259676.000007 | jq -c '[.reactions[].name]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"ok\":true}[\"eyes\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_search_by_date",
+      "seq": 110000539,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "for q in 'during:2026-01' 'on:2026-01-08' 'ON:2026-1-8' 'on:1/8/2026' 'after:2026-01-06' 'before:2026/01/08' 'on:2026-01-06 on:2026-01-08' '-on:2026-01-08' 'after:2025 before:2027' 'during:2025' 'on:today' 'on:tomorrow' 'before:zzz' 'during:12/2026' '-during:zzz'; do slack search --query \"Quokka $q\" | jq -r .messages.total; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "4\n3\n3\n3\n3\n1\n4\n1\n4\n0\n0\n0\n0\n0\n4\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_search_page_limits",
+      "seq": 110000540,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "for a in '--count 3 --page 2' '--count 101' '--page 101' '--page 99' '--count 0'; do slack search --query '\"deploying\"' $a | jq -c '.messages.pagination | [.page, .per_page, .page_count, .first, .last, .warnings]'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "[2,3,2,4,4,null]\n[1,20,1,1,4,[\"max_count_limit\"]]\n[1,20,1,1,4,[\"max_page_limit\"]]\n[99,20,1,1961,1960,[\"max_total_pages\"]]\n[1,0,0,1,0,null]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_search_needs_a_query",
+      "seq": 110000541,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "slack search --query ''; slack search --query ' '",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "slack search: Slack API error (search.messages): no_query\nslack search: Slack API error (search.messages): no_query\n"
+      }
+    },
+    {
+      "id": "sl_another_persons_message_stays",
+      "seq": 110000542,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "m='--channel C2 --ts 1763805556.000194'; before=$(slack reactions $m | jq -r .text); slack delete-message $m; slack edit-message $m --text mine; [ \"$(slack reactions $m | jq -r .text)\" = \"$before\" ] && echo kept",
+      "expect": {
+        "exit": 0,
+        "stdout": "kept\n",
+        "stderr": "slack delete-message: Slack API error (chat.delete): cant_delete_message\nslack edit-message: Slack API error (chat.update): cant_update_message\n"
+      }
+    },
+    {
+      "id": "sl_reactions_are_counted",
+      "seq": 110000543,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "m='--channel C2 --ts 1763805556.000194'; slack react $m --emoji fire > /dev/null; slack react $m --emoji eyes > /dev/null; slack reactions $m | jq -c '.reactions[] | [.name, .count, (.users | length)]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"fire\",2,2]\n[\"eyes\",1,1]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_search_terms_in_capitals",
+      "seq": 110000544,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "for q in 'FROM:<@U7>' '-FROM:<@U7>' 'IN:<#C7>' '-IN:<#C1>'; do slack search --query \"Quokka $q\" | jq -r .messages.total; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n2\n2\n3\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_a_scheduled_message_is_cancelled_in_its_channel",
+      "seq": 110000545,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "at=$(( $(date +%s) + 3600 )); id=$(slack schedule-message --channel C2 --text keep --post-at $at | jq -r .scheduled_message_id); slack delete-scheduled-message --channel C1 --id $id; slack list-scheduled-messages --channel C2 | jq -r '.[].text'; slack delete-scheduled-message --channel C2 --id $id | jq -c .; slack list-scheduled-messages --channel C2 | jq length",
+      "expect": {
+        "exit": 0,
+        "stdout": "keep\n{\"ok\":true}\n0\n",
+        "stderr": "slack delete-scheduled-message: Slack API error (chat.deleteScheduledMessage): invalid_scheduled_message_id\n"
+      }
+    },
+    {
+      "id": "sl_member_info_of_someone_who_set_little",
+      "seq": 110000546,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "slack member-info --user U8 | jq -c '[.profile.display_name, .tz, .is_admin]'; slack member-info --user UBOT | jq -c '[.is_bot, .deleted, .is_admin]'; slack member-info --user U404",
+      "expect": {
+        "exit": 1,
+        "stdout": "[\"\",null,false]\n[true,false,false]\n",
+        "stderr": "slack member-info: Slack API error (users.info): user_not_found\n"
       }
     }
   ]

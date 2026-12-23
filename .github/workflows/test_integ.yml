@@ -616,6 +616,7 @@ jobs:
           name: integ-typescript-dist
           path: |
             typescript/packages/*/dist
+            typescript/packages/*/dist-node
             typescript/packages/core/src/generated
           if-no-files-found: error
           retention-days: 1
@@ -3060,6 +3061,13 @@ jobs:
         working-directory: world/typescript
         run: pnpm run selftest github --fixture-root ../../integ/fixtures
 
+      - name: Assert the databricks, dify, discord, mem0 and trello fakes
+        working-directory: world/typescript
+        run: |
+          for service in databricks dify discord mem0 trello; do
+            pnpm run selftest "$service" --fixture-root ../../integ/fixtures
+          done
+
       # The launcher hosts several fakes in ONE process, each still on its own
       # port. What it can quietly break is exactly what this asserts: two
       # instances of one fake holding one world instead of two, a non-HTTP arm
@@ -3396,6 +3404,13 @@ jobs:
           typescript-build-artifact: integ-typescript-dist
           python-version: "3.14"
           uv-sync-args: --all-extras --no-extra all --no-extra 1password
+      - name: Rebuild unbundled Node outputs for coverage
+        env:
+          MIRAGE_UNBUNDLED_NODE: "1"
+        run: |
+          cd typescript
+          node packages/core/scripts/bundle-node.mjs
+          pnpm --filter @struktoai/mirage-node build
       - name: Enforce integration-only shell coverage floors
         run: ./python/.venv/bin/python integ/shell_coverage.py
       - name: Upload coverage reports

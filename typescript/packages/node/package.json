@@ -54,7 +54,7 @@
     "THIRD_PARTY_NOTICES"
   ],
   "scripts": {
-    "build": "node scripts/clean.mjs && node ../../node_modules/typescript7/bin/tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "build": "node scripts/clean.mjs && node ../../node_modules/typescript7/bin/tsc -p tsconfig.build.json && node scripts/copy-assets.mjs && node scripts/bundle.mjs",
     "test": "vitest run",
     "typecheck": "node ../../node_modules/typescript7/bin/tsc --noEmit"
   },
@@ -145,6 +145,7 @@
     "@zkochan/fuse-native": "^0.1.0",
     "aws-sdk-client-mock": "^4.1.0",
     "e2b": "^2.62.0",
+    "esbuild": "^0.28.2",
     "imapflow": "^2.10.0",
     "mailparser": "^3.12.4",
     "mongodb": "^7.8.0",

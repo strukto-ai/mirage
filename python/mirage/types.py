@@ -22,7 +22,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from enum import Enum, StrEnum
+from enum import Enum, IntFlag, StrEnum
 from typing import (
     Annotated,
     Any,
@@ -196,6 +196,34 @@ class FilterStream:
     kind: str
     config: "Mapping[str, JsonValue]"
     requests: bool
+
+
+class MetadataFields(IntFlag):
+    """Fields a caller observes. BASIC is mandatory and ALL is the default.
+
+    An optional field can be unknown even when requested. A provider must
+    preserve the value (including None) and errors of its ordinary lookup.
+    """
+
+    NAME = 1 << 0
+    TYPE = 1 << 1
+    SIZE = 1 << 2
+    MODIFIED = 1 << 3
+    MODE = 1 << 4
+    UID = 1 << 5
+    GID = 1 << 6
+    ATIME = 1 << 7
+    CTIME = 1 << 8
+    BIRTHTIME = 1 << 9
+    DEV = 1 << 10
+    NLINK = 1 << 11
+    BLOCKS = 1 << 12
+    FINGERPRINT = 1 << 13
+    REVISION = 1 << 14
+    CONTENT = 1 << 15
+    EXTRA = 1 << 16
+    BASIC = NAME | TYPE
+    ALL = (1 << 17) - 1
 
 
 class FileType(str, Enum):
@@ -733,8 +761,9 @@ class HiddenPaths:
     A sibling of ``SessionState.mount_modes``: per-session narrowing that
     the entry points enforce, None-on-the-session means unrestricted. Hiding
     is "does not exist", never "forbidden" — matching paths answer
-    ENOENT and drop out of listings, the same no-name-leak rule
-    ``mount_allowed`` applies to ungranted mounts.
+    ENOENT and drop out of listings, which is what makes a hide the way
+    a profile keeps a session away from a mount: naming mounts only
+    narrows their modes, and a refusal would hand back the name.
 
     Args:
         paths (tuple[str, ...]): exact virtual paths. Hiding a path

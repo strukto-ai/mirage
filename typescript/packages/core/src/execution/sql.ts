@@ -26,6 +26,7 @@ import { generationOf, type RecordFields } from '../workspace/record/types.ts'
 import { BufferedExecutionStore, type HistoryRow, type RecordKind } from './buffered.ts'
 import { HISTORY_MAX_RECORDS, HISTORY_SECONDS } from './constants.ts'
 import { LEASE_SECONDS } from './job/constants.ts'
+import { consoleNames } from './serde.ts'
 import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.execution.sql')
@@ -96,13 +97,6 @@ function schema(dialect: SqlDialect): SqlStatement[] {
         ` data ${blob} NOT NULL, PRIMARY KEY (scope, name, seq))`,
     },
   ]
-}
-
-/** The consoles a job list names, its disowned jobs' included. */
-function consoleNames(fields: RecordFields | null): Set<string> {
-  const jobs = (fields?.jobs ?? {}) as Record<string, { console: string }>
-  const disowned = (fields?.disowned ?? {}) as Record<string, unknown>
-  return new Set([...Object.values(jobs).map((job) => job.console), ...Object.keys(disowned)])
 }
 
 /**

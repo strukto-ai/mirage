@@ -41,6 +41,15 @@ export function operandName(virtual: string): string {
 }
 
 /**
+ * Whether a line of an input and an output (uniq, xxd) names the output,
+ * which a pattern the backend expands may name too; a quoted name is no
+ * pattern. Mirrors Python's `names_output`.
+ */
+export function namesOutput(operands: readonly (string | PathSpec)[]): boolean {
+  return operands.length > 1 || operands.some((w) => typeof w !== 'string' && w.pattern !== null)
+}
+
+/**
  * Stat one operand the way a reporting command needs it.
  *
  * Two things no single backend stat can get right, both about paths that

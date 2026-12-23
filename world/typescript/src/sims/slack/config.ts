@@ -28,17 +28,16 @@ export const config = parseConfig({
   // its holder after a dot (`xoxp-<id>.<user>`, see holderOf), which is not
   // part of the workspace either.
   tenantTokenPattern: '^xox[a-z]-([^.]+)(?:\\.[A-Z0-9_]+)?$',
-  // Per-kind, NOT the engine's global default: chat.postMessage's ts counter was
-  // its own `postSeq` in the sim this replaces, so sharing one counter with
-  // the pin ids made the first posted message land on .000002 whenever a pin
-  // was created first. The ts is printed verbatim in goldens.
+  // Per-kind, NOT the engine's global default: sharing one counter with the pin
+  // ids would make the first posted message land on .000002 whenever a pin was
+  // created first. The ts is printed verbatim in goldens.
   mintSharing: 'per-kind',
 })
 
 // chat.postMessage assigns synthetic, deterministic ts values so the write
 // commands produce byte-identical output on both hosts. The counter is the
-// run's minter, so it resets with /reset exactly as the old module-level
-// postSeq did.
+// run's minter, so it resets with /reset. A world that sets its clock gets that
+// clock's time instead of the base, as real Slack stamps the time of posting.
 export const POST_TS_BASE = 1775000000
 export const BOT_USER_ID = 'UBOT'
 // Who auth.test says holds a token that names no user, whose writes are made as

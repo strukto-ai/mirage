@@ -30,14 +30,15 @@ import {
 } from '../e2b/sandbox.ts'
 import { errorOf, HttpError } from '../errors.ts'
 import { MAX_REQUEST_PART, partEvents } from '../multipart.ts'
-import type {
-  RouteApp,
-  RouteConfig,
-  RouteHandler,
-  RouteMethod,
-  RouteOptions,
-  RouteReply,
-  RouteRequest,
+import {
+  headersOf,
+  type RouteApp,
+  type RouteReply,
+  type RouteRequest,
+  RouteTable,
+  type TableRoute,
+  WebReply,
+  webRequest,
 } from '../routes.ts'
 
 export type { StartCommand } from '../e2b/connect.ts'
@@ -93,34 +94,6 @@ export function errorBody(method: string, route: string, error: HttpError) {
   }
 }
 
-function headersOf(request: Request): Record<string, string> {
-  const headers: Record<string, string> = {}
-  for (const [name, value] of request.headers) headers[name] = value
-  return headers
-}
-
-interface Route {
-  readonly method: string
-  readonly url: string
-  readonly pattern: RegExp
-  readonly keys: readonly string[]
-  readonly config: RouteConfig
-  readonly handler: RouteHandler
-}
-
-function compile(path: string): { pattern: RegExp; keys: string[] } {
-  const keys: string[] = []
-  const source = path
-    .split('/')
-    .map((segment) => {
-      if (!segment.startsWith(':')) return segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      keys.push(segment.slice(1))
-      return '([^/]+)'
-    })
-    .join('/')
-  return { pattern: new RegExp(`^${source}$`), keys }
-}
-
 /**
  * `path` with each segment decoded, as Fastify matches it, or null when it
  * is not percent-encoded. An encoded `/` or `%` stays encoded, so a
@@ -140,76 +113,6 @@ function routePath(path: string): string | null {
   }
 }
 
-function queryOf(params: URLSearchParams): Record<string, string | string[]> {
-  const query: Record<string, string | string[]> = {}
-  for (const [key, value] of params) {
-    const held = query[key]
-    if (held === undefined) query[key] = value
-    else if (Array.isArray(held)) held.push(value)
-    else query[key] = [held, value]
-  }
-  return query
-}
-
-class WebReply implements RouteReply {
-  statusCode = 200
-  sent = false
-  readonly headers = new Headers()
-  payload: unknown = undefined
-
-  status(code: number): this {
-    this.statusCode = code
-    return this
-  }
-
-  code(code: number): this {
-    return this.status(code)
-  }
-
-  header(name: string, value: string | number): this {
-    this.headers.set(name, String(value))
-    return this
-  }
-
-  type(contentType: string): this {
-    return this.header('content-type', contentType)
-  }
-
-  send(payload?: unknown): this {
-    this.payload = payload
-    this.sent = true
-    return this
-  }
-
-  /**
-   * The answer as a web Response. `Connection` is the daemon's hint to drop a
-   * socket with an unread body; a web host owns its connections, so it goes.
-   */
-  response(): Response {
-    const { payload, headers, statusCode: status } = this
-    headers.delete('connection')
-    if (payload === undefined || status === 204 || status === 304) {
-      return new Response(null, { status, headers })
-    }
-    if (payload instanceof ReadableStream) return new Response(payload, { status, headers })
-    let bytes: Uint8Array
-    if (payload instanceof Uint8Array) {
-      if (!headers.has('content-type')) headers.set('content-type', 'application/octet-stream')
-      bytes = payload
-    } else if (typeof payload === 'string') {
-      if (!headers.has('content-type')) headers.set('content-type', 'text/plain; charset=utf-8')
-      bytes = new TextEncoder().encode(payload)
-    } else {
-      if (!headers.has('content-type')) {
-        headers.set('content-type', 'application/json; charset=utf-8')
-      }
-      bytes = new TextEncoder().encode(JSON.stringify(payload))
-    }
-    headers.set('content-length', String(bytes.byteLength))
-    return new Response(bytes as Uint8Array<ArrayBuffer>, { status, headers })
-  }
-}
-
 function refusal(method: string, url: string, error: unknown): Response {
   const failure = errorOf(error)
   const reply = new WebReply()
@@ -225,30 +128,8 @@ function refusal(method: string, url: string, error: unknown): Response {
  * answering errors as the daemon's E2B listener does. Each request carries a
  * host value of type `C` its routes reach through `contextOf`.
  */
-class E2BRoutes<C> implements RouteApp {
-  private readonly routes: Route[] = []
+class E2BRoutes<C> extends RouteTable {
   private readonly contexts = new WeakMap<RouteRequest, C>()
-
-  readonly get = this.method('GET')
-  readonly post = this.method('POST')
-  readonly put = this.method('PUT')
-  readonly patch = this.method('PATCH')
-  readonly delete = this.method('DELETE')
-
-  route<S extends object>(options: RouteOptions<S>): void {
-    const { method, url, handler, ...config } = options
-    const { pattern, keys } = compile(url)
-    for (const name of typeof method === 'string' ? [method] : method) {
-      this.routes.push({
-        method: name,
-        url,
-        pattern,
-        keys,
-        config,
-        handler: handler as RouteHandler,
-      })
-    }
-  }
 
   /** Every method and path registered, for a host whose framework wants them one by one. */
   get list(): readonly { method: string; url: string }[] {
@@ -278,25 +159,7 @@ class E2BRoutes<C> implements RouteApp {
     const found = this.match(method, path)
     if (found === null) return refusal(method, '', new HttpError('not_found', 'not found'))
     const [route, params] = found
-    const headers = headersOf(request)
-    const base = {
-      query: queryOf(url.searchParams),
-      params,
-      headers,
-      url: url.pathname + url.search,
-      method: request.method,
-      ip: '',
-      protocol: url.protocol.slice(0, -1),
-      host: url.host,
-      account,
-      raw: (request.body ??
-        new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.close()
-          },
-        })) as unknown as AsyncIterable<Uint8Array>,
-      closed: request.signal,
-    }
+    const base = webRequest(request, url, params, account)
     const reply = new WebReply()
     try {
       const req: RouteRequest = { ...base, body: await this.bodyOf(request, base, route) }
@@ -317,7 +180,7 @@ class E2BRoutes<C> implements RouteApp {
   private async bodyOf(
     request: Request,
     base: Omit<RouteRequest, 'body'>,
-    route: Route,
+    route: TableRoute,
   ): Promise<unknown> {
     if (route.config.rawBody === true || !constants.BODY_METHODS.has(request.method))
       return undefined
@@ -335,33 +198,6 @@ class E2BRoutes<C> implements RouteApp {
       route.config.bodyLimit ?? constants.BODY_LIMIT,
     )
     return parseJson(bytes)
-  }
-
-  private method(name: string): RouteMethod {
-    return (path: string, configOrHandler: RouteConfig | RouteHandler, handler?: RouteHandler) => {
-      const [config, run] =
-        handler === undefined
-          ? [{}, configOrHandler as RouteHandler]
-          : [configOrHandler as RouteConfig, handler]
-      this.route({ method: name, url: path, ...config, handler: run })
-    }
-  }
-
-  /** The route a path takes, a static segment winning over a parameter as Fastify's does. */
-  private match(method: string, path: string): [Route, Record<string, string>] | null {
-    let best: [Route, Record<string, string>] | null = null
-    for (const route of this.routes) {
-      if (route.method !== method) continue
-      const hit = route.pattern.exec(path)
-      if (hit === null) continue
-      if (best !== null && best[0].keys.length <= route.keys.length) continue
-      const params: Record<string, string> = {}
-      route.keys.forEach((key, i) => {
-        params[key] = decodeURIComponent(hit[i + 1] ?? '')
-      })
-      best = [route, params]
-    }
-    return best
   }
 }
 

@@ -21,7 +21,7 @@ import { RAMVFS } from '../vfs/ram/ram.ts'
 import { record, startOp } from '../observe/context.ts'
 import { norm } from '../utils/path.ts'
 import { onLog } from '../test-utils.ts'
-import { type FileStat, Limit, MountMode, OnExceed, PathSpec } from '../types.ts'
+import { type FileStat, Limit, MountMode, OnExceed, PathSpec, type VfsCall } from '../types.ts'
 import { MountRegistry } from '../workspace/mount/registry.ts'
 import { EvaluationContext } from '../workspace/evaluation.ts'
 import { Channel } from '../shell/console/types.ts'
@@ -69,7 +69,6 @@ import {
 import { CALLS } from '../workspace/dispatcher/constants.ts'
 import { Files } from '../workspace/files.ts'
 import { ScriptSource } from '../runtime/types.ts'
-import type { VfsCall } from '../vfs/types.ts'
 
 function callOf(name: string): VfsCall {
   const call = CALLS.get(name)

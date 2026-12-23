@@ -24,7 +24,7 @@ const RECORD_SIZE = 48
 const FILE_FLAG_VERIFICATION = 1 << 31
 const FILE_FLAG_METADATA_EXT = 1 << 30
 
-export interface ShardEntry {
+interface ShardEntry {
   casHash: string
   unpacked: number
   start: number
@@ -52,7 +52,7 @@ export interface Xorb {
  * Args:
  *   raw (Uint8Array): the 32 hash bytes, as they arrived on the wire.
  */
-export function hashHex(raw: Uint8Array): string {
+function hashHex(raw: Uint8Array): string {
   let out = ''
   for (let i = 0; i < 32; i += 8) {
     out += Buffer.from(raw.slice(i, i + 8))
@@ -85,7 +85,7 @@ export function serveHash(data: Uint8Array): string {
  * Args:
  *   data (Uint8Array): the regrouped buffer.
  */
-export function bg4Regroup(data: Uint8Array): Buffer {
+function bg4Regroup(data: Uint8Array): Buffer {
   const n = data.length
   const k = Math.floor(n / 4)
   const r = n % 4
@@ -145,7 +145,7 @@ export function decodeXorb(body: Buffer): Xorb {
  * Args:
  *   chunk (Uint8Array): the chunk's bytes.
  */
-export function encodeChunk(chunk: Uint8Array): Buffer {
+function encodeChunk(chunk: Uint8Array): Buffer {
   const header = Buffer.alloc(8)
   header.writeUInt32LE(chunk.length * 256, 0)
   header.writeUInt32LE(chunk.length * 256, 4)

@@ -298,11 +298,6 @@ export class RAMFileCacheStore extends RAMVFS implements FileCacheMixin {
     return Promise.resolve(entry.fingerprint !== null && entry.fingerprint === remoteFingerprint)
   }
 
-  isUnbounded(key: string): Promise<boolean> {
-    const entry = this.entries.get(key)
-    return Promise.resolve(entry !== undefined && entry.hasBytes && entry.ttl === null)
-  }
-
   clear(): Promise<void> {
     this.invalidation.invalidateAll()
     this.entries.clear()

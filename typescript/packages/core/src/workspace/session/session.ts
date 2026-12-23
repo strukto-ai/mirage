@@ -793,9 +793,8 @@ export class SessionState {
     // bash exports $PWD from startup, so a session that has never run
     // `cd` still has one. Seeding here rather than at lookup time is what
     // makes it an ordinary variable: assignable, unsettable, and listed
-    // by `env`. "Exports" is literal -- it carries the attribute, which is
-    // what keeps it in `env` now that the process view is the exported set
-    // rather than every string.
+    // by `env`. "Exports" is literal -- it carries the attribute, and `env`
+    // lists only the exported set.
     if (!this.vars.has('PWD')) this.vars.set('PWD', makeVar(this.cwd, new Set([VarAttr.Export])))
     // A session starts with the PATH a machine's login hands root, and does
     // not export it: `env` does not list it and a child process, such as a

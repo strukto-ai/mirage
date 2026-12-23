@@ -20,20 +20,6 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import type { ByteSource, IOResult } from '../../../../io/types.ts'
 import { DISCORD } from './index.ts'
 import '../../../../clis/discord.ts'
-import { deleteVerb } from './delete.ts'
-import { edit } from './edit.ts'
-import { listPins } from './list_pins.ts'
-import { members } from './members.ts'
-import { pinMessage } from './pin_message.ts'
-import { poll } from './poll.ts'
-import { react } from './react.ts'
-import { reactions } from './reactions.ts'
-import { read } from './read.ts'
-import { search } from './search.ts'
-import { send } from './send.ts'
-import { serverInfo } from './server_info.ts'
-import { threadCreate } from './thread_create.ts'
-import { unpinMessage } from './unpin_message.ts'
 import { MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -50,6 +36,22 @@ import {
   SEARCH,
 } from '../../../../../tests/core/discord/guild.ts'
 import type { FlagValue } from '../../../spec/types.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+
+const deleteVerb = leafVerb(DISCORD, 'delete')
+const edit = leafVerb(DISCORD, 'edit')
+const listPins = leafVerb(DISCORD, 'list-pins')
+const members = leafVerb(DISCORD, 'members')
+const pinMessage = leafVerb(DISCORD, 'pin-message')
+const poll = leafVerb(DISCORD, 'poll')
+const react = leafVerb(DISCORD, 'react')
+const reactions = leafVerb(DISCORD, 'reactions')
+const read = leafVerb(DISCORD, 'read')
+const search = leafVerb(DISCORD, 'search')
+const send = leafVerb(DISCORD, 'send')
+const serverInfo = leafVerb(DISCORD, 'server-info')
+const threadCreate = leafVerb(DISCORD, 'thread-create')
+const unpinMessage = leafVerb(DISCORD, 'unpin-message')
 
 function leafContext(leaf: string, flags: Record<string, FlagValue> = {}): Context {
   const spec = DISCORD.spec.subcommands.find((s) => s.name === leaf)

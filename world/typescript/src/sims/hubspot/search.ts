@@ -14,7 +14,7 @@
 
 export type Values = Record<string, string | null>
 
-export interface Filter {
+interface Filter {
   propertyName: string
   operator: string
   value?: string

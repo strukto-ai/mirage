@@ -33,9 +33,7 @@ router = APIRouter(prefix="/v1/workspaces/{workspace_id}/sessions")
 class CreateSessionRequest(BaseModel):
     session_id: str | None = None
     # A mapping of prefix to mode, never a bare list: a list of prefixes
-    # used to mean "only these mounts" and now means nothing at all, so
-    # it is refused here rather than accepted as a no-op that reads like
-    # confinement.
+    # would read as "only these mounts" and confine nothing.
     mounts: dict[str, str] | None = None
     profile: str | None = None
 

@@ -25,17 +25,24 @@ import { compileSpec } from '../../../spec/compile.ts'
 import { cliSpecFor } from '../../specs.ts'
 import { LINEAR } from './index.ts'
 import '../../../../clis/linear.ts'
-import { add as commentAdd } from './comment/add.ts'
-import { update as commentUpdate } from './comment/update.ts'
-import { addLabel } from './issue/add_label.ts'
-import { assign } from './issue/assign.ts'
-import { create } from './issue/create.ts'
-import { removeLabel } from './issue/remove_label.ts'
-import { setPriority } from './issue/set_priority.ts'
-import { setProject } from './issue/set_project.ts'
-import { transition } from './issue/transition.ts'
-import { update } from './issue/update.ts'
-import * as reads from './reads.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+
+const commentAdd = leafVerb(LINEAR, 'comment add')
+const commentUpdate = leafVerb(LINEAR, 'comment update')
+const addLabel = leafVerb(LINEAR, 'issue add-label')
+const assign = leafVerb(LINEAR, 'issue assign')
+const create = leafVerb(LINEAR, 'issue create')
+const removeLabel = leafVerb(LINEAR, 'issue remove-label')
+const setPriority = leafVerb(LINEAR, 'issue set-priority')
+const setProject = leafVerb(LINEAR, 'issue set-project')
+const transition = leafVerb(LINEAR, 'issue transition')
+const update = leafVerb(LINEAR, 'issue update')
+const reads = {
+  projectGet: leafVerb(LINEAR, 'project get'),
+  projectList: leafVerb(LINEAR, 'project list'),
+  search: leafVerb(LINEAR, 'search'),
+  teamList: leafVerb(LINEAR, 'team list'),
+}
 
 const DEC = new TextDecoder()
 

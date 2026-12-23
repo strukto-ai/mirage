@@ -20,6 +20,7 @@ import { UsageError } from '@struktoai/mirage-core/commands/errors'
 import { Files } from '@struktoai/mirage-core/workspace/files'
 import { materialize } from '@struktoai/mirage-core/io/types'
 import { yieldBytes } from '@struktoai/mirage-core/io/stream'
+import type { CLIVerbFn } from '@struktoai/mirage-core/commands/cli/types'
 import type { CommandFnResult, Context } from '@struktoai/mirage-core/commands/config'
 import type { CommandSpec, FlagValue } from '@struktoai/mirage-core/commands/spec/types'
 import { HfAccountAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
@@ -29,24 +30,30 @@ import { Absence } from '@struktoai/mirage-core/core/hf_hub/repo'
 import type * as RepoModule from '@struktoai/mirage-core/core/hf_hub/repo'
 import type * as TreeModule from '@struktoai/mirage-core/core/hf_hub/tree'
 import { HF } from '../../../../clis/index.ts'
-import {
-  createCmd,
-  tagCreateCmd,
-  tagDeleteCmd,
-  tagListCmd,
-} from '@struktoai/mirage-core/commands/cli/builtin/hf/repo'
-import { listCmd, whoamiCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/auth'
 import { repoTypeOf } from '@struktoai/mirage-core/commands/cli/builtin/hf/accessor'
 import { FlagView } from '@struktoai/mirage-core/commands/spec/flag_view'
-import {
-  downloadCmd,
-  refuseVariadic,
-  selected,
-} from '@struktoai/mirage-core/commands/cli/builtin/hf/download'
-import { inRepoBase, uploadCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/upload'
-import { envCmd, versionCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/env'
-import { deleteCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/files'
+import { refuseVariadic, selected } from '@struktoai/mirage-core/commands/cli/builtin/hf/download'
+import { inRepoBase } from '@struktoai/mirage-core/commands/cli/builtin/hf/upload'
 import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
+
+// The verb hf registers for a leaf, whose module loads on the first call.
+function leaf(path: string): (...args: Parameters<CLIVerbFn>) => Promise<CommandFnResult> {
+  const fn = HF.handlers[path]?.fn
+  if (fn === null || fn === undefined) throw new Error(`hf ${path} has no handler`)
+  return async (...args) => fn(...args)
+}
+
+const createCmd = leaf('repo create')
+const tagCreateCmd = leaf('repo tag create')
+const tagDeleteCmd = leaf('repo tag delete')
+const tagListCmd = leaf('repo tag list')
+const listCmd = leaf('auth list')
+const whoamiCmd = leaf('auth whoami')
+const downloadCmd = leaf('download')
+const uploadCmd = leaf('upload')
+const envCmd = leaf('env')
+const versionCmd = leaf('version')
+const deleteCmd = leaf('repo-files delete')
 
 const createRepoMock = vi.hoisted(() => vi.fn())
 const createTagMock = vi.hoisted(() => vi.fn())
@@ -575,13 +582,15 @@ describe('where an upload lands', () => {
 
 describe('hf env and version', () => {
   it('names the endpoint and whether a token is set', async () => {
-    const shown = await text(envCmd(...args()))
+    const shown = await text(await envCmd(...args()))
     expect(shown).toContain('- endpoint: https://huggingface.co\n- token: set\n')
-    expect((await text(envCmd(...args([], {}, ANON)))).endsWith('- token: not set\n')).toBe(true)
+    expect((await text(await envCmd(...args([], {}, ANON)))).endsWith('- token: not set\n')).toBe(
+      true,
+    )
   })
 
   it('names the program', async () => {
-    expect(await text(versionCmd(...args()))).toMatch(/^hf version \S+ \(mirage\)\n$/)
+    expect(await text(await versionCmd(...args()))).toMatch(/^hf version \S+ \(mirage\)\n$/)
   })
 })
 

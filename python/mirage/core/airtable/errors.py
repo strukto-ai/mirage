@@ -12,10 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
-
 from mirage.core.airtable.constants import NOT_FOUND_TYPES
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
+from mirage.utils.records import as_object, pick_string
 
 
 class AirtableAPIError(ApiError):
@@ -59,20 +58,8 @@ def error_parts(text: str) -> tuple[str | None, str | None]:
     Args:
         text (str): the response body.
     """
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None, None
-    if not isinstance(data, dict):
-        return None, None
-    error = data.get("error")
+    error = error_body(text).get("error")
     if isinstance(error, str):
         return error, None
-    if isinstance(error, dict):
-        kind = error.get("type")
-        message = error.get("message")
-        return (
-            kind if isinstance(kind, str) else None,
-            message if isinstance(message, str) else None,
-        )
-    return None, None
+    fields = as_object(error)
+    return pick_string(fields, "type"), pick_string(fields, "message")

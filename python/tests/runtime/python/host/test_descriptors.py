@@ -16,8 +16,8 @@ import os
 
 import pytest
 
-from mirage.runtime.handles.mode import parse_mode
-from mirage.runtime.python.host.descriptors import open_flags, open_mode
+from mirage.runtime.handles.mode import open_mode, parse_mode
+from mirage.runtime.python.host.descriptors import open_flags
 
 
 @pytest.mark.parametrize(

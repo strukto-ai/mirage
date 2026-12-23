@@ -21,13 +21,11 @@ vi.mock('@struktoai/mirage-core/core/email/client', async () => {
   const actual = await vi.importActual<typeof ClientModule>(
     '@struktoai/mirage-core/core/email/client',
   )
-  return { ...actual, listMessageUids: vi.fn(), fetchHeaders: vi.fn() }
+  return { ...actual, listFolders: vi.fn(), listMessageUids: vi.fn(), fetchHeaders: vi.fn() }
 })
-vi.mock('@struktoai/mirage-core/core/email/folders', () => ({ listFolders: vi.fn() }))
 
 import type { EmailAccessor } from '@struktoai/mirage-core/accessor/email'
 import * as client from '@struktoai/mirage-core/core/email/client'
-import * as folderList from '@struktoai/mirage-core/core/email/folders'
 import { msgFilename } from '@struktoai/mirage-core/core/email/fs/readdir'
 import {
   buildSearchCriteria,
@@ -38,7 +36,7 @@ import {
 const { parseSearchCriteria } = client
 const uids = vi.mocked(client.listMessageUids)
 const named = vi.mocked(client.fetchHeaders)
-const folders = vi.mocked(folderList.listFolders)
+const folders = vi.mocked(client.listFolders)
 
 const CJK_SUBJECT = '会議の記録'.repeat(40)
 const MSG = { subject: CJK_SUBJECT, uid: '7', date: 'Mon, 5 Jan 2026 10:00:00 +0000' }

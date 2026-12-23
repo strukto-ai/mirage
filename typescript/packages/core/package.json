@@ -40,19 +40,48 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "workerd": "./dist/index.js",
+      "browser": "./dist/index.js",
+      "node": {
+        "import": "./dist-node/index.js"
+      },
       "import": "./dist/index.js"
     },
     "./shell/parse": {
       "types": "./dist/shell/parse/index.d.ts",
+      "workerd": "./dist/shell/parse/index.js",
+      "browser": "./dist/shell/parse/index.js",
+      "node": {
+        "import": "./dist-node/shell/parse/index.js"
+      },
       "import": "./dist/shell/parse/index.js"
     },
     "./runtime/js/quickjs": {
       "types": "./dist/runtime/js/quickjs/runtime.d.ts",
+      "workerd": "./dist/runtime/js/quickjs/runtime.js",
+      "browser": "./dist/runtime/js/quickjs/runtime.js",
+      "node": {
+        "import": "./dist-node/runtime/js/quickjs/runtime.js"
+      },
       "import": "./dist/runtime/js/quickjs/runtime.js"
     },
     "./runtime/python/pyodide": {
       "types": "./dist/runtime/python/pyodide/runtime.d.ts",
+      "workerd": "./dist/runtime/python/pyodide/runtime.js",
+      "browser": "./dist/runtime/python/pyodide/runtime.js",
+      "node": {
+        "import": "./dist-node/runtime/python/pyodide/runtime.js"
+      },
       "import": "./dist/runtime/python/pyodide/runtime.js"
+    },
+    "./generated/*": {
+      "types": "./dist/generated/*.d.ts",
+      "workerd": "./dist/generated/*.js",
+      "browser": "./dist/generated/*.js",
+      "node": {
+        "import": "./dist/generated/*.js"
+      },
+      "import": "./dist/generated/*.js"
     },
     "./mirage_rs.wasm": "./dist/generated/mirage_rs.wasm",
     "./mirage_shell.wasm": "./dist/generated/mirage_shell.wasm",
@@ -62,6 +91,11 @@
     "./mirage_office_catalog.wasm": "./dist/generated/mirage_office_catalog.wasm",
     "./*": {
       "types": "./dist/*.d.ts",
+      "workerd": "./dist/*.js",
+      "browser": "./dist/*.js",
+      "node": {
+        "import": "./dist-node/*.js"
+      },
       "import": "./dist/*.js"
     },
     "./package.json": "./package.json"
@@ -133,11 +167,13 @@
   },
   "files": [
     "dist",
+    "dist-node",
     "!dist/**/*.map",
+    "!dist-node/**/*.map",
     "THIRD_PARTY_NOTICES"
   ],
   "scripts": {
-    "build": "node scripts/clean.mjs && node scripts/embed-runtime.mjs && node scripts/embed-rs.mjs && node scripts/embed-worker.mjs && node ../../node_modules/typescript7/bin/tsc -p tsconfig.build.json",
+    "build": "node scripts/clean.mjs && node scripts/embed-runtime.mjs && node scripts/embed-rs.mjs && node scripts/embed-worker.mjs && node ../../node_modules/typescript7/bin/tsc -p tsconfig.build.json && node scripts/bundle-node.mjs",
     "test": "node scripts/embed-runtime.mjs && node scripts/embed-rs.mjs && node scripts/embed-worker.mjs && vitest run",
     "typecheck": "node scripts/embed-runtime.mjs && node scripts/embed-rs.mjs && node scripts/embed-worker.mjs && node ../../node_modules/typescript7/bin/tsc --noEmit",
     "prepare": "node scripts/embed-runtime.mjs && node scripts/embed-rs.mjs && node scripts/embed-worker.mjs"

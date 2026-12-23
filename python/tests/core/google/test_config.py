@@ -62,7 +62,6 @@ async def test_refresh_access_token_omits_client_secret_when_absent():
 
 @pytest.mark.asyncio
 async def test_refresh_access_token_includes_client_secret_when_present():
-    # Backwards compat: Node-style configs with a real secret keep working.
     with aioresponses() as m:
         m.post(TOKEN_URL, payload={"access_token": "atk", "expires_in": 3600})
         config = GoogleConfig(

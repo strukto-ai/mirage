@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, exec, one } from '../../engine/index.ts'
+import { all, exec, isObject, one } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { authenticate, baseFor, requireIds } from './access.ts'
 import { WEBHOOK, hooksOf } from './payloads.ts'
@@ -22,7 +22,6 @@ import {
   bodyOf,
   guard,
   invalidRequest,
-  isObject,
   modelNotFound,
   ok,
   onlyKeys,

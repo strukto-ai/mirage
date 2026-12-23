@@ -10,6 +10,7 @@ use super::link::{DEFAULT_SEARCH, Linked};
 use super::meter::Limits;
 use super::meter::{self, Charge, Meter};
 use super::meter::{BLOCKS, BYTES, ITEMS, MEMORY, STEPS};
+use super::parse::frame;
 use super::time::{Clock, Zone};
 use super::value::{Dumping, Key, Object, Parsing, Value, parse_json};
 use super::vm::{Halt, Next, Program, Raise, Vm};
@@ -451,12 +452,6 @@ fn is_ident(name: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn frame(tag: u8, payload: &[u8], out: &mut Vec<u8>) {
-    out.push(tag);
-    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    out.extend_from_slice(payload);
 }
 
 /// The error a run ends with once it holds more than `memory` bytes.

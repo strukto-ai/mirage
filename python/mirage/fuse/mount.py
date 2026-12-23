@@ -27,11 +27,11 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from mirage.bridge.sync import blocking
-from mirage.fuse.backend import MountBackend, prepare_backend
+from mirage.fuse.backend import prepare_backend
 from mirage.fuse.darwin import install_macfuse_extensions, timespec_ns
 from mirage.fuse.fs import MirageFS
 from mirage.machine.program import serve, unserve
-from mirage.types import JsonValue
+from mirage.types import JsonValue, MountBackend
 from mirage.workspace.files import WorkspaceFiles
 from mirage.workspace.session.session import SessionState
 

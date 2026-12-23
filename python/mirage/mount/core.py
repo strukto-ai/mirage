@@ -143,6 +143,10 @@ class MountCore:
         self._opening: dict[str, set[asyncio.Future[None]]] = {}
         # The releases still letting their handle go, which a sync waits out.
         self._releasing: set[asyncio.Future[None]] = set()
+        # Each released handle whose writes failed to land, until a sync,
+        # and the handles whose failure a sync handed back.
+        self._lost: dict[int, tuple[str, Exception]] = {}
+        self._told: set[int] = set()
         self._uid, self._gid = OWNER
 
     @property
@@ -1665,7 +1669,20 @@ class MountCore:
         if ctx is not None:
             await self._settle(ctx)
 
-    async def sync(self) -> list[tuple[int, str, Exception]]:
+    def lose(self, fh: int, path: str, err: Exception) -> None:
+        """Keep a release's failure for the next sync, unless a sync
+        already reported its handle: for a client whose close(2) has
+        returned, so nobody hears the release.
+
+        Args:
+            fh (int): the released handle.
+            path (str): its file's path.
+            err (Exception): why its writes did not land.
+        """
+        if fh not in self._told:
+            self._lost[fh] = (path, err)
+
+    async def sync(self) -> list[tuple[str, Exception]]:
         """Land what every open handle holds, as sync(2) does.
 
         For a client whose close(2) returns before it releases the handle
@@ -1674,9 +1691,14 @@ class MountCore:
         out the releases still letting their handle go, each of which
         hands its own failure to its caller before this returns.
 
+        shortcut: a handle reports its first failure only, and lines
+        running at once in one sandbox share the failures; key them by
+        line if a sandbox runs concurrent lines that write.
+
         Returns:
-            list[tuple[int, str, Exception]]: each handle whose landing
-            failed, with its path and the error, for the caller to report.
+            list[tuple[str, Exception]]: the path and error of each
+            landing that failed since the last sync, at a release its
+            caller kept (``lose``) or here.
         """
         failed: list[tuple[int, str, Exception]] = []
         for fh, ctx in list(self._handles.items()):
@@ -1686,7 +1708,13 @@ class MountCore:
                 failed.append((fh, ctx.path, err))
         if self._releasing:
             await asyncio.wait(set(self._releasing))
-        return failed
+        lost, self._lost = self._lost, {}
+        for fh, path, cause in failed:
+            if fh not in self._told:
+                self._told.add(fh)
+                # Keyed by handle: a close that raced this sync counts once.
+                lost[fh] = (path, cause)
+        return list(lost.values())
 
     async def _settle(self, ctx: Handle, last: bool = False) -> None:
         """Land a handle's buffered writes in its file's turn.

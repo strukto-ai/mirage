@@ -55,9 +55,6 @@ function dirs(names: readonly string[]): FileStat[] {
   return names.map((name) => new FileStat({ name, type: FileType.DIRECTORY }))
 }
 
-// A trace listing is never the directory: it is one page of root
-// observations, and a trace whose root never arrived has none. Cached as
-// complete it would prove such a trace absent while read fetches it by id.
 /**
  * One file per trace, dated by `latestStart`, so `ls -lt` and
  * `find -newermt` read a trace's time from the listing; a trace can hold
@@ -117,6 +114,9 @@ async function listTraces(accessor: LangfuseAccessor, match: ScopeMatch): Promis
   // trace with its observations and scores, so a size here would cost one
   // fetchTrace per entry. Traces and prompts stay size-unknown until a read
   // hydrates them.
+  // Always partial: it is one page of root observations, and a trace whose
+  // root never arrived has none. Cached as complete it would prove such a
+  // trace absent while read fetches it by id.
   return new DirListing({ entries: traceRows(traces), partial: true })
 }
 

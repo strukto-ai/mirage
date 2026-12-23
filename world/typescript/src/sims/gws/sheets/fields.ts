@@ -37,7 +37,7 @@ export const COLOR: Fields = [
   ['alpha', null],
 ]
 
-export const COLOR_STYLE: Fields = [
+const COLOR_STYLE: Fields = [
   ['rgbColor', COLOR],
   ['themeColor', null],
 ]
@@ -49,7 +49,7 @@ const BORDER: Fields = [
   ['colorStyle', COLOR_STYLE],
 ]
 
-export const BORDERS: Fields = [
+const BORDERS: Fields = [
   ['top', BORDER],
   ['bottom', BORDER],
   ['left', BORDER],

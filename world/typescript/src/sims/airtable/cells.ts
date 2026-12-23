@@ -31,17 +31,9 @@ import {
 import type { Env, FValue, Value } from './formula.ts'
 import { fieldById, fieldByRef, optString, recordIn, tableById } from './store.ts'
 import type { FieldRow, RecordRow, TableRow, World } from './store.ts'
-import {
-  apiError,
-  badChoice,
-  badValue,
-  computedField,
-  isId,
-  isObject,
-  refuse,
-  unread,
-} from './wire.ts'
+import { apiError, badChoice, badValue, computedField, isId, refuse, unread } from './wire.ts'
 import type { JsonObject } from './wire.ts'
+import { arr, isObject } from '../../engine/index.ts'
 
 // The read-only field types. A write naming one is refused whatever the value.
 export const COMPUTED = new Set([
@@ -108,7 +100,7 @@ function lookedUp(
       : fieldById(linked, optString(field, 'fieldIdInLinkedTable') ?? '')
   const ids = rec.cells[link.id]
   if (linked === undefined || target === undefined) return undefined
-  const records = (Array.isArray(ids) ? ids : []).flatMap((id) =>
+  const records = arr(ids).flatMap((id) =>
     typeof id === 'string' ? (recordIn(linked, id) ?? []) : [],
   )
   return { linked, target, records }
@@ -407,7 +399,7 @@ export interface WriteCtx {
 
 function choose(w: WriteCtx, field: FieldRow, name: string): string {
   const choices = field.options?.choices
-  const list = Array.isArray(choices) ? choices : []
+  const list = arr(choices)
   for (const c of list) if (isObject(c) && c.name === name) return name
   if (!w.typecast) return refuse(badChoice(name))
   const options: JsonObject = field.options ?? {}
@@ -492,7 +484,7 @@ function attachments(
   current: JsonValue | undefined,
 ): JsonValue | undefined {
   if (!Array.isArray(value)) return refuse(badValue(field.name))
-  const existing = Array.isArray(current) ? current.filter(isObject) : []
+  const existing = arr(current).filter(isObject)
   const out: JsonValue[] = []
   for (const item of value) {
     if (!isObject(item)) return refuse(badValue(field.name))

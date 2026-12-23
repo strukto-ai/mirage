@@ -1113,8 +1113,8 @@ async def test_cached_body_takes_precedence_over_new_index_data() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pinned_revision_disables_legacy_index_misses() -> None:
-    class LegacyIndex(RAMVFS):
+async def test_pinned_revision_disables_containing_index_misses() -> None:
+    class ContainingIndex(RAMVFS):
         async def files_containing(
             self,
             path: PathSpec,
@@ -1125,7 +1125,7 @@ async def test_pinned_revision_disables_legacy_index_misses() -> None:
         ) -> list[PathSpec]:
             return []
 
-    ws = Workspace({"/db": LegacyIndex()})
+    ws = Workspace({"/db": ContainingIndex()})
     scope = PathSpec.from_str_path("/db")
 
     async def candidates() -> list[PathSpec] | None:

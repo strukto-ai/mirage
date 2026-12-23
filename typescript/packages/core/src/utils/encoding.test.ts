@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { bomOf } from './encoding.ts'
+import { bomOf, percentEncoded } from './encoding.ts'
 
 describe('encoding', () => {
   it('names the mark a stream starts with', () => {
@@ -21,5 +21,11 @@ describe('encoding', () => {
     expect(bomOf(new Uint8Array([0xff, 0xfe, 0x68]))?.[1]).toBe('UTF-16LE')
     expect(bomOf(new Uint8Array([0xfe, 0xff]))?.[1]).toBe('UTF-16BE')
     expect(bomOf(new Uint8Array([0xef, 0xbb]))).toBeNull()
+  })
+
+  it('percent-encodes all but the unreserved characters', () => {
+    expect(percentEncoded('aZ9-._~')).toBe('aZ9-._~')
+    expect(percentEncoded("a b/c!'()*")).toBe('a%20b%2Fc%21%27%28%29%2A')
+    expect(percentEncoded('é')).toBe('%C3%A9')
   })
 })

@@ -19,12 +19,12 @@ import type {
   PathSpec,
   SetAttrFields,
 } from '@struktoai/mirage-core/types'
-import { VFSName } from '@struktoai/mirage-core/types'
+import { Effect, VFSName } from '@struktoai/mirage-core/types'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { vfsCall } from '@struktoai/mirage-core/vfs/call'
 import type { RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
-import { Effect, type ConfigState, type Handed } from '@struktoai/mirage-core/vfs/types'
+import { type ConfigState, type Handed } from '@struktoai/mirage-core/vfs/types'
 import { SSHAccessor } from '../../accessor/ssh.ts'
 import { append as sshAppend } from '../../core/ssh/fs/append.ts'
 import { capacity as sshCapacity } from '../../core/ssh/fs/capacity.ts'

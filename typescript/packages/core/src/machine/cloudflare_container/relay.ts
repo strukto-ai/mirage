@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import {
-  NO_WEBSOCKET,
   RELAY_EXEC,
   RELAY_MONITOR,
   RELAY_START,
@@ -310,8 +309,6 @@ export class RelayContainer implements Container {
 
   /** Start the container when it is not running; a refusal fails with the relay's words. */
   async start(): Promise<void> {
-    if (typeof globalThis.WebSocket !== 'function')
-      throw new Error(`cloudflare_container: ${NO_WEBSOCKET}`)
     const response = await this.post(`${this.base}/${RELAY_START}`)
     if (response.ok) return
     const said = (await response.text()).trim()

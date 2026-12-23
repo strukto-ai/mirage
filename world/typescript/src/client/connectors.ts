@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rstripSlash } from '../engine/slash.ts'
+import { encodePath, rstripSlash } from '../engine/slash.ts'
 import { relativePath, type Connector } from './world.ts'
 
 function location(root: string, scheme: string, count: number): [string, string] {
@@ -112,10 +112,6 @@ export class S3 implements Connector {
   }
 }
 
-function encoded(path: string): string {
-  return path.split('/').map(encodeURIComponent).join('/')
-}
-
 /** Read Simworld folders from a Hugging Face dataset repository. */
 export class HuggingFace implements Connector {
   readonly #endpoint: string
@@ -183,7 +179,7 @@ export class HuggingFace implements Connector {
     directories: boolean,
     signal: AbortSignal,
   ): AsyncGenerator<string> {
-    const suffix = prefix ? '/' + encoded(prefix.slice(0, -1)) : ''
+    const suffix = prefix ? '/' + encodePath(prefix.slice(0, -1)) : ''
     const url = new URL(this.#endpoint + '/api/datasets/' + repo + '/tree/' + sha + suffix)
     url.searchParams.set('recursive', String(!directories))
     const kind = directories ? 'directory' : 'file'
@@ -219,7 +215,7 @@ export class HuggingFace implements Connector {
     const base = this.#endpoint + '/datasets/' + repo + '/resolve/' + sha + '/'
     const files = new Map<string, Uint8Array>()
     for await (const name of this.entries(repo, sha, prefix, false, signal)) {
-      const response = await this.request(base + encoded(prefix + name), signal)
+      const response = await this.request(base + encodePath(prefix + name), signal)
       files.set(name, new Uint8Array(await response.arrayBuffer()))
     }
     if (!files.size) throw new Error('no files under the selected Hub directory')

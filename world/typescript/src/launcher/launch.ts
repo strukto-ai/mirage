@@ -17,6 +17,7 @@ import type { Announce, JsonValue } from '../engine/index.ts'
 import { LaunchAbortedError, SimworldError } from '../engine/errors.ts'
 import { knownSims, loadService, portOf } from './registry.ts'
 import type { Instance, Service } from './registry.ts'
+import { isObject } from '../engine/json.ts'
 
 // ONE process hosting several sims, each on its OWN port.
 //
@@ -55,7 +56,7 @@ interface Spec {
 }
 
 function specOf(raw: JsonValue, name: string): Spec {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new SimworldError(`${name}: each entry must be an object, got ${JSON.stringify(raw)}`)
   }
   return raw as Spec

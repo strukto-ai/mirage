@@ -34,8 +34,6 @@ export interface Member {
   mode?: number | null
 }
 
-// What one `tar -c` pass decided, before anything is written. Notices
-// each carry their own `tar: ` prefix and no trailing newline.
 /**
  * A line the create pass said, and where among the members it goes: `before`
  * is how many members the pass had planned when it said it, and the writer
@@ -46,6 +44,8 @@ export interface Notice {
   before: number
 }
 
+// What one `tar -c` pass decided, before anything is written. Notices
+// each carry their own `tar: ` prefix and no trailing newline.
 export interface CreateResult {
   members: Member[]
   notices: Notice[]

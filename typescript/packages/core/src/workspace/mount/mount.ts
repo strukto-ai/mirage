@@ -107,6 +107,7 @@ import {
   type FileRead,
   FileStat,
   FileType,
+  type MetadataFields,
   Limit,
   ListingVersion,
   MountMode,
@@ -118,6 +119,7 @@ import {
   type SearchQuery,
   type SetAttrFields,
   WritePolicy,
+  Effect,
 } from '../../types.ts'
 import { Activity } from '../../utils/activity.ts'
 import { concat } from '../../utils/bytes.ts'
@@ -126,7 +128,7 @@ import { getExtension } from '../../utils/filetype.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { norm } from '../../utils/path.ts'
+import { norm, parent as folderOf } from '../../utils/path.ts'
 import {
   type ByteWindow,
   isUnsatisfiableRange,
@@ -142,14 +144,13 @@ import { DevVFS } from '../../vfs/dev/dev.ts'
 import { HistoryViewVFS } from '../../vfs/history/history.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import {
-  Effect,
   type Handed,
   type MountCommand,
   type MountCommandSpec,
   type ReadDirOptions,
   type WriteResult,
 } from '../../vfs/types.ts'
-import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
+import { WALK_METADATA_FIELDS, WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import type { OpKwargs, SessionAccess } from '../../view/types.ts'
 import {
   answered,
@@ -165,7 +166,6 @@ import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
 import {
   beyondWindow,
   entryAt,
-  folderOf,
   indexKey,
   keepListing,
   keepTree,
@@ -589,6 +589,7 @@ export class MountEntry {
       if (vfs.pinsRanges()) calls.add('read_versioned_range')
     }
     if (vfs.searchCoversTree && vfs.searchInWalkOrder) calls.add('search_in_walk_order')
+    if (vfs.supportsMetadataProjection()) calls.add('metadata_projection')
     if (vfs.individualStatRequests) calls.add('individual_stat_requests')
     if (vfs.supports('readMany')) calls.add('read_many')
     const whole = calls.has('read_many') && !vfs.windowedBatchesOnly()
@@ -1840,7 +1841,10 @@ export class MountEntry {
     // A rename's or a copy's destination is its first argument; a function
     // is handed a stat there only where it declares one.
     const dst = args[0] instanceof PathSpec ? args[0] : null
-    const handed = found ?? (await this.handedFor(name, scope, dst, index))
+    let handed = found ?? (await this.handedFor(name, scope, dst, index))
+    const metadata = kwargs[WALK_METADATA_FIELDS]
+    if (metadata?.path === scope && index instanceof ListingCheckStore)
+      handed = { ...handed, metadataFields: metadata.fields }
     currentCaller().fileSignal?.throwIfAborted()
     try {
       return await call(scope, args, { ...kwargs, handed })
@@ -1947,7 +1951,11 @@ export class MountEntry {
       // rows to this walk even when the index expires them immediately.
       name = 'readdir'
       args = []
+      const metadata = kwargs[WALK_METADATA_FIELDS]
       kwargs = {
+        ...(metadata?.path === scope && kwargs.index instanceof ListingCheckStore
+          ? { [WALK_METADATA_FIELDS]: metadata, index: kwargs.index }
+          : {}),
         ...(limit === undefined ? {} : { limit }),
         ...(advice === undefined ? {} : { [WALK_REMAINING_DEPTH]: advice }),
       }
@@ -2856,7 +2864,7 @@ export class MountEntry {
   async readMany(
     paths: readonly string[],
     limit: number,
-    options: { firstLines?: number; lastLines?: number },
+    options: { firstLines?: number; lastLines?: number; metadataFields?: MetadataFields },
     explicit = false,
   ): Promise<(FileEntry | MissingPathError)[] | null> {
     const scopes = new Map(paths.map((p) => [p, this.scope(p)]))

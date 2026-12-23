@@ -16,12 +16,11 @@ import asyncio
 
 import pytest
 
-from mirage.io.errors import MemoryExhausted
+from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.shell.console.job_console import JobConsole
 from mirage.shell.console.pipe import PipeConsole
 from mirage.shell.console.types import Channel
-from mirage.shell.errors import PipeClosed
 
 
 @pytest.mark.asyncio

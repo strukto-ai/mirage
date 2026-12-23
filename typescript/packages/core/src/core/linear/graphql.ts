@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { apiRequest } from '../api/client.ts'
+import { errorBody } from '../api/errors.ts'
 import type { LinearConfig } from './config.ts'
 import { LinearApiError } from './errors.ts'
 
@@ -22,22 +23,15 @@ export interface LinearTransport {
 
 interface GraphQLResponse {
   data?: Record<string, unknown>
-  errors?: { message?: string }[]
+  errors?: { message?: string }[] | null
 }
 
-function errorMessage(errors: { message?: string }[] | undefined): string | null {
-  if (errors === undefined || errors.length === 0) return null
-  const first = errors[0]
-  return first?.message ?? null
+function errorMessage(errors: { message?: string }[]): string | null {
+  return errors[0]?.message ?? null
 }
 
 function errorOf(response: Response, text: string): LinearApiError {
-  let errors: { message?: string }[] = []
-  try {
-    errors = (JSON.parse(text) as GraphQLResponse).errors ?? []
-  } catch {
-    // a non-JSON error body: fall through to the bare status code
-  }
+  const errors = (errorBody(text) as GraphQLResponse).errors ?? []
   const msg = errorMessage(errors) ?? `Linear API error: HTTP ${String(response.status)}`
   return new LinearApiError(msg, errors, response.status)
 }
@@ -67,9 +61,9 @@ export class HttpLinearTransport implements LinearTransport {
       json: { query, variables },
       errorOf: errorOf,
     })) ?? {}) as GraphQLResponse
-    if (data.errors !== undefined && data.errors.length > 0) {
-      const msg = errorMessage(data.errors) ?? 'Linear API error'
-      throw new LinearApiError(msg, data.errors)
+    const errors = data.errors ?? []
+    if (errors.length > 0) {
+      throw new LinearApiError(errorMessage(errors) ?? 'Linear API error', errors)
     }
     if (data.data == null || typeof data.data !== 'object' || Array.isArray(data.data)) {
       throw new LinearApiError('Linear API response has no data object')

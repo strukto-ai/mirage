@@ -7,12 +7,12 @@ import { OwnRead } from '../cache/types.ts'
 import type { ConditionMode, Measured, WriteContext, WriteKind } from '../cache/types.ts'
 import type { FileStat } from '../types.ts'
 import { DirListing, FileType, PathSpec } from '../types.ts'
-import { mountPrefixOf } from '../utils/key_prefix.ts'
+import { childSpec, mountPrefixOf } from '../utils/key_prefix.ts'
 import type { BaseVFS } from './base.ts'
 import type { Handed } from './types.ts'
 import type { ByteSource } from '../io/types.ts'
 import { concat } from '../utils/bytes.ts'
-import { lstripSlash, rstripSlash, stripSlash } from '../utils/slash.ts'
+import { rstripSlash } from '../utils/slash.ts'
 import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.vfs.testing')
@@ -201,17 +201,6 @@ export interface MutationFixture {
 const OTHER = new TextEncoder().encode('replaced\n')
 const LOST = '0'.repeat(32)
 
-// The file `name` in `directory`, keyed below the same mount. Mirrors
-// Python's `_child`.
-function child(directory: PathSpec, name: string): PathSpec {
-  const key = lstripSlash(`${stripSlash(directory.vfsPath)}/${name}`)
-  return new PathSpec({
-    virtual: `${rstripSlash(directory.virtual)}/${name}`,
-    directory: directory.virtual,
-    vfsPath: key,
-  })
-}
-
 // Check that `call` rejects with what `wanted` accepts, letting any other
 // rejection through. Mirrors Python's `_rejects`.
 async function rejects(
@@ -284,7 +273,7 @@ class Checker {
   }
 
   path(name: string): PathSpec {
-    const path = child(this.fixture.directory, name)
+    const path = childSpec(this.fixture.directory, name)
     this.written.set(path.virtual, path)
     return path
   }
