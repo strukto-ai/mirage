@@ -62,6 +62,8 @@ function firstPath(args: unknown[]): string {
 export class Gate {
   readonly answers: Answer[] = []
   inFlight = 0
+  /** Requests still in flight at the end of a shell line, over the lines so far. */
+  leftByLines = 0
   private readonly timesAsked = new Map<string, number>()
 
   constructor(private readonly seed: number) {}
@@ -89,6 +91,11 @@ export class Gate {
         return wrapper
       },
     })
+  }
+
+  /** Counts what a shell line left in flight, which a later line gives time to end unseen. */
+  lineReturned(): void {
+    this.leftByLines += this.inFlight
   }
 
   private async request(op: string, path: string, act: () => unknown): Promise<unknown> {

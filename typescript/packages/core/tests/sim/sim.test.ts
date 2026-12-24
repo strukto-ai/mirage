@@ -121,6 +121,12 @@ describe('the checks', () => {
     expect(faults).toEqual([expect.stringContaining('something left behind: 32 of 32 seeds')])
   })
 
+  it('report a request a line leaves behind, though it ends during the next line', async () => {
+    const { runs, faults } = await sweep(shellLines(tree, 'cat /d/a/1.txt &', 'wait'))
+    expect(faults).toEqual([expect.stringContaining('something left behind: 32 of 32 seeds')])
+    expect(runs[0]?.left).toEqual({ byLines: 1, requests: 0, laterRequests: 0, timers: 0 })
+  })
+
   it('report a timer nobody waits for, but not one already due', async () => {
     const leaveTimer = (ms: number) => () => {
       setTimeout(() => undefined, ms)

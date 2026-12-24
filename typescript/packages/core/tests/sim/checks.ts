@@ -35,7 +35,7 @@ function groupByOutcome<T>(runs: readonly Run<T>[]): Run<T>[][] {
 }
 
 function leavesNothing({ left }: Run<unknown>): boolean {
-  return left.requests === 0 && left.laterRequests === 0 && left.timers === 0
+  return Object.values(left).every((count) => count === 0)
 }
 
 function describeRuns(runs: readonly Run<unknown>[]): string {
@@ -52,9 +52,9 @@ function describeRuns(runs: readonly Run<unknown>[]): string {
 
 /**
  * Runs `scenario` twice for each seed and checks that a seed always gives the
- * same run, that nothing is left once the scenario returns, and that every seed
- * gives the same outcome. `orderMatters` drops the last check, for a scenario
- * whose outcome rightly depends on which request is answered first.
+ * same run, that nothing is left once a shell line or the scenario returns, and
+ * that every seed gives the same outcome. `orderMatters` drops the last check,
+ * for a scenario whose outcome rightly depends on which request is answered first.
  */
 export async function sweep<T>(
   scenario: Scenario<T>,

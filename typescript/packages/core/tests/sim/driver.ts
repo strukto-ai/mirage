@@ -29,9 +29,11 @@ export type Scenario<T> = (
   afterwards: (cleanup: () => Promise<void>) => void,
 ) => Promise<T>
 
-/** What was still pending once the scenario had returned. */
+/** What was still pending when a shell line or the scenario returned. */
 export interface Leftovers {
-  /** Requests in flight the moment it returned. */
+  /** Requests in flight as each shell line returned, added up. */
+  byLines: number
+  /** Requests in flight the moment the scenario returned. */
   requests: number
   /** Requests in flight once the timers already due had run. */
   laterRequests: number
@@ -110,7 +112,12 @@ export async function simulate<T>(seed: number, scenario: Scenario<T>): Promise<
     vi.advanceTimersByTime(0)
     const dueTimers = pending - vi.getTimerCount()
     await everythingRunnable()
-    const left = { requests, laterRequests: gate.inFlight, timers: vi.getTimerCount() }
+    const left = {
+      byLines: gate.leftByLines,
+      requests,
+      laterRequests: gate.inFlight,
+      timers: vi.getTimerCount(),
+    }
     await finishLeftovers()
     for (const cleanup of cleanups) await drive(cleanup(), gate)
     return { seed, outcome, answers, dueTimers, left }
@@ -130,6 +137,7 @@ export function shellLines(store: () => BaseVFS, ...lines: string[]): Scenario<L
     const results: Line[] = []
     for (const line of lines) {
       const done = await ws.shell(line)
+      gate.lineReturned()
       results.push([decoder.decode(done.stdout), decoder.decode(done.stderr), done.exitCode])
     }
     return results
