@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { closeQuietly, ensureStream } from '@struktoai/mirage-core/io/stream'
+import { materialize } from '@struktoai/mirage-core/io/types'
 import { RAMObserverStore } from '@struktoai/mirage-core/observe/store'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { render } from '@struktoai/mirage-core/test-utils'
@@ -252,13 +254,32 @@ describe('patchNodeFs — routed calls', () => {
   it.each<[string, (ws: Workspace, fs: Fs) => Promise<unknown>]>([
     ['a patched call', (_ws, fs) => fs.promises.writeFile('/mine.txt', 'R')],
     ['a file call', (ws) => ws.vfs.write('/mine.txt', 'R')],
+    [
+      'a streamed read',
+      async (ws) => materialize(await ws.vfs.read('/mine.txt', { stream: true })),
+    ],
+    [
+      'a streamed read closed early',
+      async (ws) => closeQuietly(await ws.vfs.read('/mine.txt', { stream: true })),
+    ],
     ['a line', (ws) => ws.shell('printf R > /mine.txt')],
     [
       'a streamed line',
       async (ws) => (await ws.shell('printf R > /mine.txt', { stream: true })).collect(),
     ],
     ['a spawned program', (ws) => ws.spawn({ argv: ['touch', '/mine.txt'] }).communicate()],
+    [
+      'a program a runtime spawns',
+      async (ws) =>
+        ws
+          .runtimeContext()
+          .ctx.processes?.spawn?.({ argv: ['touch', '/mine.txt'] })
+          .communicate(),
+    ],
     ['a dry run', (ws) => ws.explain('cat /mine.txt')],
+    ['a snapshot', (ws) => ws.snapshot()],
+    ['a copy', async (ws) => (await ws.copy()).close()],
+    ['the history', (ws) => ws.history()],
   ])('leaves a call the workspace makes while it serves %s to node', async (_name, serve) => {
     // The patch is for the embedding program's own code. What the workspace
     // runs on the way to an answer is not that code, and under a mount at /
@@ -274,19 +295,31 @@ describe('patchNodeFs — routed calls', () => {
       }
       return null
     }
-    const observe = new RAMObserverStore()
-    const append = observe.append.bind(observe)
-    observe.append = async (path, data) => {
-      await look()
-      await append(path, data)
-    }
-    const sessionStore = new RAMNamespaceStore()
-    const load = sessionStore.load.bind(sessionStore)
-    sessionStore.load = async () => {
-      await look()
-      return load()
-    }
-    const root = new RAMVFS()
+    const observe = new (class extends RAMObserverStore {
+      override async append(path: string, data: Uint8Array) {
+        await look()
+        await super.append(path, data)
+      }
+      override async readMatching(suffix: string) {
+        await look()
+        return super.readMatching(suffix)
+      }
+    })()
+    const sessionStore = new (class extends RAMNamespaceStore {
+      override async load() {
+        await look()
+        return super.load()
+      }
+    })()
+    const root = new (class extends RAMVFS {
+      override async *read(...args: Parameters<RAMVFS['read']>): AsyncGenerator<Uint8Array> {
+        try {
+          yield* ensureStream(await super.read(...args))
+        } finally {
+          await look()
+        }
+      }
+    })()
     await new Workspace({ '/': root }, { mode: MountMode.WRITE }).vfs.write('/mine.txt', 'R')
     const ws = new Workspace({ '/': root }, { mode: MountMode.WRITE, observe, sessionStore })
     ws.policies.add({ preCommand: look, preVfs: look })

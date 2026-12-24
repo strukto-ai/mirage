@@ -2187,7 +2187,8 @@ class Workspace:
         def spawn(request: SpawnRequest) -> ChildProcess:
             processes.check_spawn()
             child = session.fork(process_id=parent_pid)
-            return self._spawn_for_session(request, child)
+            with serving():
+                return self._spawn_for_session(request, child)
 
         return replace(
             processes,

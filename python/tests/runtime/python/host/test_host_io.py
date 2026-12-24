@@ -411,6 +411,14 @@ class TestServing:
                 ).communicate(),
                 id="spawned-program",
             ),
+            pytest.param(
+                lambda ws: (
+                    ws.runtime_context()
+                    .ctx.processes.spawn(SpawnRequest(("touch", "/a.txt")))
+                    .communicate()
+                ),
+                id="program-a-runtime-spawns",
+            ),
             pytest.param(lambda ws: ws.explain("touch /a.txt"), id="dry-run"),
         ],
     )

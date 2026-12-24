@@ -1493,7 +1493,7 @@ export class Workspace {
   ): Promise<JsonObject[]> {
     const { sessionId, since, last, vfs = false } = options
     const kinds = new Set<unknown>([EVENT_COMMAND, EVENT_RESULT, ...(vfs ? [EVENT_VFS] : [])])
-    const picked = (await this.observer.events(sessionId)).filter(
+    const picked = (await serving(() => this.observer.events(sessionId))).filter(
       (e) =>
         kinds.has(e.type) &&
         (since === undefined || (typeof e.timestamp === 'number' ? e.timestamp : 0) >= since),
@@ -1603,7 +1603,7 @@ export class Workspace {
         const child = session.fork()
         child.processId = parentPid
 
-        return this.spawnForSession(request, child)
+        return serving(() => this.spawnForSession(request, child))
       },
     })
   }
@@ -3488,7 +3488,7 @@ export class Workspace {
   snapshot(): Promise<Uint8Array>
   snapshot(target: string, options?: { s3?: S3Config }): Promise<number>
   async snapshot(target?: string, options: { s3?: S3Config } = {}): Promise<Uint8Array | number> {
-    const tar = await writeSnapshot(this, target, options)
+    const tar = await serving(() => writeSnapshot(this, target, options))
     return target === undefined || typeof tar === 'number' ? tar : tar.byteLength
   }
 
@@ -3654,7 +3654,7 @@ export class Workspace {
   }
 
   async copy(options: WorkspaceOptions = {}): Promise<this> {
-    return this.quiesced(() => this.copyQuiesced(options))
+    return serving(() => this.quiesced(() => this.copyQuiesced(options)))
   }
 
   private async copyQuiesced(options: WorkspaceOptions): Promise<this> {
