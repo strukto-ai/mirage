@@ -26,13 +26,18 @@ pub(super) const ERROR_SYSTEM: i32 = 2;
 /// character reads on to the end of it.
 const READ_CHUNK: usize = 4091;
 
-/// The bytes one `drain` moves through the reader before it hands
-/// control back; a scanner step counts as a whole chunk of its input.
+/// What one `drain` does before it hands control back: the bytes it moves
+/// through the reader, the scanner's own count of its work, and the steps
+/// of the runs.
 const SLICE: usize = 4 * WORK;
 
-/// The share of a slice one run costs, so a stream of small documents
-/// still hands control back every thousand or so.
+/// The share of a slice one run costs beside its steps, so a stream of small
+/// documents still hands control back every thousand or so.
 const RUN: usize = 64;
+
+/// The documents a `drain` that wrote to stderr runs before it hands that
+/// over, so what the ones after them print does not reach stdout first.
+const SPOKEN: usize = 8;
 
 /// What jq's process() answers for one run (main.c): the last output was
 /// not false or null, it was, there was none, and an error no `try`
@@ -226,20 +231,19 @@ impl Parser {
         }
         if self.scanner.busy() {
             self.scanner.drain(&mut Vec::new())?;
-            return Ok(Parsed::Worked(WORK));
+            return Ok(Parsed::Worked(self.scanner.worked()));
         }
         if self.fed < self.input.len() {
             let stop = (self.fed + WORK).min(self.input.len());
             self.scanner
                 .feed(&self.input[self.fed..stop], &mut Vec::new())?;
-            let size = stop - self.fed;
             self.fed = stop;
-            return Ok(Parsed::Worked(size));
+            return Ok(Parsed::Worked(self.scanner.worked()));
         }
         if self.last && !self.finished {
             self.finished = true;
             self.scanner.finish(&mut Vec::new())?;
-            return Ok(Parsed::Worked(WORK));
+            return Ok(Parsed::Worked(self.scanner.worked()));
         }
         Ok(Parsed::Empty)
     }
@@ -710,6 +714,8 @@ struct Main {
     /// Whether the loop is in the middle of reading a document, which a
     /// failed input stops only once it is read.
     reading: bool,
+    /// The runs that ended in this `drain`.
+    settled: usize,
     ret: f64,
     last_result: i8,
     stderr: Vec<u8>,
@@ -791,6 +797,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         falsy: false,
         ran: false,
         reading: false,
+        settled: 0,
         ret: OK_NO_OUTPUT,
         last_result: -1,
         stderr: Vec::new(),
@@ -929,8 +936,8 @@ impl Main {
             Task::Run if self.eval.busy() => {
                 self.eval.drain(&mut self.wire)?;
                 self.frames(out)?;
-                *budget = budget.saturating_sub(RUN);
-                return Ok(!self.eval.busy());
+                *budget = budget.saturating_sub(RUN.saturating_add(self.eval.worked()));
+                return Ok(!self.eval.ran_out());
             }
             Task::Run => match self.eval.request(&mut Vec::new()) {
                 Some(header) if header == br#"{"op":"now"}"# => {
@@ -981,6 +988,7 @@ impl Main {
         }
         self.printed = false;
         self.falsy = false;
+        self.settled += 1;
         if halted || self.null_input {
             self.end();
         } else {
@@ -1117,7 +1125,12 @@ impl Stream for Main {
         }
         let start = out.len();
         let mut budget = SLICE;
-        while self.busy() && budget > 0 && out.len() - start < crate::PIECE {
+        self.settled = 0;
+        while self.busy()
+            && budget > 0
+            && out.len() - start < crate::PIECE
+            && !(self.has_stderr() && self.settled >= SPOKEN)
+        {
             if !self.step(out, &mut budget)? {
                 break;
             }
@@ -1139,6 +1152,10 @@ impl Stream for Main {
 
     fn status(&self) -> i32 {
         self.status
+    }
+
+    fn has_stderr(&self) -> bool {
+        !self.stderr.is_empty()
     }
 
     fn take_stderr(&mut self, err: &mut Vec<u8>) {
@@ -2014,6 +2031,62 @@ mod tests {
             assert_eq!(read(1 << 20), bytes, "{text:?}");
             assert_eq!(read(11), bytes, "{text:?}");
         }
+    }
+
+    /// The stdout of each host call over one input, with whether it wrote to
+    /// stderr.
+    fn calls(program: &str, input: &[u8]) -> Vec<(String, bool)> {
+        let config = config(program, 1, none());
+        let mut stream = open(config.to_string().as_bytes()).unwrap();
+        let mut chunks = input.chunks(16 * 1024);
+        let mut calls = Vec::new();
+        loop {
+            while stream.busy() {
+                let (mut out, mut err) = (Vec::new(), Vec::new());
+                crate::drain_steps(&mut *stream, &mut out).unwrap();
+                stream.take_stderr(&mut err);
+                calls.push((String::from_utf8(out).unwrap(), !err.is_empty()));
+            }
+            if stream.request(&mut Vec::new()).is_none() {
+                return calls;
+            }
+            match chunks.next() {
+                Some(chunk) => stream.respond(br#"{"kind":"data"}"#, chunk, &mut Vec::new()),
+                None => stream.respond(br#"{"kind":"end"}"#, b"", &mut Vec::new()),
+            }
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn small_documents_share_a_host_call_and_heavy_ones_do_not() {
+        let small = "{\"a\": 1, \"b\": [2, 3], \"c\": \"some more text\"}\n".repeat(4000);
+        let reads = small.len().div_ceil(16 * 1024);
+        let made = calls(".a", small.as_bytes()).len();
+        assert!(made <= 2 * reads + 2, "{made} calls for {reads} reads");
+        // Each of these runs is more than a slice on its own.
+        let heavy = "1\n".repeat(12);
+        for (out, _) in calls("[range(100000)] | length", heavy.as_bytes()) {
+            assert!(out.lines().count() <= crate::STEPS, "{out}");
+        }
+    }
+
+    #[test]
+    fn what_follows_an_error_waits_for_it_to_be_handed_over() {
+        let input = "1\n".repeat(100) + "null\n" + &"2\n".repeat(100);
+        let calls = calls("if . == null then error else . end", input.as_bytes());
+        let spoke = calls.iter().position(|(_, err)| *err).unwrap();
+        let before: String = calls[..=spoke]
+            .iter()
+            .map(|(out, _)| out.as_str())
+            .collect();
+        assert_eq!(before, "1\n".repeat(100));
+    }
+
+    #[test]
+    fn failing_documents_share_a_host_call() {
+        let made = calls("error", "1\n".repeat(200).as_bytes()).len();
+        assert!(made <= 200 / SPOKEN + 4, "{made} calls");
     }
 
     #[test]
