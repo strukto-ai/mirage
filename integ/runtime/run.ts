@@ -194,6 +194,15 @@ interface Step {
   parallel?: Step[]
 }
 
+// How the search of one folder goes wrong.
+interface SearchFault {
+  decline_search?: boolean
+  fail_search?: boolean
+  fail_containing?: boolean
+  fail_with?: string
+  fail_after?: number
+}
+
 interface MountSpecJson {
   vfs: string
   // The mount's MountMode value ("read", "write", "exec"); exec when absent.
@@ -226,6 +235,8 @@ interface MountSpecJson {
   fail_with?: string
   // How many rows the failing search sends first; absent, it fails when asked.
   fail_after?: number
+  // Each folder's own faults, by its path, where several go wrong at once.
+  folders?: Record<string, SearchFault>
   // File names the index sends whatever their text.
   always_named?: string[]
   generated_files?: number
@@ -921,7 +932,25 @@ const INDEX_FAILURES: Record<string, (scope: PathSpec) => Error> = {
   ENOENT: (scope) => fsError(scope, 'ENOENT'),
   policy_denied: (scope) => new PolicyDenied('Permission denied', scope.virtual),
   policy_error: () => new PolicyError('rule went wrong'),
+  refusal: () => new Error('search a longer word'),
   abort_error: () => new DOMException('index gave up', 'AbortError'),
+}
+
+/**
+ * How the search of each folder goes wrong: what `folders` says of it, and what
+ * the mount's own flags say of the one folder each names.
+ */
+function searchFaults(spec: MountSpecJson): Map<string, SearchFault> {
+  const faults = new Map(Object.entries(spec.folders ?? {}))
+  for (const flag of ['decline_search', 'fail_search', 'fail_containing'] as const) {
+    const folder = spec[flag]
+    if (folder === undefined) continue
+    const fault: SearchFault = { ...faults.get(folder), [flag]: true }
+    if (spec.fail_with !== undefined) fault.fail_with = spec.fail_with
+    if (spec.fail_after !== undefined) fault.fail_after = spec.fail_after
+    faults.set(folder, fault)
+  }
+  return faults
 }
 
 /**
@@ -932,14 +961,10 @@ class IndexedRAMVFS extends RAMVFS {
   override readonly searchCoversTree = true
   override readonly searchLimit: number | null
   override readonly searchInWalkOrder: boolean
-  private readonly declineSearch: string | undefined
   private readonly inlineCap: number
   private readonly answersEmptyTexts: boolean
   private readonly refuseSearch: string | undefined
-  private readonly failSearch: string | undefined
-  private readonly failContaining: string | undefined
-  private readonly failAfter: number | null
-  private readonly failure: (scope: PathSpec) => Error
+  private readonly faults: ReadonlyMap<string, SearchFault>
   private readonly alwaysNamed: ReadonlySet<string>
   readonly asked: string[] = []
   readonly results = { search_hits: 0, batch_files: 0, tree_entries: 0 }
@@ -949,17 +974,10 @@ class IndexedRAMVFS extends RAMVFS {
     this.walkLimit = spec.walk_limit ?? this.walkLimit
     this.searchLimit = spec.search_limit ?? null
     this.searchInWalkOrder = spec.search_in_walk_order ?? false
-    this.declineSearch = spec.decline_search
     this.inlineCap = spec.inline_cap ?? Infinity
     this.answersEmptyTexts = spec.answers_empty_texts ?? false
     this.refuseSearch = spec.refuse_search
-    this.failSearch = spec.fail_search
-    this.failContaining = spec.fail_containing
-    this.failAfter = spec.fail_after ?? null
-    const kind = spec.fail_with ?? 'driver'
-    const failure = INDEX_FAILURES[kind]
-    if (failure === undefined) throw new Error(`unknown index failure: ${kind}`)
-    this.failure = failure
+    this.faults = searchFaults(spec)
     this.alwaysNamed = new Set(spec.always_named ?? [])
   }
 
@@ -1010,8 +1028,16 @@ class IndexedRAMVFS extends RAMVFS {
   }
 
   override supports(name: string): boolean {
-    if (name === 'files_containing') return this.failContaining !== undefined
+    if (name === 'files_containing')
+      return [...this.faults.values()].some((fault) => fault.fail_containing === true)
     return super.supports(name)
+  }
+
+  private failure(scope: PathSpec): Error {
+    const kind = this.faults.get(scope.virtual)?.fail_with ?? 'driver'
+    const failure = INDEX_FAILURES[kind]
+    if (failure === undefined) throw new Error(`unknown index failure: ${kind}`)
+    return failure(scope)
   }
 
   override filesContaining(
@@ -1020,7 +1046,8 @@ class IndexedRAMVFS extends RAMVFS {
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[]> {
     this.asked.push(`files_containing ${path.virtual}`)
-    if (path.virtual === this.failContaining) return Promise.reject(this.failure(path))
+    if (this.faults.get(path.virtual)?.fail_containing === true)
+      return Promise.reject(this.failure(path))
     const needle = opts.ignoreCase ? text.toLowerCase() : text
     const prefix = rstripSlash(path.mountPath) + '/'
     return Promise.resolve(
@@ -1043,11 +1070,12 @@ class IndexedRAMVFS extends RAMVFS {
     const mode = flags ? ` -${flags}` : ''
     this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|') || '*'}`)
     if (texts.length === 0 && this.refuseSearch !== undefined) throw new Error(this.refuseSearch)
-    const fails = scope.virtual === this.failSearch
-    if (fails && this.failAfter === null) throw this.failure(scope)
+    const fault = this.faults.get(scope.virtual)
+    const fails = fault?.fail_search === true
+    if (fails && fault.fail_after === undefined) throw this.failure(scope)
     if (
       (texts.length === 0 && !this.answersEmptyTexts) ||
-      scope.virtual === this.declineSearch ||
+      fault?.decline_search === true ||
       texts.some((text) => [...text].length < 3)
     )
       return null
@@ -1055,7 +1083,7 @@ class IndexedRAMVFS extends RAMVFS {
       (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ignoreCase ? 'iu' : 'u'),
     )
     const rows = this.candidates(scope, terms, Math.min(inlineBytes, this.inlineCap))
-    return fails ? this.failingAfter(rows, this.failure(scope)) : rows
+    return fails ? this.failingAfter(rows, fault.fail_after ?? 0, this.failure(scope)) : rows
   }
 
   private async *candidates(
@@ -1078,12 +1106,12 @@ class IndexedRAMVFS extends RAMVFS {
     }
   }
 
-  /** The first `failAfter` of `rows`, then the failure. */
+  /** The first `left` of `rows`, then the failure. */
   private async *failingAfter(
     rows: AsyncIterable<FileEntry>,
+    left: number,
     failure: Error,
   ): AsyncIterable<FileEntry> {
-    let left = this.failAfter ?? 0
     for await (const row of rows) {
       if (left === 0) break
       yield row
