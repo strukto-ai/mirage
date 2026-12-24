@@ -21,33 +21,50 @@ const WORK: usize = 2048;
 /// The tokens of a pattern without groups that count as one step of `WORK`.
 const TOKENS: usize = 32;
 
+/// The steps of reading a pattern that take about as long as passing a unit
+/// of a text.
+const READS: usize = 16;
+
 pub(crate) struct CompiledGlob {
     program: Program,
     flat: Option<Flat>,
 }
 
-fn compiled(pattern: Vec<u32>, extglob: bool, nocase: bool) -> Program {
-    let mut compiler = Compiler::new(pattern, Dialect::Shell, extglob, nocase);
+fn compiled(pattern: Vec<u32>) -> Program {
+    let mut compiler = Compiler::new(pattern, Dialect::Shell, false, false);
     while !compiler.done() {
         compiler.step();
     }
     compiler.program
 }
 
-/// A shell pattern as what its stars part; None for one with an extglob
-/// group.
-pub(crate) fn segments(
+/// A shell pattern as what its stars part, or the matcher of one with an
+/// extglob group. Reading one of little but `[:` takes a step for each pair
+/// of them.
+pub(crate) async fn read<P, E>(
     pattern: &[u32],
     extglob: bool,
     nocase: bool,
     utf8: bool,
-) -> Option<Segments> {
-    Segments::new(&compiled(pattern.to_vec(), extglob, nocase), utf8)
+    pace: &mut Pace<'_, P>,
+) -> Result<Result<Segments, Box<dyn Stream>>, E>
+where
+    P: AsyncFnMut() -> Result<(), E>,
+{
+    let mut compiler = Compiler::new(pattern.to_vec(), Dialect::Shell, extglob, nocase);
+    while !compiler.done() {
+        for _ in 0..READS {
+            compiler.step();
+        }
+        pace.spend(1).await?;
+    }
+    Ok(Segments::new(&compiler.program, utf8)
+        .ok_or_else(|| Box::new(Glob::new(compiler, Operation::Matches, false)) as Box<dyn Stream>))
 }
 
 impl CompiledGlob {
     pub(crate) fn new(pattern: Vec<u32>) -> Self {
-        let program = compiled(pattern, false, false);
+        let program = compiled(pattern);
         let flat = Flat::new(&program);
         Self { program, flat }
     }
@@ -201,32 +218,17 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     if config.pattern.iter().any(|&cp| cp > 0x10ffff) {
         return Err(StreamError::new("glob unit is past U+10FFFF"));
     }
-    Ok(Box::new(Glob {
-        compiler: Some(Compiler::new(
-            config.pattern,
-            config.dialect,
-            config.extglob,
-            config.nocase,
-        )),
-        program: None,
-        flat: None,
-        resume: Resume::default(),
-        reverse: None,
-        reversed_compiler: None,
-        reversed: None,
-        subject: Vec::new(),
-        partial: Vec::new(),
-        operation: config.operation,
-        period: config.period,
-        forward: Evaluator::default(),
-        backward: Evaluator::default(),
-        active: false,
-        started: false,
-        query: false,
-        cursor: 0,
-        emitted: false,
-        group_end: 0,
-    }))
+    let compiler = Compiler::new(
+        config.pattern,
+        config.dialect,
+        config.extglob,
+        config.nocase,
+    );
+    Ok(Box::new(Glob::new(
+        compiler,
+        config.operation,
+        config.period,
+    )))
 }
 
 fn validate_operation(operation: &Operation) -> Result<(), StreamError> {
@@ -253,6 +255,29 @@ fn emit_option(out: &mut Vec<u8>, value: Option<usize>) {
 }
 
 impl Glob {
+    fn new(compiler: Compiler, operation: Operation, period: bool) -> Self {
+        Self {
+            compiler: Some(compiler),
+            program: None,
+            flat: None,
+            resume: Resume::default(),
+            reverse: None,
+            reversed_compiler: None,
+            reversed: None,
+            subject: Vec::new(),
+            partial: Vec::new(),
+            operation,
+            period,
+            forward: Evaluator::default(),
+            backward: Evaluator::default(),
+            active: false,
+            started: false,
+            query: false,
+            cursor: 0,
+            emitted: false,
+            group_end: 0,
+        }
+    }
     fn decode(&mut self, units: &[u8]) -> Result<(), StreamError> {
         for unit in units.chunks_exact(4) {
             let cp = u32::from_le_bytes(unit.try_into().expect("four bytes"));

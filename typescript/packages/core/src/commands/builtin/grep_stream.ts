@@ -136,6 +136,19 @@ function pastPosition(
 }
 
 /**
+ * Whether the inputs so far had a line selected, printed or left out, and
+ * whether the separator goes before the first group of lines when another
+ * search had one. Mirrors Python's `groups_of`.
+ */
+export function groupsOf(stream: OpenStream): [grouped: boolean, opened: boolean] {
+  const said = JSON.parse(new TextDecoder().decode(stream.metadata())) as {
+    selected?: boolean
+    opened?: boolean
+  }
+  return [said.selected === true, said.opened === true]
+}
+
+/**
  * Run one input through the grep stream, yielding grep's output for it.
  * Each chunk the backend serves is cut into probe-sized blocks, every one a
  * block of the binary-file probe. A back-reference search that needs more
@@ -149,7 +162,6 @@ export async function* streamInput(
   path: string,
   showFilename: boolean,
   io: IOResult,
-  afterOutput = false,
   size: number | null = null,
   signal?: AbortSignal,
   consumeAll = false,
@@ -162,7 +174,6 @@ export async function* streamInput(
     show_filename: showFilename,
     list_label: listLabel === null ? null : byteView(listLabel),
     size,
-    after_output: afterOutput,
   })
   io.exitCode = 1
   let kept: Uint8Array[] | null = null

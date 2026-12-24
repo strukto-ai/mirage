@@ -45,6 +45,7 @@ from mirage.commands.builtin.generic.crossmount.utils import (
     run_separator,
 )
 from mirage.commands.builtin.generic.grep import (
+    GrepResult,
     filename_mode,
     line_warnings,
     parse_flags,
@@ -609,6 +610,7 @@ async def run_search(
         said: list[bytes] = []
         totals = Totals()
         printed = False
+        grouped = False
         open_record = False
         searched = False
         refused = False
@@ -694,13 +696,18 @@ async def run_search(
                         )
                         data = _cut_footer(data, rg, walked, totals)
                         pieces = byte_chunks(data)
+                    # A match in a binary file opens no group, and grep
+                    # prints the separator after it. A user command does
+                    # not say.
+                    groups = run if isinstance(run, GrepResult) else None
                     first = True
                     async with aclosing(pieces) as output:
                         async for data in output:
                             if not data:
                                 continue
-                            if first and printed and separator:
-                                yield separator
+                            if first and grouped and separator:
+                                if groups is None or groups.opened:
+                                    yield separator
                             if first and open_record:
                                 yield b"\n"
                             first = False
@@ -709,6 +716,15 @@ async def run_search(
                                 separates_records and not data.endswith(b"\n")
                             )
                             yield data
+                    # A line that was left out opens a group too.
+                    if first and grouped and separator:
+                        if groups is not None and groups.opened:
+                            yield separator
+                    grouped = (
+                        grouped
+                        or not first
+                        or (groups is not None and groups.grouped)
+                    )
                 finally:
                     # Recorded even when the reader stops inside this run,
                     # so what it already found is reported.

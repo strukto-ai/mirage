@@ -278,6 +278,7 @@ impl Program {
                 terminator: b'\n',
                 text: false,
                 word: None,
+                preferred: true,
             },
         )
         .map(Box::new);

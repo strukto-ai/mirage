@@ -29,6 +29,7 @@ from mirage.commands.builtin.generic.crossmount.search import (
     SearchRequest,
     run_search,
 )
+from mirage.commands.builtin.generic.grep import GrepResult
 from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
@@ -1163,6 +1164,100 @@ async def test_a_reader_that_stops_after_the_separator_closes_the_next_run():
         assert await anext(output) == b"\n"
     assert closed == ["/m1/a", "/m2/b"]
     assert io.exit_code == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "runs, expected",
+    [
+        # What a run printed, its status, and the groups grep says it had.
+        ([(b"a\n", 0, True, True), (b"b\n", 0, True, True)], b"a\n--\nb\n"),
+        ([(b"", 1, False, False), (b"b\n", 0, True, True)], b"b\n"),
+        # A line that was left out.
+        ([(b"", 0, True, True), (b"b\n", 0, True, True)], b"--\nb\n"),
+        (
+            [(b"a\n", 0, True, True), (b"", 1), (b"", 0, True, True)],
+            b"a\n--\n",
+        ),
+        # The same beside a file that could not be read.
+        ([(b"", 2, True, True), (b"b\n", 0, True, True)], b"--\nb\n"),
+        ([(b"", 2, False, False), (b"b\n", 0, True, True)], b"b\n"),
+        # A match in a binary file.
+        ([(b"a\n", 0, True, True), (b"", 0, True, False)], b"a\n"),
+        (
+            [(b"a\n", 0, True, True), (b"--\nb\n", 0, True, False)],
+            b"a\n--\nb\n",
+        ),
+        ([(b"", 0, True, False), (b"b\n", 0, True, True)], b"--\nb\n"),
+        # A command of the user's, which does not say.
+        ([(b"a\n", 0), (b"", 0), (b"b\n", 0)], b"a\n--\nb\n"),
+        ([(b"", 0), (b"b\n", 0)], b"b\n"),
+    ],
+)
+async def test_runs_are_separated_as_the_groups_of_one_grep(runs, expected):
+    paths = tuple(
+        PathSpec.from_str_path(f"/m{number}/f") for number in range(len(runs))
+    )
+    left = iter(runs)
+
+    async def run(cmd, operands, words, bag, **_):
+        data, code, *groups = next(left)
+        if not groups:
+            return data, IOResult(exit_code=code)
+        result = GrepResult(exit_code=code)
+        result.grouped, result.opened = groups
+        return data, result
+
+    stream, io = await run_search(
+        SearchRequest(
+            name="grep",
+            paths=paths,
+            texts=("x",),
+            flags={"after_context": "1"},
+        ),
+        SearchContext(
+            dispatch=_file, run_native=run, files=None, cwd="/", utf8=True
+        ),
+    )
+    assert await materialize(stream) == expected
+    assert io.exit_code == (2 if any(run[1] == 2 for run in runs) else 0)
+
+
+# The output of grep 3.11 over one disk tree that holds both mounts' files.
+@pytest.mark.asyncio
+async def test_a_line_left_out_beside_an_unreadable_file_is_a_group():
+    ws = Workspace({"/a": RAMVFS(), "/b": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        setup = await ws.shell(
+            "printf 'x\\xff\\nb\\n' > /a/bad; echo x > /a/blocked; "
+            "printf 'x\\nc\\n' > /b/good"
+        )
+        assert setup.exit_code == 0
+        session = await ws.session(
+            "restricted",
+            permissions={
+                "commands": {
+                    "*": {"decision": "deny", "paths": ["/a/blocked"]}
+                }
+            },
+        )
+        line = "LC_ALL=C.UTF-8 grep -r -A1 {} /a /b"
+        found = await session.shell(line.format("x"))
+        assert (found.exit_code, found.stdout, found.stderr) == (
+            2,
+            b"--\n/b/good:x\n/b/good-c\n",
+            b"grep: /a/bad: binary file matches\n"
+            b"grep: /a/blocked: Permission denied\n",
+        )
+        # Nothing on the first mount was selected here.
+        found = await session.shell(line.format("c"))
+        assert (found.exit_code, found.stdout, found.stderr) == (
+            2,
+            b"/b/good:c\n",
+            b"grep: /a/blocked: Permission denied\n",
+        )
+    finally:
+        await ws.close()
 
 
 # Outputs from ripgrep 14.1.1 (debian:stable-slim) over one disk tree holding

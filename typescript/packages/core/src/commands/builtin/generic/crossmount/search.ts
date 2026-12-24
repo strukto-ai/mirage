@@ -16,7 +16,7 @@ import { combinedExit } from './fanout/exit.ts'
 import { crossesOwners, indexedLinkNames, ownedScopes } from './scopes.ts'
 import type { CrossResult, RunSingle, OwnedScope, OperandOrigin } from './types.ts'
 import { operandOutput, runSeparator } from './utils.ts'
-import { filenameMode, lineWarnings, parseFlags } from '../grep.ts'
+import { GrepResult, filenameMode, lineWarnings, parseFlags } from '../grep.ts'
 import {
   labelFlags,
   parseFlags as parseRgFlags,
@@ -467,6 +467,7 @@ export async function runSearch(
     const said: Uint8Array[] = []
     const totals = new Totals()
     let printed = false
+    let grouped = false
     let openRecord = false
     let searched = false
     let refusal = false
@@ -527,16 +528,24 @@ export async function runSearch(
             const walked = scope.stat?.type === FileType.DIRECTORY
             pieces = chunks(cutFooter(concat(parts), rg, walked, totals), signal)
           }
+          // A match in a binary file opens no group, and grep prints the
+          // separator after it. A user command does not say.
+          const groups = run instanceof GrepResult ? run : null
           let first = true
           for await (const data of pieces) {
             if (data.byteLength === 0) continue
-            if (first && printed && separator !== '') yield encodeText(separator)
+            if (first && grouped && separator !== '' && groups?.opened !== false)
+              yield encodeText(separator)
             if (first && openRecord) yield encodeText('\n')
             first = false
             printed = true
             openRecord = separatesRecords && data[data.byteLength - 1] !== 0x0a
             yield data
           }
+          // A line that was left out opens a group too.
+          if (first && grouped && separator !== '' && groups?.opened === true)
+            yield encodeText(separator)
+          grouped ||= !first || groups?.grouped === true
         } finally {
           // Recorded even when the reader stops inside this run, so what it
           // already found is reported.

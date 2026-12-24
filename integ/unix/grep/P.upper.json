@@ -1517,6 +1517,124 @@
         "c",
         "v"
       ]
+    },
+    {
+      "id": "grep_P_groups_nest_as_deep_as_pcre2_lets_them",
+      "seq": 28160035,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( nest() { printf \"%0$1d\" 0 | sed \"s/0/$2/g\"; printf a; printf \"%0$1d\" 0 | tr 0 ')'; }; for n in 250 251 9000; do printf 'a\\nb\\n' | grep -cP \"$(nest $n '(')\"; echo rc=$?; done; printf 'a\\n' | grep -cP \"$(nest 251 '(?:x|')\"; echo rc=$? )",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\nrc=0\nrc=2\nrc=2\nrc=2\n",
+        "stderr": "grep: parentheses are too deeply nested\ngrep: parentheses are too deeply nested\ngrep: parentheses are too deeply nested\n"
+      },
+      "flags": [
+        "P",
+        "c"
+      ]
+    },
+    {
+      "id": "grep_P_long_alternation_prefers_the_first_that_matches",
+      "seq": 28160039,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( more=$(seq -s '|' 100000 101999); for p in 'x|a+|ab' 'xa?a|xa?b|c' '^ab|b|^' 'ab|abc' 'abc|ab'; do echo \"$p\"; printf 'xab\\nabc 100500\\nb\\n1019990\\n' | grep -noP \"$p|$more\"; echo rc=$?; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": "x|a+|ab\n1:x\n1:a\n2:a\n2:100500\n4:101999\nrc=0\nxa?a|xa?b|c\n1:xa\n2:c\n2:100500\n4:101999\nrc=0\n^ab|b|^\n1:b\n2:ab\n2:100500\n3:b\nrc=0\nab|abc\n1:ab\n2:ab\n2:100500\n4:101999\nrc=0\nabc|ab\n1:ab\n2:abc\n2:100500\n4:101999\nrc=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "n",
+        "o",
+        "P"
+      ]
+    },
+    {
+      "id": "grep_P_refuses_a_pattern_past_64_kib_compiled",
+      "seq": 28160043,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( for last in 104367 104368; do printf '104367\\n99\\n' | grep -cP \"$(seq -s '|' 100000 $last)\"; echo rc=$?; done; for n in 1985 1986; do printf 'ababab\\n' | grep -cP \"$(yes '(?:ab){3}' | head -n $n | paste -sd '|')\"; echo rc=$?; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\nrc=0\nrc=2\n1\nrc=0\nrc=2\n",
+        "stderr": "grep: regular expression is too large\ngrep: regular expression is too large\n"
+      },
+      "flags": [
+        "c",
+        "P"
+      ]
     }
   ]
 }

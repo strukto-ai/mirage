@@ -263,6 +263,91 @@
       "flags": [
         "f"
       ]
+    },
+    {
+      "id": "grep_f_takes_a_long_list",
+      "seq": 28160037,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( log() { printf 'x 100500 y\\n99\\n109999\\n110000\\n1099990\\nID109998z\\n'; }; for o in -nF -nE -nwF -nxF -noF -nowE -cvF; do echo $o; log | grep $o -f <(seq 100000 109999); echo rc=$?; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": "-nF\n1:x 100500 y\n3:109999\n5:1099990\n6:ID109998z\nrc=0\n1:x 100500 y\n3:109999\n5:1099990\n6:ID109998z\nrc=0\n-nwF\n1:x 100500 y\n3:109999\nrc=0\n-nxF\n3:109999\nrc=0\n-noF\n1:100500\n3:109999\n5:109999\n6:109998\nrc=0\n-nowE\n1:100500\n3:109999\nrc=0\n-cvF\n2\nrc=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
+        "f",
+        "n",
+        "o",
+        "v",
+        "w",
+        "x"
+      ]
+    },
+    {
+      "id": "grep_f_takes_a_long_list_of_patterns",
+      "seq": 28160038,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( for e in 's/$/[a-z]*/' 's/^/id/; s/$/z/' 's/^/^/; n' 's/^/.*/' 's/$/ y*$/'; do echo \"$e\"; printf 'x 100500 y\\n101999\\n1019990\\nID101998z.\\nid101998zz\\n' | grep -noiE -f <(seq 100000 101999 | sed \"$e\"); echo rc=$?; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": "s/$/[a-z]*/\n1:100500\n2:101999\n3:101999\n4:101998z\n5:101998zz\nrc=0\ns/^/id/; s/$/z/\n4:ID101998z\n5:id101998z\nrc=0\ns/^/^/; n\n2:101999\n3:101999\nrc=0\ns/^/.*/\n1:x 100500\n2:101999\n3:101999\n4:ID101998\n5:id101998\nrc=0\ns/$/ y*$/\n1:100500 y\nrc=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "f",
+        "i",
+        "n",
+        "o"
+      ]
     }
   ]
 }

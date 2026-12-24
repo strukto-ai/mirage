@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use regex_automata::util::look::{self, LookMatcher};
 use regex_automata::util::prefilter::Prefilter;
@@ -8,16 +8,20 @@ use regex_syntax::hir::literal::Extractor;
 use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 
 use super::backtrack::{splits_char, unit_at, unit_before};
+use super::beginnings::Beginnings;
+use super::branches::{Edge, Few, Part, Way, tree};
+use super::hir::parts;
 use super::parse::Unit;
 use super::step::Step;
 use crate::utils::width::in_ranges;
 
-/// The most instructions a pattern may take.
-const SIZE_LIMIT: usize = 1 << 18;
+/// The most instructions a pattern may take, and a search 32 bytes for each:
+/// a list of some 29,000 UUIDs.
+const SIZE_LIMIT: usize = 1 << 20;
 
-/// The most matches in progress the counts of a pattern may hold together,
-/// two words each.
-const COUNTED: usize = 1 << 22;
+/// The most matches in progress the counts of a pattern may hold together:
+/// two words each, in queues that double as they grow, no more than 64 MiB.
+const COUNTED: usize = 1 << 21;
 
 /// What stands for a byte that is no part of a character, which no pattern
 /// that reads characters matches.
@@ -29,6 +33,10 @@ const ENDLESS: usize = usize::MAX;
 /// The elements a buffer keeps between searches.
 const KEPT: usize = 1 << 12;
 
+/// How many of the last sets, and of the last ends of an alternation's
+/// alternatives, one more is compared with, to share what is the same.
+const RECENT: usize = 16;
+
 /// How a search reads its subject.
 #[derive(Clone, Copy)]
 pub(crate) struct Reading {
@@ -39,6 +47,8 @@ pub(crate) struct Reading {
     pub(crate) text: bool,
     /// What a Unicode word is made of, where that is not what UTS#18 says.
     pub(crate) word: Option<fn(char) -> bool>,
+    /// Which of two matches the pattern prefers is asked for (`End::First`).
+    pub(crate) preferred: bool,
 }
 
 /// The units a class matches: a bit for each ordinal below 256, and the
@@ -81,25 +91,64 @@ enum Inst {
     Unit(u32, u32),
     /// One unit of a set.
     Set(u32, u32),
-    /// `min` to `max` units of a set, more of them first when `greedy`.
-    Run {
-        set: u32,
-        run: u32,
-        min: usize,
-        max: usize,
-        greedy: bool,
-        next: u32,
-    },
+    /// One unit, and a table of where each goes on.
+    Table(u32),
+    Run(u32),
     Look(Look, u32),
     /// Either way, the first preferred.
     Split(u32, u32),
     Match,
 }
 
-/// Literals one of which every match holds, and the most bytes a match can
-/// have before the first of them; None when there is no bound.
+/// `min` to `max` units of a set, more of them first when `greedy`, then the
+/// instruction to go on at.
+#[derive(Clone, Copy)]
+struct Run {
+    set: u32,
+    min: usize,
+    max: usize,
+    greedy: bool,
+    next: u32,
+}
+
+/// The instruction to go on at after each unit that begins an alternative: a
+/// bit for each ordinal below 256 that does, their instructions in the same
+/// order, and the ordinals past them with theirs.
+struct Table {
+    low: [u64; 4],
+    next: Vec<u32>,
+    high: Vec<(u32, u32)>,
+}
+
+impl Table {
+    #[inline(always)]
+    fn after(&self, unit: u32) -> Option<u32> {
+        let index = unit as usize / 64;
+        let Some(&word) = self.low.get(index) else {
+            let at = self.high.binary_search_by_key(&unit, |each| each.0).ok()?;
+            return Some(self.high[at].1);
+        };
+        let bit = 1u64 << (unit % 64);
+        if word & bit == 0 {
+            return None;
+        }
+        let below = self.low[..index].iter().map(|word| word.count_ones());
+        let at = below.sum::<u32>() + (word & (bit - 1)).count_ones();
+        Some(self.next[at as usize])
+    }
+}
+
+/// What finds the next place that every match has to have one like.
+enum Finder {
+    Literals(Prefilter),
+    Beginnings(Beginnings),
+}
+
+/// Literals one of which every match holds, or what every match begins one
+/// part with, and the most bytes a match can have before that; None when
+/// there is no bound.
 struct Needed {
-    literals: Prefilter,
+    finder: Finder,
     before: Option<usize>,
 }
 
@@ -108,14 +157,18 @@ struct Needed {
 /// written out once for each. An automaton takes a state for each count, so
 /// a wide one (`.{0,3000}`) needs more of them than a cache holds. Here a
 /// unit costs one step for each place in the pattern that a match in
-/// progress can be at, however wide its counts, and a search can stop
-/// between any two units and go on later.
+/// progress can be at, however wide its counts, and alternatives that begin
+/// alike are at one place until they part, however many there are. A search
+/// can stop between any two units and go on later.
 pub(crate) struct Counted {
     insts: Vec<Inst>,
     sets: Vec<Set>,
-    /// How many repeated sets count.
-    runs: usize,
+    tables: Vec<Table>,
+    runs: Vec<Run>,
     start: u32,
+    /// Where a search for the match the pattern prefers starts: alternatives
+    /// may have changed places on the way from `start`.
+    preferred: u32,
     /// Units are characters.
     chars: bool,
     /// Whether an empty match is possible.
@@ -139,11 +192,22 @@ pub(crate) enum End {
 struct Compiler {
     insts: Vec<Inst>,
     sets: Vec<Set>,
-    runs: usize,
+    /// The sets of a few units, by those.
+    few: BTreeMap<Few, u32>,
+    tables: Vec<Table>,
+    runs: Vec<Run>,
     /// The matches in progress the runs so far may count for.
     counted: usize,
     chars: bool,
+    /// Alternatives keep the order they are preferred in.
+    strict: bool,
+    /// Some of them changed places.
+    moved: bool,
 }
+
+/// An expression some alternative goes on with, where it goes on after it,
+/// and the instruction it begins at.
+type Tail<'a> = (&'a Hir, u32, u32);
 
 /// Whether a class of `hir` holds a character past ASCII: the subject is
 /// then read by its characters.
@@ -187,7 +251,7 @@ impl Compiler {
                     .map(|range| (u32::from(range.start()), u32::from(range.end()))),
             ),
         };
-        let recent = self.sets.len().saturating_sub(16);
+        let recent = self.sets.len().saturating_sub(RECENT);
         if let Some(at) = self.sets[recent..].iter().position(|each| *each == set) {
             return u32::try_from(recent + at).ok();
         }
@@ -242,16 +306,133 @@ impl Compiler {
                 .iter()
                 .rev()
                 .try_fold(next, |next, part| self.emit(part, next)),
-            HirKind::Alternation(parts) => {
-                let mut ways = parts.iter().rev();
-                let last = self.emit(ways.next()?, next)?;
-                ways.try_fold(last, |rest, part| {
-                    let way = self.emit(part, next)?;
-                    self.push(Inst::Split(way, rest))
-                })
-            }
+            HirKind::Alternation(alternatives) => self.branch(alternatives, next),
             HirKind::Repetition(repetition) => self.repeat(repetition, next),
         }
+    }
+
+    /// Compile alternatives, the preferred first, as the tree they make.
+    fn branch(&mut self, alternatives: &[Hir], next: u32) -> Option<u32> {
+        let mut parts = Vec::new();
+        let mut ends = Vec::with_capacity(alternatives.len());
+        for alternative in alternatives {
+            self.flatten(alternative, &mut parts)?;
+            ends.push(parts.len());
+        }
+        let mut at = 0;
+        let ways = ends.into_iter().map(|end| {
+            let from = std::mem::replace(&mut at, end);
+            &parts[from..end]
+        });
+        let (nodes, moved) = tree(ways.collect(), self.strict);
+        self.moved |= moved;
+        let mut entries = vec![next; nodes.len()];
+        let mut tails = Vec::new();
+        for (index, node) in nodes.iter().enumerate().rev() {
+            let ways = node.ways.iter().map(|way| match way {
+                Way::End => Some(next),
+                Way::Units(edges) => self.table(edges, &entries),
+                Way::To(node) => Some(entries[*node]),
+            });
+            let mut ways = ways.collect::<Option<Vec<u32>>>()?;
+            if ways.len() > 1 {
+                let mut seen = HashSet::new();
+                ways.retain(|way| seen.insert(*way));
+            }
+            let last = ways.pop()?;
+            let entry = ways
+                .iter()
+                .rev()
+                .try_fold(last, |rest, &way| self.push(Inst::Split(way, rest)))?;
+            entries[index] = self.sequence(node.shared, entry, &mut tails)?;
+        }
+        entries.first().copied()
+    }
+
+    /// What `hir` is the sequence of, its groups aside.
+    fn flatten<'a>(&self, hir: &'a Hir, out: &mut Vec<Part<'a>>) -> Option<()> {
+        let mut items = Vec::new();
+        parts(hir, &mut items);
+        for item in items {
+            match item.kind() {
+                HirKind::Empty => {}
+                HirKind::Literal(literal) => {
+                    let units = self.units(&literal.0)?.into_iter();
+                    out.extend(units.map(|unit| Part::Unit(Few::one(unit))));
+                }
+                HirKind::Class(Class::Bytes(class)) if self.chars && !class.is_ascii() => {
+                    return None;
+                }
+                HirKind::Class(class) => {
+                    out.push(Few::of(class).map_or(Part::Other(item), Part::Unit));
+                }
+                _ => out.push(Part::Other(item)),
+            }
+        }
+        Some(())
+    }
+
+    /// The instruction that goes on where the next unit tells.
+    fn table(&mut self, edges: &[Edge], entries: &[u32]) -> Option<u32> {
+        if let [edge] = edges {
+            return self.push(Inst::Unit(edge.unit, entries[edge.to]));
+        }
+        let mut table = Table {
+            low: [0; 4],
+            next: Vec::new(),
+            high: Vec::new(),
+        };
+        for edge in edges {
+            let next = entries[edge.to];
+            match table.low.get_mut(edge.unit as usize / 64) {
+                Some(word) => {
+                    *word |= 1 << (edge.unit % 64);
+                    table.next.push(next);
+                }
+                None => table.high.push((edge.unit, next)),
+            }
+        }
+        self.tables.push(table);
+        self.push(Inst::Table(u32::try_from(self.tables.len() - 1).ok()?))
+    }
+
+    /// Compile one part after another to go on at `next`. Alternatives often
+    /// end alike, and `tails` lets those that do go on at one place.
+    fn sequence<'a>(
+        &mut self,
+        parts: &[Part<'a>],
+        next: u32,
+        tails: &mut Vec<Tail<'a>>,
+    ) -> Option<u32> {
+        parts.iter().rev().try_fold(next, |next, part| match part {
+            Part::Unit(few) => match few.units() {
+                [unit] => self.push(Inst::Unit(*unit, next)),
+                units => {
+                    let set = match self.few.get(few) {
+                        Some(set) => *set,
+                        None => {
+                            self.sets
+                                .push(Set::new(units.iter().map(|unit| (*unit, *unit))));
+                            let set = u32::try_from(self.sets.len() - 1).ok()?;
+                            self.few.insert(*few, set);
+                            set
+                        }
+                    };
+                    self.push(Inst::Set(set, next))
+                }
+            },
+            Part::Other(hir) => {
+                let recent = tails.iter().rev().take(RECENT);
+                for &(tail, after, entry) in recent {
+                    if after == next && tail == *hir {
+                        return Some(entry);
+                    }
+                }
+                let entry = self.emit(hir, next)?;
+                tails.push((hir, next, entry));
+                Some(entry)
+            }
+        })
     }
 
     fn split(&mut self, greedy: bool, more: u32, next: u32) -> Inst {
@@ -272,26 +453,24 @@ impl Compiler {
         if *max != Some(1)
             && let Some(set) = self.single(sub)?
         {
-            let run = u32::try_from(self.runs).ok()?;
-            self.runs += 1;
             self.counted = self.counted.saturating_add(max.unwrap_or(*min) as usize);
             if self.counted > COUNTED {
                 return None;
             }
-            return self.push(Inst::Run {
+            self.runs.push(Run {
                 set,
-                run,
                 min: *min as usize,
                 max: max.map_or(ENDLESS, |max| max as usize),
                 greedy: *greedy,
                 next,
             });
+            return self.push(Inst::Run(u32::try_from(self.runs.len() - 1).ok()?));
         }
         let mut entry = match max {
             Some(max) => {
                 let mut entry = next;
-                for _ in *min..*max {
-                    let more = self.emit(sub, entry)?;
+                for left in (*min + 1..=*max).rev() {
+                    let more = self.copy(sub, entry, left)?;
                     let split = self.split(*greedy, more, next);
                     entry = self.push(split)?;
                 }
@@ -318,31 +497,36 @@ impl Compiler {
         } else {
             *min
         };
-        for _ in 0..copies {
-            entry = self.emit(sub, entry)?;
+        for left in (1..=copies).rev() {
+            entry = self.copy(sub, entry, left)?;
         }
         Some(entry)
     }
-}
 
-/// The parts an expression is the sequence of, its groups aside.
-fn parts<'a>(hir: &'a Hir, out: &mut Vec<&'a Hir>) {
-    match hir.kind() {
-        HirKind::Concat(items) => items.iter().for_each(|item| parts(item, out)),
-        HirKind::Capture(capture) => parts(&capture.sub, out),
-        _ => out.push(hir),
+    /// Compile the first of `copies` left of an expression. All of them take
+    /// as much room, so one tells whether they fit.
+    fn copy(&mut self, hir: &Hir, next: u32, copies: u32) -> Option<u32> {
+        let from = self.insts.len();
+        let entry = self.emit(hir, next)?;
+        let rest = (self.insts.len() - from).saturating_mul(copies as usize - 1);
+        (self.insts.len().saturating_add(rest) <= SIZE_LIMIT).then_some(entry)
     }
 }
 
 impl Needed {
     /// The most telling literals a part of `hir` starts with, the longest
-    /// and then the fewest, where a fast search finds them.
+    /// and then the fewest, where a fast search finds them. For too many of
+    /// them, what one of their alternation can begin with.
     fn of(hir: &Hir) -> Option<Needed> {
         let mut sequence = Vec::new();
         parts(hir, &mut sequence);
         let mut before = Some(0usize);
         let mut best = None;
+        let mut many = Vec::new();
         for part in sequence {
+            if matches!(part.kind(), HirKind::Alternation(_)) {
+                many.push((part, before));
+            }
             let mut literals = Extractor::new().extract(part);
             literals.optimize_for_prefix_by_preference();
             if let Some(literals) = literals.literals() {
@@ -353,14 +537,41 @@ impl Needed {
                     && let Some(literals) = Prefilter::new(MatchKind::LeftmostFirst, literals)
                     && literals.is_fast()
                 {
-                    best = Some((rank, Needed { literals, before }));
+                    let finder = Finder::Literals(literals);
+                    best = Some((rank, Needed { finder, before }));
                 }
             }
             before = before
                 .zip(part.properties().maximum_len())
                 .and_then(|(before, len)| before.checked_add(len));
         }
-        best.map(|(_, needed)| needed)
+        best.map(|(_, needed)| needed).or_else(|| {
+            many.into_iter().find_map(|(part, before)| {
+                let finder = Finder::Beginnings(Beginnings::of(part)?);
+                Some(Needed { finder, before })
+            })
+        })
+    }
+
+    /// The next place at or after `at`, or `ENDLESS` when there is none, or
+    /// one it has read as far as when `room` bytes hold none.
+    fn next(&self, hay: &[u8], at: usize, to: usize, room: usize) -> usize {
+        let (found, edge) = match &self.finder {
+            Finder::Literals(literals) => {
+                let longest = literals.max_needle_len();
+                let edge = to.min(at.saturating_add(room).saturating_add(longest));
+                let found = literals.find(hay, Span::from(at..edge));
+                // Past this a longer one may begin that the edge cuts off.
+                let read = if edge == to { to } else { edge - longest };
+                let found = found.map(|found| found.start);
+                (found.filter(|found| *found <= read), read)
+            }
+            Finder::Beginnings(beginnings) => {
+                let edge = to.min(at.saturating_add(room));
+                (beginnings.find(hay, at, edge, to), edge)
+            }
+        };
+        found.unwrap_or(if edge == to { ENDLESS } else { edge })
     }
 }
 
@@ -372,18 +583,30 @@ impl Counted {
         let mut compiler = Compiler {
             insts: vec![Inst::Match],
             sets: Vec::new(),
-            runs: 0,
+            few: BTreeMap::new(),
+            tables: Vec::new(),
+            runs: Vec::new(),
             counted: 0,
             chars,
+            strict: false,
+            moved: false,
         };
         let start = compiler.emit(hir, 0)?;
+        let mut preferred = start;
+        if compiler.moved && reading.preferred {
+            compiler.strict = true;
+            compiler.counted = 0;
+            preferred = compiler.emit(hir, 0)?;
+        }
         let mut looks = LookMatcher::new();
         looks.set_line_terminator(reading.terminator);
         Some(Counted {
             insts: compiler.insts,
             sets: compiler.sets,
+            tables: compiler.tables,
             runs: compiler.runs,
             start,
+            preferred,
             chars,
             nullable: hir.properties().minimum_len() == Some(0),
             needed: Needed::of(hir),
@@ -445,6 +668,7 @@ impl Counted {
         end: End,
         budget: &mut u64,
     ) -> Step<Option<(usize, usize)>> {
+        debug_assert!(self.reading.preferred || end != End::First);
         if !search.going {
             search.begin(self, from, end == End::Longest);
         }
@@ -452,11 +676,15 @@ impl Counted {
             if search.leftmost(self, hay, to, false, budget) == Step::Paused {
                 return Step::Paused;
             }
-            let Some((start, _)) = search.found.filter(|_| end == End::First) else {
-                search.going = false;
-                return Step::Done(search.found);
-            };
-            search.order(self, hay, start);
+            match search.found {
+                Some((start, _)) if end == End::First && search.rivals => {
+                    search.order(self, hay, start);
+                }
+                found => {
+                    search.going = false;
+                    return Step::Done(found);
+                }
+            }
         }
         if search.preferred(self, hay, to, budget) == Step::Paused {
             return Step::Paused;
@@ -580,12 +808,19 @@ impl Ages {
         }
     }
 
-    /// Drop the matches that started at or after `limit`.
-    fn forget(&mut self, limit: usize) {
-        self.young.retain(|each| each.1 < limit);
-        while self.ripe.back().is_some_and(|last| last.1 >= limit) {
+    /// Drop the matches that started at or after `limit`: whether one of
+    /// them started there.
+    fn forget(&mut self, limit: usize) -> bool {
+        let mut there = false;
+        let mut kept = |each: &(usize, usize)| {
+            there |= each.1 == limit;
+            each.1 < limit
+        };
+        self.young.retain(&mut kept);
+        while self.ripe.back().is_some_and(|last| !kept(last)) {
             self.ripe.pop_back();
         }
+        there
     }
 }
 
@@ -661,6 +896,9 @@ pub(crate) struct Search {
     /// Only a match that starts before this is still of use.
     limit: usize,
     found: Option<(usize, usize)>,
+    /// Another match from the start of `found` was still in progress there:
+    /// the pattern may prefer it.
+    rivals: bool,
     now: Places,
     next: Places,
     runs: Vec<Ages>,
@@ -693,6 +931,11 @@ impl Search {
     /// Gives back what a search grew past a small reserve.
     pub(crate) fn release(&mut self) {
         self.reset();
+        for places in [&mut self.now, &mut self.next] {
+            if places.start.len() > KEPT {
+                *places = Places::default();
+            }
+        }
         for ages in &mut self.runs {
             for ages in [&mut ages.young, &mut ages.ripe] {
                 if ages.capacity() > KEPT {
@@ -708,7 +951,7 @@ impl Search {
             places.fit(insts);
             places.clear();
         }
-        self.runs.resize_with(program.runs, Ages::default);
+        self.runs.resize_with(program.runs.len(), Ages::default);
         self.runs.iter_mut().for_each(Ages::clear);
         self.going = true;
         self.ordered = false;
@@ -722,6 +965,7 @@ impl Search {
         };
         self.limit = ENDLESS;
         self.found = None;
+        self.rivals = false;
         self.steps = 0;
     }
 
@@ -730,6 +974,7 @@ impl Search {
     #[inline(always)]
     fn reach(&mut self, program: &Counted, hay: &[u8], inst: u32, start: usize, at: usize) {
         if start >= self.limit {
+            self.rivals |= start == self.limit;
             return;
         }
         self.stack.push(inst);
@@ -740,22 +985,23 @@ impl Search {
             match program.insts[index] {
                 Inst::Match => {
                     self.found = Some((start, at));
+                    // What is left here is less preferred, unless ways on
+                    // changed places.
+                    let moved = program.preferred != program.start;
+                    self.rivals = moved && !self.stack.is_empty();
                     let limit = if self.longest { start + 1 } else { start };
                     if limit < self.limit {
                         self.limit = limit;
-                        self.runs.iter_mut().for_each(|ages| ages.forget(limit));
+                        for ages in &mut self.runs {
+                            self.rivals |= ages.forget(limit);
+                        }
                     }
                     if !self.longest {
                         self.stack.clear();
                     }
                 }
-                Inst::Run {
-                    run,
-                    min,
-                    max,
-                    next,
-                    ..
-                } => {
+                Inst::Run(run) => {
+                    let Run { min, max, next, .. } = program.runs[run as usize];
                     if self.runs[run as usize].enter(self.units, start, min, max == ENDLESS) {
                         if !seen {
                             self.next.reached[index] = self.next.turn;
@@ -802,10 +1048,13 @@ impl Search {
                 match program.insts[id as usize] {
                     Inst::Match => {
                         self.found = Some((at, at));
+                        self.rivals = true;
                         self.limit = at + usize::from(self.longest);
                         return;
                     }
-                    Inst::Run { min: 0, next, .. } => stack.push(next),
+                    Inst::Run(run) if program.runs[run as usize].min == 0 => {
+                        stack.push(program.runs[run as usize].next);
+                    }
                     Inst::Look(look, next) if program.look(look, hay, at) => stack.push(next),
                     Inst::Split(first, second) => stack.extend([second, first]),
                     _ => {}
@@ -829,26 +1078,19 @@ impl Search {
                 return;
             };
             let room = usize::try_from(*budget).unwrap_or(usize::MAX);
-            let longest = needed.literals.max_needle_len();
-            let edge = to.min(at.saturating_add(room).saturating_add(longest));
-            let found = needed.literals.find(hay, Span::from(at..edge));
-            let literal = match found {
-                Some(found) => found.start,
-                None if edge == to => ENDLESS,
-                None => edge - longest,
-            };
-            *budget = budget.saturating_sub((literal.min(edge) - at) as u64);
+            let place = needed.next(hay, at, to, room);
+            *budget = budget.saturating_sub((place.min(to) - at) as u64);
             let first = match needed.before {
-                _ if literal == ENDLESS => ENDLESS,
+                _ if place == ENDLESS => ENDLESS,
                 Some(before) => {
                     // Back to where the character there begins.
-                    let first = literal.saturating_sub(before).max(at);
+                    let first = place.saturating_sub(before).max(at);
                     let inside = |first: usize| first > at && hay[first] & 0xC0 == 0x80;
                     (0..3).fold(first, |first, _| first - usize::from(inside(first)))
                 }
                 None => at,
             };
-            self.starts = (first, literal);
+            self.starts = (first, place);
         }
         if at >= self.starts.0 && program.starts(hay, at) {
             self.reach(program, hay, program.start, at, at);
@@ -904,12 +1146,10 @@ impl Search {
         let at = self.at;
         self.steps += 1;
         for index in 0..self.now.runs.len() {
-            let Inst::Run {
-                set, run, min, max, ..
-            } = program.insts[self.now.runs[index] as usize]
-            else {
+            let Inst::Run(run) = program.insts[self.now.runs[index] as usize] else {
                 continue;
             };
+            let Run { set, min, max, .. } = program.runs[run as usize];
             let ages = &mut self.runs[run as usize];
             if program.sets[set as usize].holds(unit) {
                 ages.grow(self.units, min, max);
@@ -923,6 +1163,10 @@ impl Search {
             let next = match program.insts[id as usize] {
                 Inst::Unit(want, next) if want == unit => next,
                 Inst::Set(set, next) if program.sets[set as usize].holds(unit) => next,
+                Inst::Table(table) => match program.tables[table as usize].after(unit) {
+                    Some(next) => next,
+                    None => continue,
+                },
                 _ => continue,
             };
             let start = self.now.start[id as usize];
@@ -930,9 +1174,10 @@ impl Search {
         }
         for index in 0..self.now.runs.len() {
             let id = self.now.runs[index];
-            let Inst::Run { run, next, .. } = program.insts[id as usize] else {
+            let Inst::Run(run) = program.insts[id as usize] else {
                 continue;
             };
+            let next = program.runs[run as usize].next;
             let ages = &self.runs[run as usize];
             if ages.is_empty() {
                 continue;
@@ -956,8 +1201,8 @@ impl Search {
         self.order.now.clear();
         self.order.next.clear();
         self.order.ripest.clear();
-        self.order.ripest.resize(program.runs, (0, 0));
-        self.order.visits.push(Visit::Go(program.start));
+        self.order.ripest.resize(program.runs.len(), (0, 0));
+        self.order.visits.push(Visit::Go(program.preferred));
         self.found = None;
         self.follow(program, hay, start);
     }
@@ -984,7 +1229,7 @@ impl Search {
                     self.order.visits.clear();
                     return true;
                 }
-                Inst::Unit(..) | Inst::Set(..) => self.order.next.push((id, 0)),
+                Inst::Unit(..) | Inst::Set(..) | Inst::Table(_) => self.order.next.push((id, 0)),
                 Inst::Look(look, next) => {
                     if program.look(look, hay, self.at) {
                         self.order.visits.push(Visit::Go(next));
@@ -994,13 +1239,7 @@ impl Search {
                     self.order.visits.push(Visit::Go(second));
                     self.order.visits.push(Visit::Go(first));
                 }
-                Inst::Run {
-                    min,
-                    max,
-                    greedy,
-                    next,
-                    ..
-                } => self.count((id, self.units), min, max, greedy, next),
+                Inst::Run(run) => self.count((id, self.units), program.runs[run as usize]),
             }
         }
         false
@@ -1008,19 +1247,24 @@ impl Search {
 
     /// Go on with a thread in a run: with more units, past it, or both, in
     /// the order the run prefers.
-    fn count(&mut self, thread: Thread, min: usize, max: usize, greedy: bool, next: u32) {
+    fn count(&mut self, thread: Thread, run: Run) {
         let units = self.units - thread.1;
-        let more = (units < max).then_some(Visit::Keep(thread));
-        let past = (units >= min).then_some(Visit::Go(next));
-        let (first, second) = if greedy { (more, past) } else { (past, more) };
+        let more = (units < run.max).then_some(Visit::Keep(thread));
+        let past = (units >= run.min).then_some(Visit::Go(run.next));
+        let (first, second) = if run.greedy {
+            (more, past)
+        } else {
+            (past, more)
+        };
         self.order.visits.extend(second);
         self.order.visits.extend(first);
     }
 
     fn keep(&mut self, program: &Counted, thread: Thread) {
-        let Inst::Run { run, min, max, .. } = program.insts[thread.0 as usize] else {
+        let Inst::Run(run) = program.insts[thread.0 as usize] else {
             return;
         };
+        let Run { min, max, .. } = program.runs[run as usize];
         let turn = self.next.turn;
         let ripest = &mut self.order.ripest[run as usize];
         if ripest.0 == turn && (max == ENDLESS || ripest.1 >= thread.1) {
@@ -1065,19 +1309,20 @@ impl Search {
                     Inst::Set(set, next) if program.sets[set as usize].holds(unit) => {
                         self.order.visits.push(Visit::Go(next));
                     }
-                    Inst::Run {
-                        set,
-                        min,
-                        max,
-                        greedy,
-                        next,
-                        ..
-                    } if program.sets[set as usize].holds(unit) => {
-                        if min == 0 && max == ENDLESS {
+                    Inst::Table(table) => match program.tables[table as usize].after(unit) {
+                        Some(next) => self.order.visits.push(Visit::Go(next)),
+                        None => continue,
+                    },
+                    Inst::Run(run) => {
+                        let run = program.runs[run as usize];
+                        if !program.sets[run.set as usize].holds(unit) {
+                            continue;
+                        }
+                        if run.min == 0 && run.max == ENDLESS {
                             // Any count is the same place as none.
                             self.order.visits.push(Visit::Go(thread.0));
                         } else {
-                            self.count(thread, min, max, greedy, next);
+                            self.count(thread, run);
                         }
                     }
                     _ => continue,
@@ -1103,6 +1348,7 @@ mod tests {
         terminator: b'\n',
         text: false,
         word: None,
+        preferred: true,
     };
 
     /// The locale's words, which hold what UTS#18's do of the characters
@@ -1111,6 +1357,7 @@ mod tests {
         terminator: b'\n',
         text: true,
         word: Some(|c| c == '_' || c.is_alphanumeric()),
+        preferred: true,
     };
 
     fn pattern(dice: &mut Dice, depth: usize) -> String {
@@ -1148,6 +1395,41 @@ mod tests {
         out
     }
 
+    /// Alternatives of which many begin or go on alike, and the two letters
+    /// they are made of.
+    fn list(dice: &mut Dice) -> (String, [&'static str; 2]) {
+        let letters = dice.pick(&[["a", "b"], ["a", "b"], ["é", "a"], ["ж", "漢"]]);
+        let [one, other] = letters;
+        let edges = ["^", r"\b", "[ab]", ".?", "[^a]{2}"].map(String::from);
+        let loops = [
+            format!("{one}*"),
+            format!("{other}?"),
+            format!("({one}|{one}{other})"),
+        ];
+        let edges: Vec<&str> = edges.iter().chain(&loops).map(String::as_str).collect();
+        let edges = ["", dice.pick(&edges), dice.pick(&edges)];
+        let one = |dice: &mut Dice| {
+            let mut word = |most: usize| -> String {
+                let word = 0..dice.roll(most + 1);
+                word.map(|_| dice.pick(&letters)).collect()
+            };
+            let words = [word(2), word(2), word(1)];
+            let [begins, goes_on] = [dice.pick(&edges), dice.pick(&edges)];
+            let ends = dice.pick(&["", "", "", ".*", r"\b", "$"]);
+            format!(
+                "{begins}{}{goes_on}{}{ends}{}",
+                words[0], words[1], words[2]
+            )
+        };
+        let mut ways: Vec<String> = (0..2 + dice.roll(9)).map(|_| one(dice)).collect();
+        // Now and then more of them than a search for their literals takes.
+        let more = dice.pick(&[0, 0, 300]);
+        ways.extend((0..more).map(|other| format!("z{other}")));
+        let case = dice.pick(&["", "", "?i:"]);
+        let after = dice.pick(&["", "", "b", "{1,2}", "*"]);
+        (format!("({case}{}){after}", ways.join("|")), letters)
+    }
+
     fn parse(pattern: &str) -> Hir {
         regex_syntax::ParserBuilder::new()
             .utf8(false)
@@ -1169,11 +1451,18 @@ mod tests {
     #[test]
     fn a_search_answers_as_the_regular_engine_does() {
         let mut dice = Dice(2895);
-        for round in 0..300 {
+        let mut moved = 0;
+        for round in 0..600 {
             let reading = if round % 2 == 0 { BYTES } else { TEXT };
-            let pattern = pattern(&mut dice, 2);
+            let (pattern, letters) = if round % 4 < 2 {
+                (pattern(&mut dice, 2), ["a", "b"])
+            } else {
+                list(&mut dice)
+            };
+            let [one, other] = letters.map(str::as_bytes);
             let hir = parse(&pattern);
             let counted = Counted::new(&hir, reading).unwrap();
+            moved += usize::from(counted.preferred != counted.start);
             let regular = meta::Regex::builder()
                 .configure(meta::Config::new().utf8_empty(reading.text))
                 .syntax(syntax::Config::new().utf8(false).multi_line(true))
@@ -1195,13 +1484,17 @@ mod tests {
             let mut search = Search::default();
             for _ in 0..8 {
                 let units: &[&[u8]] = &[
-                    b"a",
-                    b"b",
+                    one,
+                    other,
                     "é".as_bytes(),
                     b" ",
-                    b"a",
+                    one,
                     "🍐".as_bytes(),
                     b"\n",
+                    "É".as_bytes(),
+                    one,
+                    other,
+                    "A".as_bytes(),
                     b"\xff",
                 ];
                 let hay = dice.text(&units[..units.len() - usize::from(reading.text)], 13);
@@ -1250,6 +1543,40 @@ mod tests {
                 }
             }
         }
+        assert!((50..550).contains(&moved), "{moved}");
+    }
+
+    #[test]
+    fn a_literal_found_as_the_steps_run_out_hides_no_longer_one() {
+        let counted = Counted::new(&parse("xabcabcd|ca|^$"), BYTES).unwrap();
+        let mut search = Search::default();
+        for before in 0..24 {
+            let hay = format!("{}xabcabcd", " ".repeat(before));
+            for steps in 1..24 {
+                let (hay, to) = (hay.as_bytes(), hay.len());
+                let found = stepped(steps, |budget| {
+                    counted.find(&mut search, hay, 0, to, End::First, budget)
+                });
+                assert_eq!(found, Some((before, to)), "{steps} steps");
+            }
+        }
+    }
+
+    /// In each of these one thing alone lets ways change places: one passed
+    /// by, a beginning that can end in two places, and an end left behind.
+    #[test]
+    fn alternatives_that_change_places_are_preferred_in_their_order() {
+        for (pattern, hay) in [("x|a+|ab", "ab"), ("xa?a|xa?b|c", "xab"), ("^ab|b|^", "b")] {
+            let hir = parse(pattern);
+            let counted = Counted::new(&hir, BYTES).unwrap();
+            assert_ne!(counted.preferred, counted.start, "{pattern}");
+            let regular = meta::Regex::new(pattern).unwrap();
+            let want = regular.find(hay).map(|found| (found.start(), found.end()));
+            let (mut search, mut left) = (Search::default(), u64::MAX);
+            let (hay, to) = (hay.as_bytes(), hay.len());
+            let found = counted.find(&mut search, hay, 0, to, End::First, &mut left);
+            assert!(found == Step::Done(want), "{pattern}");
+        }
     }
 
     /// A count costs what one place in the pattern does, however wide.
@@ -1273,11 +1600,64 @@ mod tests {
         }
     }
 
+    /// So does a list, however long: whether or not a few bytes tell where
+    /// one of it could begin, and however they go on.
+    #[test]
+    fn a_long_list_costs_no_more_than_a_short_one() {
+        let mut dice = Dice(20_000);
+        let mut word = || {
+            let letter = |_| char::from(b'a' + dice.roll(26) as u8);
+            (0..8).map(letter).collect::<String>()
+        };
+        let words: Vec<String> = (0..5000).map(|_| word()).collect();
+        let mut text: Vec<String> = (0..2000).map(|_| word()).collect();
+        text[1000] = words[25].clone();
+        let text = text.join(" ");
+        let spent = |count: usize, around: [&str; 3], end| {
+            let [before, after, other] = around;
+            let list: Vec<String> = words[..count]
+                .iter()
+                .map(|word| format!("{before}{word}{after}"))
+                .collect();
+            let counted = Counted::new(&parse(&format!("{}{other}", list.join("|"))), TEXT);
+            let mut left = u64::MAX;
+            let (mut search, counted) = (Search::default(), counted.unwrap());
+            let hay = text.as_bytes();
+            let found = counted.find(&mut search, hay, 0, hay.len(), end, &mut left);
+            assert!(matches!(found, Step::Done(Some((8999.., _)))), "{around:?}");
+            let steps = u64::MAX - left;
+            // What a search that takes room for each word gives back, the
+            // next one takes again.
+            search.release();
+            assert!(search.now.start.len() <= KEPT && search.next.start.len() <= KEPT);
+            let again = counted.find(&mut search, hay, 0, hay.len(), end, &mut left);
+            assert!(again == found, "{around:?}");
+            steps
+        };
+        for end in [End::First, End::Longest] {
+            for around in [
+                ["", "", ""],
+                [r"\b", r"\b", ""],
+                ["", "[a-z]*", ""],
+                ["(?i:", ")", ""],
+                ["", "", "|[0-9]+x"],
+                ["(?i:", ")", "|[0-9]+x"],
+                ["", "", "|^77|8x"],
+                ["^77|", "", ""],
+                [".?", "", ""],
+            ] {
+                let (few, many) = (spent(50, around, end), spent(5000, around, end));
+                assert!(many < few * 4, "{around:?}: {few} steps, then {many}");
+                assert!(many < 9000 * 10, "{around:?}: {many}");
+            }
+        }
+    }
+
     #[test]
     fn a_pattern_past_the_limit_or_of_two_minds_is_left_to_another_engine() {
-        assert!(Counted::new(&parse("(ab|cd){0,60000}"), BYTES).is_none());
+        assert!(Counted::new(&parse("(abcdefg|hijklmn|opqrstu){0,60000}"), BYTES).is_none());
         assert!(Counted::new(&parse("(a{0,32767}b){200}"), BYTES).is_none());
-        assert!(Counted::new(&parse("(a{0,32767}b){100}"), BYTES).is_some());
+        assert!(Counted::new(&parse("(a{0,32767}b){60}"), BYTES).is_some());
         assert!(Counted::new(&parse(r"[aé](?-u:\xff)"), BYTES).is_none());
         assert!(Counted::new(&parse(r"a(?-u:\xff)"), BYTES).is_some());
     }

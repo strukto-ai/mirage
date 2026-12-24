@@ -12,9 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+
 import pytest
 
-from mirage.utils.fnmatch import fnmatch, fnmatchcase
+from mirage.utils.fnmatch import fnmatch, fnmatch_async, fnmatchcase
 
 
 @pytest.mark.parametrize(
@@ -37,6 +39,53 @@ from mirage.utils.fnmatch import fnmatch, fnmatchcase
 )
 def test_fnmatch(name, pattern, expected):
     assert fnmatch(name, pattern) is expected
+
+
+@pytest.mark.parametrize(
+    "pattern,tail,nocase,expected",
+    [
+        ("*zzz*", "zzz", False, True),
+        ("*zzz*", "ZZZ", False, False),
+        ("*zzz*", "ZZZ", True, True),
+        ("*+(z)", "zz", False, True),
+        ("a*y", "z", False, False),
+        ("?*", "\udcff", False, True),
+        ("*" + "[y-z]" * 600, "z" * 600, False, True),
+        ("*" + "a" * 600 + "b", "", False, False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_long_text_answers_as_short_text_does(
+    pattern, tail, nocase, expected
+):
+    for head in ("a", "a" * 100_000):
+        got = await fnmatch_async(
+            head + tail, pattern, extglob=True, nocase=nocase
+        )
+        assert got is expected
+
+
+@pytest.mark.parametrize(
+    "name,pattern",
+    [
+        ("a" * 1_000_000, "*b*c"),
+        ("a" * 20_000, "*" + "a" * 10_000 + "b"),
+        ("abc", "[:" * 3_000 + "]"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_cancel_stops_a_match_that_takes_long(
+    monkeypatch: pytest.MonkeyPatch, name, pattern
+) -> None:
+    # Force a loop turn between calls even on hosts that finish this match
+    # within one normal scheduling interval.
+    monkeypatch.setattr("mirage.io.yield_budget.YIELD_CALLS", 2)
+    task = asyncio.create_task(fnmatch_async(name, pattern))
+    asyncio.get_running_loop().call_soon(task.cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await fnmatch_async("abc", "*b*c")
+    assert not await fnmatch_async(name, pattern)
 
 
 @pytest.mark.parametrize(

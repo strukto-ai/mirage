@@ -226,6 +226,28 @@ pub(super) fn in_each_line(hir: &Hir) -> Option<Hir> {
     })
 }
 
+/// At a given start each atom consumes exactly one sequence of bytes.
+/// A Unicode class can vary in byte width but has just one end on this
+/// input. Only a choice or a variable repetition can need a longer match.
+pub(super) fn unique_end(hir: &Hir) -> bool {
+    match hir.kind() {
+        HirKind::Alternation(_) => false,
+        HirKind::Repetition(rep) => rep.max == Some(rep.min) && unique_end(&rep.sub),
+        HirKind::Capture(cap) => unique_end(&cap.sub),
+        HirKind::Concat(parts) => parts.iter().all(unique_end),
+        HirKind::Empty | HirKind::Literal(_) | HirKind::Class(_) | HirKind::Look(_) => true,
+    }
+}
+
+/// The parts an expression is the sequence of, its groups aside.
+pub(super) fn parts<'a>(hir: &'a Hir, out: &mut Vec<&'a Hir>) {
+    match hir.kind() {
+        HirKind::Concat(items) => items.iter().for_each(|item| parts(item, out)),
+        HirKind::Capture(capture) => parts(&capture.sub, out),
+        _ => out.push(hir),
+    }
+}
+
 /// Each group's expression and its nodes by its number, for the copies a
 /// back-reference reads as; the nodes `ast` holds.
 fn groups_of<'a>(ast: &'a Ast, groups: &mut Vec<Option<(&'a Ast, usize)>>) -> usize {

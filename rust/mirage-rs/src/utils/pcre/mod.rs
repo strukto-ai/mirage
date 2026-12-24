@@ -130,6 +130,7 @@ impl Pcre {
             terminator: b'\n',
             text: !self.bytes,
             word: self.unicode.then_some(is_word),
+            preferred: true,
         }
     }
 

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Glob, globMatcher } from '../rs/glob.ts'
+import { makeAbortError } from './abort.ts'
 
 export const QUOTED_CHARS: Readonly<Record<string, string>> = Object.fromEntries(
   ['*', '?', '[', '@', '+', '!', '(', ')', '|'].map((ch, i) => [
@@ -21,6 +22,10 @@ export const QUOTED_CHARS: Readonly<Record<string, string>> = Object.fromEntries
   ]),
 )
 export const EXTGLOB_RE = /[@?*+!]\(/
+// The most steps one Wasm call takes while the event loop waits. A match can
+// take as many as the text's length times the pattern's, and reading the
+// pattern as many as its own length squared.
+const STEPS = 1 << 18
 
 /** Replace extended groups with wildcards for word classification. */
 export function patternShape(pattern: string): string {
@@ -55,15 +60,30 @@ export function fnmatch(
   return globMatcher(pattern, extglob, period, 'shell', nocase).matches(name)
 }
 
-/** `fnmatch` for text of any length, yielding while it is compared. */
-export function fnmatchAsync(
+/**
+ * `fnmatch` for text and patterns of any length, yielding where a match could
+ * take long.
+ */
+export async function fnmatchAsync(
   name: string,
   pattern: string,
   extglob = false,
   nocase = false,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  return globMatcher(pattern, extglob, false, 'shell', nocase).matchesAsync(name, signal)
+  if (signal?.aborted === true) throw makeAbortError(signal)
+  const size = pattern.length
+  if (size * size <= STEPS) {
+    const matcher = globMatcher(pattern, extglob, false, 'shell', nocase)
+    if (matcher.literal !== null || size * name.length <= STEPS) return matcher.matches(name)
+  }
+  // A stream of its own: a line aborted midway leaves it part read.
+  const glob = new Glob(pattern, extglob, false, 'shell', signal, nocase)
+  try {
+    return await glob.matchesAsync(name)
+  } finally {
+    glob.close()
+  }
 }
 
 /** Match Python's fnmatchcase dialect, including literal class carets. */

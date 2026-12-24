@@ -1166,6 +1166,114 @@
         "only_matching",
         "replace"
       ]
+    },
+    {
+      "id": "rg_P_groups_nest_as_deep_as_pcre2_lets_them",
+      "seq": 28160036,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( nest() { printf \"%0$1d\" 0 | sed \"s/0/$2/g\"; printf a; printf \"%0$1d\" 0 | tr 0 ')'; }; for n in 249 9000; do printf 'a\\nb\\n' | rg -cP \"$(nest $n '(')\"; echo rc=$?; done; printf 'a\\n' | rg -cP \"$(nest 250 '(?:x|')\"; echo rc=$? )",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\nrc=0\nrc=2\nrc=2\n",
+        "stderr": "rg: PCRE2: error compiling pattern at offset 253: parentheses are too deeply nested\nrg: PCRE2: error compiling pattern at offset 1251: parentheses are too deeply nested\n"
+      },
+      "flags": [
+        "pcre2",
+        "count"
+      ]
+    },
+    {
+      "id": "rg_P_refuses_a_list_past_64_kib_compiled",
+      "seq": 28160044,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( for last in 103119 103120 103121; do printf '103119\\n99\\n' | rg -cP -f <(seq 100000 $last) -; echo rc=$?; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\nrc=0\nrc=2\nrc=2\n",
+        "stderr": "rg: PCRE2: error compiling pattern at offset 34330: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 34341: regular expression is too large\n"
+      },
+      "flags": [
+        "c",
+        "f",
+        "P"
+      ],
+      "note": "Recorded from ripgrep 14.1.1 with the PCRE2 it is built with, 10.43. Debian's runs on the 10.46 of the system, which names offset 0 for some patterns that are too large."
+    },
+    {
+      "id": "rg_P_refuses_for_what_pcre2_finds_first",
+      "seq": 28160047,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( a=$(printf 'a%.0s' $(seq 20000)); for p in \"$a$a\" \"$a$a|b\" \"$a|$a|b\" \"$a|$a\\\\|\" \"$a|$a[|]\" \"$a$a\\\\1\" \"$a$a\\\\88\" \"$a$a\\\\k<n>\" \"\\\\1$a$a\" \"\\\\k<n>$a$a\" \"$a$a\\\\1(\" \"a\\\\88\" \"\\\\k<n>(\"; do echo x | rg -cP \"$p\"; echo rc=$?; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\n",
+        "stderr": "rg: PCRE2: error compiling pattern at offset 40004: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40006: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40007: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40007: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40008: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40006: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40007: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40009: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 4: reference to non-existent subpattern\nrg: PCRE2: error compiling pattern at offset 6: reference to non-existent subpattern\nrg: PCRE2: error compiling pattern at offset 40007: missing closing parenthesis\nrg: PCRE2: error compiling pattern at offset 6: reference to non-existent subpattern\nrg: PCRE2: error compiling pattern at offset 10: missing closing parenthesis\n"
+      },
+      "flags": [
+        "P",
+        "c"
+      ],
+      "note": "Recorded from ripgrep 14.1.1 with the PCRE2 it is built with, 10.43. Debian's runs on the 10.46 of the system, which names offset 0 for some patterns that are too large."
     }
   ]
 }

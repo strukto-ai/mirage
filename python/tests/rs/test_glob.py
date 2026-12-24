@@ -1,4 +1,3 @@
-import asyncio
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -33,42 +32,6 @@ def test_a_matcher_counts_characters_and_keeps_lone_surrogates(
 )
 def test_a_plain_pattern_matches_its_own_text_alone(pattern, name, expected):
     assert GlobMatcher(pattern).matches(name) is expected
-
-
-@pytest.mark.parametrize(
-    "pattern,tail,nocase,expected",
-    [
-        ("*zzz*", "zzz", False, True),
-        ("*zzz*", "ZZZ", False, False),
-        ("*zzz*", "ZZZ", True, True),
-        ("*+(z)", "zz", False, True),
-        ("a*y", "z", False, False),
-        ("?*", "\udcff", False, True),
-    ],
-)
-@pytest.mark.asyncio
-async def test_a_long_name_answers_as_a_short_one_does(
-    pattern, tail, nocase, expected
-):
-    matcher = GlobMatcher(pattern, extglob=True, nocase=nocase)
-    for head in ("a", "a" * 100_000):
-        assert await matcher.matches_async(head + tail) is expected
-
-
-@pytest.mark.asyncio
-async def test_a_cancel_stops_a_long_name_and_leaves_the_matcher_usable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Force a loop turn between calls even on hosts that finish this name
-    # within one normal scheduling interval.
-    monkeypatch.setattr("mirage.io.yield_budget.YIELD_CALLS", 2)
-    matcher = GlobMatcher("*b*c")
-    task = asyncio.create_task(matcher.matches_async("a" * 1_000_000))
-    asyncio.get_running_loop().call_soon(task.cancel)
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert await matcher.matches_async("abc")
-    assert matcher.matches("a" * 100_000 + "bc")
 
 
 def test_threads_sharing_one_matcher_keep_their_names_apart():

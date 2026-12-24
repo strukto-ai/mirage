@@ -42,6 +42,7 @@ from mirage.commands.builtin.grep_select import (
     parse_file_globs,
 )
 from mirage.commands.builtin.grep_stream import (
+    groups_of,
     open_grep,
     stream_config,
     stream_input,
@@ -135,6 +136,22 @@ class GrepValues(TypedDict):
     directories: str
     skip_devices: bool
     max_count: int | None
+
+
+class GrepResult(IOResult):
+    """What mirage's own grep answers with, so a search composed of several
+    runs can print the separators one grep would. Settled by the first
+    output, or once there is none.
+
+    Args:
+        grouped (bool): whether the run selected a line, printed or left
+            out, so that the next group of lines opens with the separator.
+        opened (bool): whether the first group of this run does, where an
+            earlier run had one. A match in a binary file opens none.
+    """
+
+    grouped: bool = False
+    opened: bool = False
 
 
 def scan_values(fl: FlagView) -> GrepValues:
@@ -473,7 +490,6 @@ async def grep_generic(
         label: str,
         show: bool,
         file_io: IOResult,
-        after_output: bool = False,
         size: int | None = None,
         reads_stdin: bool = False,
     ) -> AsyncGenerator[bytes, None]:
@@ -483,12 +499,11 @@ async def grep_generic(
             label,
             show,
             file_io,
-            after_output,
             size,
             shared=shared if reads_stdin else None,
         )
 
-    io = IOResult(exit_code=1, stderr=warning or None)
+    io = GrepResult(exit_code=1, stderr=warning or None)
     if not paths:
         return OutputStream(
             search(
@@ -524,7 +539,6 @@ async def grep_generic(
     )
     failed = False
     matched = False
-    printed = False
 
     pending: list[bytes] = []
 
@@ -652,7 +666,7 @@ async def grep_generic(
         yield _SearchedFile(p, info, walked, operand)
 
     async def searched(target: _SearchedFile) -> AsyncGenerator[bytes, None]:
-        nonlocal failed, matched, printed
+        nonlocal failed, matched
         p, info = target.path, target.info
         file_io = IOResult(exit_code=1)
         try:
@@ -667,14 +681,12 @@ async def grep_generic(
                         operand_label(p, f.label),
                         show,
                         file_io,
-                        printed,
                         info.size if info.type == FileType.FILE else None,
                         is_stdin(p),
                     )
                 ) as output:
                     async for chunk in output:
                         update_status(file_io)
-                        printed = True
                         yield chunk
             finally:
                 matched = matched or file_io.exit_code == 0
@@ -736,6 +748,8 @@ async def grep_generic(
                     async with aclosing(searched(target)) as output:
                         async for chunk in output:
                             said()
+                            if not io.grouped:
+                                io.grouped, io.opened = groups_of(stream)
                             yield chunk
                 except WalkLimitError as exc:
                     stopped.add(target.operand)
@@ -745,6 +759,8 @@ async def grep_generic(
         finally:
             await close_quietly(found)
             said()
+        if not io.grouped:
+            io.grouped, io.opened = groups_of(stream)
 
     return OutputStream(run(), partial(close_stream, stream)), io
 

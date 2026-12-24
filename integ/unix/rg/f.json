@@ -144,6 +144,91 @@
       "flags": [
         "f"
       ]
+    },
+    {
+      "id": "rg_f_takes_a_long_list",
+      "seq": 28160040,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( log() { printf 'x 100500 y\\n99\\n109999\\n110000\\n1099990\\nID109998z\\n'; }; for o in -n -nF -nw -nx -no -now -noi -cv; do echo \"[$o]\"; log | rg $o -f <(seq 100000 109999) -; echo rc=$?; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": "[-n]\n1:x 100500 y\n3:109999\n5:1099990\n6:ID109998z\nrc=0\n[-nF]\n1:x 100500 y\n3:109999\n5:1099990\n6:ID109998z\nrc=0\n[-nw]\n1:x 100500 y\n3:109999\nrc=0\n[-nx]\n3:109999\nrc=0\n[-no]\n1:100500\n3:109999\n5:109999\n6:109998\nrc=0\n[-now]\n1:100500\n3:109999\nrc=0\n[-noi]\n1:100500\n3:109999\n5:109999\n6:109998\nrc=0\n[-cv]\n2\nrc=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
+        "f",
+        "i",
+        "n",
+        "o",
+        "v",
+        "w",
+        "x"
+      ]
+    },
+    {
+      "id": "rg_f_long_list_prefers_the_first_that_matches",
+      "seq": 28160041,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( set -f; for p in 'x a+ ab' 'xa?a xa?b c' '^ab b ^' 'ab abc' 'abc ab'; do echo \"$p\"; printf 'xab\\nabc 100500\\nb\\n1099990\\n' | rg -no -f <(printf '%s\\n' $p; seq 100000 109999) -; echo rc=$?; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": "x a+ ab\n1:x\n1:a\n2:a\n2:100500\n4:109999\nrc=0\nxa?a xa?b c\n1:xa\n2:c\n2:100500\n4:109999\nrc=0\n^ab b ^\n1:\n1:b\n2:ab\n2:100500\n3:b\n4:\nrc=0\nab abc\n1:ab\n2:ab\n2:100500\n4:109999\nrc=0\nabc ab\n1:ab\n2:abc\n2:100500\n4:109999\nrc=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "f",
+        "n",
+        "o"
+      ]
     }
   ]
 }

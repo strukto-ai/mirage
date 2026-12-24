@@ -18,6 +18,10 @@ from mirage.rs.glob import Glob, glob_matcher
 
 QUOTED_CHARS = {chr(0xFDD0 + i): ch for i, ch in enumerate("*?[@+!()|")}
 EXTGLOB_RE = re.compile(r"[@?*+!]\(")
+# The most steps one native call takes while the event loop waits. A match
+# can take as many as the text's length times the pattern's, and reading the
+# pattern as many as its own length squared.
+_STEPS = 1 << 18
 
 
 def pattern_shape(pattern: str) -> str:
@@ -76,7 +80,8 @@ async def fnmatch_async(
     extglob: bool = False,
     nocase: bool = False,
 ) -> bool:
-    """``fnmatch`` for text of any length, yielding while it is compared.
+    """``fnmatch`` for text and patterns of any length, yielding where a
+    match could take long.
 
     Args:
         name (str): subject text.
@@ -84,8 +89,17 @@ async def fnmatch_async(
         extglob (bool): recognize extended pattern groups.
         nocase (bool): match letters in either case.
     """
-    matcher = glob_matcher(pattern, extglob, nocase=nocase)
-    return await matcher.matches_async(name)
+    size = len(pattern)
+    if size * size <= _STEPS:
+        matcher = glob_matcher(pattern, extglob, nocase=nocase)
+        if matcher.literal is not None or size * len(name) <= _STEPS:
+            return matcher.matches(name)
+    # A stream of its own: a line cancelled midway leaves it part read.
+    glob = Glob(pattern, extglob, nocase=nocase)
+    try:
+        return await glob.matches_async(name)
+    finally:
+        glob.close()
 
 
 def fnmatchcase(name: str, pattern: str) -> bool:

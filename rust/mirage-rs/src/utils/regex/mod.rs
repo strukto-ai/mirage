@@ -1,4 +1,6 @@
 mod backtrack;
+mod beginnings;
+mod branches;
 mod class;
 pub(crate) mod counted;
 pub(crate) mod hints;
@@ -15,7 +17,7 @@ use std::sync::OnceLock;
 use regex_automata::nfa::thompson::{self, WhichCaptures};
 use regex_automata::util::look::LookMatcher;
 use regex_automata::{Anchored, Input, MatchKind, hybrid, meta};
-use regex_syntax::hir::{Hir, HirKind};
+use regex_syntax::hir::Hir;
 
 use self::backtrack::splits_char;
 use self::backtrack::{Program, Scratch, Shape};
@@ -24,7 +26,7 @@ pub(crate) use self::class::unicode_set;
 use self::class::word_char;
 use self::counted::{End, Reading};
 use self::hints::SearchHints;
-use self::hir::{Lower, in_each_line};
+use self::hir::{Lower, in_each_line, unique_end};
 pub(crate) use self::parse::Unit;
 use self::parse::has_raw_byte;
 use self::parse::{Ast, Dialect, TOO_BIG};
@@ -156,19 +158,6 @@ pub(crate) enum Lookup {
     Grouped,
 }
 
-/// At a given start each atom consumes exactly one sequence of bytes.
-/// A Unicode class can vary in byte width but has just one end on this
-/// input. Only a choice or a variable repetition can need a longer match.
-fn unique_end(hir: &Hir) -> bool {
-    match hir.kind() {
-        HirKind::Alternation(_) => false,
-        HirKind::Repetition(rep) => rep.max == Some(rep.min) && unique_end(&rep.sub),
-        HirKind::Capture(cap) => unique_end(&cap.sub),
-        HirKind::Concat(parts) => parts.iter().all(unique_end),
-        HirKind::Empty | HirKind::Literal(_) | HirKind::Class(_) | HirKind::Look(_) => true,
-    }
-}
-
 impl Automata {
     fn new(hirs: Vec<Hir>, reading: Reading, extents: bool) -> Result<Automata, &'static str> {
         // Lowering has already applied folding, the record terminator
@@ -179,7 +168,7 @@ impl Automata {
             return Ok(Automata::Literal(Box::new(literal), None));
         }
         if search::wide(&hirs) || hirs.iter().any(|hir| search::reads_words(hir, reading)) {
-            let scan = search::Automata::new(&Hir::alternation(hirs), reading)?;
+            let scan = search::Automata::new(Hir::alternation(hirs), reading)?;
             return Ok(Automata::Wide(Box::new(scan)));
         }
         Short::new(hirs, reading, extents).map(|short| Automata::Regex(Box::new(short), None))
@@ -219,7 +208,7 @@ impl Automata {
         // and never switch engines halfway through a paused search.
         let span = to.saturating_sub(from) as u64;
         if scan.is_none() && span > (*budget).min(STEPS / 4) {
-            *scan = search::Automata::new(&short.hir, short.reading)
+            *scan = search::Automata::new(short.hir.clone(), short.reading)
                 .ok()
                 .map(Box::new);
         }
@@ -330,6 +319,7 @@ fn reading(options: &Options) -> Reading {
         terminator: options.terminator,
         text: options.utf8,
         word: options.utf8.then_some(word_char),
+        preferred: false,
     }
 }
 
@@ -609,12 +599,12 @@ impl Regex {
         let lines = (compiled.exact && mode.one_line)
             .then(|| in_each_line(&compiled.hir))
             .flatten()
-            .and_then(|hir| perl_scan(&compiled, &hir));
+            .and_then(|hir| perl_scan(&compiled, hir));
         let scan = OnceLock::new();
         if compiled.exact
             && lines.is_none()
             && scan
-                .get_or_init(|| perl_scan(&compiled, &compiled.hir))
+                .get_or_init(|| perl_scan(&compiled, compiled.hir.clone()))
                 .is_none()
         {
             compiled.backtracks().map_err(|err| err.message)?;
@@ -812,7 +802,7 @@ pub(crate) fn perl_needles(regular: &str, ignore_case: bool, utf8: bool) -> Opti
 }
 
 /// What searches for `hir`, a reading of a -P pattern; None for one too large.
-fn perl_scan(compiled: &Pcre, hir: &Hir) -> Option<Box<search::Automata>> {
+fn perl_scan(compiled: &Pcre, hir: Hir) -> Option<Box<search::Automata>> {
     search::Automata::new(hir, compiled.reading())
         .ok()
         .map(Box::new)
@@ -847,7 +837,7 @@ fn perl_extent(
     let record = &hay[begin..to];
     let mut from = at - begin;
     if compiled.exact || compiled.skips(read.saturating_add(record.len() - from)) {
-        scan.get_or_init(|| perl_scan(compiled, &compiled.hir));
+        scan.get_or_init(|| perl_scan(compiled, compiled.hir.clone()));
         if let Some(Some(scan)) = scan.get_mut() {
             let end = if compiled.exact { End::First } else { End::Any };
             match scan.find(record, from, record.len(), end, budget) {
@@ -1080,30 +1070,25 @@ mod tests {
         }
     }
 
-    /// A -P pattern too large for every engine is refused rather than met
-    /// again on the first line, and one that only the search ahead of the
-    /// backtracker is too large for is left to that.
+    /// A -P pattern too large for PCRE2 is refused in its words, and one the
+    /// search ahead of the backtracker does not take is left to that.
     #[test]
     fn a_perl_pattern_past_every_limit_is_refused() {
-        for (pattern, taken) in [
-            ("(?:(?:ab|cd){0,60000}x){0,20}", false),
-            ("(?=(?:(?:ab|cd){0,60000}x){0,20})a", false),
-            (r"(?:ab|cd){0,60000}(\w)\1", true),
-        ] {
-            for terminator in [b'\n', 0] {
-                let options = Options {
-                    terminator,
-                    ..options(Syntax::Perl, "u")
-                };
-                let compiled = Regex::compile(&[pattern.as_bytes().to_vec()], &options);
-                assert_eq!(compiled.is_ok(), taken, "{pattern}");
-                let Ok(Compiled { mut regex, .. }) = compiled else {
-                    continue;
-                };
-                perl(&mut regex).read = usize::MAX / 2;
-                assert_eq!(matches(&mut regex, "ab cdxx"), ["cdxx"]);
-                assert!(matches!(perl(&mut regex).scan.get(), Some(None)));
+        for terminator in [b'\n', 0] {
+            let options = Options {
+                terminator,
+                ..options(Syntax::Perl, "u")
+            };
+            for pattern in ["(?:ab|cd){0,60000}", r"(?=(?:ab|cd){0,60000}x)(a)\1"] {
+                let refused = Regex::compile(&[pattern.into()], &options).err();
+                assert_eq!(refused.unwrap(), "regular expression is too large");
             }
+            let pattern = r"(\w)\1".into();
+            let mut regex = Regex::compile(&[pattern], &options).unwrap().regex;
+            let perl = perl(&mut regex);
+            perl.read = usize::MAX / 2;
+            perl.scan = OnceLock::from(None);
+            assert_eq!(matches(&mut regex, "ab cdxx"), ["xx"]);
         }
     }
 

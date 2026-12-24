@@ -50,7 +50,7 @@ import {
 import { lookAhead } from '../look_ahead.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { nameEnd, type GrepFlags } from '../grep_binary.ts'
-import { openGrep, streamConfig, streamInput } from '../grep_stream.ts'
+import { groupsOf, openGrep, streamConfig, streamInput } from '../grep_stream.ts'
 import { OutputStream } from '../../../io/stream.ts'
 import type { OpenStream } from '../../../rs/stream.ts'
 import type { LineRegex } from '../../../rs/regex.ts'
@@ -108,6 +108,24 @@ export interface GrepValues {
   readonly directories: string
   readonly skip_devices: boolean
   readonly max_count: number | null
+}
+
+/**
+ * What mirage's own grep answers with, so a search composed of several runs
+ * can print the separators one grep would. Settled by the first output, or
+ * once there is none.
+ */
+export class GrepResult extends IOResult {
+  /**
+   * Whether the run selected a line, printed or left out, so that the next
+   * group of lines opens with the separator.
+   */
+  grouped = false
+  /**
+   * Whether the first group of this run does, where an earlier run had one. A
+   * match in a binary file opens none.
+   */
+  opened = false
 }
 
 /**
@@ -388,7 +406,6 @@ export async function grepGeneric(
     label: string,
     show: boolean,
     fileIO: IOResult,
-    afterOutput = false,
     size: number | null = null,
     readsStdin = false,
   ): AsyncIterable<Uint8Array> =>
@@ -398,7 +415,6 @@ export async function grepGeneric(
       label,
       show,
       fileIO,
-      afterOutput,
       size,
       ctx.signal,
       false,
@@ -411,7 +427,7 @@ export async function grepGeneric(
       searcher.close()
       return Promise.resolve()
     })
-  const io = warning.byteLength > 0 ? new IOResult({ stderr: warning }) : new IOResult()
+  const io = warning.byteLength > 0 ? new GrepResult({ stderr: warning }) : new GrepResult()
   io.exitCode = 1
   const first = paths[0]
   if (first === undefined) {
@@ -420,7 +436,7 @@ export async function grepGeneric(
       const source = shared ?? chunks(resolveSource(ctx.stdin), ctx.signal)
       const label = f.label ?? GREP_STDIN_LABEL
       const show = f.withFilename && !f.noFilename
-      return [owned(search(source, label, show, io, false, null, true)), io]
+      return [owned(search(source, label, show, io, null, true)), io]
     } catch (error) {
       searcher.close()
       if (!(error instanceof Error)) throw error
@@ -447,7 +463,6 @@ export async function grepGeneric(
   )
   let failed = false
   let matched = false
-  let printed = false
 
   const pending: Uint8Array[] = []
 
@@ -583,12 +598,10 @@ export async function grepGeneric(
           operandLabel(p, f.label ?? GREP_STDIN_LABEL),
           show,
           fileIO,
-          printed,
           info.type === FileType.FILE ? (info.size ?? null) : null,
           isStdin(p),
         )) {
           updateStatus(fileIO)
-          printed = true
           yield chunk
         }
       } finally {
@@ -652,6 +665,7 @@ export async function grepGeneric(
         try {
           for await (const chunk of searched(target)) {
             said()
+            if (!io.grouped) [io.grouped, io.opened] = groupsOf(searcher)
             yield chunk
           }
         } catch (err) {
@@ -664,6 +678,7 @@ export async function grepGeneric(
     } finally {
       said()
     }
+    if (!io.grouped) [io.grouped, io.opened] = groupsOf(searcher)
   }
 
   return [owned(run()), io]
