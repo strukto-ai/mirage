@@ -14,7 +14,11 @@
 
 import { AsyncLocalStorage, createHook } from 'node:async_hooks'
 
-/** Node's names for work that ends when a thread, the disk, the network or a process says so. */
+/**
+ * Node's names for work that ends when a thread, the disk, the network or a
+ * process says so. `RANDOMBYTESREQUEST` is left out: Node uses it for
+ * `crypto.randomUUID` and `getRandomValues` too, which answer at once.
+ */
 const REAL_WAITS: ReadonlySet<string> = new Set([
   'BLOBREADER',
   'CIPHERREQUEST',
@@ -22,12 +26,21 @@ const REAL_WAITS: ReadonlySet<string> = new Set([
   'FSREQCALLBACK',
   'FSREQPROMISE',
   'GETADDRINFOREQWRAP',
+  'GETNAMEINFOREQWRAP',
   'HASHREQUEST',
+  'HTTPCLIENTREQUEST',
+  'KEYGENREQUEST',
+  'KEYPAIRGENREQUEST',
   'MESSAGEPORT',
+  'PBKDF2REQUEST',
   'PIPECONNECTWRAP',
   'PROCESSWRAP',
+  'QUERYWRAP',
+  'SCRYPTREQUEST',
   'SIGNREQUEST',
   'TCPCONNECTWRAP',
+  'TLSWRAP',
+  'UDPWRAP',
   'WORKER',
   'ZLIB',
 ])

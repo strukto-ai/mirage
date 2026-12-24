@@ -85,7 +85,16 @@ const LONG_RUN = process.env.SIM_SEEDS !== undefined
 const SEEDS = LONG_RUN ? Number(process.env.SIM_SEEDS) : 4
 const REPEATED = LONG_RUN ? SEEDS : 1
 
-const IN_MEMORY: ReadonlySet<string> = new Set(['ram', 'shortcuts', 'indexed', 'sizeless'])
+/** Any other kind is simulated, so one missing here fails with the wait it made. */
+const REAL_STORES: ReadonlySet<string> = new Set([
+  'disk',
+  'gdrive',
+  'machine',
+  'mongodb',
+  'redis',
+  's3',
+  'ssh',
+])
 
 const NOT_SIMULATED: ReadonlyMap<string, string> = new Map([
   ...[
@@ -109,7 +118,7 @@ const LEAVES_BEHIND: ReadonlyMap<string, RegExp> = new Map([
 function whyNotSimulated({ id, runtime, world, requires }: Case): string | undefined {
   if (runtime !== undefined || world?.machines !== undefined) return 'it starts a runtime'
   const mounts = Object.values(world?.mounts ?? {})
-  if (!mounts.every(({ vfs }) => IN_MEMORY.has(vfs))) return 'it reads a real store'
+  if (mounts.some(({ vfs }) => REAL_STORES.has(vfs))) return 'it reads a real store'
   if (requires !== undefined && requires.length > 0) return `it needs ${requires.join(', ')}`
   return NOT_SIMULATED.get(id)
 }

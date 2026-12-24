@@ -148,6 +148,7 @@ export async function simulate<T>(seed: number, scenario: Scenario<T>): Promise<
         }
       }
       if (failures.length > 0) throw failures[0]
+      realWaits.refuse()
       return await run
     })
   } catch (err) {

@@ -12,7 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { pbkdf2, randomUUID, scrypt } from 'node:crypto'
+import { createSocket } from 'node:dgram'
 import { readFile } from 'node:fs/promises'
+import { promisify } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
 import { PolicyDenied } from '../../src/policy/errors.ts'
 import { type FileEntry, FileStat, FileType, PathSpec } from '../../src/types.ts'
@@ -341,6 +344,35 @@ describe('the checks', () => {
     })
     await expect(reads).rejects.toThrow(/^seed 0: Error: a real wait.*: FSREQ[A-Z]+\n/)
     expect(closed).toBe(true)
+  })
+
+  it.each([
+    ['PBKDF2REQUEST', () => promisify(pbkdf2)('word', 'salt', 1, 8, 'sha256')],
+    ['SCRYPTREQUEST', () => promisify(scrypt)('word', 'salt', 8)],
+    ['UDPWRAP', () => Promise.resolve(createSocket('udp4').close())],
+  ])('refuse %s', async (kind, wait) => {
+    await expect(simulate(0, wait)).rejects.toThrow(`cannot order: ${kind}\n`)
+  })
+
+  it('allow random bytes, which are there at once', async () => {
+    const { outcome } = await simulate(0, () => Promise.resolve(randomUUID().length))
+    expect(outcome).toBe(36)
+  })
+
+  it('refuse a real wait that begins after the scenario ended, behind its own failure', async () => {
+    const readLater = () => {
+      setTimeout(() => void readFile(import.meta.filename, 'utf8'), 1)
+    }
+    const returned = simulate(0, () => {
+      readLater()
+      return Promise.resolve('done')
+    })
+    await expect(returned).rejects.toThrow('a real wait')
+    const failed = simulate(0, () => {
+      readLater()
+      return Promise.reject(new Error('scenario failed'))
+    })
+    await expect(failed).rejects.toThrow('scenario failed')
   })
 
   it('name a module loaded on first use as a reason to be stuck', async () => {
