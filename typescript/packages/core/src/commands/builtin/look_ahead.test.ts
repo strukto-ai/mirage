@@ -177,7 +177,7 @@ class RecordingStore extends RAMVFS {
   }
 
   // eslint-disable-next-line @typescript-eslint/require-await
-  private async *hits(
+  protected async *hits(
     scope: PathSpec,
     query: Parameters<RAMVFS['searchFiles']>[1],
   ): AsyncIterable<FileEntry> {
@@ -437,6 +437,7 @@ describe('a walk that waits for a listing', () => {
     expect(named).toEqual(['/a/1', '/a/2'])
     expect((await found.next()).value).toBe('/a/2')
     slow.list()
+    while (!named.includes('/b/1')) await new Promise((resolve) => setImmediate(resolve))
     expect(heard).toEqual([])
     expect((await found.next()).value).toBe('/b/1')
     expect(heard).toEqual(['entering b'])
@@ -456,8 +457,8 @@ describe('a walk that waits for a listing', () => {
 })
 
 /**
- * A store whose first file ends the command, with no more files after it. It
- * does so once the walk waits for a call that stays open.
+ * A store whose first file ends the command, once the walk waits for a call
+ * that stays open.
  */
 class SparseStore extends RecordingStore {
   asked = 0
@@ -474,9 +475,13 @@ class SparseStore extends RecordingStore {
     private readonly open: string,
     private readonly until: () => Promise<void>,
   ) {
-    super({ covers: false })
+    // An index that covers the tree, in the order of a walk, answers by the page.
+    const paged = open === 'next page'
+    super({ covers: paged, ordered: paged })
     this.store.files.clear()
     this.store.files.set('/a', ENC.encode(text ?? 'needle'))
+    if (paged)
+      for (const name of ['/c1', '/c2', '/c3']) this.store.files.set(name, ENC.encode('needle'))
     for (let i = 10; i < 50; i++) this.store.dirs.add(`/b${String(i)}`)
     this.store.files.set('/b19/.ignore', ENC.encode('q\n'))
   }
@@ -490,6 +495,15 @@ class SparseStore extends RecordingStore {
 
   override supports(name: string): boolean {
     return name !== 'read_tree' && super.supports(name)
+  }
+
+  protected override async *hits(
+    ...args: Parameters<RecordingStore['searchFiles']>
+  ): AsyncIterable<FileEntry> {
+    for await (const hit of super.hits(...args)) {
+      if (hit.path.vfsPath === 'c3') await this.called('next page')
+      yield hit
+    }
   }
 
   override async stat(...args: Parameters<RAMVFS['stat']>): Promise<FileStat> {
@@ -516,6 +530,7 @@ describe('a walk on its way to its next file when the command ends', () => {
   /** How many calls `store` gets once the command of `line` has ended. */
   async function askedAfterTheEnd(line: string, store: SparseStore): Promise<number> {
     const { ended } = known
+    known.pageRows = PAGE_ROWS
     let asked = NaN
     known.ended = () => {
       asked = store.asked
@@ -527,27 +542,30 @@ describe('a walk on its way to its next file when the command ends', () => {
       return store.asked - asked
     } finally {
       known.ended = () => undefined
+      known.pageRows = null
       await ws.close()
     }
   }
 
   // The output of grep is cut, which rg lists on after; its read fails.
   const cut = 'needle\n'.repeat(3000)
-  const lines: [string, string | null, string][] = [
-    ['grep -rn --exclude-dir=q needle /m', cut, 'list b19'],
-    ['grep -rn needle /m', cut, 'list b19'],
-    ["rg -n -g '!q' needle /m", null, 'list b19'],
-    ['rg -n needle /m', null, 'list b19'],
-    ['rg -n needle /m', null, 'read b19/.ignore'],
+  const lines: [line: string, open: string, text: string | null][] = [
+    ['grep -rn --exclude-dir=q needle /m', 'list b19', cut],
+    ['grep -rn needle /m', 'list b19', cut],
+    ["rg -n -g '!q' needle /m", 'list b19', null],
+    ['rg -n needle /m', 'list b19', null],
+    ['rg -n needle /m', 'read b19/.ignore', null],
+    ['grep -rn needle /m', 'next page', cut],
+    ['rg -n needle /m', 'next page', null],
   ]
 
-  it.each(lines)('asks for nothing more: %s', async (line, text, open) => {
+  it.each(lines)('asks for nothing more: %s, %s', async (line, open, text) => {
     const ended = new Promise<void>((resolve) => (known.ended = resolve))
     expect(await askedAfterTheEnd(line, new SparseStore(text, open, () => ended))).toBe(0)
   })
 
   // The command waits for that call, so one never cancelled would hold it.
-  it.each(lines)('cancels the call it waits for: %s', async (line, text, open) => {
+  it.each(lines)('cancels the call it waits for: %s, %s', async (line, open, text) => {
     const cancelled = (): Promise<void> => abortable(new Promise(() => undefined), callerSignal())
     expect(await askedAfterTheEnd(line, new SparseStore(text, open, cancelled))).toBe(0)
   })

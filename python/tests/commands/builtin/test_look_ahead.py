@@ -461,6 +461,8 @@ async def test_a_waiting_walk_hands_over_the_files_it_has():
     assert slow.named == ["/a/1", "/a/2"]
     assert await anext(found) == "/a/2"
     slow.listed.set()
+    while "/b/1" not in slow.named:
+        await asyncio.sleep(0)
     assert slow.heard == []
     assert await anext(found) == "/b/1"
     assert slow.heard == ["entering b"]
@@ -479,8 +481,8 @@ async def test_a_command_that_ends_first_ends_a_waiting_walk():
 
 
 class SparseStore(RecordingStore):
-    """A store whose first file ends the command, with no more files after
-    it. It does so once the walk waits for a call that never ends.
+    """A store whose first file ends the command, once the walk waits for a
+    call that never ends.
 
     Args:
         text (bytes | None): what the first file holds, None where its read
@@ -489,13 +491,19 @@ class SparseStore(RecordingStore):
     """
 
     def __init__(self, text: bytes | None, open_call: str) -> None:
-        super().__init__(covers=False)
+        # An index that covers the tree, in the order of a walk, answers by
+        # the page.
+        paged = open_call == "next page"
+        super().__init__(covers=paged, ordered=paged)
         self.text = text
         self.open_call = open_call
         self.waiting = asyncio.Event()
         self.asked = 0
         self._store.files.clear()
         self._store.files["/a"] = text or b"needle"
+        if paged:
+            for name in ("/c1", "/c2", "/c3"):
+                self._store.files[name] = b"needle"
         for i in range(10, 50):
             self._store.dirs.add(f"/b{i}")
         self._store.files["/b19/.ignore"] = b"q\n"
@@ -508,6 +516,12 @@ class SparseStore(RecordingStore):
 
     def supports(self, name: str) -> bool:
         return name != "read_tree" and super().supports(name)
+
+    async def _hits(self, scope, query):
+        async for hit in super()._hits(scope, query):
+            if hit.path.vfs_path == "c3":
+                await self._called("next page")
+            yield hit
 
     async def stat(self, path):
         await self._called(f"stat {path.vfs_path}")
@@ -539,6 +553,8 @@ CUT = b"needle\n" * 3000
         ("rg -n -g '!q' needle /m", None, "list b19"),
         ("rg -n needle /m", None, "list b19"),
         ("rg -n needle /m", None, "read b19/.ignore"),
+        ("grep -rn needle /m", CUT, "next page"),
+        ("rg -n needle /m", None, "next page"),
     ],
 )
 async def test_a_command_that_ends_first_cancels_the_call_under_way(

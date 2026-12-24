@@ -1182,15 +1182,16 @@ class SearchWalk {
   }
 
   /**
-   * Take a step of the walk, whose calls `end` cancels. Where a runtime cannot
-   * tell which task is calling, the command's own calls would be cancelled with
-   * them, and `untilEnd` alone stops the walk.
+   * Run `work` for the walk: `end` cancels the calls it makes, and the pages of
+   * an index it asks. Where a runtime cannot tell which task is calling, the
+   * command's own calls would be cancelled with them, and `untilEnd` alone
+   * stops the walk.
    */
-  step<R>(step: () => Promise<R>): Promise<R> {
-    if (!asyncContextIsolatesTasks) return step()
+  cancelledAtEnd<R>(work: () => Promise<R>): Promise<R> {
+    if (!asyncContextIsolatesTasks) return work()
     const caller = currentCaller()
     const fileSignal = mergeSignals(caller.fileSignal, this.stop.signal) ?? null
-    return bindCaller({ ...caller, fileSignal }, step)
+    return bindCaller({ ...caller, fileSignal }, work)
   }
 
   /**
@@ -1845,7 +1846,7 @@ async function searchInputs(
             waiting.reached()
           },
           room: () => waiting.room(),
-          step: (step) => walk.step(step),
+          step: (step) => walk.cancelledAtEnd(step),
           ended: () => {
             walk.end()
           },
@@ -1860,23 +1861,25 @@ async function searchInputs(
     const localRules = grep !== null || walkStartsOn(ctx, root?.virtual)
     const pageFiles = pages && root !== undefined ? pageLimit(root, mounts) : undefined
     const answers = canGroup
-      ? await searchBatches(
-          files,
-          scopes,
-          links,
-          'recursive' in f ? f.binaryMode === 'text' : f.text || f.nullData || f.binary,
-          settled,
-          {
-            pruneScopes,
-            redirected,
-            pageFiles,
-            // Folder by folder, the walk's answer and the one before or after it
-            // are held at once.
-            sharing: Math.min(dirs.length, 2),
-            queryFor: (scope) =>
-              queryFor(f, paths, ctx.cwd.virtual, excluded, terms, originals, scope),
-            concurrentReads: mounts?.concurrentReads,
-          },
+      ? await walk.cancelledAtEnd(() =>
+          searchBatches(
+            files,
+            scopes,
+            links,
+            'recursive' in f ? f.binaryMode === 'text' : f.text || f.nullData || f.binary,
+            settled,
+            {
+              pruneScopes,
+              redirected,
+              pageFiles,
+              // Folder by folder, the walk's answer and the one before or after it
+              // are held at once.
+              sharing: Math.min(dirs.length, 2),
+              queryFor: (scope) =>
+                queryFor(f, paths, ctx.cwd.virtual, excluded, terms, originals, scope),
+              concurrentReads: mounts?.concurrentReads,
+            },
+          ),
         )
       : new Map<string, FileBatch | SearchCursor>()
     const batches = new Map<string, FileBatch>()

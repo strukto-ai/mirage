@@ -21,6 +21,7 @@ import pytest
 
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.builtin.generic_bind.files import ReadAhead
+from mirage.io import IOResult
 from mirage.policy import Deny, Policy, VfsContext
 from mirage.types import (
     FileEntry,
@@ -173,7 +174,7 @@ class IndexedStore(RAMVFS):
 def _shell(
     vfs: IndexedStore,
     line: str,
-    before: Callable[[Workspace], Awaitable[object]] | None = None,
+    before: Callable[[Workspace], Awaitable[IOResult | None]] | None = None,
 ) -> tuple[bytes, bytes, int]:
     async def run() -> tuple[bytes, bytes, int]:
         options = {"cache": CacheConfig()} if vfs.caches_reads else {}
