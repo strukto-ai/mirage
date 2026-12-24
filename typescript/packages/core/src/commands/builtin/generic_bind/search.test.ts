@@ -1221,14 +1221,19 @@ it('does not request a whole word for a truncated literal prefix', async () => {
 })
 
 // A rule denies the search of `/d/a` and the index fails for `/d/b`. The folder
-// in `late` answers after the other. Mirrors Python's DeniedAndFailingRAM.
+// in `late` answers many turns of the event loop after the other, by when a walk
+// that did not wait has ended. Mirrors Python's DeniedAndFailingRAM.
 class DeniedAndFailingRAM extends RAMVFS {
   constructor(readonly late: string) {
     super()
   }
 
   override async filesContaining(path: PathSpec): Promise<PathSpec[]> {
-    if (path.virtual === this.late) await new Promise((resolve) => setTimeout(resolve, 10))
+    if (path.virtual === this.late) {
+      for (let turn = 0; turn < 200; turn++) {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
+    }
     if (path.virtual === '/d/a') throw new PolicyDenied('Permission denied', path.virtual)
     throw new Error('index went away')
   }

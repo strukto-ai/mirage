@@ -1311,7 +1311,8 @@ def test_rg_truncated_literal_prefix_never_requests_a_whole_word():
 
 class DeniedAndFailingRAM(RAMVFS):
     """A rule denies the search of ``/d/a`` and the index fails for
-    ``/d/b``. The folder in ``late`` answers after the other."""
+    ``/d/b``. The folder in ``late`` answers many turns of the event loop
+    after the other, by when a walk that did not wait has ended."""
 
     def __init__(self, late: str) -> None:
         super().__init__()
@@ -1319,7 +1320,8 @@ class DeniedAndFailingRAM(RAMVFS):
 
     async def files_containing(self, path, text, *, whole_word, ignore_case):
         if path.virtual == self.late:
-            await asyncio.sleep(0.01)
+            for _ in range(200):
+                await asyncio.sleep(0)
         if path.virtual == "/d/a":
             raise PolicyDenied(errno.EACCES, "Permission denied", path.virtual)
         raise RuntimeError("index went away")
