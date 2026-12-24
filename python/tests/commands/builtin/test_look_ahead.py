@@ -280,6 +280,18 @@ def test_a_file_named_beside_a_folder_is_read_as_the_walk_found_it(
     assert asyncio.run(_differences(lines, monkeypatch)) == []
 
 
+@pytest.mark.parametrize("mount", CASES["beside a folder"]["limited"])
+@pytest.mark.parametrize("searched", CASES["beside a folder"]["searches"])
+def test_a_named_file_brings_no_more_than_the_limit_of_its_folder(
+    searched, mount
+):
+    shape = CASES["mounts"][mount]
+    limit = max(shape.get("search_limit", 0), shape.get("walk_limit", 0))
+    for operands in ("/m/sub/b5.txt /m/sub", "/m/sub /m/sub/b5.txt"):
+        _, vfs = asyncio.run(_run(f"{searched} {operands}", shape))
+        assert vfs.reads.total() <= limit + (limit + 2)
+
+
 @pytest.mark.parametrize("searched", CASES["searches"]["every flag"])
 def test_no_flag_makes_read_ahead_read_more(searched, monkeypatch):
     turn = CASES["searches"]["every flag"].index(searched)

@@ -256,6 +256,10 @@
       "covers, batches, search limit",
       "partial, batches, walk limit"
     ],
+    "limited": [
+      "covers, batches, search limit",
+      "partial, batches, walk limit"
+    ],
     "operands": [
       "/m/sub/b5.txt /m/sub/deep/c1.txt /m/sub/deep/c2.txt /m/sub",
       "/m/sub/b5.txt /m/sub/deep/c1.txt /m/sub/deep/c2.txt /m/keep",

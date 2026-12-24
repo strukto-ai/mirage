@@ -364,10 +364,11 @@ class WaitingFiles {
     limit.waiting += 1
   }
 
-  /** Say what reads the file the walk found last. */
-  readThrough(inputs: SearchInputs): void {
+  /** Say what reads `virtual`, the file the walk found last. */
+  readThrough(virtual: string, inputs: SearchInputs): void {
     const found = this.files.at(-1)
-    if (found !== undefined) found.inputs = inputs
+    if (found?.virtual !== virtual) throw new Error(`${virtual} is not the file found last`)
+    found.inputs = inputs
   }
 
   /** Keep the walk at the file it found last until the command has read it. */
@@ -481,7 +482,11 @@ export class ChargedReads {
  * once against the deepest walked operand above it, so a file named as an
  * operand counts nothing; the one past the limit throws WalkLimitError in its
  * place, and grep or rg stops walking the directory. A file the search rules
- * out is never read, so it costs nothing. Mirrors Python's `capped_reads`.
+ * out is never read, so it costs nothing.
+ *
+ * A fetch brings no more of the directory's files than the limit leaves, also
+ * when a file named as an operand starts it. With n of them, a directory limited
+ * to L files has at most L + n * (L + 2) fetched. Mirrors Python's `capped_reads`.
  */
 export function cappedReads(
   stream: ReadStreamFn,
@@ -1566,7 +1571,7 @@ function folderByFolder(
       name: (path, stat) => {
         latest = inputsFor(path)
         const named = (latest.next ?? next).name(path, stat)
-        waiting.readThrough(latest)
+        waiting.readThrough(path.virtual, latest)
         return named
       },
       reached: () => {

@@ -314,13 +314,17 @@ class WaitingFiles:
             if times == 0:
                 self.counts[limit] += 1
 
-    def read_through(self, inputs: SearchInputs) -> None:
+    def read_through(self, virtual: str, inputs: SearchInputs) -> None:
         """Say what reads the file the walk found last.
 
         Args:
+            virtual (str): that file.
             inputs (SearchInputs): what the walk was reading through.
         """
-        self.files[-1].inputs = inputs
+        found = self.files[-1]
+        if found.virtual != virtual:
+            raise RuntimeError(f"{virtual} is not the file found last")
+        found.inputs = inputs
 
     def hold(self) -> None:
         """Keep the walk at the file it found last until the command has
@@ -499,6 +503,10 @@ def capped_reads(
     raises WalkLimitError in its place, and grep or rg stops walking the
     directory. A file the search rules out is never read, so it costs
     nothing.
+
+    A fetch brings no more of the directory's files than the limit leaves,
+    also when a file named as an operand starts it. With n of them, a
+    directory limited to L files has at most L + n * (L + 2) fetched.
 
     Args:
         stream (ReadStreamFn): the bound read op.
@@ -2056,7 +2064,7 @@ def _folder_by_folder(
             nonlocal latest
             latest = inputs_for(path)
             is_named = (latest.next or named).name(path, stat)
-            waiting.read_through(latest)
+            waiting.read_through(path.virtual, latest)
             return is_named
 
         def reached() -> None:

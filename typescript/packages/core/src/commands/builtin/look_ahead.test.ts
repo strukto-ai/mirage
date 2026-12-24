@@ -98,7 +98,12 @@ const CASES = JSON.parse(
   links: Record<string, string>
   mounts: Record<string, Shape>
   operands: string[]
-  'beside a folder': { searches: string[]; mounts: string[]; operands: string[] }
+  'beside a folder': {
+    searches: string[]
+    mounts: string[]
+    limited: string[]
+    operands: string[]
+  }
   'flag operands': string[]
   'flag mounts': string[]
   tails: string[]
@@ -315,6 +320,20 @@ describe('read ahead of the files an index names', () => {
       expect(await differences(lines)).toEqual([])
     },
   )
+
+  it.each(
+    beside.limited.flatMap((mount) =>
+      beside.searches.map((searched) => [searched, mount] as const),
+    ),
+  )('a named file brings no more than the limit of its folder: %s, %s', async (searched, mount) => {
+    const shape = CASES.mounts[mount] ?? { covers: true }
+    const limit = Math.max(shape.search_limit ?? 0, shape.walk_limit ?? 0)
+    for (const operands of ['/m/sub/b5.txt /m/sub', '/m/sub /m/sub/b5.txt']) {
+      const [, vfs] = await run(`${searched} ${operands}`, shape)
+      const files = [...vfs.reads.values()].reduce((sum, reads) => sum + reads, 0)
+      expect(files).toBeLessThanOrEqual(limit + (limit + 2))
+    }
+  })
 
   it.each(CASES.searches['every flag'].map((searched, turn) => [searched, turn] as const))(
     'reads no more with %s',
