@@ -1170,27 +1170,42 @@ async def test_a_reader_that_stops_after_the_separator_closes_the_next_run():
 @pytest.mark.parametrize(
     "runs, expected",
     [
-        ([(b"a\n", 0), (b"b\n", 0)], b"a\n--\nb\n"),
-        ([(b"", 1), (b"b\n", 0)], b"b\n"),
-        ([(b"", 0), (b"b\n", 0)], b"--\nb\n"),
-        ([(b"a\n", 0), (b"", 1), (b"", 0)], b"a\n--\n"),
-        # A run that could not read a file exits 2 whatever it selected.
-        ([(b"", 2, True), (b"b\n", 0, True)], b"--\nb\n"),
-        ([(b"", 2, False), (b"b\n", 0, True)], b"b\n"),
+        # What a run printed, its status, and the groups grep says it had.
+        ([(b"a\n", 0, True, True), (b"b\n", 0, True, True)], b"a\n--\nb\n"),
+        ([(b"", 1, False, False), (b"b\n", 0, True, True)], b"b\n"),
+        # A line that was left out.
+        ([(b"", 0, True, True), (b"b\n", 0, True, True)], b"--\nb\n"),
+        (
+            [(b"a\n", 0, True, True), (b"", 1), (b"", 0, True, True)],
+            b"a\n--\n",
+        ),
+        # The same beside a file that could not be read.
+        ([(b"", 2, True, True), (b"b\n", 0, True, True)], b"--\nb\n"),
+        ([(b"", 2, False, False), (b"b\n", 0, True, True)], b"b\n"),
+        # A match in a binary file.
+        ([(b"a\n", 0, True, True), (b"", 0, True, False)], b"a\n"),
+        (
+            [(b"a\n", 0, True, True), (b"--\nb\n", 0, True, False)],
+            b"a\n--\nb\n",
+        ),
+        ([(b"", 0, True, False), (b"b\n", 0, True, True)], b"--\nb\n"),
+        # A command of the user's, which does not say.
+        ([(b"a\n", 0), (b"", 0), (b"b\n", 0)], b"a\n--\nb\n"),
+        ([(b"", 0), (b"b\n", 0)], b"b\n"),
     ],
 )
-async def test_a_run_that_only_left_lines_out_is_a_group_too(runs, expected):
+async def test_runs_are_separated_as_the_groups_of_one_grep(runs, expected):
     paths = tuple(
         PathSpec.from_str_path(f"/m{number}/f") for number in range(len(runs))
     )
     left = iter(runs)
 
     async def run(cmd, operands, words, bag, **_):
-        data, code, *grouped = next(left)
-        if not grouped:
+        data, code, *groups = next(left)
+        if not groups:
             return data, IOResult(exit_code=code)
         result = GrepResult(exit_code=code)
-        result.grouped = grouped[0]
+        result.grouped, result.opened = groups
         return data, result
 
     stream, io = await run_search(

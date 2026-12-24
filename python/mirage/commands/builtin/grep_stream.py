@@ -214,14 +214,16 @@ def _past_position(
     return [block[min(at - fed, len(block)) :]]
 
 
-def group_open(stream: OpenStream) -> bool:
+def groups_of(stream: OpenStream) -> tuple[bool, bool]:
     """Whether the inputs so far had a line selected, printed or left out,
-    so that the next group of lines opens with the separator.
+    and whether the separator goes before the first group of lines when
+    another search had one.
 
     Args:
         stream (OpenStream): the grep stream.
     """
-    return bool(json.loads(stream.metadata()).get("selected"))
+    said = json.loads(stream.metadata())
+    return bool(said.get("selected")), bool(said.get("opened"))
 
 
 async def settle(stream: OpenStream, io: IOResult) -> None:

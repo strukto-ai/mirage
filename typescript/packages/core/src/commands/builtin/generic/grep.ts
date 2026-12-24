@@ -48,7 +48,7 @@ import {
 } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { nameEnd, type GrepFlags } from '../grep_binary.ts'
-import { groupOpen, openGrep, streamConfig, streamInput } from '../grep_stream.ts'
+import { groupsOf, openGrep, streamConfig, streamInput } from '../grep_stream.ts'
 import { OutputStream } from '../../../io/stream.ts'
 import type { OpenStream } from '../../../rs/stream.ts'
 import type { LineRegex } from '../../../rs/regex.ts'
@@ -110,15 +110,20 @@ export interface GrepValues {
 
 /**
  * What mirage's own grep answers with, so a search composed of several runs
- * can tell when one selected a line but printed none. Settled, as the status
- * is, once the output drains.
+ * can print the separators one grep would. Settled by the first output, or
+ * once there is none.
  */
 export class GrepResult extends IOResult {
   /**
-   * Whether the run selected a line, so that the lines of the next one open
-   * with the group separator.
+   * Whether the run selected a line, printed or left out, so that the next
+   * group of lines opens with the separator.
    */
   grouped = false
+  /**
+   * Whether the first group of this run does, where an earlier run had one. A
+   * match in a binary file opens none.
+   */
+  opened = false
 }
 
 /**
@@ -585,6 +590,7 @@ export async function grepGeneric(
         try {
           for await (const chunk of depthFirst(scan(path))) {
             said()
+            if (!io.grouped) [io.grouped, io.opened] = groupsOf(searcher)
             yield chunk
           }
         } catch (err) {
@@ -598,7 +604,7 @@ export async function grepGeneric(
     } finally {
       said()
     }
-    io.grouped = groupOpen(searcher)
+    if (!io.grouped) [io.grouped, io.opened] = groupsOf(searcher)
   }
 
   return [owned(run()), io]

@@ -136,15 +136,16 @@ function pastPosition(
 }
 
 /**
- * Whether the inputs so far had a line selected, printed or left out, so that
- * the next group of lines opens with the separator. Mirrors Python's
- * `group_open`.
+ * Whether the inputs so far had a line selected, printed or left out, and
+ * whether the separator goes before the first group of lines when another
+ * search had one. Mirrors Python's `groups_of`.
  */
-export function groupOpen(stream: OpenStream): boolean {
-  const { selected } = JSON.parse(new TextDecoder().decode(stream.metadata())) as {
+export function groupsOf(stream: OpenStream): [grouped: boolean, opened: boolean] {
+  const said = JSON.parse(new TextDecoder().decode(stream.metadata())) as {
     selected?: boolean
+    opened?: boolean
   }
-  return selected === true
+  return [said.selected === true, said.opened === true]
 }
 
 /**

@@ -292,6 +292,9 @@ struct Grep {
     /// A line was selected in this input or an earlier one, so the next
     /// group of lines opens with the separator.
     grouped: bool,
+    /// The first group of lines would have opened with one, had any been
+    /// before it: a match in a binary input opens none.
+    opened: bool,
     stderr: Vec<u8>,
     /// Steps left in this call.
     budget: u64,
@@ -515,6 +518,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         terminator,
         input: None,
         grouped: false,
+        opened: false,
         stderr,
         budget: STEPS,
     }))
@@ -608,6 +612,7 @@ impl Grep {
             config,
             input: Some(input),
             grouped,
+            opened: first_opened,
             stderr,
             ..
         } = self
@@ -666,6 +671,7 @@ impl Grep {
                     out.extend_from_slice(separator);
                     opened.written += 1;
                 }
+                *first_opened |= !*grouped && !input.nul;
                 *grouped = true;
             }
             input.follows = number + 1;
@@ -1395,8 +1401,10 @@ impl Stream for Grep {
     }
 
     /// Before the first input, the compiled hints. During a search,
-    /// `positioned` is the byte past -m's last selected line if reached, and
-    /// `selected` whether any input so far had a line selected.
+    /// `positioned` is the byte past -m's last selected line if reached,
+    /// `selected` whether any input so far had a line selected, and `opened`
+    /// whether a separator goes before the first group of lines, if one does
+    /// before any.
     fn metadata(&self, out: &mut Vec<u8>) {
         if self.config.lookup != Lookup::None && self.input.is_none() {
             serde_json::to_writer(out, &self.search).expect("grep hints serialize");
@@ -1408,7 +1416,8 @@ impl Stream for Grep {
         } else {
             out.extend_from_slice(b"null");
         }
-        out.extend_from_slice(format!(r#","selected":{}}}"#, self.grouped).as_bytes());
+        let (selected, opened) = (self.grouped, self.opened);
+        out.extend_from_slice(format!(r#","selected":{selected},"opened":{opened}}}"#).as_bytes());
     }
 }
 
@@ -1511,7 +1520,7 @@ mod tests {
         });
         assert_eq!(
             metadata(config.clone()),
-            json!({"positioned": null, "selected": false})
+            json!({"positioned": null, "selected": false, "opened": false})
         );
         config["lookup"] = json!("grouped");
         assert_eq!(
@@ -1933,15 +1942,25 @@ mod tests {
     }
 
     #[test]
-    fn a_line_that_was_left_out_opens_a_group() {
-        for (text, selected) in [(&b"a\n"[..], false), (b"x\xff\n", true), (b"x\n", true)] {
+    fn a_line_that_was_left_out_opens_a_group_and_a_binary_match_none() {
+        for (texts, selected, opened) in [
+            (&[&b"a\n"[..]][..], false, false),
+            (&[b"x\n"], true, true),
+            (&[b"x\xff\n"], true, true),
+            (&[b"\0\nx\n"], true, false),
+            (&[b"\0\nx\n", b"x\n"], true, false),
+            (&[b"x\n", b"\0\nx\n"], true, true),
+        ] {
             let config = r#"{"patterns":["x"],"syntax":"basic","utf8":true,"after":1}"#;
             let mut stream = open("grep", config.as_bytes()).unwrap();
-            search(stream.as_mut(), [text].into_iter());
+            for text in texts {
+                search(stream.as_mut(), [*text].into_iter());
+            }
             let mut out = Vec::new();
             stream.metadata(&mut out);
             let said: Value = serde_json::from_slice(&out).unwrap();
-            assert_eq!(said, json!({"positioned": null, "selected": selected}));
+            let want = json!({"positioned": null, "selected": selected, "opened": opened});
+            assert_eq!(said, want, "{texts:?}");
         }
     }
 

@@ -1087,59 +1087,109 @@ it('closes the next run when its reader stops after the separator', async () => 
   expect(io.exitCode).toBe(0)
 })
 
-// Twin of test_a_run_that_only_left_lines_out_is_a_group_too.
-it.each<[[string, number, boolean?][], string]>([
+// Twin of test_runs_are_separated_as_the_groups_of_one_grep: what a run
+// printed, its status, and the groups grep says it had.
+it.each<[string, [string, number, boolean?, boolean?][], string]>([
   [
+    'printed',
+    [
+      ['a\n', 0, true, true],
+      ['b\n', 0, true, true],
+    ],
+    'a\n--\nb\n',
+  ],
+  [
+    'nothing',
+    [
+      ['', 1, false, false],
+      ['b\n', 0, true, true],
+    ],
+    'b\n',
+  ],
+  [
+    'left out',
+    [
+      ['', 0, true, true],
+      ['b\n', 0, true, true],
+    ],
+    '--\nb\n',
+  ],
+  [
+    'left out last',
+    [
+      ['a\n', 0, true, true],
+      ['', 1],
+      ['', 0, true, true],
+    ],
+    'a\n--\n',
+  ],
+  [
+    'left out, unreadable',
+    [
+      ['', 2, true, true],
+      ['b\n', 0, true, true],
+    ],
+    '--\nb\n',
+  ],
+  [
+    'unreadable',
+    [
+      ['', 2, false, false],
+      ['b\n', 0, true, true],
+    ],
+    'b\n',
+  ],
+  [
+    'binary last',
+    [
+      ['a\n', 0, true, true],
+      ['', 0, true, false],
+    ],
+    'a\n',
+  ],
+  [
+    'binary, then text',
+    [
+      ['a\n', 0, true, true],
+      ['--\nb\n', 0, true, false],
+    ],
+    'a\n--\nb\n',
+  ],
+  [
+    'binary first',
+    [
+      ['', 0, true, false],
+      ['b\n', 0, true, true],
+    ],
+    '--\nb\n',
+  ],
+  [
+    'user command',
     [
       ['a\n', 0],
+      ['', 0],
       ['b\n', 0],
     ],
     'a\n--\nb\n',
   ],
   [
-    [
-      ['', 1],
-      ['b\n', 0],
-    ],
-    'b\n',
-  ],
-  [
+    'user command, nothing',
     [
       ['', 0],
       ['b\n', 0],
     ],
-    '--\nb\n',
-  ],
-  [
-    [
-      ['a\n', 0],
-      ['', 1],
-      ['', 0],
-    ],
-    'a\n--\n',
-  ],
-  // A run that could not read a file exits 2 whatever it selected.
-  [
-    [
-      ['', 2, true],
-      ['b\n', 0, true],
-    ],
-    '--\nb\n',
-  ],
-  [
-    [
-      ['', 2, false],
-      ['b\n', 0, true],
-    ],
     'b\n',
   ],
-])('counts a run that only left lines out as a group: %j', async (runs, expected) => {
+])('separates runs as the groups of one grep: %s', async (_name, runs, expected) => {
   const left = [...runs]
   const run: RunSingle = () => {
-    const [data, exitCode, grouped] = left.shift() ?? ['', 1]
+    const [data, exitCode, grouped, opened] = left.shift() ?? ['', 1]
     const result = grouped === undefined ? new IOResult() : new GrepResult()
     result.exitCode = exitCode
-    if (result instanceof GrepResult) result.grouped = grouped === true
+    if (result instanceof GrepResult) {
+      result.grouped = grouped === true
+      result.opened = opened === true
+    }
     return Promise.resolve([encodeText(data), result])
   }
   const paths = runs.map((_, number) => PathSpec.fromStrPath(`/m${String(number)}/f`))

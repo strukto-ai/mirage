@@ -42,7 +42,7 @@ from mirage.commands.builtin.grep_select import (
     parse_file_globs,
 )
 from mirage.commands.builtin.grep_stream import (
-    group_open,
+    groups_of,
     open_grep,
     stream_config,
     stream_input,
@@ -139,15 +139,18 @@ class GrepValues(TypedDict):
 
 class GrepResult(IOResult):
     """What mirage's own grep answers with, so a search composed of several
-    runs can tell when one selected a line but printed none. Settled, as the
-    status is, once the output drains.
+    runs can print the separators one grep would. Settled by the first
+    output, or once there is none.
 
     Args:
-        grouped (bool): whether the run selected a line, so that the lines
-            of the next one open with the group separator.
+        grouped (bool): whether the run selected a line, printed or left
+            out, so that the next group of lines opens with the separator.
+        opened (bool): whether the first group of this run does, where an
+            earlier run had one. A match in a binary file opens none.
     """
 
     grouped: bool = False
+    opened: bool = False
 
 
 def scan_values(fl: FlagView) -> GrepValues:
@@ -662,6 +665,8 @@ async def grep_generic(
                     async with aclosing(depth_first(scan(path))) as output:
                         async for chunk in output:
                             said()
+                            if not io.grouped:
+                                io.grouped, io.opened = groups_of(stream)
                             yield chunk
                 except SearchIndexError as exc:
                     warn(f"grep: {folder_name(path)}: {exc}")
@@ -671,7 +676,8 @@ async def grep_generic(
                     break
         finally:
             said()
-        io.grouped = group_open(stream)
+        if not io.grouped:
+            io.grouped, io.opened = groups_of(stream)
 
     return OutputStream(run(), partial(close_stream, stream)), io
 

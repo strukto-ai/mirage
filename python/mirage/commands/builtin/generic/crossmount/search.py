@@ -696,13 +696,18 @@ async def run_search(
                         )
                         data = _cut_footer(data, rg, walked, totals)
                         pieces = byte_chunks(data)
+                    # A match in a binary file opens no group, and grep
+                    # prints the separator after it. A user command does
+                    # not say.
+                    groups = run if isinstance(run, GrepResult) else None
                     first = True
                     async with aclosing(pieces) as output:
                         async for data in output:
                             if not data:
                                 continue
                             if first and grouped and separator:
-                                yield separator
+                                if groups is None or groups.opened:
+                                    yield separator
                             if first and open_record:
                                 yield b"\n"
                             first = False
@@ -711,17 +716,15 @@ async def run_search(
                                 separates_records and not data.endswith(b"\n")
                             )
                             yield data
-                    # A line grep selected is a group even where it was
-                    # left out, as binary output is. A user command or a
-                    # refused run says so by its status alone.
-                    selected = grep is not None and (
-                        run.grouped
-                        if isinstance(run, GrepResult)
-                        else run.exit_code == 0
+                    # A line that was left out opens a group too.
+                    if first and grouped and separator:
+                        if groups is not None and groups.opened:
+                            yield separator
+                    grouped = (
+                        grouped
+                        or not first
+                        or (groups is not None and groups.grouped)
                     )
-                    if first and grouped and selected and separator:
-                        yield separator
-                    grouped = grouped or selected or not first
                 finally:
                     # Recorded even when the reader stops inside this run,
                     # so what it already found is reported.
