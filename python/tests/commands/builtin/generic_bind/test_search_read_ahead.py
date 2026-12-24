@@ -20,7 +20,9 @@ from collections.abc import Awaitable, Callable
 import pytest
 
 from mirage.cache.file.config import CacheConfig
+from mirage.commands.builtin.generic import grep, rg
 from mirage.commands.builtin.generic_bind.files import ReadAhead
+from mirage.commands.builtin.look_ahead import NAMED_AHEAD, look_ahead
 from mirage.io import IOResult
 from mirage.policy import Deny, Policy, VfsContext
 from mirage.types import (
@@ -33,6 +35,7 @@ from mirage.types import (
 from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from tests.sim.loop import run as run_in_virtual_time
 
 WIDTH = 8
 
@@ -602,6 +605,64 @@ def test_every_one_of_many_folders_is_read_together():
     _shell(indexed, "grep -rl needle /m/d*")
     assert len(set(indexed.reads)) == len(indexed.reads) == 400
     assert all(1 < peak <= WIDTH for peak in peaks)
+
+
+class FileAFolderStore(IndexedStore):
+    """Folders of one file each, listed one by one, and all of them before a
+    file is read. The first file has more lines than a command prints."""
+
+    def __init__(self) -> None:
+        super().__init__(covers=False)
+        self.listed = 0
+        self._store.files.clear()
+        for i in range(150):
+            self._store.dirs.add(f"/d{i:03}")
+            text = b"needle\n" * (1 if i else 3000)
+            self._store.files[f"/d{i:03}/f"] = text
+
+    def supports(self, name):
+        return name != "read_tree" and super().supports(name)
+
+    async def readdir(self, path):
+        self.listed += 1
+        return await super().readdir(path)
+
+    async def read(self, path, offset=0, size=None):
+        await asyncio.sleep(1)
+        return await super().read(path, offset, size)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "grep -rn needle /m",
+        "rg -n needle /m",
+        "head -1 <(grep -rn needle /m)",
+    ],
+)
+def test_the_walk_lists_no_further_than_the_files_it_names(line, monkeypatch):
+    def listed() -> int:
+        store = FileAFolderStore()
+
+        async def run() -> None:
+            ws = Workspace({"/m": (store, MountMode.WRITE)})
+            try:
+                await ws.shell(line)
+            finally:
+                await ws.close()
+
+        run_in_virtual_time(run())
+        return store.listed
+
+    ahead = listed()
+    for command in (grep, rg):
+        monkeypatch.setattr(
+            command,
+            "look_ahead",
+            lambda walk, _, *rest: look_ahead(walk, None, *rest),
+        )
+    alone = listed()
+    assert alone < ahead <= alone + NAMED_AHEAD
 
 
 def test_a_write_during_the_walk_is_what_the_command_reads():
