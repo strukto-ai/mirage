@@ -420,7 +420,7 @@ it.each([
   await ws.close()
 })
 
-it.each(['grep', 'rgrep', 'zegrep'])(
+it.each(['grep', 'rgrep', 'zegrep', 'sort', 'jq'])(
   "a mount's own %s reports a mount that is not ready",
   async (name) => {
     const ws = new Workspace({ '/m': new RAMVFS() }, { mode: MountMode.WRITE })

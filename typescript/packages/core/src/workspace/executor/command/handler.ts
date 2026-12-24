@@ -380,7 +380,10 @@ export async function* framed(
       }
     } catch (err) {
       if (voice.passes(err)) throw err
-      if (lent) return
+      if (lent) {
+        logger.debug?.(`a command's output failed to close: ${String(err)}`)
+        return
+      }
       const [printed, stderr, exitCode] = voice.fail(err)
       if (printed !== null) yield* chunks(printed)
       io.stderr = concat([await io.materializeStderr(), stderr])

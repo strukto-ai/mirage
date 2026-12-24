@@ -534,8 +534,8 @@ async def test_a_mounts_own_command_misses_a_file_under_its_name(name, code):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["grep", "rgrep", "zegrep"])
-async def test_a_mounts_own_search_reports_a_mount_that_is_not_ready(name):
+@pytest.mark.parametrize("name", ["grep", "rgrep", "zegrep", "sort", "jq"])
+async def test_a_mounts_own_command_reports_a_mount_that_is_not_ready(name):
     ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
     ws.mount("/m").register_commands([_own(name, _silent)])
     await ws.shell("cd /m")
