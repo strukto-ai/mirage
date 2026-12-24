@@ -687,6 +687,8 @@ async def _containing_hits(
     virtual spelling, while a walk checks case-folded mount keys. With
     ``settled``, a scope whose index fails is refused there and names no
     file, and the others are still asked; without it the failure is raised.
+    A search a rule denies answers None once its batch is in, so no answer
+    settles a scope after the walk began.
     """
 
     async def ask(scope: PathSpec, text: str) -> list[PathSpec] | None:
@@ -698,8 +700,9 @@ async def _containing_hits(
                 ignore_case=ignore_case,
                 prune=prune,
             )
-        except PolicyDenied:
-            raise
+        except PolicyDenied as exc:
+            logger.debug("search refused, reading each file: %s", exc)
+            return None
         except Exception as exc:
             if settled is None:
                 raise
@@ -711,21 +714,17 @@ async def _containing_hits(
 
     found: set[str] = set()
     queries = product(scopes, dict.fromkeys(texts))
-    try:
-        for batch in batched(queries, OPERAND_CONCURRENCY):
-            answers = await asyncio.gather(
-                *(ask(scope, text) for scope, text in batch)
+    for batch in batched(queries, OPERAND_CONCURRENCY):
+        answers = await asyncio.gather(
+            *(ask(scope, text) for scope, text in batch)
+        )
+        for answer in answers:
+            if answer is None:
+                return None
+            found.update(
+                hit.virtual if prune else hit.vfs_path.lower()
+                for hit in answer
             )
-            for answer in answers:
-                if answer is None:
-                    return None
-                found.update(
-                    hit.virtual if prune else hit.vfs_path.lower()
-                    for hit in answer
-                )
-    except PolicyDenied as exc:
-        logger.debug("search refused, reading each file: %s", exc)
-        return None
     return found
 
 

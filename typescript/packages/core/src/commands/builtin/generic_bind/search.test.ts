@@ -16,6 +16,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { currentCaller } from '../../../context/session_context.ts'
 import { eacces } from '../../../errors/fs.ts'
 import type { ByteSource } from '../../../io/types.ts'
+import { PolicyDenied } from '../../../policy/errors.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import {
   FileStat,
@@ -1217,6 +1218,39 @@ it('does not request a whole word for a truncated literal prefix', async () => {
     )
   }
   expect(await run(vfs, `rg -w '${word}' /d`)).toEqual([`/d/long.txt:${word}\n`, '', 0])
+})
+
+// A rule denies the search of `/d/a` and the index fails for `/d/b`. The folder
+// in `late` answers after the other. Mirrors Python's DeniedAndFailingRAM.
+class DeniedAndFailingRAM extends RAMVFS {
+  constructor(readonly late: string) {
+    super()
+  }
+
+  override async filesContaining(path: PathSpec): Promise<PathSpec[]> {
+    if (path.virtual === this.late) await new Promise((resolve) => setTimeout(resolve, 10))
+    if (path.virtual === '/d/a') throw new PolicyDenied('Permission denied', path.virtual)
+    throw new Error('index went away')
+  }
+}
+
+it.each([
+  ['grep -r', '/d/a'],
+  ['grep -r', '/d/b'],
+  ['rg', '/d/a'],
+  ['rg', '/d/b'],
+])('waits for the others to settle when a folder is denied: %s, %s late', async (command, late) => {
+  const vfs = new DeniedAndFailingRAM(late)
+  for (const name of 'ab') {
+    vfs.store.dirs.add(`/d/${name}`)
+    vfs.store.files.set(`/d/${name}/1.txt`, ENC.encode('ada\n'))
+  }
+  const program = command.split(' ')[0] ?? ''
+  expect(await run(vfs, `${command} ada /d/a /d/b`)).toEqual([
+    '/d/a/1.txt:ada\n',
+    `${program}: /d/b: index went away\n`,
+    2,
+  ])
 })
 
 it('answers the files a capped walk may still read', () => {

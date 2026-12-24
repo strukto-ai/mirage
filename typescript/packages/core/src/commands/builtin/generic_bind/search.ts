@@ -510,7 +510,9 @@ function pruneGrep(flags: GrepFlags): boolean {
 /** A pruned tree needs virtual spellings, a walk checks case-folded mount keys.
  * Union only complete answers and keep the number of pending calls bounded.
  * With `settled`, a scope whose index fails is refused there and names no
- * file, and the others are still asked; without it the failure is thrown. */
+ * file, and the others are still asked; without it the failure is thrown.
+ * A search a rule denies answers null once its batch is in, so no answer
+ * settles a scope after the walk began. */
 async function containingHits(
   files: CommandFiles,
   scopes: readonly PathSpec[],
@@ -522,7 +524,11 @@ async function containingHits(
     try {
       return await files.filesContaining(scope, text, opts)
     } catch (err) {
-      if (settled === null || err instanceof PolicyDenied) throw err
+      if (err instanceof PolicyDenied) {
+        logger.debug?.(`search refused, reading each file: ${String(err)}`)
+        return null
+      }
+      if (settled === null) throw err
       const failure = indexFailure(err)
       if (!(failure instanceof SearchIndexError)) throw err
       settled.set(scope.virtual, { kind: 'refused', message: failure.message })
@@ -533,23 +539,17 @@ async function containingHits(
   const texts = new Set(literals)
   const batch: Promise<PathSpec[] | null>[] = []
   let remaining = scopes.length * texts.size
-  try {
-    for (const scope of scopes) {
-      for (const text of texts) {
-        batch.push(ask(scope, text))
-        remaining -= 1
-        if (batch.length < OPERAND_CONCURRENCY && remaining > 0) continue
-        for (const answer of await Promise.all(batch)) {
-          if (answer === null) return null
-          for (const hit of answer) found.add(opts.prune ? hit.virtual : hit.vfsPath.toLowerCase())
-        }
-        batch.length = 0
+  for (const scope of scopes) {
+    for (const text of texts) {
+      batch.push(ask(scope, text))
+      remaining -= 1
+      if (batch.length < OPERAND_CONCURRENCY && remaining > 0) continue
+      for (const answer of await Promise.all(batch)) {
+        if (answer === null) return null
+        for (const hit of answer) found.add(opts.prune ? hit.virtual : hit.vfsPath.toLowerCase())
       }
+      batch.length = 0
     }
-  } catch (err) {
-    if (!(err instanceof PolicyDenied)) throw err
-    logger.debug?.(`search refused, reading each file: ${String(err)}`)
-    return null
   }
   return found
 }
