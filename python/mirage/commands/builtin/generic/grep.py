@@ -29,6 +29,7 @@ from mirage.commands.builtin.grep_pushdown import (
     FolderWalk,
     SearchBinding,
     compiled_hints,
+    folder_name,
     grep_originals,
     list_folder,
 )
@@ -553,7 +554,7 @@ async def grep_generic(
                     found = await enter(p.virtual)
                     match found:
                         case FolderRefused():
-                            warn(f"grep: {p.raw_path}: {found.message}")
+                            warn(f"grep: {folder_name(p)}: {found.message}")
                             return
                         case FolderOverLimit():
                             raise WalkLimitError(p, 0)
@@ -564,7 +565,7 @@ async def grep_generic(
                 if paged is None:
                     entries = await rd(p.virtual)
         except WALK_ERRORS as exc:
-            warn(f"grep: {p.raw_path}: {_reason(exc)}")
+            warn(f"grep: {folder_name(p)}: {_reason(exc)}")
             return
         if follow is not None and info.type == FileType.SYMLINK:
             warn(f"grep: {p.raw_path}: {posix_phrase(FsCondition.ENOENT)}")
@@ -654,7 +655,7 @@ async def grep_generic(
                             said()
                             yield chunk
                 except SearchIndexError as exc:
-                    warn(f"grep: {path.raw_path}: {exc}")
+                    warn(f"grep: {folder_name(path)}: {exc}")
                 except WalkLimitError as exc:
                     warn(None if exc.already_reported else f"grep: {exc}")
                 if f.quiet and matched:

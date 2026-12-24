@@ -151,6 +151,17 @@ class FolderListing(Protocol):
         ...
 
 
+def folder_name(folder: PathSpec) -> str:
+    """How a message names a folder operand: as typed, or ``.`` where the
+    line named none. A typed empty path, which names no file, stays empty.
+
+    Args:
+        folder (PathSpec): the operand.
+    """
+    unnamed = folder.raw_path == "" and folder.walk_error is None
+    return "." if unnamed else folder.raw_path
+
+
 @dataclass(frozen=True, slots=True)
 class FolderRefused:
     """A folder operand whose mount refused the search or whose index failed:

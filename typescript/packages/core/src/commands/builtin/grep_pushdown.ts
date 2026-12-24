@@ -119,6 +119,14 @@ export interface FolderListing {
   namesUpTo(folder: string, last: string): Promise<readonly string[]>
 }
 
+/**
+ * How a message names a folder operand: as typed, or `.` where the line named
+ * none. A typed empty path, which names no file, stays empty.
+ */
+export function folderName(folder: PathSpec): string {
+  return folder.rawPath === '' && folder.walkError === null ? '.' : folder.rawPath
+}
+
 /** What a walk does with a folder operand. */
 export type FolderSearch =
   /** Its mount refused the search or its index failed: report `message` and go on. */

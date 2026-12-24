@@ -1454,6 +1454,124 @@
       ]
     },
     {
+      "id": "a_folder_the_line_did_not_name_is_reported_as_a_dot",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/asked": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/asked/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/later": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "search_limit": 2,
+            "fail_after": 3,
+            "fail_search": "/later/b",
+            "files": {
+              "a/1.txt": "needle\n",
+              "b/1.txt": "needle\n",
+              "b/2.log": "needle\n",
+              "b/3.log": "needle\n",
+              "b/4.txt": "needle\n",
+              "c/1.txt": "needle\n"
+            }
+          },
+          "/older": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "decline_search": "/older/b",
+            "fail_containing": "/older/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "(cd /asked/b && grep -r needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: .: index went away\n"
+          }
+        },
+        {
+          "command": "(cd /asked/b && rg needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: .: index went away\nrg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n"
+          }
+        },
+        {
+          "command": "(cd /later/b && grep -r --include='*.txt' needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "1.txt:needle\n",
+            "stderr": "grep: .: index went away\n"
+          }
+        },
+        {
+          "command": "(cd /later/b && rg -g '*.txt' needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "1.txt:needle\n",
+            "stderr": "rg: .: index went away\n"
+          }
+        },
+        {
+          "command": "(cd /older/b && grep -r needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: .: index went away\n"
+          }
+        },
+        {
+          "command": "(cd /older/b && rg needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: .: index went away\nrg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_folder_a_policy_denies_and_the_line_did_not_name_is_reported_as_a_dot",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        },
+        "policies": [{"name": "seal_reads", "suffix": "/b", "allow_metadata": true}]
+      },
+      "steps": [
+        {
+          "command": "(cd /db/b && grep -r needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: .: Permission denied\n"
+          }
+        },
+        {
+          "command": "(cd /db/b && grep -r needle \"\")",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: : No such file or directory\n"
+          }
+        }
+      ]
+    },
+    {
       "id": "rg_takes_ignore_rules_from_the_page_in_hand",
       "world": {
         "track_reads": true,

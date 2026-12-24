@@ -46,6 +46,7 @@ import {
   rgOriginals,
   type SearchBinding,
   type EnterFolder,
+  folderName,
   listFolder,
   type SearchInputs,
 } from '../grep_pushdown.ts'
@@ -1138,7 +1139,7 @@ export async function* haystacks(
     const found = await enter(p.virtual)
     switch (found.kind) {
       case 'refused':
-        warnings.push(`rg: ${p.rawPath}: ${found.message}`)
+        warnings.push(`rg: ${folderName(p)}: ${found.message}`)
         continue
       case 'overLimit':
         if (!stopped.has(p.virtual)) {
@@ -1181,7 +1182,7 @@ export async function* haystacks(
       }
     } catch (err) {
       if (!(err instanceof SearchIndexError)) throw err
-      warnings.push(`rg: ${p.rawPath}: ${err.message}`)
+      warnings.push(`rg: ${folderName(p)}: ${err.message}`)
     }
   }
 }

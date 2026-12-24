@@ -27,6 +27,7 @@ from mirage.commands.builtin.grep_pushdown import (
     FolderWalk,
     SearchBinding,
     compiled_hints,
+    folder_name,
     list_folder,
     rg_originals,
 )
@@ -1477,7 +1478,7 @@ async def haystacks(
         found = await enter(p.virtual)
         match found:
             case FolderRefused():
-                warnings.append(f"rg: {p.raw_path}: {found.message}")
+                warnings.append(f"rg: {folder_name(p)}: {found.message}")
                 continue
             case FolderOverLimit():
                 if p.virtual not in stopped:
@@ -1525,7 +1526,7 @@ async def haystacks(
                 if p.virtual in stopped:
                     break
         except SearchIndexError as exc:
-            warnings.append(f"rg: {p.raw_path}: {exc}")
+            warnings.append(f"rg: {folder_name(p)}: {exc}")
         finally:
             await close_quietly(walked)
 

@@ -43,6 +43,7 @@ import {
   type SearchBinding,
   type EnterFolder,
   type FolderListing,
+  folderName,
   listFolder,
 } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
@@ -482,7 +483,7 @@ export async function grepGeneric(
           const found = await enter(p.virtual)
           switch (found.kind) {
             case 'refused':
-              warn(`${name}: ${p.rawPath}: ${found.message}`)
+              warn(`${name}: ${folderName(p)}: ${found.message}`)
               return
             case 'overLimit':
               throw new WalkLimitError(p, 0)
@@ -493,7 +494,7 @@ export async function grepGeneric(
       }
     } catch (error) {
       if (!isWalkError(error)) throw error
-      warn(`${name}: ${p.rawPath}: ${reason(error)}`)
+      warn(`${name}: ${folderName(p)}: ${reason(error)}`)
       return
     }
     if (follow !== null && info.type === FileType.SYMLINK) {
@@ -579,7 +580,7 @@ export async function grepGeneric(
             yield chunk
           }
         } catch (err) {
-          if (err instanceof SearchIndexError) warn(`${name}: ${path.rawPath}: ${err.message}`)
+          if (err instanceof SearchIndexError) warn(`${name}: ${folderName(path)}: ${err.message}`)
           else if (err instanceof WalkLimitError)
             warn(err.alreadyReported ? null : `grep: ${err.message}`)
           else throw err
