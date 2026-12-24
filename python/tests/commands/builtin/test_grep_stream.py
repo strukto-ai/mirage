@@ -126,16 +126,16 @@ async def test_grep_lines_gnu_answers(line, stdout, stderr, status):
         ) == (stdout, stderr, status)
 
 
+async def binary_then_text() -> AsyncIterator[bytes]:
+    yield b"a\xff\na\n"
+    yield b"a\n"
+
+
 @pytest.mark.asyncio
 async def test_the_notice_waits_for_the_lines_ahead_of_it():
     stream, _ = open_grep(stream_config(flags_of({}), "a", True))
-
-    async def source() -> AsyncIterator[bytes]:
-        yield b"a\xff\na\n"
-        yield b"a\n"
-
     io = IOResult(exit_code=1)
-    output = stream_input(source(), stream, "f", False, io)
+    output = stream_input(binary_then_text(), stream, "f", False, io)
     assert await anext(output) == b"a\n"
     assert (io.stderr, io.exit_code) == (None, 0)
     # A reader that stops there still hears it.
@@ -194,6 +194,18 @@ async def test_the_notice_waits_for_the_lines_ahead_of_it():
             "grep: warning: * at start of expression\nrc=0\n"
             "grep: warning: * at start of expression\n",
             "",
+            0,
+        ),
+        (
+            "printf 'foo\\0\\n' | grep -E '*foo' 2>&1; "
+            "printf 'foo\\0\\n' | grep -E '*foo' 2> e; cat e; "
+            "printf 'foo\\0\\n' | grep -E '*foo'",
+            "grep: warning: * at start of expression\n"
+            "grep: (standard input): binary file matches\n"
+            "grep: warning: * at start of expression\n"
+            "grep: (standard input): binary file matches\n",
+            "grep: warning: * at start of expression\n"
+            "grep: (standard input): binary file matches\n",
             0,
         ),
     ],

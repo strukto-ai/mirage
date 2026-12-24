@@ -150,15 +150,16 @@ it.each([
   }
 })
 
+async function* binaryThenText(): AsyncIterable<Uint8Array> {
+  yield await Promise.resolve(Uint8Array.of(0x61, 0xff, 0x0a, 0x61, 0x0a))
+  yield ENC.encode('a\n')
+}
+
 it('holds the notice for the lines ahead of it', async () => {
   const [stream] = await openGrep(streamConfig(flagsOf({}), 'a', true))
   try {
-    async function* source(): AsyncIterable<Uint8Array> {
-      yield await Promise.resolve(Uint8Array.of(0x61, 0xff, 0x0a, 0x61, 0x0a))
-      yield ENC.encode('a\n')
-    }
     const io = new IOResult({ exitCode: 1 })
-    const output = streamInput(source(), stream, 'f', false, io)[Symbol.asyncIterator]()
+    const output = streamInput(binaryThenText(), stream, 'f', false, io)[Symbol.asyncIterator]()
     expect(DEC.decode((await output.next()).value as Uint8Array)).toBe('a\n')
     expect([io.stderr, io.exitCode]).toEqual([null, 0])
     // A reader that stops there still hears it.
@@ -201,6 +202,12 @@ it.each([
     "grep -E '*zzz' f 2>&1; echo rc=$?; grep -qE '*foo' < t 2>&1; echo rc=$?; cat f | grep -E '*foo' 2>&1 | head -1",
     'grep: warning: * at start of expression\nrc=1\ngrep: warning: * at start of expression\nrc=0\ngrep: warning: * at start of expression\n',
     '',
+    0,
+  ],
+  [
+    "printf 'foo\\0\\n' | grep -E '*foo' 2>&1; printf 'foo\\0\\n' | grep -E '*foo' 2> e; cat e; printf 'foo\\0\\n' | grep -E '*foo'",
+    'grep: warning: * at start of expression\ngrep: (standard input): binary file matches\ngrep: warning: * at start of expression\ngrep: (standard input): binary file matches\n',
+    'grep: warning: * at start of expression\ngrep: (standard input): binary file matches\n',
     0,
   ],
 ])('keeps the errors of %s in place among its lines', async (line, stdout, stderr, status) => {

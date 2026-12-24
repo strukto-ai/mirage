@@ -25,7 +25,7 @@ from mirage.commands.builtin.types import RegexSyntax
 from mirage.commands.errors import UsageError
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.stream import close_quietly
-from mirage.io.types import IOResult, materialize
+from mirage.io.types import IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import OpenStream, drained, open_stream
@@ -195,8 +195,7 @@ async def stream_input(
             if output:
                 yield output
     finally:
-        if notices:
-            io.stderr = (await materialize(io.stderr)) + b"".join(notices)
+        io.add_stderr(b"".join(notices))
 
 
 def _past_position(

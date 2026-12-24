@@ -15,7 +15,7 @@
 import { byteView, encodeText } from '../../shell/bytes.ts'
 import type { SharedInput } from '../../io/async_line_iterator.ts'
 import { closeQuietly } from '../../io/stream.ts'
-import { materialize, type IOResult } from '../../io/types.ts'
+import type { IOResult } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { StreamRefusal } from '../../rs/errors.ts'
 import { drained, openStream, type OpenStream } from '../../rs/stream.ts'
@@ -220,6 +220,6 @@ export async function* streamInput(
       if (part.byteLength > 0) yield part
     }
   } finally {
-    if (notices.length > 0) io.stderr = concat([await materialize(io.stderr), ...notices])
+    io.addStderr(concat(notices))
   }
 }
