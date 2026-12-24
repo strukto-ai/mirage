@@ -70,7 +70,7 @@ async def test_long_text_answers_as_short_text_does(
     [
         ("a" * 1_000_000, "*b*c"),
         ("a" * 20_000, "*" + "a" * 10_000 + "b"),
-        ("abc", "[" * 3_000),
+        ("abc", "[:" * 3_000 + "]"),
     ],
 )
 @pytest.mark.asyncio

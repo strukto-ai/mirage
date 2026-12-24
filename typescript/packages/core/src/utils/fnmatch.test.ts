@@ -357,7 +357,7 @@ describe('fnmatchAsync', () => {
   it.each([
     ['a'.repeat(1_000_000), '*b*c'],
     ['a'.repeat(20_000), '*' + 'a'.repeat(10_000) + 'b'],
-    ['abc', '['.repeat(3_000)],
+    ['abc', '[:'.repeat(3_000) + ']'],
   ])('stops a match that takes long at an abort: %#', async (name, pattern) => {
     const controller = new AbortController()
     const matched = fnmatchAsync(name, pattern, false, false, controller.signal)

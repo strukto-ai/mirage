@@ -159,6 +159,8 @@ pub(super) fn has(cp: u32, bytes: &[u8]) -> bool {
 pub(super) struct Compiler {
     pub(super) program: Program,
     index: usize,
+    /// Where the last `]` is: a `[` past it is no bracket's.
+    last: Option<usize>,
     groups: Vec<OpenGroup>,
     closes: HashMap<usize, usize>,
     phase: CompilePhase,
@@ -199,6 +201,7 @@ enum CompilePhase {
 impl Compiler {
     pub(super) fn new(units: Vec<u32>, dialect: Dialect, extglob: bool, nocase: bool) -> Self {
         Self {
+            last: units.iter().rposition(|&cp| is(cp, b']')),
             program: Program {
                 units,
                 dialect,
@@ -233,7 +236,7 @@ impl Compiler {
                     };
                     return;
                 };
-                if is(cp, b'[') {
+                if is(cp, b'[') && self.last > Some(self.index) {
                     let mut cursor = self.index + 1;
                     if p.get(cursor).is_some_and(|&c| {
                         is(c, b'!') || (self.program.dialect == Dialect::Shell && is(c, b'^'))
