@@ -146,6 +146,41 @@
         "stdout": "/data/a.txt:hello\n/data/a.txt:world\n/data/a.txt:foo\n/data/a.txt-bar\n@@\n/data2/xm.txt:cross\n/data/a.txt:hello\n/data/a.txt:world\n/data/a.txt:foo\n/data/a.txt-bar\n/data2/xm.txt:cross\n/data/a.txt\nhello\nworld\nfoo\n\n/data2/xm.txt\ncross\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "xm_rg_maps_its_files_only_where_the_whole_line_names_files",
+      "seq": 15800049,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/xmnd && printf 'z\\n' > /data/xmnd/e && printf 'a \\0 foo\\n' > /data/xmnv.txt && cp /data/xmnv.txt /data2/xmnv.txt; rg -j1 -vc bar /data/xmnv.txt /data2/xmnv.txt; rg -j1 -vc --no-mmap bar /data/xmnv.txt /data2/xmnv.txt; rg -j1 -vc bar /data/xmnv.txt /data2/xmnv.txt /data/xmnd; rg -j1 -vc bar /data/xmnv.txt - /data2/xmnv.txt < /data/xmnv.txt; rg -qv foo /data/xmnv.txt /data2/xmnv.txt; echo rc=$?; rg -qv --no-mmap foo /data/xmnv.txt /data2/xmnv.txt; echo rc=$?; printf 'one\\nfoo \\0\\n' > /data/xmnv.txt; cp /data/xmnv.txt /data2/xmnv.txt; rg -j1 -B1 foo /data/xmnv.txt /data2/xmnv.txt; echo rc=$?; rm -r /data/xmnd /data/xmnv.txt /data2/xmnv.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/xmnv.txt:1\n/data2/xmnv.txt:1\n/data/xmnv.txt:2\n/data2/xmnv.txt:2\n/data/xmnv.txt:2\n/data2/xmnv.txt:2\n/data/xmnd/e:1\n/data/xmnv.txt:2\n<stdin>:2\n/data2/xmnv.txt:2\nrc=1\nrc=0\nrc=1\n",
+        "stderr": ""
+      }
     }
   ]
 }

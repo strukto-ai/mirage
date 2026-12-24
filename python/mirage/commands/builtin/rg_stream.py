@@ -19,6 +19,9 @@ from mirage.rs.stream import OpenStream, drained, open_stream
 from mirage.shell.bytes import byte_view
 from mirage.types import JsonValue
 
+# How ripgrep gets an input's bytes: from a file it maps or reads, or from
+# standard input, which is a file a redirect opened or a pipe.
+Origin = Literal["mapped", "file", "stdin", "pipe"]
 TALLY = TypeAdapter(Tally)
 BLOCK_BYTES = 64 * 1024
 OUTPUT_BYTES = 64 * 1024
@@ -175,15 +178,13 @@ async def stream_haystack(
     label: str | None,
     tally: Tally,
     named: bool,
-    pipe: bool,
+    origin: Origin,
     size: int | None = None,
 ) -> AsyncIterator[bytes]:
     stream = program.stream
     binary_mode = (
         "text"
         if f.text or f.null_data
-        else "note"
-        if f.json and (named or f.binary)
         else "convert"
         if named or f.binary
         else "quit"
@@ -199,7 +200,7 @@ async def stream_haystack(
             else byte_view(label),
             "binary_mode": binary_mode,
             "encoding": f.encoding,
-            "pipe": pipe,
+            "origin": origin,
             **({"size": size} if f.multiline else {}),
         }
     )

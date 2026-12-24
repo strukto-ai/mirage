@@ -20,6 +20,12 @@ const TALLY = z.object({
   nul: z.number().nonnegative().nullable(),
   error: z.string().nullable(),
 })
+/**
+ * How ripgrep gets an input's bytes: from a file it maps or reads, or from
+ * standard input, which is a file a redirect opened or a pipe.
+ */
+export type Origin = 'mapped' | 'file' | 'stdin' | 'pipe'
+
 const BLOCK_BYTES = 64 * 1024
 const OUTPUT_BYTES = 64 * 1024
 const DEC = new TextDecoder()
@@ -167,25 +173,18 @@ export async function* streamHaystack(
   tally: Tally,
   signal: AbortSignal | undefined,
   named: boolean,
-  pipe: boolean,
+  origin: Origin,
   size: number | null = null,
 ): AsyncGenerator<Uint8Array> {
   const stream = program.stream
-  const binaryMode =
-    f.text || f.nullData
-      ? 'text'
-      : f.json === true && (named || f.binary)
-        ? 'note'
-        : named || f.binary
-          ? 'convert'
-          : 'quit'
+  const binaryMode = f.text || f.nullData ? 'text' : named || f.binary ? 'convert' : 'quit'
   const shown = byteView(name)
   stream.begin({
     name: shown,
     label: label === name ? shown : label === null ? null : byteView(label),
     binary_mode: binaryMode,
     encoding: f.encoding ?? 'auto',
-    pipe,
+    origin,
     ...(f.multiline === true ? { size } : {}),
   })
   const budget = new YieldBudget(signal)

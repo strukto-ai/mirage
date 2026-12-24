@@ -19,6 +19,8 @@ import { operandOutput, runSeparator } from './utils.ts'
 import { GrepResult, filenameMode, lineWarnings, parseFlags } from '../grep.ts'
 import {
   labelFlags,
+  mapsAhead,
+  mapsFiles,
   parseFlags as parseRgFlags,
   walkFilter,
   filtersFiles,
@@ -118,13 +120,14 @@ function admitGrep(
  * always stays with the registered handler. */
 /**
  * Each operand's own stat, not following a link, asked ahead of the walks, at
- * most `OPERAND_CONCURRENCY` out at once, and answered in operand order as each
- * lands: the row, or the error the stat met. Mirrors Python's
- * `_operand_stats`.
+ * most `workers` out at once (one is asked as the last answer is taken), and
+ * answered in operand order as each lands: the row, or the error the stat met.
+ * Mirrors Python's `_operand_stats`.
  */
 function operandStats(
   paths: readonly PathSpec[],
   dispatch: DispatchFn,
+  workers: number,
   signal: AbortSignal | undefined,
 ): AsyncGenerator<FileStat | Error> {
   // eslint-disable-next-line @typescript-eslint/require-await
@@ -143,7 +146,7 @@ function operandStats(
         return err
       }
     },
-    OPERAND_CONCURRENCY,
+    workers,
     signal,
   )
 }
@@ -252,6 +255,7 @@ export async function runSearch(
       path,
       walked: haystack.spec === null,
       ...(haystack.stat === null ? {} : { stat: haystack.stat }),
+      mapped: haystack.mapped === true,
     }
     if (original === undefined && haystack.logical === undefined) return scope
     try {
@@ -388,23 +392,30 @@ export async function runSearch(
     // The operands' own stats go out ahead of the walks, each mount's beside
     // the others', and each walk waits only for its own; a search that stops at
     // its first match (-q) asks each only when it gets there, as it may never
-    // need the later ones.
+    // need the later ones, or when rg has to know it is a file to map the ones
+    // ahead of it.
     const ahead =
-      walks && paths.length > 1 && !stops
+      walks && paths.length > 1 && (rg !== null || !stops)
         ? operandStats(
             plain.flatMap((at) => paths[at] ?? []),
             dispatch,
+            stops ? 1 : OPERAND_CONCURRENCY,
             signal,
           )
         : null
     const asked = new Set(ahead === null ? [] : plain)
+    let turns = ahead
+    let mapped = rg?.mmap === true
     try {
+      // Standard input among them rules out mapping the rest.
+      if (ahead !== null && rg !== null && plain.length === paths.length)
+        [mapped, turns] = await mapsAhead(rg, paths.length, ahead, (row) => row)
       for (const [at, path] of paths.entries()) {
         if (!walks || isStdin(path)) {
           yield { path, walked: false }
           continue
         }
-        const next = ahead !== null && asked.has(at) ? await ahead.next() : undefined
+        const next = turns !== null && asked.has(at) ? await turns.next() : undefined
         const known = next === undefined || next.done === true ? undefined : next.value
         const mounts = mountView(files)
         const budget = rg?.listFiles === true ? undefined : new WalkBudget(path, mounts ?? null)
@@ -434,10 +445,12 @@ export async function runSearch(
             (grep !== null || !mounts?.isRoot(target.virtual))
               ? budget.chargeRead.bind(budget, target.virtual)
               : undefined
+          const lone = paths.length === 1 && !scope.walked
           yield {
             ...scope,
             walkRoot: path.virtual,
             ...(chargeWalkRead === undefined ? {} : { chargeWalkRead }),
+            mapped: rg !== null && lone ? mapsFiles(rg, [scope.stat]) : mapped,
           }
         }
       }
@@ -513,6 +526,8 @@ export async function runSearch(
           )
             local.with_filename = true
         }
+        if (rg !== null && scope.stat?.type === FileType.FILE && scope.mapped !== true)
+          local.no_mmap = true
         const [out, run] = await runNative(name, [scope.path], [...texts], local, {
           ...(scope.resolveHint === undefined ? {} : { resolveHint: scope.resolveHint }),
           ...(signal === undefined ? {} : { signal }),

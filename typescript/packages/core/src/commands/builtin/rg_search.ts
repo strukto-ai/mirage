@@ -105,6 +105,8 @@ export interface RgFlags {
   // ripgrep's compile limits in bytes, null (or unset) for its own.
   regexSizeLimit?: number | null
   dfaSizeLimit?: number | null
+  // --mmap or --no-mmap, null (or unset) when the line left ripgrep to pick.
+  mmap?: boolean | null
 }
 
 /**
@@ -300,7 +302,9 @@ export class Totals {
   add(tally: Tally, printed: number, elapsed: number): void {
     this.matches += tally.matches ?? 0
     this.matchedLines += tally.matchedLines ?? 0
-    this.withMatch += tally.selected ? 1 : 0
+    // A file left at a NUL counts here for the matches ahead of it.
+    const left = tally.skipped === true && (tally.matchedLines ?? 0) > 0
+    this.withMatch += tally.selected || left ? 1 : 0
     this.searched += 1
     this.printed += printed
     this.bytesSearched += tally.searched ?? 0

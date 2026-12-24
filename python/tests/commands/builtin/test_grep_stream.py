@@ -126,6 +126,107 @@ async def test_grep_lines_gnu_answers(line, stdout, stderr, status):
         ) == (stdout, stderr, status)
 
 
+async def binary_then_text() -> AsyncIterator[bytes]:
+    yield b"a\xff\na\n"
+    yield b"a\n"
+
+
+@pytest.mark.asyncio
+async def test_the_notice_waits_for_the_lines_ahead_of_it():
+    stream, _ = open_grep(stream_config(flags_of({}), "a", True))
+    io = IOResult(exit_code=1)
+    output = stream_input(binary_then_text(), stream, "f", False, io)
+    assert await anext(output) == b"a\n"
+    assert (io.stderr, io.exit_code) == (None, 0)
+    # A reader that stops there still hears it.
+    await output.aclose()
+    assert io.stderr == b"grep: f: binary file matches\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"),
+    [
+        (
+            "grep foo < f 2>&1; cat f | grep foo 2>&1; "
+            "cat f | grep foo |& cat; grep foo - < f 2>&1; grep foo f 2>&1",
+            "foo\ngrep: (standard input): binary file matches\nfoo\n"
+            "grep: (standard input): binary file matches\nfoo\n"
+            "grep: (standard input): binary file matches\nfoo\n"
+            "grep: (standard input): binary file matches\nfoo\n"
+            "grep: f: binary file matches\n",
+            "",
+            0,
+        ),
+        (
+            "cat f f t | grep foo - t 2>&1; "
+            "cat f | grep -n --label=x -H foo 2>&1; zgrep foo < f 2>&1",
+            "(standard input):foo\n(standard input):foo\n"
+            "(standard input):foo\n"
+            "grep: (standard input): binary file matches\nt:foo\nx:2:foo\n"
+            "grep: x: binary file matches\nfoo\n"
+            "grep: (standard input): binary file matches\n",
+            "",
+            0,
+        ),
+        (
+            "cat f | grep foo > out; cat out; cat f | grep foo 2>&1 | head -1",
+            "foo\nfoo\n",
+            "grep: (standard input): binary file matches\n",
+            0,
+        ),
+        (
+            "grep -E '*foo' t 2>&1; grep -E '*foo' < t 2>&1; "
+            "grep -E '*foo' < f 2>&1; grep -E '*foo' f t 2>&1",
+            "grep: warning: * at start of expression\nfoo\n"
+            "grep: warning: * at start of expression\nfoo\n"
+            "grep: warning: * at start of expression\nfoo\n"
+            "grep: (standard input): binary file matches\n"
+            "grep: warning: * at start of expression\nf:foo\n"
+            "grep: f: binary file matches\nt:foo\n",
+            "",
+            0,
+        ),
+        (
+            "grep -E '*zzz' f 2>&1; echo rc=$?; grep -qE '*foo' < t 2>&1; "
+            "echo rc=$?; cat f | grep -E '*foo' 2>&1 | head -1",
+            "grep: warning: * at start of expression\nrc=1\n"
+            "grep: warning: * at start of expression\nrc=0\n"
+            "grep: warning: * at start of expression\n",
+            "",
+            0,
+        ),
+        (
+            "printf 'foo\\0\\n' | grep -E '*foo' 2>&1; "
+            "printf 'foo\\0\\n' | grep -E '*foo' 2> e; cat e; "
+            "printf 'foo\\0\\n' | grep -E '*foo'",
+            "grep: warning: * at start of expression\n"
+            "grep: (standard input): binary file matches\n"
+            "grep: warning: * at start of expression\n"
+            "grep: (standard input): binary file matches\n",
+            "grep: warning: * at start of expression\n"
+            "grep: (standard input): binary file matches\n",
+            0,
+        ),
+    ],
+)
+async def test_grep_keeps_its_errors_in_place_among_its_lines(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU grep 3.11 (debian:stable-slim).
+    with Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        await ws.shell(
+            "cd /data; export LC_ALL=C.UTF-8; "
+            "printf 'caf\\351 foo\\nfoo\\n' > f; printf 'foo\\n' > t"
+        )
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+
+
 _ROWS = (b"hit first\n",) + (b"miss\n",) * 14 + (b"hit last\n",)
 # A shell writer may fill the pipe past the chunk its reader accepted.
 _PIPE_PULLS = 1 + CAPACITY // CHUNK_SIZE

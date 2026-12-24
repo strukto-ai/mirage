@@ -117,7 +117,7 @@ async def test_streaming_preserves_byte_offsets_and_settles_counts() -> None:
     chunks = [
         chunk
         async for chunk in stream_haystack(
-            source(), program, f, "f", None, tally, True, False
+            source(), program, f, "f", None, tally, True, "file"
         )
     ]
     assert b"".join(chunks) == b"1:65538:needle\n2:65545:needle\n"
@@ -150,7 +150,7 @@ async def test_stopped_search_closes_source_before_the_next_chunk(
     chunks = [
         chunk
         async for chunk in stream_haystack(
-            source(), program, f, "f", None, tally, not binary, False
+            source(), program, f, "f", None, tally, not binary, "file"
         )
     ]
     assert b"".join(chunks) == b""
@@ -178,7 +178,7 @@ async def test_unused_capture_groups_do_not_block_an_ordinary_search(
     chunks = [
         chunk
         async for chunk in stream_haystack(
-            source(), program, f, "f", None, tally, True, False
+            source(), program, f, "f", None, tally, True, "file"
         )
     ]
     assert b"".join(chunks) == (b"" if quiet else data)
@@ -214,7 +214,7 @@ async def test_empty_progress_settles_final_counts_without_repeated_metadata(
     output = [
         chunk
         async for chunk in stream_haystack(
-            source(), program, f, "f", None, tally, True, False
+            source(), program, f, "f", None, tally, True, "file"
         )
     ]
     assert output == []
@@ -247,7 +247,7 @@ async def test_final_count_settles_once_per_file(
         output = [
             chunk
             async for chunk in stream_haystack(
-                source(), program, f, name, name, tally, False, False
+                source(), program, f, name, name, tally, False, "file"
             )
         ]
         assert b"".join(output) == f"{name}:2\n".encode()
@@ -271,7 +271,7 @@ async def test_closing_after_visible_output_keeps_current_tally() -> None:
             closed = True
 
     output = stream_haystack(
-        source(), program, f, "f", None, tally, True, False
+        source(), program, f, "f", None, tally, True, "file"
     )
     assert await anext(output) == b"needle\n"
     assert tally.selected
@@ -299,7 +299,7 @@ async def test_a_chunks_output_is_handed_on_in_few_pieces() -> None:
     pieces = [
         chunk
         async for chunk in stream_haystack(
-            source(), program, f, "f", None, tally, True, False
+            source(), program, f, "f", None, tally, True, "file"
         )
     ]
     assert b"".join(pieces) == data + b"needle\n"
@@ -337,7 +337,7 @@ async def test_every_pull_of_the_input_spends_the_yield_budget(
     pieces = [
         chunk
         async for chunk in stream_haystack(
-            source(), program, f, "f", None, tally, True, False
+            source(), program, f, "f", None, tally, True, "file"
         )
     ]
     assert b"".join(pieces) == b"needle\n"

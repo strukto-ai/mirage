@@ -62,6 +62,8 @@ from mirage.commands.builtin.generic.rg import (
     is_implicit_cwd,
     json_summary,
     label_flags,
+    maps_ahead,
+    maps_files,
     rg_type_listing,
     runs_parallel,
     sort_haystacks,
@@ -174,15 +176,17 @@ def _admit_grep(
 
 
 def _operand_stats(
-    paths: list[PathSpec], dispatch: DispatchFn
+    paths: list[PathSpec], dispatch: DispatchFn, workers: int
 ) -> AsyncGenerator[FileStat | OSError, None]:
     """Each operand's own stat, not following a link, asked ahead of the
-    walks, at most ``OPERAND_CONCURRENCY`` out at once, and answered in
-    operand order as each lands: the row, or the error the stat met.
+    walks, at most ``workers`` out at once, and answered in operand order
+    as each lands: the row, or the error the stat met.
 
     Args:
         paths (list[PathSpec]): the operands.
         dispatch (DispatchFn): the command's dispatcher.
+        workers (int): how many are asked together; one is asked as the
+            last answer is taken.
     """
 
     async def stat_of(path: PathSpec) -> FileStat | OSError:
@@ -196,7 +200,7 @@ def _operand_stats(
         for path in paths:
             yield path
 
-    return bounded_map_stream(asked(), stat_of, OPERAND_CONCURRENCY)
+    return bounded_map_stream(asked(), stat_of, workers)
 
 
 async def run_search(
@@ -361,6 +365,7 @@ async def run_search(
             haystack.spec is None,
             haystack.stat,
             resolve_hint=hint,
+            mapped=haystack.mapped,
         )
 
     async def planned_scopes(
@@ -515,21 +520,37 @@ async def run_search(
         # The operands' own stats go out ahead of the walks, each mount's
         # beside the others', and each walk waits only for its own; a search
         # that stops at its first match (-q) asks each only when it gets
-        # there, as it may never need the later ones.
+        # there, as it may never need the later ones, or when rg has to
+        # know it is a file to map the ones ahead of it.
         ahead = (
-            _operand_stats([paths[at] for at in plain], dispatch)
-            if walks and len(paths) > 1 and not stops
+            _operand_stats(
+                [paths[at] for at in plain],
+                dispatch,
+                1 if stops else OPERAND_CONCURRENCY,
+            )
+            if walks and len(paths) > 1 and (rg is not None or not stops)
             else None
         )
         asked = set(plain) if ahead is not None else set()
+        turns = ahead
+        mapped = rg is not None and rg.mmap is True
         try:
+            # Standard input among them rules out mapping the rest.
+            if (
+                ahead is not None
+                and rg is not None
+                and len(plain) == len(paths)
+            ):
+                mapped, turns = await maps_ahead(
+                    rg, len(paths), ahead, lambda row: row
+                )
             for at, path in enumerate(paths):
                 if not walks:
                     yield OwnedScope(path)
                     continue
                 known = (
-                    await anext(ahead)
-                    if ahead is not None and at in asked
+                    await anext(turns)
+                    if turns is not None and at in asked
                     else None
                 )
                 budget = (
@@ -573,14 +594,19 @@ async def run_search(
                             )
                             else None
                         )
+                        lone = len(paths) == 1 and not scope.walked
                         yield replace(
                             scope,
                             walk_root=path.virtual,
                             charge_walk_read=charge,
+                            mapped=maps_files(rg, [info])
+                            if rg is not None and lone
+                            else mapped,
                         )
         finally:
-            if ahead is not None:
-                await ahead.aclose()
+            for stream in (turns, ahead):
+                if stream is not None:
+                    await stream.aclose()
 
     footed = (
         rg is not None and not rg.list_files and (rg.stats or json_summary(rg))
@@ -674,6 +700,13 @@ async def run_search(
                         )
                     ):
                         local["with_filename"] = True
+                if (
+                    rg is not None
+                    and scope.stat is not None
+                    and scope.stat.type == FileType.FILE
+                    and not scope.mapped
+                ):
+                    local["no_mmap"] = True
                 out, run = await context.run_native(
                     name,
                     [scope.path],

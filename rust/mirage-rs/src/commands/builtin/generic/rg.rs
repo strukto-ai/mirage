@@ -1,12 +1,14 @@
 // Adapted from grep-searcher 0.1.14, grep-printer 0.2.2, and grep-matcher 0.1.7.
 // https://github.com/BurntSushi/ripgrep/tree/14.1.1/crates
 // Licensed under MIT. See licenses/third_party/ripgrep.txt.
+use std::borrow::{Borrow, Cow};
 use std::collections::VecDeque;
 use std::ops::{Deref, Range};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::commands::builtin::rg_input::{BLOCK, Binary, Haystack, Origin};
 use crate::commands::builtin::rg_matcher::{
     CaptureRequirement, LineFinder, Matches, NextLine, Options, Program, Search, line_start,
 };
@@ -201,6 +203,15 @@ impl Config {
     fn context(&self) -> bool {
         !self.summary() && !self.passthru && (self.context_before > 0 || self.context_after > 0)
     }
+    /// The wider of the two contexts, none where none is printed.
+    fn widest_context(&self) -> usize {
+        let after = usize::try_from(self.context_after).unwrap_or(usize::MAX);
+        if self.context() {
+            self.context_before.max(after)
+        } else {
+            0
+        }
+    }
     fn summary(&self) -> bool {
         self.quiet
             || self.count_only
@@ -208,8 +219,15 @@ impl Config {
             || self.files_only
             || self.files_without_match
     }
+    /// Whether every match is counted: for --stats, and for --json, which a
+    /// count or a listing takes the place of.
     fn counts(&self) -> bool {
-        self.stats || self.json
+        self.stats
+            || self.json
+                && !(self.count_only
+                    || self.count_matches
+                    || self.files_only
+                    || self.files_without_match)
     }
     fn granular(&self) -> bool {
         self.column || self.vimgrep || self.replace.is_some() || self.only_matching
@@ -246,10 +264,10 @@ struct Begin {
     name: Vec<u8>,
     #[serde(deserialize_with = "crate::latin1_opt")]
     label: Option<Vec<u8>>,
-    binary_mode: String,
+    binary_mode: Binary,
     #[serde(default = "auto_encoding")]
     encoding: String,
-    pipe: bool,
+    origin: Origin,
     /// The input's size where the host knows it: a multiline search makes
     /// its haystack that big at the first read.
     size: Option<u64>,
@@ -292,6 +310,13 @@ type OwnedRecord = Record<Vec<u8>, Matches>;
 impl<D, M> Record<D, M> {
     fn hit(&self, invert: bool) -> bool {
         self.matched != invert
+    }
+}
+
+impl<D: Borrow<Vec<u8>>, M> Record<D, M> {
+    /// The line's own bytes, its ending among them.
+    fn line(&self) -> &[u8] {
+        &self.data.borrow()[self.content.start..self.full_end]
     }
 }
 
@@ -2055,9 +2080,47 @@ impl Multi {
         self.stage = 2;
         true
     }
+    /// Look through `lines`, which a summary counts, for a NUL, and say
+    /// whether it ends the search: that of a walked file, which ripgrep then
+    /// prints no count or listing for.
+    fn quits(&self, lines: Range<usize>, binary: Binary, tally: &mut Tally) -> bool {
+        if binary == Binary::Text || lines.is_empty() {
+            return false;
+        }
+        if tally.nul.is_none() {
+            let start = self.lines.get(lines.start).start;
+            let end = self.lines.get(lines.end - 1).full_end;
+            let nul = memchr::memchr(0, &self.data[start..end]);
+            tally.nul = nul.map(|at| (start + at) as u64);
+        }
+        tally.skipped = tally.nul.is_some() && binary == Binary::Quit;
+        tally.skipped
+    }
+
+    /// The first line past the regions counted so far.
+    fn uncounted(&self) -> usize {
+        let last = self.summary_at.checked_sub(1);
+        last.map_or(0, |at| self.regions[at].last + 1)
+    }
+
+    /// Count the lines and matches of `region`, or one line that has none.
+    fn tally(&self, region: Option<Region>, tally: &mut Tally) {
+        let Some(region) = region else {
+            tally.matched_lines += 1;
+            return;
+        };
+        let omitted = self
+            .matches
+            .get(region.to.saturating_sub(1))
+            .is_some_and(|m| m.start == self.data.len() && m.end == m.start);
+        tally.matched_lines += (region.last - region.first + 1) as u64;
+        tally.matches += (region.to - region.from - usize::from(omitted)) as u64;
+    }
+
     fn count(
         &mut self,
         config: &Config,
+        binary: Binary,
         tally: &mut Tally,
         count: &mut u64,
         budget: &mut usize,
@@ -2071,29 +2134,44 @@ impl Multi {
             .max_count
             .and_then(|n| usize::try_from(n).ok())
             .unwrap_or(usize::MAX);
+        // A listing ends at the first match, whose lines are looked through.
+        let lists = (config.quiet || config.files_only) && !config.counts();
         while self.summary_at < self.regions.len() && *budget > 0 {
             let region = self.regions[self.summary_at];
-            self.covered += region.last - region.first + 1;
-            if !config.invert
+            let kept = !config.invert
                 && (if config.summary() && !config.record_context {
                     tally.matches < limit as u64
                 } else {
                     self.summary_at < limit
-                })
-            {
+                });
+            let lines = if config.invert {
+                self.uncounted()..region.first
+            } else if kept && !(lists && self.kept > 0) {
+                region.first..region.last + 1
+            } else {
+                0..0
+            };
+            if config.summary() && self.quits(lines, binary, tally) {
+                return true;
+            }
+            self.covered += region.last - region.first + 1;
+            if kept {
                 self.kept += 1;
-                tally.matched_lines += (region.last - region.first + 1) as u64;
-                let omitted = self
-                    .matches
-                    .get(region.to.saturating_sub(1))
-                    .is_some_and(|m| m.start == self.data.len() && m.end == m.start);
-                tally.matches += (region.to - region.from - usize::from(omitted)) as u64;
+                self.tally(Some(region), tally);
             }
             self.summary_at += 1;
             *budget -= 1;
         }
         if self.summary_at < self.regions.len() {
             return false;
+        }
+        let rest = if config.invert && config.summary() {
+            self.uncounted()..self.lines.len()
+        } else {
+            0..0
+        };
+        if self.quits(rest, binary, tally) {
+            return true;
         }
         let units = if config.invert {
             self.lines.len().saturating_sub(self.covered)
@@ -2104,8 +2182,9 @@ impl Multi {
             self.kept = units.min(limit);
         }
         self.remaining = self.kept;
-        tally.selected = self.kept > 0
-            && (config.record_context || !config.summary() || config.invert || tally.matches > 0);
+        // A summary counts the matches in the lines, which -v leaves none.
+        tally.selected =
+            self.kept > 0 && (config.record_context || !config.summary() || tally.matches > 0);
         if config.invert {
             tally.matched_lines = self.kept as u64;
         }
@@ -2150,7 +2229,12 @@ struct Input {
     name: Arc<Vec<u8>>,
     label: Option<Vec<u8>>,
     notice_label: Option<Vec<u8>>,
-    binary_converted: bool,
+    binary: Binary,
+    /// The input is searched as a slice (`Haystack`), so a line is looked
+    /// through for a NUL as it is printed.
+    slice: bool,
+    /// Where ripgrep's buffer starts in the read being searched.
+    start: u64,
     tally: Tally,
     pending: Buffer<u8>,
     queued: VecDeque<u8>,
@@ -2181,7 +2265,11 @@ struct Input {
     jobs: VecDeque<Job>,
     pieces: VecDeque<Piece>,
     after: u64,
+    /// The last line printed, and where it ends.
     last_printed: Option<u64>,
+    printed: u64,
+    /// Where the last line that counted as a match ends.
+    matched: u64,
     stop_seen: bool,
     stop_armed: bool,
     finishing: bool,
@@ -2269,7 +2357,9 @@ impl Input {
             } else {
                 begin.label
             },
-            binary_converted: false,
+            binary: begin.binary_mode,
+            slice: false,
+            start: 0,
             tally: Tally::default(),
             pending: Buffer::new(),
             queued: VecDeque::new(),
@@ -2295,6 +2385,8 @@ impl Input {
             pieces: VecDeque::new(),
             after: 0,
             last_printed: None,
+            printed: 0,
+            matched: 0,
             stop_seen: false,
             stop_armed: false,
             finishing: false,
@@ -2432,7 +2524,7 @@ impl Input {
         }
         let lines = &pending[..window];
         let found = program.next_line(finder, lines, terminator, budget);
-        if config.counts_lines() {
+        if config.counts_lines() && !(self.slice && self.binary == Binary::Quit) {
             let (used, hits) = count_lines(program, finder, lines, terminator, found, budget);
             if used > 0 {
                 let lines = self.advance(used, terminator);
@@ -2558,16 +2650,6 @@ impl Input {
             && self.queued.is_empty()
     }
 
-    /// Take a whole read as the pending bytes when nothing is held, so a
-    /// file the haystack held whole to its first newline is not held twice.
-    fn adopt(&mut self, data: &mut Vec<u8>) -> bool {
-        let fresh = self.fresh();
-        if fresh {
-            self.pending.values = std::mem::take(data);
-        }
-        fresh
-    }
-
     fn append(&mut self, input: &[u8]) {
         if self.fresh() {
             self.pending.values = input.to_vec();
@@ -2623,9 +2705,13 @@ impl Input {
             out.extend_from_slice(label);
             out.extend_from_slice(b": ");
         }
+        let said = match self.binary {
+            Binary::Quit => "WARNING: stopped searching binary file after match",
+            _ => "binary file matches",
+        };
         out.extend_from_slice(
             format!(
-                "binary file matches (found \"\\0\" byte around offset {})\n",
+                "{said} (found \"\\0\" byte around offset {})\n",
                 self.tally.nul.unwrap_or(0)
             )
             .as_bytes(),
@@ -2648,12 +2734,8 @@ impl Input {
             return;
         }
         self.finalized = true;
-        if let Some(offset) = self.tally.nul {
-            self.tally.searched = if self.tally.skipped && !config.multiline {
-                0
-            } else {
-                offset
-            };
+        if let Some(offset) = self.tally.nul.filter(|_| self.slice) {
+            self.tally.searched = self.tally.searched.min(offset);
         }
         if config.max_count == Some(0) || self.tally.skipped || self.tally.error.is_some() {
             return;
@@ -2661,10 +2743,6 @@ impl Input {
         if config.files_only || config.files_without_match || config.quiet {
             self.listed(config);
         } else if config.count_only || config.count_matches {
-            if config.multiline && !config.record_context && config.invert {
-                self.tally.selected = false;
-                return;
-            }
             if self.tally.selected || config.include_zero {
                 let mut head = Vec::new();
                 if let Some(label) = &self.label {
@@ -2675,6 +2753,9 @@ impl Input {
                 head.extend_from_slice(config.end());
                 self.pieces.push_back(Piece::bytes(head));
             }
+        } else if self.tally.selected && self.tally.nul.is_some() && !config.json {
+            self.tally.binary = self.last_printed.is_none();
+            self.pieces.push_back(Piece::bytes(self.notice()));
         }
     }
     /// Whether every -o piece of `record`, each with the most its head and
@@ -2726,7 +2807,7 @@ impl Input {
             out.extend_from_slice(config.end());
         }
         *budget -= out.len() - before;
-        self.last_printed = Some(record.number);
+        self.mark(record);
     }
 
     /// Write `record` replaced as `template` replaces it, the line or each
@@ -2785,7 +2866,7 @@ impl Input {
         }
         let work = template.work(record.found.len()).unwrap_or(0);
         *budget -= (out.len() - before).max(work);
-        self.last_printed = Some(record.number);
+        self.mark(record);
     }
 
     /// Whether `record` replaced as `template` replaces it, with the most
@@ -2840,8 +2921,138 @@ impl Input {
             Some(record)
         }
     }
-    fn schedule(&mut self, record: Record, selected: bool) {
+    /// The separator between two groups, where lines lie between the last
+    /// one printed and the group of the line `number` selects.
+    fn separate(&mut self, number: u64, config: &Config) {
+        let first = self.before.front().map_or(number, |record| record.number);
+        if self.last_printed.is_some_and(|last| first > last + 1)
+            && let Some(separator) = &config.context_separator
+        {
+            let mut out = separator.clone();
+            out.extend_from_slice(config.end());
+            self.pieces.push_back(Piece::bytes(out));
+        }
+    }
+
+    /// Whether a NUL is known, or looked for in what is printed.
+    fn guarded(&self) -> bool {
+        self.binary != Binary::Text && (self.slice || self.tally.nul.is_some())
+    }
+
+    /// Whether `line` is printed on its own and holds no NUL, as nearly
+    /// every one is.
+    fn clean(&self, line: &[u8]) -> bool {
+        self.tally.nul.is_none() && self.before.is_empty() && memchr::memchr(0, line).is_none()
+    }
+
+    /// End the search where a NUL keeps `line`, next to be printed, from the
+    /// output, and say whether it still counts as a match; None prints it.
+    ///
+    /// ripgrep prints the lines ahead of a match first. One of them a NUL
+    /// hides ends the search before the match is counted, so a file may end
+    /// with no match, and no notice, after some of its lines.
+    #[inline(never)]
+    fn hidden(
+        &mut self,
+        line: &[u8],
+        offset: u64,
+        number: u64,
+        selected: bool,
+        config: &Config,
+    ) -> Option<bool> {
+        let mut nul = self.tally.nul;
+        let quits = self.binary == Binary::Quit;
+        let mut hides = |line: &[u8], offset: u64| {
+            if nul.is_none() {
+                nul = memchr::memchr(0, line).map(|at| offset + at as u64);
+            }
+            nul.is_some() && (quits || !config.json)
+        };
+        let ahead = if selected {
+            let mut before = self.before.iter();
+            before.position(|record| hides(record.line(), record.offset))
+        } else {
+            None
+        };
+        let hidden = ahead.is_some() || hides(line, offset);
+        self.tally.nul = nul;
+        if !hidden {
+            return None;
+        }
+        self.done = true;
+        let counted = selected && ahead.is_none() && !quits;
+        if config.context() && (counted || !self.before.is_empty()) {
+            self.separate(number, config);
+        }
+        if let Some(at) = ahead {
+            self.before.truncate(at);
+        }
+        if selected && let Some(last) = self.before.pop_back() {
+            self.ready = Some(Job::Line(LineJob::new(last, false)));
+        }
+        Some(counted)
+    }
+
+    /// How far ripgrep says it searched where the search ended early: a
+    /// slice to the end of its last match, or of the line it was at where
+    /// each is searched alone, and none of the read of a file it reads.
+    /// Under --invert-match it has found the next match by then, which lies
+    /// past a NUL that ends the search.
+    fn reached(&self, config: &Config) -> u64 {
+        if !self.slice {
+            return self.start;
+        }
+        let searched = self.tally.searched;
+        let alone = config.passthru
+            || config.stop_on_nonmatch && self.stop_seen
+            || config.null_data
+            || config.pcre;
+        if config.invert && !alone && searched > 0 {
+            self.tally.nul.unwrap_or(searched)
+        } else if config.multiline || alone {
+            searched
+        } else {
+            self.matched
+        }
+    }
+
+    /// Look through a line of a slice that counts toward a summary for a
+    /// NUL, and say whether it ends the search: that of a walked file, which
+    /// ripgrep then prints no count or listing for.
+    fn quits(&mut self, line: &[u8], offset: u64) -> bool {
+        if self.tally.nul.is_none() {
+            self.tally.nul = memchr::memchr(0, line).map(|at| offset + at as u64);
+        }
+        if self.tally.nul.is_none() || self.binary != Binary::Quit {
+            return false;
+        }
+        self.matched = self.offset;
+        self.tally.skipped = true;
+        self.tally.selected = false;
+        self.done = true;
+        true
+    }
+
+    /// Count a selected line that holds `found` matches.
+    fn select(&mut self, found: usize, config: &Config) {
+        self.matched = self.offset;
+        self.selected += 1;
+        self.tally.selected = true;
+        if config.counts() {
+            self.tally.matched_lines += 1;
+            if !config.invert {
+                self.tally.matches += found as u64;
+            }
+        }
+    }
+
+    fn mark<D, M>(&mut self, record: &Record<D, M>) {
         self.last_printed = Some(record.number);
+        self.printed = record.offset + (record.full_end - record.content.start) as u64;
+    }
+
+    fn schedule(&mut self, record: Record, selected: bool) {
+        self.mark(&record);
         self.jobs
             .push_back(Job::Line(LineJob::new(record, selected)));
         debug_assert!(self.jobs.len() <= 2);
@@ -2854,8 +3065,17 @@ impl Input {
         budget: &mut usize,
     ) -> Option<OwnedRecord> {
         let hit = record.hit(config.invert);
+        if hit
+            && config.summary()
+            && self.slice
+            && self.binary != Binary::Text
+            && self.quits(record.line(), record.offset)
+        {
+            return Some(record);
+        }
         if config.quiet || config.files_only || config.files_without_match {
             if hit {
+                self.matched = self.offset;
                 self.tally.selected = true;
                 if config.counts() {
                     self.tally.matched_lines += 1;
@@ -2872,7 +3092,22 @@ impl Input {
             }
             return Some(record);
         }
-        if self.binary_converted && !hit && !config.count_only && !config.count_matches {
+        let selecting = config.max_count.is_none_or(|n| self.selected < n);
+        if self.guarded()
+            && !config.summary()
+            && (hit && selecting || config.passthru || self.after > 0)
+            && !self.clean(record.line())
+            && let Some(counted) = self.hidden(
+                record.line(),
+                record.offset,
+                record.number,
+                hit && selecting,
+                config,
+            )
+        {
+            if counted {
+                self.select(record.found.len(), config);
+            }
             return Some(record);
         }
         if !hit && self.stop_armed {
@@ -2898,20 +3133,12 @@ impl Input {
             self.stop_armed = true;
             return self.hold(record, config);
         }
-        let selecting = config.max_count.is_none_or(|n| self.selected < n);
         let unused = if hit && selecting {
             self.stop_seen = true;
             if config.stop_on_nonmatch && (!config.invert || config.passthru) {
                 self.stop_armed = true;
             }
-            self.selected += 1;
-            self.tally.selected = true;
-            if config.counts() {
-                self.tally.matched_lines += 1;
-                if !config.invert {
-                    self.tally.matches += record.found.len() as u64;
-                }
-            }
+            self.select(record.found.len(), config);
             if config.count_only || config.count_matches {
                 self.count += if !config.invert && (config.count_matches || config.only_matching) {
                     record.found.len() as u64
@@ -2920,11 +3147,6 @@ impl Input {
                 } else {
                     1
                 };
-                Some(record)
-            } else if self.binary_converted {
-                self.tally.binary = true;
-                self.pieces.push_back(Piece::bytes(self.notice()));
-                self.done = true;
                 Some(record)
             } else if !config.context()
                 && !config.granular()
@@ -2949,7 +3171,7 @@ impl Input {
                     out.extend_from_slice(config.end());
                 }
                 *budget -= out.len() - before;
-                self.last_printed = Some(record.number);
+                self.mark(&record);
                 Some(record)
             } else if config.only_matching
                 && !config.context()
@@ -2979,14 +3201,7 @@ impl Input {
                 self.write_replaced(template, &record, config, out, budget);
                 Some(record)
             } else if config.context() {
-                let first = self.before.front().map_or(record.number, |r| r.number);
-                if self.last_printed.is_some_and(|last| first > last + 1) {
-                    if let Some(separator) = &config.context_separator {
-                        let mut out = separator.clone();
-                        out.extend_from_slice(config.end());
-                        self.pieces.push_back(Piece::bytes(out));
-                    }
-                }
+                self.separate(record.number, config);
                 self.ready = Some(Job::Line(LineJob::new(record.share(), true)));
                 self.after = config.context_after;
                 None
@@ -3003,6 +3218,9 @@ impl Input {
             None
         } else if self.after > 0 {
             self.after -= 1;
+            if hit {
+                self.matched = self.offset;
+            }
             self.schedule(record.share(), hit);
             None
         } else {
@@ -3016,7 +3234,7 @@ impl Input {
 }
 
 struct Rg {
-    haystack: Option<crate::commands::builtin::rg_input::Haystack>,
+    haystack: Option<Haystack>,
     ending: bool,
     config: Config,
     program: Program,
@@ -3193,32 +3411,29 @@ impl Rg {
                 .ok_or_else(|| StreamError::new("rg stream fed before begin"))?;
             let state = self.input.as_mut().expect("haystack has an input");
             if !state.done {
-                if let Some(read) = source.ready.front_mut() {
-                    state.tally.nul = read.nul;
-                    state.tally.skipped = read.skipped;
-                    state.binary_converted = read.converted;
-                    state.done = read.skipped;
-                    if self.config.multiline {
-                        let data = std::mem::take(&mut read.data);
-                        source.ready.pop_front();
-                        if !data.is_empty() {
-                            state.reads.push_back(data);
-                        }
-                    } else {
-                        if read.position != 0 || !state.adopt(&mut read.data) {
-                            let end = read.data.len().min(read.position + 64 * 1024);
-                            state.append(&read.data[read.position..end]);
-                            read.position = end;
-                        }
-                        if read.position == read.data.len() {
-                            source.retire();
-                        }
-                    }
-                } else if source.stopped {
+                let opened = source.open(state.printed);
+                state.tally.nul = state.tally.nul.or(source.nul);
+                state.slice = source.slice();
+                state.start = source.start;
+                if source.stopped {
+                    // ripgrep then prints no count or listing for the file.
+                    state.tally.skipped = source.untouched() || self.config.summary();
+                    state.tally.selected &= !state.tally.skipped;
+                    state.done = true;
                     self.ending = true;
+                } else if opened && self.config.multiline {
+                    source.hand(usize::MAX, |read| state.reads.push_back(read.into_owned()));
+                } else if opened {
+                    let limit = if state.fresh() { usize::MAX } else { BLOCK };
+                    source.hand(limit, |read| match read {
+                        // A file held whole to its first newline is not
+                        // held twice.
+                        Cow::Owned(read) => state.pending.values = read,
+                        Cow::Borrowed(read) => state.append(read),
+                    });
                 }
             }
-            if self.ending && (state.done || source.ready.is_empty()) {
+            if self.ending && (state.done || source.is_empty()) {
                 state.finishing = true;
             }
         }
@@ -3271,10 +3486,12 @@ impl Rg {
                 continue;
             }
             if let Some(job) = input.ready.take() {
-                input.last_printed = Some(match &job {
-                    Job::Line(line) => line.record.number,
-                    Job::Region(region) => region.region.last as u64 + 1,
-                });
+                match &job {
+                    Job::Line(line) => input.mark(&line.record),
+                    Job::Region(region) => {
+                        input.last_printed = Some(region.region.last as u64 + 1);
+                    }
+                }
                 input.jobs.push_back(job);
                 budget -= 1;
                 continue;
@@ -3285,7 +3502,8 @@ impl Rg {
                 continue;
             }
             if input.done {
-                if input.finishing {
+                if input.finishing && !input.finalized {
+                    input.tally.searched = input.reached(config);
                     input.finalize(config);
                 }
                 break;
@@ -3358,25 +3576,30 @@ impl Rg {
                 input.scratch = Some(search);
                 continue;
             }
+            let guarded = input.guarded();
             if let Some(multi) = input.multi.as_mut() {
                 if !multi.prepare(config, &mut budget) {
                     break;
                 }
                 if multi.stage == 2 {
-                    if !multi.count(config, &mut input.tally, &mut input.count, &mut budget) {
+                    if !multi.count(
+                        config,
+                        input.binary,
+                        &mut input.tally,
+                        &mut input.count,
+                        &mut budget,
+                    ) {
                         break;
                     }
                     if config.summary() {
                         input.done = true;
                         continue;
                     }
-                    if input.binary_converted {
-                        if input.tally.selected {
-                            input.tally.binary = true;
-                            input.pieces.push_back(Piece::bytes(input.notice()));
-                        }
-                        input.done = true;
-                        continue;
+                    if guarded {
+                        // A line counts as it is printed, not before.
+                        input.tally.selected = false;
+                        input.tally.matches = 0;
+                        input.tally.matched_lines = 0;
                     }
                 }
                 if multi.plan_at >= multi.lines.len() {
@@ -3432,25 +3655,32 @@ impl Rg {
                     }
                 }
                 multi.plan_at += 1;
+                let printed = match region.filter(|_| selected && !config.record_context) {
+                    Some(region) => line.start..multi.lines.get(region.last).full_end,
+                    None => line.start..line.full_end,
+                };
+                let hidden = if guarded && (selected || config.passthru || input.after > 0) {
+                    let data = multi.data.clone();
+                    let (line, number) = (&data[printed], record.number);
+                    input.hidden(line, record.offset, number, selected, config)
+                } else {
+                    None
+                };
+                let multi = input.multi.as_mut().expect("a haystack is planned");
+                if hidden.unwrap_or(selected) {
+                    input.tally.selected = true;
+                    let past = config
+                        .max_count
+                        .is_some_and(|limit| input.selected >= limit);
+                    if config.counts() && (guarded || past) {
+                        multi.tally(region.filter(|_| !config.invert), &mut input.tally);
+                    }
+                }
+                if hidden.is_some() {
+                    continue;
+                }
                 if selected {
                     input.selected += 1;
-                    if config.counts()
-                        && config.max_count.is_some_and(|limit| input.selected > limit)
-                    {
-                        if let Some(region) = region.filter(|_| !config.invert) {
-                            input.tally.matched_lines += (region.last - region.first + 1) as u64;
-                            let omitted = multi
-                                .matches
-                                .get(region.to.saturating_sub(1))
-                                .is_some_and(|mat| {
-                                    mat.start == multi.data.len() && mat.end == mat.start
-                                });
-                            input.tally.matches +=
-                                (region.to - region.from - usize::from(omitted)) as u64;
-                        } else {
-                            input.tally.matched_lines += 1;
-                        }
-                    }
                     if config.context() {
                         let first = input.before.front().map_or(record.number, |r| r.number);
                         if input.last_printed.is_some_and(|last| first > last + 1) {
@@ -3523,7 +3753,9 @@ impl Rg {
                 if input.finishing {
                     let data = std::mem::take(&mut input.gathered);
                     input.tally.searched = data.len() as u64;
-                    input.search = Some(input.search_of(program, data, true));
+                    let mut search = input.search_of(program, data, true);
+                    search.line_end = config.invert.then(|| config.terminator());
+                    input.search = Some(search);
                     continue;
                 }
                 break;
@@ -3620,10 +3852,12 @@ impl Rg {
 impl Stream for Rg {
     fn begin(&mut self, config: &[u8]) -> Result<(), StreamError> {
         let begin: Begin = parse_config(config)?;
-        self.haystack = Some(crate::commands::builtin::rg_input::Haystack::new(
-            &begin.binary_mode,
+        self.haystack = Some(Haystack::new(
+            begin.binary_mode,
             &begin.encoding,
-            begin.pipe,
+            begin.origin,
+            self.config.multiline,
+            self.config.widest_context(),
         )?);
         self.ending = false;
         // The last input's finished search carries its automata's states
@@ -3680,9 +3914,10 @@ impl Stream for Rg {
         self.search_busy()
             || self.input.as_ref().is_some_and(|state| {
                 !state.done
-                    && self.haystack.as_ref().is_some_and(|source| {
-                        !source.ready.is_empty() || source.stopped && !state.finalized
-                    })
+                    && self
+                        .haystack
+                        .as_ref()
+                        .is_some_and(|source| source.opens(state.printed) > 0)
                     || self.ending && !state.finalized
             })
     }
@@ -5467,29 +5702,343 @@ mod tests {
         assert_eq!(record["data"]["submatches"][0]["start"], 1);
     }
 
+    /// What rg prints for a file, a line of dots standing for one of
+    /// `filler`, whether it matched, and how far it says it searched.
+    fn searched(data: &[u8], config: &Value, mode: &str, origin: &str) -> (String, bool, u64) {
+        let mut stream = open(&serde_json::to_vec(config).unwrap()).unwrap();
+        let begin = json!({"name": "f", "binary_mode": mode, "origin": origin});
+        stream.begin(&serde_json::to_vec(&begin).unwrap()).unwrap();
+        let mut out = Vec::new();
+        for chunk in data.chunks(10_000) {
+            stream.feed(chunk, &mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+        }
+        stream.finish(&mut out).unwrap();
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        let mut tally = Vec::new();
+        stream.metadata(&mut tally);
+        let tally: Value = serde_json::from_slice(&tally).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        (
+            out.replace(&".".repeat(79), "."),
+            stream.status() == 0,
+            tally["searched"].as_u64().unwrap(),
+        )
+    }
+
+    fn print_binary(data: &[u8], config: &Value, mode: &str, origin: &str) -> (String, bool) {
+        let (out, matched, _) = searched(data, config, mode, origin);
+        (out, matched)
+    }
+
+    fn filler() -> Vec<u8> {
+        [vec![b'.'; 79], b"\n".to_vec()].concat().repeat(900)
+    }
+
+    fn found(nul: usize) -> String {
+        format!("binary file matches (found \"\\0\" byte around offset {nul})\n")
+    }
+
     #[test]
-    fn converted_binary_suppresses_passthru_nonmatching_lines() {
-        for (data, expected) in [
+    fn a_nul_hides_the_line_ahead_of_a_match_and_the_match_behind_it() {
+        let (none, some) = (|| (String::new(), false), |nul| (found(nul), true));
+        // The file, then what it prints mapped and read.
+        for (data, context, mapped, read) in [
+            (&b"one\nfoo \0\n"[..], json!({}), some(8), some(8)),
             (
-                b"before\nneedle\0tail\n".as_slice(),
-                b"binary file matches (found \"\\0\" byte around offset 13)\n".as_slice(),
+                b"one\nfoo \0\n",
+                json!({"context_after": 1}),
+                some(8),
+                some(8),
             ),
-            (b"before\nafter\0".as_slice(), b"".as_slice()),
+            (
+                b"one\nfoo \0\n",
+                json!({"context_before": 1}),
+                none(),
+                none(),
+            ),
+            (b"one\nfoo \0\n", json!({"passthru": true}), none(), none()),
+            (b"foo \0\n", json!({"context_before": 1}), some(4), some(4)),
+            (b"foo \0\n", json!({"passthru": true}), some(4), some(4)),
+            // Read, the NUL ends a line ahead of the match.
+            (b"x\0 foo\n", json!({}), some(1), some(1)),
+            (b"x\0 foo\n", json!({"context_before": 1}), some(1), none()),
+            (b"x\0 foo\n", json!({"passthru": true}), some(1), none()),
         ] {
-            let mut stream = open(br#"{"pattern":"needle","passthru":true}"#).unwrap();
-            stream
-                .begin(br#"{"name":"file","binary_mode":"convert"}"#)
-                .unwrap();
-            let mut out = Vec::new();
-            stream.feed(data, &mut out).unwrap();
-            while stream.busy() {
-                stream.drain(&mut out).unwrap();
+            for multiline in [false, true] {
+                let mut config = context.clone();
+                config["pattern"] = json!(if multiline { r"foo.*\n" } else { "foo" });
+                config["multiline"] = json!(multiline);
+                // Across lines the whole file is searched as one, read or not.
+                let read = if multiline { &mapped } else { &read };
+                let printed = |origin| print_binary(data, &config, "convert", origin);
+                assert_eq!(printed("mapped"), mapped, "{config} {data:?}");
+                assert_eq!(&printed("file"), read, "{config} {data:?}");
+                assert_eq!(&printed("stdin"), read, "{config} {data:?}");
             }
-            stream.finish(&mut out).unwrap();
-            while stream.busy() {
-                stream.drain(&mut out).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_nul_ends_a_line_of_a_file_that_is_read_but_not_mapped() {
+        for (config, mapped, read) in [
+            (
+                json!({"pattern": "foo", "invert": true}),
+                String::new(),
+                found(2),
+            ),
+            (
+                json!({"pattern": "foo", "invert": true, "files_only": true}),
+                String::new(),
+                "f\n".to_owned(),
+            ),
+            (
+                json!({"pattern": "bar", "invert": true, "count_only": true}),
+                "1\n".to_owned(),
+                "2\n".to_owned(),
+            ),
+            (
+                json!({"pattern": "a . foo", "line_regexp": true, "count_only": true}),
+                "1\n".to_owned(),
+                String::new(),
+            ),
+        ] {
+            for (origin, out) in [("mapped", mapped), ("file", read)] {
+                let matched = !out.is_empty();
+                assert_eq!(
+                    print_binary(b"a \0 foo\n", &config, "convert", origin),
+                    (out, matched),
+                    "{config} {origin}"
+                );
             }
-            assert_eq!(out, expected);
+        }
+    }
+
+    #[test]
+    fn a_nul_past_the_first_read_hides_what_that_read_brings() {
+        let plain = json!({"pattern": "foo"});
+        let after = json!({"pattern": "foo", "context_after": 1});
+        let before = json!({"pattern": "foo", "context_before": 2});
+        let ending = |tail: &[u8]| [&b"foo\n"[..], &filler(), tail].concat();
+        let lone = [filler(), b"x\nbar\0\nfoo\n".to_vec()].concat();
+        let own = [filler(), b"foo \0\n".to_vec()].concat();
+        // A mapped file is looked through only where it prints; a read one
+        // is known to be binary once the NUL has come.
+        for (data, config, mapped, read) in [
+            (
+                ending(b"bar\0\n"),
+                &plain,
+                "foo\n".to_owned(),
+                format!("foo\n{}", found(72_007)),
+            ),
+            (
+                ending(b"bar\0\nfoo\n"),
+                &plain,
+                "foo\nfoo\n".to_owned(),
+                format!("foo\n{}", found(72_007)),
+            ),
+            (
+                ending(b"bar\0\nfoo\n"),
+                &before,
+                format!("foo\n--\n.\n{}", found(72_007)),
+                format!("foo\n--\n{}", found(72_007)),
+            ),
+            (
+                ending(b"foo\nbar\0\n"),
+                &after,
+                format!("foo\n.\n--\nfoo\n{}", found(72_011)),
+                format!("foo\n.\n--\n{}", found(72_011)),
+            ),
+            (own.clone(), &plain, found(72_004), found(72_004)),
+        ] {
+            for (origin, out) in [("mapped", mapped), ("file", read)] {
+                assert_eq!(
+                    print_binary(&data, config, "convert", origin),
+                    (out, true),
+                    "{config} {origin}"
+                );
+            }
+        }
+        // The lines ahead of the one that hides the match are printed.
+        for (data, origin, out, matched) in [
+            (&lone, "mapped", "x\n".to_owned(), false),
+            (&lone, "file", String::new(), false),
+            (&own, "mapped", format!(".\n.\n{}", found(72_004)), true),
+            (&own, "file", String::new(), false),
+        ] {
+            assert_eq!(
+                print_binary(data, &before, "convert", origin),
+                (out, matched),
+                "{origin}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_walked_file_says_where_a_nul_ended_its_search_after_a_match() {
+        let data = [&b"foo\n"[..], &filler(), b"bar\0\nfoo\n"].concat();
+        let warning = "WARNING: stopped searching binary file after match \
+                       (found \"\\0\" byte around offset 72007)\n";
+        for (config, out, matched) in [
+            (json!({"pattern": "foo"}), format!("foo\n{warning}"), true),
+            (json!({"pattern": "bar"}), String::new(), false),
+            (
+                json!({"pattern": "foo", "count_only": true}),
+                String::new(),
+                false,
+            ),
+            (
+                json!({"pattern": "foo", "files_only": true}),
+                "f\n".to_owned(),
+                true,
+            ),
+            // Every match is counted for --stats, so the NUL is met; --json
+            // counts none where the listing takes its place.
+            (
+                json!({"pattern": "foo", "files_only": true, "stats": true}),
+                String::new(),
+                false,
+            ),
+            (
+                json!({"pattern": "foo", "files_only": true, "json": true}),
+                "f\n".to_owned(),
+                true,
+            ),
+        ] {
+            assert_eq!(
+                print_binary(&data, &config, "quit", "file"),
+                (out, matched),
+                "{config}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mapped_walked_file_is_left_at_a_line_that_counts_and_holds_a_nul() {
+        let data = [&b"foo\n"[..], &filler(), b"foo \0\nfoo\n"].concat();
+        for (config, out) in [
+            (json!({"count_only": true}), ""),
+            (json!({"count_matches": true}), ""),
+            (json!({"files_only": true}), "f\n"),
+            (json!({"files_only": true, "stats": true}), ""),
+            // The line with the NUL is not one -v counts.
+            (json!({"count_only": true, "invert": true}), "900\n"),
+        ] {
+            let mut config = config;
+            config["pattern"] = json!("foo");
+            assert_eq!(
+                print_binary(&data, &config, "quit", "mapped"),
+                (out.to_owned(), !out.is_empty()),
+                "{config}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_inverted_search_across_lines_goes_on_past_the_line_a_match_ends_on() {
+        let data = b"bar\nfoo\nfoo\nbar\n";
+        for (pattern, out) in [
+            // The match takes the first two lines, and nothing ahead of the
+            // third is left for a second one to start with.
+            (r"\s+foo", "foo\nbar\n"),
+            (r"foo\n", "bar\nbar\n"),
+            (r"r\nfoo\nfoo", "bar\n"),
+            (r"\bfoo\s", "bar\nbar\n"),
+            (r"x*\s?", ""),
+        ] {
+            for engine in ["default", "pcre2"] {
+                let config = json!({
+                    "pattern": pattern, "engine": engine, "multiline": true, "invert": true,
+                });
+                assert_eq!(
+                    print_binary(data, &config, "convert", "mapped"),
+                    (out.to_owned(), !out.is_empty()),
+                    "{config}"
+                );
+            }
+        }
+        // A summary counts the matches in the lines, which -v leaves none.
+        for (option, out) in [
+            ("count_only", ""),
+            ("files_only", ""),
+            ("quiet", ""),
+            ("files_without_match", "f\n"),
+        ] {
+            let config =
+                json!({"pattern": r"foo\n", "multiline": true, "invert": true, option: true});
+            assert_eq!(
+                print_binary(data, &config, "convert", "mapped"),
+                (out.to_owned(), false),
+                "{option}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_summary_across_lines_looks_through_what_it_counts_for_a_nul() {
+        let ahead = [&b"foo\n"[..], &filler(), b"foo \0\nfoo\n"].concat();
+        let lone = [filler(), b"foo \0\nfoo\n".to_vec()].concat();
+        for (option, first, second) in [
+            ("count_only", "", ""),
+            ("count_matches", "", ""),
+            // The first match ends the search, the NUL behind it or in it.
+            ("files_only", "f\n", ""),
+        ] {
+            let config = json!({"pattern": r"foo.*\n", "multiline": true, option: true});
+            for (data, out) in [(&ahead, first), (&lone, second)] {
+                assert_eq!(
+                    print_binary(data, &config, "quit", "file"),
+                    (out.to_owned(), !out.is_empty()),
+                    "{option}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_search_that_ends_early_says_how_far_ripgrep_searched() {
+        let (plain, binary, last) = (
+            &b"ab\nfoo 1\nx\nfoo 2\ny\n"[..],
+            &b"bar\nx\0 foo\n"[..],
+            &b"foo\nx\n"[..],
+        );
+        for (data, config, mapped, read) in [
+            // A search that ends with the file counts all of it.
+            (plain, json!({}), 19, 19),
+            (plain, json!({"count_only": true}), 19, 19),
+            (plain, json!({"files_only": true}), 19, 19),
+            // One that does not counts none of the read it ends in; the
+            // first read is three bytes where a line ends in them.
+            (plain, json!({"max_count": 1}), 9, 3),
+            (plain, json!({"max_count": 1, "context_after": 1}), 9, 0),
+            (plain, json!({"stop_on_nonmatch": true}), 11, 3),
+            (last, json!({"max_count": 1}), 4, 0),
+            // A mapped file's NUL is where its search ends.
+            (binary, json!({}), 5, 0),
+            (binary, json!({"count_only": true}), 5, 11),
+            (binary, json!({"invert": true}), 5, 0),
+            (binary, json!({"max_count": 1}), 5, 0),
+            // Across lines the whole file is one slice, read or not.
+            (
+                plain,
+                json!({"pattern": r"foo 1\nx", "multiline": true}),
+                19,
+                19,
+            ),
+        ] {
+            let mut config = config;
+            if config["pattern"].is_null() {
+                config["pattern"] = json!("foo");
+            }
+            config["stats"] = json!(true);
+            for (origin, want) in [("mapped", mapped), ("file", read)] {
+                let (_, _, found) = searched(data, &config, "convert", origin);
+                assert_eq!(found, want, "{config} {origin}");
+            }
         }
     }
 

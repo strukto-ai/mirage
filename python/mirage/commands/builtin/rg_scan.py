@@ -264,6 +264,7 @@ class Haystack:
             mount the operand's backend cannot read.
         operand_index (int | None): index of the operand whose walk found the file.
         logical (str | None): the absolute name reached through namespace links.
+        mapped (bool): ripgrep maps the file rather than reads it.
     """
 
     virtual: str
@@ -273,6 +274,7 @@ class Haystack:
     resolver: LinkResolver | None = None
     operand_index: int | None = None
     logical: str | None = None
+    mapped: bool = False
 
 
 def on_other_mount(root_of: MountRoot, home: str, path: str) -> bool:

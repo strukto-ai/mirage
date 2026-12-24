@@ -1806,6 +1806,14 @@
             "stdout": "/a/n:1\n/a/n:10\n",
             "stderr_contains": "grep: output truncated"
           }
+        },
+        {
+          "command": "rg 1 /a /b/n",
+          "expect": {
+            "exit": 0,
+            "stdout": "/a/n:1\n/a/n:10\n",
+            "stderr_contains": "rg: output truncated"
+          }
         }
       ]
     }

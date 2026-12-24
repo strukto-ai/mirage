@@ -1272,6 +1272,9 @@ pub(crate) struct Search {
     read: usize,
     /// A -P search gave up at the backtracking limit.
     exceeded: bool,
+    /// What ends a line, where the next match is looked for past the line
+    /// the last one ends on: `-U -v` asks only which lines hold a match.
+    pub(crate) line_end: Option<u8>,
 }
 
 impl Search {
@@ -1309,6 +1312,7 @@ impl Search {
             groups: Vec::new(),
             read: 0,
             exceeded: false,
+            line_end: None,
         }
     }
 
@@ -1372,16 +1376,12 @@ impl Search {
                 }
             };
             let from = self.at;
-            self.at = if end > start {
-                end
-            } else {
-                end + pcre.unit_len(&self.haystack, end)
-            };
+            self.at = self.resume(program, start, end);
             *budget = budget.saturating_sub(self.at.saturating_sub(from));
             if start == end && self.last_end == Some(end) {
                 continue;
             }
-            self.last_end = Some(end);
+            self.last_end = self.line_end.is_none().then_some(end);
             self.matches.values.push(Match { start, end });
             if self.group_count > 1 {
                 self.captures.values.extend(self.groups.iter().copied());
@@ -1391,6 +1391,18 @@ impl Search {
             }
         }
         matches!(self.phase, Phase::Done)
+    }
+
+    /// Where the next match is looked for, after one from `start` to `end`.
+    fn resume(&self, program: &Program, start: usize, end: usize) -> usize {
+        match self.line_end {
+            Some(line_end) if start == end || self.haystack[end - 1] != line_end => {
+                let rest = memchr::memchr(line_end, &self.haystack[end..]);
+                rest.map_or(self.haystack.len(), |at| end + at) + 1
+            }
+            None if start == end => program.past_empty(&self.haystack, end),
+            _ => end,
+        }
     }
 
     #[cfg(test)]
@@ -1916,12 +1928,8 @@ impl Search {
                         return;
                     }
                     self.building = None;
-                    self.last_end = Some(found.end);
-                    self.from = if found.start == found.end {
-                        program.past_empty(&self.haystack, found.end)
-                    } else {
-                        found.end
-                    };
+                    self.last_end = self.line_end.is_none().then_some(found.end);
+                    self.from = self.resume(program, found.start, found.end);
                     if self.all {
                         self.phase = Phase::Restart;
                     } else {

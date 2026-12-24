@@ -1201,6 +1201,41 @@
         "stdout": "rc=0\nrc=0\n",
         "stderr": "grep: /data/cfgbz/z.bin: binary file matches\n"
       }
+    },
+    {
+      "id": "grep_names_a_binary_stdin_after_the_lines_it_printed",
+      "seq": 14100811,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( export LC_ALL=C.UTF-8; printf 'caf\\351 foo\\nfoo\\n' > /data/cfgbs.txt; printf 'caf\\351 foo\\nfoo\\n' | grep foo 2>&1; echo rc=$?; grep foo < /data/cfgbs.txt 2>&1; echo rc=$?; cat /data/cfgbs.txt | grep -n foo |& cat; grep foo - /data/cfgbs.txt < /data/cfgbs.txt 2>&1; echo rc=$?; cat /data/cfgbs.txt | grep foo; grep -E '*foo' < /data/cfgbs.txt 2>&1; printf 'foo\\0\\n' | grep -E '*foo' 2>&1; rm -f /data/cfgbs.txt )",
+      "expect": {
+        "exit": 0,
+        "stdout": "foo\ngrep: (standard input): binary file matches\nrc=0\nfoo\ngrep: (standard input): binary file matches\nrc=0\n2:foo\ngrep: (standard input): binary file matches\n(standard input):foo\ngrep: (standard input): binary file matches\n/data/cfgbs.txt:foo\ngrep: /data/cfgbs.txt: binary file matches\nrc=0\nfoo\ngrep: warning: * at start of expression\nfoo\ngrep: (standard input): binary file matches\ngrep: warning: * at start of expression\ngrep: (standard input): binary file matches\n",
+        "stderr": "grep: (standard input): binary file matches\n"
+      }
     }
   ]
 }

@@ -56,7 +56,7 @@ async def _search(
             label,
             tally,
             True,
-            False,
+            "file",
         )
     ]
     return b"".join(chunks).decode(), tally.selected

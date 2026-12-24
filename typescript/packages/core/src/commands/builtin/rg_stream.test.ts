@@ -120,7 +120,7 @@ it('preserves byte offsets across chunks and settles counts', async () => {
   }
   try {
     const output = await materialize(
-      streamHaystack(source(), program, f, 'f', null, tally, undefined, true, false),
+      streamHaystack(source(), program, f, 'f', null, tally, undefined, true, 'file'),
     )
     expect(DEC.decode(output)).toBe('1:65538:needle\n2:65545:needle\n')
     expect(tally).toEqual({
@@ -157,7 +157,7 @@ it.each([false, true])(
     }
     try {
       const output = await materialize(
-        streamHaystack(source(), program, f, 'f', null, tally, undefined, !binary, false),
+        streamHaystack(source(), program, f, 'f', null, tally, undefined, !binary, 'file'),
       )
       expect(output.byteLength).toBe(0)
       expect(tally.selected).toBe(!binary)
@@ -183,7 +183,7 @@ it.each([false, true])('searches without retaining unused captures (quiet=%s)', 
   }
   try {
     const output = await materialize(
-      streamHaystack(source(), program, f, 'f', null, tally, undefined, true, false),
+      streamHaystack(source(), program, f, 'f', null, tally, undefined, true, 'file'),
     )
     expect(output).toEqual(quiet ? new Uint8Array() : data)
     expect(tally.selected).toBe(true)
@@ -209,7 +209,7 @@ it('settles final counts without repeated metadata during empty progress', async
   }
   try {
     const output = await materialize(
-      streamHaystack(source(), program, f, 'f', null, tally, undefined, true, false),
+      streamHaystack(source(), program, f, 'f', null, tally, undefined, true, 'file'),
     )
     expect(output.byteLength).toBe(0)
     expect(tally).toEqual({
@@ -240,7 +240,7 @@ it('settles a final count once per file', async () => {
     for (const name of ['a', 'café']) {
       const tally: Tally = { selected: false }
       const output = await materialize(
-        streamHaystack(source(), program, f, name, name, tally, undefined, false, false),
+        streamHaystack(source(), program, f, name, name, tally, undefined, false, 'file'),
       )
       expect(DEC.decode(output)).toBe(`${name}:2\n`)
       expect(tally.selected).toBe(true)
@@ -266,7 +266,7 @@ it('keeps the current tally when the consumer closes after visible output', asyn
       closed = true
     }
   }
-  const output = streamHaystack(source(), program, f, 'f', null, tally, undefined, true, false)
+  const output = streamHaystack(source(), program, f, 'f', null, tally, undefined, true, 'file')
   try {
     const first = await output.next()
     if (first.done === true) throw new Error('search ended before its selected record')
@@ -314,7 +314,7 @@ it("hands on a chunk's output with one settle for what is held together", async 
       tally,
       undefined,
       true,
-      false,
+      'file',
     ))
       pieces.push(piece)
     expect(DEC.decode(concat(pieces))).toBe(DEC.decode(data) + 'needle\n')
@@ -350,7 +350,7 @@ it('spends the yield budget on every pull of the input', async () => {
       tally,
       undefined,
       true,
-      false,
+      'file',
     ))
       pieces.push(piece)
     expect(DEC.decode(concat(pieces))).toBe('needle\n')

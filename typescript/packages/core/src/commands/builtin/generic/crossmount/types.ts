@@ -127,6 +127,8 @@ export interface OwnedScope {
   resolveHint?: PathSpec
   chargeWalkRead?: WalkScopeCharge
   chargeWalkFile?: WalkFileCharge
+  // ripgrep maps the file rather than reads it, as the whole line decides.
+  mapped?: boolean
 }
 
 /**

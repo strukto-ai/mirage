@@ -12,8 +12,9 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import suppress
+from dataclasses import replace
 from functools import partial
-from typing import TypedDict, assert_never, cast
+from typing import TypedDict, TypeVar, assert_never, cast
 
 from mirage.commands.builtin.grep_pattern import (
     inline_patterns,
@@ -68,6 +69,7 @@ from mirage.commands.builtin.rg_search import (
     record_end,
 )
 from mirage.commands.builtin.rg_stream import (
+    Origin,
     RgProgram,
     format_message,
     format_output,
@@ -98,12 +100,14 @@ from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import is_confirmed_missing, walk_refusal
 from mirage.errors.types import SearchIndexError, WalkLimitError
+from mirage.io.async_line_iterator import SharedInput
 from mirage.io.errors import PipeClosed
 from mirage.io.stream import OutputStream, close_quietly, yield_bytes
 from mirage.io.types import (
     ByteSource,
     ClosedPipe,
     IOResult,
+    SizedInput,
     UnreadableInput,
     materialize,
 )
@@ -129,6 +133,8 @@ from mirage.workspace.files import Files
 
 logger = logging.getLogger(__name__)
 
+_T = TypeVar("_T")
+
 # -z selects a decoder by suffix. xz -d detects its input format.
 SEARCH_CODECS = {
     "gz": "gzip",
@@ -151,6 +157,8 @@ NOTHING_SEARCHED = (
 )
 # ripgrep's name for stdin wherever it names the file a line came from.
 STDIN_NAME = "<stdin>"
+# The most paths a line names for ripgrep to map their files (14.1.1).
+MAPPED_PATHS = 10
 # The synthetic cwd operand's spelling (routing.CWD_DEFAULT_RAW["rg"]):
 # a line that named no path at all.
 IMPLICIT_CWD = ""
@@ -329,6 +337,7 @@ def parse_flags(fl: FlagView) -> RgFlags:
     json_records = _last(fl, "json", "no_json") == "json"
     unrestricted = fl.as_int("unrestricted") or 0
     binary_mode = _binary_mode_of(fl, unrestricted)
+    mmap = _last(fl, "mmap", "no_mmap")
     hidden = False
     for name in fl.typed_order("hidden", "no_hidden", "unrestricted"):
         if name == "hidden":
@@ -481,6 +490,7 @@ def parse_flags(fl: FlagView) -> RgFlags:
         encoding=values["encoding"],
         regex_size_limit=values["regex_size_limit"],
         dfa_size_limit=values["dfa_size_limit"],
+        mmap=None if mmap is None else mmap == "mmap",
     )
 
 
@@ -675,6 +685,64 @@ def ignore_reader(
     )
 
 
+def maps_files(f: RgFlags, rows: Sequence[FileStat | OSError | None]) -> bool:
+    """Whether ripgrep maps the files a line names rather than reads them,
+    as --mmap and --no-mmap say, or else where it names few enough paths
+    and every one is a file. A NUL stays in a file it maps, and ends a
+    line of one it reads (14.1.1).
+
+    Args:
+        f (RgFlags): the parsed flags.
+        rows (Sequence[FileStat | OSError | None]): what is known of every
+            operand, its stat for one that is there.
+    """
+    if f.mmap is not None:
+        return f.mmap
+    return len(rows) <= MAPPED_PATHS and all(
+        isinstance(row, FileStat) and row.type == FileType.FILE for row in rows
+    )
+
+
+async def maps_ahead(
+    f: RgFlags,
+    named: int,
+    looks: AsyncIterator[_T],
+    row: Callable[[_T], FileStat | OSError | None],
+) -> tuple[bool, AsyncGenerator[_T, None]]:
+    """``maps_files`` for operands still being looked up, and what is found
+    of them to take in turn. The first that is not a file settles it, so
+    nothing waits for the rest, and a store that fails on an operand ends
+    the search there, not ahead of the others.
+
+    Args:
+        f (RgFlags): the parsed flags.
+        named (int): how many paths the line names.
+        looks (AsyncIterator): what is found of each, in order.
+        row (Callable): the stat in what is found of one.
+    """
+    found: list[_T] = []
+    failure: Exception | None = None
+    if f.mmap is None and named <= MAPPED_PATHS:
+        try:
+            async for look in looks:
+                found.append(look)
+                if not maps_files(f, [row(look)]):
+                    break
+        except Exception as exc:
+            failure = exc
+
+    async def in_turn() -> AsyncGenerator[_T, None]:
+        for look in found:
+            yield look
+        if failure is not None:
+            raise failure
+        async for look in looks:
+            yield look
+
+    rows = [row(look) for look in found]
+    return maps_files(f, rows + [None] * (named - len(rows))), in_turn()
+
+
 def filters_files(f: RgFlags) -> bool:
     """Whether -g, --iglob, -t or -T filter the files a walk searches.
 
@@ -797,6 +865,10 @@ async def rg_generic(
     # no read can use (`<&-`, `0<&1`) for one at its end.
     if isinstance(stdin, UnreadableInput):
         stdin = b""
+    redirected = isinstance(stdin, SizedInput) or (
+        isinstance(stdin, SharedInput) and stdin.seekable
+    )
+    stdin_origin: Origin = "stdin" if redirected else "pipe"
     # Every `-` operand reads stdin through one cursor, as grep's do. With
     # no operand typed, the implicit one below is stdin's sole reader, so a
     # search that stops early closes the input.
@@ -894,7 +966,13 @@ async def rg_generic(
             and not (f.stats or f.json or f.search_zip or f.pre)
         ):
             single = await _search_single(
-                paths[0], pat, f, st, operand_readdir, operand_stream
+                paths[0],
+                pat,
+                f,
+                st,
+                operand_readdir,
+                operand_stream,
+                stdin_origin,
             )
             if single is not None:
                 return _owned(pat, await _noted(single, notes, f))
@@ -1017,6 +1095,7 @@ async def rg_generic(
                     cwd,
                     io,
                     stopped,
+                    stdin_origin,
                     ctx.shell,
                     notes,
                     None
@@ -1109,6 +1188,7 @@ async def _search_single(
     st: Callable[[str], Awaitable[FileStat]],
     rd: Callable[[str], Awaitable[list[str]]],
     operand_stream: Callable[[PathSpec], AsyncIterator[bytes]],
+    stdin: Origin,
 ) -> tuple[ByteSource | None, IOResult] | None:
     """One operand that is a file or stdin, streamed, or None for a
     directory the walk has to answer.
@@ -1120,8 +1200,10 @@ async def _search_single(
         st (Callable): the wrapped stat.
         rd (Callable): the wrapped readdir.
         operand_stream (Callable): the operand's reader, stdin's for `-`.
+        stdin (Origin): what stdin is.
     """
     size: int | None = None
+    origin = stdin
     if not is_stdin(p):
         # The probes below go by `virtual`, which cannot carry the walk's
         # verdict: the empty name would read as the cwd and walk it.
@@ -1140,6 +1222,7 @@ async def _search_single(
         if s.type == FileType.DIRECTORY:
             return None
         size = s.size
+        origin = "mapped" if maps_files(f, [s]) else "file"
     name = printed_path(operand_name(p), f)
     label = (
         name if (f.with_filename or f.vimgrep) and not f.no_filename else None
@@ -1156,7 +1239,7 @@ async def _search_single(
                 label,
                 tally,
                 True,
-                is_stdin(p),
+                origin,
                 size,
             ),
             f,
@@ -1441,23 +1524,31 @@ async def haystacks(
     parallel = runs_parallel(f)
     several = parallel and len(paths) > 1
     probe = operand_readdir if operand_readdir is not None else rd
+
+    async def looked_up(
+        p: PathSpec,
+    ) -> tuple[tuple[FileStat | None, bool] | None, list[str]]:
+        said: list[str] = []
+        return await _looked_up(p, st, probe, said, several), said
+
     # The parallel walker looks every operand up before it searches any, so
     # one that is not there is reported even when the output's reader
     # stops early; the one-thread walker reaches each in turn, and stops at
     # a closed pipe before the rest (14.1.1).
     ahead: list[tuple[FileStat | None, bool] | None] | None = None
     if parallel:
-
-        async def looked_up(
-            p: PathSpec,
-        ) -> tuple[tuple[FileStat | None, bool] | None, list[str]]:
-            said: list[str] = []
-            return await _looked_up(p, st, probe, said, several), said
-
         ahead = []
         async for entry, said in glob_level(paths, looked_up, width):
             ahead.append(entry)
             warnings.extend(said)
+        mapped = maps_files(f, [entry and entry[0] for entry in ahead])
+    else:
+        mapped, turns = await maps_ahead(
+            f,
+            len(paths),
+            glob_level(paths, looked_up, None),
+            lambda look: look[0] and look[0][0],
+        )
 
     # The operands ``stacks`` holds the root rules of, as settled before the
     # walk: a folder can still be refused when the walk reaches it.
@@ -1482,11 +1573,11 @@ async def haystacks(
             None if f.quiet else width,
         )
     for index, p in enumerate(paths):
-        entry = (
-            ahead[index]
-            if ahead is not None
-            else await _looked_up(p, st, probe, warnings, several)
-        )
+        if ahead is not None:
+            entry = ahead[index]
+        else:
+            entry, said = await anext(turns)
+            warnings.extend(said)
         if entry is None:
             continue
         known, is_dir = entry
@@ -1496,7 +1587,13 @@ async def haystacks(
             )
             continue
         if not is_dir:
-            yield Haystack(p.virtual, p.raw_path, known, p)
+            yield Haystack(
+                p.virtual,
+                p.raw_path,
+                known,
+                p,
+                mapped=mapped,
+            )
             continue
         stack = (
             await anext(stacks)
@@ -1550,7 +1647,7 @@ async def haystacks(
         )
         try:
             async for hit in walked:
-                yield hit
+                yield replace(hit, mapped=True) if f.mmap else hit
                 if p.virtual in stopped:
                     break
         except SearchIndexError as exc:
@@ -1697,6 +1794,7 @@ async def _search_all(
     cwd: str,
     io: RgResult,
     stopped: set[str],
+    stdin: Origin,
     shell: ShellFn | None = None,
     notes: Sequence[str] = (),
     holds_files: Callable[[], Awaitable[bool]] | None = None,
@@ -1724,6 +1822,7 @@ async def _search_all(
             the output ends.
         stopped (set[str]): collects each directory whose walk a read
             stopped at its mount's ``walk_limit``.
+        stdin (Origin): what stdin is.
         shell (ShellFn | None): runs --pre's command in the session.
         notes (Sequence[str]): the ignore files' word, printed ahead of
             the warnings with the exit status untouched.
@@ -1760,8 +1859,11 @@ async def _search_all(
             file_printed = False
             damaged = False
             faults: list[GzipDataError] = []
-            stdin = h.spec is not None and is_stdin(h.spec)
-            size = None if stdin or h.stat is None else h.stat.size
+            from_stdin = h.spec is not None and is_stdin(h.spec)
+            size = None if from_stdin or h.stat is None else h.stat.size
+            origin: Origin = (
+                stdin if from_stdin else "mapped" if h.mapped else "file"
+            )
             try:
                 source = (
                     h.resolver.read(h.logical or h.virtual)
@@ -1772,7 +1874,7 @@ async def _search_all(
                 )
                 if (
                     f.pre is not None
-                    and not stdin
+                    and not from_stdin
                     and pre_globs.verdict(walk_candidate(h.shown, cwd), False)
                     is not Verdict.IGNORE
                 ):
@@ -1784,15 +1886,25 @@ async def _search_all(
                         continue
                     source = yield_bytes(text)
                     size = len(text)
-                elif f.search_zip and not stdin:
+                    origin = "file"
+                elif f.search_zip and not from_stdin:
                     codec = SEARCH_CODECS.get(h.virtual.rsplit(".", 1)[-1])
                     if codec:
                         source = _up_to_damage(
                             decode_stream(source, codec), faults
                         )
                         size = None
+                        origin = "file"
                 matches = stream_haystack(
-                    source, pat, f, name, label, tally, not walked, stdin, size
+                    source,
+                    pat,
+                    f,
+                    name,
+                    label,
+                    tally,
+                    not walked,
+                    origin,
+                    size,
                 )
                 try:
                     async for c in matches:

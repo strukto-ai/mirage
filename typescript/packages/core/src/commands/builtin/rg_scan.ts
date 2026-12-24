@@ -131,6 +131,8 @@ export interface Haystack {
   stat: FileStat | null
   spec: PathSpec | null
   resolver: LinkResolver | null
+  /** ripgrep maps the file rather than reads it. */
+  mapped?: boolean
 }
 
 /**

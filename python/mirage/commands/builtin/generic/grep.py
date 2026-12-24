@@ -504,16 +504,34 @@ async def grep_generic(
         )
 
     io = GrepResult(exit_code=1, stderr=warning or None)
-    if not paths:
+
+    async def warned(
+        output: AsyncGenerator[bytes, None],
+    ) -> AsyncGenerator[bytes, None]:
+        # Said again as the output starts, so the warning comes first where
+        # both go to one stream.
+        said = await materialize(io.stderr)
+        io.stderr = None
+        io.add_stderr(said)
+        async with aclosing(output):
+            async for chunk in output:
+                yield chunk
+
+    def owned(output: AsyncGenerator[bytes, None]) -> OutputStream:
         return OutputStream(
+            warned(output) if warning else output,
+            partial(close_stream, stream),
+        )
+
+    if not paths:
+        return owned(
             search(
                 resolve_source(stdin),
                 f.label,
                 f.with_filename and not f.no_filename,
                 io,
                 reads_stdin=True,
-            ),
-            partial(close_stream, stream),
+            )
         ), io
 
     mounts = mounts_of(ctx)
@@ -730,7 +748,7 @@ async def grep_generic(
 
         return say
 
-    async def run() -> AsyncIterator[bytes]:
+    async def run() -> AsyncGenerator[bytes, None]:
         found = look_ahead(
             walk_operands(),
             # -q ends at the first match, whatever is left to read.
@@ -762,7 +780,7 @@ async def grep_generic(
         if not io.grouped:
             io.grouped, io.opened = groups_of(stream)
 
-    return OutputStream(run(), partial(close_stream, stream)), io
+    return owned(run()), io
 
 
 def _read_whole(target: _Target) -> tuple[PathSpec, FileStat] | None:

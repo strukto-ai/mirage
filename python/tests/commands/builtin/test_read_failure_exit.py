@@ -377,6 +377,8 @@ class LostVFS(RAMVFS):
         ("grep -D skip x /far/a.txt /ok/b.txt", "/ok/b.txt:x\n", "grep"),
         ("grep -d skip x /far/a.txt /ok/b.txt", "/ok/b.txt:x\n", "grep"),
         ("grep --include='*.md' x /far/a.txt /ok/b.txt", "", "grep"),
+        ("rg x /ok/b.txt /far/a.txt", "/ok/b.txt:x\n", "rg"),
+        ("rg x /far/a.txt /ok/b.txt", "", "rg"),
     ],
 )
 async def test_a_search_that_fails_before_an_operand_exits_2(line, out, err):
@@ -388,6 +390,57 @@ async def test_a_search_that_fails_before_an_operand_exits_2(line, out, err):
     result = await ws.shell(f"{line}; echo after=$?")
     assert await result.stdout_str() == f"{out}after=2\n"
     assert await result.stderr_str() == f"{err}: store unreachable\n"
+    await ws.close()
+
+
+class LostFileVFS(RAMVFS):
+    """A store that fails on one of its files."""
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        if path.virtual == "/far/lost.txt":
+            raise RuntimeError("store unreachable")
+        return await super().stat(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,out,err,code",
+    [
+        (
+            "rg -j1 x /far/a.txt /far/lost.txt /far/a.txt",
+            "/far/a.txt:x\n",
+            "rg: store unreachable\n",
+            2,
+        ),
+        (
+            "rg --sort path -c x /far/a.txt /far/gone /far/lost.txt",
+            "/far/a.txt:1\n",
+            "rg: /far/gone: IO error for operation on /far/gone: "
+            "No such file or directory (os error 2)\n"
+            "rg: store unreachable\n",
+            2,
+        ),
+        ("rg -j1 -q x /far/a.txt /far/lost.txt", "", "", 0),
+        ("rg -q x /ok/b.txt /far/lost.txt", "", "", 0),
+        (
+            "rg x /ok/b.txt /ok/gone /far/lost.txt",
+            "/ok/b.txt:x\n",
+            "rg: /ok/gone: No such file or directory (os error 2)\n"
+            "rg: store unreachable\n",
+            2,
+        ),
+    ],
+)
+async def test_rg_ends_at_the_operand_its_store_fails_on(line, out, err, code):
+    ws = Workspace(
+        {"/far/": LostFileVFS(), "/ok/": RAMVFS()}, mode=MountMode.WRITE
+    )
+    await ws.vfs.write("/far/a.txt", b"x\n")
+    await ws.vfs.write("/ok/b.txt", b"x\n")
+    result = await ws.shell(line)
+    assert await result.stdout_str() == out
+    assert await result.stderr_str() == err
+    assert result.exit_code == code
     await ws.close()
 
 
