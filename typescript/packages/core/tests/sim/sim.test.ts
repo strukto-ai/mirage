@@ -106,6 +106,39 @@ function indexed(first: string): IndexedRAM {
   })
 }
 
+/** One page that notes when it is closed and says how long it is. */
+class NotedPage implements AsyncIterableIterator<Uint8Array> {
+  closed = false
+  readonly #page = ENC.encode('ada\n')
+
+  size(): number {
+    return this.#page.byteLength
+  }
+
+  next(): Promise<IteratorResult<Uint8Array>> {
+    return Promise.resolve({ done: false, value: this.#page })
+  }
+
+  return(): Promise<IteratorResult<Uint8Array>> {
+    this.closed = true
+    return Promise.resolve({ done: true, value: undefined })
+  }
+
+  [Symbol.asyncIterator](): this {
+    return this
+  }
+}
+
+class NotedPageRAM extends RAMVFS {
+  constructor(private readonly page: NotedPage) {
+    super()
+  }
+
+  override read(): Promise<NotedPage> {
+    return Promise.resolve(this.page)
+  }
+}
+
 const MATCHES =
   '/d/a/1.txt:ada one\n/d/a/x/2.txt:ada two\n/d/b/3.txt:ada three\n/d/c/5.txt:ada five\n'
 
@@ -265,9 +298,38 @@ describe('the checks', () => {
     expect(setTimeout).toBe(real)
   })
 
+  it('close a stream at once, though nothing was pulled or a pull is under way', async () => {
+    const closing = (pulled: boolean) => async (gate: Gate) => {
+      const page = new NotedPage()
+      const parts = (await gate.around(new NotedPageRAM(page)).read())[Symbol.asyncIterator]()
+      const pull = pulled ? parts.next() : undefined
+      const asked = performance.now()
+      await parts.return()
+      const waited = performance.now() - asked
+      await pull
+      return { closed: page.closed, waited }
+    }
+    for (const pulled of [false, true]) {
+      const { outcome } = await simulate(0, closing(pulled))
+      expect(outcome).toEqual({ closed: true, waited: 0 })
+    }
+  })
+
+  it('keep what a streamed answer offers besides its pulls', async () => {
+    const { outcome, answers } = await simulate(0, async (gate) => {
+      const page = await gate.around(new NotedPageRAM(new NotedPage())).read()
+      return [page.size(), (await page.next()).done]
+    })
+    expect(outcome).toEqual([4, false])
+    expect(answers.map(({ op }) => op)).toEqual(['read', 'read pull'])
+  })
+
   it('run every cleanup of a failed scenario and report the first failure', async () => {
     const closed: string[] = []
     const failed = simulate(7, async (gate, afterwards) => {
+      afterwards(() => {
+        throw new Error('cleanup failed at once')
+      })
       afterwards(() => Promise.reject(new Error('cleanup failed')))
       afterwards(async () => {
         await gate.around(tree()).stat(one)

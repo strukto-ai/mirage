@@ -133,7 +133,13 @@ export async function simulate<T>(seed: number, scenario: Scenario<T>): Promise<
     const run = observe(seed, gate, scenario, (cleanup) => cleanups.push(cleanup))
     await run.catch(noteFailure)
     await finishLeftovers()
-    for (const cleanup of cleanups) await drive(cleanup(), gate).catch(noteFailure)
+    for (const cleanup of cleanups) {
+      try {
+        await drive(cleanup(), gate)
+      } catch (err) {
+        noteFailure(err)
+      }
+    }
     if (failures.length > 0) throw failures[0]
     return await run
   } catch (err) {

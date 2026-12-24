@@ -107,15 +107,22 @@ export class Gate {
     return isStream(answer) ? this.pulls(`${op} pull`, path, answer) : answer
   }
 
-  /** `stream` with each pull a request of its own, since that is when a store does the work. */
-  private async *pulls(op: string, path: string, stream: AsyncIterable<unknown>) {
-    const parts = stream[Symbol.asyncIterator]()
-    yield* {
-      [Symbol.asyncIterator]: () => ({
-        next: () => this.request(op, path, () => parts.next()),
-        return: async () => (await parts.return?.()) ?? { done: true, value: undefined },
-      }),
-    }
+  /**
+   * `stream` with each pull a request of its own, since that is when a store
+   * does the work. Closing it and all else it offers go straight to the store.
+   */
+  private pulls<S extends object>(op: string, path: string, stream: S): S {
+    return new Proxy(stream, {
+      get: (target, name) => {
+        const value: unknown = Reflect.get(target, name, target)
+        if (typeof value !== 'function' || COMPARED.has(name)) return value
+        const own = (value as Method).bind(target)
+        if (name === 'next')
+          return (...args: unknown[]) => this.request(op, path, () => own(...args))
+        if (name === Symbol.asyncIterator) return () => this.pulls(op, path, own() as object)
+        return own
+      },
+    })
   }
 
   private async request<T>(op: string, path: string, act: () => T): Promise<Awaited<T>> {
