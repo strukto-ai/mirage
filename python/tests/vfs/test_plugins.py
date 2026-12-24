@@ -254,8 +254,10 @@ async def test_search_errors_do_not_turn_into_fallback_reads(accessor):
     ws = Workspace({"/nested/data": vfs})
     try:
         result = await ws.shell("grep -r hello /nested/data")
-        assert result.exit_code != 0
-        assert "search refused" in await result.stderr_str()
+        assert result.exit_code == 2
+        assert await result.stderr_str() == (
+            "grep: /nested/data: Permission denied\n"
+        )
         vfs.read.assert_not_awaited()
     finally:
         await ws.close()

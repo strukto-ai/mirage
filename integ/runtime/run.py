@@ -24,6 +24,7 @@ import builtins  # noqa: E402
 import contextlib  # noqa: E402
 import copy  # noqa: E402
 import dataclasses  # noqa: E402
+import errno  # noqa: E402
 import faulthandler  # noqa: E402
 import functools  # noqa: E402
 import hashlib  # noqa: E402
@@ -40,7 +41,7 @@ import traceback  # noqa: E402
 import uuid  # noqa: E402
 import weakref  # noqa: E402
 from collections import Counter  # noqa: E402
-from collections.abc import AsyncIterator, Sequence  # noqa: E402
+from collections.abc import AsyncIterator, Callable, Sequence  # noqa: E402
 from typing import Any, TextIO  # noqa: E402
 from urllib.parse import quote  # noqa: E402
 
@@ -69,6 +70,7 @@ from mirage.observe.context import revision_for  # noqa: E402
 from mirage.observe.record import OpRecord  # noqa: E402
 from mirage.policy import Policy  # noqa: E402
 from mirage.policy.constants import METADATA_OPS  # noqa: E402
+from mirage.policy.errors import PolicyDenied, PolicyError  # noqa: E402
 from mirage.policy.types import (  # noqa: E402
     CommandContext,
     Deny,
@@ -883,9 +885,26 @@ class PathOnlyRAMVFS(ShortcutRAMVFS):
         return name != "lines_containing" and super().supports(name)
 
 
+# The ways an index fails, by the name a mount's `fail_with` gives. Mirrors
+# run.ts's `INDEX_FAILURES`, but for the abort each host's own libraries raise:
+# `cancelled_error` here and `abort_error` there. A case naming either one
+# lists its host in `hosts`.
+INDEX_FAILURES: dict[str, Callable[[PathSpec], BaseException]] = {
+    "driver": lambda scope: RuntimeError("index went away"),
+    "type_error": lambda scope: TypeError("not a row"),
+    "EACCES": lambda scope: fs_error(scope, FsCondition.EACCES),
+    "ENOENT": lambda scope: fs_error(scope, FsCondition.ENOENT),
+    "policy_denied": lambda scope: PolicyDenied(
+        errno.EACCES, "Permission denied", scope.virtual
+    ),
+    "policy_error": lambda scope: PolicyError("rule went wrong"),
+    "cancelled_error": lambda scope: asyncio.CancelledError(),
+}
+
+
 class IndexedRAMVFS(RAMVFS):
-    """A complete index that answers no files_containing or
-    lines_containing lookup."""
+    """A complete index that answers no lines_containing lookup, and
+    files_containing only where its mount says that hook fails."""
 
     search_covers_tree = True
 
@@ -899,6 +918,10 @@ class IndexedRAMVFS(RAMVFS):
         self.answers_empty_texts: bool = spec.get("answers_empty_texts", False)
         self.refuse_search: str | None = spec.get("refuse_search")
         self.fail_search: str | None = spec.get("fail_search")
+        self.fail_containing: str | None = spec.get("fail_containing")
+        self.fail_after: int | None = spec.get("fail_after")
+        self.failure = INDEX_FAILURES[spec.get("fail_with", "driver")]
+        self.always_named = frozenset(spec.get("always_named", ()))
         self.asked: list[str] = []
         self.results: Counter[str] = Counter()
 
@@ -949,6 +972,27 @@ class IndexedRAMVFS(RAMVFS):
             self.results["batch_files"] += 1
             yield FileRead(path, data, stat)
 
+    def supports(self, name: str) -> bool:
+        if name == "files_containing":
+            return self.fail_containing is not None
+        return super().supports(name)
+
+    async def files_containing(
+        self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool
+    ) -> list[PathSpec]:
+        self.asked.append(f"files_containing {path.virtual}")
+        if path.virtual == self.fail_containing:
+            raise self.failure(path)
+        needle = text.lower() if ignore_case else text
+        prefix = path.mount_path.rstrip("/") + "/"
+        return [
+            mounted_path(path, key)
+            for key, data in self._store.files.items()
+            if key.startswith(prefix)
+            and needle
+            in (data.decode().lower() if ignore_case else data.decode())
+        ]
+
     def search_files(
         self,
         scope: PathSpec,
@@ -968,8 +1012,9 @@ class IndexedRAMVFS(RAMVFS):
         )
         if not texts and self.refuse_search is not None:
             raise ValueError(self.refuse_search)
-        if scope.virtual == self.fail_search:
-            raise RuntimeError("index went away")
+        fails = scope.virtual == self.fail_search
+        if fails and self.fail_after is None:
+            raise self.failure(scope)
         if (
             (not texts and not self.answers_empty_texts)
             or scope.virtual == self.decline_search
@@ -979,7 +1024,8 @@ class IndexedRAMVFS(RAMVFS):
         terms = tuple(t.casefold() if ignore_case else t for t in texts)
         if self.inline_cap is not None:
             inline_bytes = min(inline_bytes, self.inline_cap)
-        return self._candidates(scope, terms, ignore_case, inline_bytes)
+        rows = self._candidates(scope, terms, ignore_case, inline_bytes)
+        return self._failing_after(rows, scope) if fails else rows
 
     async def _candidates(
         self,
@@ -995,13 +1041,31 @@ class IndexedRAMVFS(RAMVFS):
             body = data.decode()
             if ignore_case:
                 body = body.casefold()
-            if any(term in body for term in terms):
+            named = key.rsplit("/", 1)[-1] in self.always_named
+            if named or any(term in body for term in terms):
                 path = mounted_path(scope, key)
                 content = data if len(data) <= remaining else None
                 remaining -= len(content or b"")
                 stat = await super().stat(path)
                 self.results["search_hits"] += 1
                 yield FileEntry(path, stat, content)
+
+    async def _failing_after(
+        self, rows: AsyncIterator[FileEntry], scope: PathSpec
+    ) -> AsyncIterator[FileEntry]:
+        """The first ``fail_after`` of ``rows``, then the failure.
+
+        Args:
+            rows (AsyncIterator[FileEntry]): the search's rows.
+            scope (PathSpec): the folder searched.
+        """
+        left = self.fail_after or 0
+        async for row in rows:
+            if left == 0:
+                break
+            yield row
+            left -= 1
+        raise self.failure(scope)
 
 
 def _native_logs(ws: Workspace) -> list[list[str]]:

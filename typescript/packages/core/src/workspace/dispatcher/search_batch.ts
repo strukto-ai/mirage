@@ -37,6 +37,23 @@ export const SEARCH_PAGE_BYTES = 1024 * 1024
 // files are still read, and the next folder's first.
 const PAGES_HELD = 3
 
+/**
+ * What a failure of a search index becomes. It ends the search of its folder
+ * alone, unless the command was stopped, its memory is full or a policy is
+ * broken.
+ */
+export function indexFailure(error: unknown): unknown {
+  if (
+    error instanceof MemoryExhausted ||
+    error instanceof PolicyError ||
+    error instanceof CommandTimeoutError ||
+    hasAborted(callerSignal())
+  )
+    return error
+  const message = fsStrerror(error) ?? (error instanceof Error ? error.message : String(error))
+  return new SearchIndexError(message, { cause: error })
+}
+
 /** Keep the path even when a search row cannot supply stat or data. */
 function candidate(entry: FileEntry, left: number): FileEntry {
   const { path, stat, content } = entry
@@ -134,23 +151,6 @@ export class BatchCollector {
   ) {}
 
   /**
-   * What a failure of the index becomes. It ends the search of its folder
-   * alone, unless the command was stopped, its memory is full or a policy is
-   * broken.
-   */
-  failure(error: unknown): unknown {
-    if (
-      error instanceof MemoryExhausted ||
-      error instanceof PolicyError ||
-      error instanceof CommandTimeoutError ||
-      hasAborted(callerSignal())
-    )
-      return error
-    const message = fsStrerror(error) ?? (error instanceof Error ? error.message : String(error))
-    return new SearchIndexError(message, { cause: error })
-  }
-
-  /**
    * Hand over a covering, ordered cursor a page at a time. Closing the pages
    * closes the cursor, even before the first is pulled.
    */
@@ -191,7 +191,7 @@ export class BatchCollector {
           rows.push(row as FileEntry)
           if (entry.stat?.type !== FileType.DIRECTORY) files += 1
         } catch (error) {
-          throw this.failure(error)
+          throw indexFailure(error)
         }
       }
       yield { rows, last }

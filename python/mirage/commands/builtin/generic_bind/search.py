@@ -19,7 +19,6 @@ from collections.abc import (
     Awaitable,
     Callable,
     Iterable,
-    Set,
 )
 from contextlib import suppress
 from dataclasses import dataclass
@@ -38,6 +37,10 @@ from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.grep_pushdown import (
     CompiledHints,
     FolderListing,
+    FolderOverLimit,
+    FolderRefused,
+    FolderSearch,
+    FolderWalk,
     SearchBinding,
     SearchHints,
     SearchInputs,
@@ -101,6 +104,7 @@ from mirage.workspace.dispatcher.read_batch import (
 from mirage.workspace.dispatcher.search_batch import (
     FileBatch,
     SearchCursor,
+    index_failure,
     walk_place,
 )
 from mirage.workspace.files import reader_of
@@ -677,36 +681,50 @@ async def _containing_hits(
     whole_word: bool,
     ignore_case: bool,
     prune: bool,
+    settled: dict[str, FolderSearch] | None,
 ) -> set[str] | None:
     """Union complete answers in bounded batches. A pruned tree needs the
-    virtual spelling, while a walk checks case-folded mount keys.
+    virtual spelling, while a walk checks case-folded mount keys. With
+    ``settled``, a scope whose index fails is refused there and names no
+    file, and the others are still asked; without it the failure is raised.
+    A search a rule denies answers None once its batch is in, so no answer
+    settles a scope after the walk began.
     """
+
+    async def ask(scope: PathSpec, text: str) -> list[PathSpec] | None:
+        try:
+            return await files.files_containing(
+                scope,
+                text,
+                whole_word=whole_word,
+                ignore_case=ignore_case,
+                prune=prune,
+            )
+        except PolicyDenied as exc:
+            logger.debug("search refused, reading each file: %s", exc)
+            return None
+        except Exception as exc:
+            if settled is None:
+                raise
+            failure = index_failure(exc)
+            if not isinstance(failure, SearchIndexError):
+                raise
+            settled[scope.virtual] = FolderRefused(str(failure))
+            return []
+
     found: set[str] = set()
     queries = product(scopes, dict.fromkeys(texts))
-    try:
-        for batch in batched(queries, OPERAND_CONCURRENCY):
-            answers = await asyncio.gather(
-                *(
-                    files.files_containing(
-                        scope,
-                        text,
-                        whole_word=whole_word,
-                        ignore_case=ignore_case,
-                        prune=prune,
-                    )
-                    for scope, text in batch
-                )
+    for batch in batched(queries, OPERAND_CONCURRENCY):
+        answers = await asyncio.gather(
+            *(ask(scope, text) for scope, text in batch)
+        )
+        for answer in answers:
+            if answer is None:
+                return None
+            found.update(
+                hit.virtual if prune else hit.vfs_path.lower()
+                for hit in answer
             )
-            for answer in answers:
-                if answer is None:
-                    return None
-                found.update(
-                    hit.virtual if prune else hit.vfs_path.lower()
-                    for hit in answer
-                )
-    except PolicyDenied as exc:
-        logger.debug("search refused, reading each file: %s", exc)
-        return None
     return found
 
 
@@ -717,6 +735,7 @@ async def _containing_tree(
     fixed_pattern: str | None,
     terms: SearchTerms | None,
     links: LinkView | None,
+    settled: dict[str, FolderSearch],
     *,
     read_ahead: bool,
 ) -> dict[str, list[str]] | None:
@@ -758,8 +777,9 @@ async def _containing_tree(
         if terms is not None
         else flags.ignore_case,
         prune=True,
+        settled=settled,
     )
-    if paths is None:
+    if paths is None or root.virtual in settled:
         return None
     tree = _candidate_tree(root.virtual, paths, links)
     if (
@@ -948,7 +968,7 @@ async def _asked(
     files: CommandFiles,
     scope: PathSpec,
     query: FileSearchQuery,
-    refusals: dict[str, str],
+    settled: dict[str, FolderSearch],
     *,
     inline_bytes: int,
     prune: bool,
@@ -960,13 +980,13 @@ async def _asked(
     message is kept for the scope, as ``before_full_walk`` takes a refusal:
     the walk then reports the operand and reads nothing there. The mount
     decides which errors end the command instead
-    (``BatchCollector.failure``).
+    (``index_failure``).
 
     Args:
         files (CommandFiles): the command's files.
         scope (PathSpec): the folder searched.
         query (FileSearchQuery): what the search asks.
-        refusals (dict[str, str]): collects each refused scope's message.
+        settled (dict[str, FolderSearch]): collects each refused scope.
         inline_bytes (int): the content the answer may carry.
         prune (bool): whether the answer may stand in for the walk.
         kept (bool): whether the command keeps the answer; one it drops
@@ -984,12 +1004,12 @@ async def _asked(
             page_files=page_files,
         )
     except SearchIndexError as exc:
-        refusals[scope.virtual] = str(exc)
+        settled[scope.virtual] = FolderRefused(str(exc))
     except OSError as exc:
         denied = fs_strerror(exc)
         if denied is None:
             raise
-        refusals[scope.virtual] = denied
+        settled[scope.virtual] = FolderRefused(denied)
     return None
 
 
@@ -997,7 +1017,7 @@ async def _ask_refusal(
     files: CommandFiles,
     scope: PathSpec,
     query: FileSearchQuery,
-    refusals: dict[str, str],
+    settled: dict[str, FolderSearch],
 ) -> None:
     """Ask a folder's mount only whether it refuses a search the walk
     runs anyway (``_asked``). A file-system error is no refusal: it leaves
@@ -1007,7 +1027,7 @@ async def _ask_refusal(
         files (CommandFiles): the command's files.
         scope (PathSpec): the folder searched.
         query (FileSearchQuery): what the search asks.
-        refusals (dict[str, str]): collects each refused scope's message.
+        settled (dict[str, FolderSearch]): collects each refused scope.
     """
     try:
         await files.search_files(
@@ -1019,7 +1039,7 @@ async def _ask_refusal(
         if cause is not None and fs_strerror(cause) is not None:
             logger.debug("search refusal at %s: %s", scope.virtual, exc)
         elif refused:
-            refusals[scope.virtual] = str(exc)
+            settled[scope.virtual] = FolderRefused(str(exc))
         else:
             raise
 
@@ -1027,7 +1047,7 @@ async def _ask_refusal(
 async def _ask_refusals(
     files: CommandFiles,
     scopes: list[PathSpec],
-    refusals: dict[str, str],
+    settled: dict[str, FolderSearch],
     query_for: Callable[[PathSpec], FileSearchQuery],
     concurrent_reads: Callable[[str], int] | None,
 ) -> None:
@@ -1037,7 +1057,7 @@ async def _ask_refusals(
     Args:
         files (CommandFiles): the command's files.
         scopes (list[PathSpec]): the folders searched.
-        refusals (dict[str, str]): collects each refused scope's message.
+        settled (dict[str, FolderSearch]): collects each refused scope.
         query_for (Callable[[PathSpec], FileSearchQuery]): each scope's
             query.
         concurrent_reads (Callable[[str], int] | None): how many calls the
@@ -1045,7 +1065,7 @@ async def _ask_refusals(
     """
 
     async def ask(scope: PathSpec) -> None:
-        await _ask_refusal(files, scope, query_for(scope), refusals)
+        await _ask_refusal(files, scope, query_for(scope), settled)
 
     distinct = list({scope.virtual: scope for scope in scopes}.values())
     async for _ in glob_level(distinct, ask, _call_width(concurrent_reads)):
@@ -1057,7 +1077,7 @@ async def _search_batches(
     dirs: list[PathSpec],
     links: LinkView | None,
     reads_binary: bool,
-    refusals: dict[str, str],
+    settled: dict[str, FolderSearch],
     *,
     prune_scopes: set[str],
     redirected: bool,
@@ -1069,14 +1089,14 @@ async def _search_batches(
     """Ask once per distinct scope, as many together as the mount takes,
     sharing one allowance across operands, ``sharing`` of them at least, with
     what the walk may search below each (``_query_for``); a scope
-    whose mount refuses goes to ``refusals`` (``_asked``). A dotted
+    whose mount refuses is settled (``_asked``). A dotted
     scope's answer cannot stand in for its walk, so its mount is asked
     only whether it refuses."""
     scopes = {d.virtual: d for d in dirs if _search_scope(d, links)}
     await _ask_refusals(
         files,
         [d for d in dirs if d.virtual not in scopes and _refusable(d, links)],
-        refusals,
+        settled,
         query_for,
         concurrent_reads,
     )
@@ -1094,7 +1114,7 @@ async def _search_batches(
             files,
             scope,
             query_for(scope),
-            refusals,
+            settled,
             inline_bytes=allowance,
             prune=prune,
             page_files=page_files if prune else None,
@@ -1114,7 +1134,7 @@ async def _blind_refusals(
     files: CommandFiles,
     dirs: list[PathSpec],
     links: LinkView | None,
-    refusals: dict[str, str],
+    settled: dict[str, FolderSearch],
     query_for: Callable[[PathSpec], FileSearchQuery],
     concurrent_reads: Callable[[str], int] | None,
 ) -> None:
@@ -1128,7 +1148,7 @@ async def _blind_refusals(
         files (CommandFiles): the command's files.
         dirs (list[PathSpec]): the directory operands.
         links (LinkView | None): the namespace's links.
-        refusals (dict[str, str]): collects each refused scope's message.
+        settled (dict[str, FolderSearch]): collects each refused scope.
         query_for (Callable[[PathSpec], FileSearchQuery]): the query of
             each scope, with neither texts nor patterns.
         concurrent_reads (Callable[[str], int] | None): how many calls the
@@ -1137,7 +1157,7 @@ async def _blind_refusals(
     await _ask_refusals(
         files,
         [d for d in dirs if _refusable(d, links)],
-        refusals,
+        settled,
         query_for,
         concurrent_reads,
     )
@@ -1151,6 +1171,7 @@ async def ruled_out(
     terms: SearchTerms,
     *,
     read_ahead: bool = False,
+    settled: dict[str, FolderSearch] | None = None,
 ) -> Callable[[PathSpec], Awaitable[bool]] | None:
     """A test for the walked files a search for ``terms`` cannot match,
     by the search of the mount serving each of ``dirs``; None when one of
@@ -1183,6 +1204,8 @@ async def ruled_out(
         terms (SearchTerms): what the search is asked for.
         read_ahead (bool): whether the walk reads every file the search
             leaves in, so they may be read ahead.
+        settled (dict[str, FolderSearch] | None): takes each directory whose
+            search fails as refused (``_containing_hits``); None raises.
     """
     vfs = ctx.vfs
     if not dirs or vfs is None:
@@ -1204,6 +1227,7 @@ async def ruled_out(
         whole_word=terms.whole_word,
         ignore_case=terms.ignore_case,
         prune=False,
+        settled=settled,
     )
     if found is None:
         return None
@@ -1664,7 +1688,6 @@ def _folder_by_folder(
         ask (Callable): asks a folder's mount.
     """
     operands = {folder.virtual: folder for folder in folders}
-    refused_operands = set(around.refused_operands)
     at = -1
     within: str | None = None
     answer = around
@@ -1707,14 +1730,14 @@ def _folder_by_folder(
         await walk.leave(ahead.folder)
         return None
 
-    async def enter(operand: str) -> FolderListing | None:
+    async def enter(operand: str) -> FolderSearch:
         nonlocal at, within, answer, early
         left, within, answer = within, None, around
         if left is not None:
             await walk.leave(left)
         folder = operands.get(operand)
         if folder is None:
-            return None
+            return await around.enter(operand)
         answer = await asked_early(operand) or await ask(folder)
         within = operand
         at = next(
@@ -1731,15 +1754,13 @@ def _folder_by_folder(
             asking = walk.ask_after(operand, ask_next)
             if asking is not None:
                 early = _EarlyAsk(following.virtual, asking)
-        refused_operands.update(answer.refused_operands)
         return await answer.enter(operand)
 
     return SearchInputs(
         read,
         readdir,
         stat,
-        refused_operands,
-        around.refusals,
+        around.settled,
         retained_read,
         around.unpruned,
         enter,
@@ -1812,14 +1833,14 @@ async def search_inputs(
         else None
     )
     missing: dict[str, OSError] = {}
-    refusals: dict[str, str] = {}
+    # The folder operands not to be walked, and why.
+    settled: dict[str, FolderSearch] = {}
 
     def inputs(
         reader: ReadStreamFn,
         retained_stat: Callable[[PathSpec], Awaitable[FileStat | None]]
         | None = None,
         listing: Callable[[PathSpec], list[str] | None] | None = None,
-        refused_operands: Set[str] = frozenset(),
         retained_read: Callable[[PathSpec], Awaitable[bytes | None]]
         | None = None,
         pages: FolderListing | None = None,
@@ -1883,15 +1904,14 @@ async def search_inputs(
             row = None if retained_stat is None else await retained_stat(path)
             return await stat(path) if row is None else row
 
-        async def enter(operand: str) -> FolderListing | None:
-            return pages
+        async def enter(operand: str) -> FolderSearch:
+            return settled.get(operand) or FolderWalk(pages)
 
         return SearchInputs(
             reader,
             readdir,
             stat if retained_stat is None and not missing else stated,
-            refused_operands,
-            refusals,
+            settled.get,
             retained_read,
             None
             if listing is None and pages is None
@@ -1983,7 +2003,7 @@ async def search_inputs(
             files,
             asked_dirs,
             links,
-            refusals,
+            settled,
             partial(
                 _query_for,
                 f,
@@ -2089,7 +2109,7 @@ async def search_inputs(
                 f.binary_mode == "text"
                 if isinstance(f, GrepFlags)
                 else f.text or f.null_data or f.binary,
-                refusals,
+                settled,
                 prune_scopes=prune_scopes,
                 redirected=redirected,
                 page_files=(
@@ -2125,10 +2145,9 @@ async def search_inputs(
         tree_batch = None if root is None else batches.get(root.virtual)
         # A refused folder is reported and left unread, so no other search
         # of it runs, and no walk limit stands in for the mount's message.
-        refused = root is not None and root.virtual in refusals
         if (
             root is not None
-            and not refused
+            and root.virtual not in settled
             and tree_batch is None
             and root.virtual in prune_scopes
             and containing
@@ -2143,6 +2162,7 @@ async def search_inputs(
                 fixed_pattern,
                 fallback,
                 links,
+                settled,
                 read_ahead=(
                     reads_all
                     and local_rules
@@ -2194,7 +2214,7 @@ async def search_inputs(
         if (
             root is not None
             and len(paths) == 1
-            and not refused
+            and root.virtual not in settled
             and root.virtual in index_only
             and tree_batch is None
         ):
@@ -2204,7 +2224,7 @@ async def search_inputs(
         missed_scopes = [
             d
             for d in scopes
-            if d.virtual not in batches and d.virtual not in refusals
+            if d.virtual not in batches and d.virtual not in settled
         ]
         misses = (
             await ruled_out(
@@ -2214,25 +2234,26 @@ async def search_inputs(
                 named,
                 fallback,
                 read_ahead=reads_all,
+                settled=settled,
             )
             if narrows and fallback is not None
             else None
         )
 
-        refused_operands: frozenset[str] = frozenset()
         if (
             index_only
             and misses is None
             and f.max_count != 0
             and (not isinstance(f, RgFlags) or f.max_depth != 0)
         ):
-            refused_operands = frozenset(
-                scope
-                for scope in (index_only if root is None else {root.virtual})
-                if scope in index_only
-                and scope in independent
-                and scope not in batches
-            )
+            for scope in index_only if root is None else {root.virtual}:
+                if (
+                    scope in index_only
+                    and scope in independent
+                    and scope not in batches
+                    and scope not in settled
+                ):
+                    settled[scope] = FolderOverLimit()
 
         budget = YieldBudget()
         tree_batches = {
@@ -2271,17 +2292,13 @@ async def search_inputs(
         if terms is None and not batches:
             if reads_ahead:
                 files.reads_every(reads)
-            return inputs(
-                read,
-                listing=pruned,
-                refused_operands=refused_operands,
-            )
+            return inputs(read, listing=pruned)
 
         drops_mark = isinstance(f, RgFlags) and f.encoding != "none"
         if not batches and misses is None and not lines:
             if reads_ahead:
                 files.reads_every(reads)
-            return inputs(read, refused_operands=refused_operands)
+            return inputs(read)
 
         covered = (
             mounts.searchable(scopes[0].virtual)
@@ -2371,7 +2388,6 @@ async def search_inputs(
             candidate_reads(read, narrowed),
             retained_stat if batches else None,
             pruned,
-            refused_operands,
             retained_read if batches and grep is None else None,
         )
 

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import errno
 import posixpath
 import re
 from collections.abc import AsyncIterator
@@ -28,6 +29,7 @@ from mirage.commands.builtin.generic_bind.search import (
 )
 from mirage.commands.cli.builtin.git import GIT
 from mirage.errors.fs import eacces
+from mirage.policy.errors import PolicyDenied
 from mirage.types import (
     FileEntry,
     FileRead,
@@ -1304,6 +1306,37 @@ def test_rg_truncated_literal_prefix_never_requests_a_whole_word():
         f"/d/long.txt:{word}\n".encode(),
         b"",
         0,
+    )
+
+
+class DeniedAndFailingRAM(RAMVFS):
+    """A rule denies the search of ``/d/a`` and the index fails for
+    ``/d/b``. The folder in ``late`` answers after the other."""
+
+    def __init__(self, late: str) -> None:
+        super().__init__()
+        self.late = late
+
+    async def files_containing(self, path, text, *, whole_word, ignore_case):
+        if path.virtual == self.late:
+            await asyncio.sleep(0.01)
+        if path.virtual == "/d/a":
+            raise PolicyDenied(errno.EACCES, "Permission denied", path.virtual)
+        raise RuntimeError("index went away")
+
+
+@pytest.mark.parametrize("late", ["/d/a", "/d/b"])
+@pytest.mark.parametrize("command", ["grep -r", "rg"])
+def test_a_denied_folder_waits_for_the_others_to_settle(command, late):
+    vfs = DeniedAndFailingRAM(late)
+    for name in "ab":
+        vfs._store.dirs.add(f"/d/{name}")
+        vfs._store.files[f"/d/{name}/1.txt"] = b"ada\n"
+    program = command.split()[0]
+    assert _run(vfs, f"{command} ada /d/a /d/b") == (
+        b"/d/a/1.txt:ada\n",
+        f"{program}: /d/b: index went away\n".encode(),
+        2,
     )
 
 

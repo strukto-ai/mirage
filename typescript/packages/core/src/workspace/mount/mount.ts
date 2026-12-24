@@ -162,7 +162,7 @@ import {
   runHandler,
 } from '../executor/command/handler.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
-import { BatchCollector } from '../dispatcher/search_batch.ts'
+import { BatchCollector, indexFailure } from '../dispatcher/search_batch.ts'
 import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
 import {
   beyondWindow,
@@ -2030,7 +2030,7 @@ export class MountEntry {
               Number(kwargs.inline_bytes),
             )
         } catch (error) {
-          throw collector === null ? error : collector.failure(error)
+          throw collector === null ? error : indexFailure(error)
         }
         found = null
         if (result === null || result === undefined) continue

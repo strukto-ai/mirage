@@ -14,6 +14,7 @@
 
 import { parseCommandLimits } from '@struktoai/mirage-core/policy/builtin/output_cap'
 import { METADATA_OPS } from '@struktoai/mirage-core/policy/constants'
+import { PolicyDenied, PolicyError } from '@struktoai/mirage-core/policy/errors'
 import type { NetworkSetting } from '@struktoai/mirage-core/io/network'
 import { spawn } from 'node:child_process'
 import { Console } from 'node:console'
@@ -211,8 +212,17 @@ interface MountSpecJson {
   answers_empty_texts?: boolean
   // The message an index refuses a search with no texts by.
   refuse_search?: string
-  // The folder whose search fails with `index went away`.
+  // The folder whose search fails.
   fail_search?: string
+  // The folder whose files_containing fails. An index has that hook only
+  // when its mount names one.
+  fail_containing?: string
+  // How either one fails, a name in INDEX_FAILURES; `driver` when absent.
+  fail_with?: string
+  // How many rows the failing search sends first; absent, it fails when asked.
+  fail_after?: number
+  // File names the index sends whatever their text.
+  always_named?: string[]
   generated_files?: number
   cache_reads?: boolean
   // Names, spelled as `files` spells them, whose stat and read fail the
@@ -895,7 +905,24 @@ class PathOnlyRAMVFS extends ShortcutRAMVFS {
   }
 }
 
-/** A complete index that answers no files_containing or lines_containing lookup. */
+// The ways an index fails, by the name a mount's `fail_with` gives. Mirrors
+// run.py's `INDEX_FAILURES`, but for the abort each host's own libraries raise:
+// `abort_error` here and `cancelled_error` there. A case naming either one
+// lists its host in `hosts`.
+const INDEX_FAILURES: Record<string, (scope: PathSpec) => Error> = {
+  driver: () => new Error('index went away'),
+  type_error: () => new TypeError('not a row'),
+  EACCES: (scope) => fsError(scope, 'EACCES'),
+  ENOENT: (scope) => fsError(scope, 'ENOENT'),
+  policy_denied: (scope) => new PolicyDenied('Permission denied', scope.virtual),
+  policy_error: () => new PolicyError('rule went wrong'),
+  abort_error: () => new DOMException('index gave up', 'AbortError'),
+}
+
+/**
+ * A complete index that answers no lines_containing lookup, and
+ * files_containing only where its mount says that hook fails.
+ */
 class IndexedRAMVFS extends RAMVFS {
   override readonly searchCoversTree = true
   override readonly searchLimit: number | null
@@ -905,6 +932,10 @@ class IndexedRAMVFS extends RAMVFS {
   private readonly answersEmptyTexts: boolean
   private readonly refuseSearch: string | undefined
   private readonly failSearch: string | undefined
+  private readonly failContaining: string | undefined
+  private readonly failAfter: number | null
+  private readonly failure: (scope: PathSpec) => Error
+  private readonly alwaysNamed: ReadonlySet<string>
   readonly asked: string[] = []
   readonly results = { search_hits: 0, batch_files: 0, tree_entries: 0 }
 
@@ -918,6 +949,13 @@ class IndexedRAMVFS extends RAMVFS {
     this.answersEmptyTexts = spec.answers_empty_texts ?? false
     this.refuseSearch = spec.refuse_search
     this.failSearch = spec.fail_search
+    this.failContaining = spec.fail_containing
+    this.failAfter = spec.fail_after ?? null
+    const kind = spec.fail_with ?? 'driver'
+    const failure = INDEX_FAILURES[kind]
+    if (failure === undefined) throw new Error(`unknown index failure: ${kind}`)
+    this.failure = failure
+    this.alwaysNamed = new Set(spec.always_named ?? [])
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
@@ -966,6 +1004,31 @@ class IndexedRAMVFS extends RAMVFS {
     }
   }
 
+  override supports(name: string): boolean {
+    if (name === 'files_containing') return this.failContaining !== undefined
+    return super.supports(name)
+  }
+
+  override filesContaining(
+    path: PathSpec,
+    text: string,
+    opts: { wholeWord: boolean; ignoreCase: boolean },
+  ): Promise<PathSpec[]> {
+    this.asked.push(`files_containing ${path.virtual}`)
+    if (path.virtual === this.failContaining) return Promise.reject(this.failure(path))
+    const needle = opts.ignoreCase ? text.toLowerCase() : text
+    const prefix = rstripSlash(path.mountPath) + '/'
+    return Promise.resolve(
+      [...this.store.files]
+        .filter(([key, data]) => {
+          if (!key.startsWith(prefix)) return false
+          const body = DEC.decode(data)
+          return (opts.ignoreCase ? body.toLowerCase() : body).includes(needle)
+        })
+        .map(([key]) => mountedPath(path, key)),
+    )
+  }
+
   override searchFiles(
     scope: PathSpec,
     { texts, ignoreCase, wholeWord }: Parameters<BaseVFS['searchFiles']>[1],
@@ -975,7 +1038,8 @@ class IndexedRAMVFS extends RAMVFS {
     const mode = flags ? ` -${flags}` : ''
     this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|') || '*'}`)
     if (texts.length === 0 && this.refuseSearch !== undefined) throw new Error(this.refuseSearch)
-    if (scope.virtual === this.failSearch) throw new Error('index went away')
+    const fails = scope.virtual === this.failSearch
+    if (fails && this.failAfter === null) throw this.failure(scope)
     if (
       (texts.length === 0 && !this.answersEmptyTexts) ||
       scope.virtual === this.declineSearch ||
@@ -985,7 +1049,8 @@ class IndexedRAMVFS extends RAMVFS {
     const terms = texts.map(
       (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ignoreCase ? 'iu' : 'u'),
     )
-    return this.candidates(scope, terms, Math.min(inlineBytes, this.inlineCap))
+    const rows = this.candidates(scope, terms, Math.min(inlineBytes, this.inlineCap))
+    return fails ? this.failingAfter(rows, this.failure(scope)) : rows
   }
 
   private async *candidates(
@@ -997,7 +1062,8 @@ class IndexedRAMVFS extends RAMVFS {
     for (const [key, data] of this.store.files) {
       if (!key.startsWith(prefix)) continue
       const body = DEC.decode(data)
-      if (!terms.some((term) => term.test(body))) continue
+      const named = this.alwaysNamed.has(key.slice(key.lastIndexOf('/') + 1))
+      if (!named && !terms.some((term) => term.test(body))) continue
       const path = mountedPath(scope, key)
       const stat = await super.stat(path)
       const inline = data.byteLength <= remaining
@@ -1005,6 +1071,20 @@ class IndexedRAMVFS extends RAMVFS {
       this.results.search_hits += 1
       yield inline ? { path, stat, content: data } : { path, stat }
     }
+  }
+
+  /** The first `failAfter` of `rows`, then the failure. */
+  private async *failingAfter(
+    rows: AsyncIterable<FileEntry>,
+    failure: Error,
+  ): AsyncIterable<FileEntry> {
+    let left = this.failAfter ?? 0
+    for await (const row of rows) {
+      if (left === 0) break
+      yield row
+      left -= 1
+    }
+    throw failure
   }
 }
 

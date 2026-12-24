@@ -1,0 +1,1748 @@
+{
+  "cases": [
+    {
+      "id": "an_index_that_fails_when_asked_ends_its_folder_alone",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/db/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "fail_search": "/any/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: index went away\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: index went away\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "grep: /any/b: index went away\n"
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "rg: /any/b: index went away\n"
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: index went away\n"
+          }
+        },
+        {
+          "command": "grep -rlv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1\n/db/c/1\n",
+            "stderr": "grep: /db/b: index went away\n"
+          }
+        },
+        {
+          "command": "rg -lv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1\n/db/c/1\n",
+            "stderr": "rg: /db/b: index went away\n"
+          }
+        },
+        {
+          "command": "grep -rL absent /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1\n/db/c/1\n",
+            "stderr": "grep: /db/b: index went away\n"
+          }
+        },
+        {
+          "command": "rg --files-without-match absent /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1\n/db/c/1\n",
+            "stderr": "rg: /db/b: index went away\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_index_that_raises_a_type_error_ends_its_folder_alone",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/db/b",
+            "fail_with": "type_error",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: not a row\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: not a row\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_index_file_error_is_reported_unless_the_walk_reads_every_file",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/db/b",
+            "fail_with": "EACCES",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "fail_search": "/any/b",
+            "fail_with": "EACCES",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: Permission denied\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: Permission denied\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "grep: /any/b: Permission denied\n"
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "rg: /any/b: Permission denied\n"
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: Permission denied\n"
+          }
+        },
+        {
+          "command": "grep -rlv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1\n/db/b/1\n/db/b/2\n/db/c/1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg -lv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1\n/db/b/1\n/db/b/2\n/db/c/1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_index_that_finds_no_folder_is_reported_unless_the_walk_reads_every_file",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/db/b",
+            "fail_with": "ENOENT",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: No such file or directory\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: No such file or directory\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -rlv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1\n/db/b/1\n/db/b/2\n/db/c/1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg -lv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1\n/db/b/1\n/db/b/2\n/db/c/1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "files_without_a_match_differ_on_an_index_file_error_today",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/db/b",
+            "fail_with": "EACCES",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -rL absent /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1\n/db/c/1\n",
+            "stderr": "grep: /db/b: Permission denied\n"
+          }
+        },
+        {
+          "command": "rg --files-without-match absent /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1\n/db/b/1\n/db/b/2\n/db/c/1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_index_that_aborts_itself_ends_its_folder_alone",
+      "hosts": ["typescript"],
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/db/b",
+            "fail_with": "abort_error",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "fail_search": "/any/b",
+            "fail_with": "abort_error",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: index gave up\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: index gave up\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "grep: /any/b: index gave up\n"
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "rg: /any/b: index gave up\n"
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: index gave up\n"
+          }
+        },
+        {
+          "command": "grep -rlv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1\n/db/c/1\n",
+            "stderr": "grep: /db/b: index gave up\n"
+          }
+        },
+        {
+          "command": "rg -lv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1\n/db/c/1\n",
+            "stderr": "rg: /db/b: index gave up\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_index_that_cancels_itself_ends_the_line_without_a_word_today",
+      "hosts": ["python"],
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/db/b",
+            "fail_with": "cancelled_error",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "fail_search": "/any/b",
+            "fail_with": "cancelled_error",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 137,
+            "stdout": "/db/a/1:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 2, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 137,
+            "stdout": "/db/a/1:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 2, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {"command": "grep -r needle /any/a /any/b /any/c", "expect": {"exit": 137, "stdout": "", "stderr": ""}},
+        {"command": "rg needle /any/a /any/b /any/c", "expect": {"exit": 137, "stdout": "", "stderr": ""}},
+        {"command": "rg --sort modified needle /db/a /db/b /db/c", "expect": {"exit": 137, "stdout": "", "stderr": ""}},
+        {"command": "grep -rlv needle /db/a /db/b /db/c", "expect": {"exit": 137, "stdout": "", "stderr": ""}},
+        {"command": "rg -lv needle /db/a /db/b /db/c", "expect": {"exit": 137, "stdout": "", "stderr": ""}}
+      ]
+    },
+    {
+      "id": "the_index_raises_a_policy_denial_for_its_folder_alone",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/db/b",
+            "fail_with": "policy_denied",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "fail_search": "/any/b",
+            "fail_with": "policy_denied",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: Permission denied\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: Permission denied\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "grep: /any/b: Permission denied\n"
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "rg: /any/b: Permission denied\n"
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: Permission denied\n"
+          }
+        },
+        {
+          "command": "grep -rlv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1\n/db/b/1\n/db/b/2\n/db/c/1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg -lv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1\n/db/b/1\n/db/b/2\n/db/c/1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "the_index_raises_a_policy_error_that_ends_the_line",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/db/b",
+            "fail_with": "policy_error",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "fail_search": "/any/b",
+            "fail_with": "policy_error",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n",
+            "stderr": "grep: rule went wrong\n",
+            "backend_counts": {"search_files": 2, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n",
+            "stderr": "rg: rule went wrong\n",
+            "backend_counts": {"search_files": 2, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: rule went wrong\n"
+          }
+        },
+        {"command": "rg needle /any/a /any/b /any/c", "expect": {"exit": 2, "stdout": "", "stderr": "rg: rule went wrong\n"}},
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: rule went wrong\n"
+          }
+        },
+        {
+          "command": "grep -rlv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: rule went wrong\n"
+          }
+        },
+        {
+          "command": "rg -lv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: rule went wrong\n"
+          }
+        },
+        {
+          "command": "grep -rL absent /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: rule went wrong\n"
+          }
+        },
+        {
+          "command": "rg --files-without-match absent /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: rule went wrong\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_policy_hook_that_denies_a_folder_leaves_the_index_unasked",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        },
+        "policies": [{"name": "seal_reads", "suffix": "/b", "allow_metadata": true}]
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: Permission denied\n",
+            "backend_counts": {"search_files": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: Permission denied (os error 13)\n",
+            "backend_counts": {"search_files": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "grep: /any/b: Permission denied\n"
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "rg: /any/b: Permission denied (os error 13)\n"
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: IO error for operation on /db/b: Permission denied (os error 13)\n"
+          }
+        },
+        {
+          "command": "grep -rlv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1\n/db/c/1\n",
+            "stderr": "grep: /db/b: Permission denied\n"
+          }
+        },
+        {
+          "command": "rg -lv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1\n/db/c/1\n",
+            "stderr": "rg: /db/b: Permission denied (os error 13)\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_folder_its_index_declines_is_walked",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "decline_search": "/db/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "decline_search": "/any/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/b/2:needle\n/db/c/1:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 3}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/b/2:needle\n/db/c/1:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 3}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/any/a/1:needle\n/any/b/1:needle\n/any/b/2:needle\n/any/c/1:needle\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/any/a/1:needle\n/any/b/1:needle\n/any/b/2:needle\n/any/c/1:needle\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/b/2:needle\n/db/c/1:needle\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "grep -rlv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1\n/db/b/1\n/db/b/2\n/db/c/1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg -lv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1\n/db/b/1\n/db/b/2\n/db/c/1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_declined_folder_that_may_not_be_walked_is_reported",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "decline_search": "/db/b",
+            "walk_limit": 0,
+            "search_limit": 100,
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "decline_search": "/any/b",
+            "walk_limit": 0,
+            "search_limit": 100,
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: stopped after 0 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "grep: /any/b: stopped after 0 files (walk_limit); narrow the path\n"
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "rg: /any/b: stopped after 0 files (walk_limit); narrow the path\n"
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: stopped after 0 files (walk_limit); narrow the path\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_declined_folder_stops_at_the_walk_limit",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "decline_search": "/db/b",
+            "walk_limit": 1,
+            "search_limit": 100,
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "decline_search": "/any/b",
+            "walk_limit": 1,
+            "search_limit": 100,
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: stopped after 1 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 3}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: stopped after 1 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 3}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/b/1:needle\n/any/c/1:needle\n",
+            "stderr": "grep: /any/b: stopped after 1 files (walk_limit); narrow the path\n"
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/b/1:needle\n/any/c/1:needle\n",
+            "stderr": "rg: /any/b: stopped after 1 files (walk_limit); narrow the path\n"
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: stopped after 1 files (walk_limit); narrow the path\n"
+          }
+        },
+        {
+          "command": "grep -rlv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1\n/db/b/1\n/db/c/1\n",
+            "stderr": "grep: /db/b: stopped after 1 files (walk_limit); narrow the path\n"
+          }
+        },
+        {
+          "command": "rg -lv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1\n/db/b/1\n/db/c/1\n",
+            "stderr": "rg: /db/b: stopped after 1 files (walk_limit); narrow the path\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_folder_stops_at_the_search_limit",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "search_limit": 1,
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "search_limit": 1,
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: stopped after 1 files (search_limit); narrow the path\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: stopped after 1 files (search_limit); narrow the path\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/b/1:needle\n/any/c/1:needle\n",
+            "stderr": "grep: /any/b: stopped after 1 files (search_limit); narrow the path\n"
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/b/1:needle\n/any/c/1:needle\n",
+            "stderr": "rg: /any/b: stopped after 1 files (search_limit); narrow the path\n"
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: stopped after 1 files (search_limit); narrow the path\n"
+          }
+        },
+        {
+          "command": "grep -rlv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1\n/db/b/1\n/db/b/2\n/db/c/1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg -lv needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1\n/db/b/1\n/db/b/2\n/db/c/1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_answer_longer_than_a_page_is_read_to_its_end",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "search_limit": 2,
+            "files": {
+              "a/1.txt": "needle\n",
+              "b/1.txt": "needle\n",
+              "b/2.log": "needle\n",
+              "b/3.log": "needle\n",
+              "b/4.txt": "needle\n",
+              "c/1.txt": "needle\n"
+            }
+          },
+          "/any": {
+            "vfs": "indexed",
+            "search_limit": 2,
+            "files": {
+              "a/1.txt": "needle\n",
+              "b/1.txt": "needle\n",
+              "b/2.log": "needle\n",
+              "b/3.log": "needle\n",
+              "b/4.txt": "needle\n",
+              "c/1.txt": "needle\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r --include='*.txt' needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1.txt:needle\n/db/b/1.txt:needle\n/db/b/4.txt:needle\n/db/c/1.txt:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg -g '*.txt' needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1.txt:needle\n/db/b/1.txt:needle\n/db/b/4.txt:needle\n/db/c/1.txt:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -r --include='*.txt' needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/any/a/1.txt:needle\n/any/b/1.txt:needle\n/any/b/4.txt:needle\n/any/c/1.txt:needle\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg -g '*.txt' needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/any/a/1.txt:needle\n/any/b/1.txt:needle\n/any/b/4.txt:needle\n/any/c/1.txt:needle\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_failure_on_the_second_page_keeps_what_the_first_one_found",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "search_limit": 2,
+            "fail_search": "/db/b",
+            "fail_after": 3,
+            "files": {
+              "a/1.txt": "needle\n",
+              "b/1.txt": "needle\n",
+              "b/2.log": "needle\n",
+              "b/3.log": "needle\n",
+              "b/4.txt": "needle\n",
+              "c/1.txt": "needle\n"
+            }
+          },
+          "/any": {
+            "vfs": "indexed",
+            "search_limit": 2,
+            "fail_search": "/any/b",
+            "fail_after": 3,
+            "files": {
+              "a/1.txt": "needle\n",
+              "b/1.txt": "needle\n",
+              "b/2.log": "needle\n",
+              "b/3.log": "needle\n",
+              "b/4.txt": "needle\n",
+              "c/1.txt": "needle\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r --include='*.txt' needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1.txt:needle\n/db/b/1.txt:needle\n/db/c/1.txt:needle\n",
+            "stderr": "grep: /db/b: index went away\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg -g '*.txt' needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1.txt:needle\n/db/b/1.txt:needle\n/db/c/1.txt:needle\n",
+            "stderr": "rg: /db/b: index went away\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -r --include='*.txt' needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1.txt:needle\n/any/c/1.txt:needle\n",
+            "stderr": "grep: /any/b: index went away\n"
+          }
+        },
+        {
+          "command": "rg -g '*.txt' needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1.txt:needle\n/any/c/1.txt:needle\n",
+            "stderr": "rg: /any/b: index went away\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "the_index_raises_a_policy_error_on_the_second_page",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "search_limit": 2,
+            "fail_search": "/db/b",
+            "fail_with": "policy_error",
+            "fail_after": 3,
+            "files": {
+              "a/1.txt": "needle\n",
+              "b/1.txt": "needle\n",
+              "b/2.log": "needle\n",
+              "b/3.log": "needle\n",
+              "b/4.txt": "needle\n",
+              "c/1.txt": "needle\n"
+            }
+          },
+          "/any": {
+            "vfs": "indexed",
+            "search_limit": 2,
+            "fail_search": "/any/b",
+            "fail_with": "policy_error",
+            "fail_after": 3,
+            "files": {
+              "a/1.txt": "needle\n",
+              "b/1.txt": "needle\n",
+              "b/2.log": "needle\n",
+              "b/3.log": "needle\n",
+              "b/4.txt": "needle\n",
+              "c/1.txt": "needle\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r --include='*.txt' needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1.txt:needle\n/db/b/1.txt:needle\n",
+            "stderr": "grep: rule went wrong\n",
+            "backend_counts": {"search_files": 2, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg -g '*.txt' needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1.txt:needle\n/db/b/1.txt:needle\n",
+            "stderr": "rg: rule went wrong\n",
+            "backend_counts": {"search_files": 2, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -r --include='*.txt' needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: rule went wrong\n"
+          }
+        },
+        {
+          "command": "rg -g '*.txt' needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: rule went wrong\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_older_hook_that_fails_ends_its_folder_alone",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "decline_search": "/db/b",
+            "fail_containing": "/db/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "decline_search": "/any/b",
+            "fail_containing": "/any/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: index went away\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: index went away\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "grep: /any/b: index went away\n"
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "rg: /any/b: index went away\n"
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: index went away\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_older_hook_that_fails_on_the_only_folder_is_reported_or_silenced",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "decline_search": "/db/b",
+            "fail_containing": "/db/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "decline_search": "/any/b",
+            "fail_containing": "/any/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {"command": "grep -r needle /db/b", "expect": {"exit": 2, "stdout": "", "stderr": "grep: /db/b: index went away\n"}},
+        {"command": "grep -rs needle /db/b", "expect": {"exit": 2, "stdout": "", "stderr": ""}},
+        {"command": "rg needle /db/b", "expect": {"exit": 2, "stdout": "", "stderr": "rg: /db/b: index went away\n"}},
+        {"command": "rg --no-messages needle /db/b", "expect": {"exit": 2, "stdout": "", "stderr": ""}},
+        {
+          "command": "grep -r needle /any/b",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: /any/b: index went away\n"
+          }
+        },
+        {"command": "grep -rs needle /any/b", "expect": {"exit": 2, "stdout": "", "stderr": ""}},
+        {"command": "rg needle /any/b", "expect": {"exit": 2, "stdout": "", "stderr": "rg: /any/b: index went away\n"}},
+        {"command": "rg --no-messages needle /any/b", "expect": {"exit": 2, "stdout": "", "stderr": ""}}
+      ]
+    },
+    {
+      "id": "an_older_hook_file_error_ends_its_folder_alone",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "decline_search": "/db/b",
+            "fail_containing": "/db/b",
+            "fail_with": "EACCES",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: Permission denied\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: Permission denied\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_older_hook_file_error_ends_its_folder_alone_when_read_whole",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "decline_search": "/db/b",
+            "fail_containing": "/db/b",
+            "fail_with": "EACCES",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "decline_search": "/any/b",
+            "fail_containing": "/any/b",
+            "fail_with": "EACCES",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "grep: /any/b: Permission denied\n"
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "rg: /any/b: Permission denied\n"
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: Permission denied\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "an_older_hook_that_answers_is_asked_ignoring_case",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "decline_search": "/db/a",
+            "fail_containing": "/db/b",
+            "files": {"a/1": "NEEDLE\nplain\n", "a/2": "plain\n", "b/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -ri needle /db/a",
+          "expect": {"exit": 0, "stdout": "/db/a/1:NEEDLE\n", "stderr": ""}
+        },
+        {
+          "command": "rg -i needle /db/a",
+          "expect": {"exit": 0, "stdout": "/db/a/1:NEEDLE\n", "stderr": ""}
+        }
+      ]
+    },
+    {
+      "id": "an_older_hook_policy_denial_leaves_the_folder_to_the_walk",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "decline_search": "/db/b",
+            "fail_containing": "/db/b",
+            "fail_with": "policy_denied",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "decline_search": "/any/b",
+            "fail_containing": "/any/b",
+            "fail_with": "policy_denied",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -r needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/b/2:needle\n/db/c/1:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 3}
+          }
+        },
+        {
+          "command": "rg needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/b/2:needle\n/db/c/1:needle\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 3}
+          }
+        },
+        {
+          "command": "grep -r needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/any/a/1:needle\n/any/b/1:needle\n/any/b/2:needle\n/any/c/1:needle\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/any/a/1:needle\n/any/b/1:needle\n/any/b/2:needle\n/any/c/1:needle\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg --sort modified needle /db/a /db/b /db/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "/db/a/1:needle\n/db/b/1:needle\n/db/b/2:needle\n/db/c/1:needle\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_folder_the_line_did_not_name_is_reported_as_a_dot",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/asked": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "fail_search": "/asked/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/later": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "search_limit": 2,
+            "fail_after": 3,
+            "fail_search": "/later/b",
+            "files": {
+              "a/1.txt": "needle\n",
+              "b/1.txt": "needle\n",
+              "b/2.log": "needle\n",
+              "b/3.log": "needle\n",
+              "b/4.txt": "needle\n",
+              "c/1.txt": "needle\n"
+            }
+          },
+          "/older": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "decline_search": "/older/b",
+            "fail_containing": "/older/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "(cd /asked/b && grep -r needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: .: index went away\n"
+          }
+        },
+        {
+          "command": "(cd /asked/b && rg needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: .: index went away\nrg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n"
+          }
+        },
+        {
+          "command": "(cd /later/b && grep -r --include='*.txt' needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "1.txt:needle\n",
+            "stderr": "grep: .: index went away\n"
+          }
+        },
+        {
+          "command": "(cd /later/b && rg -g '*.txt' needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "1.txt:needle\n",
+            "stderr": "rg: .: index went away\n"
+          }
+        },
+        {
+          "command": "(cd /older/b && grep -r needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: .: index went away\n"
+          }
+        },
+        {
+          "command": "(cd /older/b && rg needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: .: index went away\nrg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_folder_a_policy_denies_and_the_line_did_not_name_is_reported_as_a_dot",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        },
+        "policies": [{"name": "seal_reads", "suffix": "/b", "allow_metadata": true}]
+      },
+      "steps": [
+        {
+          "command": "(cd /db/b && grep -r needle)",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: .: Permission denied\n"
+          }
+        },
+        {
+          "command": "(cd /db/b && grep -r needle \"\")",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: : No such file or directory\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rg_takes_ignore_rules_from_the_page_in_hand",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/unnamed": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "files": {".ignore": "build/\n", "build/x": "needle\n", "src/y": "needle\n"}
+          },
+          "/hidden": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "files": {
+              ".a/1": "needle\n",
+              ".a/2": "needle\n",
+              ".a/3": "needle\n",
+              ".a/4": "needle\n",
+              ".a/5": "needle\n",
+              ".a/6": "needle\n",
+              ".ignore": "build/\n",
+              "build/x": "needle\n",
+              "src/y": "needle\n"
+            }
+          },
+          "/limited": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "search_limit": 3,
+            "files": {
+              ".a/1": "needle\n",
+              ".a/2": "needle\n",
+              ".a/3": "needle\n",
+              ".a/4": "needle\n",
+              ".a/5": "needle\n",
+              ".a/6": "needle\n",
+              ".ignore": "build/\n",
+              "build/x": "needle\n",
+              "src/y": "needle\n"
+            }
+          },
+          "/matching": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "files": {".ignore": "# needle\nbuild/\n", "build/x": "needle\n", "src/y": "needle\n"}
+          },
+          "/named": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "always_named": [".ignore"],
+            "files": {".ignore": "build/\n", "build/x": "needle\n", "src/y": "needle\n"}
+          },
+          "/above": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "files": {".ignore": "x\n", "build/x": "needle\n", "src/y": "needle\n"}
+          },
+          "/late": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "search_limit": 3,
+            "files": {
+              ".a/1": "needle\n",
+              ".a/2": "needle\n",
+              ".a/3": "needle\n",
+              ".a/4": "needle\n",
+              ".a/5": "needle\n",
+              ".a/6": "needle\n",
+              ".ignore": "# needle\nbuild/\n",
+              "build/x": "needle\n",
+              "src/y": "needle\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -l needle /unnamed",
+          "expect": {
+            "exit": 0,
+            "stdout": "/unnamed/build/x\n/unnamed/src/y\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg -l needle /hidden",
+          "expect": {
+            "exit": 0,
+            "stdout": "/hidden/build/x\n/hidden/src/y\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg -l needle /limited",
+          "expect": {
+            "exit": 0,
+            "stdout": "/limited/build/x\n/limited/src/y\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg -l needle /matching",
+          "expect": {
+            "exit": 0,
+            "stdout": "/matching/src/y\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg -l needle /named",
+          "expect": {
+            "exit": 0,
+            "stdout": "/named/src/y\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "readdir": 0, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg -l needle /above/build",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "readdir": 1, "read_tree": 0}
+          }
+        },
+        {
+          "command": "rg --sort modified -l needle /matching",
+          "expect": {
+            "exit": 0,
+            "stdout": "/matching/src/y\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg -l needle /late",
+          "expect": {
+            "exit": 0,
+            "stdout": "/late/build/x\n/late/src/y\n",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "readdir": 0, "read_tree": 0}
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Set
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -151,18 +151,62 @@ class FolderListing(Protocol):
         ...
 
 
-# Takes a walk into a folder operand and leaves the one before. It answers how
-# a search index's pages list the folder, None to list with ``readdir``.
-type EnterFolder = Callable[[str], Awaitable[FolderListing | None]]
+def folder_name(folder: PathSpec) -> str:
+    """How a message names a folder operand: as typed, or ``.`` where the
+    line named none. A typed empty path, which names no file, stays empty.
+
+    Args:
+        folder (PathSpec): the operand.
+    """
+    unnamed = folder.raw_path == "" and folder.walk_error is None
+    return "." if unnamed else folder.raw_path
 
 
-async def list_folder(folder: str) -> FolderListing | None:
+@dataclass(frozen=True, slots=True)
+class FolderRefused:
+    """A folder operand whose mount refused the search or whose index failed:
+    it is reported and the search goes on.
+
+    Args:
+        message (str): what the mount or its index said.
+    """
+
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class FolderOverLimit:
+    """A folder operand only an index may search, by its mount's walk limit,
+    and none did."""
+
+
+@dataclass(frozen=True, slots=True)
+class FolderWalk:
+    """A folder operand to walk.
+
+    Args:
+        listing (FolderListing | None): how a search index's pages list it,
+            None to list with ``readdir``.
+    """
+
+    listing: FolderListing | None
+
+
+# What a walk does with a folder operand.
+type FolderSearch = FolderRefused | FolderOverLimit | FolderWalk
+
+# Takes a walk into a folder operand, leaves the one before and answers what to
+# do there.
+type EnterFolder = Callable[[str], Awaitable[FolderSearch]]
+
+
+async def list_folder(folder: str) -> FolderSearch:
     """Lists every operand with ``readdir``.
 
     Args:
         folder (str): the operand's virtual path.
     """
-    return None
+    return FolderWalk(None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,25 +217,21 @@ class SearchInputs:
         read (ReadStreamFn): the file reader.
         readdir (ReaddirFn): the listing the walk takes.
         stat (StatFn): the stat the walk takes.
-        refused_operands (Set[str]): directory operands refused at
-            their mount's walk limit, by virtual path.
-        refusals (Mapping[str, str]): directory operands whose mount
-            refused the search, by virtual path, each with the mount's
-            message.
+        settled (Callable[[str], FolderSearch | None]): what is known of a
+            folder operand without entering it: refused, over the limit, or
+            None where it is not settled yet or is to be walked.
         retained_read (Callable | None): a whole file held by the search,
             admitted again for a read outside the pattern matcher.
         unpruned (tuple[ReaddirFn, StatFn] | None): the listing and stat of
             every file, where ``readdir`` names only the files a search
             index found; None where it names them all.
-        enter (EnterFolder): a mount that refuses the search is in
-            ``refusals`` once this answers.
+        enter (EnterFolder): takes the walk into a folder operand.
     """
 
     read: ReadStreamFn
     readdir: ReaddirFn
     stat: StatFn
-    refused_operands: Set[str]
-    refusals: Mapping[str, str]
+    settled: Callable[[str], FolderSearch | None]
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None = None
     unpruned: tuple[ReaddirFn, StatFn] | None = None
     enter: EnterFolder = list_folder

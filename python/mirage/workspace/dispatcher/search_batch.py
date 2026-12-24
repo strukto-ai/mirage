@@ -49,6 +49,21 @@ SEARCH_PAGE_BYTES = 1024 * 1024
 PAGES_HELD = 3
 
 
+def index_failure(exc: Exception) -> Exception:
+    """What a failure of a search index becomes. It ends the search of its
+    folder alone, unless the command was stopped, its memory is full or a
+    policy is broken.
+
+    Args:
+        exc (Exception): what the index raised.
+    """
+    if isinstance(exc, (MemoryExhausted, PolicyError)) or is_aborting(exc):
+        return exc
+    failed = SearchIndexError(fs_strerror(exc) or str(exc))
+    failed.__cause__ = exc
+    return failed
+
+
 def _candidate(entry: FileEntry, left: int) -> FileEntry:
     """Keep the path even when a search row cannot supply stat or data.
 
@@ -179,20 +194,6 @@ class BatchCollector:
         # stopped before it gets it.
         self.cursor: SearchCursor | None = None
 
-    def failure(self, exc: Exception) -> Exception:
-        """What a failure of the index becomes. It ends the search of its
-        folder alone, unless the command was stopped, its memory is full or
-        a policy is broken.
-
-        Args:
-            exc (Exception): what the index raised.
-        """
-        if isinstance(exc, (MemoryExhausted, PolicyError)) or is_aborting(exc):
-            return exc
-        failed = SearchIndexError(fs_strerror(exc) or str(exc))
-        failed.__cause__ = exc
-        return failed
-
     def pages(
         self, stream: AsyncIterator[FileEntry], allowance: int
     ) -> AsyncIterator[SearchPage]:
@@ -244,7 +245,7 @@ class BatchCollector:
                     last = True
                     break
                 except Exception as exc:
-                    raise self.failure(exc)
+                    raise index_failure(exc)
             yield SearchPage(rows, last)
 
     def let_go(self) -> None:

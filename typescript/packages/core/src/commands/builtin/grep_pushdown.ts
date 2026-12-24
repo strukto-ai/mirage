@@ -120,28 +120,50 @@ export interface FolderListing {
 }
 
 /**
- * Takes a walk into a folder operand and leaves the one before. It answers
- * how a search index's pages list the folder, null to list with `readdir`.
+ * How a message names a folder operand: as typed, or `.` where the line named
+ * none. A typed empty path, which names no file, stays empty.
  */
-export type EnterFolder = (folder: string) => Promise<FolderListing | null>
+export function folderName(folder: PathSpec): string {
+  return folder.rawPath === '' && folder.walkError === null ? '.' : folder.rawPath
+}
+
+/** Its mount refused the search or its index failed: report `message` and go on. */
+export interface FolderRefused {
+  readonly kind: 'refused'
+  readonly message: string
+}
+
+/** Only an index may search it, by its mount's walk limit, and none did. */
+export interface FolderOverLimit {
+  readonly kind: 'overLimit'
+}
+
+/** Walk it, as a search index's pages list it, or with `readdir` where `listing` is null. */
+export interface FolderWalk {
+  readonly kind: 'walk'
+  readonly listing: FolderListing | null
+}
+
+/** What a walk does with a folder operand. */
+export type FolderSearch = FolderRefused | FolderOverLimit | FolderWalk
+
+/** Takes a walk into a folder operand, leaves the one before and answers what to do there. */
+export type EnterFolder = (folder: string) => Promise<FolderSearch>
 
 /** Lists every operand with `readdir`. */
-export const listFolder: EnterFolder = () => Promise.resolve(null)
+export const listFolder: EnterFolder = () => Promise.resolve({ kind: 'walk', listing: null })
 
-/**
- * What a grep or rg walk reads through once its search is bound:
- * `refusedOperands` are directory operands refused at their mount's walk
- * limit, and `refusals` those whose mount refused the search, each with the
- * mount's message. Mirrors Python's `SearchInputs`.
- */
+/** What a grep or rg walk reads through once its search is bound. Mirrors Python's `SearchInputs`. */
 export interface SearchInputs {
   readonly read: ReadStreamFn
   readonly readdir: ReaddirFn
   readonly stat: StatFn
-  /** A mount that refuses the search is in `refusals` once this answers. */
   readonly enter: EnterFolder
-  readonly refusedOperands: ReadonlySet<string>
-  readonly refusals: ReadonlyMap<string, string>
+  /**
+   * What is known of a folder operand without entering it: refused, over the
+   * limit, or null where it is not settled yet or is to be walked.
+   */
+  readonly settled: (folder: string) => FolderSearch | null
   /** Whole bytes for a read outside the pattern matcher, admitted again. */
   readonly retainedRead?: ((path: PathSpec) => Promise<Uint8Array | null>) | undefined
   /**

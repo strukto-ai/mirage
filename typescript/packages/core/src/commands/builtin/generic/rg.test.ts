@@ -1571,3 +1571,32 @@ it('takes the rules of an ignore file the mount excludes', async () => {
     await ws.close()
   }
 })
+
+// Twin of test_a_refused_folder_is_not_listed_to_word_the_empty_search. A
+// search of the cwd that found no file walks the whole listing, to say
+// whether there was one, and leaves out a folder already refused.
+it('does not list a refused folder to word the empty search', async () => {
+  const refused = { kind: 'refused', message: 'index went away' } as const
+  const listed: string[] = []
+  const list = (path: PathSpec): Promise<string[]> => {
+    listed.push(path.virtual)
+    return readdir(path)
+  }
+  const cwd = new PathSpec({ virtual: '/sub', directory: '/sub', vfsPath: 'sub', rawPath: '' })
+  const ctx = { stdin: null, flags: {}, cwd } as unknown as Context
+  const [out, io] = (await rgGeneric([cwd], ['nested'], ctx, stat, list, stream, {
+    lookup: 'none',
+    inputs: () =>
+      Promise.resolve({
+        read: stream,
+        readdir: list,
+        stat,
+        enter: () => Promise.resolve(refused),
+        settled: () => refused,
+        unpruned: [list, stat],
+      }),
+  })) as [ByteSource, IOResult]
+  expect(DEC.decode(await materialize(out))).toBe('')
+  expect(DEC.decode(await materialize(io.stderr))).toContain('index went away')
+  expect([io.exitCode, listed]).toEqual([2, []])
+})
