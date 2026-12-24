@@ -287,9 +287,10 @@ def test_a_named_file_brings_no_more_than_the_limit_of_its_folder(
 ):
     shape = CASES["mounts"][mount]
     limit = max(shape.get("search_limit", 0), shape.get("walk_limit", 0))
+    left_out = 0 if shape["covers"] else limit - 1
     for operands in ("/m/sub/b5.txt /m/sub", "/m/sub /m/sub/b5.txt"):
         _, vfs = asyncio.run(_run(f"{searched} {operands}", shape))
-        assert vfs.reads.total() <= limit + (limit + 2)
+        assert vfs.reads.total() <= limit + (limit + 2) + left_out
 
 
 @pytest.mark.parametrize("searched", CASES["searches"]["every flag"])

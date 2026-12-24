@@ -58,6 +58,7 @@ const READ_MS = 1000
 const TIMED_OUT = 124
 
 type Index = 'none' | 'names files' | 'covers the tree' | 'sends pages'
+type Listing = 'a folder' | 'a tree' | 'a stream'
 
 interface Search {
   readonly command: string
@@ -70,6 +71,8 @@ interface Search {
 const GREP: Search = { command: 'grep -rn needle', endsBy: 'its output is cut', ignores: false }
 // rg goes on after its output is cut.
 const RG: Search = { command: 'rg -n needle', endsBy: 'its read fails', ignores: true }
+// It reads a stream of rows through, to pass over what is below a folder.
+const EXCLUDES: Search = { ...GREP, command: 'grep -rn --exclude-dir=x needle' }
 
 /** A remote store, with an index that names every file. */
 class SearchedStore extends RAMVFS {
@@ -80,7 +83,7 @@ class SearchedStore extends RAMVFS {
 
   constructor(
     private readonly index: Index,
-    private readonly listsTrees: boolean,
+    private readonly lists: Listing,
   ) {
     super()
     this.searchInWalkOrder = index === 'sends pages'
@@ -95,7 +98,19 @@ class SearchedStore extends RAMVFS {
 
   override supports(name: string): boolean {
     if (name === 'search_files' && this.index === 'none') return false
-    return (this.listsTrees || name !== 'read_tree') && super.supports(name)
+    if (name === 'read_tree') return this.lists !== 'a folder'
+    return name === 'walk_tree' ? this.lists === 'a stream' : super.supports(name)
+  }
+
+  // eslint-disable-next-line @typescript-eslint/require-await
+  override async *walkTree(scope: PathSpec): AsyncIterable<[string, FileStat][]> {
+    const below = scope.vfsPath === '' ? '/' : `/${scope.vfsPath}/`
+    for (const key of [...FILES].sort(compareComponents)) {
+      if (!key.startsWith(below)) continue
+      const name = key.slice(key.lastIndexOf('/') + 1)
+      const size = this.store.files.get(key)?.byteLength ?? null
+      yield [[key.slice(below.length), new FileStat({ name, type: FileType.FILE, size })]]
+    }
   }
 
   override searchFiles(
@@ -218,26 +233,27 @@ async function run(line: string, store: SearchedStore, calls: StoreCalls): Promi
 }
 
 // The calls are read from the line's own run, so a new kind is held too.
-it.each<[Index, boolean, string[]]>([
-  ['none', false, ['readdir']],
-  ['names files', false, ['readdir', 'read']],
-  ['names files', true, ['readTree', 'read']],
-  ['covers the tree', false, ['read']],
-  ['sends pages', false, ['searchFiles', 'searchFiles, next row', 'read']],
+it.each<[Index, Listing, string[]]>([
+  ['none', 'a folder', ['readdir']],
+  ['names files', 'a folder', ['readdir', 'read']],
+  ['names files', 'a tree', ['readTree', 'read']],
+  ['names files', 'a stream', ['walkTree', 'walkTree, next row', 'read']],
+  ['covers the tree', 'a folder', ['read']],
+  ['sends pages', 'a folder', ['searchFiles', 'searchFiles, next row', 'read']],
 ])(
-  'a command that ends waits for no call of its walk, index: %s, lists trees: %s',
-  async (index, listsTrees, kinds) => {
+  'a command that ends waits for no call of its walk, index: %s, lists: %s',
+  async (index, lists, kinds) => {
     const ahead = new Set<string>()
     const faults: string[] = []
-    for (const search of [GREP, RG]) {
+    for (const search of [GREP, EXCLUDES, RG]) {
       for (const paths of ['/m', '/m/a /m/b /m/c /m/g']) {
         const line = `${search.command} ${paths}`
         const all = new StoreCalls(search)
-        expect(await run(line, new SearchedStore(index, listsTrees), all)).toBe(0)
+        expect(await run(line, new SearchedStore(index, lists), all)).toBe(0)
         for (const [nth, call] of all.asked.entries()) {
           if (all.readsLines(call)) continue
           const calls = new StoreCalls(search, nth)
-          const exit = await run(line, new SearchedStore(index, listsTrees), calls)
+          const exit = await run(line, new SearchedStore(index, lists), calls)
           // The command itself waits for that one, and cannot end before it.
           if (!calls.commandEnds) continue
           ahead.add(call.replace(/ [^,]*/, ''))

@@ -328,10 +328,11 @@ describe('read ahead of the files an index names', () => {
   )('a named file brings no more than the limit of its folder: %s, %s', async (searched, mount) => {
     const shape = CASES.mounts[mount] ?? { covers: true }
     const limit = Math.max(shape.search_limit ?? 0, shape.walk_limit ?? 0)
+    const leftOut = shape.covers ? 0 : limit - 1
     for (const operands of ['/m/sub/b5.txt /m/sub', '/m/sub /m/sub/b5.txt']) {
       const [, vfs] = await run(`${searched} ${operands}`, shape)
       const files = [...vfs.reads.values()].reduce((sum, reads) => sum + reads, 0)
-      expect(files).toBeLessThanOrEqual(limit + (limit + 2))
+      expect(files).toBeLessThanOrEqual(limit + (limit + 2) + leftOut)
     }
   })
 

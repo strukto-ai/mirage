@@ -506,7 +506,9 @@ def capped_reads(
 
     A fetch brings no more of the directory's files than the limit leaves,
     also when a file named as an operand starts it. With n of them, a
-    directory limited to L files has at most L + n * (L + 2) fetched.
+    directory limited to L files has at most L + n * (L + 2) fetched, and up
+    to L - 1 more where the index leaves files out, whose own reads can use
+    up the limit first.
 
     Args:
         stream (ReadStreamFn): the bound read op.
