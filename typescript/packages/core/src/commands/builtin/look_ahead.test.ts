@@ -26,7 +26,7 @@ import {
   PathSpec,
 } from '../../types.ts'
 import { abortable } from '../../utils/abort.ts'
-import { mountedPath } from '../../utils/key_prefix.ts'
+import { mountedPath, underPath } from '../../utils/key_prefix.ts'
 import { compareComponents } from '../../utils/sort.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { Handed } from '../../vfs/types.ts'
@@ -320,6 +320,22 @@ describe('read ahead of the files an index names', () => {
       expect(await differences(lines)).toEqual([])
     },
   )
+
+  it.each(
+    beside.operands.flatMap((operands) =>
+      beside.searches.map((searched) => [searched, operands] as const),
+    ),
+  )('reads no file more often than the walk meets it: %s %s', async (searched, operands) => {
+    const shape = CASES.mounts['covers, in order']
+    if (shape === undefined) throw new Error('no such mount')
+    const [, vfs] = await run(`${searched} ${operands}`, shape)
+    // rg reads an ignore file for its rules, wherever the walk is.
+    vfs.reads.delete('sub/.ignore')
+    for (const [file, reads] of vfs.reads) {
+      const met = operands.split(' ').filter((operand) => underPath(`/m/${file}`, operand))
+      expect(reads, file).toBeLessThanOrEqual(met.length)
+    }
+  })
 
   it.each(
     beside.limited.flatMap((mount) =>

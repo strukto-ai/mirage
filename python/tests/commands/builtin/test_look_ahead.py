@@ -35,7 +35,7 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
-from mirage.utils.key_prefix import mounted_path
+from mirage.utils.key_prefix import mounted_path, under_path
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher import search_batch
@@ -278,6 +278,21 @@ def test_a_file_named_beside_a_folder_is_read_as_the_walk_found_it(
         )
     ]
     assert asyncio.run(_differences(lines, monkeypatch)) == []
+
+
+@pytest.mark.parametrize("operands", CASES["beside a folder"]["operands"])
+@pytest.mark.parametrize("searched", CASES["beside a folder"]["searches"])
+def test_no_file_is_read_more_often_than_the_walk_meets_it(searched, operands):
+    shape = CASES["mounts"]["covers, in order"]
+    _, vfs = asyncio.run(_run(f"{searched} {operands}", shape))
+    for file, reads in vfs.reads.items():
+        met = [
+            operand
+            for operand in operands.split()
+            if under_path(f"/m/{file}", operand)
+        ]
+        # rg reads an ignore file for its rules, wherever the walk is.
+        assert reads <= len(met) or file == "sub/.ignore", file
 
 
 @pytest.mark.parametrize("mount", CASES["beside a folder"]["limited"])

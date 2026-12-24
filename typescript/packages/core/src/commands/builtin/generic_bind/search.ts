@@ -323,6 +323,8 @@ interface FoundFile {
    * file; null where it holds none.
    */
   readonly page: FileBatch | null
+  /** Whether its read starts no batch of the files around it. */
+  alone?: boolean
   /** What the walk was reading through, where the folders of a line have one each. */
   inputs?: SearchInputs
 }
@@ -351,17 +353,19 @@ class WaitingFiles {
    * @param page the page, or the folder's whole answer, held until the command
    *   is past the file; null where it holds none.
    */
-  add(virtual: string, limit: Limit | null, page: FileBatch | null): void {
-    this.files.push({ virtual, page })
+  add(virtual: string, limit: Limit | null, page: FileBatch | null): FoundFile {
+    const found = { virtual, page }
+    this.files.push(found)
     this.newest = page ?? this.newest
-    if (limit === null) return
+    if (limit === null) return found
     const due = this.due.get(virtual)
     if (due !== undefined) {
       due.times += 1
-      return
+      return found
     }
     this.due.set(virtual, { times: 1, limit })
     limit.waiting += 1
+    return found
   }
 
   /** Say what reads `virtual`, the file the walk found last. */
@@ -437,7 +441,7 @@ type AwaitRead = (
   batch: FileBatch | null,
   indexed: boolean,
   page: FileBatch | null,
-) => void
+) => FoundFile
 
 /** The readers of one search, which count each file once toward a limit. */
 interface CappedReads {
@@ -568,7 +572,7 @@ export function cappedReads(
   const awaits: AwaitRead = (path, batch, indexed, page) => {
     const found = allowance(path, batch, indexed)
     const limit = found !== null && costs(found[0], path) ? limitOf(...found) : null
-    waiting.add(path.virtual, limit, page)
+    return waiting.add(path.virtual, limit, page)
   }
   if (capped.length === 0) return { walked: stream, indexed: stream, charge, waiting, awaits }
   async function* read(p: PathSpec, indexed = false): AsyncIterable<Uint8Array> {
@@ -1742,8 +1746,12 @@ async function searchInputs(
   const walked = grep === null || grep.recursive
   const mounts = mountsOf(ctx)
   const links = linksOf(ctx)
+  const readStored = (path: PathSpec): AsyncIterable<Uint8Array> => {
+    const found = waiting.current(path.virtual)
+    return found === undefined ? files.read(path) : files.readFound(path, found.alone === true)
+  }
   walk.capped ??= cappedReads(
-    files.read,
+    readStored,
     walked ? paths : [],
     mounts,
     grep?.dereference === true ? links : undefined,
@@ -1854,13 +1862,11 @@ async function searchInputs(
           open: () => files.readsOn(lineOutput),
           name: (path, stat) => {
             const hit = hitIn(path)
-            awaits(path, hit, paged && hit !== null, held(path))
+            const found = awaits(path, hit, paged && hit !== null, held(path))
+            found.alone = files.searched()
             // The batch may fetch the ignore file of a later folder with this one.
             if (rg !== null && hit?.fetches(path) === true) waiting.hold()
-            if (named.has(path.virtual)) {
-              files.readsNext(path, stat)
-              return false
-            }
+            if (named.has(path.virtual)) return false
             if (!waiting.room() || !files.readsOn(lineOutput)) return false
             // What the command has written by then is not known here.
             if (linked(links, path.virtual) || writes(path)) return false
@@ -1868,6 +1874,7 @@ async function searchInputs(
             // A batch drops a file it finds empty or too large, which is then read again.
             if (!unsized && stat?.size == null) return false
             files.readsNext(path, stat)
+            found.alone = false
             return true
           },
           reached: () => {

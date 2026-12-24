@@ -256,12 +256,14 @@ class FoundFile:
         virtual (str): the file.
         page (FileBatch | None): the page, or the folder's whole answer, held
             until the command is past the file; None where it holds none.
+        alone (bool): whether its read starts no batch of the files around it.
         inputs (SearchInputs | None): what the walk was reading through,
             where the folders of a line have one each.
     """
 
     virtual: str
     page: FileBatch | None
+    alone: bool = False
     inputs: SearchInputs | None = None
 
 
@@ -294,7 +296,7 @@ class WaitingFiles:
 
     def add(
         self, virtual: str, limit: _Limit | None, page: FileBatch | None
-    ) -> None:
+    ) -> FoundFile:
         """Count a file the walk found.
 
         Args:
@@ -305,7 +307,8 @@ class WaitingFiles:
                 held until the command is past the file; None where it holds
                 none.
         """
-        self.files.append(FoundFile(virtual, page))
+        found = FoundFile(virtual, page)
+        self.files.append(found)
         if page is not None:
             self.newest = page
         if limit is not None:
@@ -313,6 +316,7 @@ class WaitingFiles:
             self.due[virtual] = times + 1, limit
             if times == 0:
                 self.counts[limit] += 1
+        return found
 
     def read_through(self, virtual: str, inputs: SearchInputs) -> None:
         """Say what reads the file the walk found last.
@@ -421,7 +425,7 @@ class AwaitRead(Protocol):
         *,
         indexed: bool,
         page: FileBatch | None,
-    ) -> None: ...
+    ) -> FoundFile: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -607,12 +611,12 @@ def capped_reads(
         *,
         indexed: bool,
         page: FileBatch | None,
-    ) -> None:
+    ) -> FoundFile:
         found = allowance(path, batch, indexed)
         limit = None
         if found is not None and costs(found[0], path):
             limit = found[0].virtual, found[1]
-        waiting.add(path.virtual, limit, page)
+        return waiting.add(path.virtual, limit, page)
 
     if not capped:
         return CappedReads(stream, stream, charge, waiting, awaits)
@@ -2258,9 +2262,16 @@ async def search_inputs(
     walked = grep is None or grep.recursive
     mounts = mounts_of(ctx)
     links = links_of(ctx)
+
+    def read_stored(path: PathSpec) -> AsyncIterator[bytes]:
+        found = waiting.current(path.virtual)
+        if found is None:
+            return files.read(path)
+        return files.read_found(path, found.alone)
+
     if walk.capped is None:
         walk.capped = capped_reads(
-            files.read,
+            read_stored,
             paths if walked else [],
             mounts,
             links if grep is not None and grep.dereference else None,
@@ -2416,18 +2427,18 @@ async def search_inputs(
 
         def name(path: PathSpec, stat: FileStat | None) -> bool:
             hit = hit_in(path)
-            capped.awaits(
+            found = capped.awaits(
                 path,
                 hit,
                 indexed=paged and hit is not None,
                 page=held(path),
             )
+            found.alone = files.searched()
             # The batch may fetch the ignore file of a later folder with this
             # one.
             if grep is None and hit is not None and hit.fetches(path):
                 waiting.hold()
             if path.virtual in named:
-                files.reads_next(path, stat)
                 return False
             # What the command has written by then is not known here.
             if (
@@ -2446,6 +2457,7 @@ async def search_inputs(
             if not unsized and (stat is None or stat.size is None):
                 return False
             files.reads_next(path, stat)
+            found.alone = False
             return True
 
         walk.follow(files.reads_end)

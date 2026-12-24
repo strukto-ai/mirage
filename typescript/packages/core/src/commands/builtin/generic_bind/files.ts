@@ -122,6 +122,11 @@ export interface CommandFiles {
     signal?: AbortSignal,
   ) => AsyncIterable<Uint8Array>
   /**
+   * Read whole a file that a walk found earlier. Read `alone`, it starts no
+   * batch of the files around it, though one already sent may answer it.
+   */
+  readonly readFound: (path: PathSpec, alone: boolean) => AsyncIterable<Uint8Array>
+  /**
    * Whether the read cache holds a copy a read would be served from; it
    * fetches neither the copy nor anything from the backend.
    */
@@ -181,6 +186,11 @@ export interface CommandFiles {
    * so they are read ahead together.
    */
   readonly readsNext: (path: PathSpec, stat: FileStat | null) => void
+  /**
+   * Whether a search has answered. A file found from then on is read alone:
+   * reading ahead in a listing would fetch files the search ruled out.
+   */
+  readonly searched: () => boolean
   /**
    * Whether files are still read ahead for the walk: not once the reader of
    * its pipe has left, nor, for a command that prints `lines`, while that
@@ -403,8 +413,6 @@ export class ReadAhead {
   private everyNext = true
   /** Whether a search has answered. */
   searched = false
-  // The operands the walk was past before that.
-  private readonly unsearched = new Set<string>()
   private readonly specs = new Map<string, PathSpec>()
   private readonly stats = new Map<string, FileStat>()
   private readonly runs = new Map<string, Run>()
@@ -463,24 +471,14 @@ export class ReadAhead {
 
   /**
    * Say the walk reads this file whole next, after the ones it named before.
-   * An operand is read in the operands' run, unless a search has answered by
-   * now, and a file named twice once.
+   * One named twice is read ahead once.
    */
   readsNext(path: PathSpec, stat: FileStat | null): void {
-    if (this.specs.has(path.virtual)) {
-      if (!this.searched) this.unsearched.add(path.virtual)
-      return
-    }
-    if (this.isNext(path)) return
+    if (this.next.at(path.virtual) !== undefined) return
     const { names, order } = this.next
     order?.set(path.virtual, names.length)
     names.push(path.virtual)
     if (stat !== null) this.stats.set(path.virtual, stat)
-  }
-
-  /** Whether the walk named this file ahead of its read, to be read with the ones after it. */
-  isNext(path: PathSpec): boolean {
-    return this.unsearched.has(path.virtual) || this.next.at(path.virtual) !== undefined
   }
 
   /**
@@ -572,11 +570,14 @@ export class ReadAhead {
   }
 
   /**
-   * The command's dispatcher: a whole read first reads ahead what follows it
-   * and is answered from a batch that holds it, and a listing or subtree read
-   * is learned as the order the command's walk reads its files in.
+   * The command's dispatcher: a whole read first reads ahead what follows it,
+   * unless it is read `alone`, and is answered from a batch that holds it, and
+   * a listing or subtree read is learned as the order the command's walk reads
+   * its files in.
    */
-  readonly dispatch: DispatchFn = async (name, path, args, kwargs, report) => {
+  readonly dispatch: DispatchFn = async (name, path, args, options, report) => {
+    const { alone = false, ...rest } = (options ?? {}) as { alone?: boolean }
+    let kwargs: Record<string, unknown> | undefined = alone ? rest : options
     const asked = (kwargs ?? {}) as {
       offset?: number
       size?: number | null
@@ -598,6 +599,7 @@ export class ReadAhead {
         report === undefined &&
           Object.keys(asked).every((key) => HELD_OPTIONS.has(key)) &&
           (asked.filetype ?? null) === null,
+        alone,
       )
       // A batch sizes the files ahead of the read by their stats; the one
       // being read needs its stat no more.
@@ -700,12 +702,17 @@ export class ReadAhead {
 
   // Read ahead what follows `path` in its run, then wait for `path` itself
   // while a batch is fetching it, and answer it from that batch while
-  // `served`; null leaves the read to make. A batch that neither warmed nor
-  // held a file ends the command's read-ahead.
-  private async warmed(path: PathSpec, served: boolean): Promise<Uint8Array | null> {
+  // `served`; null leaves the read to make. A read `alone` starts no batch. A
+  // batch that neither warmed nor held a file ends the command's read-ahead.
+  private async warmed(
+    path: PathSpec,
+    served: boolean,
+    alone: boolean,
+  ): Promise<Uint8Array | null> {
     const run = this.run(path.virtual)
     let at = run?.at(path.virtual)
-    if (run === undefined || at === undefined) return null
+    const told = run === this.operands || run === this.next
+    if (run === undefined || at === undefined || (alone && !told)) return null
     if (run === this.next && at >= READ_AHEAD_HELD) {
       // A walk names files for as long as its search goes on.
       for (const name of run.drop(at)) {
@@ -720,7 +727,6 @@ export class ReadAhead {
       this.unhold(run, at)
       pending = undefined
     }
-    const told = run === this.operands || run === this.next
     if (run === this.next) {
       // The command passed these over without reading them.
       for (const name of [...run.warming.keys()])
@@ -731,7 +737,7 @@ export class ReadAhead {
       this.entered(run, cut > 0 ? path.virtual.slice(0, cut) : '/')
     }
     const width =
-      run === this.next && !this.readsOn(false)
+      alone || (run === this.next && !this.readsOn(false))
         ? 0
         : told
           ? this.holding
@@ -805,7 +811,7 @@ export class ReadAhead {
       this.holding = true
       if (this.unheld.has(pending)) {
         this.unhold(run, at)
-        return this.warmed(path, served)
+        return this.warmed(path, served, alone)
       }
     }
     const data = served ? batch.take(path.virtual) : null
@@ -1098,13 +1104,15 @@ export async function dispatchedCall(
 /** A command's streamed read of the stored bytes, or a window of them, at the
  * dispatcher, opened at the first pull as a backend stream is. A window's
  * `version`, the token of the stat its file was sized by, holds it to that
- * version where the store checks one. */
+ * version where the store checks one. A read `alone` starts no batch of the
+ * files around it (`ReadAhead`). */
 async function* dispatchedStream(
   dispatch: DispatchFn,
   path: PathSpec,
   offset = 0,
   size: number | null = null,
   version?: string,
+  alone = false,
 ): AsyncIterable<Uint8Array> {
   const [data] = await dispatch('read', path, [], {
     stream: true,
@@ -1112,6 +1120,7 @@ async function* dispatchedStream(
     offset,
     size,
     ...(version === undefined ? {} : { version }),
+    ...(alone ? { alone } : {}),
   })
   yield* ensureStream(data as ByteSource)
 }
@@ -1438,7 +1447,7 @@ export function commandFiles(
 
   let rawStat: (path: PathSpec) => Promise<FileStat>
   let rawReaddir: WalkCall<string[]>
-  let rawStream: (path: PathSpec, signal?: AbortSignal) => AsyncIterable<Uint8Array>
+  let rawStream: (path: PathSpec, alone: boolean, signal?: AbortSignal) => AsyncIterable<Uint8Array>
   if (crossing) {
     // A run across mounts can hand its output on as it drains, after its
     // handler returned (`streams`): every call these files make opens as the
@@ -1456,7 +1465,7 @@ export function commandFiles(
           await dispatch('readdir', path, [], listingOptions(path, limit, remainingDepth))
         )[0] as string[],
     )
-    rawStream = (path, signal) => callerStream(dispatch, caller, path, signal)
+    rawStream = (path, _alone, signal) => callerStream(dispatch, caller, path, signal)
   } else {
     rawStat = async (path) => {
       if (operandsDue !== null || fetching !== null) await fetchOperands()
@@ -1473,18 +1482,19 @@ export function commandFiles(
       if (data !== null) yield data
       else yield* dispatchedStream(dispatch, path)
     }
-    const fetchedStream = async function* (path: PathSpec, signal?: AbortSignal) {
+    const fetchedStream = async function* (path: PathSpec, alone: boolean) {
       await fetchOperands()
-      yield* rawStream(path, signal)
+      yield* rawStream(path, alone)
     }
-    rawStream = (path, signal) => {
-      if (operandsDue !== null || fetching !== null) return fetchedStream(path, signal)
+    rawStream = (path, alone) => {
+      if (operandsDue !== null || fetching !== null) return fetchedStream(path, alone)
       if (offered !== null && prefix === undefined && suffix === undefined)
         return heldStream(path, offered)
+      const own = stream?.(ctx, path)
+      if (own != null) return own
       // A miss must not prefetch files the request already answered.
-      const answered = offered !== null || (ahead.searched && !ahead.isNext(path))
-      const read = answered ? vfs.dispatch : dispatch
-      return stream?.(ctx, path) ?? dispatchedStream(read, path)
+      if (offered !== null) return dispatchedStream(vfs.dispatch, path)
+      return dispatchedStream(dispatch, path, 0, null, undefined, alone)
     }
   }
   const versions = new Map<string, string>()
@@ -1496,8 +1506,12 @@ export function commandFiles(
   ): AsyncIterable<Uint8Array> => {
     const source =
       offset === 0 && size === null
-        ? rawStream(path, signal)
+        ? rawStream(path, ahead.searched, signal)
         : dispatchedStream(dispatch, path, offset, size, versions.get(path.virtual))
+    return reading === undefined ? source : chunks(source, ctx.signal, reading.split)
+  }
+  const readFound = (path: PathSpec, alone: boolean): AsyncIterable<Uint8Array> => {
+    const source = rawStream(path, alone)
     return reading === undefined ? source : chunks(source, ctx.signal, reading.split)
   }
   // A run across mounts runs in no mount's cache scope: it takes an operand's
@@ -1599,6 +1613,7 @@ export function commandFiles(
     exists: guard((path: PathSpec) => dispatchedExists(dispatch, path)),
     readdir,
     read,
+    readFound,
     isWarm: guard(isWarm),
     batchStat: guard(batchStat),
     write: guard(async (path: PathSpec, data: ByteSource) => {
@@ -1653,6 +1668,7 @@ export function commandFiles(
     readsNext: (path, stat) => {
       ahead.readsNext(path, stat)
     },
+    searched: () => ahead.searched,
     readsOn: (lines) => ahead.readsOn(lines),
     readsTree: (root, names) => {
       ahead.readsTree(root, names, mounts?.searchLimit?.(root) ?? null)

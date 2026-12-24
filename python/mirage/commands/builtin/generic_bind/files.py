@@ -128,6 +128,9 @@ class CommandFiles:
         read (ReadStreamFn): ``read(path, offset=0, size=None)``, the
             stored bytes or a window of them, opened at the first pull;
             ``materialize`` collects them.
+        read_found (Callable): ``read_found(path, alone)``, a file whole that
+            a walk found earlier. Read ``alone``, it starts no batch of the
+            files around it, though one already sent may answer it.
         is_warm (Callable): whether the read cache holds a copy a read
             would be served from; it fetches neither the copy nor
             anything from the backend.
@@ -165,6 +168,9 @@ class CommandFiles:
             the folders that hold them.
         reads_next (Callable): say the walk reads this file whole next,
             after the ones it named before, so they are read ahead together.
+        searched (Callable[[], bool]): whether a search has answered. A file
+            found from then on is read alone: prefetching a listing would
+            read files the search ruled out.
         reads_on (Callable[[bool], bool]): whether files are still read ahead
             for the walk: not once the reader of its pipe has left, nor, for
             a command that prints lines, while that reader may stop early.
@@ -212,6 +218,7 @@ class CommandFiles:
     exists: Callable[[PathSpec], Awaitable[bool]]
     readdir: ReaddirFn
     read: ReadStreamFn
+    read_found: Callable[[PathSpec, bool], AsyncIterator[bytes]]
     is_warm: Callable[[PathSpec], Awaitable[bool]]
     batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]]
     write: Callable[[PathSpec, ByteSource], Awaitable[None]]
@@ -233,6 +240,7 @@ class CommandFiles:
     reads_every: Callable[[Callable[[str], bool] | None], None]
     reads_files: Callable[[Iterable[PathSpec]], None]
     reads_next: Callable[[PathSpec, FileStat | None], None]
+    searched: Callable[[], bool]
     reads_on: Callable[[bool], bool]
     reads_end: Callable[[], Awaitable[None]]
     reads_tree: Callable[[str, Iterable[str]], None]
@@ -462,10 +470,7 @@ class ReadAhead:
         # The files the command's walk named ahead of its reads, in its order.
         self.next = _Run([])
         self.every_next = True
-        # Whether a search has answered, and the operands the walk was past
-        # before that.
         self.searched = False
-        self.unsearched: set[str] = set()
         self.specs: dict[str, PathSpec] = {}
         self.stats: dict[str, FileStat] = {}
         self.runs: OrderedDict[str, _Run] = OrderedDict()
@@ -520,18 +525,13 @@ class ReadAhead:
 
     def reads_next(self, path: PathSpec, stat: FileStat | None) -> None:
         """Say the walk reads this file whole next, after the ones it named
-        before. An operand is read in the operands' run, unless a search has
-        answered by now, and a file named twice once.
+        before. One named twice is read ahead once.
 
         Args:
             path (PathSpec): the file.
             stat (FileStat | None): its stat, where the walk has one.
         """
-        if path.virtual in self.specs:
-            if not self.searched:
-                self.unsearched.add(path.virtual)
-            return
-        if self.is_next(path):
+        if self.next.at(path.virtual) is not None:
             return
         names, order = self.next.names, self.next.order
         if order is not None:
@@ -539,18 +539,6 @@ class ReadAhead:
         names.append(path.virtual)
         if stat is not None:
             self.stats[path.virtual] = stat
-
-    def is_next(self, path: PathSpec) -> bool:
-        """Whether the walk named this file ahead of its read, to be read
-        with the ones after it.
-
-        Args:
-            path (PathSpec): the file a read names.
-        """
-        return (
-            path.virtual in self.unsearched
-            or self.next.at(path.virtual) is not None
-        )
 
     def reads_on(self, lines: bool) -> bool:
         """Whether files are still read ahead for the walk: not once the
@@ -645,15 +633,16 @@ class ReadAhead:
         self, name: str, path: PathSpec, /, **options: Any
     ) -> tuple[Any, IOResult]:
         """The command's dispatcher: a whole read first reads ahead what
-        follows it and is answered from a batch that holds it, and a
-        listing or subtree read is learned as the order the command's walk
-        reads its files in.
+        follows it, unless it is read ``alone``, and is answered from a batch
+        that holds it, and a listing or subtree read is learned as the order
+        the command's walk reads its files in.
 
         Args:
             name (str): the op.
             path (PathSpec): the path it names.
             **options: the op's own arguments, its report among them.
         """
+        alone = options.pop("alone", False)
         if (
             name == "read"
             and not options.get("offset")
@@ -664,6 +653,7 @@ class ReadAhead:
                 path,
                 options.keys() <= _HELD_OPTIONS
                 and options.get("filetype") is None,
+                alone,
             )
             # A batch sizes the files ahead of the read by their stats; the
             # one being read needs its stat no more.
@@ -767,7 +757,9 @@ class ReadAhead:
                 kept.append(tree)
         self.trees = kept
 
-    async def _warmed(self, path: PathSpec, served: bool) -> bytes | None:
+    async def _warmed(
+        self, path: PathSpec, served: bool, alone: bool
+    ) -> bytes | None:
         """Read ahead what follows ``path`` in its run, then wait for
         ``path`` itself while a batch is fetching it, and answer it from
         that batch while ``served``; None leaves the read to make. A
@@ -777,10 +769,12 @@ class ReadAhead:
         Args:
             path (PathSpec): the file a whole read names.
             served (bool): whether a held file may answer the read.
+            alone (bool): whether the read starts no batch.
         """
         run = self._run(path.virtual)
         at = None if run is None else run.at(path.virtual)
-        if run is None or at is None:
+        told = run is self.operands or run is self.next
+        if run is None or at is None or (alone and not told):
             return None
         if run is self.next and at >= READ_AHEAD_HELD:
             # A walk names files for as long as its search goes on.
@@ -792,14 +786,13 @@ class ReadAhead:
         if pending is not None and self.holding and pending in self.unheld:
             self._unhold(run, at)
             pending = None
-        told = run is self.operands or run is self.next
         if run is self.next:
             # The command passed these over without reading them.
             for name in [n for n in run.warming if cast(int, run.at(n)) < at]:
                 del run.warming[name]
         if not told:
             self._entered(run, path.virtual.rpartition("/")[0] or "/")
-        if run is self.next and not self.reads_on(False):
+        if alone or (run is self.next and not self.reads_on(False)):
             width = 0
         elif told:
             width = self.held_width if self.holding else self.warm_width
@@ -893,7 +886,7 @@ class ReadAhead:
             self.holding = True
             if pending in self.unheld:
                 self._unhold(run, at)
-                return await self._warmed(path, served)
+                return await self._warmed(path, served, alone)
         data = batch.take(path.virtual) if served else None
         if data is not None:
             row = self.stats.get(path.virtual)
@@ -1215,6 +1208,7 @@ async def _dispatched_stream(
     offset: int = 0,
     size: int | None = None,
     version: str | None = None,
+    alone: bool = False,
 ) -> AsyncIterator[bytes]:
     """A command's streamed read of the stored bytes, or a window of
     them, at the dispatcher, opened at the first pull, as a backend
@@ -1228,10 +1222,14 @@ async def _dispatched_stream(
         version (str | None): the token of the stat the window's file
             was sized by, which a store that checks one holds it to;
             None pins nothing.
+        alone (bool): whether the read starts no batch of the files around
+            it (``ReadAhead``).
     """
     window: dict[str, Any] = {"offset": offset, "size": size}
     if version is not None:
         window["version"] = version
+    if alone:
+        window["alone"] = True
     data, _ = await dispatch(
         "read", path, stream=True, filetype=None, **window
     )
@@ -1634,7 +1632,7 @@ def command_files(
 
     raw_stat: StatFn
     raw_readdir: ReaddirFn
-    raw_stream: ReadStreamFn
+    raw_stream: Callable[[PathSpec, bool], AsyncIterator[bytes]]
     if crossing:
         # A run across mounts can hand its output on as it drains, after
         # its handler returned (``streams``): every call these files make
@@ -1659,7 +1657,9 @@ def command_files(
             )
             return cast(list[str], entries)
 
-        def crossing_stream(path: PathSpec) -> AsyncIterator[bytes]:
+        def crossing_stream(
+            path: PathSpec, alone: bool
+        ) -> AsyncIterator[bytes]:
             return caller_stream(dispatch, caller, path)
 
         raw_stat = awaits_as(caller, crossing_stat)
@@ -1703,29 +1703,29 @@ def command_files(
             finally:
                 await close_quietly(source)
 
-        async def fetched_stream(path: PathSpec) -> AsyncIterator[bytes]:
+        async def fetched_stream(
+            path: PathSpec, alone: bool
+        ) -> AsyncIterator[bytes]:
             await fetch_operands()
-            source = stream_at(path)
+            source = stream_at(path, alone)
             try:
                 async for chunk in source:
                     yield chunk
             finally:
                 await close_quietly(source)
 
-        def stream_at(path: PathSpec) -> AsyncIterator[bytes]:
+        def stream_at(path: PathSpec, alone: bool) -> AsyncIterator[bytes]:
             if operands_due is not None or fetching.locked():
-                return fetched_stream(path)
+                return fetched_stream(path, alone)
             if offered is not None and prefix is None and suffix is None:
                 return held_stream(path, offered)
             if replaced is not None:
                 own = replaced(ctx, path)
                 if own is not None:
                     return own
-            # Prefetching a listing here would read files the search ruled out.
-            answered = offered or (ahead.searched and not ahead.is_next(path))
-            return _dispatched_stream(
-                vfs.dispatch if answered else dispatch, path
-            )
+            if offered is not None:
+                return _dispatched_stream(vfs.dispatch, path)
+            return _dispatched_stream(dispatch, path, alone=alone)
 
         raw_stat = stat_at
         raw_readdir = readdir_at
@@ -1757,17 +1757,21 @@ def command_files(
     def read(
         path: PathSpec, offset: int = 0, size: int | None = None
     ) -> AsyncIterator[bytes]:
-        source = (
-            raw_stream(path)
-            if not offset and size is None
-            else _dispatched_stream(
-                dispatch,
-                path,
-                offset=offset,
-                size=size,
-                version=versions.get(path.virtual),
-            )
+        if not offset and size is None:
+            return read_found(path, ahead.searched)
+        source = _dispatched_stream(
+            dispatch,
+            path,
+            offset=offset,
+            size=size,
+            version=versions.get(path.virtual),
         )
+        return (
+            chunks(source) if reading is not None and reading.split else source
+        )
+
+    def read_found(path: PathSpec, alone: bool) -> AsyncIterator[bytes]:
+        source = raw_stream(path, alone)
         return (
             chunks(source) if reading is not None and reading.split else source
         )
@@ -2062,6 +2066,7 @@ def command_files(
         exists=exists,
         readdir=raw_readdir,
         read=read,
+        read_found=read_found,
         is_warm=is_warm,
         batch_stat=batch_stat,
         write=write,
@@ -2081,6 +2086,7 @@ def command_files(
         reads_every=ahead.reads_every,
         reads_files=ahead.reads_files,
         reads_next=ahead.reads_next,
+        searched=lambda: ahead.searched,
         reads_on=ahead.reads_on,
         reads_end=ahead.reads_end,
         reads_tree=lambda root, names: ahead.reads_tree(
