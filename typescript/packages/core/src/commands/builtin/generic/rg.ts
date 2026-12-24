@@ -542,8 +542,8 @@ export function mapsFiles(
 // take in turn. The first that is not a file settles it, so nothing waits for
 // the rest, and a store that fails on an operand ends the search there, not
 // ahead of the others. `named` is how many paths the line names, `looks` what
-// is found of each, in order, but for standard input, and `row` the stat in
-// what is found of one. Mirrors Python's maps_ahead.
+// is found of each, in order, and `row` the stat in what is found of one.
+// Mirrors Python's maps_ahead.
 export async function mapsAhead<T>(
   f: RgFlags,
   named: number,

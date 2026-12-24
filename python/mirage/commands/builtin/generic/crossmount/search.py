@@ -535,7 +535,12 @@ async def run_search(
         turns = ahead
         mapped = rg is not None and rg.mmap is True
         try:
-            if ahead is not None and rg is not None:
+            # Standard input among them rules out mapping the rest.
+            if (
+                ahead is not None
+                and rg is not None
+                and len(plain) == len(paths)
+            ):
                 mapped, turns = await maps_ahead(
                     rg, len(paths), ahead, lambda row: row
                 )

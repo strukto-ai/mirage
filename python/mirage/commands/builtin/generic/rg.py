@@ -717,8 +717,7 @@ async def maps_ahead(
     Args:
         f (RgFlags): the parsed flags.
         named (int): how many paths the line names.
-        looks (AsyncIterator): what is found of each, in order, but for
-            standard input.
+        looks (AsyncIterator): what is found of each, in order.
         row (Callable): the stat in what is found of one.
     """
     found: list[_T] = []

@@ -790,6 +790,7 @@ class StatRecordingRAM(RAMVFS):
         ("grep -rq needle /a/f /b/d", []),
         ("rg -q needle /a/d /b/d", []),
         ("rg -q --no-mmap needle /a/f /b/d", []),
+        ("rg -q needle /a/f - /b/g < /a/f", []),
         ("rg -q needle /a/f /b/g /b/d /b/h", ["/b/g", "/b/d"]),
     ],
 )

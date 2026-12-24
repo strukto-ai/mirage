@@ -407,7 +407,8 @@ export async function runSearch(
     let turns = ahead
     let mapped = rg?.mmap === true
     try {
-      if (ahead !== null && rg !== null)
+      // Standard input among them rules out mapping the rest.
+      if (ahead !== null && rg !== null && plain.length === paths.length)
         [mapped, turns] = await mapsAhead(rg, paths.length, ahead, (row) => row)
       for (const [at, path] of paths.entries()) {
         if (!walks || isStdin(path)) {
