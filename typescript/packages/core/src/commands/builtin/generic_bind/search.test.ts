@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { currentCaller } from '../../../context/session_context.ts'
 import { eacces } from '../../../errors/fs.ts'
 import type { ByteSource } from '../../../io/types.ts'
@@ -1221,19 +1221,16 @@ it('does not request a whole word for a truncated literal prefix', async () => {
 })
 
 // A rule denies the search of `/d/a` and the index fails for `/d/b`. The folder
-// in `late` answers many turns of the event loop after the other, by when a walk
-// that did not wait has ended. Mirrors Python's DeniedAndFailingRAM.
+// in `late` answers a second after the other. In virtual time that second passes
+// once nothing else can run, so a walk that did not wait has ended by then.
+// Mirrors Python's DeniedAndFailingRAM.
 class DeniedAndFailingRAM extends RAMVFS {
   constructor(readonly late: string) {
     super()
   }
 
   override async filesContaining(path: PathSpec): Promise<PathSpec[]> {
-    if (path.virtual === this.late) {
-      for (let turn = 0; turn < 200; turn++) {
-        await new Promise<void>((resolve) => setImmediate(resolve))
-      }
-    }
+    if (path.virtual === this.late) await new Promise((resolve) => setTimeout(resolve, 1000))
     if (path.virtual === '/d/a') throw new PolicyDenied('Permission denied', path.virtual)
     throw new Error('index went away')
   }
@@ -1245,6 +1242,11 @@ it.each([
   ['rg', '/d/a'],
   ['rg', '/d/b'],
 ])('waits for the others to settle when a folder is denied: %s, %s late', async (command, late) => {
+  vi.useFakeTimers()
+  vi.setTimerTickMode('nextTimerAsync')
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
   const vfs = new DeniedAndFailingRAM(late)
   for (const name of 'ab') {
     vfs.store.dirs.add(`/d/${name}`)
