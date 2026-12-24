@@ -95,7 +95,7 @@ import {
 import { isStdin } from '../utils/stream.ts'
 import { dispatchedCall, feedsPipe, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
-import { hasAborted, makeAbortError, mergeSignals } from '../../../utils/abort.ts'
+import { hasAborted, mergeSignals } from '../../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../../utils/async_context.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.search')
@@ -1211,32 +1211,15 @@ class SearchWalk {
   /**
    * Run `work` for the walk, which calls a store in no other way: `end` cancels
    * the calls it makes and the pages of an index it asks, and the mount refuses
-   * the ones it would make after. A stream the mount answered with before goes on
-   * handing out rows, so the walk takes those from `streamed`. Where a runtime
-   * cannot tell which task is calling, the command's own calls would be cancelled
-   * with them, so there the walk never goes on by itself (`nextReads`).
+   * the ones it would make after, the next rows of a listing included. Where a
+   * runtime cannot tell which task is calling, the command's own calls would be
+   * cancelled with them, so there the walk never goes on by itself (`nextReads`).
    */
   cancelledAtEnd<R>(work: () => Promise<R>): Promise<R> {
     if (!asyncContextIsolatesTasks) return work()
     const caller = currentCaller()
     const fileSignal = mergeSignals(caller.fileSignal, this.stop.signal) ?? null
     return bindCaller({ ...caller, fileSignal }, work)
-  }
-
-  /** `walkTree`, whose rows stop once the command has ended. */
-  streamed(walkTree: CommandFiles['walkTree']): CommandFiles['walkTree'] {
-    const { signal } = this.stop
-    return async (path, limit) => {
-      const batches = await walkTree(path, limit)
-      if (batches === null) return null
-      const rows = batches[Symbol.asyncIterator]()
-      const next = () => (hasAborted(signal) ? Promise.reject(makeAbortError(signal)) : rows.next())
-      const end = async () => {
-        await closeQuietly(rows)
-        return { done: true as const, value: undefined }
-      }
-      return { [Symbol.asyncIterator]: () => ({ next, return: end }) }
-    }
   }
 
   /**
@@ -1307,7 +1290,7 @@ class SearchWalk {
         if (this.cursor !== undefined) return readdir(path)
         let batches
         try {
-          batches = await this.streamed(files.walkTree)(path, limit)
+          batches = await files.walkTree(path, limit)
         } catch (err) {
           if (!isEacces(err) && !isEnoent(err) && !isEnotdir(err)) throw err
           logger.debug?.(`no streamed search of ${root}`, err)
@@ -1687,15 +1670,9 @@ async function searchInputs(
   ): SearchInputs {
     let readTree = files.readTree
     if (early && whole && subtreeLimit === undefined) {
-      readTree = deferSubtrees(readTree, paged ? walk.streamed(files.walkTree) : undefined)
+      readTree = deferSubtrees(readTree, paged ? files.walkTree : undefined)
     } else if (whole && skips !== null) {
-      readTree = pagedSubtrees(
-        readTree,
-        walk.streamed(files.walkTree),
-        skips,
-        linksOf(ctx),
-        ruleFiles(f),
-      )
+      readTree = pagedSubtrees(readTree, files.walkTree, skips, linksOf(ctx), ruleFiles(f))
     }
     let [readdir, stat] = treeWalk<string[], FileStat>(
       readTree,

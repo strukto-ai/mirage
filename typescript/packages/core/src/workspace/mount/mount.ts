@@ -292,6 +292,18 @@ async function* asStream(
 }
 
 /**
+ * A streamed listing, asked for no more rows once its caller's file work is
+ * aborted, as `observeStream` asks for no more of a file.
+ */
+async function* untilAborted<T>(batches: AsyncIterable<T>): AsyncGenerator<T> {
+  currentCaller().fileSignal?.throwIfAborted()
+  for await (const batch of batches) {
+    yield batch
+    currentCaller().fileSignal?.throwIfAborted()
+  }
+}
+
+/**
  * The files of a batch read that fit together, in `scopes`' order, in what
  * the workspace's `max_memory` has left beside `heldBytes` now, and in `total`
  * where given; one that does not fit is left out for its own read to meet,
@@ -1200,7 +1212,12 @@ export class MountEntry {
       case 'read_tree':
         return [(scope, _args, kw) => vfs.readTree(scope, handedOf(kw))]
       case 'walk_tree':
-        return [(scope, _args, kw) => vfs.walkTree(scope, handedOf(kw))]
+        return [
+          async (scope, _args, kw) => {
+            const batches = await vfs.walkTree(scope, handedOf(kw))
+            return batches === null ? null : untilAborted(batches)
+          },
+        ]
       case 'search':
         return [(scope, args, kw) => vfs.search(scope, args[0] as SearchQuery, handedOf(kw))]
       case 'search_files':
