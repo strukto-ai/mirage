@@ -8,7 +8,7 @@
 // Compile error texts from PCRE2 10.43 and 10.46 (BSD-3-Clause WITH
 // PCRE2-exception; see licenses/third_party/pcre2.txt).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use regex_syntax::hir::{Hir, HirKind, Look, Repetition};
 
@@ -50,6 +50,7 @@ const COMMENT_UNTERMINATED: &str = "missing ) after (?# comment";
 const KEEP_IN_LOOKAROUND: &str =
     "\\K is not allowed in lookarounds (but see PCRE2_EXTRA_ALLOW_LOOKAROUND_BSK)";
 const TOO_DEEP: &str = "parentheses are too deeply nested";
+const TOO_LARGE: &str = "regular expression is too large";
 const NAMED_CHAR_UTF: &str = "\\N{U+dddd} is supported only in Unicode (UTF) mode";
 const CASE_ESCAPES: &str = "PCRE2 does not support \\F, \\L, \\l, \\N{name}, \\U, or \\u";
 const ESCAPE_IN_CLASS: &str = "escape sequence is invalid in character class";
@@ -61,6 +62,18 @@ const FLAG_LETTERS: &str = "imnsxJU";
 
 /// PCRE2's default limit on groups inside one another.
 const NESTED: usize = 250;
+
+/// The most bytes PCRE2 compiles a pattern to.
+const LARGEST: usize = 1 << 16;
+
+/// The bytes it takes for a group beside what that holds, for one that
+/// captures, and for each bar.
+const GROUP: usize = 6;
+const CAPTURE: usize = 8;
+const BRANCH: usize = 3;
+
+/// A set of more ranges than this is spelled out once, then copied.
+const WIDE: usize = 16;
 
 /// The most nodes a back-reference's copy of its group holds.
 const COPIED: usize = 1 << 10;
@@ -139,6 +152,51 @@ enum Kind {
     Atomic,
 }
 
+/// What PCRE2 compiles an atom to, which tells what a quantifier adds.
+#[derive(Clone, Copy)]
+enum Item {
+    Char,
+    Type,
+    Class,
+    Group,
+}
+
+impl Item {
+    /// The bytes one of `one` takes with a quantifier, or a few less. A group
+    /// is written out as often as it may have to match, each time it need
+    /// not inside a group of its own.
+    fn repeated(self, one: usize, low: usize, high: Option<usize>) -> usize {
+        let counted = !matches!((low, high), (0 | 1, None) | (0, Some(1)));
+        let kind = usize::from(matches!(self, Item::Type));
+        match self {
+            Item::Char | Item::Type | Item::Class if high == Some(low) && low < 2 => one,
+            Item::Class => one + if counted { 5 } else { 1 },
+            Item::Char | Item::Type if !counted => one + kind,
+            Item::Char | Item::Type => {
+                let some = one + 2 + kind;
+                match high {
+                    None => some + one + kind,
+                    Some(high) if high == low || low == 0 => some,
+                    Some(_) if low == 1 => one + some,
+                    Some(_) => 2 * some,
+                }
+            }
+            Item::Group => {
+                let needed = one.saturating_mul(low);
+                let more = match high {
+                    None => usize::from(low == 0) * (one + 1),
+                    Some(0) => one + 1,
+                    Some(high) => {
+                        let each = (one + 1 + GROUP).saturating_mul(high - low);
+                        each.saturating_sub(GROUP)
+                    }
+                };
+                needed.saturating_add(more)
+            }
+        }
+    }
+}
+
 type Width = (usize, Option<usize>);
 
 fn add_width(a: Width, b: Width) -> Width {
@@ -154,6 +212,8 @@ struct Frame {
     group: Option<usize>,
     open_at: usize,
     out_start: usize,
+    /// `Translator::size` before it.
+    size_from: usize,
     flags: Flags,
     kind: Kind,
     negative: bool,
@@ -169,6 +229,7 @@ impl Frame {
             group: None,
             open_at,
             out_start,
+            size_from: 0,
             flags,
             kind,
             negative,
@@ -271,6 +332,12 @@ struct Translator {
     out: Vec<Piece>,
     atom_start: Option<usize>,
     atom_width: Width,
+    /// The bytes PCRE2 compiles what was read so far to, or a few less: one
+    /// that takes more than `LARGEST` is refused before it is built.
+    size: usize,
+    /// `size` before the last atom, and what that is.
+    atom_from: usize,
+    item: Item,
     repeatable: bool,
     quantified: bool,
     look: bool,
@@ -289,6 +356,8 @@ struct Translator {
     folded: bool,
     /// An emitted atom can match a NUL.
     nul: Cell<bool>,
+    /// The wide sets spelled out so far, which a list of patterns repeats.
+    wide: RefCell<Vec<(CharSet, Piece)>>,
 }
 
 fn is_digit(ch: char) -> bool {
@@ -341,6 +410,9 @@ impl Translator {
             out: Vec::new(),
             atom_start: None,
             atom_width: (0, Some(0)),
+            size: GROUP + 1,
+            atom_from: 0,
+            item: Item::Char,
             repeatable: false,
             quantified: false,
             look: false,
@@ -355,6 +427,7 @@ impl Translator {
             tied: false,
             folded: false,
             nul: Cell::new(false),
+            wide: RefCell::default(),
         }
     }
 
@@ -392,6 +465,13 @@ impl Translator {
                 break;
             }
             self.step()?;
+            if self.size > LARGEST {
+                // PCRE2 names the start of a pattern that has yet another
+                // alternative by then, and the end of any other.
+                let more = self.src[self.pos..].contains(&'|');
+                let at = if more { 0 } else { self.src.len() };
+                return Err(self.fail(TOO_LARGE, Some(at)));
+            }
         }
         if self.stack.len() > 1 {
             return Err(self.fail(MISSING_PAREN, Some(self.src.len())));
@@ -456,9 +536,11 @@ impl Translator {
                 Ok(())
             }
             '[' => {
+                let from = self.pos;
                 let cs = self.parse_class()?;
                 let piece = self.class_piece(&cs);
-                self.atom(piece, (1, Some(1)));
+                let (item, size) = self.class_size(&cs, from);
+                self.atom(piece, (1, Some(1)), item, size);
                 Ok(())
             }
             '*' | '+' | '?' => self.quantifier(ch),
@@ -477,7 +559,7 @@ impl Translator {
                     charset::all().minus(&ends)
                 };
                 let piece = self.class_piece(&cs);
-                self.atom(piece, (1, Some(1)));
+                self.atom(piece, (1, Some(1)), Item::Type, 1);
                 Ok(())
             }
             '^' => {
@@ -530,10 +612,12 @@ impl Translator {
     fn literals(&mut self, run: usize) {
         let mut piece = Piece::mark("", "");
         let mut bytes = Vec::new();
+        let mut size = 0;
         for at in self.pos..self.pos + run {
             let ch = self.src[at];
             let cp = u32::from(ch);
             self.nul.set(self.nul.get() || cp == 0);
+            size += self.char_size(cp);
             piece.text.push_str(&self.char_text(cp));
             piece.regular.push_str(&ere_char(cp));
             match u8::try_from(cp) {
@@ -543,10 +627,13 @@ impl Translator {
         }
         piece.hir = Hir::literal(bytes);
         self.pos += run;
-        self.atom(piece, (run, Some(run)));
+        self.atom(piece, (run, Some(run)), Item::Char, size);
     }
 
-    fn atom(&mut self, piece: Piece, width: Width) {
+    fn atom(&mut self, piece: Piece, width: Width, item: Item, size: usize) {
+        self.atom_from = self.size;
+        self.size += size;
+        self.item = item;
         self.atom_start = Some(self.out.len());
         self.out.push(piece);
         self.atom_width = width;
@@ -561,6 +648,7 @@ impl Translator {
     fn assertion(&mut self, text: impl Into<String>, look: Option<Look>) {
         self.exact &= look.is_some();
         let hir = look.map_or_else(Hir::empty, Hir::look);
+        self.size += 1;
         self.out.push(Piece::assertion(text, hir));
         self.atom_start = None;
         self.repeatable = false;
@@ -582,12 +670,49 @@ impl Translator {
             if self.mode.ignore_case {
                 piece.regular = ere_char(cp);
             }
-            self.atom(piece, (1, Some(1)));
+            self.atom(piece, (1, Some(1)), Item::Char, self.char_size(cp));
             return;
         }
         self.nul.set(self.nul.get() || cp == 0);
         let piece = Piece::new(self.char_text(cp), ere_char(cp), cases.hir(self.mode.bytes));
-        self.atom(piece, (1, Some(1)));
+        self.atom(piece, (1, Some(1)), Item::Char, self.char_size(cp));
+    }
+
+    fn char_size(&self, cp: u32) -> usize {
+        let wide = char::from_u32(cp).filter(|_| !self.mode.bytes);
+        1 + wide.map_or(1, char::len_utf8)
+    }
+
+    /// What PCRE2 compiles the set written from `from` on to, and the bytes
+    /// that takes: a map of 32 for one that holds some of the first 256
+    /// characters, and less for one of others or of properties alone. One
+    /// letter, or all but one, is no set.
+    fn class_size(&self, cs: &CharSet, from: usize) -> (Item, usize) {
+        let low = CharSet::of(&[(0, 0xFF)]);
+        let every = if self.mode.bytes {
+            low.clone()
+        } else {
+            charset::all()
+        };
+        let (cs, others) = (cs.intersect(&every), every.minus(cs));
+        if others.is_empty() {
+            return (Item::Type, 1);
+        }
+        for each in [&cs, &others] {
+            if let Some(&(first, _)) = each.ranges().first() {
+                let letter = charset::fold(&CharSet::chars(&[first]), self.mode.bytes);
+                if each.minus(&letter).is_empty() {
+                    return (Item::Char, self.char_size(first));
+                }
+            }
+        }
+        let text = &self.src[from..self.pos];
+        let property = text.windows(2).any(|pair| {
+            matches!(pair, ['\\', 'p' | 'P'])
+                || self.mode.unicode && matches!(pair, ['\\', _] | ['[', ':'])
+        });
+        let mapped = !cs.intersect(&low).is_empty() && !others.intersect(&low).is_empty();
+        (Item::Class, if mapped && !property { 33 } else { 8 })
     }
 
     /// A set folded when `i` is in force: by Unicode over UTF-8, by
@@ -604,6 +729,7 @@ impl Translator {
         let frame = self.stack.last_mut().expect("the outermost frame");
         frame.widths.push((frame.low, frame.high));
         (frame.low, frame.high) = (0, Some(0));
+        self.size += BRANCH;
         self.out.push(Piece::mark(BAR, BAR));
         let len = self.out.len();
         self.stack
@@ -745,6 +871,7 @@ impl Translator {
             None => "(".to_string(),
         };
         self.push(start, Piece::mark(opener, "("), Kind::Group, false)?;
+        self.size += CAPTURE - GROUP;
         if let Some(frame) = self.stack.last_mut() {
             frame.group = Some(self.groups);
         }
@@ -783,6 +910,8 @@ impl Translator {
             return Err(self.fail(TOO_DEEP, None));
         }
         let mut frame = Frame::new(start, self.out.len(), self.flags, kind, negative);
+        frame.size_from = self.size;
+        self.size += GROUP;
         self.out.push(opener);
         frame.branches.push(self.out.len());
         self.stack.push(frame);
@@ -848,6 +977,12 @@ impl Translator {
         }
         let mut frame = self.stack.pop().expect("an open group");
         self.pos += 1;
+        self.atom_from = frame.size_from;
+        self.item = Item::Group;
+        // `(?!)` can hold nowhere, which one byte says.
+        if frame.negative && self.size == frame.size_from + GROUP {
+            self.size = frame.size_from + 1;
+        }
         frame.widths.push((frame.low, frame.high));
         self.flags = frame.flags;
         if frame.kind == Kind::Behind {
@@ -986,6 +1121,9 @@ impl Translator {
             self.repeatable = false;
             return Ok(());
         }
+        let one = self.size - self.atom_from;
+        let repeated = self.item.repeated(one, low, high);
+        self.size = self.atom_from.saturating_add(repeated);
         let grouped = self.out.len() - start > 1;
         let mut body = join(self.out.drain(start..));
         if grouped {
@@ -1116,7 +1254,7 @@ impl Translator {
                 let text = format!("(?>\\r\\n|{})", class.text);
                 let hir = Hir::alternation(vec![Hir::literal(*b"\r\n"), class.hir]);
                 self.exact = false;
-                self.atom(Piece::new(text, "..?", hir), (1, Some(2)));
+                self.atom(Piece::new(text, "..?", hir), (1, Some(2)), Item::Type, 1);
                 return Ok(());
             }
             'b' | 'B' => {
@@ -1150,7 +1288,10 @@ impl Translator {
         }
         if let Some(cs) = self.class_escape(ch)? {
             let piece = self.class_piece(&cs);
-            self.atom(piece, (1, Some(1)));
+            let property = "pP".contains(ch) || self.mode.unicode && "dDsSwW".contains(ch);
+            let every = charset::all().minus(&cs).is_empty();
+            let size = if property && !every { 3 } else { 1 };
+            self.atom(piece, (1, Some(1)), Item::Type, size);
             return Ok(());
         }
         let cp = self.char_escape(ch, false)?;
@@ -1306,7 +1447,12 @@ impl Translator {
             format!("(?:\\{number})")
         };
         let hir = self.copied(number);
-        self.atom(Piece::new(text, self.widened(), hir), (0, None));
+        self.atom(
+            Piece::new(text, self.widened(), hir),
+            (0, None),
+            Item::Char,
+            2,
+        );
         self.backrefs.push((number, offset));
     }
 
@@ -1347,7 +1493,12 @@ impl Translator {
             format!("\\k<{name}>")
         };
         let hir = self.copied(number);
-        self.atom(Piece::new(text, self.widened(), hir), (0, None));
+        self.atom(
+            Piece::new(text, self.widened(), hir),
+            (0, None),
+            Item::Char,
+            2,
+        );
         Ok(())
     }
 
@@ -1725,6 +1876,18 @@ impl Translator {
     /// A set as one atom that matches exactly its members: in byte mode
     /// only the code points a byte can be.
     fn class_piece(&self, cs: &CharSet) -> Piece {
+        let mut wide = self.wide.borrow_mut();
+        if let Some((_, piece)) = wide.iter().find(|(set, _)| set == cs) {
+            return piece.clone();
+        }
+        let piece = self.spelled(cs);
+        if cs.ranges().len() > WIDE {
+            wide.push((cs.clone(), piece.clone()));
+        }
+        piece
+    }
+
+    fn spelled(&self, cs: &CharSet) -> Piece {
         let cs = if self.mode.bytes {
             cs.intersect(&CharSet::of(&[(0, 0xFF)]))
         } else {
@@ -2048,6 +2211,177 @@ mod tests {
             let parsed = regex_syntax::parse(plain).unwrap();
             assert_eq!(translated.hir.to_string(), parsed.to_string(), "{pattern}");
         }
+    }
+
+    /// The bytes one of each takes in `grep -P` and in `rg -P`, by how many
+    /// of them those take.
+    #[test]
+    fn a_pattern_is_as_large_as_pcre2_compiles_it() {
+        let exact = [
+            ("a", 2, 2),
+            ("abcdef", 12, 12),
+            ("a*", 2, 2),
+            ("[a-z]", 33, 33),
+            ("[a-z]*", 34, 34),
+            ("[abc]", 33, 33),
+            ("[^a]", 2, 2),
+            ("[^a-z]", 33, 33),
+            (".", 1, 1),
+            (".*", 2, 2),
+            (r"\w", 1, 3),
+            (r"\w*", 2, 4),
+            (r"\d", 1, 3),
+            (r"\s+", 2, 4),
+            ("[[:alpha:]]", 33, 8),
+            ("(ab)", 12, 12),
+            ("(?:ab)", 10, 10),
+            ("^a", 3, 3),
+            ("a$", 3, 3),
+            ("é", 3, 3),
+            ("[é-ü]", 33, 33),
+            ("[aé]", 33, 33),
+            (r"\p{L}", 3, 3),
+            ("(?i)ab", 4, 4),
+            ("(?=ab)", 10, 10),
+            ("a{3}", 4, 4),
+            ("a{2,5}", 8, 8),
+            ("(?:ab){3}", 30, 30),
+            ("(?:ab){2,5}", 65, 65),
+            (r"(ab)\1", 14, 14),
+            ("a{0,250}", 4, 4),
+            (r"\x{2603}", 4, 4),
+            ("[aA]", 2, 2),
+            ("[ab]", 33, 33),
+            ("[é]", 3, 3),
+            ("[^é]", 3, 3),
+            ("(?i)a", 2, 2),
+            ("(?i)[ab]", 33, 33),
+            ("[ж]", 3, 3),
+            ("[^ж]", 3, 3),
+            (r"[\d]", 33, 8),
+            (r"[^\w]", 33, 8),
+            (r"\h", 1, 1),
+            (r"\R", 1, 1),
+            (r"a\z", 3, 3),
+            (r"\Ba", 3, 3),
+            (r"a\K", 3, 3),
+            ("(?>ab)", 10, 10),
+            ("(?:a|b)", 13, 13),
+            ("(?:a|b)*", 14, 14),
+            ("(?:ab)+", 10, 10),
+            ("(?:ab)?", 11, 11),
+            ("(?:ab)*", 11, 11),
+            ("(?:ab){0,3}", 45, 45),
+            ("(?:ab){2,}", 20, 20),
+            ("(?:ab){0}", 11, 11),
+            ("(ab){3}", 36, 36),
+            ("[a-z]{3}", 38, 38),
+            ("[a-z]{2,5}", 38, 38),
+            (r"\w{2,5}", 8, 12),
+            (r"\w{2,}", 6, 10),
+            (".{0,250}", 4, 4),
+            (".*?", 2, 2),
+            ("a{3,}", 6, 6),
+            ("a{0}", 2, 2),
+            ("a{1}", 2, 2),
+            ("(?i)é", 3, 3),
+            (r"\Q.\E", 2, 2),
+            (r"(a)(?:\1)", 18, 18),
+            ("()", 8, 8),
+            ("(?:)", 6, 6),
+            ("[]a]", 33, 33),
+            (r"[\p{L}]", 8, 8),
+            ("(?i)[^a]", 2, 2),
+            ("[a-z]{1}", 33, 33),
+            (r"\w{1}", 1, 3),
+            (r"\w{0}", 1, 3),
+            ("a{1,5}", 6, 6),
+            (r"\w{1,5}", 5, 9),
+            ("(ab){2,5}", 75, 75),
+            ("(ab){0,3}", 51, 51),
+            ("(?:|a)", 11, 11),
+            (r"\p{Any}", 1, 1),
+            (r"(ab)\1*", 14, 14),
+            (r"(ab)\1{3}", 16, 16),
+            (r"[^\d]", 33, 8),
+            ("[[:digit:]]", 33, 8),
+            ("(?i)[^é]", 3, 3),
+            ("[a-z]{1,}", 34, 34),
+            ("(?!)", 1, 1),
+            ("(?:(?!)|a)", 12, 12),
+        ];
+        // These take more than is counted for them.
+        let less = [
+            (r"[\w-]", 33, 40),
+            (r"\bab\b", 8, 8),
+            ("(?i)k", 3, 3),
+            ("[жш]", 11, 11),
+            (r"[\x{400}-\x{450}]", 10, 10),
+            (r"[\da-f]", 33, 40),
+            (r"\ba", 4, 4),
+            ("(?=a)*", 9, 9),
+            ("(?i)[k]", 3, 3),
+            ("(?i)[^k]", 3, 3),
+            ("[kK]", 33, 33),
+            ("[^aA]", 33, 33),
+            ("(?i)[ak]", 41, 41),
+            ("[aa]", 33, 33),
+            (r"[\s\S]", 1, 11),
+        ];
+        let counted = |shape: Vec<char>, unicode, bytes| {
+            let mode = Mode {
+                unicode,
+                bytes,
+                ..Mode::default()
+            };
+            let mut translator = Translator::new(shape, mode, Flags::default());
+            while translator.pos < translator.src.len() {
+                translator.step().unwrap();
+            }
+            translator.size - GROUP - 1
+        };
+        let size = |shape: &str, unicode| counted(chars(shape), unicode, false);
+        for (shape, grep, rg) in exact {
+            assert_eq!(
+                (size(shape, false), size(shape, true)),
+                (grep, rg),
+                "{shape}"
+            );
+        }
+        // `grep -P` where a character is a byte.
+        for (shape, grep) in [
+            ("[^a]", 2),
+            ("[^a-z]", 33),
+            ("é", 4),
+            ("(?i)[^a]", 2),
+            ("(?i)[k]", 2),
+            (r"\w{1,5}", 5),
+            ("[é]", 33),
+            ("[^é]", 33),
+            (r"[\s\S]", 1),
+            (r"(ab)\1*", 14),
+        ] {
+            let shape_of_bytes = shape.bytes().map(char::from).collect();
+            assert_eq!(counted(shape_of_bytes, false, true), grep, "{shape}");
+        }
+        for (shape, grep, rg) in less {
+            let counted = (size(shape, false), size(shape, true));
+            assert!(counted.0 <= grep && counted.1 <= rg, "{shape}: {counted:?}");
+        }
+    }
+
+    #[test]
+    fn a_pattern_is_refused_where_pcre2_finds_it_too_large() {
+        for (shape, most) in [("a", 13_106), ("abcdef", 4_368), ("[a-z]*", 1_771)] {
+            let of = |count| chars(&vec![shape; count].join("|"));
+            assert!(translate(&of(most), Mode::default()).is_ok(), "{shape}");
+            for (more, at) in [(1, of(most + 1).len()), (2, 0)] {
+                let refused = translate(&of(most + more), Mode::default()).err();
+                let refused = refused.expect("a refusal");
+                assert_eq!((&*refused.message, refused.offset), (TOO_LARGE, at));
+            }
+        }
+        assert_eq!(err("(?:ab|cd){0,60000}").0, TOO_LARGE);
     }
 
     /// A deeper one would overflow the stack of what walks its groups.

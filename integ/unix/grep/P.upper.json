@@ -1596,6 +1596,45 @@
         "o",
         "P"
       ]
+    },
+    {
+      "id": "grep_P_refuses_a_pattern_past_64_kib_compiled",
+      "seq": 28160043,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( for last in 104367 104368; do printf '104367\\n99\\n' | grep -cP \"$(seq -s '|' 100000 $last)\"; echo rc=$?; done; for n in 1985 1986; do printf 'ababab\\n' | grep -cP \"$(yes '(?:ab){3}' | head -n $n | paste -sd '|')\"; echo rc=$?; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\nrc=0\nrc=2\n1\nrc=0\nrc=2\n",
+        "stderr": "grep: regular expression is too large\ngrep: regular expression is too large\n"
+      },
+      "flags": [
+        "c",
+        "P"
+      ]
     }
   ]
 }

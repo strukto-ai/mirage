@@ -1070,30 +1070,25 @@ mod tests {
         }
     }
 
-    /// A -P pattern too large for every engine is refused rather than met
-    /// again on the first line, and one that only the search ahead of the
-    /// backtracker is too large for is left to that.
+    /// A -P pattern too large for PCRE2 is refused in its words, and one the
+    /// search ahead of the backtracker does not take is left to that.
     #[test]
     fn a_perl_pattern_past_every_limit_is_refused() {
-        for (pattern, taken) in [
-            ("(?:(?:ab|cd){0,60000}x){0,20}", false),
-            ("(?=(?:(?:ab|cd){0,60000}x){0,20})a", false),
-            (r"(?:abcdefg|hijklmn|opqrstu){0,60000}(\w)\1", true),
-        ] {
-            for terminator in [b'\n', 0] {
-                let options = Options {
-                    terminator,
-                    ..options(Syntax::Perl, "u")
-                };
-                let compiled = Regex::compile(&[pattern.as_bytes().to_vec()], &options);
-                assert_eq!(compiled.is_ok(), taken, "{pattern}");
-                let Ok(Compiled { mut regex, .. }) = compiled else {
-                    continue;
-                };
-                perl(&mut regex).read = usize::MAX / 2;
-                assert_eq!(matches(&mut regex, "ab hijklmnxx"), ["hijklmnxx"]);
-                assert!(matches!(perl(&mut regex).scan.get(), Some(None)));
+        for terminator in [b'\n', 0] {
+            let options = Options {
+                terminator,
+                ..options(Syntax::Perl, "u")
+            };
+            for pattern in ["(?:ab|cd){0,60000}", r"(?=(?:ab|cd){0,60000}x)(a)\1"] {
+                let refused = Regex::compile(&[pattern.into()], &options).err();
+                assert_eq!(refused.unwrap(), "regular expression is too large");
             }
+            let pattern = r"(\w)\1".into();
+            let mut regex = Regex::compile(&[pattern], &options).unwrap().regex;
+            let perl = perl(&mut regex);
+            perl.read = usize::MAX / 2;
+            perl.scan = OnceLock::from(None);
+            assert_eq!(matches(&mut regex, "ab cdxx"), ["xx"]);
         }
     }
 
