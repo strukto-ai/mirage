@@ -175,10 +175,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/xmnd && printf 'z\\n' > /data/xmnd/e && printf 'a \\0 foo\\n' > /data/xmnv.txt && cp /data/xmnv.txt /data2/xmnv.txt; rg -j1 -vc bar /data/xmnv.txt /data2/xmnv.txt; rg -j1 -vc --no-mmap bar /data/xmnv.txt /data2/xmnv.txt; rg -j1 -vc bar /data/xmnv.txt /data2/xmnv.txt /data/xmnd; rg -j1 -vc bar /data/xmnv.txt - /data2/xmnv.txt < /data/xmnv.txt; printf 'one\\nfoo \\0\\n' > /data/xmnv.txt; cp /data/xmnv.txt /data2/xmnv.txt; rg -j1 -B1 foo /data/xmnv.txt /data2/xmnv.txt; echo rc=$?; rm -r /data/xmnd /data/xmnv.txt /data2/xmnv.txt",
+      "command": "mkdir -p /data/xmnd && printf 'z\\n' > /data/xmnd/e && printf 'a \\0 foo\\n' > /data/xmnv.txt && cp /data/xmnv.txt /data2/xmnv.txt; rg -j1 -vc bar /data/xmnv.txt /data2/xmnv.txt; rg -j1 -vc --no-mmap bar /data/xmnv.txt /data2/xmnv.txt; rg -j1 -vc bar /data/xmnv.txt /data2/xmnv.txt /data/xmnd; rg -j1 -vc bar /data/xmnv.txt - /data2/xmnv.txt < /data/xmnv.txt; rg -qv foo /data/xmnv.txt /data2/xmnv.txt; echo rc=$?; rg -qv --no-mmap foo /data/xmnv.txt /data2/xmnv.txt; echo rc=$?; printf 'one\\nfoo \\0\\n' > /data/xmnv.txt; cp /data/xmnv.txt /data2/xmnv.txt; rg -j1 -B1 foo /data/xmnv.txt /data2/xmnv.txt; echo rc=$?; rm -r /data/xmnd /data/xmnv.txt /data2/xmnv.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/data/xmnv.txt:1\n/data2/xmnv.txt:1\n/data/xmnv.txt:2\n/data2/xmnv.txt:2\n/data/xmnv.txt:2\n/data2/xmnv.txt:2\n/data/xmnd/e:1\n/data/xmnv.txt:2\n<stdin>:2\n/data2/xmnv.txt:2\nrc=1\n",
+        "stdout": "/data/xmnv.txt:1\n/data2/xmnv.txt:1\n/data/xmnv.txt:2\n/data2/xmnv.txt:2\n/data/xmnv.txt:2\n/data2/xmnv.txt:2\n/data/xmnd/e:1\n/data/xmnv.txt:2\n<stdin>:2\n/data2/xmnv.txt:2\nrc=1\nrc=0\nrc=1\n",
         "stderr": ""
       }
     }

@@ -784,16 +784,31 @@ class StatRecordingRAM(RAMVFS):
 
 
 @pytest.mark.asyncio
-async def test_a_quiet_search_across_mounts_asks_no_later_operand_ahead():
-    # -q stops at its first match, so the operand after it is never needed.
+@pytest.mark.parametrize(
+    ("line", "asked"),
+    [
+        ("grep -rq needle /a/f /b/d", []),
+        ("rg -q needle /a/d /b/d", []),
+        ("rg -q --no-mmap needle /a/f /b/d", []),
+        ("rg -q needle /a/f /b/g /b/d /b/h", ["/b/g", "/b/d"]),
+    ],
+)
+async def test_a_quiet_search_across_mounts_asks_no_later_operand_ahead(
+    line, asked
+):
+    # -q stops at its first match, so the operand after it is never needed,
+    # but that rg maps its files only where every path it names is one.
     later = StatRecordingRAM()
     ws = Workspace({"/a": RAMVFS(), "/b": later}, mode=MountMode.WRITE)
     try:
-        await ws.shell("echo needle > /a/f; mkdir /b/d; echo needle > /b/d/g")
+        await ws.shell(
+            "mkdir /a/d /b/d; "
+            "echo needle | tee /a/f /a/d/f /b/d/g /b/g /b/h > /dev/null"
+        )
         later.asked.clear()
-        result = await ws.shell("grep -rq needle /a/f /b/d")
+        result = await ws.shell(line)
         assert result.exit_code == 0
-        assert later.asked == []
+        assert later.asked == asked
     finally:
         await ws.close()
 

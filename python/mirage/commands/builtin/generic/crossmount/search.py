@@ -176,15 +176,17 @@ def _admit_grep(
 
 
 def _operand_stats(
-    paths: list[PathSpec], dispatch: DispatchFn
+    paths: list[PathSpec], dispatch: DispatchFn, workers: int
 ) -> AsyncGenerator[FileStat | OSError, None]:
     """Each operand's own stat, not following a link, asked ahead of the
-    walks, at most ``OPERAND_CONCURRENCY`` out at once, and answered in
-    operand order as each lands: the row, or the error the stat met.
+    walks, at most ``workers`` out at once, and answered in operand order
+    as each lands: the row, or the error the stat met.
 
     Args:
         paths (list[PathSpec]): the operands.
         dispatch (DispatchFn): the command's dispatcher.
+        workers (int): how many are asked together; one is asked as the
+            last answer is taken.
     """
 
     async def stat_of(path: PathSpec) -> FileStat | OSError:
@@ -198,7 +200,7 @@ def _operand_stats(
         for path in paths:
             yield path
 
-    return bounded_map_stream(asked(), stat_of, OPERAND_CONCURRENCY)
+    return bounded_map_stream(asked(), stat_of, workers)
 
 
 async def run_search(
@@ -518,10 +520,15 @@ async def run_search(
         # The operands' own stats go out ahead of the walks, each mount's
         # beside the others', and each walk waits only for its own; a search
         # that stops at its first match (-q) asks each only when it gets
-        # there, as it may never need the later ones.
+        # there, as it may never need the later ones, or when rg has to
+        # know it is a file to map the ones ahead of it.
         ahead = (
-            _operand_stats([paths[at] for at in plain], dispatch)
-            if walks and len(paths) > 1 and not stops
+            _operand_stats(
+                [paths[at] for at in plain],
+                dispatch,
+                1 if stops else OPERAND_CONCURRENCY,
+            )
+            if walks and len(paths) > 1 and (rg is not None or not stops)
             else None
         )
         asked = set(plain) if ahead is not None else set()

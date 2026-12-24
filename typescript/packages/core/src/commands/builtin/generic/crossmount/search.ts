@@ -120,13 +120,14 @@ function admitGrep(
  * always stays with the registered handler. */
 /**
  * Each operand's own stat, not following a link, asked ahead of the walks, at
- * most `OPERAND_CONCURRENCY` out at once, and answered in operand order as each
- * lands: the row, or the error the stat met. Mirrors Python's
- * `_operand_stats`.
+ * most `workers` out at once (one is asked as the last answer is taken), and
+ * answered in operand order as each lands: the row, or the error the stat met.
+ * Mirrors Python's `_operand_stats`.
  */
 function operandStats(
   paths: readonly PathSpec[],
   dispatch: DispatchFn,
+  workers: number,
   signal: AbortSignal | undefined,
 ): AsyncGenerator<FileStat | Error> {
   // eslint-disable-next-line @typescript-eslint/require-await
@@ -145,7 +146,7 @@ function operandStats(
         return err
       }
     },
-    OPERAND_CONCURRENCY,
+    workers,
     signal,
   )
 }
@@ -391,12 +392,14 @@ export async function runSearch(
     // The operands' own stats go out ahead of the walks, each mount's beside
     // the others', and each walk waits only for its own; a search that stops at
     // its first match (-q) asks each only when it gets there, as it may never
-    // need the later ones.
+    // need the later ones, or when rg has to know it is a file to map the ones
+    // ahead of it.
     const ahead =
-      walks && paths.length > 1 && !stops
+      walks && paths.length > 1 && (rg !== null || !stops)
         ? operandStats(
             plain.flatMap((at) => paths[at] ?? []),
             dispatch,
+            stops ? 1 : OPERAND_CONCURRENCY,
             signal,
           )
         : null

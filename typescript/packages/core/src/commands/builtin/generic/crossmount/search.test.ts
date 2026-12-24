@@ -716,16 +716,22 @@ class StatRecordingRAM extends RAMVFS {
   }
 }
 
-// Twin of test_a_quiet_search_across_mounts_asks_no_later_operand_ahead.
-it('asks no later operand ahead in a quiet search across mounts', async () => {
+// Twin of test_a_quiet_search_across_mounts_asks_no_later_operand_ahead: rg
+// maps its files only where every path it names is one.
+it.each([
+  ['grep -rq needle /a/f /b/d', []],
+  ['rg -q needle /a/d /b/d', []],
+  ['rg -q --no-mmap needle /a/f /b/d', []],
+  ['rg -q needle /a/f /b/g /b/d /b/h', ['/b/g', '/b/d']],
+])('%s asks no later operand ahead that it does not need', async (line, asked) => {
   const later = new StatRecordingRAM()
   const ws = new Workspace({ '/a': new RAMVFS(), '/b': later }, { mode: MountMode.WRITE })
   try {
-    await ws.shell('echo needle > /a/f; mkdir /b/d; echo needle > /b/d/g')
+    await ws.shell('mkdir /a/d /b/d; echo needle | tee /a/f /a/d/f /b/d/g /b/g /b/h > /dev/null')
     later.asked.length = 0
-    const result = await ws.shell('grep -rq needle /a/f /b/d')
+    const result = await ws.shell(line)
     expect(result.exitCode).toBe(0)
-    expect(later.asked).toEqual([])
+    expect(later.asked).toEqual(asked)
   } finally {
     await ws.close()
   }

@@ -421,6 +421,7 @@ class LostFileVFS(RAMVFS):
             2,
         ),
         ("rg -j1 -q x /far/a.txt /far/lost.txt", "", "", 0),
+        ("rg -q x /ok/b.txt /far/lost.txt", "", "", 0),
         (
             "rg x /ok/b.txt /ok/gone /far/lost.txt",
             "/ok/b.txt:x\n",

@@ -1606,6 +1606,12 @@ it.each([
     0,
   ],
   [
+    "printf 'a \\0 foo\\n' > v; cp v m/v; mkdir d; rg -qv foo v m/v; echo rc=$?; rg -qv --no-mmap foo v m/v; echo rc=$?; rg -qv foo v m/v d; echo rc=$?; rg -qx ' foo' v m/v; echo rc=$?; rg -qx ' foo' v - m/v < v; echo rc=$?",
+    'rc=1\nrc=0\nrc=0\nrc=1\nrc=0\n',
+    '',
+    0,
+  ],
+  [
     "printf 'a \\0 foo\\n' > v; cp v m/v; rg -j1 -vc bar v - m/v < v",
     'v:2\n<stdin>:2\nm/v:2\n',
     '',
