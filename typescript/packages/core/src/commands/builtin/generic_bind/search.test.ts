@@ -1579,6 +1579,7 @@ describe('ignore files a paged search meets after names that sort first', () => 
     }
   })
 
+  // It reads 4,200 files, which takes a slow runner about five seconds.
   it('lists no folder for one a later page names', async () => {
     const db = Object.assign(new NamedRAM(), { walkLimit: 0, searchLimit: 5000 })
     const ws = new Workspace({ '/db': db }, { mode: MountMode.WRITE })
@@ -1589,7 +1590,7 @@ describe('ignore files a paged search meets after names that sort first', () => 
     expect([result.stdoutText.trim(), result.stderrText]).toEqual(['4200', ''])
     expect(db.listings).toBe(0)
     await ws.close()
-  })
+  }, 30_000)
 })
 
 /** An index in walk order that keeps note of the folders it is asked for. */
