@@ -15,7 +15,7 @@
 import json
 import threading
 from collections.abc import Iterator
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Literal, TypeAlias, TypedDict, cast
 
 from mirage._rs import Stream
@@ -31,6 +31,8 @@ _Dialect: TypeAlias = Literal["shell", "python"]
 
 _CHUNK = 4096
 _CACHE_SIZE = 256
+# The longest name one native call compares while the event loop waits.
+_LONG = 1 << 16
 
 
 def _encoded(text: str) -> bytes:
@@ -84,6 +86,7 @@ class Glob:
         extglob (bool): recognize extended pattern groups.
         period (bool): require an explicit leading pathname dot.
         dialect (str): shell or Python fnmatchcase grammar.
+        nocase (bool): match letters in either case.
     """
 
     def __init__(
@@ -92,9 +95,10 @@ class Glob:
         extglob: bool = False,
         period: bool = False,
         dialect: _Dialect = "shell",
+        nocase: bool = False,
     ) -> None:
         self._stream: Stream | None = Stream(
-            "glob", _config(pattern, extglob, period, dialect)
+            "glob", _config(pattern, extglob, period, dialect, nocase)
         )
         self._subject: str | None = None
         self._budget = YieldBudget()
@@ -175,6 +179,7 @@ class GlobMatcher:
         # A cached matcher answers every thread, and its test runs with the
         # GIL released: one test goes through the stream at a time.
         self._lock = threading.Lock()
+        self._long = partial(Glob, pattern, extglob, period, dialect, nocase)
         self._stream = Stream(
             "glob", _config(pattern, extglob, period, dialect, nocase)
         )
@@ -188,6 +193,17 @@ class GlobMatcher:
         data = _encoded(name)
         with self._lock:
             return self._stream.test(data)
+
+    async def matches_async(self, name: str) -> bool:
+        """``matches``, yielding while a long name is compared.
+
+        Args:
+            name (str): the name, or any text.
+        """
+        if self._literal is not None or len(name) <= _LONG:
+            return self.matches(name)
+        # A stream of its own: a line cancelled midway leaves it part read.
+        return await self._long().matches_async(name)
 
 
 @lru_cache(maxsize=_CACHE_SIZE)

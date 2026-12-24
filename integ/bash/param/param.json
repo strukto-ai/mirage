@@ -964,6 +964,16 @@
         "stdout": "5.2.37(1)-release 5.2.37\n1\n2\n1\n",
         "stderr": "bash: line 1: BASH_VERSINFO: readonly variable\n"
       }
+    },
+    {
+      "id": "param_patterns_over_a_long_value",
+      "seq": 28160027,
+      "command": "( x=$(printf '%0200000d,%05d' 0 7); echo \"${x##*,}\"; y=${x%0*}; echo ${#y}; [[ $x == *zzz* ]]; echo $?; [[ $x == *0,0*7 ]]; echo $?; case $x in *[a-z]*) echo letter;; *,?????) echo tail;; esac; x=${x:198000}; y=${x%%,*}; echo ${#y}; echo \"[${x#*[1-9]}] ${x//0/}\"; y=${x/0,*0/-}; echo ${#y} )",
+      "expect": {
+        "exit": 0,
+        "stdout": "00007\n200004\n1\n0\ntail\n2000\n[] ,7\n2001\n",
+        "stderr": ""
+      }
     }
   ]
 }

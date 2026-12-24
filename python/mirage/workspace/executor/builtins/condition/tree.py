@@ -20,7 +20,7 @@ from mirage.shell.array import make_array
 from mirage.shell.bytes import byte_view, text_view, utf8_locale
 from mirage.shell.errors import ArithError, ReadonlyVariableError
 from mirage.shell.voice import shell_voice
-from mirage.utils.fnmatch import fnmatch
+from mirage.utils.fnmatch import fnmatch_async
 from mirage.workspace.executor.builtins.condition.constants import (
     FILE_PAIR_BINARY,
     INT_COMPARATORS,
@@ -159,7 +159,7 @@ async def _eval_cond_binary(ctx: CondContext, node: CondBinary) -> bool:
     # side into the glob dialect, quoted segments escaped, so a
     # wholly-literal pattern matches exactly itself.
     if node.op in ("=", "==", "!="):
-        matched = fnmatch(
+        matched = await fnmatch_async(
             node.left,
             node.right,
             extglob=True,

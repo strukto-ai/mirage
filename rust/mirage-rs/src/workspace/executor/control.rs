@@ -2005,7 +2005,9 @@ impl<H: Host + Runs> Walk<'_, H> {
                 for (text, quoted) in &runs {
                     compiled.push(text, *quoted, utf8);
                 }
-                matched = pattern::matches(&word, &compiled, extglob, utf8);
+                let (host, shell) = (&mut *self.host, &*self.shell);
+                let pause = &mut async || host.pause(shell).await;
+                matched = pattern::matches(&word, &compiled, extglob, utf8, pause).await?;
             }
             if !matched {
                 continue;

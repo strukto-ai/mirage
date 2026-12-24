@@ -857,6 +857,40 @@ fn adjacent_stars_share_one_state() {
 }
 
 #[test]
+fn a_long_subject_is_matched_in_steps() {
+    for (pattern, period, last, expected) in [
+        ("*b*c", false, "a", false),
+        ("*b*c", false, "bc", true),
+        ("a*", false, "", true),
+        ("*?a", false, "b", false),
+        ("*a", true, "a", true),
+    ] {
+        let config =
+            json!({"pattern": units(pattern), "period": period, "operation": {"kind": "matches"}});
+        let mut stream = open(&serde_json::to_vec(&config).unwrap()).unwrap();
+        for _ in 0..2 {
+            stream.begin(br#"{"kind":"matches"}"#).unwrap();
+            let subject = units(&format!("{}{last}", "a".repeat(400_000)));
+            let bytes: Vec<u8> = subject.iter().flat_map(|cp| cp.to_le_bytes()).collect();
+            let mut output = Vec::new();
+            stream.feed(&bytes, &mut output).unwrap();
+            stream.finish(&mut output).unwrap();
+            let mut chunks = 0;
+            while stream.busy() {
+                stream.drain(&mut output).unwrap();
+                chunks += 1;
+            }
+            let answer = serde_json::from_slice::<Value>(&output).unwrap();
+            assert_eq!(answer, json!(expected), "{pattern}");
+            assert!(
+                chunks > 3 || pattern == "a*",
+                "{pattern} took {chunks} chunks"
+            );
+        }
+    }
+}
+
+#[test]
 fn separated_stars_keep_only_the_last_live() {
     for (name, pattern, expected) in [
         ("axbc", "*@(a*d|b)c", true),

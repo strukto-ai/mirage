@@ -24,7 +24,7 @@ from mirage.errors.types import GlobLimitError
 from mirage.shell.escapes import unescape_unquoted
 from mirage.types import FileStat, FileType, HiddenPaths, PathSpec, Visibility
 from mirage.utils import glob_walk
-from mirage.utils.fnmatch import fnmatch
+from mirage.utils.fnmatch import QUOTED_CHARS, fnmatch
 from mirage.utils.glob_walk import (
     escape_glob,
     expand_pattern,
@@ -103,6 +103,14 @@ def test_mark_globs_roundtrips_and_hides_from_has_glob():
     # Nothing else moves, and a text with no glob character is untouched.
     assert mark_globs("page.md") == "page.md"
     assert unmark_globs("page.md") == "page.md"
+
+
+@pytest.mark.parametrize("ch", QUOTED_CHARS.values())
+def test_each_quoted_character_is_marked_and_comes_back(ch):
+    text = f"é{ch}a{ch * 2}"
+    marked = mark_globs(text)
+    assert ch not in marked
+    assert unmark_globs(marked) == text
 
 
 def test_mark_globs_is_per_character():

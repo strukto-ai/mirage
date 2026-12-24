@@ -1,53 +1,18 @@
 //! Shell patterns over a value: `${v#p}`, `${v%p}`, `${v/p/r}`, `${v^p}`
 //! and `case`'s match, run by the glob matcher. A pattern is matcher units
 //! with each quoted special character as the matcher's quote mark, so `"*"`
-//! matches only a star. A value is units too: its characters under a UTF-8
-//! locale, its bytes in the C locale, a byte that is no character standing
-//! as its surrogate escape, which no class matches.
+//! matches only a star. A value is read as units too: its characters under
+//! a UTF-8 locale, its bytes in the C locale, a byte that is no character
+//! standing as its surrogate escape, which no class matches.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use serde_json::{Value as Json, json};
 
 use crate::Stream;
-use crate::utils::glob;
+use crate::utils::glob::{self, Ahead, Pace, Segments, Text};
 use crate::workspace::executor::write::Fault;
-
-const ESCAPE: u32 = 0xDC00;
-
-/// Text as matcher units, and the byte offset each unit starts at, then
-/// the end.
-pub fn units(text: &[u8], utf8: bool) -> (Vec<u32>, Vec<usize>) {
-    let mut units = Vec::with_capacity(text.len());
-    let mut offsets = Vec::with_capacity(text.len() + 1);
-    if !utf8 {
-        for (at, &byte) in text.iter().enumerate() {
-            offsets.push(at);
-            units.push(if byte < 0x80 {
-                u32::from(byte)
-            } else {
-                ESCAPE + u32::from(byte)
-            });
-        }
-        offsets.push(text.len());
-        return (units, offsets);
-    }
-    let mut at = 0;
-    for chunk in text.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            offsets.push(at);
-            units.push(u32::from(c));
-            at += c.len_utf8();
-        }
-        for &byte in chunk.invalid() {
-            offsets.push(at);
-            units.push(ESCAPE + u32::from(byte));
-            at += 1;
-        }
-    }
-    offsets.push(text.len());
-    (units, offsets)
-}
 
 /// A pattern being built from a word's live and quoted runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,8 +23,8 @@ pub struct Pattern {
 
 impl Pattern {
     /// Append text, its special characters live or, `quoted`, literal.
-    pub fn push(&mut self, text: &[u8], quoted: bool, utf8: bool) {
-        for unit in units(text, utf8).0 {
+    pub fn push(&mut self, bytes: &[u8], quoted: bool, utf8: bool) {
+        for (_, unit) in (Text { bytes, utf8 }).units() {
             self.units
                 .push(if quoted { glob::quote(unit) } else { unit });
         }
@@ -79,80 +44,111 @@ const COMPILED_KEPT: usize = 16;
 /// is not kept, so what the shell keeps stays small.
 const FEED_UNITS: usize = 4096;
 
-/// A compiled pattern kept: the pattern, whether extglob read it, and the
-/// matcher.
-type Kept = (Pattern, bool, Box<dyn Stream>);
+/// What a compiled pattern was read with: extglob, and the locale.
+type Reading = (bool, bool);
+
+enum Compiled {
+    /// One with no extglob group, which any number of operations share.
+    Segments(Rc<Segments>),
+    /// One with a group, on a matcher that runs one operation at a time.
+    Groups(Box<dyn Stream>),
+}
 
 thread_local! {
     /// The patterns value operations compiled last, most recent first: a
-    /// loop over `${v#p}` compiles `p` once. Each is lent to one operation
-    /// at a time, so one paused midway never shares it.
-    static COMPILED: RefCell<Vec<Kept>> = RefCell::default();
+    /// loop over `${v#p}` compiles `p` once. A matcher is lent to one
+    /// operation at a time, so one paused midway never shares it.
+    static COMPILED: RefCell<Vec<(Pattern, Reading, Compiled)>> = RefCell::default();
 }
 
-/// A matcher for `pattern` ready to run `operation`: a kept one started
-/// afresh, or one compiled now.
-fn lend(pattern: &Pattern, extglob: bool, operation: &Json) -> Option<Box<dyn Stream>> {
+/// `pattern` compiled, by an operation before this one or now.
+fn lend(pattern: &Pattern, extglob: bool, utf8: bool) -> Option<Compiled> {
+    let reading = (extglob, utf8);
     let kept = COMPILED.with_borrow_mut(|kept| {
         let at = kept
             .iter()
-            .position(|(units, ext, _)| *ext == extglob && units == pattern)?;
+            .position(|(units, each, _)| *each == reading && units == pattern)?;
         Some(kept.remove(at).2)
     });
-    match kept {
-        Some(mut glob) => glob
-            .begin(operation.to_string().as_bytes())
-            .ok()
-            .map(|()| glob),
-        None => crate::utils::glob::open(&glob_config(pattern, extglob, operation.clone())).ok(),
+    if kept.is_some() {
+        return kept;
     }
+    if let Some(segments) = glob::segments(&pattern.units, extglob, pattern.nocase, utf8) {
+        return Some(Compiled::Segments(Rc::new(segments)));
+    }
+    let config = json!({
+        "pattern": pattern.units,
+        "nocase": pattern.nocase,
+        "extglob": extglob,
+        "operation": {"kind": "matches"},
+    });
+    glob::open(config.to_string().as_bytes())
+        .ok()
+        .map(Compiled::Groups)
 }
 
-/// Keep a matcher an operation finished with for the next that asks.
-fn keep(pattern: &Pattern, extglob: bool, glob: Box<dyn Stream>) {
+/// Keep a compiled pattern an operation finished with for the next that
+/// asks.
+fn keep(pattern: &Pattern, extglob: bool, utf8: bool, compiled: Compiled) {
     if pattern.units.len() > FEED_UNITS {
         return;
     }
     COMPILED.with_borrow_mut(|kept| {
-        kept.insert(0, (pattern.clone(), extglob, glob));
+        kept.insert(0, (pattern.clone(), (extglob, utf8), compiled));
         kept.truncate(COMPILED_KEPT);
     });
 }
 
-fn glob_config(pattern: &Pattern, extglob: bool, operation: Json) -> Vec<u8> {
-    json!({
-        "pattern": pattern.units,
-        "nocase": pattern.nocase,
-        "extglob": extglob,
-        "operation": operation,
-    })
-    .to_string()
-    .into_bytes()
+/// `pattern` as its stars part it, kept for the next that asks, or the
+/// matcher of one with an extglob group.
+fn segments(
+    pattern: &Pattern,
+    extglob: bool,
+    utf8: bool,
+) -> Result<Rc<Segments>, Option<Box<dyn Stream>>> {
+    match lend(pattern, extglob, utf8) {
+        Some(Compiled::Segments(segments)) => {
+            let shared = Compiled::Segments(Rc::clone(&segments));
+            keep(pattern, extglob, utf8, shared);
+            Ok(segments)
+        }
+        Some(Compiled::Groups(stream)) => Err(Some(stream)),
+        None => Err(None),
+    }
 }
 
-fn unit_bytes(subject: &[u32]) -> Vec<u8> {
-    subject.iter().flat_map(|unit| unit.to_le_bytes()).collect()
-}
-
-/// Run one glob operation over `subject` to its answer, pausing after each
-/// slice of the matcher's work, so a long one lets the host run others or
-/// stop it.
+/// Run one operation of an extglob pattern over `text` to its answer,
+/// pausing after each slice of the matcher's work, so a long one lets the
+/// host run others or stop it.
 async fn ask(
     pattern: &Pattern,
     extglob: bool,
+    stream: Option<Box<dyn Stream>>,
     operation: Json,
-    subject: &[u32],
+    text: Text<'_>,
     pause: &mut impl AsyncFnMut() -> Result<(), Fault>,
 ) -> Result<Json, Fault> {
     let mut out = Vec::new();
-    let Some(mut glob) = lend(pattern, extglob, &operation) else {
+    let Some(mut glob) = stream else {
         return Ok(Json::Null);
     };
-    let fed = subject
-        .chunks(FEED_UNITS)
-        .try_for_each(|chunk| glob.feed(&unit_bytes(chunk), &mut out))
-        .and_then(|()| glob.finish(&mut out));
-    if fed.is_err() {
+    if glob.begin(operation.to_string().as_bytes()).is_err() {
+        return Ok(Json::Null);
+    }
+    let mut piece = Vec::new();
+    let mut fed = 0;
+    for (_, unit) in text.units() {
+        piece.extend(unit.to_le_bytes());
+        fed += 1;
+        if fed % FEED_UNITS == 0 {
+            if glob.feed(&piece, &mut out).is_err() {
+                return Ok(Json::Null);
+            }
+            piece.clear();
+        }
+    }
+    let ready = glob.feed(&piece, &mut out);
+    if ready.and_then(|()| glob.finish(&mut out)).is_err() {
         return Ok(Json::Null);
     }
     while glob.busy() {
@@ -161,42 +157,61 @@ async fn ask(
         }
         pause().await?;
     }
-    if subject.len() <= FEED_UNITS {
-        keep(pattern, extglob, glob);
+    if fed <= FEED_UNITS {
+        keep(pattern, extglob, text.utf8, Compiled::Groups(glob));
     }
     Ok(serde_json::from_slice(&out).unwrap_or(Json::Null))
 }
 
-/// One pattern compiled once and tested against whole subjects.
-struct Matcher(Option<Box<dyn Stream>>);
+/// Where units of a text start, asked for in rising order.
+struct Offsets<'a> {
+    text: Text<'a>,
+    count: usize,
+    at: usize,
+}
 
-impl Matcher {
-    fn new(pattern: &Pattern, extglob: bool) -> Self {
-        Self(lend(pattern, extglob, &json!({"kind": "matches"})))
-    }
-
-    /// Keep the compiled pattern for the next operation that asks.
-    fn keep(self, pattern: &Pattern, extglob: bool) {
-        if let Some(glob) = self.0 {
-            keep(pattern, extglob, glob);
+impl<'a> Offsets<'a> {
+    fn new(text: Text<'a>) -> Self {
+        Offsets {
+            text,
+            count: 0,
+            at: 0,
         }
     }
 
-    fn matches(&mut self, subject: &[u32]) -> bool {
-        let bytes = unit_bytes(subject);
-        self.0
-            .as_mut()
-            .is_some_and(|glob| glob.test(&bytes).unwrap_or(false))
+    /// Where the unit counted `index` from the first starts, or the text
+    /// ends.
+    fn of(&mut self, index: usize) -> usize {
+        if !self.text.utf8 {
+            return index.min(self.text.bytes.len());
+        }
+        while self.count < index
+            && let Some((_, width)) = self.text.unit(self.at)
+        {
+            self.count += 1;
+            self.at += width;
+        }
+        self.at
     }
 }
 
 /// Whether `pattern` matches the whole of `value`, as `case` tests an arm.
-pub fn matches(value: &[u8], pattern: &Pattern, extglob: bool, utf8: bool) -> bool {
-    let (subject, _) = units(value, utf8);
-    let mut matcher = Matcher::new(pattern, extglob);
-    let hit = matcher.matches(&subject);
-    matcher.keep(pattern, extglob);
-    hit
+pub async fn matches(
+    value: &[u8],
+    pattern: &Pattern,
+    extglob: bool,
+    utf8: bool,
+    pause: &mut impl AsyncFnMut() -> Result<(), Fault>,
+) -> Result<bool, Fault> {
+    let text = Text { bytes: value, utf8 };
+    match segments(pattern, extglob, utf8) {
+        Ok(segments) => segments.matches(text, &mut Pace::new(pause)).await,
+        Err(stream) => {
+            let whole = json!({"kind": "matches"});
+            let answer = ask(pattern, extglob, stream, whole, text, pause).await?;
+            Ok(answer == Json::Bool(true))
+        }
+    }
 }
 
 /// `${v#p}`, `${v##p}`, `${v%p}`, `${v%%p}`: the value less the shortest or
@@ -214,23 +229,32 @@ pub async fn strip(
     if pattern.is_empty() {
         return Ok(value.to_vec());
     }
-    let (subject, offsets) = units(value, utf8);
-    let operation = if prefix {
-        json!({"kind": "end", "start": 0, "longest": longest})
-    } else {
-        json!({"kind": "suffix", "longest": longest})
+    let text = Text { bytes: value, utf8 };
+    let at = match segments(pattern, extglob, utf8) {
+        Ok(segments) => {
+            let pace = &mut Pace::new(pause);
+            if prefix {
+                segments.prefix(text, longest, pace).await?
+            } else {
+                segments.suffix(text, longest, pace).await?
+            }
+        }
+        Err(stream) => {
+            let operation = if prefix {
+                json!({"kind": "end", "start": 0, "longest": longest})
+            } else {
+                json!({"kind": "suffix", "longest": longest})
+            };
+            ask(pattern, extglob, stream, operation, text, pause)
+                .await?
+                .as_u64()
+                .map(|index| Offsets::new(text).of(index as usize))
+        }
     };
-    let Some(at) = ask(pattern, extglob, operation, &subject, pause)
-        .await?
-        .as_u64()
-    else {
-        return Ok(value.to_vec());
-    };
-    let at = offsets[at as usize];
-    Ok(if prefix {
-        value[at..].to_vec()
-    } else {
-        value[..at].to_vec()
+    Ok(match at {
+        None => value.to_vec(),
+        Some(at) if prefix => value[at..].to_vec(),
+        Some(at) => value[..at].to_vec(),
     })
 }
 
@@ -302,27 +326,55 @@ pub async fn replace(
         };
         return Ok((fits && room.is_none_or(|room| out.len() <= room)).then_some(out));
     }
-    let (subject, offsets) = units(value, utf8);
-    let spans = ask(
-        pattern,
-        extglob,
-        json!({"kind": "replace", "all": all, "anchor": anchor}),
-        &subject,
-        pause,
-    )
-    .await?;
+    let text = Text { bytes: value, utf8 };
     let mut out = Vec::with_capacity(value.len());
     let mut cursor = 0;
-    for span in spans.as_array().into_iter().flatten() {
-        let (Some(start), Some(end)) = (span[0].as_u64(), span[1].as_u64()) else {
-            continue;
-        };
-        let (start, end) = (offsets[start as usize], offsets[end as usize]);
+    let mut replaced = |(start, end): (usize, usize), out: &mut Vec<u8>| {
         out.extend_from_slice(&value[cursor..start]);
-        if !replacement.render(&value[start..end], &mut out, room) {
-            return Ok(None);
-        }
         cursor = end;
+        replacement.render(&value[start..end], out, room)
+    };
+    match segments(pattern, extglob, utf8) {
+        Ok(segments) => {
+            let pace = &mut Pace::new(pause);
+            let mut ahead = Ahead::default();
+            let mut from = 0;
+            loop {
+                let found = match anchor {
+                    Some("#") => segments.prefix(text, true, pace).await?.map(|end| (0, end)),
+                    Some(_) => segments
+                        .suffix(text, true, pace)
+                        .await?
+                        .map(|start| (start, value.len())),
+                    None => segments.next(text, from, &mut ahead, pace).await?,
+                };
+                let Some(span) = found else {
+                    break;
+                };
+                if !replaced(span, &mut out) {
+                    return Ok(None);
+                }
+                from = span.1;
+                if !all || anchor.is_some() || from >= value.len() {
+                    break;
+                }
+                pace.spend(span.1 - span.0).await?;
+            }
+        }
+        Err(stream) => {
+            let operation = json!({"kind": "replace", "all": all, "anchor": anchor});
+            let spans = ask(pattern, extglob, stream, operation, text, pause).await?;
+            let mut offsets = Offsets::new(text);
+            for span in spans.as_array().into_iter().flatten() {
+                let (Some(start), Some(end)) = (span[0].as_u64(), span[1].as_u64()) else {
+                    continue;
+                };
+                let (start, end) = (offsets.of(start as usize), offsets.of(end as usize));
+                if !replaced((start, end), &mut out) {
+                    return Ok(None);
+                }
+            }
+        }
     }
     out.extend_from_slice(&value[cursor..]);
     Ok(room.is_none_or(|room| out.len() <= room).then_some(out))
@@ -361,28 +413,37 @@ pub async fn recase(
 ) -> Result<Vec<u8>, Fault> {
     let case = Case::of(op);
     let every = op.len() == 2;
-    if pattern.is_empty() {
-        return Ok(cased(value, case, every, utf8));
-    }
-    let mut matcher = Matcher::new(pattern, extglob);
-    let (subject, offsets) = units(value, utf8);
+    let any = pattern.is_empty();
+    let mut matcher = lend(pattern, extglob, utf8);
+    let mut takes = |unit: u32| match &mut matcher {
+        _ if any => true,
+        Some(Compiled::Segments(segments)) => segments.takes(unit),
+        Some(Compiled::Groups(glob)) => glob.test(&unit.to_le_bytes()).unwrap_or(false),
+        None => false,
+    };
+    let text = Text { bytes: value, utf8 };
     let mut out = Vec::with_capacity(value.len());
-    for (index, window) in offsets.windows(2).enumerate() {
-        if index % RECASE_SLICE == RECASE_SLICE - 1 {
-            pause().await?;
-        }
-        let char = &value[window[0]..window[1]];
-        if matcher.matches(&subject[index..=index]) {
+    let mut at = 0;
+    while let Some((unit, width)) = text.unit(at) {
+        let char = &value[at..at + width];
+        if takes(unit) {
             recase_char(char, case, utf8, &mut out);
         } else {
             out.extend_from_slice(char);
         }
+        let slice = at / RECASE_SLICE;
+        at += width;
         if !every {
-            out.extend_from_slice(&value[window[1]..]);
+            out.extend_from_slice(&value[at..]);
             break;
         }
+        if at / RECASE_SLICE > slice {
+            pause().await?;
+        }
     }
-    matcher.keep(pattern, extglob);
+    if let Some(compiled) = matcher {
+        keep(pattern, extglob, utf8, compiled);
+    }
     Ok(out)
 }
 
@@ -390,12 +451,14 @@ pub async fn recase(
 /// `${v@u}`, `${v@L}` and a recase with no pattern. In the C locale only
 /// ASCII letters change, as a byte's case does.
 pub fn cased(value: &[u8], case: Case, every: bool, utf8: bool) -> Vec<u8> {
-    let (_, offsets) = units(value, utf8);
+    let text = Text { bytes: value, utf8 };
     let mut out = Vec::with_capacity(value.len());
-    for window in offsets.windows(2) {
-        recase_char(&value[window[0]..window[1]], case, utf8, &mut out);
+    let mut at = 0;
+    while let Some((_, width)) = text.unit(at) {
+        recase_char(&value[at..at + width], case, utf8, &mut out);
+        at += width;
         if !every {
-            out.extend_from_slice(&value[window[1]..]);
+            out.extend_from_slice(&value[at..]);
             break;
         }
     }
@@ -403,28 +466,26 @@ pub fn cased(value: &[u8], case: Case, every: bool, utf8: bool) -> Vec<u8> {
 }
 
 fn recase_char(char: &[u8], case: Case, utf8: bool, out: &mut Vec<u8>) {
-    match (utf8, std::str::from_utf8(char)) {
-        (true, Ok(text)) => {
+    let raises = |lower: bool| match case {
+        Case::Upper => true,
+        Case::Lower => false,
+        Case::Toggle => lower,
+    };
+    match std::str::from_utf8(char) {
+        Ok(text) if utf8 && !text.is_ascii() => {
             for c in text.chars() {
-                let upper = match case {
-                    Case::Upper => true,
-                    Case::Lower => false,
-                    Case::Toggle => c.is_lowercase(),
+                let mut put = |c: char| {
+                    out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
                 };
-                if upper {
-                    out.extend(c.to_uppercase().to_string().as_bytes());
+                if raises(c.is_lowercase()) {
+                    c.to_uppercase().for_each(&mut put);
                 } else {
-                    out.extend(c.to_lowercase().to_string().as_bytes());
+                    c.to_lowercase().for_each(&mut put);
                 }
             }
         }
         _ => out.extend(char.iter().map(|b| {
-            let upper = match case {
-                Case::Upper => true,
-                Case::Lower => false,
-                Case::Toggle => b.is_ascii_lowercase(),
-            };
-            if upper {
+            if raises(b.is_ascii_lowercase()) {
                 b.to_ascii_uppercase()
             } else {
                 b.to_ascii_lowercase()
@@ -433,24 +494,31 @@ fn recase_char(char: &[u8], case: Case, utf8: bool, out: &mut Vec<u8>) {
     }
 }
 
-/// A substring by character offsets (bytes in the C locale): `offset` from
-/// the start, `length` characters or, negative, up to that many from the
-/// end. A length past the end runs to it, however large.
-pub fn substring(value: &[u8], offset: usize, length: Option<i64>, utf8: bool) -> Vec<u8> {
-    let (_, offsets) = units(value, utf8);
-    let count = offsets.len() - 1;
-    let end = match length {
-        None => count,
-        Some(length) if length < 0 => (count as i64 + length).max(offset as i64) as usize,
-        Some(length) => (offset as i64).saturating_add(length).min(count as i64) as usize,
+/// A substring by characters (bytes in the C locale): from the one counted
+/// `start` on, `length` of them or, negative, up to that many from the end.
+/// A length past the end runs to it, however large.
+pub fn substring(value: &[u8], start: usize, length: Option<i64>, utf8: bool) -> Vec<u8> {
+    let text = Text { bytes: value, utf8 };
+    let rest = &value[Offsets::new(text).of(start)..];
+    let taken = match length {
+        None => return rest.to_vec(),
+        Some(taken) if taken >= 0 => usize::try_from(taken).unwrap_or(usize::MAX),
+        // Counted from the end, and never back past the start.
+        Some(back) => (self::length(rest, utf8) as i64 + back).max(0) as usize,
     };
-    let (start, end) = (offset.min(count), end.min(count).max(offset.min(count)));
-    value[offsets[start]..offsets[end]].to_vec()
+    let end = Offsets::new(Text { bytes: rest, utf8 }).of(taken);
+    rest[..end].to_vec()
 }
 
 /// How many characters a value holds: bytes in the C locale.
 pub fn length(value: &[u8], utf8: bool) -> usize {
-    units(value, utf8).0.len()
+    if !utf8 {
+        return value.len();
+    }
+    value
+        .utf8_chunks()
+        .map(|chunk| chunk.valid().chars().count() + chunk.invalid().len())
+        .sum()
 }
 
 #[cfg(test)]
@@ -459,6 +527,7 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use super::*;
+    use crate::utils::dice::Dice;
 
     fn run<T>(future: impl Future<Output = T>) -> T {
         let mut future = pin!(future);
@@ -654,5 +723,137 @@ mod tests {
             recase("^^", "é".as_bytes(), &Pattern::default(), false, false),
             "é".as_bytes()
         );
+    }
+
+    /// A pattern with no extglob group is matched by what its stars part, and
+    /// answers as the matcher that groups need does.
+    #[test]
+    fn a_pattern_without_groups_answers_as_the_group_matcher_does() {
+        let tokens = [
+            "a",
+            "b",
+            "ab",
+            "é",
+            "*",
+            "*",
+            "?",
+            "[ab]",
+            "[!a]",
+            "[é-ü]",
+            "[[:alpha:]]",
+        ];
+        let units: [&[u8]; 7] = [
+            b"a",
+            b"b",
+            "é".as_bytes(),
+            "🍐".as_bytes(),
+            b"\xff",
+            b"\xa9",
+            b"A",
+        ];
+        let mut dice = Dice(2895);
+        let mut matched = 0;
+        for _ in 0..600 {
+            let live: String = (0..1 + dice.roll(5)).map(|_| dice.pick(&tokens)).collect();
+            let value = dice.text(&units, 8);
+            let utf8 = dice.roll(4) > 0;
+            let mut p = Pattern::default();
+            p.push(live.as_bytes(), false, utf8);
+            p.nocase = dice.roll(4) == 0;
+            let text = Text {
+                bytes: &value,
+                utf8,
+            };
+            let grouped = |operation: Json| {
+                let config = json!({
+                    "pattern": p.units,
+                    "nocase": p.nocase,
+                    "operation": {"kind": "matches"},
+                });
+                let stream = glob::open(config.to_string().as_bytes()).ok();
+                let pause = &mut async || Ok(());
+                run(ask(&p, false, stream, operation, text, pause)).unwrap()
+            };
+            let place = |index: &Json| Some(Offsets::new(text).of(index.as_u64()? as usize));
+            let told = format!("{live} over {}, utf8 {utf8}", value.escape_ascii());
+            let segments = glob::segments(&p.units, false, p.nocase, utf8).expect("no group");
+            let pause = &mut async || Ok::<(), Fault>(());
+            let whole = run(segments.matches(text, &mut Pace::new(pause))).unwrap();
+            let want = grouped(json!({"kind": "matches"}));
+            assert_eq!(Json::Bool(whole), want, "{told}");
+            matched += usize::from(whole);
+            let mut at = 0;
+            while let Some((unit, width)) = text.unit(at) {
+                let bytes = &value[at..at + width];
+                let one = run(segments.matches(Text { bytes, utf8 }, &mut Pace::new(pause)));
+                assert_eq!(segments.takes(unit), one.unwrap(), "unit {at}, {told}");
+                at += width;
+            }
+            for longest in [false, true] {
+                let want = place(&grouped(json!({"kind": "end", "longest": longest})));
+                let got = run(segments.prefix(text, longest, &mut Pace::new(pause))).unwrap();
+                assert_eq!(got, want, "prefix {longest}, {told}");
+                let want = place(&grouped(json!({"kind": "suffix", "longest": longest})));
+                let got = run(segments.suffix(text, longest, &mut Pace::new(pause))).unwrap();
+                assert_eq!(got, want, "suffix {longest}, {told}");
+            }
+            let marked = Replacement {
+                runs: vec![(b"<&>".to_vec(), false)],
+                amp: true,
+            };
+            for (all, anchor) in [
+                (false, None),
+                (true, None),
+                (false, Some("#")),
+                (false, Some("%")),
+            ] {
+                let spans = grouped(json!({"kind": "replace", "all": all, "anchor": anchor}));
+                let mut want = Vec::new();
+                let mut cursor = 0;
+                for span in spans.as_array().unwrap() {
+                    let (start, end) = (place(&span[0]).unwrap(), place(&span[1]).unwrap());
+                    want.extend_from_slice(&value[cursor..start]);
+                    want.extend([b"<", &value[start..end], b">"].concat());
+                    cursor = end;
+                }
+                want.extend_from_slice(&value[cursor..]);
+                let got = replace(&value, &p, &marked, all, anchor, false, utf8, None);
+                assert_eq!(got, Some(want), "replace {all} {anchor:?}, {told}");
+            }
+        }
+        assert!(matched > 40, "{matched}");
+    }
+
+    /// A long value lets the host run others while a pattern reads it, by
+    /// the bytes of plain text and by the unit of anything else, and stops
+    /// when it is told to.
+    #[test]
+    fn a_long_value_is_read_a_part_at_a_time() {
+        let value = b"word ".repeat(400_000);
+        for (live, utf8) in [("*zzz*", true), ("*[z]*", true), ("*[z]*", false)] {
+            let p = pattern(live, "");
+            for turn in 0..3 {
+                let mut pauses = 0;
+                let mut read = |refused: bool| {
+                    let pause = &mut async || {
+                        pauses += 1;
+                        if refused { Err(Fault::Memory) } else { Ok(()) }
+                    };
+                    let none = &Replacement::default();
+                    match turn {
+                        0 => run(matches(&value, &p, false, utf8, pause)).map(|found| !found),
+                        1 => run(super::strip(&value, &p, true, false, false, utf8, pause))
+                            .map(|left| left == value),
+                        _ => run(super::replace(
+                            &value, &p, none, true, None, false, utf8, None, pause,
+                        ))
+                        .map(|left| left.is_some_and(|left| left == value)),
+                    }
+                };
+                assert!(matches!(read(false), Ok(true)), "{live} {turn}");
+                assert!(read(true).is_err(), "{live} {turn}");
+                assert!(pauses > 3, "{live} {turn} paused {pauses} times");
+            }
+        }
     }
 }

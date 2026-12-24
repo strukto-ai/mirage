@@ -55,6 +55,17 @@ export function fnmatch(
   return globMatcher(pattern, extglob, period, 'shell', nocase).matches(name)
 }
 
+/** `fnmatch` for text of any length, yielding while it is compared. */
+export function fnmatchAsync(
+  name: string,
+  pattern: string,
+  extglob = false,
+  nocase = false,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return globMatcher(pattern, extglob, false, 'shell', nocase).matchesAsync(name, signal)
+}
+
 /** Match Python's fnmatchcase dialect, including literal class carets. */
 export function fnmatchcase(name: string, pattern: string): boolean {
   return globMatcher(pattern, false, false, 'python').matches(name)

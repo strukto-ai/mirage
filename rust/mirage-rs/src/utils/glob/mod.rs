@@ -4,6 +4,7 @@ mod compile;
 mod evaluate;
 mod flat;
 mod reverse;
+mod segments;
 #[cfg(test)]
 mod tests;
 
@@ -11,27 +12,44 @@ use crate::{Stream, StreamError, parse_config};
 pub(crate) use compile::quote;
 use compile::{Compiler, Dialect, Program, is};
 use evaluate::Evaluator;
-use flat::Flat;
+use flat::{Flat, Resume};
 use reverse::Reverse;
+pub(crate) use segments::{Ahead, Pace, Segments, Text};
 
 const WORK: usize = 2048;
+
+/// The tokens of a pattern without groups that count as one step of `WORK`.
+const TOKENS: usize = 32;
 
 pub(crate) struct CompiledGlob {
     program: Program,
     flat: Option<Flat>,
 }
 
+fn compiled(pattern: Vec<u32>, extglob: bool, nocase: bool) -> Program {
+    let mut compiler = Compiler::new(pattern, Dialect::Shell, extglob, nocase);
+    while !compiler.done() {
+        compiler.step();
+    }
+    compiler.program
+}
+
+/// A shell pattern as what its stars part; None for one with an extglob
+/// group.
+pub(crate) fn segments(
+    pattern: &[u32],
+    extglob: bool,
+    nocase: bool,
+    utf8: bool,
+) -> Option<Segments> {
+    Segments::new(&compiled(pattern.to_vec(), extglob, nocase), utf8)
+}
+
 impl CompiledGlob {
     pub(crate) fn new(pattern: Vec<u32>) -> Self {
-        let mut compiler = Compiler::new(pattern, Dialect::Shell, false, false);
-        while !compiler.done() {
-            compiler.step();
-        }
-        let flat = Flat::new(&compiler.program);
-        Self {
-            program: compiler.program,
-            flat,
-        }
+        let program = compiled(pattern, false, false);
+        let flat = Flat::new(&program);
+        Self { program, flat }
     }
 
     pub(crate) fn matches(&self, subject: &[u32]) -> bool {
@@ -158,6 +176,8 @@ struct Glob {
     compiler: Option<Compiler>,
     program: Option<Program>,
     flat: Option<Option<Flat>>,
+    /// Where a whole match by `flat` stands.
+    resume: Resume,
     reverse: Option<Reverse>,
     reversed_compiler: Option<Compiler>,
     reversed: Option<Program>,
@@ -190,6 +210,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         )),
         program: None,
         flat: None,
+        resume: Resume::default(),
         reverse: None,
         reversed_compiler: None,
         reversed: None,
@@ -389,12 +410,18 @@ impl Glob {
                 self.active = false;
             }
             Operation::Matches => {
-                if let Some(end) = self.query_step(0, true, false) {
-                    out.extend_from_slice(if end == Some(self.subject.len()) {
-                        b"true"
-                    } else {
-                        b"false"
-                    });
+                let program = self.program.as_ref().expect("compiled pattern");
+                let answer = match self.flat.get_or_insert_with(|| Flat::new(program)) {
+                    Some(flat) => {
+                        let period = self.period && self.subject.first() == Some(&u32::from(b'.'));
+                        flat.advance(&self.subject, period, &mut self.resume, TOKENS)
+                    }
+                    None => self
+                        .query_step(0, true, false)
+                        .map(|end| end == Some(self.subject.len())),
+                };
+                if let Some(answer) = answer {
+                    out.extend_from_slice(if answer { b"true" } else { b"false" });
                     self.active = false;
                 }
             }
@@ -539,6 +566,7 @@ impl Stream for Glob {
         self.operation = request.operation;
         self.started = false;
         self.query = false;
+        self.resume = Resume::default();
         self.cursor = 0;
         self.emitted = false;
         self.group_end = 0;

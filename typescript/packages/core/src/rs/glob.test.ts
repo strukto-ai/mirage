@@ -43,6 +43,33 @@ describe('GlobMatcher', () => {
     expect(new GlobMatcher(pattern).matches(name)).toBe(expected)
   })
 
+  it.each([
+    ['*zzz*', 'zzz', false, true],
+    ['*zzz*', 'ZZZ', false, false],
+    ['*zzz*', 'ZZZ', true, true],
+    ['*+(z)', 'zz', false, true],
+    ['a*y', 'z', false, false],
+    ['?*', '\udcff', false, true],
+  ])(
+    'answers for a long name as for a short one: %j ends %j, nocase %s',
+    async (pattern, tail, nocase, expected) => {
+      const matcher = new GlobMatcher(pattern, true, false, 'shell', nocase)
+      for (const head of ['a', 'a'.repeat(100_000)]) {
+        expect(await matcher.matchesAsync(head + tail)).toBe(expected)
+      }
+    },
+  )
+
+  it('stops a long name at an abort and stays usable', async () => {
+    const matcher = new GlobMatcher('*b*c')
+    const controller = new AbortController()
+    const compared = matcher.matchesAsync('a'.repeat(1_000_000), controller.signal)
+    controller.abort()
+    await expect(compared).rejects.toMatchObject({ name: 'AbortError' })
+    expect(await matcher.matchesAsync('abc')).toBe(true)
+    expect(matcher.matches('a'.repeat(100_000) + 'bc')).toBe(true)
+  })
+
   it('shares one matcher per pattern and kind', () => {
     expect(globMatcher('a*')).toBe(globMatcher('a*'))
     expect(globMatcher('a*', true)).not.toBe(globMatcher('a*'))

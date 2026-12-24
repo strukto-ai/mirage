@@ -18,13 +18,14 @@ use regex_automata::{Anchored, Input, MatchKind, hybrid, meta};
 use regex_syntax::hir::{Hir, HirKind};
 
 use self::backtrack::splits_char;
-pub(crate) use self::backtrack::unit_at;
 use self::backtrack::{Program, Scratch, Shape};
+pub(crate) use self::backtrack::{unit_at, unit_before};
 pub(crate) use self::class::unicode_set;
 use self::class::word_char;
 use self::counted::{End, Reading};
 use self::hints::SearchHints;
 use self::hir::{Lower, in_each_line};
+pub(crate) use self::parse::Unit;
 use self::parse::has_raw_byte;
 use self::parse::{Ast, Dialect, TOO_BIG};
 pub(crate) use self::search::{RecordScan, suits_automata};
