@@ -1184,8 +1184,8 @@ class SearchWalk {
   /**
    * Run `work` for the walk: `end` cancels the calls it makes, and the pages of
    * an index it asks. Where a runtime cannot tell which task is calling, the
-   * command's own calls would be cancelled with them, and `untilEnd` alone
-   * stops the walk.
+   * command's own calls would be cancelled with them, so there the walk never
+   * goes on by itself (`nextReads`).
    */
   cancelledAtEnd<R>(work: () => Promise<R>): Promise<R> {
     if (!asyncContextIsolatesTasks) return work()
@@ -1812,7 +1812,8 @@ async function searchInputs(
   // The walk names the files it reads next, so the ones left to their own read
   // are read together. The search answered for the rest: `hitIn` is what named
   // a file, `answers` says it needs no read, and `held` is what stays held until
-  // the command is past it.
+  // the command is past it. None are named where a runtime cannot tell which
+  // task is calling: a walk ahead of its command could not be cancelled there.
   const nextReads = ({
     hitIn,
     answers,
@@ -1824,7 +1825,7 @@ async function searchInputs(
     held: (path: PathSpec) => FileBatch | null
     paged?: boolean
   }): NextReads | undefined =>
-    ctx.chargeWalkRead !== undefined
+    ctx.chargeWalkRead !== undefined || !asyncContextIsolatesTasks
       ? undefined
       : {
           open: () => files.readsOn(lineOutput),
