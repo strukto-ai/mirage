@@ -1996,17 +1996,16 @@ mod tests {
         assert!(out.is_empty());
     }
 
-    /// Tokens an input holds whole are read in one go; in one-byte pieces
-    /// none is, so damaged documents read both ways check the short cut.
-    #[test]
-    fn whole_tokens_read_as_their_bytes_do() {
+    /// A few documents, whole and then damaged in one place at a time, each
+    /// with a number to choose by.
+    fn damaged_documents() -> impl Iterator<Item = (String, u64)> {
         const TEXT: &str = "{\"a\": 1.50, \"b\": [true, null, -0.25], \"a\": \"x\\ny\"}\n[\"\u{e9}\", 1e3, {}]\n12 \"z\" nan\n";
         const DAMAGE: [&str; 16] = [
             "\"", "{", "}", "[", "]", ",", ":", "\n", " ", "\\", "0", "-", "t", "\u{1e}", "\u{0}",
             "'",
         ];
         let mut state = 0x9E37_79B9_7F4A_7C15_u64;
-        for round in 0..1500 {
+        (0..1500).map(move |round| {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
@@ -2017,8 +2016,17 @@ mod tests {
                 let new = DAMAGE[(state >> 40) as usize % DAMAGE.len()];
                 text.splice(at..end.min(text.len()), new.chars());
             }
-            let text: &'static str = String::leak(text.into_iter().collect());
-            let seq = serde_json::json!({ "seq": state & 1 == 0 });
+            (text.into_iter().collect(), state)
+        })
+    }
+
+    /// Tokens an input holds whole are read in one go; in one-byte pieces
+    /// none is, so damaged documents read both ways check the short cut.
+    #[test]
+    fn whole_tokens_read_as_their_bytes_do() {
+        for (text, chosen) in damaged_documents() {
+            let text: &'static str = String::leak(text);
+            let seq = serde_json::json!({ "seq": chosen & 1 == 0 });
             let read = |size| {
                 let ran = run_with(
                     config(".", 1, seq.clone()),
@@ -2031,6 +2039,55 @@ mod tests {
             assert_eq!(read(1 << 20), bytes, "{text:?}");
             assert_eq!(read(11), bytes, "{text:?}");
         }
+    }
+
+    /// The most steps in a row that did no work and gave no document, error
+    /// or call for more, which only the budget of a `drain` would end.
+    fn longest_idle(mut parser: Parser, text: &[u8], size: usize, seq: bool) -> usize {
+        let (mut idle, mut longest) = (0, 0);
+        let pieces = text.len().div_ceil(size);
+        for (at, piece) in text.chunks(size).enumerate() {
+            parser.feed(piece.to_vec(), at + 1 < pieces);
+            loop {
+                match parser.next().unwrap() {
+                    Parsed::Worked(0) => idle += 1,
+                    Parsed::Worked(_) | Parsed::Value(_) => idle = 0,
+                    Parsed::Error(_) if seq => idle = 0,
+                    // jq reads no further.
+                    Parsed::Error(_) => return longest,
+                    Parsed::Empty => {
+                        idle = 0;
+                        break;
+                    }
+                }
+                longest = longest.max(idle);
+                assert!(longest < 100, "{text:?} in pieces of {size}");
+            }
+        }
+        longest
+    }
+
+    /// A `drain` counts what the scanner did, so a step that does nothing
+    /// must not be followed by another: the loop would never hand back.
+    #[test]
+    fn the_reader_always_moves_on() {
+        let mut longest = 0;
+        for (text, _) in damaged_documents() {
+            for (seq, streaming, stream_errors) in [
+                (false, false, false),
+                (true, false, false),
+                (false, true, false),
+                (true, true, false),
+                (false, true, true),
+                (true, true, true),
+            ] {
+                for size in [1, 11, 1 << 20] {
+                    let parser = Parser::new(seq, streaming, stream_errors);
+                    longest = longest.max(longest_idle(parser, text.as_bytes(), size, seq));
+                }
+            }
+        }
+        assert!(longest <= 1, "{longest} steps in a row did nothing");
     }
 
     /// The stdout of each host call over one input, with whether it wrote to
