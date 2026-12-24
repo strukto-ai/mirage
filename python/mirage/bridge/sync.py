@@ -29,12 +29,13 @@ from mirage.concurrency.limiter import run_blocking, settle
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+P = ParamSpec("P")
 AUXILIARY_LOOP: ContextVar[bool] = ContextVar(
     "mirage_auxiliary_loop", default=False
 )
-# Set in a coroutine run for a synchronous caller: what runs there is the
-# workspace's own code, on whichever loop and thread serve the call, and
-# the caller's only once it returns.
+# Set in a coroutine run for a caller: what runs there is the workspace's
+# own code, on whichever loop and thread serve the call, and the caller's
+# only once it returns.
 SERVING: ContextVar[bool] = ContextVar("mirage_serving", default=False)
 BLOCKED: WeakSet[asyncio.AbstractEventLoop] = WeakSet()
 # Whether the garbage collector is running on this thread now, which
@@ -170,6 +171,23 @@ def serving() -> Iterator[None]:
         yield
     finally:
         SERVING.reset(token)
+
+
+async def run_host_io(
+    fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+) -> T:
+    """Run a blocking call on the workspace's own host files, its state
+    store's, off the loop and marked (``serving``) whoever awaits it, so
+    the patched ``open``/``os`` functions send it to the host.
+    ``aiofiles.os`` runs a call on a thread that is given no mark.
+
+    Args:
+        fn (Callable): synchronous operation.
+        args (P.args): positional arguments to the operation.
+        kwargs (P.kwargs): keyword arguments to the operation.
+    """
+    with serving():
+        return await run_blocking(fn, *args, **kwargs)
 
 
 async def _await_result(awaitable: Awaitable[T]) -> T:
@@ -595,7 +613,6 @@ class BridgeClient(Protocol):
 
 
 Client = TypeVar("Client", bound=BridgeClient)
-P = ParamSpec("P")
 
 
 def on_owner_loop(

@@ -12,11 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
 import os
 import shutil
 from urllib.parse import quote
 
+from mirage.bridge.sync import run_host_io
 from mirage.execution.base import ExecutionStore
 from mirage.execution.ram import RAMExecutionStore
 from mirage.observe.disk_store import DiskObserverStore
@@ -152,8 +152,8 @@ class DiskWorkspaceStateStore(WorkspaceStateStore):
             if handle is not None:
                 await handle.close()
         root = self._ws_root(workspace_id)
-        if os.path.isdir(root):
-            await asyncio.to_thread(shutil.rmtree, root)
+        if await run_host_io(os.path.isdir, root):
+            await run_host_io(shutil.rmtree, root)
 
     async def _close(self) -> None:
         for ns in self._namespaces.values():

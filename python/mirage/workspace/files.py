@@ -17,6 +17,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal, TypedDict, overload
 
+from mirage.bridge.sync import serving
 from mirage.cache.staged.stage import Stage
 from mirage.cache.write_batch import WriteBatch
 from mirage.context import (
@@ -559,8 +560,9 @@ class Files:
         self._records.add(records)
         if self._observer is not None:
             session = self._session_for(seen)
-            for rec in records:
-                asyncio.ensure_future(self._observer.log_op(rec, session))
+            with serving():
+                for rec in records:
+                    asyncio.ensure_future(self._observer.log_op(rec, session))
 
     def _session_for(self, seen: list[str]) -> str:
         """The session id a record carries: the one the op ran as, else

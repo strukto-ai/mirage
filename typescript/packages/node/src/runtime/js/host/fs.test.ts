@@ -12,10 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { RAMObserverStore } from '@struktoai/mirage-core/observe/store'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { render } from '@struktoai/mirage-core/test-utils'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
+import { RAMNamespaceStore } from '@struktoai/mirage-core/workspace/mount/namespace/ram'
 import type fs from 'node:fs'
 import {
   existsSync,
@@ -247,26 +249,51 @@ describe('patchNodeFs — routed calls', () => {
     await ws.close()
   })
 
-  it('leaves a call the workspace makes while it answers one to node', async () => {
+  it.each<[string, (ws: Workspace, fs: Fs) => Promise<unknown>]>([
+    ['a patched call', (_ws, fs) => fs.promises.writeFile('/mine.txt', 'R')],
+    ['a file call', (ws) => ws.vfs.write('/mine.txt', 'R')],
+    ['a line', (ws) => ws.shell('printf R > /mine.txt')],
+    [
+      'a streamed line',
+      async (ws) => (await ws.shell('printf R > /mine.txt', { stream: true })).collect(),
+    ],
+    ['a spawned program', (ws) => ws.spawn({ argv: ['touch', '/mine.txt'] }).communicate()],
+    ['a dry run', (ws) => ws.explain('cat /mine.txt')],
+  ])('leaves a call the workspace makes while it serves %s to node', async (_name, serve) => {
     // The patch is for the embedding program's own code. What the workspace
     // runs on the way to an answer is not that code, and under a mount at /
     // the host file it reaches for is spelled like a mounted path.
-    writeFileSync(join(scratch, 'own.txt'), 'host')
+    const own = join(scratch, 'own.txt')
+    writeFileSync(own, 'host')
     const fs = requireCjs('fs') as Fs
-    const found: string[] = []
-    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
-    ws.policies.add({
-      preVfs: async () => {
-        if (found.length > 0) return null
-        found.push(fs.readFileSync(join(scratch, 'own.txt'), 'utf8'))
-        found.push(await fs.promises.readFile(join(scratch, 'own.txt'), 'utf8'))
-        return null
-      },
-    })
+    const found = new Set<string>()
+    const look = async (): Promise<null> => {
+      const sync = () => Promise.resolve(fs.readFileSync(own, 'utf8'))
+      for (const read of [sync, () => fs.promises.readFile(own, 'utf8')]) {
+        found.add(await Promise.resolve().then(read).catch(String))
+      }
+      return null
+    }
+    const observe = new RAMObserverStore()
+    const append = observe.append.bind(observe)
+    observe.append = async (path, data) => {
+      await look()
+      await append(path, data)
+    }
+    const sessionStore = new RAMNamespaceStore()
+    const load = sessionStore.load.bind(sessionStore)
+    sessionStore.load = async () => {
+      await look()
+      return load()
+    }
+    const root = new RAMVFS()
+    await new Workspace({ '/': root }, { mode: MountMode.WRITE }).vfs.write('/mine.txt', 'R')
+    const ws = new Workspace({ '/': root }, { mode: MountMode.WRITE, observe, sessionStore })
+    ws.policies.add({ preCommand: look, preVfs: look })
     restore = patchNodeFs(ws)
 
-    await fs.promises.writeFile('/mine.txt', 'R')
-    expect(found).toEqual(['host', 'host'])
+    await serve(ws, fs)
+    expect([...found]).toEqual(['host'])
     // The program's own calls stay the mount's, and its sync ones refused.
     expect(await fs.promises.readFile('/mine.txt', 'utf8')).toBe('R')
     expect(() => fs.readFileSync('/mine.txt')).toThrow(/sync fs methods not supported/)

@@ -1193,7 +1193,8 @@ class Workspace:
         sink_token = set_decision_sink(lambda decision: None)
         token = set_explaining(DryRun.DECIDING)
         try:
-            return await self._explained(line, session)
+            with serving():
+                return await self._explained(line, session)
         finally:
             reset_caller(token)
             reset_caller(sink_token)
@@ -2174,7 +2175,8 @@ class Workspace:
             if session_id is not None
             else self._call_session()
         )
-        return self._spawn_for_session(request, session)
+        with serving():
+            return self._spawn_for_session(request, session)
 
     def _session_processes(self, session: SessionState) -> SessionProcesses:
         parent_pid = session.process_id
@@ -2834,7 +2836,10 @@ class Workspace:
         Returns:
             int: the tar's size in bytes.
         """
-        return await _write_snapshot(self, target, compress=compress, s3=s3)
+        with serving():
+            return await _write_snapshot(
+                self, target, compress=compress, s3=s3
+            )
 
     @classmethod
     async def load(
@@ -3095,8 +3100,9 @@ class Workspace:
             connections (Mapping[str, Connection] | None): accounts for new
                 registrations on the copy. The parent's accounts stay private.
         """
-        async with self._quiesced():
-            return await self._copy(connections)
+        with serving():
+            async with self._quiesced():
+                return await self._copy(connections)
 
     async def _copy(
         self, connections: Mapping[str, Connection] | None
@@ -4263,8 +4269,9 @@ class Workspace:
         self._lines[stop] = (session_id, ended)
         token = bind_caller(current_caller().changed({"stop": stop}))
         try:
-            await self._admit_line(stop, cancel)
-            return await run_cancellable(run(), cancel, stop)
+            with serving():
+                await self._admit_line(stop, cancel)
+                return await run_cancellable(run(), cancel, stop)
         finally:
             del self._lines[stop]
             self._admitted.discard(stop)

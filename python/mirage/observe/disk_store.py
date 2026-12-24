@@ -17,9 +17,8 @@ import stat
 from pathlib import Path
 
 import aiofiles
-import aiofiles.os
 
-from mirage.concurrency.limiter import run_blocking
+from mirage.bridge.sync import run_host_io
 from mirage.observe.store import ObserverStoreBase
 
 
@@ -46,7 +45,9 @@ class DiskObserverStore(ObserverStoreBase):
             data (bytes): Bytes to append.
         """
         abs_path = self._abs(path)
-        await aiofiles.os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+        await run_host_io(
+            os.makedirs, os.path.dirname(abs_path), exist_ok=True
+        )
         async with aiofiles.open(abs_path, "ab") as f:
             await f.write(data)
 
@@ -58,7 +59,9 @@ class DiskObserverStore(ObserverStoreBase):
             data (bytes): Full new content.
         """
         abs_path = self._abs(path)
-        await aiofiles.os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+        await run_host_io(
+            os.makedirs, os.path.dirname(abs_path), exist_ok=True
+        )
         async with aiofiles.open(abs_path, "wb") as f:
             await f.write(data)
 
@@ -71,7 +74,7 @@ class DiskObserverStore(ObserverStoreBase):
         Returns:
             dict[str, bytes]: Mapping of matching key to content.
         """
-        return await run_blocking(self._read_matching, suffix)
+        return await run_host_io(self._read_matching, suffix)
 
     def _read_matching(self, suffix: str) -> dict[str, bytes]:
         # One worker owns the lazy directory iterators and the reads,
@@ -81,7 +84,7 @@ class DiskObserverStore(ObserverStoreBase):
 
     async def clear(self) -> None:
         """Delete every stored file (snapshot-restore rewind)."""
-        await run_blocking(self._clear)
+        await run_host_io(self._clear)
 
     def _clear(self) -> None:
         files, dirs = self._walk()

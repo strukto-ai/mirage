@@ -203,3 +203,16 @@ export function runDetached<R>(fn: () => R | Promise<R>): R | Promise<R> {
 export function createAsyncContext<T>(): AsyncStorage<T> {
   return verifiedCtor === null ? new FallbackStorage<T>() : new IsolatedStorage<T>(verifiedCtor)
 }
+
+/**
+ * Set while the workspace serves a call: what runs there is the workspace's
+ * own code, so node's patched `fs` (`patchNodeFs`) sends its calls to node.
+ * It follows the call through every await the workspace makes and ends where
+ * the caller's own code resumes. Mirrors Python's `SERVING`.
+ */
+export const SERVING = createAsyncContext<boolean>()
+
+/** Run `fn` marked as the workspace serving a call. Mirrors Python's `serving`. */
+export function serving<T>(fn: () => T): T {
+  return SERVING.run(true, fn) as T
+}

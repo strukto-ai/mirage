@@ -57,15 +57,16 @@ T = TypeVar("T")
 # started for the call, or in the one an async caller awaits, which the
 # workspace marks where it takes the call (`serving`); either is a
 # context it keeps wherever it is run, so no other thread's call is let
-# through for it.
+# through for it. A thread has to be given that context, as
+# `asyncio.to_thread` does and `aiofiles.os` does not.
 _lock = Lock()
 _depth = 0
 
 
 def in_host_io() -> bool:
     """Whether the call is the workspace's own, so the entry points stay
-    shut: a backend is serving an op, or the workspace is serving a call
-    a synchronous caller made."""
+    shut: a backend is serving an op, or the workspace is serving a
+    call."""
     return _depth > 0 or SERVING.get()
 
 
