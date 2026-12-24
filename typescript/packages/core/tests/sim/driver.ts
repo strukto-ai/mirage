@@ -92,35 +92,50 @@ async function finishLeftovers(): Promise<void> {
   }
 }
 
+/** Runs `scenario` to its end and counts what it left behind. */
+async function observe<T>(
+  seed: number,
+  gate: Gate,
+  scenario: Scenario<T>,
+  afterwards: (cleanup: () => Promise<void>) => void,
+): Promise<Run<T>> {
+  const outcome = await drive(scenario(gate, afterwards), gate)
+  const answers = [...gate.answers]
+  const requests = gate.inFlight
+  const pending = vi.getTimerCount()
+  vi.advanceTimersByTime(0)
+  const dueTimers = pending - vi.getTimerCount()
+  await everythingRunnable()
+  const left = {
+    byLines: gate.leftByLines,
+    requests,
+    laterRequests: gate.inFlight,
+    timers: vi.getTimerCount(),
+  }
+  return { seed, outcome, answers, dueTimers, left }
+}
+
 /**
  * Runs `scenario` on a virtual clock where the seed decides when each request
  * is answered. The same seed gives the same run, as long as nothing in it
- * waits for the real network, disk or a worker.
+ * waits for the real network, disk or a worker. Every cleanup runs even when
+ * the scenario or another cleanup fails, and the first failure is the one thrown.
  */
 export async function simulate<T>(seed: number, scenario: Scenario<T>): Promise<Run<T>> {
   vi.useFakeTimers({ now: EPOCH })
+  const gate = new Gate(seed)
+  const cleanups: (() => Promise<void>)[] = []
+  const failures: unknown[] = []
+  const noteFailure = (err: unknown): void => {
+    failures.push(err)
+  }
   try {
-    const gate = new Gate(seed)
-    const cleanups: (() => Promise<void>)[] = []
-    const outcome = await drive(
-      scenario(gate, (cleanup) => cleanups.push(cleanup)),
-      gate,
-    )
-    const answers = [...gate.answers]
-    const requests = gate.inFlight
-    const pending = vi.getTimerCount()
-    vi.advanceTimersByTime(0)
-    const dueTimers = pending - vi.getTimerCount()
-    await everythingRunnable()
-    const left = {
-      byLines: gate.leftByLines,
-      requests,
-      laterRequests: gate.inFlight,
-      timers: vi.getTimerCount(),
-    }
+    const run = observe(seed, gate, scenario, (cleanup) => cleanups.push(cleanup))
+    await run.catch(noteFailure)
     await finishLeftovers()
-    for (const cleanup of cleanups) await drive(cleanup(), gate)
-    return { seed, outcome, answers, dueTimers, left }
+    for (const cleanup of cleanups) await drive(cleanup(), gate).catch(noteFailure)
+    if (failures.length > 0) throw failures[0]
+    return await run
   } catch (err) {
     throw new Error(`seed ${String(seed)}: ${String(err)}`, { cause: err })
   } finally {

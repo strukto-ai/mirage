@@ -27,6 +27,10 @@ const COMPARED: ReadonlySet<string | symbol> = new Set(['constructor', 'loadStat
 
 type Method = (...args: unknown[]) => unknown
 
+function isStream(value: unknown): value is AsyncIterable<unknown> {
+  return value !== null && typeof value === 'object' && Symbol.asyncIterator in value
+}
+
 /** One request the store answered, in virtual milliseconds since the run began. */
 export interface Answer {
   op: string
@@ -85,7 +89,7 @@ export class Gate {
         if (known !== undefined) return known
         const own: Method = (value as Method).bind(target)
         const wrapper: Method = requests.has(name)
-          ? (...args) => this.request(String(name), firstPath(args), () => own(...args))
+          ? (...args) => this.call(String(name), firstPath(args), () => own(...args))
           : own
         wrappers.set(name, wrapper)
         return wrapper
@@ -98,7 +102,23 @@ export class Gate {
     this.leftByLines += this.inFlight
   }
 
-  private async request(op: string, path: string, act: () => unknown): Promise<unknown> {
+  private async call(op: string, path: string, act: () => unknown): Promise<unknown> {
+    const answer = await this.request(op, path, act)
+    return isStream(answer) ? this.pulls(`${op} pull`, path, answer) : answer
+  }
+
+  /** `stream` with each pull a request of its own, since that is when a store does the work. */
+  private async *pulls(op: string, path: string, stream: AsyncIterable<unknown>) {
+    const parts = stream[Symbol.asyncIterator]()
+    yield* {
+      [Symbol.asyncIterator]: () => ({
+        next: () => this.request(op, path, () => parts.next()),
+        return: async () => (await parts.return?.()) ?? { done: true, value: undefined },
+      }),
+    }
+  }
+
+  private async request<T>(op: string, path: string, act: () => T): Promise<Awaited<T>> {
     const nth = this.timesAsked.get(`${op} ${path}`) ?? 0
     this.timesAsked.set(`${op} ${path}`, nth + 1)
     const delay = delayMs(this.seed, op, path, nth)

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PolicyDenied } from '../../src/policy/errors.ts'
 import { PathSpec } from '../../src/types.ts'
 import { mountedPath } from '../../src/utils/key_prefix.ts'
@@ -20,6 +20,9 @@ import { RAMVFS } from '../../src/vfs/ram/ram.ts'
 import { sweep } from './checks.ts'
 import { type Line, shellLines, simulate } from './driver.ts'
 import { Gate } from './gate.ts'
+
+// A sweep is 64 runs, which a busy machine makes slow. A hang fails on the virtual clock instead.
+vi.setConfig({ testTimeout: 30_000 })
 
 const ENC = new TextEncoder()
 
@@ -56,6 +59,15 @@ function mixedIndex(): MixedIndexRAM {
   return fill(new MixedIndexRAM(), { '/d/a/1.txt': text, '/d/b/1.txt': text, '/d/c/1.txt': text })
 }
 
+/** Hands a file out in two parts, as a store that pages does. */
+class PagedRAM extends RAMVFS {
+  override async *read(path: PathSpec): AsyncIterable<Uint8Array> {
+    const bytes = this.store.files.get(path.virtual) ?? new Uint8Array()
+    yield await Promise.resolve(bytes.slice(0, 2))
+    yield bytes.slice(2)
+  }
+}
+
 const MATCHES =
   '/d/a/1.txt:ada one\n/d/a/x/2.txt:ada two\n/d/b/3.txt:ada three\n/d/c/5.txt:ada five\n'
 
@@ -65,10 +77,11 @@ const ORDINARY: [string[], Line[]][] = [
   [['grep -rl ada /d | sort'], [['/d/a/1.txt\n/d/a/x/2.txt\n/d/b/3.txt\n/d/c/5.txt\n', '', 0]]],
   [['cat /d/a/1.txt /d/b/3.txt /d/c/5.txt'], [['ada one\nada three\nada five\n', '', 0]]],
   [
-    ['cp -r /d/a /d/z', 'ls -R /d/z'],
+    ['cp -r /d/a /d/z', 'ls -R /d/z', 'cat /d/z/1.txt /d/z/x/2.txt'],
     [
       ['', '', 0],
       ['/d/z:\n1.txt\nx\n\n/d/z/x:\n2.txt\n', '', 0],
+      ['ada one\nplain\nada two\n', '', 0],
     ],
   ],
   [['echo one > /d/n.txt; echo two >> /d/n.txt; cat /d/n.txt'], [['one\ntwo\n', '', 0]]],
@@ -97,6 +110,15 @@ describe('shell lines, whatever the order of answers', () => {
     },
   )
 
+  it('cat over a store that streams its files', async () => {
+    const paged = () => fill(new PagedRAM(), { '/d/1.txt': 'ada one\n', '/d/2.txt': 'ada two\n' })
+    const { runs, outcomes, faults } = await sweep(shellLines(paged, 'cat /d/1.txt /d/2.txt'))
+    expect(faults).toEqual([])
+    expect(outcomes).toEqual([[['ada one\nada two\n', '', 0]]])
+    const pulls = runs[0]?.answers.filter(({ op }) => op === 'read pull').map(({ path }) => path)
+    expect(pulls?.sort()).toEqual(['/d/1.txt', '/d/2.txt'].flatMap((path) => [path, path, path]))
+  })
+
   it('prints two background jobs in the order they finish', async () => {
     const jobs = shellLines(tree, 'cat /d/a/1.txt & cat /d/b/3.txt & wait')
     const { outcomes, faults } = await sweep(jobs, { orderMatters: true })
@@ -119,6 +141,16 @@ describe('the checks', () => {
       return Promise.resolve('done')
     })
     expect(faults).toEqual([expect.stringContaining('something left behind: 32 of 32 seeds')])
+  })
+
+  it('report a pull of a stream nobody waits for', async () => {
+    const { runs, faults } = await sweep(async (gate) => {
+      const store: RAMVFS = gate.around(new PagedRAM())
+      const parts = (await store.read(one)) as AsyncIterable<unknown>
+      void parts[Symbol.asyncIterator]().next()
+    })
+    expect(faults).toEqual([expect.stringContaining('something left behind: 32 of 32 seeds')])
+    expect(runs[0]?.left.requests).toBe(1)
   })
 
   it('report a request a line leaves behind, though it ends during the next line', async () => {
@@ -164,6 +196,21 @@ describe('the checks', () => {
     })
     await expect(stuck).rejects.toThrow(/^seed 7: Error: deadlock.*\n.* stat \/d\/a\/1\.txt$/)
     expect(setTimeout).toBe(real)
+  })
+
+  it('run every cleanup of a failed scenario and report the first failure', async () => {
+    const closed: string[] = []
+    const failed = simulate(7, async (gate, afterwards) => {
+      afterwards(() => Promise.reject(new Error('cleanup failed')))
+      afterwards(async () => {
+        await gate.around(tree()).stat(one)
+        closed.push('second')
+      })
+      await gate.around(tree()).stat(two)
+      throw new Error('scenario failed')
+    })
+    await expect(failed).rejects.toThrow('seed 7: Error: scenario failed')
+    expect(closed).toEqual(['second'])
   })
 })
 

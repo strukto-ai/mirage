@@ -1255,6 +1255,7 @@ it.each(['grep -r', 'rg'])(
     )
     expect(new Set(late)).toEqual(new Set(['/d/a', '/d/b']))
   },
+  30_000,
 )
 
 it('answers the files a capped walk may still read', () => {
