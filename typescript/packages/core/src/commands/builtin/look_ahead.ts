@@ -37,7 +37,8 @@ export interface NextReads {
   readonly room: () => boolean
   /**
    * Take a step of the walk, whose calls to the mount `ended` cancels. Python
-   * cancels the walk's task.
+   * cancels the walk's task. A promise has no cancel, so here each call needs
+   * the signal, and `tests/sim/held_calls.test.ts` holds each one to check it.
    */
   readonly step: <R>(step: () => Promise<R>) => Promise<R>
   /** The command has ended, and what the walk still asks the mount for is refused. */

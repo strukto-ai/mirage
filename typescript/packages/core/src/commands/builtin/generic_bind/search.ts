@@ -95,7 +95,7 @@ import {
 import { isStdin } from '../utils/stream.ts'
 import { dispatchedCall, feedsPipe, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
-import { hasAborted, makeAbortError, mergeSignals } from '../../../utils/abort.ts'
+import { hasAborted, mergeSignals } from '../../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../../utils/async_context.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.search')
@@ -1170,22 +1170,21 @@ class SearchWalk {
   askAfter(folder: string, ask: () => Promise<unknown>): void {
     const answer = this.answers.get(folder)
     if (answer === undefined || !asyncContextIsolatesTasks) return
-    const caller = currentCaller()
-    const fileSignal = mergeSignals(caller.fileSignal, this.stop.signal) ?? null
     const answered = answer instanceof SearchCursor ? answer.answered : Promise.resolve()
     void answered.then(() => {
       if (this.stop.signal.aborted) return
-      this.asking = bindCaller({ ...caller, fileSignal }, ask).catch((error: unknown) => {
+      this.asking = this.cancelledAtEnd(ask).catch((error: unknown) => {
         logger.debug?.(`Asking for the folder after ${folder}: ${String(error)}`)
       })
     })
   }
 
   /**
-   * Run `work` for the walk: `end` cancels the calls it makes, and the pages of
-   * an index it asks. Where a runtime cannot tell which task is calling, the
-   * command's own calls would be cancelled with them, so there the walk never
-   * goes on by itself (`nextReads`).
+   * Run `work` for the walk, which calls a store in no other way: `end` cancels
+   * the calls it makes and the pages of an index it asks, and the mount refuses
+   * the ones it would make after. Where a runtime cannot tell which task is
+   * calling, the command's own calls would be cancelled with them, so there the
+   * walk never goes on by itself (`nextReads`).
    */
   cancelledAtEnd<R>(work: () => Promise<R>): Promise<R> {
     if (!asyncContextIsolatesTasks) return work()
@@ -1196,18 +1195,12 @@ class SearchWalk {
 
   /**
    * The command has ended, perhaps with the walk on its way to its next file.
-   * What the walk asks for next is refused, and its index sends no more pages.
+   * What `cancelledAtEnd` runs is over, and the index sends no more pages.
    */
   end(): void {
     this.stop.abort()
     for (const answer of this.answers.values())
       if (answer instanceof SearchCursor) void answer.close()
-  }
-
-  /** `ask`, refused once the command has ended. */
-  untilEnd<A extends unknown[], R>(ask: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
-    const { signal } = this.stop
-    return (...args) => (hasAborted(signal) ? Promise.reject(makeAbortError(signal)) : ask(...args))
   }
 
   async close(): Promise<void> {
@@ -1511,7 +1504,7 @@ function folderByFolder(
     retainedRead: async (path) => (await inputsFor(path).retainedRead?.(path)) ?? null,
     unpruned: around.unpruned,
     settled: around.settled,
-    enter: walk.untilEnd(async (operand) => {
+    enter: async (operand) => {
       const left = within
       within = null
       askNext = null
@@ -1545,7 +1538,7 @@ function folderByFolder(
         }
       await letGo()
       return answer.enter(operand)
-    }),
+    },
     next: next && {
       open: next.open,
       name: (path, stat) => {
@@ -1685,8 +1678,8 @@ async function searchInputs(
     }
     return {
       read,
-      readdir: walk.untilEnd(readdir),
-      stat: walk.untilEnd(
+      readdir,
+      stat:
         retainedStat === undefined && missing.size === 0
           ? stat
           : async (path) => {
@@ -1694,7 +1687,6 @@ async function searchInputs(
               if (isConfirmedMissing(absent, path)) throw absent
               return (await retainedStat?.(path)) ?? stat(path)
             },
-      ),
       settled: (folder) => settled.get(folder) ?? null,
       retainedRead,
       next,
