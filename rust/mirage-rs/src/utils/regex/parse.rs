@@ -198,16 +198,6 @@ impl Ast {
         self.any(&|ast| matches!(ast, Ast::Backref(_)))
     }
 
-    /// Whether `\b \B \< \>` appear.
-    pub(crate) fn has_word_look(&self) -> bool {
-        self.any(&|ast| {
-            matches!(
-                ast,
-                Ast::Look(Look::Word | Look::NotWord | Look::WordStart | Look::WordEnd)
-            )
-        })
-    }
-
     /// Whether every `^` can only stand where a match starts and every
     /// `$` only where one ends: elsewhere regcomp's anchors read the
     /// newlines the match consumes, which the automata cannot see.

@@ -86,8 +86,8 @@ be cancelled, so:
   change `$?`, but a write it completes still lands. Built-in commands check
   the signal between operands, so they start no new read or write.
 - Long commands yield to the event loop as they go, so timers and I/O keep
-  running, but a single synchronous step, such as a large regex match, holds
-  the thread until it returns. To stop arbitrary code hard, run the workspace
-  in a worker or a separate process.
+  running, but a single synchronous step, such as `mapfile` over half a
+  million lines, holds the thread until it returns. To stop arbitrary code
+  hard, run the workspace in a worker or a separate process.
 - A command timeout is a normal result (exit 124), not a cancellation.
 - The signal does not reach background jobs. Stop them with `kill`.

@@ -496,6 +496,25 @@ async def test_if_integration():
     assert await io.stdout_str() == "yes\n"
 
 
+@pytest.mark.parametrize(
+    "test,exit_code",
+    [
+        ("[[ $x == *zzz* ]]", 1),
+        ("[[ $x == *ZZZ ]]", 1),
+        ("[[ $x != *zzz* ]]", 0),
+        ("[[ $x == a*+(b) ]]", 0),
+        ("[[ $x =~ a{0,3000}b$ ]]", 0),
+        ("shopt -s nocasematch; [[ $x == A*B ]]", 0),
+        ("case $x in *zzz*) false;; a*b) true;; esac", 0),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_long_value_is_matched_whole(test, exit_code):
+    ws = await _workspace()
+    line = f"printf -v x '%0100000d' 0; x=${{x//0/a}}b; {test}"
+    assert (await ws.shell(line)).exit_code == exit_code
+
+
 class _ClockSeen(Files):
     seen: list[Clock | None] = []
 

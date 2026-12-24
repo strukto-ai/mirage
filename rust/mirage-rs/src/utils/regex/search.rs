@@ -3,13 +3,63 @@ use regex_automata::nfa::thompson::{self, WhichCaptures};
 use regex_automata::util::look::LookMatcher;
 use regex_automata::util::prefilter::Prefilter;
 use regex_automata::{Anchored, Input, MatchKind, Span};
-use regex_syntax::hir::{Hir, literal};
+use regex_syntax::hir::{Class, Hir, HirKind, literal};
 
 use regex_automata::hybrid;
 
+use super::counted::{self, Counted, End, Reading};
 use super::literal::{Cursor, Literal};
 use super::step::{STEPS, Step};
 use super::{parse::TOO_BIG, splits_char};
+
+/// The states past which a pattern is searched by counting first: automata
+/// take longer to build than most texts take to search.
+const WIDE: usize = 512;
+
+/// The states past which automata are never built.
+const WIDEST: usize = 1 << 14;
+
+/// The steps of a counted search that cost what a state of the automata
+/// takes to build.
+const STEPS_PER_STATE: u64 = 256;
+
+/// The bytes an automaton must read for each state it makes, once its cache
+/// has filled up, for making them to be worth it.
+const BYTES_PER_STATE: usize = 64;
+
+/// The most bytes the states a pattern compiles to may take, far past what
+/// the cache of an automaton that runs them has room for.
+const NFA_BYTES: usize = 10 << 20;
+
+/// About how many states an automaton over bytes takes for `hir`, which it
+/// holds a copy of for each count.
+pub(super) fn weight(hir: &Hir) -> usize {
+    let sum = |parts: &[Hir]| {
+        parts
+            .iter()
+            .fold(0usize, |sum, part| sum.saturating_add(weight(part)))
+    };
+    match hir.kind() {
+        HirKind::Empty | HirKind::Look(_) | HirKind::Class(Class::Bytes(_)) => 1,
+        HirKind::Literal(literal) => literal.0.len(),
+        HirKind::Class(Class::Unicode(class)) if class.is_ascii() => 1,
+        HirKind::Class(Class::Unicode(class)) => 8 + class.ranges().len() / 2,
+        HirKind::Capture(capture) => weight(&capture.sub),
+        HirKind::Concat(parts) | HirKind::Alternation(parts) => sum(parts),
+        HirKind::Repetition(repetition) => {
+            let count = repetition.max.unwrap_or(repetition.min).max(1);
+            weight(&repetition.sub).saturating_mul(count as usize)
+        }
+    }
+}
+
+/// Whether a pattern's counts make automata cost more than they save on
+/// most texts.
+pub(super) fn wide(hirs: &[Hir]) -> bool {
+    hirs.iter()
+        .fold(0usize, |sum, hir| sum.saturating_add(weight(hir)))
+        > WIDE
+}
 
 /// What lets a forward walk skip to where a match could start: the
 /// literals every match begins with, and whether the start state holds
@@ -21,6 +71,17 @@ use super::{parse::TOO_BIG, splits_char};
 struct Skip {
     prefilter: Prefilter,
     universal: bool,
+}
+
+/// Whether `hir` asks where a word's edge is and a word is the locale's:
+/// automata do not read that, and a search by counting does.
+pub(super) fn reads_words(hir: &Hir, reading: Reading) -> bool {
+    reading.word.is_some() && hir.properties().look_set().contains_word_unicode()
+}
+
+/// Whether automata over bytes are worth building for `hir`.
+pub(crate) fn suits_automata(hir: &Hir) -> bool {
+    weight(hir) <= WIDEST
 }
 
 /// The start state of a forward walk that skipped to `at`.
@@ -35,14 +96,36 @@ fn restart(
     dfa.start_state_forward(cache, &input).map_err(|_| ())
 }
 
-pub(super) struct Automata {
-    fixed: Option<Box<(Literal, Option<Cursor>)>>,
+/// Automata over bytes that make their states as a search reaches them. An
+/// error means that they make states faster than they read, or meet a byte
+/// they do not read.
+pub(super) struct Lazy {
     first: (dfa::DFA, dfa::Cache),
     skip: Option<Skip>,
     reverse: (dfa::DFA, dfa::Cache),
-    pub(super) longest: Option<(dfa::DFA, dfa::Cache)>,
-    nonempty: bool,
+    pub(super) longest: (dfa::DFA, dfa::Cache),
+    text: bool,
     cursor: Option<Search>,
+}
+
+enum Engine {
+    Lazy(Box<Lazy>),
+    Counted(Box<(Counted, counted::Search)>),
+}
+
+/// The search for a pattern without back-references, which can stop at any
+/// byte and go on later: by automata, which read a byte fastest, or by
+/// counting, which a wide count costs nothing.
+pub(super) struct Automata {
+    fixed: Option<Box<(Literal, Option<Cursor>)>>,
+    /// None until a fixed pattern first needs it.
+    engine: Option<Engine>,
+    hir: Hir,
+    reading: Reading,
+    /// The steps the counted search may still take before the automata are
+    /// built; None once it is there to stay.
+    patience: Option<u64>,
+    nonempty: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -87,14 +170,19 @@ impl Scan {
     ) -> Result<Step<Option<usize>>, ()> {
         const STRETCH: u64 = 256;
         if automaton.0.get_nfa().states().len() <= STRETCH as usize {
-            return self.advance(automaton, input, reverse, earliest, prefilter, budget);
+            automaton.1.search_start(self.at);
+            let result = self.advance(automaton, input, reverse, earliest, prefilter, budget);
+            automaton.1.search_finish(self.at);
+            return result;
         }
         loop {
             let held = automaton.1.memory_usage();
             let clears = automaton.1.clear_count();
             let room = (*budget).min(STRETCH);
             let mut left = room;
+            automaton.1.search_start(self.at);
             let result = self.advance(automaton, input, reverse, earliest, prefilter, &mut left);
+            automaton.1.search_finish(self.at);
             let built = if automaton.1.clear_count() == clears {
                 automaton.1.memory_usage().saturating_sub(held) as u64
             } else {
@@ -262,12 +350,15 @@ impl Scan {
     }
 }
 
-impl Automata {
-    pub(super) fn new(hir: &Hir, terminator: u8) -> Result<Automata, &'static str> {
+impl Lazy {
+    /// The automata for `hir`. They `yield_early` where a counted search can
+    /// take over: once their states fill the cache and are read too little.
+    fn new(hir: &Hir, reading: Reading, yield_early: bool) -> Result<Lazy, &'static str> {
         let mut looks = LookMatcher::new();
-        looks.set_line_terminator(terminator);
+        looks.set_line_terminator(reading.terminator);
         let config = thompson::Config::new()
             .utf8(false)
+            .nfa_size_limit(Some(NFA_BYTES))
             .which_captures(WhichCaptures::None)
             .look_matcher(looks);
         let nfa = thompson::Compiler::new()
@@ -285,74 +376,42 @@ impl Automata {
             })
             .and_then(|literals| Prefilter::new(MatchKind::LeftmostFirst, literals))
             .filter(Prefilter::is_fast);
-        let first = dfa::DFA::builder()
-            .configure(
-                dfa::Config::new()
-                    .match_kind(MatchKind::LeftmostFirst)
-                    .prefilter(prefilter.clone()),
-            )
-            .build_from_nfa(nfa.clone())
-            .map_err(|_| TOO_BIG)?;
-        let skip = prefilter.map(|prefilter| Skip {
+        let automaton = |nfa: thompson::NFA, kind, prefilter: Option<Prefilter>| {
+            let mut config = dfa::Config::new().match_kind(kind).prefilter(prefilter);
+            if yield_early {
+                config = config
+                    .minimum_cache_clear_count(Some(0))
+                    .minimum_bytes_per_state(Some(BYTES_PER_STATE));
+            }
+            let dfa = dfa::DFA::builder()
+                .configure(config)
+                .build_from_nfa(nfa)
+                .map_err(|_| TOO_BIG)?;
+            let cache = dfa.create_cache();
+            Ok::<_, &'static str>((dfa, cache))
+        };
+        let skip = prefilter.clone().map(|prefilter| Skip {
             prefilter,
             universal: nfa.look_set_prefix_any().is_empty(),
         });
-        let longest = dfa::DFA::builder()
-            .configure(dfa::Config::new().match_kind(MatchKind::All))
-            .build_from_nfa(nfa)
-            .map_err(|_| TOO_BIG)?;
-        let reverse_nfa = thompson::Compiler::new()
+        let backwards = thompson::Compiler::new()
             .configure(config.reverse(true))
             .build_from_hir(hir)
             .map_err(|_| TOO_BIG)?;
-        let reverse = dfa::DFA::builder()
-            .configure(dfa::Config::new().match_kind(MatchKind::All))
-            .build_from_nfa(reverse_nfa)
-            .map_err(|_| TOO_BIG)?;
-        Ok(Automata {
-            fixed: Literal::new(hir)
-                .filter(|literal| literal.plain().is_none())
-                .map(|literal| Box::new((literal, None))),
-            first: {
-                let cache = first.create_cache();
-                (first, cache)
-            },
+        Ok(Lazy {
+            first: automaton(nfa.clone(), MatchKind::LeftmostFirst, prefilter)?,
             skip,
-            reverse: {
-                let cache = reverse.create_cache();
-                (reverse, cache)
-            },
-            longest: Some({
-                let cache = longest.create_cache();
-                (longest, cache)
-            }),
-            nonempty: hir.properties().minimum_len().is_some_and(|n| n > 0),
+            reverse: automaton(backwards, MatchKind::All, None)?,
+            longest: automaton(nfa, MatchKind::All, None)?,
+            text: reading.text,
             cursor: None,
         })
-    }
-
-    pub(super) fn reset(&mut self) {
-        self.cursor = None;
-        if let Some(fixed) = &mut self.fixed {
-            fixed.1 = None;
-        }
-    }
-
-    /// Whether every match consumes at least one byte.
-    pub(super) fn nonempty(&self) -> bool {
-        self.nonempty
     }
 
     /// Whether the pattern matches anywhere in `hay`: one forward walk
     /// that stops where the first match ends, with no search for where
     /// it starts or how far it reaches.
-    pub(super) fn test(&mut self, hay: &[u8], budget: &mut u64) -> Result<Step<bool>, ()> {
-        if let Some(fixed) = &mut self.fixed {
-            return Ok(fixed
-                .0
-                .find(&mut fixed.1, hay, 0, hay.len(), budget)
-                .map(|found| found.is_some()));
-        }
+    fn test(&mut self, hay: &[u8], budget: &mut u64) -> Result<Step<bool>, ()> {
         let mut search = self.cursor.take().unwrap_or(Search {
             phase: Phase::First,
             scan: Scan::new(0),
@@ -374,22 +433,7 @@ impl Automata {
         }
     }
 
-    pub(super) fn record_scanner(&self) -> Option<RecordScan> {
-        if !self.nonempty {
-            return None;
-        }
-        let dfa = self.longest.as_ref()?.0.clone();
-        let cache = dfa.create_cache();
-        Some(RecordScan {
-            dfa,
-            cache,
-            state: None,
-            at: 0,
-            anchored: false,
-        })
-    }
-
-    pub(super) fn anchored(
+    fn anchored(
         &mut self,
         hay: &[u8],
         at: usize,
@@ -400,14 +444,7 @@ impl Automata {
             .take()
             .map_or_else(|| Scan::new(at), |search| search.scan);
         let input = Input::new(hay).span(at..hay.len()).anchored(Anchored::Yes);
-        let answer = scan.run(
-            self.longest.as_mut().ok_or(())?,
-            &input,
-            false,
-            false,
-            None,
-            budget,
-        )?;
+        let answer = scan.run(&mut self.longest, &input, false, false, None, budget)?;
         if answer == Step::Paused {
             self.cursor = Some(Search {
                 phase: Phase::Longest { start: at, end: at },
@@ -418,31 +455,14 @@ impl Automata {
         Ok(answer)
     }
 
-    pub(super) fn find(
-        &mut self,
-        hay: &[u8],
-        from: usize,
-        utf8: bool,
-        budget: &mut u64,
-    ) -> Result<Step<Option<(usize, usize)>>, ()> {
-        self.find_in(hay, from, hay.len(), utf8, true, budget)
-    }
-
-    pub(super) fn find_in(
+    fn find_in(
         &mut self,
         hay: &[u8],
         from: usize,
         to: usize,
-        utf8: bool,
         longest: bool,
         budget: &mut u64,
     ) -> Result<Step<Option<(usize, usize)>>, ()> {
-        if from > to {
-            return Ok(Step::Done(None));
-        }
-        if let Some(fixed) = &mut self.fixed {
-            return Ok(fixed.0.find(&mut fixed.1, hay, from, to, budget));
-        }
         let mut search = self.cursor.take().unwrap_or(Search {
             phase: Phase::First,
             scan: Scan::new(from),
@@ -463,7 +483,7 @@ impl Automata {
                     true,
                 ),
                 Phase::Longest { start, .. } => (
-                    self.longest.as_mut().ok_or(())?,
+                    &mut self.longest,
                     Input::new(hay).span(start..to).anchored(Anchored::Yes),
                     false,
                 ),
@@ -492,7 +512,7 @@ impl Automata {
                 }
                 Phase::Reverse { end } => {
                     let start = found.ok_or(())?;
-                    if utf8 && start == end && splits_char(hay, start) {
+                    if self.text && start == end && splits_char(hay, start) {
                         search.from = start + 1;
                         search.phase = Phase::First;
                         search.scan = Scan::new(search.from);
@@ -508,6 +528,191 @@ impl Automata {
                 }
             }
         }
+    }
+}
+
+impl Engine {
+    /// The engine a search of `hir` begins with: automata from the start for
+    /// a pattern that is not wide. Only one too large for either is refused.
+    fn new(hir: &Hir, reading: Reading) -> Result<Engine, &'static str> {
+        if !wide(std::slice::from_ref(hir)) && !reads_words(hir, reading) {
+            return Lazy::new(hir, reading, true).map(|lazy| Engine::Lazy(Box::new(lazy)));
+        }
+        Engine::counted(hir, reading)
+    }
+
+    /// A search by counting, or where the pattern is not one for it, by
+    /// automata that never yield.
+    fn counted(hir: &Hir, reading: Reading) -> Result<Engine, &'static str> {
+        match Counted::new(hir, reading) {
+            Some(counted) => Ok(Engine::Counted(Box::new((counted, Default::default())))),
+            None => Lazy::new(hir, reading, false).map(|lazy| Engine::Lazy(Box::new(lazy))),
+        }
+    }
+}
+
+impl Automata {
+    pub(super) fn new(hir: &Hir, reading: Reading) -> Result<Automata, &'static str> {
+        let fixed = Literal::new(hir)
+            .filter(|literal| literal.plain().is_none())
+            .map(|literal| Box::new((literal, None)));
+        let states = weight(hir);
+        Ok(Automata {
+            engine: match fixed {
+                Some(_) => None,
+                None => Some(Engine::new(hir, reading)?),
+            },
+            fixed,
+            hir: hir.clone(),
+            reading,
+            patience: (suits_automata(hir) && !reads_words(hir, reading))
+                .then_some(states as u64 * STEPS_PER_STATE),
+            nonempty: hir.properties().minimum_len().is_some_and(|n| n > 0),
+        })
+    }
+
+    pub(super) fn reset(&mut self) {
+        match &mut self.engine {
+            Some(Engine::Lazy(lazy)) => lazy.cursor = None,
+            Some(Engine::Counted(counted)) => counted.1.reset(),
+            None => {}
+        }
+        if let Some(fixed) = &mut self.fixed {
+            fixed.1 = None;
+        }
+    }
+
+    /// Gives back what a search grew past a small reserve.
+    pub(super) fn release(&mut self) {
+        self.reset();
+        if let Some(Engine::Counted(counted)) = &mut self.engine {
+            counted.1.release();
+        }
+    }
+
+    /// Whether every match consumes at least one byte.
+    pub(super) fn nonempty(&self) -> bool {
+        self.nonempty
+    }
+
+    /// The automaton that finds how far a match reaches, where one is built.
+    pub(super) fn longest(&mut self) -> Option<&mut (dfa::DFA, dfa::Cache)> {
+        match &mut self.engine {
+            Some(Engine::Lazy(lazy)) => Some(&mut lazy.longest),
+            _ => None,
+        }
+    }
+
+    /// Go on with the search on the engine at work. Automata that yield
+    /// leave it to counting from its start on, for good; a counted search
+    /// that has taken long enough leaves the next one to automata.
+    fn run<T>(
+        &mut self,
+        lazy: impl Fn(&mut Lazy, &mut u64) -> Result<Step<T>, ()>,
+        counted: impl Fn(&Counted, &mut counted::Search, &mut u64) -> Step<T>,
+        budget: &mut u64,
+    ) -> Step<T> {
+        let built = "a pattern searched before has an engine";
+        loop {
+            let engine = self
+                .engine
+                .get_or_insert_with(|| Engine::new(&self.hir, self.reading).expect(built));
+            match engine {
+                Engine::Lazy(automata) => {
+                    if let Ok(step) = lazy(automata, budget) {
+                        return step;
+                    }
+                    self.engine = Some(Engine::counted(&self.hir, self.reading).expect(built));
+                    self.patience = None;
+                }
+                Engine::Counted(engine) => {
+                    let (program, search) = engine.as_mut();
+                    let step = counted(program, search, budget);
+                    let Some(patience) = &mut self.patience else {
+                        return step;
+                    };
+                    *patience = patience.saturating_sub(search.taken());
+                    if *patience == 0 && matches!(step, Step::Done(_)) {
+                        self.patience = None;
+                        if let Ok(lazy) = Lazy::new(&self.hir, self.reading, true) {
+                            self.engine = Some(Engine::Lazy(Box::new(lazy)));
+                            *budget = 0;
+                        }
+                    }
+                    return step;
+                }
+            }
+        }
+    }
+
+    /// Whether the pattern matches anywhere in `hay`.
+    pub(super) fn test(&mut self, hay: &[u8], budget: &mut u64) -> Step<bool> {
+        if let Some(fixed) = &mut self.fixed {
+            return fixed
+                .0
+                .find(&mut fixed.1, hay, 0, hay.len(), budget)
+                .map(|found| found.is_some());
+        }
+        self.run(
+            |lazy, budget| lazy.test(hay, budget),
+            |counted, search, budget| counted.test(search, hay, 0, hay.len(), budget),
+            budget,
+        )
+    }
+
+    pub(super) fn record_scanner(&self) -> Option<RecordScan> {
+        let Some(Engine::Lazy(lazy)) = &self.engine else {
+            return None;
+        };
+        if !self.nonempty {
+            return None;
+        }
+        let dfa = lazy.longest.0.clone();
+        let cache = dfa.create_cache();
+        Some(RecordScan {
+            dfa,
+            cache,
+            state: None,
+            at: 0,
+            anchored: false,
+        })
+    }
+
+    /// Where the longest match that starts at `at` ends.
+    pub(super) fn anchored(
+        &mut self,
+        hay: &[u8],
+        at: usize,
+        budget: &mut u64,
+    ) -> Step<Option<usize>> {
+        self.run(
+            |lazy, budget| lazy.anchored(hay, at, budget),
+            |counted, search, budget| counted.longest_at(search, hay, at, hay.len(), budget),
+            budget,
+        )
+    }
+
+    /// The leftmost match in `hay[from..to]`, its end the one `end` asks
+    /// for.
+    pub(super) fn find(
+        &mut self,
+        hay: &[u8],
+        from: usize,
+        to: usize,
+        end: End,
+        budget: &mut u64,
+    ) -> Step<Option<(usize, usize)>> {
+        if from > to {
+            return Step::Done(None);
+        }
+        if let Some(fixed) = &mut self.fixed {
+            return fixed.0.find(&mut fixed.1, hay, from, to, budget);
+        }
+        self.run(
+            |lazy, budget| lazy.find_in(hay, from, to, end == End::Longest, budget),
+            |counted, search, budget| counted.find(search, hay, from, to, end, budget),
+            budget,
+        )
     }
 }
 
@@ -589,5 +794,77 @@ impl RecordScan {
             return Ok(Step::Done(true));
         }
         Ok(Step::Done(false))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::dice::Dice;
+
+    const READING: Reading = Reading {
+        terminator: b'\n',
+        text: true,
+        word: None,
+    };
+
+    fn automata(pattern: &str) -> Automata {
+        let hir = regex_syntax::parse(pattern).unwrap();
+        Automata::new(&hir, READING).unwrap()
+    }
+
+    /// Every match `end` asks for in `hay`, and the calls that took.
+    fn every(search: &mut Automata, hay: &[u8], end: End) -> (Vec<(usize, usize)>, usize) {
+        let (mut found, mut at, mut calls) = (Vec::new(), 0, 0);
+        loop {
+            calls += 1;
+            match search.find(hay, at, hay.len(), end, &mut { STEPS }) {
+                Step::Paused => {}
+                Step::Done(None) => return (found, calls),
+                Step::Done(Some(span)) => {
+                    at = span.1;
+                    found.push(span);
+                }
+            }
+        }
+    }
+
+    /// Automata that make a state for about every byte leave a pattern to
+    /// counting for good, with the same answers.
+    #[test]
+    fn automata_that_only_make_states_leave_the_search_to_counting() {
+        let mut dice = Dice(1);
+        let hay = dice.text(&[b"a", b"b", b"c", b"d ", b"e"], 1 << 17);
+        for end in [End::First, End::Longest] {
+            let mut search = automata("[a-z ]{0,200}(abc|cba)[a-z ]{0,200}");
+            assert!(matches!(search.engine, Some(Engine::Lazy(_))));
+            let (found, calls) = every(&mut search, &hay, end);
+            assert!(matches!(search.engine, Some(Engine::Counted(_))));
+            assert!(search.patience.is_none());
+            assert!(found.len() > 50 && calls < found.len() + 40, "{calls}");
+            let mut counted = automata("[a-z ]{0,200}(abc|cba)[a-z ]{0,200}");
+            counted.engine = Some(Engine::counted(&counted.hir, READING).unwrap());
+            assert_eq!(every(&mut counted, &hay, end).0, found);
+        }
+    }
+
+    /// A wide pattern is searched for by counting until that took about as
+    /// long as making its automata does.
+    #[test]
+    fn a_wide_pattern_gets_automata_once_they_pay() {
+        let text = format!("{}NEEDLE", "word ".repeat(100));
+        let mut search = automata("[a-z ]{0,600}NEEDLE");
+        let mut turns = 0;
+        while matches!(search.engine, Some(Engine::Counted(_))) {
+            let found = every(&mut search, text.as_bytes(), End::Longest).0;
+            assert_eq!(found, [(0, text.len())]);
+            turns += 1;
+            assert!(turns < 1000);
+        }
+        assert!(turns > 10);
+        let found = every(&mut search, text.as_bytes(), End::Longest).0;
+        assert_eq!(found, [(0, text.len())]);
+        let search = automata(r"\w{0,3000}NEEDLE");
+        assert!(search.patience.is_none());
     }
 }

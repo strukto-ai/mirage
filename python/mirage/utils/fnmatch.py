@@ -69,6 +69,25 @@ def fnmatch(
     return glob_matcher(pattern, extglob, period, nocase=nocase).matches(name)
 
 
+async def fnmatch_async(
+    name: str,
+    pattern: str,
+    *,
+    extglob: bool = False,
+    nocase: bool = False,
+) -> bool:
+    """``fnmatch`` for text of any length, yielding while it is compared.
+
+    Args:
+        name (str): subject text.
+        pattern (str): shell pattern with quoting sentinels intact.
+        extglob (bool): recognize extended pattern groups.
+        nocase (bool): match letters in either case.
+    """
+    matcher = glob_matcher(pattern, extglob, nocase=nocase)
+    return await matcher.matches_async(name)
+
+
 def fnmatchcase(name: str, pattern: str) -> bool:
     """Match Python's fnmatchcase dialect, including literal class carets.
 

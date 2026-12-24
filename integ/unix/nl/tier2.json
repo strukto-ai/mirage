@@ -157,6 +157,41 @@
         "stdout": "     1\t*a\nrc=0\n     1\t*a\nrc=0\n     1\t+\nrc=0\n     1\t?\nrc=0\n     1\t{1}\nrc=0\n     1\t{2,1}\nrc=0\n     1\t{x}\nrc=0\n     1\t{32768}\nrc=0\n     1\tx\nrc=0\n     1\tx\nrc=0\n     1\tq\nrc=0\n     1\te\nrc=0\n     1\t-\nrc=0\n     1\tab\nrc=0\n     1\t(a)\nrc=0\n     1\ta+b\nrc=0\n     1\ta?\nrc=0\n     1\ta{2}\nrc=0\n     1\ta|b\nrc=0\n     1\tb\nrc=0\n     1\taa\nrc=0\n     1\t_x\nrc=0\n     1\tx y\nrc=0\n     1\taa\nrc=0\n     1\tq\nrc=0\n     1\t7\nrc=0\n     1\ta\nrc=0\n     1\tm\nrc=0\n     1\t]\nrc=0\n     1\tfoo\nrc=0\n     1\txfooy\nrc=0\n     1\tfoo\nrc=0\n     1\tfoo\nrc=0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "nl_gnu_body_regex_wide_word_count",
+      "seq": 28160025,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'one\\n\\ntwo three\\né_4\\n' | LC_ALL=C.UTF-8 nl -b 'p^\\w\\{1,250\\}$'",
+      "expect": {
+        "exit": 0,
+        "stdout": "     1\tone\n       \n       two three\n     2\té_4\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -1,6 +1,6 @@
 use super::compile::{Atom, Program, is};
 
-enum Token {
+pub(super) enum Token {
     Star,
     Any,
     Literal(u32),
@@ -8,7 +8,7 @@ enum Token {
 }
 
 impl Token {
-    fn accepts(&self, cp: u32, nocase: bool) -> bool {
+    pub(super) fn accepts(&self, cp: u32, nocase: bool) -> bool {
         match self {
             Self::Star | Self::Any => true,
             Self::Literal(unit) => super::compile::equal(*unit, cp, nocase),
@@ -23,7 +23,7 @@ impl Token {
 /// but a star takes one character, so a whole match needs no allocation
 /// and only the last star seen as a point to retry from.
 pub(super) struct Flat {
-    tokens: Vec<Token>,
+    pub(super) tokens: Vec<Token>,
     nocase: bool,
 }
 
@@ -80,17 +80,37 @@ impl Flat {
     /// Whether `subject` matches whole; `period` keeps every wildcard off
     /// its first character.
     pub(super) fn matches(&self, subject: &[u32], period: bool) -> bool {
+        let mut resume = Resume::default();
+        loop {
+            if let Some(answer) = self.advance(subject, period, &mut resume, usize::MAX) {
+                return answer;
+            }
+        }
+    }
+
+    /// Go on with `matches` for `steps` tokens at most: None once they run
+    /// out, `resume` keeping where the match stands.
+    pub(super) fn advance(
+        &self,
+        subject: &[u32],
+        period: bool,
+        resume: &mut Resume,
+        steps: usize,
+    ) -> Option<bool> {
         let tokens = &self.tokens;
         if period
             && tokens
                 .first()
                 .is_some_and(|token| !matches!(token, Token::Literal(_)))
         {
-            return false;
+            return Some(false);
         }
-        let (mut at, mut next) = (0, 0);
-        let mut retry = None;
-        loop {
+        let Resume {
+            mut at,
+            mut next,
+            mut retry,
+        } = *resume;
+        for _ in 0..steps {
             match tokens.get(at) {
                 Some(Token::Star) => {
                     retry = Some((at + 1, next));
@@ -106,7 +126,9 @@ impl Flat {
                     next += 1;
                     continue;
                 }
-                None if next == subject.len() => return true,
+                None if next == subject.len() => return Some(true),
+                // A star at the end takes all that is left.
+                None if matches!(tokens.last(), Some(Token::Star)) => return Some(true),
                 _ => {}
             }
             match retry {
@@ -115,8 +137,19 @@ impl Flat {
                     at = star;
                     next = from + 1;
                 }
-                _ => return false,
+                _ => return Some(false),
             }
         }
+        *resume = Resume { at, next, retry };
+        None
     }
+}
+
+/// Where a match stands: the token and the unit it is at, and those to try
+/// again from after the last star.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Resume {
+    at: usize,
+    next: usize,
+    retry: Option<(usize, usize)>,
 }

@@ -200,17 +200,9 @@ def literal_span(literal: str) -> tuple[date, date] | None:
 # away when it delimits its inert atoms with NUL.
 _GLOB_MARKS = {ch: mark for mark, ch in QUOTED_CHARS.items()}
 _GLOB_CHAR_OF = {mark: ch for ch, mark in _GLOB_MARKS.items()}
-# Translation tables, not per-character loops: every expanded word is
-# marked and unmarked, so a Python-level rebuild made the cost quadratic
-# in a loop that grows one word (`while true; do export X=$X.; done`).
-_MARK_TABLE = str.maketrans(_GLOB_MARKS)
-_UNMARK_TABLE = str.maketrans(_GLOB_CHAR_OF)
-_PATTERN_TABLE = str.maketrans(
-    {
-        mark: f"[{ch}]" if ch in GLOB_CHARS else mark
-        for mark, ch in _GLOB_CHAR_OF.items()
-    }
-)
+_GLOB_CLASSES = {
+    mark: f"[{ch}]" for mark, ch in _GLOB_CHAR_OF.items() if ch in GLOB_CHARS
+}
 
 
 def has_glob(
@@ -227,13 +219,34 @@ def has_glob(
     )
 
 
+def _respell(text: str, spellings: dict[str, str]) -> str:
+    """Write each character ``spellings`` names the way it says.
+
+    One native pass for each of them the text holds, not a per-character
+    loop: every expanded word is marked and unmarked, so a Python-level
+    rebuild made the cost quadratic in a loop that grows one word
+    (``while true; do export X=$X.; done``). ``str.translate`` is such a
+    loop past the first character it changes, a lookup that fails for each
+    of the rest, which held the event loop on a value of a few megabytes.
+
+    Args:
+        text (str): the text.
+        spellings (dict[str, str]): what to write for each character, none
+            of it a character named after it.
+    """
+    for ch, spelled in spellings.items():
+        if ch in text:
+            text = text.replace(ch, spelled)
+    return text
+
+
 def mark_globs(text: str) -> str:
     """Quote every glob character, the way enclosing quotes would.
 
     Args:
         text (str): text whose glob characters are literal.
     """
-    return text.translate(_MARK_TABLE)
+    return _respell(text, _GLOB_MARKS)
 
 
 def unmark_globs(text: str) -> str:
@@ -242,7 +255,7 @@ def unmark_globs(text: str) -> str:
     Args:
         text (str): text that may carry glob marks.
     """
-    return text.translate(_UNMARK_TABLE)
+    return _respell(text, _GLOB_CHAR_OF)
 
 
 def mark_escaped_globs(text: str) -> str:
@@ -286,7 +299,7 @@ def glob_pattern(segment: str) -> str:
     Args:
         segment (str): one path component, marks intact.
     """
-    return segment.translate(_PATTERN_TABLE)
+    return _respell(segment, _GLOB_CLASSES)
 
 
 def _unmark_spec(spec: PathSpec) -> PathSpec:

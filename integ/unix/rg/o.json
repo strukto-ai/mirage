@@ -1186,6 +1186,74 @@
       "flags": [
         "o"
       ]
+    },
+    {
+      "id": "rg_o_wide_counts_around_literal",
+      "seq": 28160018,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "printf '%0300000dNEEDLE%0900d\\n' 0 0 | rg -o '.{0,250}NEEDLE.{0,800}' | wc -c",
+      "expect": {
+        "exit": 0,
+        "stdout": "1057\n",
+        "stderr": ""
+      },
+      "flags": [
+        "o"
+      ]
+    },
+    {
+      "id": "rg_o_counts_around_uneven_literals",
+      "seq": 28160019,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "for i in $(seq 1 60); do printf '%0*dwallet' $((i * 37 % 251)) 0; done | rg -o '.{0,250}(NEEDLE|wallet|commitment).{0,250}' | while read -r m; do printf '%s ' ${#m}; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "490 345 506 361 413 303 481 490 505 336 464 360 496 384 466 470 490 470 ",
+        "stderr": ""
+      },
+      "flags": [
+        "o"
+      ]
     }
   ]
 }

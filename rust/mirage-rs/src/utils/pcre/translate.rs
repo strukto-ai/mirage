@@ -10,6 +10,8 @@
 
 use std::cell::Cell;
 
+use regex_syntax::hir::{Hir, HirKind, Look, Repetition};
+
 use super::charset::{
     self, ASCII_DIGIT, ASCII_SPACE, ASCII_WORD, CharSet, NEWLINE_SEQUENCE, PCRE_HSPACE, PCRE_VSPACE,
 };
@@ -56,6 +58,9 @@ const K_SYNTAX: &str = "\\k is not followed by a braced, angle-bracketed, or quo
 
 const FLAG_LETTERS: &str = "imnsxJU";
 
+/// The most nodes a back-reference's copy of its group holds.
+const COPIED: usize = 1 << 10;
+
 /// A pattern PCRE2 (or mirage's reading of it) refuses: PCRE2's text and
 /// where in the pattern, in characters, it reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +89,8 @@ pub(crate) struct Mode {
     /// grep's -x: the match spans the whole record, outside the pattern
     /// PCRE2 reads (so a refusal's offset does not count it).
     pub(crate) whole_line: bool,
+    /// The subject is one line, with no newline in it.
+    pub(crate) one_line: bool,
 }
 
 /// The fancy-regex source, whether the whole pattern folds case, and an
@@ -94,8 +101,19 @@ pub(crate) struct Translated {
     pub(crate) source: String,
     pub(crate) fold: bool,
     pub(crate) regular: String,
+    /// The pattern without what only a backtracker reads: every match of it
+    /// is in one of this, which starts no later.
+    pub(crate) hir: Hir,
+    /// `hir` is the pattern itself.
+    pub(crate) exact: bool,
+    /// `\G` ties a match to where the search began, so it cannot begin at a
+    /// match of `hir`.
+    pub(crate) tied: bool,
     /// Whether a match can hold a NUL.
     pub(crate) nul: bool,
+    /// The groups the pattern numbers, and the number of each named one.
+    pub(crate) groups: usize,
+    pub(crate) names: Vec<(String, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -128,6 +146,8 @@ fn add_width(a: Width, b: Width) -> Width {
 }
 
 struct Frame {
+    /// The number of a capturing group.
+    group: Option<usize>,
     open_at: usize,
     out_start: usize,
     flags: Flags,
@@ -142,6 +162,7 @@ struct Frame {
 impl Frame {
     fn new(open_at: usize, out_start: usize, flags: Flags, kind: Kind, negative: bool) -> Self {
         Self {
+            group: None,
             open_at,
             out_start,
             flags,
@@ -155,41 +176,90 @@ impl Frame {
     }
 }
 
-/// One emitted item: its fancy-regex text and its regular approximation.
-#[derive(Clone, Default)]
+/// One emitted item: its fancy-regex text, its regular approximation, and
+/// what it adds to `Translated::hir`.
+#[derive(Clone)]
 struct Piece {
     text: String,
     regular: String,
+    hir: Hir,
 }
 
 impl Piece {
-    fn new(text: impl Into<String>, regular: impl Into<String>) -> Self {
+    fn new(text: impl Into<String>, regular: impl Into<String>, hir: Hir) -> Self {
         Self {
             text: text.into(),
             regular: regular.into(),
+            hir,
         }
     }
 
-    fn same(text: impl Into<String>) -> Self {
-        let text = text.into();
-        Self {
-            regular: text.clone(),
-            text,
-        }
+    /// A group's opener or closer, or the bar between two alternatives.
+    fn mark(text: impl Into<String>, regular: impl Into<String>) -> Self {
+        Self::new(text, regular, Hir::empty())
     }
 
-    fn assertion(text: impl Into<String>) -> Self {
-        Self::new(text, "")
+    fn assertion(text: impl Into<String>, hir: Hir) -> Self {
+        Self::new(text, "", hir)
     }
 }
 
+const BAR: &str = "|";
+
 fn join(pieces: &[Piece]) -> Piece {
-    let mut out = Piece::default();
+    let mut out = Piece::mark("", "");
+    let mut branches = vec![Vec::new()];
     for piece in pieces {
         out.text.push_str(&piece.text);
         out.regular.push_str(&piece.regular);
+        if piece.text == BAR {
+            branches.push(Vec::new());
+        } else {
+            branches
+                .last_mut()
+                .expect("a branch")
+                .push(piece.hir.clone());
+        }
     }
+    out.hir = Hir::alternation(branches.into_iter().map(Hir::concat).collect());
     out
+}
+
+/// What a back-reference to a group that matches `hir` can match: the same
+/// text, whatever stands around it, in either case when it `folds`. None
+/// past `COPIED` nodes.
+fn copy(hir: &Hir, folds: bool, room: &mut usize) -> Option<Hir> {
+    *room = room.checked_sub(1)?;
+    let mut all = |parts: &[Hir]| {
+        parts
+            .iter()
+            .map(|part| copy(part, folds, room))
+            .collect::<Option<Vec<_>>>()
+    };
+    Some(match hir.kind() {
+        HirKind::Empty | HirKind::Look(_) => Hir::empty(),
+        HirKind::Literal(literal) if folds => match std::str::from_utf8(&literal.0) {
+            Ok(text) => Hir::concat(
+                text.chars()
+                    .map(|c| charset::fold(&CharSet::chars(&[u32::from(c)]), false).hir(false))
+                    .collect(),
+            ),
+            Err(_) => return None,
+        },
+        HirKind::Class(class) if folds => {
+            let mut class = class.clone();
+            class.case_fold_simple();
+            Hir::class(class)
+        }
+        HirKind::Literal(_) | HirKind::Class(_) => hir.clone(),
+        HirKind::Capture(capture) => copy(&capture.sub, folds, room)?,
+        HirKind::Repetition(repetition) => Hir::repetition(Repetition {
+            sub: Box::new(copy(&repetition.sub, folds, room)?),
+            ..repetition.clone()
+        }),
+        HirKind::Concat(parts) => Hir::concat(all(parts)?),
+        HirKind::Alternation(parts) => Hir::alternation(all(parts)?),
+    })
 }
 
 struct Translator {
@@ -206,9 +276,13 @@ struct Translator {
     stack: Vec<Frame>,
     total_groups: usize,
     groups: usize,
-    names: Vec<String>,
+    names: Vec<(String, usize)>,
     all_names: Vec<String>,
     backrefs: Vec<(usize, usize)>,
+    /// What each numbered group closed so far adds to `Translated::hir`.
+    bodies: Vec<(usize, Hir)>,
+    exact: bool,
+    tied: bool,
     /// The whole pattern folds outside the translation: sets still fold
     /// before they are negated, literals stay as written.
     folded: bool,
@@ -235,6 +309,9 @@ fn first_outside(text: &[char], allowed: &str) -> usize {
 }
 
 const HEX: &str = "0123456789abcdefABCDEF";
+
+/// `$` without `m`, and `\Z`.
+const LAST_END: &str = "(?=\\n?\\z)";
 
 fn parse_number(digits: &[char], radix: u32) -> u64 {
     digits.iter().fold(0u64, |acc, ch| {
@@ -264,6 +341,9 @@ impl Translator {
             names: Vec::new(),
             all_names,
             backrefs: Vec::new(),
+            bodies: Vec::new(),
+            exact: true,
+            tied: false,
             folded: false,
             nul: Cell::new(false),
         }
@@ -317,7 +397,12 @@ impl Translator {
             source: joined.text,
             fold: false,
             regular: joined.regular,
+            hir: joined.hir,
+            exact: self.exact,
+            tied: self.tied,
             nul: self.nul.get(),
+            groups: self.groups,
+            names: self.names,
         })
     }
 
@@ -352,7 +437,13 @@ impl Translator {
                 let start = self.src[self.pos + 3] == '<';
                 self.pos += 7;
                 let edge = self.word_edge(start);
-                self.assertion(edge);
+                let look = match (start, self.mode.unicode) {
+                    (true, true) => Look::WordStartUnicode,
+                    (true, false) => Look::WordStartAscii,
+                    (false, true) => Look::WordEndUnicode,
+                    (false, false) => Look::WordEndAscii,
+                };
+                self.assertion(edge, Some(look));
                 Ok(())
             }
             '[' => {
@@ -382,24 +473,23 @@ impl Translator {
             }
             '^' => {
                 self.pos += 1;
-                let text = if self.flags.m {
-                    line_start(true, self.mode.crlf)
-                } else {
-                    "^".to_string()
+                let (text, look) = match (self.flags.m, self.mode.crlf) {
+                    (false, _) => ("^".to_string(), Look::Start),
+                    (true, true) => (line_start(true, true), Look::StartCRLF),
+                    (true, false) => (line_start(true, false), Look::StartLF),
                 };
-                self.assertion(text);
+                self.assertion(text, Some(look));
                 Ok(())
             }
             '$' => {
                 self.pos += 1;
-                let text = if self.flags.m {
-                    line_end(true, self.mode.crlf)
-                } else if self.mode.crlf {
-                    "(?=(?:\\r\\n?|\\n)?\\z)".to_string()
-                } else {
-                    "(?=\\n?\\z)".to_string()
+                let (text, look) = match (self.flags.m, self.mode.crlf) {
+                    (true, true) => (line_end(true, true), Some(Look::EndCRLF)),
+                    (true, false) => (line_end(true, false), Some(Look::EndLF)),
+                    (false, true) => ("(?=(?:\\r\\n?|\\n)?\\z)".to_string(), None),
+                    (false, false) => (LAST_END.to_string(), self.last_end()),
                 };
-                self.assertion(text);
+                self.assertion(text, look);
                 Ok(())
             }
             _ => {
@@ -421,29 +511,36 @@ impl Translator {
         (frame.low, frame.high) = add_width((frame.low, frame.high), width);
     }
 
-    fn assertion(&mut self, text: String) {
-        self.out.push(Piece::assertion(text));
+    /// An assertion, and the look-around that says the same where one does.
+    fn assertion(&mut self, text: impl Into<String>, look: Option<Look>) {
+        self.exact &= look.is_some();
+        let hir = look.map_or_else(Hir::empty, Hir::look);
+        self.out.push(Piece::assertion(text, hir));
         self.atom_start = None;
         self.repeatable = false;
+    }
+
+    /// `$` and `\Z`, which also hold before a newline that ends the
+    /// subject, are its end where it has no newline.
+    fn last_end(&self) -> Option<Look> {
+        self.mode.one_line.then_some(Look::End)
     }
 
     /// One literal code point outside a class. Folded under `i`, it still
     /// reads as itself in the regular approximation when the whole line is
     /// caseless, since its needles then fold too.
     fn literal(&mut self, cp: u32) {
-        if self.flags.i && !self.folded {
-            let folded = charset::fold(&CharSet::chars(&[cp]), self.mode.bytes);
-            if folded.single().is_none() {
-                let mut piece = self.class_piece(&folded);
-                if self.mode.ignore_case {
-                    piece.regular = ere_char(cp);
-                }
-                self.atom(piece, (1, Some(1)));
-                return;
+        let cases = self.caseless(&CharSet::chars(&[cp]));
+        if !self.folded && cases.single().is_none() {
+            let mut piece = self.class_piece(&cases);
+            if self.mode.ignore_case {
+                piece.regular = ere_char(cp);
             }
+            self.atom(piece, (1, Some(1)));
+            return;
         }
         self.nul.set(self.nul.get() || cp == 0);
-        let piece = Piece::new(self.char_text(cp), ere_char(cp));
+        let piece = Piece::new(self.char_text(cp), ere_char(cp), cases.hir(self.mode.bytes));
         self.atom(piece, (1, Some(1)));
     }
 
@@ -461,7 +558,7 @@ impl Translator {
         let frame = self.stack.last_mut().expect("the outermost frame");
         frame.widths.push((frame.low, frame.high));
         (frame.low, frame.high) = (0, Some(0));
-        self.out.push(Piece::same("|"));
+        self.out.push(Piece::mark(BAR, BAR));
         let len = self.out.len();
         self.stack
             .last_mut()
@@ -480,7 +577,7 @@ impl Translator {
         self.pos += 1;
         if self.peek(0) != Some('?') {
             if self.flags.n {
-                self.push(start, Piece::new("(?:", "("), Kind::Group, false);
+                self.push(start, Piece::mark("(?:", "("), Kind::Group, false);
             } else {
                 self.capture(start, None)?;
             }
@@ -495,13 +592,13 @@ impl Translator {
             self.pos += 2;
             let negative = next == Some('!');
             let opener = if negative { "(?<!" } else { "(?<=" };
-            self.push(start, Piece::new(opener, ""), Kind::Behind, negative);
+            self.push(start, Piece::mark(opener, ""), Kind::Behind, negative);
             return Ok(());
         }
         if ch == '=' || ch == '!' {
             self.pos += 1;
             let opener = if ch == '!' { "(?!" } else { "(?=" };
-            self.push(start, Piece::new(opener, ""), Kind::Ahead, ch == '!');
+            self.push(start, Piece::mark(opener, ""), Kind::Ahead, ch == '!');
             return Ok(());
         }
         if ch == '<' || ch == '\'' || (ch == 'P' && next == Some('<')) {
@@ -513,12 +610,12 @@ impl Translator {
         match ch {
             ':' => {
                 self.pos += 1;
-                self.push(start, Piece::new("(?:", "("), Kind::Group, false);
+                self.push(start, Piece::mark("(?:", "("), Kind::Group, false);
                 return Ok(());
             }
             '>' => {
                 self.pos += 1;
-                self.push(start, Piece::new("(?>", "("), Kind::Atomic, false);
+                self.push(start, Piece::mark("(?>", "("), Kind::Atomic, false);
                 return Ok(());
             }
             '#' => {
@@ -592,16 +689,19 @@ impl Translator {
         self.groups += 1;
         let opener = match name {
             Some(name) => {
-                if self.names.contains(&name) {
+                if self.names.iter().any(|(each, _)| *each == name) {
                     return Err(self.fail(NAME_DUPLICATE, None));
                 }
                 let opener = format!("(?<{name}>");
-                self.names.push(name);
+                self.names.push((name, self.groups));
                 opener
             }
             None => "(".to_string(),
         };
-        self.push(start, Piece::new(opener, "("), Kind::Group, false);
+        self.push(start, Piece::mark(opener, "("), Kind::Group, false);
+        if let Some(frame) = self.stack.last_mut() {
+            frame.group = Some(self.groups);
+        }
         Ok(())
     }
 
@@ -676,7 +776,7 @@ impl Translator {
             }
         };
         if end == ':' {
-            self.push(start, Piece::new("(?:", "("), Kind::Group, false);
+            self.push(start, Piece::mark("(?:", "("), Kind::Group, false);
         } else {
             self.atom_start = None;
             self.repeatable = false;
@@ -697,14 +797,20 @@ impl Translator {
             return self.close_lookbehind(frame);
         }
         let closer = if frame.kind == Kind::Ahead {
-            Piece::new(")", "")
+            Piece::mark(")", "")
         } else {
-            Piece::same(")")
+            Piece::mark(")", ")")
         };
+        let edge = frame.kind == Kind::Ahead && self.edge(&frame);
         self.out.push(closer);
         let mut whole = join(&self.out[frame.out_start..]);
+        self.exact &= frame.kind != Kind::Atomic;
+        if let Some(group) = frame.group {
+            self.bodies.push((group, whole.hir.clone()));
+        }
         if frame.kind == Kind::Ahead {
             whole.regular.clear();
+            whole.hir = self.around(edge, false);
             self.out.truncate(frame.out_start);
             self.out.push(whole);
             self.atom_start = Some(frame.out_start);
@@ -745,13 +851,38 @@ impl Translator {
             }
         }
         let opener = if frame.negative { "(?<!" } else { "(?<=" };
-        let body = join(&self.out[frame.out_start + 1..]).text;
-        let text = format!("{opener}{body})");
+        let body = join(&self.out[frame.out_start + 1..]);
+        let text = format!("{opener}{})", body.text);
+        let edge = self.edge(&frame);
+        let hir = self.around(edge, true);
         self.out.truncate(frame.out_start);
-        self.out.push(Piece::assertion(text));
+        self.out.push(Piece::assertion(text, hir));
         self.atom_start = None;
         self.repeatable = false;
         Ok(())
+    }
+
+    /// Whether a lookaround about to close wants no word character there and
+    /// nothing else: it is `(?<!\w)` or `(?!\w)`.
+    fn edge(&self, frame: &Frame) -> bool {
+        let word = self.class_piece(&self.word_class()).text;
+        let body = &self.out[frame.out_start + 1..];
+        frame.negative && matches!(body, [only] if only.text == word)
+    }
+
+    /// What a lookaround adds to `Translated::hir`: the `edge` of a word, or
+    /// else nothing.
+    fn around(&mut self, edge: bool, behind: bool) -> Hir {
+        if edge {
+            return Hir::look(match (behind, self.mode.unicode) {
+                (true, true) => Look::WordStartHalfUnicode,
+                (true, false) => Look::WordStartHalfAscii,
+                (false, true) => Look::WordEndHalfUnicode,
+                (false, false) => Look::WordEndHalfAscii,
+            });
+        }
+        self.exact = false;
+        Hir::empty()
     }
 
     fn quantifier(&mut self, op: char) -> Result<(), PcreError> {
@@ -802,7 +933,8 @@ impl Translator {
         }
         let mut body = join(&self.out[start..]);
         if self.out.len() - start > 1 {
-            body = Piece::new(format!("(?:{})", body.text), format!("({})", body.regular));
+            body.text = format!("(?:{})", body.text);
+            body.regular = format!("({})", body.regular);
         }
         let width = self.atom_width;
         let frame = self.stack.last_mut().expect("the outermost frame");
@@ -825,8 +957,18 @@ impl Translator {
             Some('?') => format!("{}{token}?", body.text),
             _ => format!("{}{token}", body.text),
         };
+        // PCRE2 leaves a loop at a turn that takes nothing, whichever way of
+        // the body that was; a regular search tries the ways left first.
+        let takes_nothing = body.hir.properties().minimum_len() == Some(0);
+        self.exact &= suffix != Some('+') && (high.is_some() || !takes_nothing);
+        let hir = Hir::repetition(Repetition {
+            min: low as u32,
+            max: high.map(|high| high as u32),
+            greedy: suffix != Some('?'),
+            sub: Box::new(body.hir),
+        });
         self.out.truncate(start);
-        self.out.push(Piece::new(text, regular));
+        self.out.push(Piece::new(text, regular, hir));
         self.quantified = true;
         self.atom_width = (least, most);
         Ok(())
@@ -909,31 +1051,40 @@ impl Translator {
             'E' => return Ok(()),
             'K' => return self.keep(),
             'G' => {
-                self.assertion("\\G".to_string());
+                self.tied = true;
+                self.assertion("\\G", None);
                 return Ok(());
             }
             'X' | 'C' => return Err(self.fail(unsupported(&format!("\\{ch}")), Some(start))),
             'R' => {
                 let class = self.class_piece(&CharSet::of(NEWLINE_SEQUENCE));
                 let text = format!("(?>\\r\\n|{})", class.text);
-                self.atom(Piece::new(text, "..?"), (1, Some(2)));
+                let hir = Hir::alternation(vec![Hir::literal(*b"\r\n"), class.hir]);
+                self.exact = false;
+                self.atom(Piece::new(text, "..?", hir), (1, Some(2)));
                 return Ok(());
             }
             'b' | 'B' => {
                 let text = self.boundary(ch == 'b');
-                self.assertion(text);
+                let look = match (ch == 'b', self.mode.unicode) {
+                    (true, true) => Look::WordUnicode,
+                    (true, false) => Look::WordAscii,
+                    (false, true) => Look::WordUnicodeNegate,
+                    (false, false) => Look::WordAsciiNegate,
+                };
+                self.assertion(text, Some(look));
                 return Ok(());
             }
             'A' => {
-                self.assertion("\\A".to_string());
+                self.assertion("\\A", Some(Look::Start));
                 return Ok(());
             }
             'z' => {
-                self.assertion("\\z".to_string());
+                self.assertion("\\z", Some(Look::End));
                 return Ok(());
             }
             'Z' => {
-                self.assertion("(?=\\n?\\z)".to_string());
+                self.assertion(LAST_END, self.last_end());
                 return Ok(());
             }
             'N' if self.peek(0) == Some('{') => return self.named_char(),
@@ -983,9 +1134,7 @@ impl Translator {
         {
             return Err(self.fail(KEEP_IN_LOOKAROUND, Some(self.src.len())));
         }
-        self.out.push(Piece::assertion("\\K"));
-        self.atom_start = None;
-        self.repeatable = false;
+        self.assertion("\\K", None);
         Ok(())
     }
 
@@ -1101,20 +1250,49 @@ impl Translator {
         } else {
             format!("(?:\\{number})")
         };
-        self.atom(Piece::new(text, self.widened()), (0, None));
+        let hir = self.copied(number);
+        self.atom(Piece::new(text, self.widened(), hir), (0, None));
         self.backrefs.push((number, offset));
     }
 
+    /// What stands for a back-reference in `Translated::hir`: a copy of its
+    /// group, or any text for one that is large or still open.
+    fn copied(&mut self, number: usize) -> Hir {
+        self.exact = false;
+        let mut room = COPIED;
+        self.bodies
+            .iter()
+            .find(|(group, _)| *group == number)
+            .and_then(|(_, body)| copy(body, self.flags.i, &mut room))
+            .unwrap_or_else(|| {
+                let any = if self.mode.bytes {
+                    CharSet::of(&[(0, 0xFF)])
+                } else {
+                    charset::all()
+                };
+                Hir::repetition(Repetition {
+                    min: 0,
+                    max: None,
+                    greedy: true,
+                    sub: Box::new(any.hir(self.mode.bytes)),
+                })
+            })
+    }
+
     fn named_backref(&mut self, name: &str, at: usize) -> Result<(), PcreError> {
-        if !self.names.iter().any(|n| n == name) && !self.all_names.iter().any(|n| n == name) {
+        let known = self.names.iter().find(|(each, _)| each == name);
+        if known.is_none() && !self.all_names.iter().any(|n| n == name) {
             return Err(self.fail(NO_SUBPATTERN, Some(at)));
         }
+        // No group has the number 0, so a name not met yet copies none.
+        let number = known.map_or(0, |(_, number)| *number);
         let text = if self.flags.i {
             format!("(?i:\\k<{name}>)")
         } else {
             format!("\\k<{name}>")
         };
-        self.atom(Piece::new(text, self.widened()), (0, None));
+        let hir = self.copied(number);
+        self.atom(Piece::new(text, self.widened(), hir), (0, None));
         Ok(())
     }
 
@@ -1458,7 +1636,7 @@ impl Translator {
 
     /// `\b` (`word`) or `\B` over the dialect's word class.
     fn boundary(&self, word: bool) -> String {
-        if self.mode.bytes || (word && !self.mode.unicode) {
+        if self.mode.bytes {
             return if word { "(?-u:\\b)" } else { "(?-u:\\B)" }.to_string();
         }
         let w = self.class_piece(&self.word_class()).text;
@@ -1498,11 +1676,12 @@ impl Translator {
             cs.intersect(&charset::all())
         };
         self.nul.set(self.nul.get() || cs.contains(0));
+        let hir = cs.hir(self.mode.bytes);
         if let Some(single) = cs.single() {
-            return Piece::new(self.char_text(single), ere_char(single));
+            return Piece::new(self.char_text(single), ere_char(single), hir);
         }
         if cs.is_empty() {
-            return Piece::new("(*FAIL)", "");
+            return Piece::new("(*FAIL)", "", hir);
         }
         let mut text = String::from("[");
         for &(low, high) in cs.ranges() {
@@ -1516,7 +1695,7 @@ impl Translator {
         if self.mode.bytes {
             text = format!("(?-u:{text})");
         }
-        Piece::new(text, ".")
+        Piece::new(text, ".", hir)
     }
 }
 

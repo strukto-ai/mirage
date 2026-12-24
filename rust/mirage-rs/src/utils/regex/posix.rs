@@ -3,6 +3,8 @@ use regex_automata::{Anchored, Input};
 use regex_syntax::hir::{Class as HirClass, Hir, HirKind};
 
 use super::backtrack::{Program, Scratch, Shape, unit_at};
+use super::class::word_char;
+use super::counted::{End, Reading};
 use super::hir::Lower;
 use super::parse::{self, Ast, Dialect, Unit};
 use super::search::Automata;
@@ -146,11 +148,10 @@ impl Posix {
             Some(_) if !backrefs => Some(Program::new(ast, options.word, false, shape)?),
             _ => None,
         };
-        // The automata know ASCII's word characters only, match a stray
-        // byte inside a character, and read an anchor by the subject alone.
+        // The automata match a stray byte inside a character, and read an
+        // anchor by the subject alone.
         let (automata, run) = if backrefs
-            || (options.utf8
-                && (has_raw_byte(ast) || (unicode_words && (options.word || ast.has_word_look()))))
+            || (options.utf8 && has_raw_byte(ast))
             || (shape.consumed_newlines && !ast.anchors_at_edges())
         {
             (None, None)
@@ -162,11 +163,19 @@ impl Posix {
                 multiline: options.multiline,
                 nul_lines,
                 dot_skips_nul: shape.dot_skips_nul,
+                unicode_words,
             };
             let hir = lower.pattern(ast, options.word, false);
             let run = Run::of(&hir, options.utf8);
             (
-                Some(Automata::new(&hir, if nul_lines { 0 } else { b'\n' })?),
+                Some(Automata::new(
+                    &hir,
+                    Reading {
+                        terminator: if nul_lines { 0 } else { b'\n' },
+                        text: options.utf8,
+                        word: unicode_words.then_some(word_char),
+                    },
+                )?),
                 run,
             )
         };
@@ -205,6 +214,9 @@ impl Posix {
         self.paused = None;
         self.scratch.forget();
         self.scratch.trim();
+        if let Some(automata) = &mut self.automata {
+            automata.release();
+        }
     }
 
     /// Whether `call` is the one that ran out of steps; any other starts
@@ -246,15 +258,11 @@ impl Posix {
             return found;
         }
         if let Some(automata) = &mut self.automata {
-            match automata.find(hay, at, self.utf8, budget) {
-                Ok(found) => {
-                    if found == Step::Paused {
-                        self.paused = Some(call);
-                    }
-                    return found;
-                }
-                Err(()) => self.automata = None,
+            let found = automata.find(hay, at, end, End::Longest, budget);
+            if found == Step::Paused {
+                self.paused = Some(call);
             }
+            return found;
         }
         let found = self
             .program
@@ -293,6 +301,9 @@ impl Posix {
                 Step::Paused => return Step::Paused,
             },
         };
+        if self.groups == 0 {
+            return Step::Done(Some(vec![Some((start, stop))]));
+        }
         let registers = match self.program.captures(
             hay,
             0,
@@ -424,14 +435,8 @@ impl Posix {
         resume: bool,
         budget: &mut u64,
     ) -> Step<Option<usize>> {
-        if let Some(automaton) = &mut self.automata {
-            if let Ok(found) = automaton.anchored(hay, at, budget) {
-                return found;
-            }
-            self.automata = None;
-            return self
-                .program
-                .longest_from(hay, at, false, &mut self.scratch, budget);
+        if let Some(automata) = &mut self.automata {
+            return automata.anchored(hay, at, budget);
         }
         self.program
             .longest_from(hay, at, resume, &mut self.scratch, budget)
@@ -459,13 +464,7 @@ impl Posix {
                     }
                     literal.find(hay, budget).map(|found| found.is_some())
                 }
-                (None, Some(automata)) => match automata.test(hay, budget) {
-                    Ok(found) => found,
-                    Err(()) => {
-                        self.automata = None;
-                        return self.extent(hay, 0, budget).map(|found| found.is_some());
-                    }
-                },
+                (None, Some(automata)) => automata.test(hay, budget),
                 (None, None) => {
                     return self.extent(hay, 0, budget).map(|found| found.is_some());
                 }
@@ -969,7 +968,7 @@ fn printable(ast: &Ast) -> bool {
 /// when there is no automaton or it gives up.
 fn first_bytes(automata: &mut Option<Automata>) -> [bool; 256] {
     let mut set = [true; 256];
-    let Some((dfa, cache)) = automata.as_mut().and_then(|a| a.longest.as_mut()) else {
+    let Some((dfa, cache)) = automata.as_mut().and_then(Automata::longest) else {
         return set;
     };
     for byte in 0..=u8::MAX {
@@ -1017,7 +1016,8 @@ pub(crate) fn needles(asts: &[&Ast], fold: bool, utf8: bool) -> Option<Vec<Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::regex::unbounded;
+    use crate::utils::dice::Dice;
+    use crate::utils::regex::{splits_char, unbounded};
 
     fn compile(pattern: &str, extended: bool, flags: &str) -> Posix {
         let options = Options {
@@ -1215,11 +1215,80 @@ mod tests {
         assert!(turns < 2000, "{turns} turns");
     }
 
+    /// Whatever a pattern is made of, a search answers as the backtracker
+    /// does alone, with one step at a time as with all at once.
+    #[test]
+    fn any_pattern_answers_as_the_backtracker_does() {
+        let mut dice = Dice(2895);
+        let (mut automata, mut found) = (0, 0);
+        for _ in 0..200 {
+            let pattern = dice.extended(2);
+            let flags = dice.pick(&["", "u", "u", "ui", "i", "w", "uw", "m", "um"]);
+            let options = Options {
+                extended: true,
+                dialect: dice.pick(&[Dialect::Sed, Dialect::Posix, Dialect::Awk]),
+                ignore_case: flags.contains('i'),
+                utf8: flags.contains('u'),
+                multiline: flags.contains('m'),
+                word: flags.contains('w'),
+            };
+            let mut regex = Posix::compile(pattern.as_bytes(), &options).unwrap();
+            automata += usize::from(regex.automata.is_some());
+            let mut alone = Posix::compile(pattern.as_bytes(), &options).unwrap();
+            alone.automata = None;
+            alone.literal = None;
+            alone.run = None;
+            let units: &[&[u8]] = &[
+                b"a",
+                b"b",
+                "é".as_bytes(),
+                b" ",
+                b"a",
+                "É".as_bytes(),
+                b"\n",
+                b"-",
+                b"\xff",
+            ];
+            for _ in 0..3 {
+                let hay = dice.text(units, 9);
+                let told = format!("{pattern} -{flags} over {}", hay.escape_ascii());
+                for at in 0..=hay.len() {
+                    if options.utf8 && splits_char(&hay, at) {
+                        continue;
+                    }
+                    let want = search(&mut alone, &hay, at);
+                    found += usize::from(want.is_some());
+                    let (got, _) = stepped(|budget| regex.search(&hay, at, budget));
+                    assert_eq!(got, want, "{told} from {at}");
+                    assert_eq!(search(&mut regex, &hay, at), want, "{told} from {at}");
+                }
+                let want = test(&mut alone, &hay);
+                let (got, _) = stepped(|budget| regex.test(&hay, budget));
+                assert_eq!(got, want, "test {told}");
+                let mut walk = Walk::default();
+                let mut got = Vec::new();
+                while let (Some(spans), _) = stepped(|budget| regex.next(&hay, &mut walk, budget)) {
+                    got.push(spans);
+                }
+                assert_eq!(got, all(&mut alone, &hay), "every match, {told}");
+            }
+        }
+        assert!(automata > 150 && found > 1000, "{automata} {found}");
+    }
+
     #[test]
     fn a_search_without_automata_takes_time_in_proportion_to_the_text() {
-        // `\b` under UTF-8 turns the automata off; every split of the `a`s
-        // into `a` and `aa` reaches the same states.
-        let mut regex = compile("\\b(a|aa)*", true, "u");
+        // A byte that is no character's turns the automata off under UTF-8;
+        // every split of the `a`s into `a` and `aa` reaches the same states.
+        let options = Options {
+            extended: true,
+            dialect: Dialect::Sed,
+            ignore_case: false,
+            utf8: true,
+            multiline: false,
+            word: false,
+        };
+        let mut regex = Posix::compile(b"(a|aa)*\xff?", &options).unwrap();
         assert!(regex.automata.is_none());
         let subject = format!("{}!", "a".repeat(5000));
         let spans = search(&mut regex, subject.as_bytes(), 0).expect("matches");

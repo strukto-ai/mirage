@@ -20,7 +20,7 @@ import { posixRegex } from '../../../../rs/regex.ts'
 import { makeArray } from '../../../../shell/array.ts'
 import { byteView, textView, utf8Locale } from '../../../../shell/bytes.ts'
 import { ArithError, ReadonlyVariableError } from '../../../../shell/errors.ts'
-import { fnmatch } from '../../../../utils/fnmatch.ts'
+import { fnmatchAsync } from '../../../../utils/fnmatch.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { seedVar, sessionArith, visibleEnv } from '../../../session/state.ts'
 import { FILE_PAIR_BINARY, INT_COMPARATORS } from './constants.ts'
@@ -123,7 +123,8 @@ async function evalCondBinary(
   // wholly-literal pattern matches exactly itself.
   if (node.op === '=' || node.op === '==' || node.op === '!=') {
     const nocase = ctx.session.shopts.nocasematch ?? false
-    return fnmatch(node.left, node.right, true, false, nocase) !== (node.op === '!=')
+    const matched = await fnmatchAsync(node.left, node.right, true, nocase, ctx.signal)
+    return matched !== (node.op === '!=')
   }
   if (node.op === '<') return compareCodePoints(node.left, node.right) < 0
   if (node.op === '>') return compareCodePoints(node.left, node.right) > 0

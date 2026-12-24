@@ -6,7 +6,9 @@
 use std::sync::OnceLock;
 
 use regex_syntax::ParserBuilder;
-use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, HirKind};
+use regex_syntax::hir::{
+    Class, ClassBytes, ClassBytesRange, ClassUnicode, ClassUnicodeRange, Hir, HirKind,
+};
 
 pub(crate) const MAX_CODE_POINT: u32 = 0x10FFFF;
 const SURROGATES: (u32, u32) = (0xD800, 0xDFFF);
@@ -124,6 +126,20 @@ impl CharSet {
             let high = char::from_u32(high).or_else(|| char::from_u32(SURROGATES.0 - 1))?;
             (low <= high).then(|| ClassUnicodeRange::new(low, high))
         }))
+    }
+
+    /// The set as an expression for one character, or in `bytes` one byte.
+    pub(crate) fn hir(&self, bytes: bool) -> Hir {
+        Hir::class(if bytes {
+            Class::Bytes(ClassBytes::new(self.ranges.iter().filter_map(
+                |&(low, high)| {
+                    let low = u8::try_from(low).ok()?;
+                    Some(ClassBytesRange::new(low, high.min(0xFF) as u8))
+                },
+            )))
+        } else {
+            Class::Unicode(self.to_class())
+        })
     }
 
     fn from_class(class: &ClassUnicode) -> CharSet {

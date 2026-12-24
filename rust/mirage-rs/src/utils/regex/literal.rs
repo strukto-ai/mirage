@@ -105,11 +105,6 @@ impl Anchor {
 }
 
 impl Literal {
-    pub(crate) fn perl(compiled: &crate::utils::pcre::Pcre) -> Option<Box<Self>> {
-        let literal = Self::new(&compiled.counted_hir()?)?;
-        literal.plain().is_none().then(|| Box::new(literal))
-    }
-
     pub(crate) fn new(hir: &Hir) -> Option<Self> {
         let parts = match hir.kind() {
             HirKind::Literal(_) => std::slice::from_ref(hir),

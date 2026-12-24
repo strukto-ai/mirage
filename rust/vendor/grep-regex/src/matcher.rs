@@ -97,7 +97,7 @@ impl LiteralFilters {
     /// suffixes make a filter, the required literals are the inner ones
     /// grep-regex finds candidate lines by, each at least two bytes: a lone
     /// byte on most lines costs each line a search of its own.
-    fn new(hir: &Hir, limit: usize, lines: bool) -> Self {
+    pub fn new(hir: &Hir, limit: usize, lines: bool) -> Self {
         let prefix = Self::extract(hir, ExtractKind::Prefix);
         let suffix = Self::extract(hir, ExtractKind::Suffix);
         let mut remaining = limit.min(64 * 1024);

@@ -47,6 +47,24 @@ it('a test reads links on the workspace clock', async () => {
   expect(seenClocks.every((c) => c === clock)).toBe(true)
 })
 
+it.each([
+  ['[[ $x == *zzz* ]]', 1],
+  ['[[ $x == *ZZZ ]]', 1],
+  ['[[ $x != *zzz* ]]', 0],
+  ['[[ $x == a*+(b) ]]', 0],
+  ['[[ $x =~ a{0,3000}b$ ]]', 0],
+  ['shopt -s nocasematch; [[ $x == A*B ]]', 0],
+  ['case $x in *zzz*) false;; a*b) true;; esac', 0],
+])('matches a long value whole: %s', async (test, exitCode) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const line = `printf -v x '%0100000d' 0; x=\${x//0/a}b; ${test}`
+    expect((await ws.shell(line)).exitCode).toBe(exitCode)
+  } finally {
+    await ws.close()
+  }
+})
+
 // Outputs from GNU bash 5.2 (debian:stable-slim) run as an unprivileged
 // user, each line in a fresh directory after a chmod that makes its
 // refusals; here the mount refuses the same calls instead. Mirrors test_test.py.

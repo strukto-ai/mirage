@@ -779,6 +779,123 @@
         "o",
         "E"
       ]
+    },
+    {
+      "id": "grep_o_wide_counts_around_literal",
+      "seq": 28160010,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '%0400d NEEDLE %0100d\\n' 0 0 | LC_ALL=C.UTF-8 grep -oE '.{0,300}NEEDLE.{0,60}' | wc -c",
+      "expect": {
+        "exit": 0,
+        "stdout": "367\n",
+        "stderr": ""
+      },
+      "flags": [
+        "o",
+        "E"
+      ]
+    },
+    {
+      "id": "grep_o_wide_word_count_is_not_too_big",
+      "seq": 28160011,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'x é_12NEEDLE %0300dNEEDLE\\n' 0 | LC_ALL=C.UTF-8 grep -oE '\\w{0,250}NEEDLE' | wc -lc",
+      "expect": {
+        "exit": 0,
+        "stdout": "      2     269\n",
+        "stderr": ""
+      },
+      "flags": [
+        "o",
+        "E"
+      ]
+    },
+    {
+      "id": "grep_o_counts_around_uneven_literals",
+      "seq": 28160012,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "for i in $(seq 1 60); do printf '%0*dwallet' $((i * 37 % 251)) 0; done | LC_ALL=C.UTF-8 grep -oE '.{0,90}(NEEDLE|wallet|commitment).{0,90}' | while read -r m; do printf '%s ' ${#m}; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "133 186 154 186 186 153 125 162 186 186 177 133 170 186 186 97 104 141 178 186 186 113 112 149 186 186 138 120 157 186 186 162 128 165 186 186 186 136 173 186 186 103 107 144 181 96 ",
+        "stderr": ""
+      },
+      "flags": [
+        "o",
+        "E"
+      ]
     }
   ]
 }
