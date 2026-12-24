@@ -21,13 +21,17 @@ const WORK: usize = 2048;
 /// The tokens of a pattern without groups that count as one step of `WORK`.
 const TOKENS: usize = 32;
 
+/// The steps of reading a pattern that take about as long as passing a unit
+/// of a text.
+const READS: usize = 16;
+
 pub(crate) struct CompiledGlob {
     program: Program,
     flat: Option<Flat>,
 }
 
-fn compiled(pattern: Vec<u32>, extglob: bool, nocase: bool) -> Program {
-    let mut compiler = Compiler::new(pattern, Dialect::Shell, extglob, nocase);
+fn compiled(pattern: Vec<u32>) -> Program {
+    let mut compiler = Compiler::new(pattern, Dialect::Shell, false, false);
     while !compiler.done() {
         compiler.step();
     }
@@ -35,19 +39,30 @@ fn compiled(pattern: Vec<u32>, extglob: bool, nocase: bool) -> Program {
 }
 
 /// A shell pattern as what its stars part; None for one with an extglob
-/// group.
-pub(crate) fn segments(
+/// group. Reading one of nothing but `[` takes a step for each pair of them.
+pub(crate) async fn segments<P, E>(
     pattern: &[u32],
     extglob: bool,
     nocase: bool,
     utf8: bool,
-) -> Option<Segments> {
-    Segments::new(&compiled(pattern.to_vec(), extglob, nocase), utf8)
+    pace: &mut Pace<'_, P>,
+) -> Result<Option<Segments>, E>
+where
+    P: AsyncFnMut() -> Result<(), E>,
+{
+    let mut compiler = Compiler::new(pattern.to_vec(), Dialect::Shell, extglob, nocase);
+    while !compiler.done() {
+        for _ in 0..READS {
+            compiler.step();
+        }
+        pace.spend(1).await?;
+    }
+    Ok(Segments::new(&compiler.program, utf8))
 }
 
 impl CompiledGlob {
     pub(crate) fn new(pattern: Vec<u32>) -> Self {
-        let program = compiled(pattern, false, false);
+        let program = compiled(pattern);
         let flat = Flat::new(&program);
         Self { program, flat }
     }

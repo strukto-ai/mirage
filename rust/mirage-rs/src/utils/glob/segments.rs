@@ -169,6 +169,7 @@ impl Run {
             loop {
                 let edge = text.bytes.len().min(at + WINDOW + width);
                 if let Some(found) = plain.0.find(&text.bytes[at..edge]) {
+                    pace.spend(self.tokens.len()).await?;
                     return Ok(Some((at + found, at + found + width)));
                 }
                 if edge == text.bytes.len() {
@@ -180,6 +181,7 @@ impl Run {
         }
         loop {
             if let Some(end) = self.after(text, at) {
+                pace.spend(self.tokens.len()).await?;
                 return Ok(Some((at, end)));
             }
             let Some((_, width)) = text.unit(at) else {
@@ -207,6 +209,7 @@ impl Run {
             loop {
                 let start = floor.max(end.saturating_sub(WINDOW + width));
                 if let Some(found) = plain.1.rfind(&text.bytes[start..end]) {
+                    pace.spend(self.tokens.len()).await?;
                     return Ok(Some((start + found, start + found + width)));
                 }
                 if start == floor {
@@ -218,6 +221,7 @@ impl Run {
         }
         while end >= floor {
             if let Some(start) = self.before(text, end) {
+                pace.spend(self.tokens.len()).await?;
                 return Ok((start >= floor).then_some((start, end)));
             }
             let Some((_, width)) = text.unit_before(end) else {

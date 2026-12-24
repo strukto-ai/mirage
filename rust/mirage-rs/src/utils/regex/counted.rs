@@ -15,9 +15,9 @@ use crate::utils::width::in_ranges;
 /// The most instructions a pattern may take.
 const SIZE_LIMIT: usize = 1 << 18;
 
-/// The most matches in progress the counts of a pattern may hold together,
-/// two words each.
-const COUNTED: usize = 1 << 22;
+/// The most matches in progress the counts of a pattern may hold together:
+/// two words each, in queues that double as they grow, no more than 64 MiB.
+const COUNTED: usize = 1 << 21;
 
 /// What stands for a byte that is no part of a character, which no pattern
 /// that reads characters matches.
@@ -1277,7 +1277,7 @@ mod tests {
     fn a_pattern_past_the_limit_or_of_two_minds_is_left_to_another_engine() {
         assert!(Counted::new(&parse("(ab|cd){0,60000}"), BYTES).is_none());
         assert!(Counted::new(&parse("(a{0,32767}b){200}"), BYTES).is_none());
-        assert!(Counted::new(&parse("(a{0,32767}b){100}"), BYTES).is_some());
+        assert!(Counted::new(&parse("(a{0,32767}b){60}"), BYTES).is_some());
         assert!(Counted::new(&parse(r"[aé](?-u:\xff)"), BYTES).is_none());
         assert!(Counted::new(&parse(r"a(?-u:\xff)"), BYTES).is_some());
     }

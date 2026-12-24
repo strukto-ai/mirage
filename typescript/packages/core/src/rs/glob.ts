@@ -25,8 +25,6 @@ const finalizer = new FinalizationRegistry<OpenStream>((stream) => {
 const decoder = new TextDecoder()
 const CHUNK = 4096
 const CACHE_SIZE = 256
-// The longest name one Wasm call compares while the event loop waits.
-const LONG = 1 << 16
 const scratch = new Uint8Array(4 * CHUNK)
 
 interface Operation {
@@ -166,8 +164,8 @@ export class Glob {
  */
 export class GlobMatcher {
   private readonly stream: MovableStream
-  private readonly literal: string | null
-  private readonly long: (signal?: AbortSignal) => Glob
+  /** The text a pattern stands for alone, null for one that is not plain. */
+  readonly literal: string | null
 
   constructor(
     pattern: string,
@@ -176,7 +174,6 @@ export class GlobMatcher {
     dialect: Dialect = 'shell',
     nocase = false,
   ) {
-    this.long = (signal) => new Glob(pattern, extglob, period, dialect, signal, nocase)
     this.stream = new MovableStream('glob', config(pattern, extglob, period, dialect, nocase))
     const stream = this.stream.live
     stream.begin({ kind: 'literal' })
@@ -187,18 +184,6 @@ export class GlobMatcher {
   matches(name: string): boolean {
     if (this.literal !== null) return name === this.literal
     return this.stream.live.test(encoded(name, true))
-  }
-
-  /** `matches`, yielding while a long name is compared. */
-  async matchesAsync(name: string, signal?: AbortSignal): Promise<boolean> {
-    if (this.literal !== null || name.length <= LONG) return this.matches(name)
-    // A stream of its own: a line aborted midway leaves it part read.
-    const glob = this.long(signal)
-    try {
-      return await glob.matchesAsync(name)
-    } finally {
-      glob.close()
-    }
   }
 }
 

@@ -49,6 +49,7 @@ const NAME_DUPLICATE: &str = "two named subpatterns have the same name (PCRE2_DU
 const COMMENT_UNTERMINATED: &str = "missing ) after (?# comment";
 const KEEP_IN_LOOKAROUND: &str =
     "\\K is not allowed in lookarounds (but see PCRE2_EXTRA_ALLOW_LOOKAROUND_BSK)";
+const TOO_DEEP: &str = "parentheses are too deeply nested";
 const NAMED_CHAR_UTF: &str = "\\N{U+dddd} is supported only in Unicode (UTF) mode";
 const CASE_ESCAPES: &str = "PCRE2 does not support \\F, \\L, \\l, \\N{name}, \\U, or \\u";
 const ESCAPE_IN_CLASS: &str = "escape sequence is invalid in character class";
@@ -57,6 +58,9 @@ const G_SYNTAX: &str =
 const K_SYNTAX: &str = "\\k is not followed by a braced, angle-bracketed, or quoted name";
 
 const FLAG_LETTERS: &str = "imnsxJU";
+
+/// PCRE2's default limit on groups inside one another.
+const NESTED: usize = 250;
 
 /// The most nodes a back-reference's copy of its group holds.
 const COPIED: usize = 1 << 10;
@@ -577,7 +581,7 @@ impl Translator {
         self.pos += 1;
         if self.peek(0) != Some('?') {
             if self.flags.n {
-                self.push(start, Piece::mark("(?:", "("), Kind::Group, false);
+                self.push(start, Piece::mark("(?:", "("), Kind::Group, false)?;
             } else {
                 self.capture(start, None)?;
             }
@@ -592,13 +596,13 @@ impl Translator {
             self.pos += 2;
             let negative = next == Some('!');
             let opener = if negative { "(?<!" } else { "(?<=" };
-            self.push(start, Piece::mark(opener, ""), Kind::Behind, negative);
+            self.push(start, Piece::mark(opener, ""), Kind::Behind, negative)?;
             return Ok(());
         }
         if ch == '=' || ch == '!' {
             self.pos += 1;
             let opener = if ch == '!' { "(?!" } else { "(?=" };
-            self.push(start, Piece::mark(opener, ""), Kind::Ahead, ch == '!');
+            self.push(start, Piece::mark(opener, ""), Kind::Ahead, ch == '!')?;
             return Ok(());
         }
         if ch == '<' || ch == '\'' || (ch == 'P' && next == Some('<')) {
@@ -610,12 +614,12 @@ impl Translator {
         match ch {
             ':' => {
                 self.pos += 1;
-                self.push(start, Piece::mark("(?:", "("), Kind::Group, false);
+                self.push(start, Piece::mark("(?:", "("), Kind::Group, false)?;
                 return Ok(());
             }
             '>' => {
                 self.pos += 1;
-                self.push(start, Piece::mark("(?>", "("), Kind::Atomic, false);
+                self.push(start, Piece::mark("(?>", "("), Kind::Atomic, false)?;
                 return Ok(());
             }
             '#' => {
@@ -698,7 +702,7 @@ impl Translator {
             }
             None => "(".to_string(),
         };
-        self.push(start, Piece::mark(opener, "("), Kind::Group, false);
+        self.push(start, Piece::mark(opener, "("), Kind::Group, false)?;
         if let Some(frame) = self.stack.last_mut() {
             frame.group = Some(self.groups);
         }
@@ -725,13 +729,24 @@ impl Translator {
         Ok(self.slice(begin, end))
     }
 
-    fn push(&mut self, start: usize, opener: Piece, kind: Kind, negative: bool) {
+    /// Open a group. The stack holds the whole pattern too.
+    fn push(
+        &mut self,
+        start: usize,
+        opener: Piece,
+        kind: Kind,
+        negative: bool,
+    ) -> Result<(), PcreError> {
+        if self.stack.len() > NESTED {
+            return Err(self.fail(TOO_DEEP, None));
+        }
         let mut frame = Frame::new(start, self.out.len(), self.flags, kind, negative);
         self.out.push(opener);
         frame.branches.push(self.out.len());
         self.stack.push(frame);
         self.atom_start = None;
         self.repeatable = false;
+        Ok(())
     }
 
     fn inline_flags(&mut self, start: usize) -> Result<(), PcreError> {
@@ -776,7 +791,7 @@ impl Translator {
             }
         };
         if end == ':' {
-            self.push(start, Piece::mark("(?:", "("), Kind::Group, false);
+            self.push(start, Piece::mark("(?:", "("), Kind::Group, false)?;
         } else {
             self.atom_start = None;
             self.repeatable = false;
@@ -1975,6 +1990,20 @@ mod tests {
             err("(?|a)").0,
             "(?| branch reset is not supported in mirage"
         );
+    }
+
+    /// A deeper one would overflow the stack of what walks its groups.
+    #[test]
+    fn groups_nest_as_deep_as_pcre2_lets_them() {
+        for open in ["(", "(?:", "(?:x|y", "(?=", "(?<!", "(?>", "(?i:"] {
+            let nested = |depth: usize| format!("{}a{}", open.repeat(depth), ")".repeat(depth));
+            assert!(translate(&chars(&nested(NESTED)), Mode::default()).is_ok());
+            let opener = open.trim_end_matches("x|y").len();
+            let at = open.len() * NESTED + opener;
+            for depth in [NESTED + 1, 100_000] {
+                assert_eq!(err(&nested(depth)), (TOO_DEEP.into(), at), "{open}");
+            }
+        }
     }
 
     #[test]

@@ -15,7 +15,7 @@
 import json
 import threading
 from collections.abc import Iterator
-from functools import lru_cache, partial
+from functools import lru_cache
 from typing import Literal, TypeAlias, TypedDict, cast
 
 from mirage._rs import Stream
@@ -31,8 +31,6 @@ _Dialect: TypeAlias = Literal["shell", "python"]
 
 _CHUNK = 4096
 _CACHE_SIZE = 256
-# The longest name one native call compares while the event loop waits.
-_LONG = 1 << 16
 
 
 def _encoded(text: str) -> bytes:
@@ -179,31 +177,19 @@ class GlobMatcher:
         # A cached matcher answers every thread, and its test runs with the
         # GIL released: one test goes through the stream at a time.
         self._lock = threading.Lock()
-        self._long = partial(Glob, pattern, extglob, period, dialect, nocase)
         self._stream = Stream(
             "glob", _config(pattern, extglob, period, dialect, nocase)
         )
         self._stream.begin(b'{"kind":"literal"}')
         literal = _reply(self._stream)
-        self._literal = None if literal is None else _text(literal)
+        self.literal = None if literal is None else _text(literal)
 
     def matches(self, name: str) -> bool:
-        if self._literal is not None:
-            return name == self._literal
+        if self.literal is not None:
+            return name == self.literal
         data = _encoded(name)
         with self._lock:
             return self._stream.test(data)
-
-    async def matches_async(self, name: str) -> bool:
-        """``matches``, yielding while a long name is compared.
-
-        Args:
-            name (str): the name, or any text.
-        """
-        if self._literal is not None or len(name) <= _LONG:
-            return self.matches(name)
-        # A stream of its own: a line cancelled midway leaves it part read.
-        return await self._long().matches_async(name)
 
 
 @lru_cache(maxsize=_CACHE_SIZE)

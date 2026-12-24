@@ -54,7 +54,7 @@ it.each([
   ['[[ $x == a*+(b) ]]', 0],
   ['[[ $x =~ a{0,3000}b$ ]]', 0],
   ['shopt -s nocasematch; [[ $x == A*B ]]', 0],
-  ['case $x in *zzz*) false;; a*b) true;; esac', 0],
+  ['case $x in *zzz*) false;; a*b) true;; *) false;; esac', 0],
 ])('matches a long value whole: %s', async (test, exitCode) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

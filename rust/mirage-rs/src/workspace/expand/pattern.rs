@@ -44,6 +44,10 @@ const COMPILED_KEPT: usize = 16;
 /// is not kept, so what the shell keeps stays small.
 const FEED_UNITS: usize = 4096;
 
+/// The operation a kept matcher is at the start of, so none is left with
+/// what the last one read.
+const WHOLE: &[u8] = br#"{"kind":"matches"}"#;
+
 /// What a compiled pattern was read with: extglob, and the locale.
 type Reading = (bool, bool);
 
@@ -61,8 +65,14 @@ thread_local! {
     static COMPILED: RefCell<Vec<(Pattern, Reading, Compiled)>> = RefCell::default();
 }
 
-/// `pattern` compiled, by an operation before this one or now.
-fn lend(pattern: &Pattern, extglob: bool, utf8: bool) -> Option<Compiled> {
+/// `pattern` compiled, by an operation before this one or now, pausing on
+/// the way.
+async fn lend(
+    pattern: &Pattern,
+    extglob: bool,
+    utf8: bool,
+    pause: &mut impl AsyncFnMut() -> Result<(), Fault>,
+) -> Result<Option<Compiled>, Fault> {
     let reading = (extglob, utf8);
     let kept = COMPILED.with_borrow_mut(|kept| {
         let at = kept
@@ -71,10 +81,12 @@ fn lend(pattern: &Pattern, extglob: bool, utf8: bool) -> Option<Compiled> {
         Some(kept.remove(at).2)
     });
     if kept.is_some() {
-        return kept;
+        return Ok(kept);
     }
-    if let Some(segments) = glob::segments(&pattern.units, extglob, pattern.nocase, utf8) {
-        return Some(Compiled::Segments(Rc::new(segments)));
+    let pace = &mut Pace::new(pause);
+    let (units, nocase) = (&pattern.units, pattern.nocase);
+    if let Some(segments) = glob::segments(units, extglob, nocase, utf8, pace).await? {
+        return Ok(Some(Compiled::Segments(Rc::new(segments))));
     }
     let config = json!({
         "pattern": pattern.units,
@@ -82,9 +94,9 @@ fn lend(pattern: &Pattern, extglob: bool, utf8: bool) -> Option<Compiled> {
         "extglob": extglob,
         "operation": {"kind": "matches"},
     });
-    glob::open(config.to_string().as_bytes())
+    Ok(glob::open(config.to_string().as_bytes())
         .ok()
-        .map(Compiled::Groups)
+        .map(Compiled::Groups))
 }
 
 /// Keep a compiled pattern an operation finished with for the next that
@@ -101,12 +113,13 @@ fn keep(pattern: &Pattern, extglob: bool, utf8: bool, compiled: Compiled) {
 
 /// `pattern` as its stars part it, kept for the next that asks, or the
 /// matcher of one with an extglob group.
-fn segments(
+async fn segments(
     pattern: &Pattern,
     extglob: bool,
     utf8: bool,
-) -> Result<Rc<Segments>, Option<Box<dyn Stream>>> {
-    match lend(pattern, extglob, utf8) {
+    pause: &mut impl AsyncFnMut() -> Result<(), Fault>,
+) -> Result<Result<Rc<Segments>, Option<Box<dyn Stream>>>, Fault> {
+    Ok(match lend(pattern, extglob, utf8, pause).await? {
         Some(Compiled::Segments(segments)) => {
             let shared = Compiled::Segments(Rc::clone(&segments));
             keep(pattern, extglob, utf8, shared);
@@ -114,7 +127,7 @@ fn segments(
         }
         Some(Compiled::Groups(stream)) => Err(Some(stream)),
         None => Err(None),
-    }
+    })
 }
 
 /// Run one operation of an extglob pattern over `text` to its answer,
@@ -157,7 +170,7 @@ async fn ask(
         }
         pause().await?;
     }
-    if fed <= FEED_UNITS {
+    if fed <= FEED_UNITS && glob.begin(WHOLE).is_ok() {
         keep(pattern, extglob, text.utf8, Compiled::Groups(glob));
     }
     Ok(serde_json::from_slice(&out).unwrap_or(Json::Null))
@@ -204,7 +217,7 @@ pub async fn matches(
     pause: &mut impl AsyncFnMut() -> Result<(), Fault>,
 ) -> Result<bool, Fault> {
     let text = Text { bytes: value, utf8 };
-    match segments(pattern, extglob, utf8) {
+    match segments(pattern, extglob, utf8, pause).await? {
         Ok(segments) => segments.matches(text, &mut Pace::new(pause)).await,
         Err(stream) => {
             let whole = json!({"kind": "matches"});
@@ -230,7 +243,7 @@ pub async fn strip(
         return Ok(value.to_vec());
     }
     let text = Text { bytes: value, utf8 };
-    let at = match segments(pattern, extglob, utf8) {
+    let at = match segments(pattern, extglob, utf8, pause).await? {
         Ok(segments) => {
             let pace = &mut Pace::new(pause);
             if prefix {
@@ -334,7 +347,7 @@ pub async fn replace(
         cursor = end;
         replacement.render(&value[start..end], out, room)
     };
-    match segments(pattern, extglob, utf8) {
+    match segments(pattern, extglob, utf8, pause).await? {
         Ok(segments) => {
             let pace = &mut Pace::new(pause);
             let mut ahead = Ahead::default();
@@ -414,7 +427,7 @@ pub async fn recase(
     let case = Case::of(op);
     let every = op.len() == 2;
     let any = pattern.is_empty();
-    let mut matcher = lend(pattern, extglob, utf8);
+    let mut matcher = lend(pattern, extglob, utf8, pause).await?;
     let mut takes = |unit: u32| match &mut matcher {
         _ if any => true,
         Some(Compiled::Segments(segments)) => segments.takes(unit),
@@ -706,6 +719,44 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_matcher_forgets_what_it_read() {
+        let p = pattern("@(a|b)", "");
+        for last in ["strip", "replace", "matches", "recase"] {
+            match last {
+                "strip" => assert_eq!(strip(b"ax", &p, true, true, true, true), b"x"),
+                "replace" => {
+                    let none = &Replacement::default();
+                    let left = replace(b"ax", &p, none, true, None, true, true, None);
+                    assert_eq!(left.unwrap(), b"x");
+                }
+                "matches" => {
+                    let pause = &mut async || Ok(());
+                    assert!(run(matches(b"a", &p, true, true, pause)).unwrap());
+                }
+                _ => assert_eq!(recase("^^", b"xa", &p, true, true), b"xA"),
+            }
+            assert_eq!(recase("^", b"ab", &p, true, true), b"Ab", "after {last}");
+        }
+    }
+
+    /// Each `[` with no `]` is read to the end of the pattern.
+    #[test]
+    fn a_long_pattern_is_read_a_part_at_a_time() {
+        let p = pattern(&"[".repeat(3000), "");
+        // The second turn would find it compiled.
+        for refused in [true, false] {
+            let mut pauses = 0;
+            let pause = &mut async || {
+                pauses += 1;
+                if refused { Err(Fault::Memory) } else { Ok(()) }
+            };
+            let left = run(super::strip(b"abc", &p, true, true, false, true, pause));
+            assert_eq!(left.ok(), (!refused).then(|| b"abc".to_vec()));
+            assert!(if refused { pauses == 1 } else { pauses > 10 }, "{pauses}");
+        }
+    }
+
+    #[test]
     fn recases_matching_characters() {
         assert_eq!(
             recase("^", b"abc", &Pattern::default(), false, true),
@@ -776,8 +827,10 @@ mod tests {
             };
             let place = |index: &Json| Some(Offsets::new(text).of(index.as_u64()? as usize));
             let told = format!("{live} over {}, utf8 {utf8}", value.escape_ascii());
-            let segments = glob::segments(&p.units, false, p.nocase, utf8).expect("no group");
             let pause = &mut async || Ok::<(), Fault>(());
+            let pace = &mut Pace::new(pause);
+            let segments = run(glob::segments(&p.units, false, p.nocase, utf8, pace));
+            let segments = segments.unwrap().expect("no group");
             let whole = run(segments.matches(text, &mut Pace::new(pause))).unwrap();
             let want = grouped(json!({"kind": "matches"}));
             assert_eq!(Json::Bool(whole), want, "{told}");

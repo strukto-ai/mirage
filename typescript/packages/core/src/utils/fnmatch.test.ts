@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { fnmatch, fnmatchcase } from './fnmatch.ts'
+import { fnmatch, fnmatchAsync, fnmatchcase } from './fnmatch.ts'
 
 const NAMES = [
   '',
@@ -337,3 +337,33 @@ it.each(['[a--!]', '[a-!!]', '[a-^!]'])(
     expect(fnmatchcase('', pattern)).toBe(false)
   },
 )
+
+describe('fnmatchAsync', () => {
+  it.each([
+    ['*zzz*', 'zzz', false, true],
+    ['*zzz*', 'ZZZ', false, false],
+    ['*zzz*', 'ZZZ', true, true],
+    ['*+(z)', 'zz', false, true],
+    ['a*y', 'z', false, false],
+    ['?*', '\udcff', false, true],
+    ['*' + '[y-z]'.repeat(600), 'z'.repeat(600), false, true],
+    ['*' + 'a'.repeat(600) + 'b', '', false, false],
+  ])('answers for long text as for short text: %#', async (pattern, tail, nocase, expected) => {
+    for (const head of ['a', 'a'.repeat(100_000)]) {
+      expect(await fnmatchAsync(head + tail, pattern, true, nocase)).toBe(expected)
+    }
+  })
+
+  it.each([
+    ['a'.repeat(1_000_000), '*b*c'],
+    ['a'.repeat(20_000), '*' + 'a'.repeat(10_000) + 'b'],
+    ['abc', '['.repeat(3_000)],
+  ])('stops a match that takes long at an abort: %#', async (name, pattern) => {
+    const controller = new AbortController()
+    const matched = fnmatchAsync(name, pattern, false, false, controller.signal)
+    controller.abort()
+    await expect(matched).rejects.toMatchObject({ name: 'AbortError' })
+    expect(await fnmatchAsync('abc', '*b*c')).toBe(true)
+    expect(await fnmatchAsync(name, pattern)).toBe(false)
+  })
+})
