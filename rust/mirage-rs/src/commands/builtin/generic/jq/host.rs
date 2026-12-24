@@ -41,6 +41,8 @@ pub(crate) enum Request {
 /// `input` waits on, and what `debug` and `stderr` wrote since the host
 /// last took it, with its length in bytes.
 pub(crate) struct Host {
+    /// Set as each run starts, so the default, made again for every
+    /// document, need not allocate an empty object.
     pub(crate) env: Value,
     /// What `get_prog_origin` answers: the directory of the program's
     /// file, else the working directory.
