@@ -186,6 +186,55 @@ fn printing_prints_the_same_at_every_budget() {
     assert!(got.len() > 10, "{} frames", got.len());
 }
 
+/// A light output, which prints in one step, prints what jq's printer makes
+/// of its compact dump, on both sides of the weight that divides them.
+#[test]
+fn a_light_output_prints_as_the_printer_prints_it() {
+    let mut values = vec![
+        "null".to_string(),
+        "false".into(),
+        "-0".into(),
+        "1.000".into(),
+        "1E+2".into(),
+        "[]".into(),
+        "{}".into(),
+        r#""""#.into(),
+        r#""null""#.into(),
+        r#""a\u0000\u001f\"\\\n\u007fé😀""#.into(),
+        r#"{"b\n":[1.10,{"a":[]}],"a":{"é":"\u007f"}}"#.into(),
+    ];
+    for size in 60..68 {
+        values.push(serde_json::to_string(&vec![0; size]).unwrap());
+        values.push(serde_json::to_string(&"é".repeat(size * 32)).unwrap());
+        values.push(format!("{}1{}", "[".repeat(size), "]".repeat(size)));
+    }
+    for options in [
+        serde_json::json!({}),
+        serde_json::json!({ "compact": true }),
+        serde_json::json!({ "compact": true, "raw_output": true }),
+        serde_json::json!({ "compact": true, "raw_output": true, "join_output": true }),
+        serde_json::json!({ "compact": true, "raw_output": true, "seq": true }),
+        serde_json::json!({ "compact": true, "raw_output": true, "ascii_output": true }),
+        serde_json::json!({ "compact": true, "sort_keys": true }),
+    ] {
+        let config: super::format::Config = serde_json::from_value(options.clone()).unwrap();
+        for value in &values {
+            let mut printer =
+                super::eval::Formatting::begin(&config, parse_json(value).unwrap().dump());
+            assert!(printer.run(&mut u64::MAX.clone()).unwrap().is_ok());
+            let mut want = Vec::new();
+            printer.take(&mut want);
+            let falsy = matches!(value.as_str(), "null" | "false");
+            let (_, got) = printed(".", value, options.clone(), 1 << 16);
+            assert_eq!(
+                stdout(&got),
+                (String::from_utf8(want).unwrap(), falsy),
+                "{value} with {options}"
+            );
+        }
+    }
+}
+
 /// Every output ends with a print frame, even one that prints nothing.
 #[test]
 fn an_output_that_prints_nothing_still_sends_a_frame() {

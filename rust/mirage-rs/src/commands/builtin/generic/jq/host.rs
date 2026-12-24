@@ -5,7 +5,7 @@ use super::fault::Fault;
 use super::fault::fail;
 use super::meter::Limits;
 use super::meter::{self, Charge};
-use super::value::{Dumping, Object, Value};
+use super::value::{Dumping, Value};
 
 /// What the host answered the `input` builtin with: the next document,
 /// the end of the stream, or the reader's parse error.
@@ -62,7 +62,7 @@ pub(crate) struct Host {
 impl Default for Host {
     fn default() -> Self {
         Self {
-            env: Value::object(Object::default()),
+            env: Value::Null,
             origin: Value::Null,
             search_list: Value::Null,
             filename: Value::Null,

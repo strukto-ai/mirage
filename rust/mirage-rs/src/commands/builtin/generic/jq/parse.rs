@@ -57,6 +57,9 @@ fn number_leaf(text: &[u8]) -> Result<Leaf, &'static str> {
 /// Under values, the leaf a literal token held whole in `bytes`, at most
 /// [`LITERAL`] long, is, as `Token::step` reads it a byte at a time.
 fn literal_leaf(bytes: &[u8]) -> Result<Leaf, &'static str> {
+    if let Some(number) = Number::plain(bytes) {
+        return Ok(Leaf::Value(Value::Number(number)));
+    }
     if bytes.first() == Some(&b'\'') {
         return Err(QUOTED);
     }
@@ -181,8 +184,8 @@ impl Paths {
 enum Leaf {
     Null,
     Bool(bool),
-    Number(Bytes, usize),
-    String(Bytes),
+    Number(Box<Bytes>, usize),
+    String(Box<Bytes>),
     /// Under values: a string as it decodes.
     Text(String),
     /// Under values: a string read whole where an object's key goes, as
@@ -523,7 +526,10 @@ impl Token {
                 }
                 let length = effective.unwrap_or(self.bytes.len());
                 if !self.values {
-                    return Some(Ok(Leaf::Number(std::mem::take(&mut self.bytes), length)));
+                    return Some(Ok(Leaf::Number(
+                        Box::new(std::mem::take(&mut self.bytes)),
+                        length,
+                    )));
                 }
                 let first = self.bytes.run_at(0);
                 if length <= LITERAL && first.len() >= length {
@@ -571,7 +577,7 @@ impl Token {
                     }
                     document.push(b'"');
                     *budget -= 1;
-                    return Some(Ok(Leaf::String(Bytes::default())));
+                    return Some(Ok(Leaf::String(Box::default())));
                 }
                 if *phase == StringPhase::Quoted {
                     if *budget < 2 {
@@ -585,7 +591,7 @@ impl Token {
                     document.extend(&output);
                     *budget -= available - render_budget + output.len();
                     if finished {
-                        return Some(Ok(Leaf::String(Bytes::default())));
+                        return Some(Ok(Leaf::String(Box::default())));
                     }
                     if *budget == 0 {
                         return None;
@@ -706,7 +712,7 @@ impl Token {
                         }
                     }
                 } else if !*validate {
-                    return Some(Ok(Leaf::String(std::mem::take(decoded.blocks()))));
+                    return Some(Ok(Leaf::String(Box::new(std::mem::take(decoded.blocks())))));
                 } else if *phase == StringPhase::Validate {
                     self.at = 0;
                     if utf8.valid() {
@@ -1061,12 +1067,7 @@ impl Scanner {
         match open {
             Open::Items(start) => Value::array(self.items.drain(start..).collect()),
             Open::Fields(start, _) => {
-                let fields = self.fields.drain(start..);
-                let mut object = Object::with_capacity(fields.len());
-                for (key, value) in fields {
-                    object.insert(key, value);
-                }
-                Value::object(object)
+                Value::object(Object::small(self.fields.drain(start..).collect()))
             }
             Open::Array(items) => Value::Array(Arc::new(items)),
             Open::Object(fields, _) => Value::object(fields),
@@ -1109,7 +1110,7 @@ impl Scanner {
 
     fn discard_leaf(&mut self, leaf: Leaf) {
         match leaf {
-            Leaf::String(bytes) | Leaf::Number(bytes, _) => self.discard(bytes),
+            Leaf::String(bytes) | Leaf::Number(bytes, _) => self.discard(*bytes),
             Leaf::Value(value) => self.retire(value),
             _ => {}
         }
@@ -1522,7 +1523,7 @@ impl Scanner {
                     return Err("':' should follow a key");
                 }
                 let name = match self.next.take() {
-                    Some(Leaf::String(key)) => Name::Bytes(key),
+                    Some(Leaf::String(key)) => Name::Bytes(*key),
                     Some(Leaf::Text(text)) => {
                         Name::Text(Arc::new(Text::new(text.into_boxed_str())))
                     }
@@ -1781,6 +1782,15 @@ impl Scanner {
         }
     }
 
+    /// Count `ch`, read past, toward the place an error names.
+    fn passed(&mut self, ch: u8) {
+        self.column = self.column.saturating_add(1);
+        if ch == b'\n' {
+            self.line = self.line.saturating_add(1);
+            self.column = 0;
+        }
+    }
+
     fn input_byte(&mut self, ch: u8) {
         if self.bom < 3 {
             if ch == b"\xef\xbb\xbf"[self.bom] {
@@ -1800,11 +1810,7 @@ impl Scanner {
                 self.bom = 3;
             }
         }
-        self.column = self.column.saturating_add(1);
-        if ch == b'\n' {
-            self.line = self.line.saturating_add(1);
-            self.column = 0;
-        }
+        self.passed(ch);
         if self.lex == Lex::Waiting {
             if ch == RS {
                 self.lex = Lex::Normal;
@@ -2000,14 +2006,43 @@ impl Scanner {
         }
     }
 
+    /// Under values, the tokens this input holds whole, read one after
+    /// another up to one that ends a document, fails or leaves something to
+    /// free, or that `step` has to read a part at a time; whether it read
+    /// any.
+    fn whole_tokens(&mut self, budget: &mut usize) -> bool {
+        if !self.values || self.config.streaming || !self.token.is_empty() {
+            return false;
+        }
+        let from = self.input_at;
+        while *budget > 0 && self.emission.is_none() && self.retiring.is_empty() {
+            let Some(&ch) = self.input.get(self.input_at) else {
+                break;
+            };
+            let whole = match self.lex {
+                Lex::String => self.whole_string(budget),
+                Lex::Normal if literal(ch) => self.whole_literal(budget),
+                Lex::Normal => {
+                    self.input_at += 1;
+                    *budget -= 1;
+                    self.passed(ch);
+                    self.delimiter(ch);
+                    true
+                }
+                Lex::Escape | Lex::Waiting => false,
+            };
+            if !whole {
+                break;
+            }
+        }
+        self.input_at > from
+    }
+
     /// Under values, a string that opened at the last byte read and closes
     /// in this input with no escape, read in one go: its value made from
     /// the input, or where an object's key goes the key itself, as the
     /// token, its decoding and the closing quote would leave them.
     fn whole_string(&mut self, budget: &mut usize) -> bool {
-        if !self.values || self.config.streaming || !self.token.is_empty() {
-            return false;
-        }
         let rest = &self.input[self.input_at..];
         let plain = rest
             .iter()
@@ -2039,9 +2074,6 @@ impl Scanner {
     /// leaf made from the input, as the token, its reading and the
     /// delimiter would leave them.
     fn whole_literal(&mut self, budget: &mut usize) -> bool {
-        if !self.values || self.config.streaming || !self.token.is_empty() {
-            return false;
-        }
         let rest = &self.input[self.input_at..];
         let plain = rest
             .iter()
@@ -2056,11 +2088,8 @@ impl Scanner {
         }
         let result = literal_leaf(&rest[..plain]);
         self.input_at += plain + 1;
-        self.column = self.column.saturating_add(plain as u64 + 1);
-        if ch == b'\n' {
-            self.line = self.line.saturating_add(1);
-            self.column = 0;
-        }
+        self.column = self.column.saturating_add(plain as u64);
+        self.passed(ch);
         self.last_ws = false;
         *budget = budget.saturating_sub(2 * plain + 1);
         self.after_task(AfterToken::Delimiter(ch), result);
@@ -2079,7 +2108,8 @@ impl Scanner {
                 self.restart_bom = false;
                 self.reset();
             }
-            if let Some(mut task) = self.task.take() {
+            if self.task.is_some() {
+                let mut task = self.task.take().expect("the token being read");
                 if let Some(result) = task.step(&mut budget, &mut self.document) {
                     let after = task.after;
                     let bytes = std::mem::take(&mut task.bytes);
@@ -2101,7 +2131,7 @@ impl Scanner {
             if self.ended {
                 return;
             }
-            if self.lex == Lex::String && self.bom >= 3 && self.whole_string(&mut budget) {
+            if self.bom >= 3 && self.whole_tokens(&mut budget) {
                 continue;
             }
             if self.lex == Lex::String && self.bom >= 3 {
@@ -2119,9 +2149,6 @@ impl Scanner {
                     budget -= plain;
                     continue;
                 }
-            }
-            if self.lex == Lex::Normal && self.bom >= 3 && self.whole_literal(&mut budget) {
-                continue;
             }
             if self.lex == Lex::Normal && self.bom >= 3 {
                 let plain = self.input[self.input_at..]
@@ -2175,7 +2202,8 @@ impl Stream for Scanner {
             if self.config.seq && self.bom == 255 {
                 self.restart_bom = true;
             }
-            self.input = input.to_vec();
+            self.input.clear();
+            self.input.extend_from_slice(input);
             self.input_at = 0;
         }
         self.step(out);

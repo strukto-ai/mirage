@@ -337,6 +337,8 @@ pub(super) struct Eval {
     printing: Option<Printing>,
     print: Option<format::Config>,
     formatting: Option<Box<Formatting>>,
+    /// The text of the last light output, for the room it keeps.
+    line: String,
     /// The printer of the last output printed whole, which prints the next.
     printed: Option<Box<Formatting>>,
     /// The last run, once it retired whole, emptied for the next
@@ -421,6 +423,7 @@ pub(super) fn compile(config: &[u8]) -> Result<Eval, StreamError> {
         printing: None,
         print: config.print,
         formatting: None,
+        line: String::new(),
         printed: None,
         retired: None,
         state: State::Feeding,
@@ -457,6 +460,32 @@ fn is_ident(name: &str) -> bool {
 /// The error a run ends with once it holds more than `memory` bytes.
 pub(super) fn memory_report(memory: usize) -> String {
     format!("jq memory limit of {memory} bytes exceeded")
+}
+
+/// Print `value` whole in one print frame, when it is light and prints as
+/// it is, and say what it weighed.
+fn print_light(
+    options: &format::Config,
+    value: &Value,
+    line: &mut String,
+    out: &mut Vec<u8>,
+) -> Option<usize> {
+    if !options.prints_as_is(value) {
+        return None;
+    }
+    let weight = value.light()?;
+    line.clear();
+    match value {
+        Value::String(text) if options.raw(value) => line.push_str(text),
+        _ => value.write(line),
+    }
+    let end = options.terminator();
+    out.push(PRINT);
+    out.extend_from_slice(&((1 + line.len() + usize::from(end.is_some())) as u32).to_le_bytes());
+    out.push(u8::from(!value.truthy()));
+    out.extend_from_slice(line.as_bytes());
+    out.extend(end);
+    Some(weight)
 }
 
 /// An error frame: its flag byte (bit 0 for a string, bit 1 when the
@@ -670,7 +699,20 @@ impl Stream for Eval {
                     }
                     message_frames(&mut vm.host, out);
                     match next {
-                        Next::Output(value) => self.printing = Some(Printing::output(value)),
+                        Next::Output(value) => {
+                            let weight = self.print.as_ref().and_then(|options| {
+                                print_light(options, &value, &mut self.line, out)
+                            });
+                            let Some(weight) = weight else {
+                                self.printing = Some(Printing::output(value));
+                                continue;
+                            };
+                            vm.retire_value(value);
+                            budget = budget.saturating_sub(weight as u64);
+                            if budget == 0 || out.len() - start >= crate::PIECE {
+                                return Ok(());
+                            }
+                        }
                         Next::Paused => return Ok(()),
                         Next::Input => {
                             self.asking = Asking::Pending;

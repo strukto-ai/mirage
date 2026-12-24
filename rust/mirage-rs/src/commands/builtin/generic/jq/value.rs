@@ -59,6 +59,25 @@ impl Number {
         }
     }
 
+    /// The number `text` is when it spells a plain decimal as decNumber
+    /// spells it, found in one pass; None for any other text, which
+    /// [`number_token`] reads.
+    pub(crate) fn plain(text: &[u8]) -> Option<Self> {
+        let decimal = PlainDecimal::read(text)?;
+        let value = decimal.exact_value();
+        if let Some(value) = value.filter(|_| decimal.prints_as_written()) {
+            return Some(Self {
+                value,
+                literal: Some(Arc::clone(&PRINTED)),
+            });
+        }
+        let text = std::str::from_utf8(text).ok()?;
+        Some(Self {
+            value: value.or_else(|| text.parse().ok())?,
+            literal: Some(Arc::new(Text::new(text.into()))),
+        })
+    }
+
     pub(crate) fn value(&self) -> f64 {
         self.value
     }
@@ -87,6 +106,80 @@ impl Number {
             }
         });
         Self { value, literal }
+    }
+}
+
+/// The most digits a decimal reads back from its double with.
+const EXACT_DIGITS: usize = 15;
+
+/// What one pass over a decimal in decNumber's own spelling finds: a sign,
+/// an integer part with no zero leading it, and a fraction of at most six
+/// places after a zero integer part.
+struct PlainDecimal {
+    negative: bool,
+    /// Its digits as one integer, while they are few enough to be exact.
+    digits: u64,
+    count: usize,
+    places: usize,
+    /// The zeros after the point, when the integer part is zero.
+    leading: usize,
+    ends_in_zero: bool,
+}
+
+impl PlainDecimal {
+    fn read(text: &[u8]) -> Option<Self> {
+        let negative = text.first() == Some(&b'-');
+        let body = &text[usize::from(negative)..];
+        let mut decimal = Self {
+            negative,
+            digits: 0,
+            count: 0,
+            places: 0,
+            leading: 0,
+            ends_in_zero: false,
+        };
+        let mut point = None;
+        for (at, &byte) in body.iter().enumerate() {
+            match byte {
+                b'0'..=b'9' => {
+                    if decimal.count < EXACT_DIGITS {
+                        decimal.digits = decimal.digits * 10 + u64::from(byte - b'0');
+                    }
+                    decimal.count += 1;
+                    if decimal.digits == 0 && point.is_some() {
+                        decimal.leading += 1;
+                    }
+                }
+                b'.' if point.is_none() && at > 0 => point = Some(at),
+                _ => return None,
+            }
+        }
+        let integer = point.unwrap_or(body.len());
+        decimal.places = decimal.count - integer;
+        decimal.ends_in_zero = body.last() == Some(&b'0');
+        let zero = body.first() == Some(&b'0');
+        let canonical = decimal.count > 0
+            && (!zero || integer == 1)
+            && (point.is_none() || decimal.places > 0)
+            && (!zero || decimal.places <= 6);
+        canonical.then_some(decimal)
+    }
+
+    /// Its double, while its digits and the power of ten under them are both
+    /// exact, so one division rounds it.
+    fn exact_value(&self) -> Option<f64> {
+        const POWERS: [f64; EXACT_DIGITS + 1] = [
+            1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+        ];
+        let value =
+            (self.count <= EXACT_DIGITS).then(|| self.digits as f64 / POWERS[self.places])?;
+        Some(if self.negative { -value } else { value })
+    }
+
+    /// Whether its double prints as it is written, as [`prints_as_written`]
+    /// tells of any literal.
+    fn prints_as_written(&self) -> bool {
+        self.count <= EXACT_DIGITS && (self.places == 0 || !self.ends_in_zero) && self.leading <= 3
     }
 }
 
@@ -536,7 +629,7 @@ impl Deref for List {
 
 impl Drop for List {
     fn drop(&mut self) {
-        if self.items.is_empty() {
+        if weigh_items(&self.items, &mut { LIGHT }, true) {
             return;
         }
         let items = std::mem::take(&mut self.items);
@@ -583,7 +676,7 @@ impl fmt::Debug for Object {
 
 impl Drop for Object {
     fn drop(&mut self) {
-        if self.entries.is_empty() {
+        if weigh_fields(&self.entries, &mut { LIGHT }, true) {
             return;
         }
         let deferred = DEFERRED.with(|cell| {
@@ -697,6 +790,109 @@ impl Drop for Deferring {
     }
 }
 
+/// The most a value may weigh for one step to print it or free it whole: a
+/// heavier one is taken apart a node a step. Each value and field name
+/// weighs one, and one more for every 64 bytes of its text.
+const LIGHT: usize = 64;
+
+impl Value {
+    /// What this value weighs, when it is light enough to print in a step.
+    pub(crate) fn light(&self) -> Option<usize> {
+        let mut left = LIGHT;
+        self.weigh(&mut left, false).then(|| LIGHT - left)
+    }
+
+    /// What this value weighs, when dropping it frees little enough for a
+    /// step: no container inside it is shared, so nothing it holds is
+    /// weighed only once and freed elsewhere.
+    fn light_to_drop(&self) -> Option<usize> {
+        let mut left = LIGHT;
+        self.weigh(&mut left, true).then(|| LIGHT - left)
+    }
+
+    /// Take what this value weighs from `left`; false once that runs out,
+    /// or at a shared container when it must be `owned`.
+    fn weigh(&self, left: &mut usize, owned: bool) -> bool {
+        match self {
+            Self::Null | Self::False | Self::True => weigh_text(0, left),
+            Self::Number(n) => weigh_text(n.literal.as_ref().map_or(0, |text| text.len()), left),
+            Self::String(text) => weigh_text(text.len(), left),
+            Self::Array(items) => {
+                (!owned || Arc::strong_count(items) == 1)
+                    && weigh_text(0, left)
+                    && weigh_items(items, left, owned)
+            }
+            Self::Object(fields) => {
+                (!owned || Arc::strong_count(fields) == 1)
+                    && weigh_text(0, left)
+                    && weigh_fields(&fields.entries, left, owned)
+            }
+        }
+    }
+
+    /// Write this light value as jq's compact dump.
+    pub(crate) fn write(&self, out: &mut String) {
+        match self {
+            Self::Null => out.push_str("null"),
+            Self::False => out.push_str("false"),
+            Self::True => out.push_str("true"),
+            Self::Number(n) => match &n.literal {
+                Some(text) if !text.is_empty() => out.push_str(text),
+                _ => format_double(n.value, out),
+            },
+            Self::String(text) => {
+                out.push('"');
+                write_escaped(text, out, true);
+                out.push('"');
+            }
+            Self::Array(items) => {
+                out.push('[');
+                for (at, item) in items.iter().enumerate() {
+                    if at > 0 {
+                        out.push(',');
+                    }
+                    item.write(out);
+                }
+                out.push(']');
+            }
+            Self::Object(fields) => {
+                out.push('{');
+                for (at, (key, value)) in fields.entries.iter().enumerate() {
+                    if at > 0 {
+                        out.push(',');
+                    }
+                    out.push('"');
+                    write_escaped(key, out, true);
+                    out.push_str("\":");
+                    value.write(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
+fn weigh_text(bytes: usize, left: &mut usize) -> bool {
+    match left.checked_sub(1 + bytes / 64) {
+        Some(rest) => {
+            *left = rest;
+            true
+        }
+        None => false,
+    }
+}
+
+fn weigh_items(items: &[Value], left: &mut usize, owned: bool) -> bool {
+    items.len() <= *left && items.iter().all(|item| item.weigh(left, owned))
+}
+
+fn weigh_fields(entries: &[(Key, Value)], left: &mut usize, owned: bool) -> bool {
+    entries.len() <= *left
+        && entries
+            .iter()
+            .all(|(key, value)| weigh_text(key.len(), left) && value.weigh(left, owned))
+}
+
 /// Take a value apart one level: the children its last reference held,
 /// so a caller can free a deep or wide value a bounded number of nodes at
 /// a time.
@@ -738,6 +934,20 @@ impl Retirement {
         }
     }
 
+    /// Free `value` whole when that takes a step at most, and say what it
+    /// weighed; the value back when it is heavier.
+    pub(crate) fn free(value: Value) -> Result<usize, Value> {
+        let shared = match &value {
+            Value::Array(items) => Arc::strong_count(items) > 1,
+            Value::Object(fields) => Arc::strong_count(fields) > 1,
+            _ => true,
+        };
+        if shared {
+            return Ok(1);
+        }
+        value.light_to_drop().ok_or(value)
+    }
+
     pub(crate) fn split(value: Value) -> Option<Self> {
         match value {
             Value::Array(items) => Arc::try_unwrap(items).ok().map(|mut list| Self::Values {
@@ -776,7 +986,12 @@ fn teardown(mut stack: Vec<Value>) {
 impl Object {
     /// An empty object with room for `capacity` fields.
     pub(crate) fn with_capacity(capacity: usize) -> Self {
-        let entries = Vec::with_capacity(capacity);
+        Self::small(Vec::with_capacity(capacity))
+    }
+
+    /// An object of at most [`SCAN`] fields, no two of one name.
+    pub(crate) fn small(entries: Vec<(Key, Value)>) -> Self {
+        debug_assert!(entries.len() <= SCAN);
         let charge = Charge::open(Self::bytes(&entries, None));
         Self {
             entries,
@@ -1174,6 +1389,9 @@ impl Value {
     }
 
     pub(crate) fn try_equals(&self, other: &Value) -> Result<bool, TooDeep> {
+        if let Some(order) = same(self, other).or_else(|| scalar_order(self, other)) {
+            return Ok(order == Ordering::Equal);
+        }
         let _recording = meter::record_only();
         let mut budget = u64::MAX;
         Comparing::equality(self.clone(), other.clone())
@@ -1230,6 +1448,20 @@ impl Value {
         out.extend(delim);
         out
     }
+}
+
+/// Write `text` as the inside of a JSON string: what needs no escape a run
+/// at a time.
+fn write_escaped(text: &str, out: &mut String, escape_del: bool) {
+    let mut plain = 0;
+    for (at, byte) in text.bytes().enumerate() {
+        if byte < 0x20 || matches!(byte, b'"' | b'\\') || escape_del && byte == 0x7f {
+            out.push_str(&text[plain..at]);
+            write_character(char::from(byte), out, escape_del);
+            plain = at + 1;
+        }
+    }
+    out.push_str(&text[plain..]);
 }
 
 fn write_character(ch: char, out: &mut String, escape_del: bool) {
@@ -1370,14 +1602,11 @@ impl Dumping {
     }
 
     fn string_piece(&mut self, text: &str, at: usize, key: bool) -> Option<usize> {
-        let mut end = at;
-        for ch in text[at..].chars() {
-            write_character(ch, &mut self.out, self.escape_del);
-            end += ch.len_utf8();
-            if end - at >= 64 {
-                break;
-            }
+        let mut end = (at + 64).min(text.len());
+        while !text.is_char_boundary(end) {
+            end += 1;
         }
+        write_escaped(&text[at..end], &mut self.out, self.escape_del);
         if end == text.len() {
             self.out.push('"');
             if key {
@@ -1485,8 +1714,41 @@ fn compare_numbers(a: f64, b: f64) -> Ordering {
     a.partial_cmp(&b).unwrap_or(Ordering::Equal)
 }
 
+/// What an equality test finds at once: numbers of two values differ, and
+/// a value identical to the other equals it.
+fn same(a: &Value, b: &Value) -> Option<Ordering> {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => (x.value != y.value).then_some(Ordering::Greater),
+        _ => a.identical(b).then_some(Ordering::Equal),
+    }
+}
+
+/// The order of two values that hold no more to compare: of two types, or
+/// numbers their doubles tell apart or whose literals say no more.
+fn scalar_order(a: &Value, b: &Value) -> Option<Ordering> {
+    let order = a.rank().cmp(&b.rank());
+    if order != Ordering::Equal {
+        return Some(order);
+    }
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => {
+            let order = compare_numbers(a.value, b.value);
+            let literal = match (&a.literal, &b.literal) {
+                (Some(x), Some(y)) => !(x.is_empty() && y.is_empty()),
+                _ => false,
+            };
+            (order != Ordering::Equal || a.value.is_nan() || !literal).then_some(order)
+        }
+        (Value::String(_) | Value::Array(_) | Value::Object(_), _) => None,
+        _ => Some(Ordering::Equal),
+    }
+}
+
 /// jq's value order, with the same cursor used by sliced comparisons.
 pub(crate) fn try_compare(a: &Value, b: &Value) -> Result<Ordering, TooDeep> {
+    if let Some(order) = scalar_order(a, b) {
+        return Ok(order);
+    }
     let _recording = meter::record_only();
     let mut budget = u64::MAX;
     Comparing::begin(a.clone(), b.clone())
@@ -1826,34 +2088,19 @@ impl Comparing {
         match piece {
             ComparePiece::Value(a, b, depth) => {
                 if self.equality {
-                    match (&a, &b) {
-                        (Value::Number(x), Value::Number(y)) => {
-                            if x.value() != y.value() {
-                                return Ok(Some(Ordering::Greater));
-                            }
-                        }
-                        _ if a.identical(&b) => return Ok(Some(Ordering::Equal)),
-                        _ => {}
+                    if let Some(order) = same(&a, &b) {
+                        return Ok(Some(order));
                     }
                 }
-
                 if depth > MAX_DEPTH {
                     return Err(TooDeep);
                 }
-                let order = a.rank().cmp(&b.rank());
-                if order != Ordering::Equal {
+                if let Some(order) = scalar_order(&a, &b) {
                     return Ok(Some(order));
                 }
                 match (a, b) {
                     (Value::Number(a), Value::Number(b)) => {
-                        let order = compare_numbers(a.value, b.value);
-                        if order != Ordering::Equal || a.value.is_nan() {
-                            return Ok(Some(order));
-                        }
                         if let (Some(x), Some(y)) = (&a.literal, &b.literal) {
-                            if x.is_empty() && y.is_empty() {
-                                return Ok(None);
-                            }
                             self.stack
                                 .push(ComparePiece::Number(Box::new(DecimalComparing {
                                     a: DecimalScan::begin(spelled(x, a.value)),
@@ -3112,6 +3359,93 @@ mod tests {
         assert_eq!(meter.live(), before);
         drop(retirement);
         assert_eq!(meter.live(), 0);
+    }
+
+    #[test]
+    fn a_plain_decimal_is_the_number_its_literal_makes() {
+        let mut texts: Vec<String> = [
+            "0",
+            "-0",
+            "0.0",
+            "-0.0",
+            "0.5",
+            "0.0001",
+            "0.00012",
+            "0.000001",
+            "0.0000001",
+            "1.0",
+            "10",
+            "100.0",
+            "1.10",
+            "123456789012345",
+            "1234567890123456",
+            "12345678901234567890",
+            "0.1234567890123456",
+            "9.007199254740993",
+            "9007199254740993",
+            "01",
+            "1.",
+            ".5",
+            "-",
+            "",
+            "1e5",
+            "1E+2",
+            "+1",
+            "1.2.3",
+            "-01",
+            "nan",
+            "1 ",
+        ]
+        .map(String::from)
+        .into();
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        for _ in 0..20_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let digits = (state >> 5) % 10_u64.pow((state % 19) as u32 + 1);
+            let places = (state >> 40) as usize % 8;
+            let sign = if state & 16 == 0 { "" } else { "-" };
+            let text = format!("{digits:0width$}", width = places + 1);
+            let (integer, fraction) = text.split_at(text.len() - places);
+            texts.push(if places == 0 {
+                format!("{sign}{integer}")
+            } else {
+                format!("{sign}{integer}.{fraction}")
+            });
+        }
+        let mut plain = 0;
+        for text in texts {
+            let Some(got) = Number::plain(text.as_bytes()) else {
+                continue;
+            };
+            plain += 1;
+            let want = Number::literal(&text);
+            assert_eq!(got.value.to_bits(), want.value.to_bits(), "{text}");
+            assert_eq!(
+                got.literal.unwrap()[..],
+                want.literal.unwrap()[..],
+                "{text}"
+            );
+        }
+        assert!(plain > 19_000, "{plain} read as plain decimals");
+    }
+
+    #[test]
+    fn only_a_small_value_it_holds_alone_is_light_to_drop() {
+        let zeros = |count| Value::array(vec![Value::number(0.0); count]);
+        assert_eq!(zeros(LIGHT - 1).light_to_drop(), Some(LIGHT));
+        assert_eq!(zeros(LIGHT).light_to_drop(), None);
+        assert_eq!(Value::string("x".repeat(64 * LIGHT)).light(), None);
+        let shared = zeros(1);
+        let pair = Value::array(vec![shared.clone(), shared]);
+        assert_eq!(pair.light(), Some(5));
+        assert_eq!(pair.light_to_drop(), None);
+        let mut deep = Value::Null;
+        for _ in 0..100_000 {
+            deep = Value::array(vec![deep]);
+        }
+        assert_eq!(deep.light(), None);
     }
 
     #[test]

@@ -1979,6 +1979,43 @@ mod tests {
         assert!(out.is_empty());
     }
 
+    /// Tokens an input holds whole are read in one go; in one-byte pieces
+    /// none is, so damaged documents read both ways check the short cut.
+    #[test]
+    fn whole_tokens_read_as_their_bytes_do() {
+        const TEXT: &str = "{\"a\": 1.50, \"b\": [true, null, -0.25], \"a\": \"x\\ny\"}\n[\"\u{e9}\", 1e3, {}]\n12 \"z\" nan\n";
+        const DAMAGE: [&str; 16] = [
+            "\"", "{", "}", "[", "]", ",", ":", "\n", " ", "\\", "0", "-", "t", "\u{1e}", "\u{0}",
+            "'",
+        ];
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        for round in 0..1500 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let mut text: Vec<char> = TEXT.chars().collect();
+            if round > 0 {
+                let at = (state >> 8) as usize % text.len();
+                let end = at + (state >> 32) as usize % 3;
+                let new = DAMAGE[(state >> 40) as usize % DAMAGE.len()];
+                text.splice(at..end.min(text.len()), new.chars());
+            }
+            let text: &'static str = String::leak(text.into_iter().collect());
+            let seq = serde_json::json!({ "seq": state & 1 == 0 });
+            let read = |size| {
+                let ran = run_with(
+                    config(".", 1, seq.clone()),
+                    &[Source::Bytes(text.as_bytes())],
+                    size,
+                );
+                (ran.out, ran.err, ran.status)
+            };
+            let bytes = read(1);
+            assert_eq!(read(1 << 20), bytes, "{text:?}");
+            assert_eq!(read(11), bytes, "{text:?}");
+        }
+    }
+
     #[test]
     fn a_small_step_budget_gives_the_same_answers() {
         let options = serde_json::json!({ "steps": 1 });
