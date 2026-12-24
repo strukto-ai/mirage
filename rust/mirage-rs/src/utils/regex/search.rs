@@ -552,22 +552,22 @@ impl Engine {
 }
 
 impl Automata {
-    pub(super) fn new(hir: &Hir, reading: Reading) -> Result<Automata, &'static str> {
-        let fixed = Literal::new(hir)
+    pub(super) fn new(hir: Hir, reading: Reading) -> Result<Automata, &'static str> {
+        let fixed = Literal::new(&hir)
             .filter(|literal| literal.plain().is_none())
             .map(|literal| Box::new((literal, None)));
-        let states = weight(hir);
+        let states = weight(&hir);
         Ok(Automata {
             engine: match fixed {
                 Some(_) => None,
-                None => Some(Engine::new(hir, reading)?),
+                None => Some(Engine::new(&hir, reading)?),
             },
             fixed,
-            hir: hir.clone(),
             reading,
-            patience: (suits_automata(hir) && !reads_words(hir, reading))
+            patience: (suits_automata(&hir) && !reads_words(&hir, reading))
                 .then_some(states as u64 * STEPS_PER_STATE),
             nonempty: hir.properties().minimum_len().is_some_and(|n| n > 0),
+            hir,
         })
     }
 
@@ -806,11 +806,12 @@ mod tests {
         terminator: b'\n',
         text: true,
         word: None,
+        preferred: true,
     };
 
     fn automata(pattern: &str) -> Automata {
         let hir = regex_syntax::parse(pattern).unwrap();
-        Automata::new(&hir, READING).unwrap()
+        Automata::new(hir, READING).unwrap()
     }
 
     /// Every match `end` asks for in `hay`, and the calls that took.

@@ -466,6 +466,44 @@
         "stdout": "139\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "sed_E_takes_a_long_alternation",
+      "seq": 28160042,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( more=$(seq -s '|' 100000 101999); printf 'x 100500 y 101999\\nabc\\n' | sed -E \"s/ab|abc|$more/<&>/g\"; printf 'x 100500 y\\nno\\n' | sed -nE \"/\\\\b($more)\\\\b/p\" )",
+      "expect": {
+        "exit": 0,
+        "stdout": "x <100500> y <101999>\n<abc>\nx 100500 y\n",
+        "stderr": ""
+      },
+      "flags": [
+        "E"
+      ]
     }
   ]
 }

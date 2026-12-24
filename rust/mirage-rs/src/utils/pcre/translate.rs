@@ -210,7 +210,7 @@ impl Piece {
 
 const BAR: &str = "|";
 
-fn join(pieces: &[Piece]) -> Piece {
+fn join(pieces: impl IntoIterator<Item = Piece>) -> Piece {
     let mut out = Piece::mark("", "");
     let mut branches = vec![Vec::new()];
     for piece in pieces {
@@ -219,10 +219,7 @@ fn join(pieces: &[Piece]) -> Piece {
         if piece.text == BAR {
             branches.push(Vec::new());
         } else {
-            branches
-                .last_mut()
-                .expect("a branch")
-                .push(piece.hir.clone());
+            branches.last_mut().expect("a branch").push(piece.hir);
         }
     }
     out.hir = Hir::alternation(branches.into_iter().map(Hir::concat).collect());
@@ -304,6 +301,14 @@ fn is_name_start(ch: char) -> bool {
 
 fn is_name_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_'
+}
+
+/// The characters that are more than themselves outside a class.
+const SPECIAL: &str = "\\^$.|?*+()[]{}";
+
+fn first_of(text: &[char], wanted: &str) -> usize {
+    let found = text.iter().position(|&ch| wanted.contains(ch));
+    found.unwrap_or(text.len())
 }
 
 fn first_outside(text: &[char], allowed: &str) -> usize {
@@ -396,7 +401,7 @@ impl Translator {
                 return Err(self.fail(NO_SUBPATTERN, Some(offset)));
             }
         }
-        let joined = join(&self.out);
+        let joined = join(self.out);
         Ok(Translated {
             source: joined.text,
             fold: false,
@@ -497,11 +502,48 @@ impl Translator {
                 Ok(())
             }
             _ => {
-                self.pos += 1;
-                self.literal(u32::from(ch));
+                match self.plain() {
+                    0 | 1 => {
+                        self.pos += 1;
+                        self.literal(u32::from(ch));
+                    }
+                    run => self.literals(run),
+                }
                 Ok(())
             }
         }
+    }
+
+    /// How many characters from here on are literals as they stand and take
+    /// no quantifier, which can be one piece. A comment and `\E` may stand
+    /// before a quantifier.
+    fn plain(&self) -> usize {
+        if self.flags.i || self.flags.x {
+            return 0;
+        }
+        let rest = &self.src[self.pos..];
+        let run = first_of(rest, SPECIAL);
+        let quantified = matches!(rest.get(run), Some('*' | '+' | '?' | '{' | '(' | '\\'));
+        run.saturating_sub(usize::from(quantified))
+    }
+
+    fn literals(&mut self, run: usize) {
+        let mut piece = Piece::mark("", "");
+        let mut bytes = Vec::new();
+        for at in self.pos..self.pos + run {
+            let ch = self.src[at];
+            let cp = u32::from(ch);
+            self.nul.set(self.nul.get() || cp == 0);
+            piece.text.push_str(&self.char_text(cp));
+            piece.regular.push_str(&ere_char(cp));
+            match u8::try_from(cp) {
+                Ok(byte) if self.mode.bytes => bytes.push(byte),
+                _ => bytes.extend(ch.encode_utf8(&mut [0; 4]).as_bytes()),
+            }
+        }
+        piece.hir = Hir::literal(bytes);
+        self.pos += run;
+        self.atom(piece, (run, Some(run)));
     }
 
     fn atom(&mut self, piece: Piece, width: Width) {
@@ -818,7 +860,7 @@ impl Translator {
         };
         let edge = frame.kind == Kind::Ahead && self.edge(&frame);
         self.out.push(closer);
-        let mut whole = join(&self.out[frame.out_start..]);
+        let mut whole = join(self.out.drain(frame.out_start..));
         self.exact &= frame.kind != Kind::Atomic;
         if let Some(group) = frame.group {
             self.bodies.push((group, whole.hir.clone()));
@@ -826,7 +868,6 @@ impl Translator {
         if frame.kind == Kind::Ahead {
             whole.regular.clear();
             whole.hir = self.around(edge, false);
-            self.out.truncate(frame.out_start);
             self.out.push(whole);
             self.atom_start = Some(frame.out_start);
             self.atom_width = (0, Some(0));
@@ -842,7 +883,6 @@ impl Translator {
             frame.widths.iter().filter_map(|w| w.1).max()
         };
         let width = (low, high);
-        self.out.truncate(frame.out_start);
         self.out.push(whole);
         self.atom_start = Some(frame.out_start);
         self.atom_width = width;
@@ -866,9 +906,9 @@ impl Translator {
             }
         }
         let opener = if frame.negative { "(?<!" } else { "(?<=" };
-        let body = join(&self.out[frame.out_start + 1..]);
-        let text = format!("{opener}{})", body.text);
         let edge = self.edge(&frame);
+        let body = join(self.out.drain(frame.out_start + 1..));
+        let text = format!("{opener}{})", body.text);
         let hir = self.around(edge, true);
         self.out.truncate(frame.out_start);
         self.out.push(Piece::assertion(text, hir));
@@ -946,8 +986,9 @@ impl Translator {
             self.repeatable = false;
             return Ok(());
         }
-        let mut body = join(&self.out[start..]);
-        if self.out.len() - start > 1 {
+        let grouped = self.out.len() - start > 1;
+        let mut body = join(self.out.drain(start..));
+        if grouped {
             body.text = format!("(?:{})", body.text);
             body.regular = format!("({})", body.regular);
         }
@@ -982,7 +1023,6 @@ impl Translator {
             greedy: suffix != Some('?'),
             sub: Box::new(body.hir),
         });
-        self.out.truncate(start);
         self.out.push(Piece::new(text, regular, hir));
         self.quantified = true;
         self.atom_width = (least, most);
@@ -1666,7 +1706,7 @@ impl Translator {
     fn char_text(&self, cp: u32) -> String {
         if (0x20..=0x7E).contains(&cp) {
             let ch = char::from_u32(cp).expect("printable ASCII");
-            if "\\^$.|?*+()[]{}".contains(ch) {
+            if SPECIAL.contains(ch) {
                 return format!("\\{ch}");
             }
             return ch.to_string();
@@ -1990,6 +2030,24 @@ mod tests {
             err("(?|a)").0,
             "(?| branch reset is not supported in mirage"
         );
+    }
+
+    #[test]
+    fn a_quantifier_takes_the_last_letter_of_a_run() {
+        for (pattern, plain) in [
+            ("abc*d", "abc*d"),
+            ("ab(?#c)*d", "ab*d"),
+            ("ab\\E+d", "ab+d"),
+            ("abc{2}de", "abc{2}de"),
+            ("ab|cd?", "ab|cd?"),
+            ("(?x) a b * c", "ab*c"),
+            ("a\\.b", "a\\.b"),
+        ] {
+            let translated = translate(&chars(pattern), Mode::default()).unwrap();
+            assert_eq!(translated.regular, plain, "{pattern}");
+            let parsed = regex_syntax::parse(plain).unwrap();
+            assert_eq!(translated.hir.to_string(), parsed.to_string(), "{pattern}");
+        }
     }
 
     /// A deeper one would overflow the stack of what walks its groups.

@@ -169,11 +169,12 @@ impl Posix {
             let run = Run::of(&hir, options.utf8);
             (
                 Some(Automata::new(
-                    &hir,
+                    hir,
                     Reading {
                         terminator: if nul_lines { 0 } else { b'\n' },
                         text: options.utf8,
                         word: unicode_words.then_some(word_char),
+                        preferred: false,
                     },
                 )?),
                 run,

@@ -71,6 +71,16 @@ pub(crate) fn word_char(c: char) -> bool {
     c == '_' || c.is_ascii_alphanumeric() || (!c.is_ascii() && has(unicode_class(Class::Alnum), c))
 }
 
+/// A class with the other cases of its letters, which takes long to make.
+fn folded_class(class: Class) -> &'static ClassUnicode {
+    static TABLES: [OnceLock<ClassUnicode>; 12] = [const { OnceLock::new() }; 12];
+    TABLES[class as usize].get_or_init(|| {
+        let mut folded = unicode_class(class).clone();
+        folded.case_fold_simple();
+        folded
+    })
+}
+
 fn has(class: &ClassUnicode, c: char) -> bool {
     class
         .ranges()
@@ -120,6 +130,7 @@ impl Members {
     pub(crate) fn of(set: &Set, utf8: bool, ignore_case: bool) -> Members {
         let mut members = if utf8 {
             let mut class = ClassUnicode::empty();
+            let mut named = ClassUnicode::empty();
             for item in &set.items {
                 match *item {
                     Item::Unit(Unit::Char(c)) => {
@@ -134,9 +145,14 @@ impl Members {
                             class.push(ClassUnicodeRange::new(low, high));
                         }
                     }
-                    Item::Class(name) => class.union(unicode_class(name)),
+                    Item::Class(name) if ignore_case => named.union(folded_class(name)),
+                    Item::Class(name) => named.union(unicode_class(name)),
                 }
             }
+            if ignore_case {
+                class.case_fold_simple();
+            }
+            class.union(&named);
             Members::Chars(class)
         } else {
             let mut class = ClassBytes::empty();
@@ -161,11 +177,11 @@ impl Members {
                     }
                 }
             }
+            if ignore_case {
+                class.case_fold_simple();
+            }
             Members::Bytes(class)
         };
-        if ignore_case {
-            members.fold();
-        }
         if set.negated {
             members.negate();
         }
