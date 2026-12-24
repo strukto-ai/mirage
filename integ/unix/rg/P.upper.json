@@ -1230,16 +1230,17 @@
       "expect": {
         "exit": 0,
         "stdout": "1\nrc=0\nrc=2\nrc=2\n",
-        "stderr": "rg: PCRE2: error compiling pattern at offset 34330: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 0: regular expression is too large\n"
+        "stderr": "rg: PCRE2: error compiling pattern at offset 34330: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 34341: regular expression is too large\n"
       },
       "flags": [
         "c",
         "f",
         "P"
-      ]
+      ],
+      "note": "Recorded from ripgrep 14.1.1 with the PCRE2 it is built with, 10.43. Debian's runs on the 10.46 of the system, which names offset 0 for some patterns that are too large."
     },
     {
-      "id": "rg_P_offset_of_a_pattern_too_large",
+      "id": "rg_P_refuses_for_what_pcre2_finds_first",
       "seq": 28160047,
       "targets": [
         "ram",
@@ -1262,16 +1263,17 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "( a=$(printf 'a%.0s' $(seq 20000)); for p in \"$a$a\" \"$a$a\\\\|\" \"$a$a[|]\" \"$a$a(?#|)\" \"$a$a|b\" \"$a|$a(b|c)\" \"$a|$a\\\\|\" \"$a|$a|b\" \"$a|$a|(\"; do echo x | rg -cP \"$p\"; echo rc=$?; done )",
+      "command": "( a=$(printf 'a%.0s' $(seq 20000)); for p in \"$a$a\" \"$a$a|b\" \"$a|$a|b\" \"$a|$a\\\\|\" \"$a|$a[|]\" \"$a$a\\\\1\" \"$a$a\\\\88\" \"$a$a\\\\k<n>\" \"\\\\1$a$a\" \"\\\\k<n>$a$a\" \"$a$a\\\\1(\" \"a\\\\88\" \"\\\\k<n>(\"; do echo x | rg -cP \"$p\"; echo rc=$?; done )",
       "expect": {
         "exit": 0,
-        "stdout": "rc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\n",
-        "stderr": "rg: PCRE2: error compiling pattern at offset 40004: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40006: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40007: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40009: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40006: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40010: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40007: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 0: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40007: missing closing parenthesis\n"
+        "stdout": "rc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\n",
+        "stderr": "rg: PCRE2: error compiling pattern at offset 40004: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40006: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40007: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40007: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40008: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40006: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40007: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 40009: regular expression is too large\nrg: PCRE2: error compiling pattern at offset 4: reference to non-existent subpattern\nrg: PCRE2: error compiling pattern at offset 6: reference to non-existent subpattern\nrg: PCRE2: error compiling pattern at offset 40007: missing closing parenthesis\nrg: PCRE2: error compiling pattern at offset 6: reference to non-existent subpattern\nrg: PCRE2: error compiling pattern at offset 10: missing closing parenthesis\n"
       },
       "flags": [
         "P",
         "c"
-      ]
+      ],
+      "note": "Recorded from ripgrep 14.1.1 with the PCRE2 it is built with, 10.43. Debian's runs on the 10.46 of the system, which names offset 0 for some patterns that are too large."
     }
   ]
 }

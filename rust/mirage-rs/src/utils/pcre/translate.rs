@@ -212,10 +212,8 @@ struct Frame {
     group: Option<usize>,
     open_at: usize,
     out_start: usize,
-    /// `Translator::size` before it, and before the alternative it is in,
-    /// where the first counts the group's own bytes too.
+    /// `Translator::size` before it.
     size_from: usize,
-    branch_from: usize,
     flags: Flags,
     kind: Kind,
     negative: bool,
@@ -232,7 +230,6 @@ impl Frame {
             open_at,
             out_start,
             size_from: 0,
-            branch_from: 0,
             flags,
             kind,
             negative,
@@ -338,8 +335,9 @@ struct Translator {
     /// The bytes PCRE2 compiles what was read so far to, or a few less. What
     /// comes after `LARGEST` of them is read and not built.
     size: usize,
-    /// The offset a pattern found too large is refused with.
-    refused: Option<usize>,
+    /// A group got too large before its end. PCRE2 stops there, so it does
+    /// not look for the groups that later back-references name.
+    stopped: bool,
     /// `size` before the last atom, and what that is.
     atom_from: usize,
     item: Item,
@@ -416,7 +414,7 @@ impl Translator {
             atom_start: None,
             atom_width: (0, Some(0)),
             size: GROUP,
-            refused: None,
+            stopped: false,
             atom_from: 0,
             item: Item::Char,
             repeatable: false,
@@ -472,9 +470,7 @@ impl Translator {
             }
             self.step()?;
             let frame = self.stack.last().expect("the outermost frame");
-            if self.size - frame.branch_from > LARGEST {
-                self.refused.get_or_insert(self.src.len());
-            }
+            self.stopped |= self.size - frame.size_from > LARGEST;
         }
         if self.stack.len() > 1 {
             return Err(self.fail(MISSING_PAREN, Some(self.src.len())));
@@ -484,10 +480,11 @@ impl Translator {
                 return Err(self.fail(NO_SUBPATTERN, Some(offset)));
             }
         }
-        // The end of the pattern takes one more.
+        // The end of the pattern takes one more. This offset is the one of
+        // PCRE2 10.43, which rg 14.1.1 is built with, and of 10.45. 10.46
+        // names the start of some of these patterns, and 10.47 of all.
         if self.size >= LARGEST {
-            let at = self.refused.unwrap_or(self.src.len());
-            return Err(self.fail(TOO_LARGE, Some(at)));
+            return Err(self.fail(TOO_LARGE, Some(self.src.len())));
         }
         let joined = join(self.out);
         Ok(Translated {
@@ -742,12 +739,6 @@ impl Translator {
         frame.widths.push((frame.low, frame.high));
         (frame.low, frame.high) = (0, Some(0));
         frame.branches.push(self.out.len());
-        frame.branch_from = self.size;
-        // PCRE2 names the start of a pattern where one more alternative
-        // begins in a group that is too large by then.
-        if self.size - frame.size_from > LARGEST {
-            self.refused.get_or_insert(0);
-        }
         self.atom_start = None;
         self.repeatable = false;
     }
@@ -828,7 +819,8 @@ impl Translator {
             let name = self.slice(self.pos, close);
             let at = self.pos;
             self.pos = close + 1;
-            return self.named_backref(&name, at);
+            self.named_backref(&name, at);
+            return Ok(());
         }
         if ch == '|' {
             return Err(self.fail(unsupported("(?| branch reset"), Some(start)));
@@ -921,7 +913,7 @@ impl Translator {
             return Err(self.fail(TOO_DEEP, None));
         }
         let mut frame = Frame::new(start, self.out.len(), self.flags, kind, negative);
-        (frame.size_from, frame.branch_from) = (self.size, self.size);
+        frame.size_from = self.size;
         self.size += GROUP;
         self.out.push(opener);
         frame.branches.push(self.out.len());
@@ -1132,7 +1124,7 @@ impl Translator {
             self.repeatable = false;
             return Ok(());
         }
-        if self.refused.is_none() {
+        if !self.stopped {
             let one = self.size - self.atom_from;
             let repeated = self.item.repeated(one, low, high);
             self.size = self.atom_from.saturating_add(repeated).min(usize::MAX / 2);
@@ -1357,14 +1349,13 @@ impl Translator {
             let mut digits = vec![ch];
             digits.extend_from_slice(&self.src[self.pos..end]);
             let number = parse_number(&digits, 10);
-            if number >= 10 && number > self.total_groups as u64 {
-                if ch == '8' || ch == '9' {
-                    return Err(self.fail(NO_SUBPATTERN, Some(end)));
-                }
+            let octal = number >= 10 && ch < '8';
+            if octal && number > self.total_groups as u64 {
                 return Ok(false);
             }
             self.pos = end;
-            self.backref(number as usize, self.pos - 1);
+            let number = usize::try_from(number).unwrap_or(usize::MAX);
+            self.backref(number, self.pos - 1);
             return Ok(true);
         }
         if ch == 'g' {
@@ -1376,7 +1367,7 @@ impl Translator {
             };
             self.pos = end;
             match reference {
-                Reference::Name(name, at) => self.named_backref(&name, at)?,
+                Reference::Name(name, at) => self.named_backref(&name, at),
                 Reference::Number(number) => {
                     let number = if number < 0 {
                         self.groups as i64 + 1 + number
@@ -1395,7 +1386,7 @@ impl Translator {
             return Err(self.fail(K_SYNTAX, None));
         };
         self.pos = end;
-        self.named_backref(&name, begin)?;
+        self.named_backref(&name, begin);
         Ok(true)
     }
 
@@ -1466,7 +1457,15 @@ impl Translator {
             Item::Char,
             2,
         );
-        self.backrefs.push((number, offset));
+        self.refer(number, offset);
+    }
+
+    /// Note the group a back-reference needs, 0 where it names none: PCRE2
+    /// looks for them once it has read the whole pattern.
+    fn refer(&mut self, number: usize, offset: usize) {
+        if !self.stopped {
+            self.backrefs.push((number, offset));
+        }
     }
 
     /// What stands for a back-reference in `Translated::hir`: a copy of its
@@ -1493,13 +1492,13 @@ impl Translator {
             })
     }
 
-    fn named_backref(&mut self, name: &str, at: usize) -> Result<(), PcreError> {
+    fn named_backref(&mut self, name: &str, at: usize) {
         let known = self.names.iter().find(|(each, _)| each == name);
-        if known.is_none() && !self.all_names.iter().any(|n| n == name) {
-            return Err(self.fail(NO_SUBPATTERN, Some(at)));
-        }
         // No group has the number 0, so a name not met yet copies none.
         let number = known.map_or(0, |(_, number)| *number);
+        if known.is_none() && !self.all_names.iter().any(|n| n == name) {
+            self.refer(0, at);
+        }
         let text = if self.flags.i {
             format!("(?i:\\k<{name}>)")
         } else {
@@ -1512,7 +1511,6 @@ impl Translator {
             Item::Char,
             2,
         );
-        Ok(())
     }
 
     /// What stands for a back-reference in the regular approximation: any
@@ -2389,111 +2387,104 @@ mod tests {
     #[test]
     fn a_pattern_is_refused_where_pcre2_finds_it_too_large() {
         for (shape, most) in [("a", 13_106), ("abcdef", 4_368), ("[a-z]*", 1_771)] {
-            let of = |count| chars(&vec![shape; count].join("|"));
-            assert!(translate(&of(most), Mode::default()).is_ok(), "{shape}");
-            for (more, at) in [(1, of(most + 1).len()), (2, 0)] {
-                let refused = translate(&of(most + more), Mode::default()).err();
-                let refused = refused.expect("a refusal");
-                assert_eq!((&*refused.message, refused.offset), (TOO_LARGE, at));
-            }
+            let of = |count| vec![shape; count].join("|");
+            assert!(
+                translate(&chars(&of(most)), Mode::default()).is_ok(),
+                "{shape}"
+            );
+            let more = of(most + 1);
+            assert_eq!(err(&more), (TOO_LARGE.into(), more.len()), "{shape}");
         }
-        assert_eq!(err("(?:ab|cd){0,60000}").0, TOO_LARGE);
-        // PCRE2 reads the whole pattern before it measures any of it.
-        assert_eq!(err(&format!("{}(", "a".repeat(40_000))).0, MISSING_PAREN);
-        assert_eq!(
-            err("((((a{60000}){60000}){60000}){60000}){60000}|(").0,
-            MISSING_PAREN
-        );
+        for (count, message) in [(32_765, NO_SUBPATTERN), (32_766, TOO_LARGE)] {
+            let pattern = format!(r"(?:{}\1)", "a".repeat(count));
+            assert_eq!(err(&pattern).0, message);
+        }
     }
 
-    /// The offsets `rg -P` refuses these with, less what it wraps them in.
-    /// `A` stands for 20,000 letters and `H` for half as many.
+    /// What `rg -P` refuses each with, and at the `!`. `A` stands for 20,000
+    /// letters, and `H` for half as many.
     #[test]
-    fn a_pattern_too_large_is_refused_with_pcre2s_offset() {
-        for (shapes, start) in [
+    fn a_pattern_is_refused_for_what_pcre2_finds_first() {
+        for (message, shapes) in [
             (
+                TOO_LARGE,
                 &[
-                    "A|A|",
-                    "A|A|b",
-                    "(?:A|A|c)|b",
-                    "HHH(?:A|A|b)",
-                    "A|(?:H|H|c)|d",
-                    "A|A(b|c)|d",
+                    "AA!",
+                    "A|A!",
+                    "AA|b!",
+                    "A|A|b!",
+                    "A|A|b|c!",
+                    "(?:A|A|b){2}!",
+                    "(?=A|A|b)c!",
                 ][..],
-                true,
             ),
             (
+                TOO_LARGE,
                 &[
-                    r"A|A\|b|c",
-                    "(?=A|A|b)c",
-                    "(?:A|A|b){2}",
-                    "(A|A|b)",
-                    "(?>A|A|b)",
-                    "H(?:A|A|b)",
+                    r"A|A\|!",
+                    "A|A[|]!",
+                    "A|A(?#|)!",
+                    r"A|A\Q|\E!",
+                    "(?:ab|cd){0,60000}!",
                 ],
-                true,
             ),
             (
+                TOO_LARGE,
                 &[
-                    "A|A",
-                    "AA",
-                    "AA|b",
-                    "b|AA|b",
-                    "AA|b|b|b",
-                    "b|b|AA",
-                    "(?:AA|b)",
-                    "(?:A)(?:A)|b",
+                    r"AA\1!",
+                    r"AA\8!",
+                    r"AA\88!",
+                    r"AA\2(b)!",
+                    r"AA\g{1}!",
+                    r"AA\k<n>!",
+                    "AA(?P=n)!",
                 ],
-                false,
             ),
             (
+                TOO_LARGE,
                 &[
-                    "(?:A|A)|b",
-                    "A|(?:H|H|c)",
-                    "A|A(b|c)",
-                    "A|A(b|c|d)",
-                    "H(?:A|H|b)",
-                    "HHH(?:H|H|b)",
+                    r"A|A|\1!",
+                    r"(?:AA)\1!",
+                    r"(?:A)(?:A)\1!",
+                    r"(?:a{3}){20000}\1!",
                 ],
-                false,
             ),
             (
+                NO_SUBPATTERN,
                 &[
-                    r"A|A\|",
-                    "A|A[|]",
-                    "A|A(?#|)",
-                    r"A|A\Q|\E",
-                    "A|A[^|]b",
-                    "A|A[]|]",
-                    r"A|A[\]|]",
+                    r"\!1AA",
+                    r"\k<!n>AA",
+                    r"HHH(?:H\!1)",
+                    r"HHH(?:H\k<!n>)H",
+                    r"A|\!1|A|b",
                 ],
-                false,
             ),
             (
+                NO_SUBPATTERN,
                 &[
-                    "(?:H|H|b){2}|c",
-                    "(?:H|H|b){2}|c|d",
-                    "x|(?:H|H|b){2}|c|d",
-                    "(?:ab|cd){0,60000}|x",
+                    r"(?:aaaa\!1){20000}",
+                    r"a\8!8",
+                    r"\8!1(a)",
+                    r"\!1\k<n>",
+                    r"\k<!n>\1",
                 ],
-                false,
             ),
-            (&["(?:ab|cd){0,60000}(x|y)"], false),
+            (
+                MISSING_PAREN,
+                &["AA(!", r"AA\1(!", r"\1(!", r"\88(!", r"\k<n>(!"],
+            ),
+            (
+                MISSING_PAREN,
+                &["((((a{60000}){60000}){60000}){60000}){60000}|(!"],
+            ),
+            (QUANTIFIER_ORDER, &[r"AA\8{2,1!}", r"AA\k<n>{2,1!}"]),
         ] {
             for shape in shapes {
                 let full = shape
                     .replace('A', &"a".repeat(20_000))
                     .replace('H', &"a".repeat(10_000));
-                let pattern = chars(&format!("(?:{full})"));
-                let refused = translate(&pattern, Mode::default())
-                    .err()
-                    .expect("a refusal");
-                let at = if start { 0 } else { pattern.len() };
-                assert_eq!(
-                    (&*refused.message, refused.offset),
-                    (TOO_LARGE, at),
-                    "{shape}"
-                );
+                let at = full.find('!').expect("a place");
+                assert_eq!(err(&full.replace('!', "")), (message.into(), at), "{shape}");
             }
         }
     }
