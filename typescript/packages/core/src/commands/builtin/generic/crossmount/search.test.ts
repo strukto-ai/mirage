@@ -31,6 +31,7 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { GrepResult } from '../grep.ts'
 import { runSearch } from './search.ts'
 import type { RunSingle } from './types.ts'
 
@@ -1087,7 +1088,7 @@ it('closes the next run when its reader stops after the separator', async () => 
 })
 
 // Twin of test_a_run_that_only_left_lines_out_is_a_group_too.
-it.each<[[string, number][], string]>([
+it.each<[[string, number, boolean?][], string]>([
   [
     [
       ['a\n', 0],
@@ -1117,11 +1118,29 @@ it.each<[[string, number][], string]>([
     ],
     'a\n--\n',
   ],
+  // A run that could not read a file exits 2 whatever it selected.
+  [
+    [
+      ['', 2, true],
+      ['b\n', 0, true],
+    ],
+    '--\nb\n',
+  ],
+  [
+    [
+      ['', 2, false],
+      ['b\n', 0, true],
+    ],
+    'b\n',
+  ],
 ])('counts a run that only left lines out as a group: %j', async (runs, expected) => {
   const left = [...runs]
   const run: RunSingle = () => {
-    const [data, exitCode] = left.shift() ?? ['', 1]
-    return Promise.resolve([encodeText(data), new IOResult({ exitCode })])
+    const [data, exitCode, grouped] = left.shift() ?? ['', 1]
+    const result = grouped === undefined ? new IOResult() : new GrepResult()
+    result.exitCode = exitCode
+    if (result instanceof GrepResult) result.grouped = grouped === true
+    return Promise.resolve([encodeText(data), result])
   }
   const paths = runs.map((_, number) => PathSpec.fromStrPath(`/m${String(number)}/f`))
   const [stream, io] = await runSearch(
@@ -1136,7 +1155,39 @@ it.each<[[string, number][], string]>([
     },
   )
   expect(new TextDecoder().decode(await materialize(stream))).toBe(expected)
-  expect(io.exitCode).toBe(0)
+  expect(io.exitCode).toBe(runs.some(([, code]) => code === 2) ? 2 : 0)
+})
+
+// Twin of test_a_line_left_out_beside_an_unreadable_file_is_a_group: the
+// output of grep 3.11 over one disk tree that holds both mounts' files.
+it('counts a line left out beside an unreadable file as a group', async () => {
+  const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const setup = await ws.shell(
+      "printf 'x\\xff\\nb\\n' > /a/bad; echo x > /a/blocked; printf 'x\\nc\\n' > /b/good",
+    )
+    expect(setup.exitCode).toBe(0)
+    const session = await ws.session('restricted', {
+      permissions: SessionProfile({
+        commands: { '*': { decision: 'deny', paths: ['/a/blocked'] } },
+      }),
+    })
+    const found = await session.shell('LC_ALL=C.UTF-8 grep -r -A1 x /a /b')
+    expect([found.exitCode, found.stdoutText, found.stderrText]).toEqual([
+      2,
+      '--\n/b/good:x\n/b/good-c\n',
+      'grep: /a/bad: binary file matches\ngrep: /a/blocked: Permission denied\n',
+    ])
+    // Nothing on the first mount was selected here.
+    const none = await session.shell('LC_ALL=C.UTF-8 grep -r -A1 c /a /b')
+    expect([none.exitCode, none.stdoutText, none.stderrText]).toEqual([
+      2,
+      '/b/good:c\n',
+      'grep: /a/blocked: Permission denied\n',
+    ])
+  } finally {
+    await ws.close()
+  }
 })
 
 interface NestedIgnores {

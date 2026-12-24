@@ -214,6 +214,16 @@ def _past_position(
     return [block[min(at - fed, len(block)) :]]
 
 
+def group_open(stream: OpenStream) -> bool:
+    """Whether the inputs so far had a line selected, printed or left out,
+    so that the next group of lines opens with the separator.
+
+    Args:
+        stream (OpenStream): the grep stream.
+    """
+    return bool(json.loads(stream.metadata()).get("selected"))
+
+
 async def settle(stream: OpenStream, io: IOResult) -> None:
     """Record the input's status and any notice as soon as they change.
 

@@ -48,7 +48,7 @@ import {
 } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { nameEnd, type GrepFlags } from '../grep_binary.ts'
-import { openGrep, streamConfig, streamInput } from '../grep_stream.ts'
+import { groupOpen, openGrep, streamConfig, streamInput } from '../grep_stream.ts'
 import { OutputStream } from '../../../io/stream.ts'
 import type { OpenStream } from '../../../rs/stream.ts'
 import type { LineRegex } from '../../../rs/regex.ts'
@@ -106,6 +106,19 @@ export interface GrepValues {
   readonly directories: string
   readonly skip_devices: boolean
   readonly max_count: number | null
+}
+
+/**
+ * What mirage's own grep answers with, so a search composed of several runs
+ * can tell when one selected a line but printed none. Settled, as the status
+ * is, once the output drains.
+ */
+export class GrepResult extends IOResult {
+  /**
+   * Whether the run selected a line, so that the lines of the next one open
+   * with the group separator.
+   */
+  grouped = false
 }
 
 /**
@@ -395,7 +408,7 @@ export async function grepGeneric(
       searcher.close()
       return Promise.resolve()
     })
-  const io = warning.byteLength > 0 ? new IOResult({ stderr: warning }) : new IOResult()
+  const io = warning.byteLength > 0 ? new GrepResult({ stderr: warning }) : new GrepResult()
   io.exitCode = 1
   const first = paths[0]
   if (first === undefined) {
@@ -585,6 +598,7 @@ export async function grepGeneric(
     } finally {
       said()
     }
+    io.grouped = groupOpen(searcher)
   }
 
   return [owned(run()), io]

@@ -104,6 +104,41 @@
         "stdout": "--\n--\n/data2/xmnt.txt:NEEDLE 2\nrc=0\n--\nrc=0\n",
         "stderr": "grep: /data/xmnt.txt: binary file matches\ngrep: /data2/xmnt.txt: binary file matches\ngrep: /data/xmnt.txt: binary file matches\ngrep: /data2/xmnt.txt: binary file matches\n"
       }
+    },
+    {
+      "id": "xm_grep_A_separates_a_mount_after_a_read_error",
+      "seq": 28160045,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( export LC_ALL=C.UTF-8; mkdir /data/xwalk /data2/xwalk; printf 'caf\\351 NEEDLE\\n' > /data/xwalk/a.txt; ln -s /nowhere /data/xwalk/b.txt; printf 'NEEDLE 2\\n' > /data2/xwalk/c.txt; grep -R -A1 NEEDLE /data/xwalk /data2/xwalk; echo rc=$?; rm -r /data/xwalk /data2/xwalk )",
+      "expect": {
+        "exit": 0,
+        "stdout": "--\n/data2/xwalk/c.txt:NEEDLE 2\nrc=2\n",
+        "stderr": "grep: /data/xwalk/a.txt: binary file matches\ngrep: /data/xwalk/b.txt: No such file or directory\n"
+      }
     }
   ]
 }

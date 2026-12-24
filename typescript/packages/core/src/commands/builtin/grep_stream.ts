@@ -136,6 +136,18 @@ function pastPosition(
 }
 
 /**
+ * Whether the inputs so far had a line selected, printed or left out, so that
+ * the next group of lines opens with the separator. Mirrors Python's
+ * `group_open`.
+ */
+export function groupOpen(stream: OpenStream): boolean {
+  const { selected } = JSON.parse(new TextDecoder().decode(stream.metadata())) as {
+    selected?: boolean
+  }
+  return selected === true
+}
+
+/**
  * Run one input through the grep stream, yielding grep's output for it.
  * Each chunk the backend serves is cut into probe-sized blocks, every one a
  * block of the binary-file probe. A back-reference search that needs more

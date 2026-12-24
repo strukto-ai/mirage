@@ -248,9 +248,9 @@ struct Input {
     reached_at: u64,
     /// The input so far, up to `FIRST_READ`, for `print_trailing`.
     head: Vec<u8>,
-    /// The last group ended in a line that was left out, and its trailing
-    /// context is still to print.
-    trailing: bool,
+    /// The lines of trailing context still to print where the last group
+    /// ended in a line that was left out.
+    trailing: u64,
     /// The line after the last one selected: with -v it is in the same group.
     follows: u64,
     after_until: u64,
@@ -729,7 +729,7 @@ impl Grep {
             input.stop = Stop::Return;
             return;
         }
-        input.trailing = false;
+        input.trailing = 0;
         if opened.printed || opened.hit && config.only_matching {
             input.reach(opened.number + 1, input.offset);
             if opened.hit {
@@ -739,7 +739,7 @@ impl Grep {
             // Trailing context ends at a line that is left out.
             input.after_until = 0;
             if opened.hit {
-                input.trailing = config.keeps_head();
+                input.trailing = if config.keeps_head() { config.after } else { 0 };
             } else if config.context() != 0 {
                 input
                     .before
@@ -819,8 +819,9 @@ impl Grep {
 
     /// Print the trailing context of a group whose last line was left out:
     /// as many lines as asked for from where the output got to, or from the
-    /// input's start, up to the first that is left out too.
-    fn print_trailing(&mut self, out: &mut Vec<u8>) {
+    /// input's start, up to the first that is left out too. False when the
+    /// input or output budget runs out first.
+    fn print_trailing(&mut self, out: &mut Vec<u8>, limit: usize) -> bool {
         let Grep {
             config,
             input: Some(input),
@@ -830,20 +831,24 @@ impl Grep {
             ..
         } = self
         else {
-            return;
+            return true;
         };
-        if !std::mem::take(&mut input.trailing) {
-            return;
+        if input.trailing == 0 {
+            return true;
         }
         let mut number = input.reached.unwrap_or(1);
         input.reached = Some(number);
         let head = std::mem::take(&mut input.head);
         let from = usize::try_from(input.reached_at).unwrap_or(usize::MAX);
         let unprinted = head.get(from..).unwrap_or_default();
-        for (line, _) in unprinted
-            .split_inclusive(|byte| byte == terminator)
-            .zip(0..config.after)
-        {
+        for line in unprinted.split_inclusive(|byte| byte == terminator) {
+            if input.trailing == 0 {
+                break;
+            }
+            if out.len() >= limit || *budget == 0 {
+                input.head = head;
+                return false;
+            }
             *budget = budget.saturating_sub(wide(line.len()));
             let position = (number, false, input.reached_at);
             if !Self::emit(
@@ -858,8 +863,11 @@ impl Grep {
             }
             number += 1;
             input.reach(number, input.reached_at + wide(line.len()));
+            input.trailing -= 1;
         }
+        input.trailing = 0;
         input.head = head;
+        true
     }
 
     /// End the input where a -P search gave up, in GNU grep's words.
@@ -1083,9 +1091,12 @@ impl Grep {
             }
             let gap_end = hit.map_or(scan.to + 1, |(start, _)| start);
             // With -v the lines before the next match go on with the group.
-            if input.trailing && !(self.config.invert && scan.pos < gap_end) {
+            if input.trailing > 0 && !(self.config.invert && scan.pos < gap_end) {
                 self.keep_head(hay, scan.pos);
-                self.print_trailing(out);
+                if !self.print_trailing(out, limit) {
+                    scan.next = Some(hit.unwrap_or((gap_end, gap_end)));
+                    return false;
+                }
             }
             let Some(input) = &mut self.input else {
                 return true;
@@ -1138,39 +1149,61 @@ impl Grep {
     }
 
     /// Go on with the scan of `pending`, a fresh budget of steps for it;
-    /// once it ends its lines go, and after `finish` the summary prints.
+    /// once it ends its lines go, and after `finish` the input ends.
     fn settle(&mut self, out: &mut Vec<u8>) {
         self.budget = STEPS;
         let Some(input) = self.input.as_mut() else {
             return;
         };
-        let Some(mut scan) = input.scan.take() else {
-            return;
-        };
-        let hay = std::mem::take(&mut input.pending);
-        let ended = self.scan(&hay, &mut scan, out);
-        if ended {
-            self.keep_head(&hay, scan.pos);
+        if let Some(mut scan) = input.scan.take() {
+            let hay = std::mem::take(&mut input.pending);
+            let ended = self.scan(&hay, &mut scan, out);
+            if ended {
+                self.keep_head(&hay, scan.pos);
+            }
+            let Some(input) = self.input.as_mut() else {
+                return;
+            };
+            input.pending = hay;
+            if !ended {
+                input.scan = Some(scan);
+                return;
+            }
+            input.pending.drain(..=scan.to);
+            crate::release_capacity(&mut input.pending);
         }
-        let Some(input) = self.input.as_mut() else {
-            return;
-        };
-        input.pending = hay;
-        if !ended {
-            input.scan = Some(scan);
-            return;
-        }
-        input.pending.drain(..=scan.to);
-        crate::release_capacity(&mut input.pending);
-        if input.finishing {
-            self.summary(out);
+        if self.input.as_ref().is_some_and(|input| input.finishing) {
+            self.end(out);
         }
     }
 
-    /// What an input prints once its lines are settled: the trailing context
-    /// of a last line that was left out, -L's name or -c's count.
+    /// Print what the end of an input leaves: the trailing context of a last
+    /// line that was left out, a last line with no terminator, the summary.
+    fn end(&mut self, out: &mut Vec<u8>) {
+        let limit = out.len().saturating_add(OUTPUT);
+        if !self.print_trailing(out, limit) {
+            return;
+        }
+        let term = self.terminator;
+        let Some(input) = self.input.as_mut() else {
+            return;
+        };
+        if input.stop != Stop::Reading || input.pending.is_empty() {
+            self.summary(out);
+            return;
+        }
+        // It is read apart from the lines before it: it is no part of a
+        // group there, and where it is left out none of them is its context.
+        input.follows = 0;
+        input.head = Vec::new();
+        input.pending.reserve_exact(1);
+        input.pending.push(term);
+        input.scan = Some(Scan::new(input.pending.len() - 1));
+        self.settle(out);
+    }
+
+    /// What an input prints last: -L's name or -c's count.
     fn summary(&mut self, out: &mut Vec<u8>) {
-        self.print_trailing(out);
         let config = &self.config;
         let Some(input) = self.input.as_mut() else {
             return;
@@ -1230,7 +1263,7 @@ impl Stream for Grep {
             reached: None,
             reached_at: 0,
             head: Vec::new(),
-            trailing: false,
+            trailing: 0,
             follows: 0,
             after_until: 0,
             positioned: None,
@@ -1322,38 +1355,25 @@ impl Stream for Grep {
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        let term = self.terminator;
-        let (_, input) = self.input()?;
-        if input.scan.is_some() {
+        if self.busy() {
             return Err(StreamError::new("grep stream finished while busy"));
         }
-        input.finishing = true;
-        if input.stop == Stop::Reading && !input.pending.is_empty() {
-            // A last line with no terminator is read apart from the others:
-            // it is no part of a group before it, and where it is left out
-            // none of them is its trailing context.
-            self.print_trailing(out);
-            let (_, input) = self.input()?;
-            input.follows = 0;
-            input.head = Vec::new();
-            input.pending.reserve_exact(1);
-            input.pending.push(term);
-            input.scan = Some(Scan::new(input.pending.len() - 1));
-            self.settle(out);
-        } else {
-            self.summary(out);
-        }
+        self.input()?.1.finishing = true;
+        self.budget = STEPS;
+        self.end(out);
         Ok(())
     }
 
     fn busy(&self) -> bool {
         self.input
             .as_ref()
-            .is_some_and(|input| input.scan.is_some())
+            .is_some_and(|input| input.scan.is_some() || input.finishing && input.trailing > 0)
     }
 
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        self.settle(out);
+        if self.busy() {
+            self.settle(out);
+        }
         Ok(())
     }
 
@@ -1375,7 +1395,8 @@ impl Stream for Grep {
     }
 
     /// Before the first input, the compiled hints. During a search,
-    /// `positioned` is the byte past -m's last selected line if reached.
+    /// `positioned` is the byte past -m's last selected line if reached, and
+    /// `selected` whether any input so far had a line selected.
     fn metadata(&self, out: &mut Vec<u8>) {
         if self.config.lookup != Lookup::None && self.input.is_none() {
             serde_json::to_writer(out, &self.search).expect("grep hints serialize");
@@ -1387,7 +1408,7 @@ impl Stream for Grep {
         } else {
             out.extend_from_slice(b"null");
         }
-        out.push(b'}');
+        out.extend_from_slice(format!(r#","selected":{}}}"#, self.grouped).as_bytes());
     }
 }
 
@@ -1488,7 +1509,10 @@ mod tests {
             "ignore_case": true,
             "word": true,
         });
-        assert_eq!(metadata(config.clone()), json!({"positioned": null}));
+        assert_eq!(
+            metadata(config.clone()),
+            json!({"positioned": null, "selected": false})
+        );
         config["lookup"] = json!("grouped");
         assert_eq!(
             metadata(config.clone()),
@@ -1871,6 +1895,53 @@ mod tests {
             }
             stream.finish(&mut out).unwrap();
             assert_eq!(out, [&rows[..], b"hit\nx\nx\nhit\n"].concat());
+        }
+    }
+
+    /// The context printed for a match that was left out can be far longer
+    /// than the input's head, which it is taken from.
+    #[test]
+    fn long_trailing_context_is_handed_back_in_parts() {
+        let label = "n".repeat(100);
+        let begin = format!(r#"{{"label":"{label}","show_filename":true}}"#);
+        let expected: String = (1..=40_000).map(|n| format!("{label}-{n}-a\n")).collect();
+        for rest in ["", "a\na\n", "a", "x"] {
+            let text = [&b"a\n".repeat(40_000), &b"x\xff\n"[..], rest.as_bytes()].concat();
+            let config = br#"{"patterns":["x"],"syntax":"basic","utf8":true,"after":100000,"line_numbers":true,"separator":"--\n"}"#;
+            let mut stream = open("grep", config).unwrap();
+            stream.begin(begin.as_bytes()).unwrap();
+            let (mut out, mut piece) = (Vec::new(), Vec::new());
+            for finishing in [false, true] {
+                if finishing {
+                    stream.finish(&mut piece).unwrap();
+                } else {
+                    stream.feed(&text, &mut piece).unwrap();
+                }
+                loop {
+                    assert!(piece.len() <= super::OUTPUT + label.len() + 16);
+                    out.append(&mut piece);
+                    if !stream.busy() {
+                        break;
+                    }
+                    stream.drain(&mut piece).unwrap();
+                }
+            }
+            let last = format!("--\n{label}:40002:x\n");
+            let last = if rest == "x" { &last } else { "" };
+            assert!(out == [&expected, last].concat().as_bytes(), "{rest:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_was_left_out_opens_a_group() {
+        for (text, selected) in [(&b"a\n"[..], false), (b"x\xff\n", true), (b"x\n", true)] {
+            let config = r#"{"patterns":["x"],"syntax":"basic","utf8":true,"after":1}"#;
+            let mut stream = open("grep", config.as_bytes()).unwrap();
+            search(stream.as_mut(), [text].into_iter());
+            let mut out = Vec::new();
+            stream.metadata(&mut out);
+            let said: Value = serde_json::from_slice(&out).unwrap();
+            assert_eq!(said, json!({"positioned": null, "selected": selected}));
         }
     }
 

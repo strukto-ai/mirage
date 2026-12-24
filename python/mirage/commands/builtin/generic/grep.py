@@ -42,6 +42,7 @@ from mirage.commands.builtin.grep_select import (
     parse_file_globs,
 )
 from mirage.commands.builtin.grep_stream import (
+    group_open,
     open_grep,
     stream_config,
     stream_input,
@@ -134,6 +135,19 @@ class GrepValues(TypedDict):
     directories: str
     skip_devices: bool
     max_count: int | None
+
+
+class GrepResult(IOResult):
+    """What mirage's own grep answers with, so a search composed of several
+    runs can tell when one selected a line but printed none. Settled, as the
+    status is, once the output drains.
+
+    Args:
+        grouped (bool): whether the run selected a line, so that the lines
+            of the next one open with the group separator.
+    """
+
+    grouped: bool = False
 
 
 def scan_values(fl: FlagView) -> GrepValues:
@@ -462,7 +476,7 @@ async def grep_generic(
             shared=shared if reads_stdin else None,
         )
 
-    io = IOResult(exit_code=1, stderr=warning or None)
+    io = GrepResult(exit_code=1, stderr=warning or None)
     if not paths:
         return OutputStream(
             search(
@@ -657,6 +671,7 @@ async def grep_generic(
                     break
         finally:
             said()
+        io.grouped = group_open(stream)
 
     return OutputStream(run(), partial(close_stream, stream)), io
 

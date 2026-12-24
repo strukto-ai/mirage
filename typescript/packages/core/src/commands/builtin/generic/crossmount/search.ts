@@ -16,7 +16,7 @@ import { combinedExit } from './fanout/exit.ts'
 import { crossesOwners, indexedLinkNames, ownedScopes } from './scopes.ts'
 import type { CrossResult, RunSingle, OwnedScope, OperandOrigin } from './types.ts'
 import { operandOutput, runSeparator } from './utils.ts'
-import { filenameMode, lineWarnings, parseFlags } from '../grep.ts'
+import { GrepResult, filenameMode, lineWarnings, parseFlags } from '../grep.ts'
 import {
   labelFlags,
   parseFlags as parseRgFlags,
@@ -539,8 +539,10 @@ export async function runSearch(
             yield data
           }
           // A line grep selected is a group even where it was left out, as
-          // binary output is.
-          const selected = grep !== null && run.exitCode === 0
+          // binary output is. A user command or a refused run says so by its
+          // status alone.
+          const selected =
+            grep !== null && (run instanceof GrepResult ? run.grouped : run.exitCode === 0)
           if (first && grouped && selected && separator !== '') yield encodeText(separator)
           grouped ||= selected || !first
         } finally {

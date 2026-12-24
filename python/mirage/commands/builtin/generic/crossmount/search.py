@@ -45,6 +45,7 @@ from mirage.commands.builtin.generic.crossmount.utils import (
     run_separator,
 )
 from mirage.commands.builtin.generic.grep import (
+    GrepResult,
     filename_mode,
     line_warnings,
     parse_flags,
@@ -711,8 +712,13 @@ async def run_search(
                             )
                             yield data
                     # A line grep selected is a group even where it was
-                    # left out, as binary output is.
-                    selected = grep is not None and run.exit_code == 0
+                    # left out, as binary output is. A user command or a
+                    # refused run says so by its status alone.
+                    selected = grep is not None and (
+                        run.grouped
+                        if isinstance(run, GrepResult)
+                        else run.exit_code == 0
+                    )
                     if first and grouped and selected and separator:
                         yield separator
                     grouped = grouped or selected or not first

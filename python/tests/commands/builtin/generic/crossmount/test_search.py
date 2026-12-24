@@ -29,6 +29,7 @@ from mirage.commands.builtin.generic.crossmount.search import (
     SearchRequest,
     run_search,
 )
+from mirage.commands.builtin.generic.grep import GrepResult
 from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
@@ -1173,6 +1174,9 @@ async def test_a_reader_that_stops_after_the_separator_closes_the_next_run():
         ([(b"", 1), (b"b\n", 0)], b"b\n"),
         ([(b"", 0), (b"b\n", 0)], b"--\nb\n"),
         ([(b"a\n", 0), (b"", 1), (b"", 0)], b"a\n--\n"),
+        # A run that could not read a file exits 2 whatever it selected.
+        ([(b"", 2, True), (b"b\n", 0, True)], b"--\nb\n"),
+        ([(b"", 2, False), (b"b\n", 0, True)], b"b\n"),
     ],
 )
 async def test_a_run_that_only_left_lines_out_is_a_group_too(runs, expected):
@@ -1182,8 +1186,12 @@ async def test_a_run_that_only_left_lines_out_is_a_group_too(runs, expected):
     left = iter(runs)
 
     async def run(cmd, operands, words, bag, **_):
-        data, code = next(left)
-        return data, IOResult(exit_code=code)
+        data, code, *grouped = next(left)
+        if not grouped:
+            return data, IOResult(exit_code=code)
+        result = GrepResult(exit_code=code)
+        result.grouped = grouped[0]
+        return data, result
 
     stream, io = await run_search(
         SearchRequest(
@@ -1197,7 +1205,44 @@ async def test_a_run_that_only_left_lines_out_is_a_group_too(runs, expected):
         ),
     )
     assert await materialize(stream) == expected
-    assert io.exit_code == 0
+    assert io.exit_code == (2 if any(run[1] == 2 for run in runs) else 0)
+
+
+# The output of grep 3.11 over one disk tree that holds both mounts' files.
+@pytest.mark.asyncio
+async def test_a_line_left_out_beside_an_unreadable_file_is_a_group():
+    ws = Workspace({"/a": RAMVFS(), "/b": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        setup = await ws.shell(
+            "printf 'x\\xff\\nb\\n' > /a/bad; echo x > /a/blocked; "
+            "printf 'x\\nc\\n' > /b/good"
+        )
+        assert setup.exit_code == 0
+        session = await ws.session(
+            "restricted",
+            permissions={
+                "commands": {
+                    "*": {"decision": "deny", "paths": ["/a/blocked"]}
+                }
+            },
+        )
+        line = "LC_ALL=C.UTF-8 grep -r -A1 {} /a /b"
+        found = await session.shell(line.format("x"))
+        assert (found.exit_code, found.stdout, found.stderr) == (
+            2,
+            b"--\n/b/good:x\n/b/good-c\n",
+            b"grep: /a/bad: binary file matches\n"
+            b"grep: /a/blocked: Permission denied\n",
+        )
+        # Nothing on the first mount was selected here.
+        found = await session.shell(line.format("c"))
+        assert (found.exit_code, found.stdout, found.stderr) == (
+            2,
+            b"/b/good:c\n",
+            b"grep: /a/blocked: Permission denied\n",
+        )
+    finally:
+        await ws.close()
 
 
 # Outputs from ripgrep 14.1.1 (debian:stable-slim) over one disk tree holding
