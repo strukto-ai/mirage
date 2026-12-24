@@ -127,14 +127,25 @@ export function folderName(folder: PathSpec): string {
   return folder.rawPath === '' && folder.walkError === null ? '.' : folder.rawPath
 }
 
+/** Its mount refused the search or its index failed: report `message` and go on. */
+export interface FolderRefused {
+  readonly kind: 'refused'
+  readonly message: string
+}
+
+/** Only an index may search it, by its mount's walk limit, and none did. */
+export interface FolderOverLimit {
+  readonly kind: 'overLimit'
+}
+
+/** Walk it, as a search index's pages list it, or with `readdir` where `listing` is null. */
+export interface FolderWalk {
+  readonly kind: 'walk'
+  readonly listing: FolderListing | null
+}
+
 /** What a walk does with a folder operand. */
-export type FolderSearch =
-  /** Its mount refused the search or its index failed: report `message` and go on. */
-  | { readonly kind: 'refused'; readonly message: string }
-  /** Only an index may search it, by its mount's walk limit, and none did. */
-  | { readonly kind: 'overLimit' }
-  /** Walk it, as a search index's pages list it, or with `readdir` where `listing` is null. */
-  | { readonly kind: 'walk'; readonly listing: FolderListing | null }
+export type FolderSearch = FolderRefused | FolderOverLimit | FolderWalk
 
 /** Takes a walk into a folder operand, leaves the one before and answers what to do there. */
 export type EnterFolder = (folder: string) => Promise<FolderSearch>

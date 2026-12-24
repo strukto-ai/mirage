@@ -631,7 +631,7 @@ export async function rgGeneric(
     pat = await openRg(resolution.pattern, resolution.neverMatch, f)
   }
   try {
-    let settled: SearchInputs['settled'] = () => null
+    let settled = noneSettled
     let retainedRead: SearchInputs['retainedRead']
     let unpruned: SearchInputs['unpruned']
     let enter: EnterFolder = listFolder
@@ -1042,6 +1042,9 @@ function lead(
   return [new Uint8Array(gap), new Uint8Array(heading)]
 }
 
+// No folder operand is known before the walk reaches it.
+const noneSettled: SearchInputs['settled'] = () => null
+
 // Every input the line searches, in order: a stdin operand, a named file as
 // itself whatever the filters say, and a directory walked. `boundary` is the
 // mounts --one-file-system keeps each walk to its operand's own, null when
@@ -1079,7 +1082,7 @@ export async function* haystacks(
     operandReaddir = rd,
     visit,
     operandOrigin,
-    settled = () => null,
+    settled = noneSettled,
     width,
     enter = listFolder,
   } = options
