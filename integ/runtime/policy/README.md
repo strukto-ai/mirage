@@ -23,6 +23,24 @@ metadata is checked before and after unlink, hide and stat-hook refusal.
 and batched reads. It checks mixed and nested mounts, backend calls, candidate
 limits, access checks, line windows, filtered walks and archive contents.
 
+`search_outcomes.json` pins every way the search of one folder can end. Each
+command searches `/db/a /db/b /db/c`, and `/db/b` is the one that goes wrong:
+its index fails, declines, raises a policy error, stops at a limit or fails on
+a later page. `/db` is read a page at a time and `/any` is read whole. Commands
+with `-lv` ask the index only whether it refuses, and then read every file. The
+counts say how often the index was asked and that no searched folder was listed
+in its place; the one `readdir` of an `rg` line is of the folder above, for its
+ignore files.
+
+A case whose id ends in `_today` pins a known fault, so that a fix shows up as
+a changed case. Its output is not a contract:
+
+- `files_without_a_match_differ_on_an_index_file_error_today`
+- `an_index_that_cancels_itself_ends_the_line_without_a_word_today` (Python)
+- `an_older_hook_that_fails_ends_the_line_today`
+- `an_older_hook_file_error_stops_rg_but_not_grep_today`
+- `an_older_hook_file_error_ends_the_line_when_read_whole_today`
+
 `shortcuts.json` exercises native head, tail, line count, checksum, search and
 follow operations with no hooks, then checks cold and warm reads under separately
 registered pre- and post-VFS hooks. Recursive search includes inverse matches and
@@ -38,4 +56,8 @@ of how many HTTP requests a service makes.
 
 Use `backend_reads` for counts by path and `native_calls` for the exact call
 sequence within each mount. Set `inline_cap` on an indexed mount to limit
-how many bytes the fixture can return with the candidates.
+how many bytes the fixture can return with the candidates. `fail_search` names
+the folder whose search fails and `fail_with` how, `fail_after` sends that many
+rows first, `fail_containing` gives the index a `files_containing` hook that
+fails for one folder, and `always_named` lists file names it returns whatever
+their text.
