@@ -492,15 +492,28 @@ async def test_a_lost_store_fails_its_command_alone(line, code, lost):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["cmp", "zcmp", "diff", "zdiff"])
-async def test_a_comparison_out_of_memory_names_itself(name):
+@pytest.mark.parametrize(
+    "name,others",
+    [
+        ("cmp", "/ok/b.txt"),
+        ("zcmp", "/ok/b.txt"),
+        ("diff", "/ok/b.txt"),
+        ("zdiff", "/ok/b.txt"),
+        ("diff", "--from-file=/ok/b.txt /ok/c.txt"),
+        ("zdiff", "--from-file=/ok/b.txt /ok/c.txt"),
+    ],
+)
+async def test_a_comparison_out_of_memory_prints_its_own_name_alone(
+    name, others
+):
     far = LostVFS()
     ws = Workspace({"/far/": far, "/ok/": RAMVFS()}, mode=MountMode.WRITE)
-    for path in ("/far/a.txt", "/ok/b.txt"):
-        await ws.vfs.write(path, b"x\n")
+    for path in ("/far/a.txt", "/ok/b.txt", "/ok/c.txt"):
+        await ws.vfs.write(path, path.encode() + b"\n")
     # A file that is found and then does not fit.
     far.read = _exhausted
-    result = await ws.shell(f"{name} /ok/b.txt /far/a.txt")
+    result = await ws.shell(f"{name} {others} /far/a.txt")
+    assert await result.stdout_str() == ""
     assert await result.stderr_str() == f"{name}: memory exhausted\n"
     assert result.exit_code == 2
     await ws.close()

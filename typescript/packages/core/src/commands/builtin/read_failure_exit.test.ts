@@ -368,15 +368,26 @@ describe.each([new Error('store unreachable'), new MemoryExhausted()])(
   },
 )
 
-it.each(['cmp', 'zcmp', 'diff', 'zdiff'])('%s out of memory names itself', async (name) => {
+it.each([
+  ['cmp', '/ok/b.txt'],
+  ['zcmp', '/ok/b.txt'],
+  ['diff', '/ok/b.txt'],
+  ['zdiff', '/ok/b.txt'],
+  ['diff', '--from-file=/ok/b.txt /ok/c.txt'],
+  ['zdiff', '--from-file=/ok/b.txt /ok/c.txt'],
+])('%s %s out of memory prints its own name alone', async (name, others) => {
   const far = new LostVFS()
   const ws = new Workspace({ '/far': far, '/ok': new RAMVFS() }, { mode: MountMode.WRITE })
-  for (const path of ['/far/a.txt', '/ok/b.txt'])
-    await ws.vfs.write(path, new TextEncoder().encode('x\n'))
+  for (const path of ['/far/a.txt', '/ok/b.txt', '/ok/c.txt'])
+    await ws.vfs.write(path, new TextEncoder().encode(`${path}\n`))
   // A file that is found and then does not fit.
   far.read = () => Promise.reject(new MemoryExhausted())
-  const io = await ws.shell(`${name} /ok/b.txt /far/a.txt`)
-  expect([io.stderrText, io.exitCode]).toEqual([`${name}: memory exhausted\n`, 2])
+  const io = await ws.shell(`${name} ${others} /far/a.txt`)
+  expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([
+    '',
+    `${name}: memory exhausted\n`,
+    2,
+  ])
   await ws.close()
 })
 
