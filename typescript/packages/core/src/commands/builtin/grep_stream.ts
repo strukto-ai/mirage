@@ -149,7 +149,6 @@ export async function* streamInput(
   path: string,
   showFilename: boolean,
   io: IOResult,
-  afterOutput = false,
   size: number | null = null,
   signal?: AbortSignal,
   consumeAll = false,
@@ -162,7 +161,6 @@ export async function* streamInput(
     show_filename: showFilename,
     list_label: listLabel === null ? null : byteView(listLabel),
     size,
-    after_output: afterOutput,
   })
   io.exitCode = 1
   let kept: Uint8Array[] | null = null

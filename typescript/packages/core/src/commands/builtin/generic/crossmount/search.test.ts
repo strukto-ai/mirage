@@ -1086,6 +1086,59 @@ it('closes the next run when its reader stops after the separator', async () => 
   expect(io.exitCode).toBe(0)
 })
 
+// Twin of test_a_run_that_only_left_lines_out_is_a_group_too.
+it.each<[[string, number][], string]>([
+  [
+    [
+      ['a\n', 0],
+      ['b\n', 0],
+    ],
+    'a\n--\nb\n',
+  ],
+  [
+    [
+      ['', 1],
+      ['b\n', 0],
+    ],
+    'b\n',
+  ],
+  [
+    [
+      ['', 0],
+      ['b\n', 0],
+    ],
+    '--\nb\n',
+  ],
+  [
+    [
+      ['a\n', 0],
+      ['', 1],
+      ['', 0],
+    ],
+    'a\n--\n',
+  ],
+])('counts a run that only left lines out as a group: %j', async (runs, expected) => {
+  const left = [...runs]
+  const run: RunSingle = () => {
+    const [data, exitCode] = left.shift() ?? ['', 1]
+    return Promise.resolve([encodeText(data), new IOResult({ exitCode })])
+  }
+  const paths = runs.map((_, number) => PathSpec.fromStrPath(`/m${String(number)}/f`))
+  const [stream, io] = await runSearch(
+    { name: 'grep', paths, texts: ['x'], flags: { after_context: '1' } },
+    {
+      dispatch: file,
+      runNative: run,
+      files: undefined,
+      cwd: '/',
+      utf8: true,
+      signal: undefined,
+    },
+  )
+  expect(new TextDecoder().decode(await materialize(stream))).toBe(expected)
+  expect(io.exitCode).toBe(0)
+})
+
 interface NestedIgnores {
   name: string
   cwd: string

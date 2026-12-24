@@ -37,6 +37,47 @@
       "flags": [
         "v"
       ]
+    },
+    {
+      "id": "grep_v_context_keeps_a_group_whole_around_lines_that_are_not_text",
+      "seq": 28160032,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( export LC_ALL=C.UTF-8; mkdir -p /data/cfgA; printf 'NEEDLE 1\\ntwo\\ncaf\\351\\nfour\\nNEEDLE 5\\nNEEDLE 6\\ncaf\\351\\nNEEDLE 8\\n' > /data/cfgA/nt5; grep -nv -A1 NEEDLE /data/cfgA/nt5; echo; grep -nv -C1 NEEDLE /data/cfgA/nt5; echo; printf 'NEEDLE 1\\ncaf\\351\\nthree' | grep -nv -A1 NEEDLE )",
+      "expect": {
+        "exit": 0,
+        "stdout": "2:two\n4:four\n5-NEEDLE 5\n--\n6-NEEDLE 6\n\n1-NEEDLE 1\n2:two\n4:four\n5-NEEDLE 5\n6-NEEDLE 6\n\n1-NEEDLE 1\n--\n3:three\n",
+        "stderr": "grep: /data/cfgA/nt5: binary file matches\ngrep: /data/cfgA/nt5: binary file matches\ngrep: (standard input): binary file matches\n"
+      },
+      "flags": [
+        "v",
+        "A",
+        "C",
+        "n"
+      ]
     }
   ]
 }

@@ -116,7 +116,6 @@ export async function zgrepGeneric(
             operandLabel(p, GREP_STDIN_LABEL),
             showFilename,
             selected,
-            false,
             null,
             ctx.signal,
             true,

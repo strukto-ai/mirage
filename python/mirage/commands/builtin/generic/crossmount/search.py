@@ -609,6 +609,7 @@ async def run_search(
         said: list[bytes] = []
         totals = Totals()
         printed = False
+        grouped = False
         open_record = False
         searched = False
         refused = False
@@ -699,7 +700,7 @@ async def run_search(
                         async for data in output:
                             if not data:
                                 continue
-                            if first and printed and separator:
+                            if first and grouped and separator:
                                 yield separator
                             if first and open_record:
                                 yield b"\n"
@@ -709,6 +710,12 @@ async def run_search(
                                 separates_records and not data.endswith(b"\n")
                             )
                             yield data
+                    # A line grep selected is a group even where it was
+                    # left out, as binary output is.
+                    selected = grep is not None and run.exit_code == 0
+                    if first and grouped and selected and separator:
+                        yield separator
+                    grouped = grouped or selected or not first
                 finally:
                     # Recorded even when the reader stops inside this run,
                     # so what it already found is reported.

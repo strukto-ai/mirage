@@ -467,6 +467,7 @@ export async function runSearch(
     const said: Uint8Array[] = []
     const totals = new Totals()
     let printed = false
+    let grouped = false
     let openRecord = false
     let searched = false
     let refusal = false
@@ -530,13 +531,18 @@ export async function runSearch(
           let first = true
           for await (const data of pieces) {
             if (data.byteLength === 0) continue
-            if (first && printed && separator !== '') yield encodeText(separator)
+            if (first && grouped && separator !== '') yield encodeText(separator)
             if (first && openRecord) yield encodeText('\n')
             first = false
             printed = true
             openRecord = separatesRecords && data[data.byteLength - 1] !== 0x0a
             yield data
           }
+          // A line grep selected is a group even where it was left out, as
+          // binary output is.
+          const selected = grep !== null && run.exitCode === 0
+          if (first && grouped && selected && separator !== '') yield encodeText(separator)
+          grouped ||= selected || !first
         } finally {
           // Recorded even when the reader stops inside this run, so what it
           // already found is reported.

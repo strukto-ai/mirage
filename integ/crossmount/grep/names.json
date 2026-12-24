@@ -69,6 +69,41 @@
         "stdout": "/data/a.txt:hello\n/data/a.txt:world\n/data/a.txt:foo\n/data/a.txt-bar\n--\n/data2/xm.txt:cross\n/data/a.txt:hello\n/data/a.txt:world\n/data/a.txt:foo\n/data/a.txt-bar\n--\n/data2/xm.txt:cross\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "xm_grep_A_separates_a_mount_after_one_that_printed_nothing",
+      "seq": 28160033,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( export LC_ALL=C.UTF-8; printf 'caf\\351 NEEDLE\\n' > /data/xmnt.txt; printf 'caf\\351 NEEDLE\\nNEEDLE 2\\n' > /data2/xmnt.txt; grep -A1 NEEDLE /data/xmnt.txt /data2/xmnt.txt; echo rc=$?; cp /data/xmnt.txt /data2/xmnt.txt; grep -A1 NEEDLE /data/xmnt.txt /data2/xmnt.txt; echo rc=$? )",
+      "expect": {
+        "exit": 0,
+        "stdout": "--\n--\n/data2/xmnt.txt:NEEDLE 2\nrc=0\n--\nrc=0\n",
+        "stderr": "grep: /data/xmnt.txt: binary file matches\ngrep: /data2/xmnt.txt: binary file matches\ngrep: /data/xmnt.txt: binary file matches\ngrep: /data2/xmnt.txt: binary file matches\n"
+      }
     }
   ]
 }

@@ -374,7 +374,6 @@ export async function grepGeneric(
     label: string,
     show: boolean,
     fileIO: IOResult,
-    afterOutput = false,
     size: number | null = null,
     readsStdin = false,
   ): AsyncIterable<Uint8Array> =>
@@ -384,7 +383,6 @@ export async function grepGeneric(
       label,
       show,
       fileIO,
-      afterOutput,
       size,
       ctx.signal,
       false,
@@ -406,7 +404,7 @@ export async function grepGeneric(
       const source = shared ?? chunks(resolveSource(ctx.stdin), ctx.signal)
       const label = f.label ?? GREP_STDIN_LABEL
       const show = f.withFilename && !f.noFilename
-      return [owned(search(source, label, show, io, false, null, true)), io]
+      return [owned(search(source, label, show, io, null, true)), io]
     } catch (error) {
       searcher.close()
       if (!(error instanceof Error)) throw error
@@ -433,7 +431,6 @@ export async function grepGeneric(
   )
   let failed = false
   let matched = false
-  let printed = false
 
   const pending: Uint8Array[] = []
 
@@ -550,12 +547,10 @@ export async function grepGeneric(
           operandLabel(p, f.label ?? GREP_STDIN_LABEL),
           show,
           fileIO,
-          printed,
           info.type === FileType.FILE ? (info.size ?? null) : null,
           isStdin(p),
         )) {
           updateStatus(fileIO)
-          printed = true
           yield chunk
         }
       } finally {

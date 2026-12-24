@@ -231,6 +231,123 @@
       "flags": [
         "A"
       ]
+    },
+    {
+      "id": "grep_A_ends_at_a_line_that_is_not_text",
+      "seq": 28160028,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( export LC_ALL=C.UTF-8; mkdir -p /data/cfgA; printf 'caf\\351 NEEDLE na\\357ve\\nsecond\\nNEEDLE 3\\ncaf\\351\\nfifth\\n' > /data/cfgA/nt.txt; grep -A1 NEEDLE /data/cfgA/nt.txt; grep -n -A2 NEEDLE /data/cfgA/nt.txt; grep -A1 na /data/cfgA/nt.txt; echo rc=$? )",
+      "expect": {
+        "exit": 0,
+        "stdout": "--\nNEEDLE 3\n--\n3:NEEDLE 3\nrc=0\n",
+        "stderr": "grep: /data/cfgA/nt.txt: binary file matches\ngrep: /data/cfgA/nt.txt: binary file matches\ngrep: /data/cfgA/nt.txt: binary file matches\n"
+      },
+      "flags": [
+        "A",
+        "n"
+      ]
+    },
+    {
+      "id": "grep_A_match_that_is_not_text_takes_lines_before_it",
+      "seq": 28160029,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( export LC_ALL=C.UTF-8; printf 'one\\ntwo\\nthree\\ncaf\\351 NEEDLE\\ncaf\\351 NEEDLE\\nsix\\n' | grep -nb -A1 NEEDLE; printf 'one\\ntwo\\ncaf\\351 NEEDLE\\n' | grep -m1 -A9 NEEDLE; printf 'one\\ntwo\\ncaf\\351 NEEDLE' | grep -A9 NEEDLE; echo rc=$? )",
+      "expect": {
+        "exit": 0,
+        "stdout": "1-0-one\n--\n2-4-two\none\ntwo\nrc=0\n",
+        "stderr": "grep: (standard input): binary file matches\ngrep: (standard input): binary file matches\ngrep: (standard input): binary file matches\n"
+      },
+      "flags": [
+        "A",
+        "n",
+        "b"
+      ]
+    },
+    {
+      "id": "grep_A_separates_a_file_after_one_that_printed_nothing",
+      "seq": 28160030,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( export LC_ALL=C.UTF-8; mkdir -p /data/cfgA; printf 'caf\\351 NEEDLE\\n' > /data/cfgA/nt1; printf 'x\\0 NEEDLE\\n' > /data/cfgA/nt2; printf 'NEEDLE\\n' > /data/cfgA/nt3; grep -A1 NEEDLE /data/cfgA/nt1 /data/cfgA/nt3; echo; grep -A1 NEEDLE /data/cfgA/nt2 /data/cfgA/nt3; echo; grep -A1 NEEDLE /data/cfgA/nt1 /data/cfgA/nt1 )",
+      "expect": {
+        "exit": 0,
+        "stdout": "--\n/data/cfgA/nt3:NEEDLE\n\n--\n/data/cfgA/nt3:NEEDLE\n\n--\n",
+        "stderr": "grep: /data/cfgA/nt1: binary file matches\ngrep: /data/cfgA/nt2: binary file matches\ngrep: /data/cfgA/nt1: binary file matches\ngrep: /data/cfgA/nt1: binary file matches\n"
+      },
+      "flags": [
+        "A"
+      ]
     }
   ]
 }

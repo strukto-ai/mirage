@@ -1165,6 +1165,41 @@ async def test_a_reader_that_stops_after_the_separator_closes_the_next_run():
     assert io.exit_code == 0
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "runs, expected",
+    [
+        ([(b"a\n", 0), (b"b\n", 0)], b"a\n--\nb\n"),
+        ([(b"", 1), (b"b\n", 0)], b"b\n"),
+        ([(b"", 0), (b"b\n", 0)], b"--\nb\n"),
+        ([(b"a\n", 0), (b"", 1), (b"", 0)], b"a\n--\n"),
+    ],
+)
+async def test_a_run_that_only_left_lines_out_is_a_group_too(runs, expected):
+    paths = tuple(
+        PathSpec.from_str_path(f"/m{number}/f") for number in range(len(runs))
+    )
+    left = iter(runs)
+
+    async def run(cmd, operands, words, bag, **_):
+        data, code = next(left)
+        return data, IOResult(exit_code=code)
+
+    stream, io = await run_search(
+        SearchRequest(
+            name="grep",
+            paths=paths,
+            texts=("x",),
+            flags={"after_context": "1"},
+        ),
+        SearchContext(
+            dispatch=_file, run_native=run, files=None, cwd="/", utf8=True
+        ),
+    )
+    assert await materialize(stream) == expected
+    assert io.exit_code == 0
+
+
 # Outputs from ripgrep 14.1.1 (debian:stable-slim) over one disk tree holding
 # both mounts' files, stdout and stderr lines sorted.
 NESTED_IGNORES = json.loads(

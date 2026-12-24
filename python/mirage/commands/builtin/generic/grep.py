@@ -449,7 +449,6 @@ async def grep_generic(
         label: str,
         show: bool,
         file_io: IOResult,
-        after_output: bool = False,
         size: int | None = None,
         reads_stdin: bool = False,
     ) -> AsyncGenerator[bytes, None]:
@@ -459,7 +458,6 @@ async def grep_generic(
             label,
             show,
             file_io,
-            after_output,
             size,
             shared=shared if reads_stdin else None,
         )
@@ -500,7 +498,6 @@ async def grep_generic(
     )
     failed = False
     matched = False
-    printed = False
 
     pending: list[bytes] = []
 
@@ -529,7 +526,7 @@ async def grep_generic(
     async def scan(
         p: PathSpec, walked: bool = False, chain: tuple[str, ...] = ()
     ) -> Nested[bytes]:
-        nonlocal failed, matched, printed, paged
+        nonlocal failed, matched, paged
         try:
             # The probes below go by `virtual`, which cannot carry the
             # walk's verdict on an operand it refused.
@@ -627,14 +624,12 @@ async def grep_generic(
                         operand_label(p, f.label),
                         show,
                         file_io,
-                        printed,
                         info.size if info.type == FileType.FILE else None,
                         is_stdin(p),
                     )
                 ) as output:
                     async for chunk in output:
                         update_status(file_io)
-                        printed = True
                         yield chunk
             finally:
                 matched = matched or file_io.exit_code == 0

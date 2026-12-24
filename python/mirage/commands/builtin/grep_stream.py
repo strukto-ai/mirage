@@ -112,7 +112,6 @@ async def stream_input(
     path: str,
     show_filename: bool,
     io: IOResult,
-    after_output: bool = False,
     size: int | None = None,
     consume_all: bool = False,
     list_label: str | None = None,
@@ -132,7 +131,6 @@ async def stream_input(
         path (str): the name output lines and the notice carry.
         show_filename (bool): whether output lines carry the name.
         io (IOResult): receives the exit status and any notice.
-        after_output (bool): an earlier input already printed lines.
         size (int | None): the input's size for -T, None for a pipe.
         consume_all (bool): Drain input after selection stops to validate a trailer.
         list_label (str | None): A separate name for -l/-L output.
@@ -149,7 +147,6 @@ async def stream_input(
             if list_label is None
             else byte_view(list_label),
             "size": size,
-            "after_output": after_output,
         }
     )
     io.exit_code = 1
