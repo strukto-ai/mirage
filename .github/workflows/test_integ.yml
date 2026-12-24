@@ -2075,6 +2075,10 @@ jobs:
         if: strategy.job-index == 0
         run: python3 integ/runtime/check_partition.py --selftest
 
+      - name: Check the generated search fault cases
+        if: strategy.job-index == 0
+        run: python3 integ/runtime/gen_search_fault_mixes.py --check
+
       - name: Resolve this leg's suites
         env:
           LEG: ${{ matrix.leg }}
