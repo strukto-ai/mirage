@@ -323,6 +323,7 @@ pub(super) struct Eval {
     limits: Limits,
     meter: Arc<Meter>,
     steps: u64,
+    worked: usize,
     env: Value,
     origin: Value,
     search_list: Value,
@@ -409,6 +410,7 @@ pub(super) fn compile(config: &[u8]) -> Result<Eval, StreamError> {
         },
         meter,
         steps: config.steps.max(1),
+        worked: 0,
         env,
         origin: config.prog_origin.map_or(Value::Null, Value::string),
         search_list: Value::array(search_list),
@@ -551,194 +553,9 @@ impl Stream for Eval {
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         let _metered = meter::install(&self.meter);
         let mut budget = self.steps;
-        if let State::Reading(parsing) = &mut self.state {
-            let result = parsing.run(&mut budget);
-            let limit = self.meter.exceeded();
-            if result.is_none() && !limit {
-                return Ok(());
-            }
-            if !limit {
-                if let Some(Err(message)) = result {
-                    return Err(StreamError::new(message));
-                }
-            }
-            let State::Reading(parsing) = std::mem::replace(&mut self.state, State::Ended) else {
-                unreachable!()
-            };
-            let (input, retired) = match result {
-                Some(Ok(value)) if !limit => (value, None),
-                Some(Ok(value)) => (Value::Null, Some(value)),
-                _ => (Value::Null, None),
-            };
-            let mut vm = if limit {
-                Box::new(Vm::retiring(
-                    self.compiled(),
-                    self.limits,
-                    Arc::clone(&self.meter),
-                ))
-            } else {
-                self.start_vm(input)
-            };
-            vm.retire_reading(parsing);
-            if let Some(value) = retired {
-                vm.retire_value(value);
-            }
-            self.state = if limit {
-                State::Retiring(vm)
-            } else {
-                State::Running(vm)
-            };
-            if limit {
-                memory_error_frame(self.limits, out);
-                return Ok(());
-            }
-        }
-        match &mut self.state {
-            State::Running(_) if self.asking != Asking::No => {}
-            State::Running(vm) => {
-                let start = out.len();
-                if let Some(parsing) = &mut self.receiving {
-                    let result = parsing.run(&mut budget);
-                    let limit = self.meter.exceeded();
-                    if result.is_none() && !limit {
-                        return Ok(());
-                    }
-                    if let Some(Err(message)) = &result {
-                        if message == "jq_eval: document is not UTF-8" {
-                            return Err(StreamError::new(message));
-                        }
-                    }
-                    vm.retire_reading(self.receiving.take().expect("the host document reader"));
-                    if limit {
-                        if let Some(Ok(value)) = result {
-                            vm.retire_value(value);
-                        }
-                        memory_error_frame(self.limits, out);
-                    } else {
-                        vm.host
-                            .set_reply(match result.expect("a document or parse error") {
-                                Ok(value) => Reply::Value(value),
-                                Err(message) => Reply::Error(message),
-                            });
-                    }
-                    if limit {
-                        let State::Running(vm) = std::mem::replace(&mut self.state, State::Ended)
-                        else {
-                            unreachable!()
-                        };
-                        self.state = State::Retiring(vm);
-                        return Ok(());
-                    }
-                }
-                loop {
-                    if let Some(formatting) = &mut self.formatting {
-                        let Some(printed) = formatting.run(&mut budget) else {
-                            if formatting.printed.len() > 1 {
-                                formatting.flush(out);
-                            }
-                            return Ok(());
-                        };
-                        let mut formatting = self.formatting.take().expect("the printed output");
-                        if let Err(refusal) = printed {
-                            error_frame(1, &refusal.message, out);
-                            break;
-                        }
-                        formatting.flush(out);
-                        self.printed = Some(formatting);
-                        if budget == 0 || out.len() - start >= crate::PIECE {
-                            return Ok(());
-                        }
-                    }
-                    if let Some(printing) = &mut self.printing {
-                        let text = printing.dumping.run(&mut budget);
-                        if self.meter.exceeded() {
-                            memory_error_frame(self.limits, out);
-                            break;
-                        }
-                        let Some(text) = text else { return Ok(()) };
-                        let printing = self.printing.take().expect("the completed output renderer");
-                        vm.retire_output(printing.dumping);
-                        match printing.kind {
-                            PrintKind::Output => match &self.print {
-                                None => frame(OUTPUT, text.as_bytes(), out),
-                                Some(options) => {
-                                    self.formatting = Some(match self.printed.take() {
-                                        Some(mut formatting) => {
-                                            formatting.restart(options, text);
-                                            formatting
-                                        }
-                                        None => Box::new(Formatting::begin(options, text)),
-                                    });
-                                    continue;
-                                }
-                            },
-                            PrintKind::Error(string, own) => {
-                                error_frame(u8::from(string) | u8::from(own) << 1, &text, out);
-                                break;
-                            }
-                            PrintKind::HaltMessage(string, code) => {
-                                self.printing = Some(Printing {
-                                    dumping: Dumping::halt(Some(text), string, code),
-                                    kind: PrintKind::HaltPayload,
-                                });
-                                continue;
-                            }
-                            PrintKind::HaltPayload => {
-                                frame(HALT, text.as_bytes(), out);
-                                break;
-                            }
-                        }
-                        if budget == 0 || out.len() - start >= crate::PIECE {
-                            return Ok(());
-                        }
-                    }
-                    let next = vm.next(&mut budget);
-                    if self.meter.exceeded() {
-                        memory_error_frame(self.limits, out);
-                        break;
-                    }
-                    message_frames(&mut vm.host, out);
-                    match next {
-                        Next::Output(value) => {
-                            let weight = self.print.as_ref().and_then(|options| {
-                                print_light(options, &value, &mut self.line, out)
-                            });
-                            let Some(weight) = weight else {
-                                self.printing = Some(Printing::output(value));
-                                continue;
-                            };
-                            vm.retire_value(value);
-                            budget = budget.saturating_sub(weight as u64);
-                            if budget == 0 || out.len() - start >= crate::PIECE {
-                                return Ok(());
-                            }
-                        }
-                        Next::Paused => return Ok(()),
-                        Next::Input => {
-                            self.asking = Asking::Pending;
-                            return Ok(());
-                        }
-                        Next::Done => break,
-                        Next::Error(raise) => self.printing = Some(Printing::error(raise)),
-                        Next::Halt(halt) => self.printing = Some(Printing::halt(halt)),
-                    }
-                }
-                let State::Running(mut vm) = std::mem::replace(&mut self.state, State::Ended)
-                else {
-                    unreachable!()
-                };
-                if let Some(dumping) = self.printing.take() {
-                    vm.retire_output(dumping.dumping);
-                }
-                self.formatting = None;
-                self.state = State::Retiring(vm);
-                self.retire();
-            }
-            State::Retiring(_) => self.retire(),
-            State::Reading(_) => unreachable!(),
-            State::Feeding | State::Ended => {}
-        }
-        Ok(())
+        let ran = self.advance(&mut budget, out);
+        self.worked = usize::try_from(self.steps - budget).unwrap_or(usize::MAX);
+        ran
     }
 
     fn cancel(&mut self) -> bool {
@@ -888,6 +705,209 @@ impl Drop for Eval {
 }
 
 impl Eval {
+    /// The steps its last `drain` ran.
+    pub(super) fn worked(&self) -> usize {
+        self.worked
+    }
+
+    /// Whether its last `drain` ran all the steps it may, rather than stop
+    /// at an output or at the end of the run.
+    pub(super) fn ran_out(&self) -> bool {
+        self.worked as u64 >= self.steps
+    }
+
+    /// Read, run, print or retire while `budget` lasts.
+    fn advance(&mut self, budget: &mut u64, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        if let State::Reading(parsing) = &mut self.state {
+            let result = parsing.run(budget);
+            let limit = self.meter.exceeded();
+            if result.is_none() && !limit {
+                return Ok(());
+            }
+            if !limit {
+                if let Some(Err(message)) = result {
+                    return Err(StreamError::new(message));
+                }
+            }
+            let State::Reading(parsing) = std::mem::replace(&mut self.state, State::Ended) else {
+                unreachable!()
+            };
+            let (input, retired) = match result {
+                Some(Ok(value)) if !limit => (value, None),
+                Some(Ok(value)) => (Value::Null, Some(value)),
+                _ => (Value::Null, None),
+            };
+            let mut vm = if limit {
+                Box::new(Vm::retiring(
+                    self.compiled(),
+                    self.limits,
+                    Arc::clone(&self.meter),
+                ))
+            } else {
+                self.start_vm(input)
+            };
+            vm.retire_reading(parsing);
+            if let Some(value) = retired {
+                vm.retire_value(value);
+            }
+            self.state = if limit {
+                State::Retiring(vm)
+            } else {
+                State::Running(vm)
+            };
+            if limit {
+                memory_error_frame(self.limits, out);
+                return Ok(());
+            }
+        }
+        match &mut self.state {
+            State::Running(_) if self.asking != Asking::No => {}
+            State::Running(vm) => {
+                let start = out.len();
+                if let Some(parsing) = &mut self.receiving {
+                    let result = parsing.run(budget);
+                    let limit = self.meter.exceeded();
+                    if result.is_none() && !limit {
+                        return Ok(());
+                    }
+                    if let Some(Err(message)) = &result {
+                        if message == "jq_eval: document is not UTF-8" {
+                            return Err(StreamError::new(message));
+                        }
+                    }
+                    vm.retire_reading(self.receiving.take().expect("the host document reader"));
+                    if limit {
+                        if let Some(Ok(value)) = result {
+                            vm.retire_value(value);
+                        }
+                        memory_error_frame(self.limits, out);
+                    } else {
+                        vm.host
+                            .set_reply(match result.expect("a document or parse error") {
+                                Ok(value) => Reply::Value(value),
+                                Err(message) => Reply::Error(message),
+                            });
+                    }
+                    if limit {
+                        let State::Running(vm) = std::mem::replace(&mut self.state, State::Ended)
+                        else {
+                            unreachable!()
+                        };
+                        self.state = State::Retiring(vm);
+                        return Ok(());
+                    }
+                }
+                loop {
+                    if let Some(formatting) = &mut self.formatting {
+                        let Some(printed) = formatting.run(budget) else {
+                            if formatting.printed.len() > 1 {
+                                formatting.flush(out);
+                            }
+                            return Ok(());
+                        };
+                        let mut formatting = self.formatting.take().expect("the printed output");
+                        if let Err(refusal) = printed {
+                            error_frame(1, &refusal.message, out);
+                            break;
+                        }
+                        formatting.flush(out);
+                        self.printed = Some(formatting);
+                        if *budget == 0 || out.len() - start >= crate::PIECE {
+                            return Ok(());
+                        }
+                    }
+                    if let Some(printing) = &mut self.printing {
+                        let text = printing.dumping.run(budget);
+                        if self.meter.exceeded() {
+                            memory_error_frame(self.limits, out);
+                            break;
+                        }
+                        let Some(text) = text else { return Ok(()) };
+                        let printing = self.printing.take().expect("the completed output renderer");
+                        vm.retire_output(printing.dumping);
+                        match printing.kind {
+                            PrintKind::Output => match &self.print {
+                                None => frame(OUTPUT, text.as_bytes(), out),
+                                Some(options) => {
+                                    self.formatting = Some(match self.printed.take() {
+                                        Some(mut formatting) => {
+                                            formatting.restart(options, text);
+                                            formatting
+                                        }
+                                        None => Box::new(Formatting::begin(options, text)),
+                                    });
+                                    continue;
+                                }
+                            },
+                            PrintKind::Error(string, own) => {
+                                error_frame(u8::from(string) | u8::from(own) << 1, &text, out);
+                                break;
+                            }
+                            PrintKind::HaltMessage(string, code) => {
+                                self.printing = Some(Printing {
+                                    dumping: Dumping::halt(Some(text), string, code),
+                                    kind: PrintKind::HaltPayload,
+                                });
+                                continue;
+                            }
+                            PrintKind::HaltPayload => {
+                                frame(HALT, text.as_bytes(), out);
+                                break;
+                            }
+                        }
+                        if *budget == 0 || out.len() - start >= crate::PIECE {
+                            return Ok(());
+                        }
+                    }
+                    let next = vm.next(budget);
+                    if self.meter.exceeded() {
+                        memory_error_frame(self.limits, out);
+                        break;
+                    }
+                    message_frames(&mut vm.host, out);
+                    match next {
+                        Next::Output(value) => {
+                            let weight = self.print.as_ref().and_then(|options| {
+                                print_light(options, &value, &mut self.line, out)
+                            });
+                            let Some(weight) = weight else {
+                                self.printing = Some(Printing::output(value));
+                                continue;
+                            };
+                            vm.retire_value(value);
+                            *budget = budget.saturating_sub(weight as u64);
+                            if *budget == 0 || out.len() - start >= crate::PIECE {
+                                return Ok(());
+                            }
+                        }
+                        Next::Paused => return Ok(()),
+                        Next::Input => {
+                            self.asking = Asking::Pending;
+                            return Ok(());
+                        }
+                        Next::Done => break,
+                        Next::Error(raise) => self.printing = Some(Printing::error(raise)),
+                        Next::Halt(halt) => self.printing = Some(Printing::halt(halt)),
+                    }
+                }
+                let State::Running(mut vm) = std::mem::replace(&mut self.state, State::Ended)
+                else {
+                    unreachable!()
+                };
+                if let Some(dumping) = self.printing.take() {
+                    vm.retire_output(dumping.dumping);
+                }
+                self.formatting = None;
+                self.state = State::Retiring(vm);
+                self.retire();
+            }
+            State::Retiring(_) => self.retire(),
+            State::Reading(_) => unreachable!(),
+            State::Feeding | State::Ended => {}
+        }
+        Ok(())
+    }
+
     fn compiled(&self) -> Arc<Program> {
         Arc::clone(&self.program)
     }

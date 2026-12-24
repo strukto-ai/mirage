@@ -913,6 +913,7 @@ pub(crate) struct Scanner {
     input_at: usize,
     bom: usize,
     restart_bom: bool,
+    worked: usize,
     line: u64,
     column: u64,
     last_ws: bool,
@@ -998,6 +999,7 @@ impl Scanner {
             input_at: 0,
             bom: 0,
             restart_bom: false,
+            worked: 0,
             line: 1,
             column: 0,
             last_ws: false,
@@ -2096,12 +2098,23 @@ impl Scanner {
         true
     }
 
+    /// What its last `feed`, `finish` or `drain` did, of the [`WORK`] each
+    /// is held to.
+    pub(super) fn worked(&self) -> usize {
+        self.worked
+    }
+
     fn step(&mut self, out: &mut Vec<u8>) {
-        let start = out.len();
         let mut budget = WORK;
-        while budget > 0 {
+        self.scan(&mut budget, out);
+        self.worked = WORK - budget;
+    }
+
+    fn scan(&mut self, budget: &mut usize, out: &mut Vec<u8>) {
+        let start = out.len();
+        while *budget > 0 {
             if self.emission.is_some() {
-                self.emit(out, start, &mut budget);
+                self.emit(out, start, budget);
                 return;
             }
             if self.restart_bom {
@@ -2110,7 +2123,7 @@ impl Scanner {
             }
             if self.task.is_some() {
                 let mut task = self.task.take().expect("the token being read");
-                if let Some(result) = task.step(&mut budget, &mut self.document) {
+                if let Some(result) = task.step(budget, &mut self.document) {
                     let after = task.after;
                     let bytes = std::mem::take(&mut task.bytes);
                     self.discard_task(task);
@@ -2123,21 +2136,21 @@ impl Scanner {
                 continue;
             }
             if !self.trash.is_empty() || !self.retiring.is_empty() || !self.old_paths.is_empty() {
-                self.cleanup(&mut budget);
-                if budget == 0 {
+                self.cleanup(budget);
+                if *budget == 0 {
                     return;
                 }
             }
             if self.ended {
                 return;
             }
-            if self.bom >= 3 && self.whole_tokens(&mut budget) {
+            if self.bom >= 3 && self.whole_tokens(budget) {
                 continue;
             }
             if self.lex == Lex::String && self.bom >= 3 {
                 let plain = self.input[self.input_at..]
                     .iter()
-                    .take(budget)
+                    .take(*budget)
                     .take_while(|b| **b >= 0x20 && **b != b'"' && **b != b'\\')
                     .count();
                 if plain > 0 {
@@ -2146,14 +2159,14 @@ impl Scanner {
                     self.input_at += plain;
                     self.column = self.column.saturating_add(plain as u64);
                     self.last_ws = false;
-                    budget -= plain;
+                    *budget -= plain;
                     continue;
                 }
             }
             if self.lex == Lex::Normal && self.bom >= 3 {
                 let plain = self.input[self.input_at..]
                     .iter()
-                    .take(budget)
+                    .take(*budget)
                     .take_while(|b| literal(**b) && **b != RS)
                     .count();
                 if plain > 0 {
@@ -2165,14 +2178,14 @@ impl Scanner {
                     self.input_at += plain;
                     self.column = self.column.saturating_add(plain as u64);
                     self.last_ws = false;
-                    budget -= plain;
+                    *budget -= plain;
                     continue;
                 }
             }
             if self.input_at < self.input.len() {
                 let ch = self.input[self.input_at];
                 self.input_at += 1;
-                budget -= 1;
+                *budget -= 1;
                 self.input_byte(ch);
             } else if self.eof {
                 self.at_eof();
