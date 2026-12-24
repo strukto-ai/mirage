@@ -1,0 +1,377 @@
+{
+  "files": {
+    "/a0.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-28T00:00:00+00:00"
+    },
+    "/a1.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-27T00:00:00+00:00"
+    },
+    "/a2.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-26T00:00:00+00:00"
+    },
+    "/a3.txt": {
+      "text": "nothing here\n",
+      "modified": "2026-01-25T00:00:00+00:00"
+    },
+    "/a4.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-24T00:00:00+00:00"
+    },
+    "/a5.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-23T00:00:00+00:00"
+    },
+    "/a6.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-22T00:00:00+00:00"
+    },
+    "/a7.txt": {
+      "text": "nothing here\n",
+      "modified": "2026-01-21T00:00:00+00:00"
+    },
+    "/keep/k0.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-20T00:00:00+00:00"
+    },
+    "/keep/k1.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-19T00:00:00+00:00"
+    },
+    "/keep/k2.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-18T00:00:00+00:00"
+    },
+    "/keep/k3.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-17T00:00:00+00:00"
+    },
+    "/sub/b0.md": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-16T00:00:00+00:00"
+    },
+    "/sub/b1.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-15T00:00:00+00:00"
+    },
+    "/sub/b2.md": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-14T00:00:00+00:00"
+    },
+    "/sub/b3.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-13T00:00:00+00:00"
+    },
+    "/sub/b4.md": {
+      "text": "nothing here\n",
+      "modified": "2026-01-12T00:00:00+00:00"
+    },
+    "/sub/b5.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-11T00:00:00+00:00"
+    },
+    "/sub/deep/c0.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-10T00:00:00+00:00"
+    },
+    "/sub/deep/c1.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-09T00:00:00+00:00"
+    },
+    "/sub/deep/c2.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-08T00:00:00+00:00"
+    },
+    "/.dot.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-03T00:00:00+00:00"
+    },
+    "/.hid/h0.txt": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-02T00:00:00+00:00"
+    },
+    "/sub/ignored.log": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-01T00:00:00+00:00"
+    },
+    "/sub/.ignore": {
+      "text": "*.log\n",
+      "modified": "2026-01-01T00:00:00+00:00"
+    },
+    "/sub/deep/c9.log": {
+      "text": "needle one\nother\nNeedle two\nneedle three\n",
+      "modified": "2026-01-01T00:00:00+00:00"
+    },
+    "/keep/big.txt": {
+      "text": "needle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\nneedle\n",
+      "modified": "2026-01-04T00:00:00+00:00"
+    },
+    "/keep/empty.txt": {
+      "text": "",
+      "modified": "2026-01-05T00:00:00+00:00"
+    }
+  },
+  "links": {
+    "/m/link.txt": "/m/a0.txt",
+    "/m/linked": "/m/sub"
+  },
+  "mounts": {
+    "covers": {
+      "covers": true
+    },
+    "partial": {
+      "covers": false
+    },
+    "covers, read cache": {
+      "covers": true,
+      "cached": true
+    },
+    "partial, read cache": {
+      "covers": false,
+      "cached": true
+    },
+    "covers, search limit": {
+      "covers": true,
+      "search_limit": 5
+    },
+    "partial, search limit": {
+      "covers": false,
+      "search_limit": 5
+    },
+    "covers, walk limit": {
+      "covers": true,
+      "walk_limit": 6
+    },
+    "partial, walk limit": {
+      "covers": false,
+      "walk_limit": 6
+    },
+    "partial, both limits": {
+      "covers": false,
+      "search_limit": 3,
+      "walk_limit": 9
+    },
+    "covers, no walk, search limit": {
+      "covers": true,
+      "search_limit": 500,
+      "walk_limit": 0
+    },
+    "covers, in order": {
+      "covers": true,
+      "ordered": true
+    },
+    "covers, in order, search limit": {
+      "covers": true,
+      "ordered": true,
+      "search_limit": 5
+    },
+    "covers, in order, walk limit": {
+      "covers": true,
+      "ordered": true,
+      "walk_limit": 6
+    },
+    "covers, in order, no walk, search limit": {
+      "covers": true,
+      "ordered": true,
+      "search_limit": 500,
+      "walk_limit": 0
+    },
+    "covers, in order, read cache": {
+      "covers": true,
+      "ordered": true,
+      "cached": true
+    },
+    "covers, in order, names links": {
+      "covers": true,
+      "ordered": true,
+      "links": true
+    },
+    "covers, names links": {
+      "covers": true,
+      "links": true
+    },
+    "partial, names links": {
+      "covers": false,
+      "links": true
+    },
+    "partial, names links, walk limit": {
+      "covers": false,
+      "links": true,
+      "walk_limit": 6
+    },
+    "covers, read before, walk limit": {
+      "covers": true,
+      "cached": true,
+      "walk_limit": 6,
+      "read_before": ["/m/a3.txt", "/m/a7.txt"]
+    },
+    "partial, no sizes": {
+      "covers": false,
+      "sized": false
+    }
+  },
+  "operands": [
+    "/m",
+    "/m/sub/deep",
+    "/m/keep /m/sub",
+    "/m/a0.txt /m/sub",
+    "/m /m/sub",
+    "/m/sub /m",
+    "/m /m/sub/b1.txt",
+    "/m/keep /m/keep"
+  ],
+  "flag mounts": [
+    "covers",
+    "covers, in order",
+    "covers, in order, search limit",
+    "partial, names links",
+    "partial, names links, walk limit",
+    "partial, both limits"
+  ],
+  "flag operands": [
+    "/m",
+    "/m/sub/deep",
+    "/m/a0.txt /m/sub",
+    "/m /m/sub/b1.txt"
+  ],
+  "tails": [
+    " | sort",
+    " | head -1",
+    " > /m/out.txt",
+    " >> /m/keep/k0.txt"
+  ],
+  "searches": {
+    "every mount": [
+      "grep -rn needle",
+      "grep -rc needle",
+      "grep -Rl needle",
+      "rg -n needle",
+      "rg -l needle",
+      "rg --sort modified -l needle",
+      "rg --sortr path -c needle"
+    ],
+    "every flag": [
+      "grep -rl needle",
+      "grep -rL needle",
+      "rg -c needle",
+      "grep -n needle",
+      "grep -Rn needle",
+      "grep -rq needle",
+      "grep -ri NEEDLE",
+      "grep -rv needle",
+      "grep -ro needle",
+      "grep -rw needle",
+      "grep -rA1 needle",
+      "grep -rh needle",
+      "grep -rZl needle",
+      "grep -rT needle",
+      "grep -rm0 needle",
+      "grep -rm1 needle",
+      "grep -rn -d skip needle",
+      "grep -rn -D skip needle",
+      "grep -rI needle",
+      "grep -ra needle",
+      "grep -rn --include='*.md' needle",
+      "grep -rn --exclude='b*' needle",
+      "grep -rn --exclude-dir=sub needle",
+      "grep -rn --exclude-dir=deep needle",
+      "rg needle",
+      "rg -q needle",
+      "rg -q --sort path needle",
+      "rg -i NEEDLE",
+      "rg -v needle",
+      "rg -o needle",
+      "rg -A1 needle",
+      "rg --passthru needle",
+      "rg --count-matches needle",
+      "rg --files-without-match needle",
+      "rg -m0 needle",
+      "rg -m1 needle",
+      "rg --stop-on-nonmatch needle",
+      "rg --stats needle",
+      "rg --json needle",
+      "rg -z needle",
+      "rg -U needle",
+      "rg -a needle",
+      "rg -uuu needle",
+      "rg -g '*.md' needle",
+      "rg -g '!sub' needle",
+      "rg -g '!deep' needle",
+      "rg --iglob '*.MD' needle",
+      "rg -t md needle",
+      "rg -T md needle",
+      "rg --hidden needle",
+      "rg --no-ignore needle",
+      "rg -d 1 needle",
+      "rg -d 2 needle",
+      "rg --max-filesize 1K needle",
+      "rg -L needle",
+      "rg --one-file-system needle",
+      "rg --no-ignore-parent needle",
+      "rg --ignore-file /m/sub/.ignore needle",
+      "rg -j 1 needle",
+      "rg --sort none needle",
+      "rg --sort path needle",
+      "rg --sort modified needle",
+      "rg --sort accessed needle",
+      "rg --sort created needle",
+      "rg --sortr path needle",
+      "rg --sortr modified needle"
+    ]
+  },
+  "together": [
+    "grep -rn needle",
+    "grep -rl needle",
+    "grep -rc needle",
+    "grep -rL needle",
+    "rg -n needle",
+    "rg -l needle",
+    "rg -c needle"
+  ],
+  "answers": [
+    {
+      "search": "rg --sort modified -l needle /m /m/sub/b1.txt",
+      "mount": "covers, walk limit",
+      "stdout": "/m/keep/big.txt\n/m/sub/deep/c2.txt\n/m/sub/deep/c1.txt\n/m/sub/deep/c0.txt\n/m/sub/b5.txt\n/m/sub/b3.txt\n/m/sub/b1.txt\n/m/sub/b1.txt\n",
+      "stderr": "rg: /m: stopped after 6 files (walk_limit); narrow the path\n",
+      "code": 2
+    },
+    {
+      "search": "rg --sort modified -a -c --include-zero needle /m",
+      "mount": "covers, walk limit",
+      "stdout": "/m/keep/big.txt:600\n/m/keep/empty.txt:0\n/m/sub/deep/c2.txt:2\n/m/sub/deep/c1.txt:2\n/m/sub/deep/c0.txt:2\n/m/sub/b5.txt:2\n/m/sub/b4.md:0\n/m/sub/b3.txt:2\n/m/a7.txt:0\n/m/a3.txt:0\n",
+      "stderr": "rg: /m: stopped after 6 files (walk_limit); narrow the path\n",
+      "code": 2
+    },
+    {
+      "search": "rg --sort modified -l needle /m /m/sub/b1.txt",
+      "mount": "partial, both limits",
+      "stdout": "/m/keep/big.txt\n/m/sub/deep/c2.txt\n/m/sub/deep/c1.txt\n/m/sub/b1.txt\n/m/sub/b1.txt\n",
+      "stderr": "rg: /m: stopped after 3 files (search_limit); narrow the path\n",
+      "code": 2
+    },
+    {
+      "search": "rg -c needle /m/keep /m/keep",
+      "mount": "partial, both limits",
+      "stdout": "/m/keep/big.txt:600\n/m/keep/k0.txt:2\n/m/keep/k1.txt:2\n/m/keep/big.txt:600\n",
+      "stderr": "rg: /m/keep: stopped after 3 files (search_limit); narrow the path\n",
+      "code": 2
+    },
+    {
+      "search": "rg -l needle /m/keep /m/keep /m/sub",
+      "mount": "partial, both limits",
+      "stdout": "/m/keep/big.txt\n/m/keep/k0.txt\n/m/keep/k1.txt\n/m/keep/big.txt\n/m/sub/b0.md\n/m/sub/b1.txt\n/m/sub/b2.md\n",
+      "stderr": "rg: /m/keep: stopped after 3 files (search_limit); narrow the path\nrg: /m/sub: stopped after 3 files (search_limit); narrow the path\n",
+      "code": 2
+    },
+    {
+      "search": "rg --sort modified -a -c --include-zero needle /m",
+      "mount": "partial, both limits",
+      "stdout": "/m/keep/big.txt:600\n/m/keep/empty.txt:0\n/m/sub/deep/c2.txt:2\n/m/sub/deep/c1.txt:2\n/m/sub/b4.md:0\n/m/a7.txt:0\n/m/a3.txt:0\n",
+      "stderr": "rg: /m: stopped after 3 files (search_limit); narrow the path\n",
+      "code": 2
+    }
+  ]
+}

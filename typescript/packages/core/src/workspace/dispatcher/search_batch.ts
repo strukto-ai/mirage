@@ -346,6 +346,13 @@ export class FileBatch {
     /** Ordinary read from held bytes only, without starting read-ahead. */
     readonly retainedRead: (path: PathSpec) => Promise<Uint8Array | null>,
     private readonly canPrune: () => boolean,
+    /** Whether a hit is left to its own read, the batch neither holding nor fetching it. */
+    readonly leaves: (path: PathSpec) => boolean,
+    /**
+     * Whether the batch has yet to fetch a hit, with the ones after it, when
+     * the command reads it.
+     */
+    readonly fetches: (path: PathSpec) => boolean,
     private readonly letGo: () => void,
   ) {}
 

@@ -186,3 +186,37 @@ async def test_a_stream_hook_changes_only_the_streamed_read():
     finally:
         reset_caller(token)
     assert read == [b"hooked:/f"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "flags,drains",
+    [({}, True), ({"merge": True}, False), ({"check": True}, False)],
+)
+async def test_sort_marks_its_pipe_only_when_it_sorts_all_of_stdin(
+    flags, drains
+):
+    pipe = PipeConsole()
+    writer = pipe.pipe_for(Channel.STDOUT)
+    assert writer is not None
+
+    async def sort() -> bytes:
+        stdout, _ = await generic("sort").fn(
+            None,
+            [],
+            [],
+            Context(
+                stdin=SharedInput(pipe.stream()),
+                flags=flags,
+                vfs=Files(_nothing, log_ops=False),
+            ),
+        )
+        return await materialize(stdout)
+
+    task = asyncio.ensure_future(sort())
+    await asyncio.wait_for(writer.asked(), timeout=5)
+    assert writer.drains_to_eof is drains
+    await pipe.emit(Channel.STDOUT, b"a\nb\n")
+    pipe.end()
+    assert await task == (b"" if "check" in flags else b"a\nb\n")
+    assert not writer.drains_to_eof

@@ -96,6 +96,7 @@ import { gnuBasename } from '../../../utils/path.ts'
 import { underPath } from '../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
+import { lookAhead } from '../look_ahead.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
 import type { Files } from '../../../workspace/files.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -634,6 +635,7 @@ export async function rgGeneric(
     let settled = noneSettled
     let retainedRead: SearchInputs['retainedRead']
     let unpruned: SearchInputs['unpruned']
+    let next: SearchInputs['next']
     let enter: EnterFolder = listFolder
     if (binding !== undefined) {
       const hints =
@@ -658,6 +660,7 @@ export async function rgGeneric(
       settled = inputs.settled
       retainedRead = inputs.retainedRead
       unpruned = inputs.unpruned
+      next = inputs.next
       enter = inputs.enter
     }
     // A line that names no path searches a piped stdin as an implicit `-`
@@ -749,12 +752,23 @@ export async function rgGeneric(
         await closeQuietly(every)
       }
     }
-    let found = filesFound(operandReaddir, st, warnings, notes, enter)
+    // What the walk says waits until the search reaches the file it came before.
+    const walkWarnings: string[] = []
+    const walkNotes: string[] = []
+    let found = filesFound(operandReaddir, st, walkWarnings, walkNotes, enter)
     if (f.sort !== null && f.sort !== 'none' && !(f.sort === 'path' && !f.sortReverse)) {
       const listed: Haystack[] = []
       for await (const h of found) listed.push(h)
       found = replay(sortHaystacks(listed, f))
     }
+    found = lookAhead(found, stopsAtMatch(f) ? null : (next ?? null), readWhole, () => {
+      const saidWarnings = walkWarnings.splice(0)
+      const saidNotes = walkNotes.splice(0)
+      return () => {
+        warnings.push(...saidWarnings)
+        notes.push(...saidNotes)
+      }
+    })
     const io = new RgResult({ closedStdout: { stderr: new Uint8Array(), exitCode: null } })
     const out =
       pat === null
@@ -1294,6 +1308,19 @@ async function preprocessed(
 }
 
 /**
+ * The file a haystack reads whole, null for an operand, and for a link's
+ * target, which is read through the dispatcher, past the index.
+ */
+function readWhole(h: Haystack): readonly [PathSpec, FileStat | null] | null {
+  return h.spec === null && h.resolver === null ? [toPathspec(h.virtual), h.stat] : null
+}
+
+/** Whether the first match ends the search, whatever is left to read. */
+function stopsAtMatch(f: RgFlags): boolean {
+  return f.quiet && f.stats !== true && f.json !== true
+}
+
+/**
  * Search every haystack in order and put the output together. ripgrep labels
  * every line when the line named more than one path or walked a directory;
  * -H forces the label and -I drops it. Between one file's context and the
@@ -1477,7 +1504,7 @@ async function* searchAll(
         totals.add(tally, 0, elapsed)
       }
       // --stats and --json count every file, -q or not (14.1.1).
-      if (f.quiet && tally.selected && f.stats !== true && f.json !== true) break
+      if (tally.selected && stopsAtMatch(f)) break
     }
     if (implicit && searched === 0 && holdsFiles !== undefined) implicit = !(await holdsFiles())
     before = selected

@@ -2816,6 +2816,7 @@ class Dispatcher:
         # read on its own. The bytes of one such read are held until
         # served, and let go when the next one starts.
         unread: set[str] = set()
+        tried: set[str] = set()
         if (
             not explicit
             and mount.vfs.supports("read_many")
@@ -2943,6 +2944,7 @@ class Dispatcher:
             names = await window(first, caller, ahead, generation)
             if not names or policies.generation != generation:
                 return
+            tried.update(names)
             try:
                 rows = await mount.read_many(
                     names, READ_AHEAD_BYTES, None, None
@@ -3019,6 +3021,17 @@ class Dispatcher:
             )
             return answer if isinstance(answer, FileStat) else None
 
+        def leaves(path: PathSpec) -> bool:
+            entry = held.get(path.virtual)
+            if isinstance(entry, MissingPathError):
+                return False
+            if entry is not None and entry.content is not None:
+                return not candidates_current(path)
+            return path.virtual not in unread and path.virtual not in tried
+
+        def fetches(path: PathSpec) -> bool:
+            return path.virtual in unread
+
         if explicit and not held:
             return None
         paths = dict.fromkeys(
@@ -3033,6 +3046,8 @@ class Dispatcher:
             stat,
             retained_read,
             can_prune,
+            leaves,
+            fetches,
             answer.let_go,
         )
 

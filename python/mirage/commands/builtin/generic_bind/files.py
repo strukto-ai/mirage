@@ -163,6 +163,13 @@ class CommandFiles:
         reads_files (Callable): say the command reads each of these files
             its walk named whole, in order, so they are read ahead across
             the folders that hold them.
+        reads_next (Callable): say the walk reads this file whole next,
+            after the ones it named before, so they are read ahead together.
+        reads_on (Callable[[bool], bool]): whether files are still read ahead
+            for the walk: not once the reader of its pipe has left, nor, for
+            a command that prints lines, while that reader may stop early.
+        reads_end (Callable): end the batches still being read, for a
+            command that is done.
         reads_tree (Callable): read ahead the files of a complete
             path-only tree in walk order.
         first_lines (Callable): the first ``n`` lines; None when the file
@@ -225,6 +232,9 @@ class CommandFiles:
     read_operands: Callable[..., None]
     reads_every: Callable[[Callable[[str], bool] | None], None]
     reads_files: Callable[[Iterable[PathSpec]], None]
+    reads_next: Callable[[PathSpec, FileStat | None], None]
+    reads_on: Callable[[bool], bool]
+    reads_end: Callable[[], Awaitable[None]]
     reads_tree: Callable[[str, Iterable[str]], None]
     first_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     last_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
@@ -329,6 +339,18 @@ class _Run:
         if self.order is None:
             self.order = {name: i for i, name in enumerate(self.names)}
         return self.order.get(virtual)
+
+    def drop(self, count: int) -> list[str]:
+        """Let go of the first ``count`` files, which the command is past.
+
+        Args:
+            count (int): how many.
+        """
+        dropped = self.names[:count]
+        del self.names[:count]
+        self.sent = max(0, self.sent - count)
+        self.order = None
+        return dropped
 
 
 @dataclass(slots=True)
@@ -437,6 +459,9 @@ class ReadAhead:
         self.excluded = excluded
         self.concurrent_reads = concurrent_reads
         self.operands = _Run([], sent=1, order={})
+        # The files the command's walk named ahead of its reads, in its order.
+        self.next = _Run([])
+        self.every_next = True
         self.specs: dict[str, PathSpec] = {}
         self.stats: dict[str, FileStat] = {}
         self.runs: OrderedDict[str, _Run] = OrderedDict()
@@ -452,6 +477,7 @@ class ReadAhead:
         self.unheld: weakref.WeakSet[asyncio.Future[ReadBatch]] = (
             weakref.WeakSet()
         )
+        self.reading: set[asyncio.Future[ReadBatch]] = set()
         self.walked: _Run | None = None
         self.noted(list(paths))
 
@@ -487,6 +513,57 @@ class ReadAhead:
         else:
             run.reach = limit
         self.trees.append(_Tree(root, {}, run))
+
+    def reads_next(self, path: PathSpec, stat: FileStat | None) -> None:
+        """Say the walk reads this file whole next, after the ones it named
+        before. An operand is read in the operands' run, and a file named
+        twice once.
+
+        Args:
+            path (PathSpec): the file.
+            stat (FileStat | None): its stat, where the walk has one.
+        """
+        if path.virtual in self.specs or self.is_next(path):
+            return
+        names, order = self.next.names, self.next.order
+        if order is not None:
+            order[path.virtual] = len(names)
+        names.append(path.virtual)
+        if stat is not None:
+            self.stats[path.virtual] = stat
+
+    def is_next(self, path: PathSpec) -> bool:
+        """Whether the walk named this file ahead of its read.
+
+        Args:
+            path (PathSpec): the file a read names.
+        """
+        return self.next.at(path.virtual) is not None
+
+    def reads_on(self, lines: bool) -> bool:
+        """Whether files are still read ahead for the walk: not once the
+        reader of its pipe has left, nor, for a command that prints lines,
+        while that reader may stop early.
+
+        Args:
+            lines (bool): whether the command prints the lines it finds.
+        """
+        pipe = self.output_pipe
+        if pipe is not None and pipe.closed_reader:
+            return False
+        return (
+            not lines
+            or not feeds_pipe()
+            or (pipe is not None and pipe.drains_to_eof)
+        )
+
+    async def reads_end(self) -> None:
+        """End the batches still being read, for a command that is done."""
+        reading = list(self.reading)
+        for batch in reading:
+            batch.cancel()
+        if reading:
+            await asyncio.wait(reading)
 
     def noted(self, found: list[PathSpec]) -> None:
         """Learn the operands a glob resolved to, in order.
@@ -693,20 +770,34 @@ class ReadAhead:
         at = None if run is None else run.at(path.virtual)
         if run is None or at is None:
             return None
+        if run is self.next and at >= READ_AHEAD_HELD:
+            # A walk names files for as long as its search goes on.
+            for name in run.drop(at):
+                run.warming.pop(name, None)
+                self.stats.pop(name, None)
+            at = 0
         pending = run.warming.pop(path.virtual, None)
         if pending is not None and self.holding and pending in self.unheld:
             self._unhold(run, at)
             pending = None
-        if run is not self.operands:
+        told = run is self.operands or run is self.next
+        if run is self.next:
+            # The command passed these over without reading them.
+            for name in [n for n in run.warming if cast(int, run.at(n)) < at]:
+                del run.warming[name]
+        if not told:
             self._entered(run, path.virtual.rpartition("/")[0] or "/")
-        width = (
-            (self.held_width if self.holding else self.warm_width)
-            if run is self.operands
-            else self._paced(run, at, pending is not None)
-        )
-        held = self.holding or (
-            self.every_operand if run is self.operands else self.every
-        )
+        if run is self.next and not self.reads_on(False):
+            width = 0
+        elif told:
+            width = self.held_width if self.holding else self.warm_width
+        else:
+            width = self._paced(run, at, pending is not None)
+        if run is self.operands:
+            every = self.every_operand
+        else:
+            every = self.every_next if run is self.next else self.every
+        held = self.holding or every
         # The file being read joins its own batch only when the batch may
         # answer its read; a read with options of its own reads it anyway.
         start = max(
@@ -725,7 +816,7 @@ class ReadAhead:
             wanted = self.reads
             reads = (
                 None
-                if run is self.operands
+                if told
                 else lambda name: (
                     name not in self.specs and (wanted is None or wanted(name))
                 )
@@ -752,7 +843,7 @@ class ReadAhead:
             ):
                 run.sent += 1
             excluded = self.excluded
-            if excluded is not None and run is not self.operands:
+            if excluded is not None and not told:
                 names = [n for n in names if not excluded(n)]
             if names:
                 run.latest = len(names)
@@ -764,6 +855,8 @@ class ReadAhead:
                 task = asyncio.ensure_future(
                     _warm(self.inner, specs, stats, held)
                 )
+                self.reading.add(task)
+                task.add_done_callback(self.reading.discard)
                 if not held:
                     self.unheld.add(task)
                 for name in names:
@@ -779,7 +872,7 @@ class ReadAhead:
                 self.held_width = min(READ_AHEAD_HELD, batch.concurrent_reads)
         # A mount that keeps a read cache warms it instead of holding bytes.
         if not batch.holds:
-            self.every = self.every_operand = False
+            self.every = self.every_operand = self.every_next = False
         if not batch.kept and not batch.holds:
             self.kept = False
             self.trees.clear()
@@ -893,6 +986,8 @@ class ReadAhead:
         order."""
         if virtual in self.specs:
             return self.operands
+        if self.next.at(virtual) is not None:
+            return self.next
         folder = virtual.rpartition("/")[0] or "/"
         run = self.runs.get(folder)
         if run is not None:
@@ -1616,8 +1711,9 @@ def command_files(
                 if own is not None:
                     return own
             # Prefetching a listing here would read files the search ruled out.
+            answered = offered or (search_answered and not ahead.is_next(path))
             return _dispatched_stream(
-                vfs.dispatch if search_answered or offered else dispatch, path
+                vfs.dispatch if answered else dispatch, path
             )
 
         raw_stat = stat_at
@@ -1974,6 +2070,9 @@ def command_files(
         read_operands=read_operands,
         reads_every=ahead.reads_every,
         reads_files=ahead.reads_files,
+        reads_next=ahead.reads_next,
+        reads_on=ahead.reads_on,
+        reads_end=ahead.reads_end,
         reads_tree=lambda root, names: ahead.reads_tree(
             root,
             names,

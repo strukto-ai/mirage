@@ -33,6 +33,7 @@ from mirage.commands.builtin.grep_pushdown import (
 )
 from mirage.commands.builtin.grep_scan import exit_code_for
 from mirage.commands.builtin.grep_select import excluded_by
+from mirage.commands.builtin.look_ahead import NextReads, look_ahead
 from mirage.commands.builtin.rg_filetypes import (
     FileTypes,
     TypeChange,
@@ -841,6 +842,7 @@ async def rg_generic(
         enter: EnterFolder = list_folder
         retained_read = None
         unpruned = None
+        upcoming: NextReads | None = None
         if binding is not None:
             hints = (
                 compiled_hints(pat.stream)
@@ -867,6 +869,7 @@ async def rg_generic(
             settled = inputs.settled
             retained_read = inputs.retained_read
             unpruned = inputs.unpruned
+            upcoming = inputs.next
             enter = inputs.enter
         if not paths:
             # A line that names no path searches a piped stdin as an
@@ -968,12 +971,36 @@ async def rg_generic(
             finally:
                 await close_quietly(every)
 
-        found = files_found(operand_readdir, st, warnings, notes, enter)
+        # What the walk says waits until the search reaches the file it came
+        # before.
+        walk_warnings: list[str] = []
+        walk_notes: list[str] = []
+
+        def heard() -> Callable[[], None]:
+            said_warnings, said_notes = walk_warnings.copy(), walk_notes.copy()
+            walk_warnings.clear()
+            walk_notes.clear()
+
+            def say() -> None:
+                warnings.extend(said_warnings)
+                notes.extend(said_notes)
+
+            return say
+
+        found = files_found(
+            operand_readdir, st, walk_warnings, walk_notes, enter
+        )
         if f.sort not in (None, "none") and not (
             f.sort == "path" and not f.sort_reverse
         ):
             listed = [h async for h in found]
             found = _replay(sort_haystacks(listed, f))
+        found = look_ahead(
+            found,
+            None if _stops_at_match(f) else upcoming,
+            _read_whole,
+            heard,
+        )
         io = RgResult(closed_stdout=ClosedPipe())
         out = (
             _list_files(found, f, warnings, io, notes)
@@ -1638,6 +1665,27 @@ async def preprocessed(
     return (await materialize(io.stdout) if io.stdout else b""), None
 
 
+def _stops_at_match(f: RgFlags) -> bool:
+    """Whether the first match ends the search, whatever is left to read.
+
+    Args:
+        f (RgFlags): the parsed flags.
+    """
+    return f.quiet and not (f.stats or f.json)
+
+
+def _read_whole(h: Haystack) -> tuple[PathSpec, FileStat | None] | None:
+    """The file a haystack reads whole, None for an operand, and for a
+    link's target, which is read through the dispatcher, past the index.
+
+    Args:
+        h (Haystack): what the walk found.
+    """
+    if h.spec is not None or h.resolver is not None:
+        return None
+    return to_pathspec(h.virtual), h.stat
+
+
 async def _search_all(
     found: AsyncIterator[Haystack],
     paths: list[PathSpec],
@@ -1836,7 +1884,7 @@ async def _search_all(
             elif not damaged:
                 totals.add(tally, 0, elapsed)
             # --stats and --json count every file, -q or not (14.1.1).
-            if f.quiet and tally.selected and not (f.stats or f.json):
+            if tally.selected and _stops_at_match(f):
                 break
         if implicit and searched == 0 and holds_files is not None:
             implicit = not await holds_files()

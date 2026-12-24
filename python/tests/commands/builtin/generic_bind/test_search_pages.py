@@ -587,8 +587,12 @@ async def test_reports_a_store_unmounted_between_pages(command):
 
     _, said = await _searched(f"{command} needle /db", prepare)
     await asyncio.gather(*unmounts)
-    err = f"{command.split()[0]}: /db: No such file or directory\n"
-    assert said == (_lines(WALKED[:4]), err, 2)
+    out, err, code = said
+    # The walk asks for a page while the files of the one before are read, so
+    # each of those is found or reported.
+    assert all(f"/db/{name}" in out + err for name in WALKED[:4])
+    assert f"{command.split()[0]}: /db: No such file or directory\n" in err
+    assert code == 2
 
 
 async def test_closes_the_index_when_its_reader_leaves(command):
