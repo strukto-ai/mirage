@@ -17,7 +17,14 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 
 import { callerSignal } from '../../context/session_context.ts'
-import { type FileEntry, FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
+import {
+  type FileEntry,
+  type FileRead,
+  FileStat,
+  FileType,
+  MountMode,
+  PathSpec,
+} from '../../types.ts'
 import { abortable } from '../../utils/abort.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { compareComponents } from '../../utils/sort.ts'
@@ -76,6 +83,8 @@ interface Shape {
   sized?: boolean
   /** Files the read cache holds already. */
   read_before?: string[]
+  /** Whether one request reads many files. */
+  batches?: boolean
 }
 
 // Every search below runs with read ahead on and off, here and in Python.
@@ -89,6 +98,7 @@ const CASES = JSON.parse(
   links: Record<string, string>
   mounts: Record<string, Shape>
   operands: string[]
+  'beside a folder': { searches: string[]; mounts: string[]; operands: string[] }
   'flag operands': string[]
   'flag mounts': string[]
   tails: string[]
@@ -112,6 +122,7 @@ class RecordingStore extends RAMVFS {
   override readonly searchInWalkOrder: boolean
   override readonly cachesReads: boolean
   readonly reads = new Map<string, number>()
+  requests = 0
   running = 0
   peak = 0
 
@@ -151,13 +162,31 @@ class RecordingStore extends RAMVFS {
     return rows === null ? null : new Map([...rows].map(([key, row]) => [key, this.row(row)]))
   }
 
+  override supports(name: string): boolean {
+    return (this.shape.batches === true || name !== 'readMany') && super.supports(name)
+  }
+
+  override async *readMany(paths: readonly PathSpec[]): AsyncIterable<FileRead> {
+    this.requests += 1
+    for (const path of paths) {
+      this.count(path)
+      await new Promise((resolve) => setImmediate(resolve))
+      yield { path, data: this.store.files.get(`/${path.vfsPath}`) ?? new Uint8Array() }
+    }
+  }
+
+  private count(path: PathSpec): void {
+    this.reads.set(path.vfsPath, (this.reads.get(path.vfsPath) ?? 0) + 1)
+  }
+
   override async read(
     path: PathSpec,
     handed?: Handed,
     offset?: number,
     size?: number | null,
   ): Promise<Uint8Array> {
-    this.reads.set(path.vfsPath, (this.reads.get(path.vfsPath) ?? 0) + 1)
+    this.requests += 1
+    this.count(path)
     this.running += 1
     this.peak = Math.max(this.peak, this.running)
     try {
@@ -222,6 +251,7 @@ async function run(line: string, shape: Shape): Promise<[string, RecordingStore]
     if (shape.read_before !== undefined) {
       await ws.shell(`cat ${shape.read_before.join(' ')}`)
       vfs.reads.clear()
+      vfs.requests = 0
     }
     const out = await ws.shell(line)
     for (let i = 0; i < 100 && vfs.running > 0; i++)
@@ -248,6 +278,10 @@ async function differences(lines: readonly (readonly [string, string])[]): Promi
       const extra = reads - (serial.reads.get(name) ?? 0)
       if (extra > 0) found.push(`${line} (${mount}): reads ${name} ${String(extra)} times besides`)
     }
+    if (ahead.requests > serial.requests)
+      found.push(
+        `${line} (${mount}): ${String(ahead.requests)} requests, not ${String(serial.requests)}`,
+      )
   }
   return found
 }
@@ -270,6 +304,17 @@ describe('read ahead of the files an index names', () => {
     const lines = everyFourth(rests, turn).map((rest) => [`${searched} ${rest}`, mount] as const)
     expect(await differences(lines)).toEqual([])
   })
+
+  const beside = CASES['beside a folder']
+  it.each(beside.mounts)(
+    'reads a file named beside a folder as the walk found it: %s',
+    async (mount) => {
+      const lines = beside.searches.flatMap((searched) =>
+        beside.operands.map((operands) => [`${searched} ${operands}`, mount] as const),
+      )
+      expect(await differences(lines)).toEqual([])
+    },
+  )
 
   it.each(CASES.searches['every flag'].map((searched, turn) => [searched, turn] as const))(
     'reads no more with %s',
@@ -319,7 +364,8 @@ describe('read ahead of the files an index names', () => {
     'reads them together: %s, %s',
     async (searched, mount) => {
       const [, vfs] = await run(`${searched} /m`, CASES.mounts[mount] ?? { covers: true })
-      expect(vfs.peak).toBeGreaterThan(1)
+      const files = [...vfs.reads.values()].reduce((sum, reads) => sum + reads, 0)
+      expect(vfs.peak > 1 || vfs.requests < files).toBe(true)
     },
   )
 })

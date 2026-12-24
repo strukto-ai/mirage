@@ -462,6 +462,10 @@ class ReadAhead:
         # The files the command's walk named ahead of its reads, in its order.
         self.next = _Run([])
         self.every_next = True
+        # Whether a search has answered, and the operands the walk was past
+        # before that.
+        self.searched = False
+        self.unsearched: set[str] = set()
         self.specs: dict[str, PathSpec] = {}
         self.stats: dict[str, FileStat] = {}
         self.runs: OrderedDict[str, _Run] = OrderedDict()
@@ -516,14 +520,18 @@ class ReadAhead:
 
     def reads_next(self, path: PathSpec, stat: FileStat | None) -> None:
         """Say the walk reads this file whole next, after the ones it named
-        before. An operand is read in the operands' run, and a file named
-        twice once.
+        before. An operand is read in the operands' run, unless a search has
+        answered by now, and a file named twice once.
 
         Args:
             path (PathSpec): the file.
             stat (FileStat | None): its stat, where the walk has one.
         """
-        if path.virtual in self.specs or self.is_next(path):
+        if path.virtual in self.specs:
+            if not self.searched:
+                self.unsearched.add(path.virtual)
+            return
+        if self.is_next(path):
             return
         names, order = self.next.names, self.next.order
         if order is not None:
@@ -533,12 +541,16 @@ class ReadAhead:
             self.stats[path.virtual] = stat
 
     def is_next(self, path: PathSpec) -> bool:
-        """Whether the walk named this file ahead of its read.
+        """Whether the walk named this file ahead of its read, to be read
+        with the ones after it.
 
         Args:
             path (PathSpec): the file a read names.
         """
-        return self.next.at(path.virtual) is not None
+        return (
+            path.virtual in self.unsearched
+            or self.next.at(path.virtual) is not None
+        )
 
     def reads_on(self, lines: bool) -> bool:
         """Whether files are still read ahead for the walk: not once the
@@ -1609,7 +1621,6 @@ def command_files(
     )
     dispatch = ahead.dispatch
     reading = None if crossing else _READINGS.get()
-    search_answered = False
     offered: FileBatch | None = None
     operands_due: Sequence[PathSpec] | None = None
     fetching = asyncio.Lock()
@@ -1711,7 +1722,7 @@ def command_files(
                 if own is not None:
                     return own
             # Prefetching a listing here would read files the search ruled out.
-            answered = offered or (search_answered and not ahead.is_next(path))
+            answered = offered or (ahead.searched and not ahead.is_next(path))
             return _dispatched_stream(
                 vfs.dispatch if answered else dispatch, path
             )
@@ -1963,7 +1974,6 @@ def command_files(
         kept: bool = True,
         page_files: int | None = None,
     ) -> FileBatch | SearchCursor | None:
-        nonlocal search_answered
         # An answer the command drops (an ask whether the mount refuses)
         # holds nothing of the allowance its kept answers share.
         held = search_rows if kept else SearchRowsHeld()
@@ -1996,7 +2006,7 @@ def command_files(
                     return None
             elif not batch.paths:
                 return None
-        search_answered |= kept
+        ahead.searched |= kept
         return batch
 
     def answers(name: str) -> bool:

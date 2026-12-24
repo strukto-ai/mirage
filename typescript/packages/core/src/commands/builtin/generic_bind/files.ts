@@ -401,6 +401,10 @@ export class ReadAhead {
   // The files the command's walk named ahead of its reads, in its order.
   private readonly next = new Run([])
   private everyNext = true
+  /** Whether a search has answered. */
+  searched = false
+  // The operands the walk was past before that.
+  private readonly unsearched = new Set<string>()
   private readonly specs = new Map<string, PathSpec>()
   private readonly stats = new Map<string, FileStat>()
   private readonly runs = new Map<string, Run>()
@@ -459,19 +463,24 @@ export class ReadAhead {
 
   /**
    * Say the walk reads this file whole next, after the ones it named before.
-   * An operand is read in the operands' run, and a file named twice once.
+   * An operand is read in the operands' run, unless a search has answered by
+   * now, and a file named twice once.
    */
   readsNext(path: PathSpec, stat: FileStat | null): void {
-    if (this.specs.has(path.virtual) || this.isNext(path)) return
+    if (this.specs.has(path.virtual)) {
+      if (!this.searched) this.unsearched.add(path.virtual)
+      return
+    }
+    if (this.isNext(path)) return
     const { names, order } = this.next
     order?.set(path.virtual, names.length)
     names.push(path.virtual)
     if (stat !== null) this.stats.set(path.virtual, stat)
   }
 
-  /** Whether the walk named this file ahead of its read. */
+  /** Whether the walk named this file ahead of its read, to be read with the ones after it. */
   isNext(path: PathSpec): boolean {
-    return this.next.at(path.virtual) !== undefined
+    return this.unsearched.has(path.virtual) || this.next.at(path.virtual) !== undefined
   }
 
   /**
@@ -1383,7 +1392,6 @@ export function commandFiles(
   )
   const dispatch = ahead.dispatch
   const reading = crossing ? undefined : READINGS.get(ctx)
-  let searchAnswered = false
   let offered: FileBatch | null = null
   let operandsDue: readonly PathSpec[] | null = null
   let fetching: Promise<void> | null = null
@@ -1474,7 +1482,7 @@ export function commandFiles(
       if (offered !== null && prefix === undefined && suffix === undefined)
         return heldStream(path, offered)
       // A miss must not prefetch files the request already answered.
-      const answered = offered !== null || (searchAnswered && !ahead.isNext(path))
+      const answered = offered !== null || (ahead.searched && !ahead.isNext(path))
       const read = answered ? vfs.dispatch : dispatch
       return stream?.(ctx, path) ?? dispatchedStream(read, path)
     }
@@ -1716,7 +1724,7 @@ export function commandFiles(
           if (paged) await batch.close()
           return null
         }
-        searchAnswered ||= kept
+        ahead.searched ||= kept
         return batch
       },
     ),

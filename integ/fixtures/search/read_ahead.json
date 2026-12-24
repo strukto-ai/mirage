@@ -210,6 +210,27 @@
     "partial, no sizes": {
       "covers": false,
       "sized": false
+    },
+    "covers, batches, search limit": {
+      "covers": true,
+      "batches": true,
+      "search_limit": 3
+    },
+    "partial, batches, walk limit": {
+      "covers": false,
+      "batches": true,
+      "walk_limit": 3
+    },
+    "covers, in order, batches": {
+      "covers": true,
+      "ordered": true,
+      "batches": true
+    },
+    "covers, in order, batches, search limit": {
+      "covers": true,
+      "ordered": true,
+      "batches": true,
+      "search_limit": 3
     }
   },
   "operands": [
@@ -222,6 +243,27 @@
     "/m /m/sub/b1.txt",
     "/m/keep /m/keep"
   ],
+  "beside a folder": {
+    "searches": [
+      "grep -rl needle",
+      "grep -rla needle",
+      "rg -l needle"
+    ],
+    "mounts": [
+      "covers, in order",
+      "covers, in order, batches",
+      "covers, in order, batches, search limit",
+      "covers, batches, search limit",
+      "partial, batches, walk limit"
+    ],
+    "operands": [
+      "/m/sub/b5.txt /m/sub/deep/c1.txt /m/sub/deep/c2.txt /m/sub",
+      "/m/sub/b5.txt /m/sub/deep/c1.txt /m/sub/deep/c2.txt /m/keep",
+      "/m/keep /m/sub/b5.txt /m/sub/deep/c1.txt /m/sub",
+      "/m/sub /m/sub/b5.txt",
+      "/m/sub /m/sub"
+    ]
+  },
   "flag mounts": [
     "covers",
     "covers, in order",

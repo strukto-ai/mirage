@@ -247,6 +247,24 @@ def candidate_reads(
 type _Limit = tuple[str, bool]
 
 
+@dataclass(slots=True)
+class FoundFile:
+    """A file a walk found, and what was to read it then. The walk can be in
+    another folder by the time the command gets there.
+
+    Args:
+        virtual (str): the file.
+        page (FileBatch | None): the page, or the folder's whole answer, held
+            until the command is past the file; None where it holds none.
+        inputs (SearchInputs | None): what the walk was reading through,
+            where the folders of a line have one each.
+    """
+
+    virtual: str
+    page: FileBatch | None
+    inputs: SearchInputs | None = None
+
+
 class WaitingFiles:
     """The files a walk has found that the command is not past yet.
 
@@ -267,7 +285,7 @@ class WaitingFiles:
     ) -> None:
         self.taken = taken
         self.bounds = bounds
-        self.files: deque[tuple[str, FileBatch | None]] = deque()
+        self.files: deque[FoundFile] = deque()
         self.newest: FileBatch | None = None
         self.reading = False
         self.due: dict[str, tuple[int, _Limit]] = {}
@@ -287,7 +305,7 @@ class WaitingFiles:
                 held until the command is past the file; None where it holds
                 none.
         """
-        self.files.append((virtual, page))
+        self.files.append(FoundFile(virtual, page))
         if page is not None:
             self.newest = page
         if limit is not None:
@@ -295,6 +313,14 @@ class WaitingFiles:
             self.due[virtual] = times + 1, limit
             if times == 0:
                 self.counts[limit] += 1
+
+    def read_through(self, inputs: SearchInputs) -> None:
+        """Say what reads the file the walk found last.
+
+        Args:
+            inputs (SearchInputs): what the walk was reading through.
+        """
+        self.files[-1].inputs = inputs
 
     def hold(self) -> None:
         """Keep the walk at the file it found last until the command has
@@ -310,17 +336,16 @@ class WaitingFiles:
         _, limit = self.due.get(virtual, (0, None))
         return limit
 
-    def page(self, virtual: str) -> FileBatch | None:
-        """The page that names the file the command is at, which the walk may
-        have left.
+    def current(self, virtual: str) -> FoundFile | None:
+        """What the walk found, where the command is at that file.
 
         Args:
             virtual (str): the file.
         """
         if not self.reading or not self.files:
             return None
-        name, page = self.files[0]
-        return page if name == virtual else None
+        found = self.files[0]
+        return found if found.virtual == virtual else None
 
     def below(self, folder: str) -> bool:
         """Whether the command has yet to pass a file below ``folder``.
@@ -328,12 +353,12 @@ class WaitingFiles:
         Args:
             folder (str): the folder's virtual path.
         """
-        return any(under_path(virtual, folder) for virtual, _ in self.files)
+        return any(under_path(file.virtual, folder) for file in self.files)
 
     def reached(self) -> None:
         """The command is at the next file, and past the one before."""
         if self.reading:
-            virtual, _ = self.files.popleft()
+            virtual = self.files.popleft().virtual
             times, limit = self.due.get(virtual, (0, None))
             if times > 1 and limit is not None:
                 self.due[virtual] = times - 1, limit
@@ -359,7 +384,7 @@ class WaitingFiles:
         if self.holds:
             return False
         oldest = next(
-            (page for _, page in self.files if page is not None), None
+            (file.page for file in self.files if file.page is not None), None
         )
         if oldest is not None and oldest is not self.newest:
             return False
@@ -524,8 +549,6 @@ def capped_reads(
     def allowance(
         path: PathSpec, batch: FileBatch | None, indexed: bool
     ) -> tuple[PathSpec, bool] | None:
-        if path.virtual in named:
-            return None
         for d in capped:
             if path.virtual.startswith(d.virtual.rstrip("/") + "/"):
                 found = waiting.limit(path.virtual)
@@ -538,6 +561,11 @@ def capped_reads(
                 return d, separate
         return None
 
+    def costs(d: PathSpec, path: PathSpec) -> bool:
+        return path.virtual not in named and not counted.has(
+            d.virtual, path.virtual
+        )
+
     def charge(
         path: PathSpec, batch: FileBatch | None, *, indexed: bool = False
     ) -> int | None:
@@ -548,7 +576,7 @@ def capped_reads(
         key = (d.virtual, separate)
         count = taken.get(key, 0)
         limit = bounds.get(key, -1)
-        if not counted.has(d.virtual, path.virtual):
+        if costs(d, path):
             if charge_walk_read is not None:
                 charge_walk_read(d, limit, count, separate)
             elif 0 <= limit <= count:
@@ -571,10 +599,9 @@ def capped_reads(
         page: FileBatch | None,
     ) -> None:
         found = allowance(path, batch, indexed)
-        costs = found is not None and not counted.has(
-            found[0].virtual, path.virtual
-        )
-        limit = (found[0].virtual, found[1]) if found and costs else None
+        limit = None
+        if found is not None and costs(found[0], path):
+            limit = found[0].virtual, found[1]
         waiting.add(path.virtual, limit, page)
 
     if not capped:
@@ -1936,9 +1963,8 @@ def _folder_by_folder(
     latest = around
 
     def inputs_for(path: PathSpec) -> SearchInputs:
-        for folder, answer in entered.items():
-            if under_path(path.virtual, folder):
-                return answer
+        if within is not None and under_path(path.virtual, within):
+            return entered[within]
         return around
 
     def let_go() -> None:
@@ -1954,7 +1980,8 @@ def _folder_by_folder(
             ask_next = None
 
     async def read(path: PathSpec) -> AsyncIterator[bytes]:
-        chunks = inputs_for(path).read(path)
+        found = waiting.current(path.virtual)
+        chunks = ((found and found.inputs) or inputs_for(path)).read(path)
         try:
             async for chunk in chunks:
                 yield chunk
@@ -2028,7 +2055,9 @@ def _folder_by_folder(
         def name(path: PathSpec, stat: FileStat | None) -> bool:
             nonlocal latest
             latest = inputs_for(path)
-            return (latest.next or named).name(path, stat)
+            is_named = (latest.next or named).name(path, stat)
+            waiting.read_through(latest)
+            return is_named
 
         def reached() -> None:
             named.reached()
@@ -2387,11 +2416,13 @@ async def search_inputs(
             # one.
             if grep is None and hit is not None and hit.fetches(path):
                 waiting.hold()
+            if path.virtual in named:
+                files.reads_next(path, stat)
+                return False
             # What the command has written by then is not known here.
             if (
                 not waiting.room()
                 or not files.reads_on(line_output)
-                or path.virtual in named
                 or _linked(links, path.virtual)
                 or writes(path)
             ):
@@ -2424,7 +2455,8 @@ async def search_inputs(
 
         def page_of(path: PathSpec) -> FileBatch | None:
             # The walk can be pages on by the time the command reads a file.
-            return waiting.page(path.virtual) or cursor.batch_for(path)
+            found = waiting.current(path.virtual)
+            return (found and found.page) or cursor.batch_for(path)
 
         async def narrowed(path: PathSpec) -> ByteSource | None:
             if _linked(links, path.virtual) or writes(path):
