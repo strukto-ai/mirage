@@ -43,6 +43,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
 from mirage.workspace import Workspace
 from mirage.workspace.planner.constants import WALK_ROWS
+from tests.sim.loop import run as run_in_virtual_time
 
 TREE = {
     "/d/a.txt": b"ada here\nnothing\n",
@@ -149,6 +150,7 @@ def _run(
     pins: dict[str, str] | None = None,
     deny: tuple[str, ...] = (),
     max_memory: int | None = None,
+    virtual_time: bool = False,
 ) -> tuple[bytes, bytes, int]:
     async def run() -> tuple[bytes, bytes, int]:
         vfs._store.dirs.update({"/d", "/d/sub"})
@@ -181,6 +183,9 @@ def _run(
         finally:
             await ws.close()
 
+    if virtual_time:
+        result, _ = run_in_virtual_time(run())
+        return result
     return asyncio.run(run())
 
 
@@ -1311,7 +1316,9 @@ def test_rg_truncated_literal_prefix_never_requests_a_whole_word():
 
 class DeniedAndFailingRAM(RAMVFS):
     """A rule denies the search of ``/d/a`` and the index fails for
-    ``/d/b``. The folder in ``late`` answers after the other."""
+    ``/d/b``. The folder in ``late`` answers a second after the other. In
+    virtual time that second passes once nothing else can run, so a walk
+    that did not wait has ended by then."""
 
     def __init__(self, late: str) -> None:
         super().__init__()
@@ -1319,7 +1326,7 @@ class DeniedAndFailingRAM(RAMVFS):
 
     async def files_containing(self, path, text, *, whole_word, ignore_case):
         if path.virtual == self.late:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(1)
         if path.virtual == "/d/a":
             raise PolicyDenied(errno.EACCES, "Permission denied", path.virtual)
         raise RuntimeError("index went away")
@@ -1333,7 +1340,7 @@ def test_a_denied_folder_waits_for_the_others_to_settle(command, late):
         vfs._store.dirs.add(f"/d/{name}")
         vfs._store.files[f"/d/{name}/1.txt"] = b"ada\n"
     program = command.split()[0]
-    assert _run(vfs, f"{command} ada /d/a /d/b") == (
+    assert _run(vfs, f"{command} ada /d/a /d/b", virtual_time=True) == (
         b"/d/a/1.txt:ada\n",
         f"{program}: /d/b: index went away\n".encode(),
         2,
