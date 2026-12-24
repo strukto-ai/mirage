@@ -345,15 +345,18 @@ class WaitingFiles:
         return limit
 
     def current(self, virtual: str) -> FoundFile | None:
-        """What the walk found, where the command is at that file.
+        """What the walk found, for the command's read of the file it is
+        at; None where no walk goes ahead.
 
         Args:
-            virtual (str): the file.
+            virtual (str): that file.
         """
         if not self.reading or not self.files:
             return None
         found = self.files[0]
-        return found if found.virtual == virtual else None
+        if found.virtual != virtual:
+            raise RuntimeError(f"{virtual} is not the file being read")
+        return found
 
     def below(self, folder: str) -> bool:
         """Whether the command has yet to pass a file below ``folder``.
@@ -550,6 +553,8 @@ def capped_reads(
         key=lambda d: len(d.virtual.rstrip("/")),
         reverse=True,
     )
+    # Found twice where its folder is named too, a named file costs nothing
+    # either time.
     named = {d.virtual for d in operands}
     taken: dict[_Limit, int] = {}
     bounds = {
@@ -2475,22 +2480,19 @@ async def search_inputs(
             cursor (SearchCursor): the pages.
         """
 
-        def page_of(path: PathSpec) -> FileBatch | None:
-            # The walk can be pages on by the time the command reads a file.
-            found = waiting.current(path.virtual)
-            return (found and found.page) or cursor.batch_for(path)
-
         async def narrowed(path: PathSpec) -> ByteSource | None:
             if _linked(links, path.virtual) or writes(path):
                 return None
-            page = page_of(path)
+            # The walk can be pages on by the time the command reads a file.
+            found = waiting.current(path.virtual)
+            page = cursor.batch_for(path) if found is None else found.page
             if page is None:
                 return None
             ahead = charge(path, page, indexed=True)
             return await page.read(path, ahead, take=early)
 
         async def retained_read(path: PathSpec) -> bytes | None:
-            page = page_of(path)
+            page = cursor.batch_for(path)
             return None if page is None else await page.retained_read(path)
 
         return inputs(

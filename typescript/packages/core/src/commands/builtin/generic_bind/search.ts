@@ -385,10 +385,15 @@ class WaitingFiles {
     return this.due.get(virtual)?.limit
   }
 
-  /** What the walk found, where the command is at that file. */
+  /**
+   * What the walk found, for the command's read of `virtual`, the file it is
+   * at; undefined where no walk goes ahead.
+   */
   current(virtual: string): FoundFile | undefined {
     const [found] = this.files
-    return this.reading && found?.virtual === virtual ? found : undefined
+    if (!this.reading || found === undefined) return undefined
+    if (found.virtual !== virtual) throw new Error(`${virtual} is not the file being read`)
+    return found
   }
 
   /** Whether the command has yet to pass a file below `folder`. */
@@ -527,6 +532,8 @@ export function cappedReads(
         (indexedLimits.get(d.virtual)?.bound ?? -1) >= 0,
     )
     .sort((a, b) => rstripSlash(b.virtual).length - rstripSlash(a.virtual).length)
+  // Found twice where its folder is named too, a named file costs nothing
+  // either time.
   const named = new Set(operands.map((d) => d.virtual))
   const waiting = new WaitingFiles([limits, indexedLimits])
   const allowance = (
@@ -1924,18 +1931,19 @@ async function searchInputs(
         batches.set(scope, answer)
         continue
       }
-      // The walk can be pages on by the time the command reads a file.
-      const pageOf = (path: PathSpec): FileBatch | null =>
-        waiting.current(path.virtual)?.page ?? answer.batchFor(path)
       const read = async (path: PathSpec): Promise<ByteSource | null> => {
         if (linked(links, path.virtual) || writes(path)) return null
-        const page = pageOf(path)
+        // The walk can be pages on by the time the command reads a file.
+        const found = waiting.current(path.virtual)
+        const page = found === undefined ? answer.batchFor(path) : found.page
         return page === null ? null : page.read(path, charge(path, page, true), early)
       }
       return inputs(candidateReads(stream, read), {
         retainedStat: (path) => pageStat(answer, path, rg?.maxFilesize != null),
         retainedRead:
-          rg === null ? undefined : async (path) => pageOf(path)?.retainedRead(path) ?? null,
+          rg === null
+            ? undefined
+            : async (path) => answer.batchFor(path)?.retainedRead(path) ?? null,
         next: nextReads({
           hitIn: (path) => answer.batchFor(path),
           answers: () => false,

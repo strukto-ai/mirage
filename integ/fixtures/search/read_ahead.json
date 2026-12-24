@@ -268,7 +268,8 @@
       "/m/sub /m/sub",
       "/m/a1.txt /m/sub/b1.txt /m/keep /m/keep/k1.txt /m/sub/deep/c2.txt /m/a1.txt",
       "/m/sub/b5.txt /m/keep/k0.txt /m/a2.txt /m/sub/deep /m/keep/k1.txt /m/sub/deep",
-      "/m/a0.txt /m/sub/b5.txt /m/sub /m/a1.txt /m/a2.txt /m/a4.txt"
+      "/m/a0.txt /m/sub/b5.txt /m/sub /m/a1.txt /m/a2.txt /m/a4.txt",
+      "/m/a0.txt /m/keep/big.txt /m/keep /m/a1.txt /m/a2.txt /m/a4.txt"
     ]
   },
   "flag mounts": [
