@@ -38,6 +38,21 @@ a changed case. Its output is not a contract:
 - `files_without_a_match_differ_on_an_index_file_error_today`
 - `an_index_that_cancels_itself_ends_the_line_without_a_word_today` (Python)
 
+`search_fault_mixes.json` puts the ways a folder's search can go wrong side by
+side: every pair of eight states, and every pair at the ends of five folders,
+which ask `files_containing` in two batches. `gen_search_fault_mixes.py` writes
+it, with expected results from a model of the rule and not from Mirage. Change
+the script and run it; never edit the file.
+
+```bash
+python3 integ/runtime/gen_search_fault_mixes.py
+```
+
+With `--folders 3 --output PATH` it writes every mix of three folders. In
+`five_folders_hook_denied_first_hook_fails_last_today`, a known fault, a denial
+in the first batch leaves the last folder's `files_containing` unasked, so the
+folder is read instead of reported.
+
 `shortcuts.json` exercises native head, tail, line count, checksum, search and
 follow operations with no hooks, then checks cold and warm reads under separately
 registered pre- and post-VFS hooks. Recursive search includes inverse matches and
@@ -56,5 +71,5 @@ sequence within each mount. Set `inline_cap` on an indexed mount to limit
 how many bytes the fixture can return with the candidates. `fail_search` names
 the folder whose search fails and `fail_with` how, `fail_after` sends that many
 rows first, `fail_containing` gives the index a `files_containing` hook that
-fails for one folder, and `always_named` lists file names it returns whatever
-their text.
+fails for one folder. `folders` gives each of several folders its own such
+flags. `always_named` lists file names it returns whatever their text.
