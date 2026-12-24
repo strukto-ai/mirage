@@ -292,7 +292,7 @@ interface PolicySpec {
   on_exceed?: string
 }
 
-export interface Case {
+interface Case {
   id: string
   hosts?: string[]
   runtimes?: string[]
@@ -1751,7 +1751,7 @@ async function sayWhereStuck(ws: Workspace, where: string, ended: AbortSignal): 
 // Whether each call is spelled as its expected one, a `?` there standing for
 // any one character, as in a name a command draws (zip's `ziXXXXXX`). Both
 // are read by code point, as Python reads them.
-function callsMatch(actual: readonly string[], expected: readonly string[]): boolean {
+export function callsMatch(actual: readonly string[], expected: readonly string[]): boolean {
   return (
     actual.length === expected.length &&
     actual.every((call, at) => {
