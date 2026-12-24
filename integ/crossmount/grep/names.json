@@ -168,11 +168,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "( export LC_ALL=C.UTF-8; printf 'NEEDLE 1\\nz\\n' > /data/xbin.txt; printf 'q\\0\\nNEEDLE\\n' > /data2/xbin.bin; printf 'caf\\351 NEEDLE\\n' > /data2/xbin.txt; for f in bin txt; do grep -A1 NEEDLE /data/xbin.txt /data2/xbin.$f; echo rc=$?; grep -A1 NEEDLE /data2/xbin.$f /data/xbin.txt; echo rc=$?; grep -A1 NEEDLE /data/xbin.txt /data2/xbin.$f /data/xbin.txt; echo rc=$?; done; mkdir /data2/xbin; mv /data2/xbin.bin /data2/xbin/1; cp /data/xbin.txt /data2/xbin/2; grep -r -A1 NEEDLE /data/xbin.txt /data2/xbin; echo rc=$?; rm -r /data/xbin.txt /data2/xbin.txt /data2/xbin )",
+      "command": "( export LC_ALL=C.UTF-8; mkdir /data2/xbin; printf 'NEEDLE 1\\nz\\n' > /data/xbin.txt; printf 'q\\0\\nNEEDLE\\n' > /data2/xbin/1; printf 'NEEDLE 2\\nz\\n' > /data2/xbin/2; printf 'caf\\351 NEEDLE\\n' > /data2/xbin.txt; for f in /data2/xbin/1 /data2/xbin.txt; do grep -A1 NEEDLE /data/xbin.txt $f; echo rc=$?; grep -A1 NEEDLE $f /data/xbin.txt; echo rc=$?; grep -A1 NEEDLE /data/xbin.txt $f /data/xbin.txt; echo rc=$?; done; grep -r -A1 NEEDLE /data/xbin.txt /data2/xbin; echo rc=$?; rm -r /data/xbin.txt /data2/xbin.txt /data2/xbin )",
       "expect": {
         "exit": 0,
-        "stdout": "/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\nrc=0\n--\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\nrc=0\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\n--\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\nrc=0\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\n--\nrc=0\n--\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\nrc=0\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\n--\n--\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\nrc=0\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\n--\n/data2/xbin/2:NEEDLE 1\n/data2/xbin/2-z\nrc=0\n",
-        "stderr": "grep: /data2/xbin.bin: binary file matches\ngrep: /data2/xbin.bin: binary file matches\ngrep: /data2/xbin.bin: binary file matches\ngrep: /data2/xbin.txt: binary file matches\ngrep: /data2/xbin.txt: binary file matches\ngrep: /data2/xbin.txt: binary file matches\ngrep: /data2/xbin/1: binary file matches\n"
+        "stdout": "/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\nrc=0\n--\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\nrc=0\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\n--\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\nrc=0\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\n--\nrc=0\n--\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\nrc=0\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\n--\n--\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\nrc=0\n/data/xbin.txt:NEEDLE 1\n/data/xbin.txt-z\n--\n/data2/xbin/2:NEEDLE 2\n/data2/xbin/2-z\nrc=0\n",
+        "stderr": "grep: /data2/xbin/1: binary file matches\ngrep: /data2/xbin/1: binary file matches\ngrep: /data2/xbin/1: binary file matches\ngrep: /data2/xbin.txt: binary file matches\ngrep: /data2/xbin.txt: binary file matches\ngrep: /data2/xbin.txt: binary file matches\ngrep: /data2/xbin/1: binary file matches\n"
       }
     }
   ]
