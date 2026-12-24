@@ -212,8 +212,10 @@ struct Frame {
     group: Option<usize>,
     open_at: usize,
     out_start: usize,
-    /// `Translator::size` before it.
+    /// `Translator::size` before it, and before the alternative it is in,
+    /// where the first counts the group's own bytes too.
     size_from: usize,
+    branch_from: usize,
     flags: Flags,
     kind: Kind,
     negative: bool,
@@ -230,6 +232,7 @@ impl Frame {
             open_at,
             out_start,
             size_from: 0,
+            branch_from: 0,
             flags,
             kind,
             negative,
@@ -332,9 +335,11 @@ struct Translator {
     out: Vec<Piece>,
     atom_start: Option<usize>,
     atom_width: Width,
-    /// The bytes PCRE2 compiles what was read so far to, or a few less: one
-    /// that takes more than `LARGEST` is refused before it is built.
+    /// The bytes PCRE2 compiles what was read so far to, or a few less. What
+    /// comes after `LARGEST` of them is read and not built.
     size: usize,
+    /// The offset a pattern found too large is refused with.
+    refused: Option<usize>,
     /// `size` before the last atom, and what that is.
     atom_from: usize,
     item: Item,
@@ -410,7 +415,8 @@ impl Translator {
             out: Vec::new(),
             atom_start: None,
             atom_width: (0, Some(0)),
-            size: GROUP + 1,
+            size: GROUP,
+            refused: None,
             atom_from: 0,
             item: Item::Char,
             repeatable: false,
@@ -465,12 +471,9 @@ impl Translator {
                 break;
             }
             self.step()?;
-            if self.size > LARGEST {
-                // PCRE2 names the start of a pattern that has yet another
-                // alternative by then, and the end of any other.
-                let more = self.src[self.pos..].contains(&'|');
-                let at = if more { 0 } else { self.src.len() };
-                return Err(self.fail(TOO_LARGE, Some(at)));
+            let frame = self.stack.last().expect("the outermost frame");
+            if self.size - frame.branch_from > LARGEST {
+                self.refused.get_or_insert(self.src.len());
             }
         }
         if self.stack.len() > 1 {
@@ -480,6 +483,11 @@ impl Translator {
             if number == 0 || number > self.groups {
                 return Err(self.fail(NO_SUBPATTERN, Some(offset)));
             }
+        }
+        // The end of the pattern takes one more.
+        if self.size >= LARGEST {
+            let at = self.refused.unwrap_or(self.src.len());
+            return Err(self.fail(TOO_LARGE, Some(at)));
         }
         let joined = join(self.out);
         Ok(Translated {
@@ -635,7 +643,9 @@ impl Translator {
         self.size += size;
         self.item = item;
         self.atom_start = Some(self.out.len());
-        self.out.push(piece);
+        let built = self.size <= LARGEST;
+        self.out
+            .push(if built { piece } else { Piece::mark("", "") });
         self.atom_width = width;
         self.repeatable = true;
         self.quantified = false;
@@ -726,17 +736,18 @@ impl Translator {
     }
 
     fn alternate(&mut self) {
+        self.size += BRANCH;
+        self.out.push(Piece::mark(BAR, BAR));
         let frame = self.stack.last_mut().expect("the outermost frame");
         frame.widths.push((frame.low, frame.high));
         (frame.low, frame.high) = (0, Some(0));
-        self.size += BRANCH;
-        self.out.push(Piece::mark(BAR, BAR));
-        let len = self.out.len();
-        self.stack
-            .last_mut()
-            .expect("the outermost frame")
-            .branches
-            .push(len);
+        frame.branches.push(self.out.len());
+        frame.branch_from = self.size;
+        // PCRE2 names the start of a pattern where one more alternative
+        // begins in a group that is too large by then.
+        if self.size - frame.size_from > LARGEST {
+            self.refused.get_or_insert(0);
+        }
         self.atom_start = None;
         self.repeatable = false;
     }
@@ -910,7 +921,7 @@ impl Translator {
             return Err(self.fail(TOO_DEEP, None));
         }
         let mut frame = Frame::new(start, self.out.len(), self.flags, kind, negative);
-        frame.size_from = self.size;
+        (frame.size_from, frame.branch_from) = (self.size, self.size);
         self.size += GROUP;
         self.out.push(opener);
         frame.branches.push(self.out.len());
@@ -1121,9 +1132,11 @@ impl Translator {
             self.repeatable = false;
             return Ok(());
         }
-        let one = self.size - self.atom_from;
-        let repeated = self.item.repeated(one, low, high);
-        self.size = self.atom_from.saturating_add(repeated);
+        if self.refused.is_none() {
+            let one = self.size - self.atom_from;
+            let repeated = self.item.repeated(one, low, high);
+            self.size = self.atom_from.saturating_add(repeated).min(usize::MAX / 2);
+        }
         let grouped = self.out.len() - start > 1;
         let mut body = join(self.out.drain(start..));
         if grouped {
@@ -1289,7 +1302,7 @@ impl Translator {
         if let Some(cs) = self.class_escape(ch)? {
             let piece = self.class_piece(&cs);
             let property = "pP".contains(ch) || self.mode.unicode && "dDsSwW".contains(ch);
-            let every = charset::all().minus(&cs).is_empty();
+            let every = "pP".contains(ch) && charset::all().minus(&cs).is_empty();
             let size = if property && !every { 3 } else { 1 };
             self.atom(piece, (1, Some(1)), Item::Type, size);
             return Ok(());
@@ -1876,6 +1889,9 @@ impl Translator {
     /// A set as one atom that matches exactly its members: in byte mode
     /// only the code points a byte can be.
     fn class_piece(&self, cs: &CharSet) -> Piece {
+        if self.size > LARGEST {
+            return Piece::mark("", "");
+        }
         let mut wide = self.wide.borrow_mut();
         if let Some((_, piece)) = wide.iter().find(|(set, _)| set == cs) {
             return piece.clone();
@@ -2338,7 +2354,7 @@ mod tests {
             while translator.pos < translator.src.len() {
                 translator.step().unwrap();
             }
-            translator.size - GROUP - 1
+            translator.size - GROUP
         };
         let size = |shape: &str, unicode| counted(chars(shape), unicode, false);
         for (shape, grep, rg) in exact {
@@ -2382,6 +2398,104 @@ mod tests {
             }
         }
         assert_eq!(err("(?:ab|cd){0,60000}").0, TOO_LARGE);
+        // PCRE2 reads the whole pattern before it measures any of it.
+        assert_eq!(err(&format!("{}(", "a".repeat(40_000))).0, MISSING_PAREN);
+        assert_eq!(
+            err("((((a{60000}){60000}){60000}){60000}){60000}|(").0,
+            MISSING_PAREN
+        );
+    }
+
+    /// The offsets `rg -P` refuses these with, less what it wraps them in.
+    /// `A` stands for 20,000 letters and `H` for half as many.
+    #[test]
+    fn a_pattern_too_large_is_refused_with_pcre2s_offset() {
+        for (shapes, start) in [
+            (
+                &[
+                    "A|A|",
+                    "A|A|b",
+                    "(?:A|A|c)|b",
+                    "HHH(?:A|A|b)",
+                    "A|(?:H|H|c)|d",
+                    "A|A(b|c)|d",
+                ][..],
+                true,
+            ),
+            (
+                &[
+                    r"A|A\|b|c",
+                    "(?=A|A|b)c",
+                    "(?:A|A|b){2}",
+                    "(A|A|b)",
+                    "(?>A|A|b)",
+                    "H(?:A|A|b)",
+                ],
+                true,
+            ),
+            (
+                &[
+                    "A|A",
+                    "AA",
+                    "AA|b",
+                    "b|AA|b",
+                    "AA|b|b|b",
+                    "b|b|AA",
+                    "(?:AA|b)",
+                    "(?:A)(?:A)|b",
+                ],
+                false,
+            ),
+            (
+                &[
+                    "(?:A|A)|b",
+                    "A|(?:H|H|c)",
+                    "A|A(b|c)",
+                    "A|A(b|c|d)",
+                    "H(?:A|H|b)",
+                    "HHH(?:H|H|b)",
+                ],
+                false,
+            ),
+            (
+                &[
+                    r"A|A\|",
+                    "A|A[|]",
+                    "A|A(?#|)",
+                    r"A|A\Q|\E",
+                    "A|A[^|]b",
+                    "A|A[]|]",
+                    r"A|A[\]|]",
+                ],
+                false,
+            ),
+            (
+                &[
+                    "(?:H|H|b){2}|c",
+                    "(?:H|H|b){2}|c|d",
+                    "x|(?:H|H|b){2}|c|d",
+                    "(?:ab|cd){0,60000}|x",
+                ],
+                false,
+            ),
+            (&["(?:ab|cd){0,60000}(x|y)"], false),
+        ] {
+            for shape in shapes {
+                let full = shape
+                    .replace('A', &"a".repeat(20_000))
+                    .replace('H', &"a".repeat(10_000));
+                let pattern = chars(&format!("(?:{full})"));
+                let refused = translate(&pattern, Mode::default())
+                    .err()
+                    .expect("a refusal");
+                let at = if start { 0 } else { pattern.len() };
+                assert_eq!(
+                    (&*refused.message, refused.offset),
+                    (TOO_LARGE, at),
+                    "{shape}"
+                );
+            }
+        }
     }
 
     /// A deeper one would overflow the stack of what walks its groups.

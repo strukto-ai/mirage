@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use regex_syntax::hir::{Class, Hir};
 
 use super::hir::unique_end;
@@ -81,11 +83,11 @@ pub(super) struct Edge {
 }
 
 /// One way on from a node.
-pub(super) enum Way {
+pub(super) enum Way<Edges = Vec<Edge>> {
     /// Past the alternation.
     End,
     /// To the node the next unit tells, the units in order.
-    Units(Vec<Edge>),
+    Units(Edges),
     To(usize),
 }
 
@@ -109,21 +111,21 @@ fn alike(group: &[&[Part<'_>]], strict: bool) -> usize {
 
 /// The node that `few` leads to among `edges`, which is `fresh` where none
 /// of its units leads anywhere yet; None where only some of them do.
-fn join(edges: &mut Vec<Edge>, few: Few, fresh: usize) -> Option<usize> {
-    let find = |edges: &[Edge], unit| edges.binary_search_by_key(&unit, |edge| edge.unit);
-    if let Ok(at) = find(edges, few.units[0])
-        && edges[at].few == few
+fn join(edges: &mut BTreeMap<u32, Edge>, few: Few, fresh: usize) -> Option<usize> {
+    if let Some(edge) = edges.get(&few.units[0])
+        && edge.few == few
     {
-        return Some(edges[at].to);
+        return Some(edge.to);
     }
-    if few.units().iter().any(|&unit| find(edges, unit).is_ok()) {
+    if few.units().iter().any(|unit| edges.contains_key(unit)) {
         return None;
     }
-    for &unit in few.units() {
-        let at = find(edges, unit).unwrap_or_else(|at| at);
-        let to = fresh;
-        edges.insert(at, Edge { unit, few, to });
-    }
+    let to = fresh;
+    edges.extend(
+        few.units()
+            .iter()
+            .map(|&unit| (unit, Edge { unit, few, to })),
+    );
     Some(fresh)
 }
 
@@ -143,7 +145,7 @@ pub(super) fn tree<'a>(alternatives: Vec<&'a [Part<'a>]>, strict: bool) -> (Vec<
         let group = std::mem::take(&mut groups[nodes.len()]);
         let shared = &group[0][..alike(&group, strict)];
         moved |= group.len() > 1 && !shared.iter().all(Part::keeps_order);
-        let mut ways = Vec::new();
+        let mut ways: Vec<Way<BTreeMap<u32, Edge>>> = Vec::new();
         let mut ended = false;
         for alternative in group {
             let left = &alternative[shared.len()..];
@@ -175,7 +177,7 @@ pub(super) fn tree<'a>(alternatives: Vec<&'a [Part<'a>]>, strict: bool) -> (Vec<
             let to = found.unwrap_or_else(|| {
                 ways.push(match part {
                     Part::Unit(few) => {
-                        let mut edges = Vec::new();
+                        let mut edges = BTreeMap::new();
                         join(&mut edges, few, fresh);
                         Way::Units(edges)
                     }
@@ -191,6 +193,12 @@ pub(super) fn tree<'a>(alternatives: Vec<&'a [Part<'a>]>, strict: bool) -> (Vec<
                 Part::Other(_) => left,
             });
         }
+        let ways = ways.into_iter().map(|way| match way {
+            Way::End => Way::End,
+            Way::Units(edges) => Way::Units(edges.into_values().collect()),
+            Way::To(to) => Way::To(to),
+        });
+        let ways = ways.collect();
         nodes.push(Node { shared, ways });
     }
     (nodes, moved)

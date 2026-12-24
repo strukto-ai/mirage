@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Glob, globMatcher } from '../rs/glob.ts'
+import { makeAbortError } from './abort.ts'
 
 export const QUOTED_CHARS: Readonly<Record<string, string>> = Object.fromEntries(
   ['*', '?', '[', '@', '+', '!', '(', ')', '|'].map((ch, i) => [
@@ -70,6 +71,7 @@ export async function fnmatchAsync(
   nocase = false,
   signal?: AbortSignal,
 ): Promise<boolean> {
+  if (signal?.aborted === true) throw makeAbortError(signal)
   const size = pattern.length
   if (size * size <= STEPS) {
     const matcher = globMatcher(pattern, extglob, false, 'shell', nocase)

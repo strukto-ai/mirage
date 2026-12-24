@@ -366,4 +366,12 @@ describe('fnmatchAsync', () => {
     expect(await fnmatchAsync('abc', '*b*c')).toBe(true)
     expect(await fnmatchAsync(name, pattern)).toBe(false)
   })
+
+  it.each([
+    ['a'.repeat(100_000), '*'],
+    ['abc', 'abc'],
+  ])('answers nothing once aborted: %#', async (name, pattern) => {
+    const matched = fnmatchAsync(name, pattern, false, false, AbortSignal.abort())
+    await expect(matched).rejects.toMatchObject({ name: 'AbortError' })
+  })
 })
