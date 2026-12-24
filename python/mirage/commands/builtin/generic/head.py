@@ -38,7 +38,7 @@ from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.memory import check_memory, memory_room
 from mirage.io.stream import async_chain, close_quietly, ensure_stream
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import CommandOutput, IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.observe.context import revision_for
 from mirage.rs.errors import StreamRefusal
@@ -265,14 +265,13 @@ async def head_multi(
 async def head_generic(
     parsed: HeadFlags,
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stat: StatFn,
     stream: PolymorphicReadFn,
     first_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     | None = None,
     read_range: ReadStreamFn | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Run head over resolved operands, GNU semantics; mirrors headGeneric.
 
     The wiring resolves globs and binds the backend ops; everything else
@@ -290,7 +289,6 @@ async def head_generic(
     Args:
         parsed (HeadFlags): the options, read before the operands were.
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by head.
         ctx (Context): Flags and stdin from the dispatcher.
         stat (StatFn): Bound stat called as ``stat(path)``.
         stream (PolymorphicReadFn): Bound reader called as

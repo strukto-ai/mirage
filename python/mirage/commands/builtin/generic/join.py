@@ -29,7 +29,7 @@ from mirage.errors.fs import fs_strerror
 from mirage.errors.render import fs_error_line
 from mirage.io.async_line_iterator import AsyncLineIterator
 from mirage.io.stream import OutputStream
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import ByteSource, CommandOutput, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import (
     OpenStream,
@@ -176,7 +176,7 @@ async def join(
     stdin: ByteSource | None = None,
     flags: JoinFlags = JoinFlags(),
     engine: OpenStream | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """GNU ``join`` of two files over already-parsed options.
 
     Args:
@@ -322,11 +322,10 @@ async def _join_stream(
 
 async def join_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     resolve_glob: Callable[[list[PathSpec]], Awaitable[list[PathSpec]]],
     read_stream: PolymorphicReadFn,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """The builder's entry point: parse the line's flags, then ``join``.
 
     Each operand's glob expands on its own, so the option loop sees its
@@ -336,7 +335,6 @@ async def join_generic(
 
     Args:
         paths (list[PathSpec]): the operands, unresolved.
-        texts (list[str]): unused; join takes no text operands.
         ctx (Context): the line's flags, stdin and words.
         resolve_glob (Callable): expands globs against the backend.
         read_stream (PolymorphicReadFn): reads one operand's bytes.

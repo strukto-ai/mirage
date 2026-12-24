@@ -48,7 +48,6 @@ describe('cooperative processing', () => {
       await expect(
         wcGeneric(
           [],
-          [],
           {
             stdin: source(),
             flags: {},
@@ -67,8 +66,7 @@ describe('cooperative processing', () => {
 
 it('preserves UTF-8 and words across bounded chunks', async () => {
   const text = 'a'.repeat(16_383) + 'é x\n'
-  const result = await wcGeneric(
-    [],
+  const [out] = await wcGeneric(
     [],
     {
       stdin: ENC.encode(text),
@@ -79,8 +77,6 @@ it('preserves UTF-8 and words across bounded chunks', async () => {
       yield new Uint8Array()
     },
   )
-  if (result === null) throw new Error('wc returned no result')
-  const [out] = result
   const values = new TextDecoder()
     .decode(await materialize(out))
     .trim()

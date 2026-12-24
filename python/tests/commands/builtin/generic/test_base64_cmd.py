@@ -16,7 +16,7 @@ def _unused(path):
 
 async def _base64(stdin, **flags):
     return await base64_generic(
-        Base64Flags(**flags), [], [], Context(stdin=stdin), _unused, _unused
+        Base64Flags(**flags), [], Context(stdin=stdin), _unused, _unused
     )
 
 

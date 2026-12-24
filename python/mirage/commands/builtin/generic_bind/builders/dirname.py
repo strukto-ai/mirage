@@ -24,7 +24,7 @@ from mirage.types import PathSpec
 
 async def dirname(
     accessor: Accessor,
-    paths: list[PathSpec] | None,
+    paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:

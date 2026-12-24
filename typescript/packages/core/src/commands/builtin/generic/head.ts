@@ -14,7 +14,7 @@
 
 import { isStdin, operandHeader, showsHeaders } from '../utils/stream.ts'
 import { stdinStream, stdinStat } from '../utils/stream.ts'
-import { IOResult } from '../../../io/types.ts'
+import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import { isFsError, isReadFailure } from '../../../errors/fs.ts'
 import {
   type FileStat,
@@ -24,7 +24,7 @@ import {
   type StatFn,
   type ReadStreamFn,
 } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { CHAR_DEVICE_MAX_BYTES } from '../utils/constants.ts'
 import { asyncChain, closeQuietly } from '../../../io/stream.ts'
 import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
@@ -224,13 +224,12 @@ async function* headMulti(
 export async function headGeneric(
   parsed: HeadFlags,
   paths: PathSpec[],
-  texts: string[],
   ctx: Context,
   stat: StatFn,
   stream: ReadStreamFn,
   firstLines?: (p: PathSpec, n: number) => Promise<Uint8Array | null>,
   readRange?: ReadStreamFn<[PathSpec, number, number | null]>,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   stat = stdinStat(stat)
   stream = stdinStream(stream, ctx.stdin)
   if (paths.length > 0) {

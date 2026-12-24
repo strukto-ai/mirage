@@ -26,7 +26,7 @@ import { FaultRAM } from '../../../test-utils.ts'
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 const X = PathSpec.fromStrPath('/x')
-const OPTS = { flags: {}, stdin: null } as unknown as Context
+const OPTS: Context = { flags: {}, stdin: null, cwd: PathSpec.fromStrPath('/') }
 const stat = (): Promise<FileStat> =>
   Promise.resolve(new FileStat({ name: 'x', size: 10 ** 6, type: FileType.FILE }))
 
@@ -42,7 +42,7 @@ describe('file reads only the first bytes', () => {
         yield n === 0 ? ENC.encode('%PDF-1.4\n') : chunk
       }
     }
-    const [out] = (await fileGeneric([X], OPTS, stat, stream)) ?? [null]
+    const [out] = await fileGeneric([X], OPTS, stat, stream)
     expect(DEC.decode(await materialize(out))).toBe('/x: PDF document, version 1.4\n')
     expect(pulled).toHaveLength(3)
   })
@@ -66,7 +66,7 @@ describe('file reads only the first bytes', () => {
         ...[0, 0, 0, 1, 0, 0, 0, 2, 8, 6, 0, 0, 0],
       )
     }
-    const [out] = (await fileGeneric([X], OPTS, stat, stream, readRange)) ?? [null]
+    const [out] = await fileGeneric([X], OPTS, stat, stream, readRange)
     expect(DEC.decode(await materialize(out))).toBe(
       '/x: PNG image data, 1 x 2, 8-bit/color RGBA, non-interlaced\n',
     )
@@ -92,7 +92,7 @@ describe('file reads only the first bytes', () => {
     }
     const big = (): Promise<FileStat> =>
       Promise.resolve(new FileStat({ name: 'x', size, type: FileType.FILE }))
-    const [out] = (await fileGeneric([X], OPTS, big, stream, readRange)) ?? [null]
+    const [out] = await fileGeneric([X], OPTS, big, stream, readRange)
     expect(DEC.decode(await materialize(out))).toBe(
       '/x: gzip compressed data, from Unix, original size modulo 2^32 67305985\n',
     )

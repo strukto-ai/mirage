@@ -63,15 +63,13 @@ function ctx(fmt: string): Context {
     stdin: null,
     flags: { format: fmt },
     cwd: PathSpec.fromStrPath('/'),
-  } as unknown as Context
+  }
 }
 
 async function render(fmt: string, s: FileStat): Promise<string> {
-  const result = await statGeneric([PathSpec.fromStrPath('/data/f.txt')], ctx(fmt), () =>
+  const [out, io] = await statGeneric([PathSpec.fromStrPath('/data/f.txt')], ctx(fmt), () =>
     Promise.resolve(s),
   )
-  if (result === null) throw new Error('statGeneric returned null')
-  const [out, io] = result
   expect(io.exitCode).toBe(0)
   return DEC.decode(await materialize(out)).replace(/\n$/, '')
 }
@@ -79,11 +77,10 @@ async function render(fmt: string, s: FileStat): Promise<string> {
 // Like render, but for a custom operand path and keeping the trailing newline
 // (used to assert %N quoting byte-for-byte).
 async function renderNamed(fmt: string, name: string): Promise<string> {
-  const result = await statGeneric([PathSpec.fromStrPath(name)], ctx(fmt), () =>
+  const [out] = await statGeneric([PathSpec.fromStrPath(name)], ctx(fmt), () =>
     Promise.resolve(fs()),
   )
-  if (result === null) throw new Error('statGeneric returned null')
-  return DEC.decode(await materialize(result[0]))
+  return DEC.decode(await materialize(out))
 }
 
 function linkFs(target: string): FileStat {
@@ -127,7 +124,7 @@ describe('stat -c directive formatting', () => {
   // synthetic one, a subtree total for a Graph folder. A file keeps its own
   // size, None when unknown.
   it('sizes a directory in the default record as %s does', async () => {
-    const plain = { ...ctx(''), flags: {} } as Context
+    const plain = { ...ctx(''), flags: {} }
     const cases: [FileStat, string][] = [
       [fs({ type: FileType.DIRECTORY, size: null }), `  Size: ${String(DIR_SIZE)} `],
       [fs({ type: FileType.DIRECTORY, size: 123456 }), `  Size: ${String(DIR_SIZE)} `],
@@ -135,12 +132,11 @@ describe('stat -c directive formatting', () => {
       [fs({ type: FileType.FIFO, size: null }), '  Size: 0 '],
     ]
     for (const [s, want] of cases) {
-      const result = await statGeneric([PathSpec.fromStrPath('/data/f.txt')], plain, () =>
+      const [out, io] = await statGeneric([PathSpec.fromStrPath('/data/f.txt')], plain, () =>
         Promise.resolve(s),
       )
-      if (result === null) throw new Error('statGeneric returned null')
-      expect(result[1].exitCode).toBe(0)
-      expect(DEC.decode(await materialize(result[0]))).toContain(want)
+      expect(io.exitCode).toBe(0)
+      expect(DEC.decode(await materialize(out))).toContain(want)
     }
   })
 
@@ -177,11 +173,10 @@ describe('stat -c directive formatting', () => {
 
   it('counts bytes for a precision and a width', async () => {
     expect(await renderNamed('[%.2n] [%.3n] [%-8n]', 'équipe')).toBe('[é] [éq] [équipe ]\n')
-    const result = await statGeneric([PathSpec.fromStrPath('équipe')], ctx('[%.1n]'), () =>
+    const [out] = await statGeneric([PathSpec.fromStrPath('équipe')], ctx('[%.1n]'), () =>
       Promise.resolve(fs()),
     )
-    if (result === null) throw new Error('statGeneric returned null')
-    expect([...(await materialize(result[0]))]).toEqual([0x5b, 0xc3, 0x5d, 0x0a])
+    expect([...(await materialize(out))]).toEqual([0x5b, 0xc3, 0x5d, 0x0a])
   })
 
   it('prints nothing for a field past INT_MAX', async () => {
@@ -281,11 +276,10 @@ describe('stat -c directive formatting', () => {
       ...ctx('%T %S %b %f %a %c %d %i %5l|'),
       flags: { format: '%T %S %b %f %a %c %d %i %5l|', file_system: true },
       vfs: new Files(dispatch, null, null, { logOps: false }),
-    } as unknown as Context
-    const result = await statGeneric([PathSpec.fromStrPath('/data/f.txt')], quota, () =>
+    }
+    const [out, io] = await statGeneric([PathSpec.fromStrPath('/data/f.txt')], quota, () =>
       Promise.resolve(fs()),
     )
-    const [out, io] = result ?? [null, new IOResult()]
     expect(io.exitCode).toBe(0)
     expect(DEC.decode(await materialize(out))).toBe('disk 1024 40 24 12 100 60 ?     ?|\n')
   })
@@ -294,11 +288,10 @@ describe('stat -c directive formatting', () => {
     const bare = {
       ...ctx(''),
       flags: { format: '%n %T %b %05c', file_system: true },
-    } as unknown as Context
-    const result = await statGeneric([PathSpec.fromStrPath('/data/f.txt')], bare, () =>
+    }
+    const [out] = await statGeneric([PathSpec.fromStrPath('/data/f.txt')], bare, () =>
       Promise.resolve(fs()),
     )
-    const [out] = result ?? [null]
     expect(DEC.decode(await materialize(out))).toBe('/data/f.txt - -     -\n')
   })
 
@@ -326,13 +319,11 @@ describe('stat -c directive formatting', () => {
       if (p.virtual === '/data/gone') throw enoent(p)
       return fs({ name: p.virtual.split('/').pop() ?? '' })
     }
-    const result = await statGeneric(
+    const [out, io] = await statGeneric(
       names.map((name) => PathSpec.fromStrPath(name)),
-      { ...ctx('%n'), flags: { format: '%n', ...flags } } as unknown as Context,
+      { ...ctx('%n'), flags: { format: '%n', ...flags } },
       slowStat,
     )
-    if (result === null) throw new Error('statGeneric returned null')
-    const [out, io] = result
     expect(DEC.decode(await materialize(out))).toBe('/data/a\n/data/c\n')
     expect([io.exitCode, DEC.decode(await materialize(io.stderr))]).toEqual([
       1,
@@ -383,13 +374,12 @@ describe('stat -c workspace integration', () => {
 
 it('renders GNU default layout with explicit unknown metadata', async () => {
   const info = fs({ size: null, modified: null, ctime: null })
-  const result = await statGeneric(
+  const [out] = await statGeneric(
     [PathSpec.fromStrPath('/data/f.txt')],
     { ...ctx(''), flags: {} },
     () => Promise.resolve(info),
   )
-  if (result === null) throw new Error('missing result')
-  expect(DEC.decode(await materialize(result[0]))).toBe(
+  expect(DEC.decode(await materialize(out))).toBe(
     '  File: /data/f.txt\n' +
       '  Size: -         \tBlocks: ?          IO Block: 4096   regular file\n' +
       'Device: ?\tInode: ?           Links: 1\n' +
@@ -403,13 +393,12 @@ it('renders GNU default layout with explicit unknown metadata', async () => {
 })
 
 async function defaultLines(s: FileStat): Promise<string[]> {
-  const result = await statGeneric(
+  const [out] = await statGeneric(
     [PathSpec.fromStrPath('/data/f.txt')],
     { ...ctx(''), flags: {} },
     () => Promise.resolve(s),
   )
-  if (result === null) throw new Error('missing result')
-  return DEC.decode(await materialize(result[0]))
+  return DEC.decode(await materialize(out))
     .trimEnd()
     .split('\n')
 }

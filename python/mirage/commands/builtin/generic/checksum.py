@@ -43,7 +43,7 @@ from mirage.errors.fs import enoent, fs_strerror
 from mirage.errors.render import fs_error_line
 from mirage.io.async_line_iterator import AsyncLineIterator
 from mirage.io.spool import ByteSpool
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
 from mirage.rs import StreamRefusal, open_stream, run_stream
 from mirage.rs.scan import refused
 from mirage.rs.stream import reduce_stream
@@ -795,7 +795,7 @@ async def _verify(
     paths: list[PathSpec],
     ctx: Context,
     stream: PolymorphicReadFn,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     read_list = normalized_read(stream)
     read_stream = (
         dispatched_reader(ctx.vfs.dispatch, read_list)
@@ -844,13 +844,12 @@ async def _verify(
 async def checksum_generic(
     parsed: ChecksumFlags,
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stat: StatFn,
     stream: PolymorphicReadFn,
     *,
     stored: StoredDigest | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Run a GNU ``*sum``, ``cksum`` or ``sum`` over resolved operands;
     mirrors checksumGeneric.
 
@@ -862,7 +861,6 @@ async def checksum_generic(
     Args:
         parsed (ChecksumFlags): the options, read before the operands were.
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by checksums.
         ctx (Context): Flags, stdin and cwd from the dispatcher.
         stat (StatFn): Bound stat called as ``stat(path)``.
         stream (PolymorphicReadFn): Bound reader called as

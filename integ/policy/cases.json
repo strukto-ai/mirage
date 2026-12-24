@@ -578,6 +578,16 @@
    ]
   },
   {
+   "id": "find_exec_reports_live_diagnostics_once_to_each_policy",
+   "settings": {"mode": "write", "machines": {"monty": {"provider": "in_process", "runtime": "monty"}}, "mounts": {"/data": {"vfs": "ram", "config": {}}}},
+   "steps": [
+    {"op": "session", "id": "command", "profile": {"policy": {"post_command": [{"script": {"source": "def post_command(ctx):\n    if ctx['stderr'] == \"find: warning: unrecognized escape `\\\\q'\\nfind: '/data/find-missing': No such file or directory\\n\":\n        return {'kind': 'deny', 'reason': 'command saw both diagnostics'}\n", "language": "python"}, "runtime": "monty"}]}}},
+    {"op": "exec", "session": "command", "command": "find /data -maxdepth 0 -printf '\\q' -exec /data/find-missing {} +", "expect": {"value": {"exit_code": 126, "stdout": "\\q", "stderr": "find: warning: unrecognized escape `\\q'\nfind: '/data/find-missing': No such file or directory\nfind: Permission denied\n", "decision": "command saw both diagnostics"}}},
+    {"op": "session", "id": "line", "profile": {"policy": {"post_execute": [{"script": {"source": "def post_execute(ctx):\n    if ctx['results']['stderr'] == \"find: warning: unrecognized escape `\\\\q'\\nfind: '/data/find-missing': No such file or directory\\n\":\n        return {'kind': 'deny', 'reason': 'line saw both diagnostics'}\n", "language": "python"}, "runtime": "monty"}]}}},
+    {"op": "exec", "session": "line", "command": "find /data -maxdepth 0 -printf '\\q' -exec /data/find-missing {} +", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "find: warning: unrecognized escape `\\q'\nfind: '/data/find-missing': No such file or directory\nfind: Permission denied\n", "decision": "line saw both diagnostics"}}}
+   ]
+  },
+  {
    "id": "a_policy_program_runs_with_its_entrys_env_and_none_of_the_sessions",
    "settings": {
     "mode": "write",

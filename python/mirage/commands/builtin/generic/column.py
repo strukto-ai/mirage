@@ -121,7 +121,6 @@ async def _columned(
 
 async def column_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stream: ReadStreamFn,
 ) -> tuple[ByteSource | None, IOResult]:
@@ -130,7 +129,6 @@ async def column_generic(
 
     Args:
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by column.
         ctx (Context): Flags, stdin and ``COLUMNS`` from the dispatcher.
         stream (ReadStreamFn): Bound reader called as ``stream(path)``.
     """

@@ -27,10 +27,10 @@ from mirage.workspace import Workspace
 from tests.commands.builtin.generic.tail.conftest import Growing as _Growing
 
 
-async def _tail_generic(paths, texts, ctx, *args, **kwargs):
+async def _tail_generic(paths, ctx, *args, **kwargs):
     parsed = parse_flags(ctx.flags)
     assert isinstance(parsed, TailFlags)
-    return await tail_generic(parsed, paths, texts, ctx, *args, **kwargs)
+    return await tail_generic(parsed, paths, ctx, *args, **kwargs)
 
 
 async def _drain(gen):
@@ -207,7 +207,7 @@ def test_sleep_interval_refusal_quotes_the_word(value, escaped):
 )
 def test_sleep_interval_accepts_every_strtod_spelling(value):
     """strtod takes LEADING whitespace, hex floats and `inf` (exit 0)."""
-    assert _flags({"sleep_interval": value}).interval >= 0
+    assert _flags({"sleep_interval": value}).following.interval >= 0
 
 
 @pytest.mark.parametrize(
@@ -233,9 +233,9 @@ def test_sleep_interval_refuses_what_gnu_refuses(value):
 # `tail --follow=d` and `--follow=n` both exit 0 (measured, coreutils
 # 9.4): the two candidates share no prefix, so one letter is enough.
 def test_follow_accepts_an_unambiguous_prefix():
-    assert _flags({"follow": "d"}).follow
-    assert not _flags({"follow": "d"}).follow_name
-    assert _flags({"follow": "n"}).follow_name
+    assert _flags({"follow": "d"}).following.follow
+    assert not _flags({"follow": "d"}).following.by_name
+    assert _flags({"follow": "n"}).following.by_name
     assert _refusal({"follow": "nn"})[0].startswith(
         "tail: invalid argument 'nn' for '--follow'\n"
     )
@@ -245,15 +245,16 @@ def test_follow_accepts_an_unambiguous_prefix():
 # pid_t; `--max-unchanged-stats` the same count, unbounded, and only
 # checked (pinned on debian:stable-slim). Mirrored in tail.test.ts.
 def test_a_pid_and_an_unchanged_stats_count_are_plain_decimals():
-    assert _flags({"pid": " +5"}).pid == 5
-    assert _flags({}).pid is None
+    assert _flags({"pid": " +5"}).following.pid == 5
+    assert _flags({}).following.pid is None
     assert _refusal({"pid": "-1"}) == ("tail: invalid PID: '-1'\n", 1)
     assert _refusal({"pid": "2147483648"}) == (
         "tail: invalid PID: '2147483648': "
         "Value too large for defined data type\n",
         1,
     )
-    assert _flags({"max_unchanged_stats": "18446744073709551616"}).pid is None
+    stats = _flags({"max_unchanged_stats": "18446744073709551616"})
+    assert stats.following.pid is None
     assert _refusal({"max_unchanged_stats": "3k"}) == (
         "tail: invalid maximum number of unchanged stats between opens: "
         "'3k'\n",
@@ -325,7 +326,6 @@ async def test_tail_heads_no_operand_whose_open_is_refused():
     fs = _Growing({"/locked": b"", "/small": b""})
     stream, io = await _tail_generic(
         _paths("/locked", "/small"),
-        [],
         Context(flags={"lines": "1"}),
         fs.stat,
         read,
@@ -352,7 +352,6 @@ async def test_tail_reports_a_failed_operand_and_prints_the_next(
     fs = _Growing({"/big": b"", "/gone": b"", "/small": b""})
     stream, io = await _tail_generic(
         _paths("/big", "/gone", "/small"),
-        [],
         Context(flags={"lines": "1"}),
         fs.stat,
         fs.read,
@@ -390,7 +389,6 @@ async def test_tail_line_mode_stops_only_on_a_lost_version(stale):
     fs = _Growing({"/bad": b"", "/good": b""})
     stream, io = await _tail_generic(
         _paths("/bad", "/good"),
-        [],
         Context(flags={"lines": "1"}),
         fs.stat,
         fs.read,
@@ -411,7 +409,6 @@ async def test_retry_without_follow_warns_and_tails_anyway():
     fs = _Growing({"/d/f": b"l1\nl2\n"})
     stream, io = await _tail_generic(
         _paths("/d/f"),
-        [],
         Context(flags={"retry": True, "lines": "1"}),
         fs.stat,
         fs.read,
@@ -426,7 +423,6 @@ async def test_retry_without_follow_warns_and_tails_anyway():
     assert io.exit_code == 0
     stream, io = await _tail_generic(
         _paths("/d/nope"),
-        [],
         Context(flags={"retry": True}),
         fs.stat,
         fs.read,
@@ -441,23 +437,24 @@ async def test_retry_without_follow_warns_and_tails_anyway():
 
 
 def test_follow_flags_parse_gnu_spellings():
-    parsed = _flags({"F": True})
-    assert parsed.follow and parsed.follow_name and parsed.retry
-    assert _flags({"follow": "name"}).follow_name
-    assert not _flags({"follow": True}).follow_name
+    parsed = _flags({"F": True}).following
+    assert parsed.follow and parsed.by_name and parsed.retry
+    assert _flags({"follow": "name"}).following.by_name
+    assert not _flags({"follow": True}).following.by_name
     # Scan order is dict order: the later of -f/--follow and -F picks the
     # mode, and -F's --retry half stays on either way.
-    later_descriptor = _flags({"F": True, "follow": "descriptor"})
+    later_descriptor = _flags({"F": True, "follow": "descriptor"}).following
     assert later_descriptor.follow and later_descriptor.retry
-    assert not later_descriptor.follow_name
-    later_f = _flags({"F": True, "follow": True})
-    assert later_f.retry and not later_f.follow_name
-    later_big_f = _flags({"follow": True, "F": True})
-    assert later_big_f.retry and later_big_f.follow_name
-    only_retry = _flags({"follow": "name", "retry": True})
-    assert only_retry.follow_name and only_retry.retry
-    assert not _flags({"retry": True}).follow
-    assert _flags({"follow": True, "sleep_interval": "0.5"}).interval == 0.5
+    assert not later_descriptor.by_name
+    later_f = _flags({"F": True, "follow": True}).following
+    assert later_f.retry and not later_f.by_name
+    later_big_f = _flags({"follow": True, "F": True}).following
+    assert later_big_f.retry and later_big_f.by_name
+    only_retry = _flags({"follow": "name", "retry": True}).following
+    assert only_retry.by_name and only_retry.retry
+    assert not _flags({"retry": True}).following.follow
+    timed = _flags({"follow": True, "sleep_interval": "0.5"})
+    assert timed.following.interval == 0.5
 
 
 @pytest.mark.asyncio
@@ -481,7 +478,6 @@ async def test_tail_asks_last_lines_for_a_count_from_the_end(flags, asked):
 
     stream, _ = await _tail_generic(
         _paths("/d/log"),
-        [],
         Context(flags=flags),
         fs.stat,
         fs.read,
@@ -513,7 +509,6 @@ async def test_tail_checks_size_only_to_seek(flags, checks, expected):
 
     stream, io = await _tail_generic(
         _paths("/d/log"),
-        [],
         Context(flags=flags),
         fs.stat,
         fs.read,
@@ -550,7 +545,6 @@ async def test_tail_seeks_past_a_large_prefix(
     fs = _Growing({"/d/log": data}, sized=sized)
     stream, io = await _tail_generic(
         _paths("/d/log"),
-        [],
         Context(flags={"bytes": f"+{skip + 1}"}),
         fs.stat,
         fs.read,
@@ -577,7 +571,6 @@ async def test_tail_reuses_only_the_windows_that_fit(size, room, reread):
     fs = _Growing({"/d/log": b"x\n" + line})
     stream, io = await _tail_generic(
         _paths("/d/log"),
-        [],
         Context(flags={"lines": "1"}),
         fs.stat,
         fs.read,
@@ -604,7 +597,6 @@ async def test_tail_separates_the_next_header_after_a_failed_reread():
 
     stream, io = await _tail_generic(
         _paths("/bad", "/good"),
-        [],
         Context(flags={"lines": "1"}),
         fs.stat,
         fs.read,
@@ -631,7 +623,6 @@ async def test_tail_drops_the_suffix_when_a_short_window_forces_a_restart():
 
     stream, io = await _tail_generic(
         _paths("/d/log"),
-        [],
         Context(flags={"lines": "1"}),
         fs.stat,
         fs.read,
@@ -676,7 +667,7 @@ async def test_seekable_tail_keeps_only_a_range_window(
 
     async def run():
         source, io = await _tail_generic(
-            _paths("/d/log"), [], Context(flags=flags), stat, read, read_range
+            _paths("/d/log"), Context(flags=flags), stat, read, read_range
         )
         seen = 0
         async for part in source:
@@ -707,7 +698,7 @@ async def test_a_zero_stat_size_does_not_hide_streamed_bytes(flags):
         yield b""
 
     source, io = await _tail_generic(
-        _paths("/pipe"), [], Context(flags=flags), stat, read, read_range
+        _paths("/pipe"), Context(flags=flags), stat, read, read_range
     )
     assert await _drain(source) == b"last"
     assert io.exit_code == 0

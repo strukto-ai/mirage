@@ -8,6 +8,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass
 from functools import partial
+from typing import Literal
 
 from mirage.commands.builtin.constants import GZIP_SUFFIX
 from mirage.commands.builtin.generic.compressor import last_typed
@@ -32,11 +33,7 @@ from mirage.commands.builtin.generic.decompress import (
     walked,
 )
 from mirage.commands.builtin.utils.constants import STDIN_OPERAND
-from mirage.commands.builtin.utils.links import (
-    LinkResolver,
-    dispatch_of,
-    link_resolver,
-)
+from mirage.commands.builtin.utils.links import dispatch_of, link_resolver
 from mirage.commands.builtin.utils.operands import normalized_read
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.stream import stdin_stream
@@ -48,8 +45,7 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import OutputStream, close_quietly, counted, drain
-from mirage.io.types import ByteSource, IOResult
-from mirage.runtime.types import DispatchFn
+from mirage.io.types import CommandOutput, IOResult
 from mirage.types import (
     LineFacts,
     PathSpec,
@@ -83,8 +79,57 @@ def extract_level(fl: FlagView) -> int:
     return LEVELS[last] if last is not None else zlib.Z_DEFAULT_COMPRESSION
 
 
-async def gzip(
+@dataclass(frozen=True, slots=True)
+class GzipFlags:
+    decompress: bool = False
+    keep: bool = False
+    force: bool = False
+    to_stdout: bool = False
+    quiet: bool = False
+    verbose: bool = False
+    test: bool = False
+    listing: bool = False
+    recursive: bool = False
+    named: bool | None = None
+    suffix: str = GZIP_SUFFIX
+    level: int = zlib.Z_DEFAULT_COMPRESSION
+
+
+def parse_flags(
+    flags: Mapping[str, FlagValue], command: Literal["gzip", "gunzip", "zcat"]
+) -> GzipFlags:
+    """gzip's options for ``command``: gunzip always decompresses and
+    zcat also writes to stdout; -q and -v, and -n and -N, are each a
+    pair where the last one typed wins.
+
+    Args:
+        flags (Mapping[str, FlagValue]): the line's flags.
+        command (Literal["gzip", "gunzip", "zcat"]): the installed program.
+    """
+    fl = FlagView(flags, spec=SPECS[command])
+    suffix = fl.as_str("suffix")
+    loud = last_typed(fl, "quiet", "verbose")
+    name = last_typed(fl, "no_name", "name")
+    return GzipFlags(
+        decompress=command != "gzip" or fl.as_bool("decompress"),
+        keep=fl.as_bool("keep"),
+        force=fl.as_bool("force"),
+        to_stdout=command == "zcat" or fl.as_bool("stdout"),
+        quiet=loud == "quiet",
+        verbose=loud == "verbose",
+        test=fl.as_bool("test"),
+        listing=fl.as_bool("list"),
+        recursive=fl.as_bool("recursive"),
+        named=None if name is None else name == "name",
+        suffix=GZIP_SUFFIX if suffix is None else suffix,
+        level=extract_level(fl),
+    )
+
+
+async def gzip_generic(
+    parsed: GzipFlags,
     paths: list[PathSpec],
+    ctx: Context,
     *,
     read_bytes: PolymorphicReadFn,
     write_bytes: Callable[..., Awaitable[None]] | None = None,
@@ -92,22 +137,7 @@ async def gzip(
     stat: StatFn | None = None,
     readdir: ReaddirFn | None = None,
     set_attrs: SetAttrsFn | None = None,
-    stdin: ByteSource | None = None,
-    decompress: bool = False,
-    keep: bool = False,
-    force: bool = False,
-    to_stdout: bool = False,
-    quiet: bool = False,
-    verbose: bool = False,
-    test: bool = False,
-    listing: bool = False,
-    recursive: bool = False,
-    named: bool | None = None,
-    suffix: str = GZIP_SUFFIX,
-    level: int = zlib.Z_DEFAULT_COMPRESSION,
-    resolver: LinkResolver | None = None,
-    dispatch: DispatchFn | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """gzip, gunzip and zcat over resolved operands, stdin when none.
 
     -l lists and -t tests, both decompressing; -d decompresses. In
@@ -118,7 +148,9 @@ async def gzip(
     ratio once done.
 
     Args:
+        parsed (GzipFlags): the command's options.
         paths (list[PathSpec]): the operands.
+        ctx (Context): standard input, links and the dispatcher.
         read_bytes (PolymorphicReadFn): the mount's reader.
         write_bytes (Callable | None): the mount's write, None for a
             line that only reads.
@@ -126,43 +158,30 @@ async def gzip(
         stat (StatFn | None): the mount's stat.
         readdir (ReaddirFn | None): the mount's readdir, for -r.
         set_attrs (SetAttrsFn | None): sets an output's attributes.
-        stdin (ByteSource | None): the line's standard input.
-        decompress (bool): -d.
-        keep (bool): -k.
-        force (bool): -f.
-        to_stdout (bool): -c.
-        quiet (bool): -q.
-        verbose (bool): -v.
-        test (bool): -t.
-        listing (bool): -l.
-        recursive (bool): -r.
-        named (bool | None): -N (True) or -n (False), the last typed.
-        suffix (str): the -S suffix.
-        level (int): the compression level.
-        resolver (LinkResolver | None): the namespace's links.
-        dispatch (DispatchFn | None): the command's dispatcher, which
-            asks a mount before -r walks it.
     """
+    stdin = ctx.stdin
+    resolver = link_resolver(ctx)
+    suffix = parsed.suffix
     refused = suffix_refusal(suffix)
     if refused is not None:
         return None, refused
-    if recursive:
-        await ask_before_walks(paths, stat, readdir, dispatch)
-    if listing:
+    if parsed.recursive:
+        await ask_before_walks(paths, stat, readdir, dispatch_of(ctx))
+    if parsed.listing:
         return await list_inputs(
             paths,
             read=read_bytes,
             stdin=stdin,
-            quiet=quiet,
-            verbose=verbose,
-            restore=named is True,
-            recursive=recursive,
+            quiet=parsed.quiet,
+            verbose=parsed.verbose,
+            restore=parsed.named is True,
+            recursive=parsed.recursive,
             suffix=suffix,
             stat=stat,
             readdir=readdir,
             resolver=resolver,
         )
-    if decompress or test:
+    if parsed.decompress or parsed.test:
         return await decompress_inputs(
             paths,
             read=read_bytes,
@@ -172,15 +191,15 @@ async def gzip(
             readdir=readdir,
             set_attrs=set_attrs,
             stdin=stdin,
-            keep=keep,
-            force=force,
-            quiet=quiet,
-            verbose=verbose,
-            restore=named is True,
-            recursive=recursive,
+            keep=parsed.keep,
+            force=parsed.force,
+            quiet=parsed.quiet,
+            verbose=parsed.verbose,
+            restore=parsed.named is True,
+            recursive=parsed.recursive,
             suffix=suffix,
-            to_stdout=to_stdout,
-            test_only=test,
+            to_stdout=parsed.to_stdout,
+            test_only=parsed.test,
             resolver=resolver,
         )
     operands = paths or [STDIN_OPERAND]
@@ -194,18 +213,22 @@ async def gzip(
         io.stderr = format_records(lines)
 
     def report(line: str, code: int, warning: bool = False) -> None:
-        if not (warning and quiet):
+        if not (warning and parsed.quiet):
             note(line)
         if io.exit_code != 1:
             io.exit_code = code
 
     async def run() -> AsyncIterator[bytes]:
         async for p, found in walked(
-            operands, report, recursive=recursive, stat=stat, readdir=readdir
+            operands,
+            report,
+            recursive=parsed.recursive,
+            stat=stat,
+            readdir=readdir,
         ):
             on_stdin = p.raw_path == "-"
             shown = "stdin" if on_stdin else p.raw_path
-            in_place = not (to_stdout or on_stdin)
+            in_place = not (parsed.to_stdout or on_stdin)
             opened = (
                 None
                 if on_stdin
@@ -215,7 +238,7 @@ async def gzip(
                     report,
                     suffix=suffix,
                     decompress=False,
-                    follow=to_stdout or force,
+                    follow=parsed.to_stdout or parsed.force,
                     resolver=resolver,
                 )
             )
@@ -225,8 +248,10 @@ async def gzip(
             link = None if opened is None else opened.link
             try:
                 known = gzip_suffix(p.raw_path, suffix) if in_place else None
-                if known is not None and not force:
-                    if verbose or not (recursive or quiet):
+                if known is not None and not parsed.force:
+                    if parsed.verbose or not (
+                        parsed.recursive or parsed.quiet
+                    ):
                         note(
                             f"gzip: {p.raw_path} already has {known} "
                             "suffix -- unchanged"
@@ -235,16 +260,20 @@ async def gzip(
                 info = await input_info(stat, p, link, resolver)
                 stamp = None if info is None else iso_timestamp(info.modified)
                 seconds = (
-                    None if stamp is None or named is False else int(stamp)
+                    None
+                    if stamp is None or parsed.named is False
+                    else int(stamp)
                 )
                 undated = seconds is not None and not (
                     0 < seconds <= _LAST_STAMP
                 )
-                started = f"{p.raw_path}:\t" if verbose and undated else ""
+                started = (
+                    f"{p.raw_path}:\t" if parsed.verbose and undated else ""
+                )
                 warning = f"{started}gzip: {p.raw_path}: {_UNDATED}"
                 name = (
                     ""
-                    if on_stdin or named is False
+                    if on_stdin or parsed.named is False
                     else gnu_basename(p.raw_path)
                 )
                 read_in = [0]
@@ -252,7 +281,7 @@ async def gzip(
                 compressed = counted(
                     gzip_compress_stream(
                         counted(input_source, read_in),
-                        level=level,
+                        level=parsed.level,
                         name=name,
                         mtime=0 if seconds is None or undated else seconds,
                     ),
@@ -272,13 +301,13 @@ async def gzip(
                             1,
                         )
                         return
-                    if verbose:
+                    if parsed.verbose:
                         ratio = gzip_ratio(read_in[0], written[0], header)
                         note(
                             ratio
                             if on_stdin
                             else verbose_line(
-                                p.raw_path, ratio, keep, "stdout"
+                                p.raw_path, ratio, parsed.keep, "stdout"
                             ).removeprefix(started)
                         )
                     continue
@@ -304,7 +333,7 @@ async def gzip(
                         else beside_link(link, p.raw_path + suffix)
                     )
                     existed = await output_taken(out, stat, resolver)
-                    if existed and not force:
+                    if existed and not parsed.force:
                         report(exists_line(p.raw_path + suffix), 2)
                         continue
                     if undated:
@@ -327,20 +356,20 @@ async def gzip(
                             continue
                         return
                 await keep_attributes(set_attrs, out, info)
-                if verbose:
+                if parsed.verbose:
                     ratio = gzip_ratio(read_in[0], written[0], header)
                     note(
                         verbose_line(
-                            p.raw_path, ratio, keep, p.raw_path + suffix
+                            p.raw_path, ratio, parsed.keep, p.raw_path + suffix
                         ).removeprefix(started)
                     )
-                if not keep:
+                if not parsed.keep:
                     await remove_input(p, link, unlink, resolver)
             finally:
                 await close_quietly(input_source)
 
     body = OutputStream(run(), partial(close_quietly, stdin))
-    if not to_stdout and all(p.raw_path != "-" for p in operands):
+    if not parsed.to_stdout and all(p.raw_path != "-" for p in operands):
         await drain(body)
         return None, io
     return body, io
@@ -361,104 +390,20 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class GzipFlags:
-    decompress: bool = False
-    keep: bool = False
-    force: bool = False
-    to_stdout: bool = False
-    quiet: bool = False
-    verbose: bool = False
-    test: bool = False
-    listing: bool = False
-    recursive: bool = False
-    named: bool | None = None
-    suffix: str = GZIP_SUFFIX
-    level: int = zlib.Z_DEFAULT_COMPRESSION
-
-
-def parse_flags(
-    flags: Mapping[str, FlagValue], command: str = "gzip"
-) -> GzipFlags:
-    """gzip's options for ``command``: gunzip always decompresses and
-    zcat also writes to stdout; -q and -v, and -n and -N, are each a
-    pair where the last one typed wins.
+def zcat_facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
+    """A zcat line reads below its operands under ``-r``.
 
     Args:
-        flags (Mapping[str, FlagValue]): the line's flags.
-        command (str): ``gzip``, ``gunzip`` or ``zcat``.
+        fl (FlagView): spec-validated view over the raw flag kwargs.
+        operands (Sequence[str | PathSpec]): the line's operands.
     """
-    fl = FlagView(flags, spec=SPECS[command])
-    suffix = fl.as_str("suffix")
-    loud = last_typed(fl, "quiet", "verbose")
-    name = last_typed(fl, "no_name", "name")
-    return GzipFlags(
-        decompress=command != "gzip" or fl.as_bool("decompress"),
-        keep=fl.as_bool("keep"),
-        force=fl.as_bool("force"),
-        to_stdout=command == "zcat" or fl.as_bool("stdout"),
-        quiet=loud == "quiet",
-        verbose=loud == "verbose",
-        test=fl.as_bool("test"),
-        listing=fl.as_bool("list"),
-        recursive=fl.as_bool("recursive"),
-        named=None if name is None else name == "name",
-        suffix=GZIP_SUFFIX if suffix is None else suffix,
-        level=extract_level(fl),
-    )
+    return LineFacts(reads_subtree=fl.as_bool("recursive"))
 
 
-async def gzip_generic(
-    paths: list[PathSpec],
-    texts: list[str],
-    ctx: Context,
-    read_bytes: PolymorphicReadFn,
-    write_bytes: Callable[..., Awaitable[None]] | None = None,
-    unlink: Callable[..., Awaitable[None]] | None = None,
-    stat: StatFn | None = None,
-    readdir: ReaddirFn | None = None,
-    set_attrs: SetAttrsFn | None = None,
-    command: str = "gzip",
-) -> tuple[ByteSource | None, IOResult]:
-    """Run gzip, gunzip or zcat over resolved operands.
-
-    Args:
-        paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused.
-        ctx (Context): Flags and stdin from the dispatcher.
-        read_bytes (PolymorphicReadFn): the mount's reader.
-        write_bytes (Callable | None): the mount's write, None for zcat.
-        unlink (Callable | None): the mount's unlink, None for zcat.
-        stat (StatFn | None): the mount's stat.
-        readdir (ReaddirFn | None): the mount's readdir, for -r.
-        set_attrs (SetAttrsFn | None): sets an output's attributes.
-        command (str): ``gzip``, ``gunzip`` or ``zcat``.
-    """
-    parsed = parse_flags(ctx.flags, command)
-    return await gzip(
-        paths,
-        read_bytes=read_bytes,
-        write_bytes=write_bytes,
-        unlink=unlink,
-        stat=stat,
-        readdir=readdir,
-        set_attrs=set_attrs,
-        stdin=ctx.stdin,
-        decompress=parsed.decompress,
-        keep=parsed.keep,
-        force=parsed.force,
-        to_stdout=parsed.to_stdout,
-        quiet=parsed.quiet,
-        verbose=parsed.verbose,
-        test=parsed.test,
-        listing=parsed.listing,
-        recursive=parsed.recursive,
-        named=parsed.named,
-        suffix=parsed.suffix,
-        level=parsed.level,
-        resolver=link_resolver(ctx),
-        dispatch=dispatch_of(ctx),
-    )
-
-
-__all__ = ["extract_level", "facts", "gzip", "gzip_generic", "parse_flags"]
+__all__ = [
+    "GzipFlags",
+    "facts",
+    "gzip_generic",
+    "parse_flags",
+    "zcat_facts",
+]

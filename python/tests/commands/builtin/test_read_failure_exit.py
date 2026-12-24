@@ -90,8 +90,8 @@ GNU_READ_EXIT = {
 # Is a directory`, `sort: read failed: dir: Is a directory`, `rev:
 # fgetwc() failed: Is a directory`, `fmt: read error` with no errno at
 # all, `strings: Warning: 'dir' is a directory`, and `gzip: dir is a
-# directory -- ignored`, which strings and the gzip family print as their
-# references do. mirage
+# directory -- ignored`. fmt, strings and the gzip family print these
+# as their references do. For other commands mirage
 # says the step in GNU's words only where that still names the operand
 # (``FAILURE_WORDING``: head, tail and uniq
 # say `error reading 'dir'`, tac and tsort `dir: read error`, sed `read
@@ -110,6 +110,7 @@ GNU_READ_EXIT = {
 # error".
 SILENT_HERE = {"zgrep x {p}"}
 BARE_HERE = {
+    "fmt {p}": "fmt: read error\n",
     "jq . {p}": "jq: error: Is a directory\n",
     "join {p} {p}": "join: read error: Is a directory\n",
     "iconv -f utf-8 -t utf-8 {p}": (

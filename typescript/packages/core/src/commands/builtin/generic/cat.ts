@@ -14,7 +14,7 @@
 
 import { stdinStream, stdinStat } from '../utils/stream.ts'
 import { ensureStream } from '../../../io/stream.ts'
-import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import { IOResult, type CommandOutput, materialize, type ByteSource } from '../../../io/types.ts'
 import {
   FileType,
   Limit,
@@ -23,7 +23,7 @@ import {
   type StatFn,
   type ReadStreamFn,
 } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { ownOutput } from '../utils/links.ts'
 import { inOrder, reportedStream, splitInOrder } from '../utils/operands.ts'
 import { resolveSource, streamOutput } from '../utils/stream.ts'
@@ -106,12 +106,11 @@ async function* unlessOutput(
 
 export async function catGeneric(
   paths: PathSpec[],
-  texts: string[],
   ctx: Context,
   stat: StatFn,
   stream: ReadStreamFn,
   display = parseFlags(ctx.flags),
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   stat = stdinStat(stat)
   stream = stdinStream(stream, ctx.stdin)
   const rewrite = wantsDisplay(display)

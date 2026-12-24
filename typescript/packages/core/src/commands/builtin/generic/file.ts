@@ -16,7 +16,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { operandStat } from '../utils/operands.ts'
-import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import { IOResult, materialize, type CommandOutput } from '../../../io/types.ts'
 import {
   DEVICE_NUMBERS_KEY,
   FileType,
@@ -25,8 +25,9 @@ import {
   type FileStat,
   type PathSpec,
   type ReadStreamFn,
+  type StatFn,
 } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { describeFile, formatFileResult } from '../file_sniff.ts'
 import {
   FILE_HEADER_BYTES,
@@ -218,10 +219,10 @@ async function tail(
 export async function fileGeneric(
   paths: PathSpec[],
   ctx: Context,
-  stat: (p: PathSpec) => Promise<FileStat>,
-  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
+  stat: StatFn,
+  stream: ReadStreamFn,
   readRange: ReadStreamFn<[PathSpec, number, number]> | null = null,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   if (paths.length === 0) {
     return [null, new IOResult({ exitCode: 1, stderr: ENC.encode('file: missing operand\n') })]
   }
@@ -343,7 +344,7 @@ export async function fileGeneric(
     rows.push([p.rawPath, mimePart(describeFile(head, s.size, end, mime), flags.mime)])
   }
   const width = Math.max(0, ...paths.map((p) => Array.from(p.rawPath).length))
-  const out: ByteSource = formatRecords(fileLines(rows, flags, width))
+  const out = formatRecords(fileLines(rows, flags, width))
   return [out, io]
 }
 

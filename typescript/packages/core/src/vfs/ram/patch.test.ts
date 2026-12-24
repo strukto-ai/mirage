@@ -118,19 +118,19 @@ it('walks a long -d a name at a time', async () => {
       ),
     )
   const dots = './'.repeat(50_000)
-  const refused = await run(`${dots}f/..`)
-  expect(refused?.[1].exitCode).toBe(2)
-  expect(await refused?.[1].stderrStr()).toBe(
+  const [, refused] = await run(`${dots}f/..`)
+  expect(refused.exitCode).toBe(2)
+  expect(await refused.stderrStr()).toBe(
     `patch: **** Can't change to directory ${dots}f/.. : Not a directory\n`,
   )
   expect(stats).toEqual(['/f'])
-  const done = await run(dots)
-  expect(done?.[1].exitCode).toBe(0)
+  const [, done] = await run(dots)
+  expect(done.exitCode).toBe(0)
   expect(DEC.decode(files.get('a'))).toBe('b\n')
   // The directory it starts from is checked too, a stale one refused.
-  const stale = await run('.', '/f')
-  expect(stale?.[1].exitCode).toBe(2)
-  expect(await stale?.[1].stderrStr()).toBe(
+  const [, stale] = await run('.', '/f')
+  expect(stale.exitCode).toBe(2)
+  expect(await stale.stderrStr()).toBe(
     "patch: **** Can't change to directory . : Not a directory\n",
   )
 })

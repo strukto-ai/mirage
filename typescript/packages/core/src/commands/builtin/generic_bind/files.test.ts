@@ -193,6 +193,25 @@ const driver = () => Promise.reject(new Error("Table 'nope.txt' was not found"))
 const refusing = (p: PathSpec) => Promise.reject(eacces(p.virtual))
 
 describe('dirAwareStat and dirAwareStream', () => {
+  it('closes the reader when stopped', async () => {
+    const ctx = contextFor(keyed({ stored: { '/f': 'xy' } }))
+    const closed: string[] = []
+    async function* read(path: PathSpec): AsyncIterable<Uint8Array> {
+      try {
+        yield* yieldBytes(ENC.encode('x'))
+        yield* yieldBytes(ENC.encode('y'))
+      } finally {
+        closed.push(path.virtual)
+      }
+    }
+    const files = { ...commandFiles(ctx), read }
+    for await (const chunk of dirAwareStream(files, ctx)(at('/f'))) {
+      expect(chunk).toEqual(ENC.encode('x'))
+      break
+    }
+    expect(closed).toEqual(['/f'])
+  })
+
   it.each([
     ['an implicit directory', { implicit: ['/sub'] }, [], '/sub', 'EISDIR'],
     ['a namespace-only mount parent', {}, ['/ghost/alpha/'], '/ghost', 'EISDIR'],

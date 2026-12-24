@@ -46,12 +46,7 @@ async function run(
     cwd: PathSpec.fromStrPath('/'),
     vfs: { kind: 'ram' } as never,
   } as Context
-  // `CommandFnResult` is nullable — null is how a handler says it does not
-  // apply — and expand never answers that way, so say so rather than
-  // destructure a union.
-  const result = await expandGeneric([], ctx, stubStream)
-  if (result === null) throw new Error('expand declined to handle its own operands')
-  const [out, io] = result
+  const [out, io] = await expandGeneric([], ctx, stubStream)
   return {
     exit: io.exitCode,
     stdout: out === null ? '' : DEC.decode(await materialize(out)),

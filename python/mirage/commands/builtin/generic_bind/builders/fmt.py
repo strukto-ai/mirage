@@ -17,11 +17,11 @@ from mirage.commands.builtin.generic.fmt import fmt_generic, parse_flags
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
-    dir_aware_stat,
+    dir_aware_stream,
     resolve_or_empty,
 )
 from mirage.commands.config import Context
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import CommandOutput, IOResult
 from mirage.types import PathSpec
 
 
@@ -30,21 +30,14 @@ async def fmt(
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     parsed = parse_flags(ctx.flags)
     if isinstance(parsed, IOResult):
         return None, parsed
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
     files.read_operands(resolved, stops=True)
-    return await fmt_generic(
-        parsed,
-        resolved,
-        list(texts),
-        ctx,
-        dir_aware_stat(files, ctx),
-        files.read,
-    )
+    return fmt_generic(parsed, resolved, ctx, dir_aware_stream(files, ctx))
 
 
 BUILDER = GenericCommand("fmt", fmt, read=True, streams=True)

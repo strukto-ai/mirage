@@ -148,6 +148,21 @@ def test_two_spellings_of_one_path_keep_their_own_spelling():
     assert parsed.paths[1] is second
 
 
+@pytest.mark.parametrize("target", ["", "missing/..", "/data"])
+def test_attached_target_never_takes_an_operands_spelling(target):
+    dot = replace(synthesize_path_spec("/data"), raw_path=".")
+    parsed = parse_flags(
+        [f"--target-directory={target}", dot], SPECS["cp"], "cp", "/data"
+    )
+    dest = parsed.flag_kwargs["target_directory"]
+    assert dest.raw_path == target
+    assert dest.walk_error == ("ENOENT" if target == "" else None)
+    assert dest.dotted == (
+        "/data/missing/.." if target == "missing/.." else None
+    )
+    assert parsed.paths[0] is dot
+
+
 def test_an_operand_after_a_chdir_option_keeps_its_own_spelling():
     # `tar -cf out.tar -C dir .`: the option's value and the operand
     # resolve to one path, and the operand's spelling names the members

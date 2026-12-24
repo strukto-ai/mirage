@@ -61,6 +61,20 @@ describe('parseFlags', () => {
     expect(parsed.paths[1]).toBe(second)
   })
 
+  it.each(['', 'missing/..', '/data'])(
+    'keeps the attached target %j separate from an operand at the same path',
+    (target) => {
+      const dot = new PathSpec({ virtual: '/data', directory: '/', vfsPath: '', rawPath: '.' })
+      const parsed = parseFlags([`--target-directory=${target}`, dot], specOf('cp'), 'cp', '/data')
+      expect(parsed.flagKwargs.target_directory).toMatchObject({
+        rawPath: target,
+        walkError: target === '' ? 'ENOENT' : null,
+        dotted: target === 'missing/..' ? '/data/missing/..' : null,
+      })
+      expect(parsed.paths[0]).toBe(dot)
+    },
+  )
+
   it('keeps an operand after a chdir option on its own spelling', () => {
     // `tar -cf out.tar -C dir .`: the option's value and the operand resolve
     // to one path, and the operand's spelling names the members (GNU tar

@@ -34,7 +34,7 @@ import {
   unknownOptionError,
   usageHint,
 } from '../../../commands/spec/usage.ts'
-import type { CommandSpec, FlagValue } from '../../../commands/spec/types.ts'
+import { type CommandSpec, type FlagValue, WordKind } from '../../../commands/spec/types.ts'
 import type { ParsedCommand } from './types.ts'
 import type { Context } from '../../../commands/config.ts'
 import * as cp from '../../../commands/builtin/generic/cp.ts'
@@ -107,28 +107,19 @@ function synthesizePathSpec(value: string, rawPath = value, cwd = '/'): PathSpec
   })
 }
 
-/**
- * The next classified word spelling `value`, in argv order. Two words can
- * resolve to one path (`ls -d dir/ link/` with link -> dir, `tar -C dir .`),
- * each with its own spelling, so every consumer takes the next word for
- * its path off a queue rather than reading a lookup keyed by the path
- * alone, which handed them all the last spelling; the parser hands
- * positionals back in argv order, the guarantee argparse gives too. A path
- * no word spells (one the parser normalized, a followed link whose target
- * climbs through `..`) falls back to the map, which still serves a word
- * the classifier left as text, and is synthesized after that, since a
- * keyed backend cannot read `b/../a`. Mirrors `take_spelling`.
+/** Recover the next classified path with this spelling and role.
+ * Attached and default values have no classified word. Link targets
+ * normalized by the parser also need a new path for keyed backends.
  */
 function takeSpelling(
   spellings: Map<string, PathSpec[]>,
-  scopeMap: Map<string, PathSpec>,
   value: string,
   rawPath?: string,
   cwd = '/',
 ): PathSpec {
-  const taken = spellings.get(rstripSlash(value) || '/')?.shift()
-  if (taken !== undefined) return taken
-  return scopeMap.get(value) ?? synthesizePathSpec(value, rawPath, cwd)
+  const path = spellings.get(rawPath ?? value)?.shift()
+  if (path !== undefined && rstripSlash(path.virtual) === rstripSlash(value)) return path
+  return synthesizePathSpec(value, rawPath, cwd)
 }
 
 /** A BZIP2_FAMILY program's refusal, as its own flag scan finds it: the
@@ -143,8 +134,6 @@ function shortFirstRefusal(
   return [[stop[0]], ['invalid']]
 }
 
-// Single-mount dispatch and cross-mount dispatch both parse through here,
-// so flags, texts, and parser warnings cannot drift between the two paths.
 // The spec comes from the owning mount on the single-mount path and the
 // shared SPECS registry on the cross-mount path.
 export function parseFlags(
@@ -165,151 +154,135 @@ export function parseFlags(
   // against it (git's parse-options), passed straight to parseCommand.
   abbreviations?: readonly string[],
 ): ParsedCommand {
-  const argv: string[] = parts.map((item) =>
-    item instanceof PathSpec ? (item.rawPath === '-' ? '-' : item.virtual) : item,
+  if (spec === null) {
+    const paths: PathSpec[] = []
+    const texts: string[] = []
+    for (const item of parts) {
+      if (item instanceof PathSpec) paths.push(item)
+      else texts.push(item)
+    }
+    return {
+      paths,
+      texts,
+      flagKwargs: {},
+      invalidOptions: [],
+      ambiguousOptions: [],
+      optionErrorKinds: [],
+      needsValueOptions: [],
+      invalidValueOptions: [],
+      ambiguousValueOptions: [],
+      invalidIntOptions: [],
+      invalidFloatOptions: [],
+      missingRequiredOptions: [],
+      oldOptionNeedsValue: null,
+      oldOptionRefusal: null,
+      refusedAt: [],
+      missingRequiredOperands: [],
+      typedDests: [],
+      builtin: false,
+      envDests: [],
+    }
+  }
+
+  const argv = parts.map((item) =>
+    typeof item === 'string' ? item : item.rawPath === '-' ? '-' : item.virtual,
   )
+  const parsed = parseCommand(spec, argv, cwd, cmdName, env, unknownIsOperand, abbreviations)
+  const flagKwargs: Record<string, FlagValue> = parseToKwargs(parsed)
+
+  // An attached option like --target-directory= can resolve to the same
+  // path as a positional dot. Only a detached value can supply its option
+  // with a classified path.
+  const operands = new Map<string, PathSpec[]>()
+  const optionValues = new Map<string, PathSpec[]>()
   const scopeMap = new Map<string, PathSpec>()
-  for (const item of parts) {
-    if (item instanceof PathSpec) {
-      scopeMap.set(item.virtual, item)
-      const stripped = rstripSlash(item.virtual)
-      if (stripped !== '' && stripped !== item.virtual) scopeMap.set(stripped, item)
-    }
-  }
-  const spellings = new Map<string, PathSpec[]>()
-  for (const item of parts) {
-    if (item instanceof PathSpec) {
-      const key = rstripSlash(item.virtual) || '/'
-      const queue = spellings.get(key)
-      if (queue === undefined) spellings.set(key, [item])
-      else queue.push(item)
-    }
-  }
+  argv.forEach((key, index) => {
+    const item = parts[index]
+    if (item === undefined || typeof item === 'string') return
+    scopeMap.set(item.virtual, item)
+    const stripped = rstripSlash(item.virtual)
+    if (stripped !== '' && stripped !== item.virtual) scopeMap.set(stripped, item)
+    const role = parsed.wordRoles[index]
+    if (role !== WordKind.OPERAND && role !== WordKind.VALUE) return
+    const spellings = role === WordKind.OPERAND ? operands : optionValues
+    const queue = spellings.get(key)
+    if (queue === undefined) spellings.set(key, [item])
+    else queue.push(item)
+  })
 
-  if (spec !== null) {
-    const parsed = parseCommand(spec, argv, cwd, cmdName, env, unknownIsOperand, abbreviations)
-    // Widens from ParsedFlagValue to FlagValue: PATH values become PathSpec
-    // just below.
-    const flagKwargs: Record<string, FlagValue> = parseToKwargs(parsed)
-
-    // Recover PathSpec for PATH flag values, each the word that spelled it,
-    // so an error line names the path as typed; a relative value
-    // cwd-resolved by parseCommand (csplit -f part -> /data/part) is
-    // absent from scopeMap and is synthesized like a positional. A pair
-    // option's list alternates name, value; only the values are paths (jq
-    // --rawfile body /d/f.txt). An option's value is read before the
-    // operands, which is POSIX order and the order -C requires (its value
-    // moves the operands after it), so `tar -cf out.tar -C dir .` hands
-    // `dir` to -C and `.` to the operand. A permuted line spelling one
-    // path twice, once as an option's value typed after the operand, swaps
-    // the two spellings and nothing else. Mirrors Python's parse_flags.
-    const pathOptions = new Map(
-      compileSpec(spec)
-        .options.filter((opt) => opt.type === 'path')
-        .flatMap((opt) => opt.names.map((name) => [flagKwargName(name), opt] as const)),
-    )
-    for (const [key, value] of Object.entries(flagKwargs)) {
-      const option = pathOptions.get(key)
-      if (option === undefined) continue
-      const raw = parsed.rawPathFlags[key]
-      const rawParts = Array.isArray(raw) ? raw : []
-      if (Array.isArray(value)) {
-        const kinds = option.valueTypes
-        flagKwargs[key] = value.map((part, index) =>
-          typeof part === 'string' && (kinds.length === 0 || kinds[index % kinds.length] === 'path')
-            ? takeSpelling(spellings, scopeMap, part, rawParts[index], cwd)
-            : part,
-        )
-      } else if (typeof value === 'string') {
-        // A store default or environment fallback stays scalar,
-        // even when typed values use fixed nargs lists.
-        flagKwargs[key] = takeSpelling(
-          spellings,
-          scopeMap,
-          value,
-          typeof raw === 'string' ? raw : undefined,
-          cwd,
-        )
-      }
-    }
-    // Every value still a string is text, with a classified word's path in
-    // place of its spelling.
-    for (const [key, value] of Object.entries(flagKwargs)) {
+  const pathOptions = new Map(
+    compileSpec(spec)
+      .options.filter((opt) => opt.type === 'path')
+      .flatMap((opt) => opt.names.map((name) => [flagKwargName(name), opt] as const)),
+  )
+  for (const [key, value] of Object.entries(flagKwargs)) {
+    const option = pathOptions.get(key)
+    if (option === undefined) {
       if (typeof value === 'string') {
         const match = scopeMap.get(value)
         if (match !== undefined) flagKwargs[key] = match.virtual
       }
+      continue
     }
-
-    // Classify positional args: each operand takes its own word. The
-    // spelling rides along for a word the classifier left as text (an
-    // interpreter's bare script name under the shell's word policy), so
-    // the handler still sees it as typed: CPython puts the operand
-    // itself in argv[0].
-    const paths: PathSpec[] = []
-    const texts: string[] = []
-    parsed.args.forEach(([value, kind], index) => {
-      if (kind === 'path') {
-        paths.push(takeSpelling(spellings, scopeMap, value, parsed.rawOperands[index]?.[0], cwd))
-      } else {
-        texts.push(value)
-      }
-    })
-    const [invalidOptions, optionErrorKinds] =
-      parsed.builtin && BZIP2_FAMILY.has(cmdName)
-        ? shortFirstRefusal(spec, argv, cmdName)
-        : [parsed.invalidOptions, parsed.optionErrorKinds]
-    return {
-      paths,
-      texts,
-      flagKwargs,
-      warnings: parsed.warnings,
-      invalidOptions,
-      ambiguousOptions: parsed.ambiguousOptions,
-      optionErrorKinds,
-      needsValueOptions: parsed.needsValueOptions,
-      invalidValueOptions: parsed.invalidValueOptions,
-      ambiguousValueOptions: parsed.ambiguousValueOptions,
-      invalidIntOptions: parsed.invalidIntOptions,
-      invalidFloatOptions: parsed.invalidFloatOptions,
-      missingRequiredOptions: parsed.missingRequiredOptions,
-      oldOptionNeedsValue: parsed.oldOptionNeedsValue,
-      oldOptionRefusal: parsed.oldOptionRefusal,
-      refusedAt: parsed.refusedAt,
-      missingRequiredOperands: parsed.missingRequiredOperands,
-      typedDests: parsed.typedDests,
-      builtin: parsed.builtin,
-      envDests: parsed.envDests,
+    const raw = parsed.rawPathFlags[key]
+    const rawParts = Array.isArray(raw) ? raw : []
+    if (Array.isArray(value)) {
+      const kinds = option.valueTypes
+      flagKwargs[key] = value.map((part, index) =>
+        typeof part === 'string' && (kinds.length === 0 || kinds[index % kinds.length] === 'path')
+          ? takeSpelling(optionValues, part, rawParts[index], cwd)
+          : part,
+      )
+    } else if (typeof value === 'string') {
+      // A store default or environment fallback stays scalar,
+      // even when typed values use fixed nargs lists.
+      flagKwargs[key] = takeSpelling(
+        optionValues,
+        value,
+        typeof raw === 'string' ? raw : undefined,
+        cwd,
+      )
     }
   }
 
+  // Classify positional args: each operand takes its own word. The
+  // spelling rides along for a word the classifier left as text (an
+  // interpreter's bare script name under the shell's word policy), so
+  // the handler still sees it as typed: CPython puts the operand
+  // itself in argv[0].
   const paths: PathSpec[] = []
   const texts: string[] = []
-  for (const item of parts) {
-    if (item instanceof PathSpec) paths.push(item)
-    else texts.push(item)
-  }
+  parsed.args.forEach(([value, kind], index) => {
+    if (kind === 'path') {
+      paths.push(takeSpelling(operands, value, parsed.rawOperands[index]?.[0], cwd))
+    } else {
+      texts.push(value)
+    }
+  })
+  const [invalidOptions, optionErrorKinds] =
+    parsed.builtin && BZIP2_FAMILY.has(cmdName)
+      ? shortFirstRefusal(spec, argv, cmdName)
+      : [parsed.invalidOptions, parsed.optionErrorKinds]
   return {
     paths,
     texts,
-    flagKwargs: {},
-    warnings: [],
-    invalidOptions: [],
-    ambiguousOptions: [],
-    optionErrorKinds: [],
-    needsValueOptions: [],
-    invalidValueOptions: [],
-    ambiguousValueOptions: [],
-    invalidIntOptions: [],
-    invalidFloatOptions: [],
-    missingRequiredOptions: [],
-    oldOptionNeedsValue: null,
-    oldOptionRefusal: null,
-    refusedAt: [],
-    missingRequiredOperands: [],
-    typedDests: [],
-    builtin: false,
-    envDests: [],
+    flagKwargs,
+    invalidOptions,
+    ambiguousOptions: parsed.ambiguousOptions,
+    optionErrorKinds,
+    needsValueOptions: parsed.needsValueOptions,
+    invalidValueOptions: parsed.invalidValueOptions,
+    ambiguousValueOptions: parsed.ambiguousValueOptions,
+    invalidIntOptions: parsed.invalidIntOptions,
+    invalidFloatOptions: parsed.invalidFloatOptions,
+    missingRequiredOptions: parsed.missingRequiredOptions,
+    oldOptionNeedsValue: parsed.oldOptionNeedsValue,
+    oldOptionRefusal: parsed.oldOptionRefusal,
+    refusedAt: parsed.refusedAt,
+    missingRequiredOperands: parsed.missingRequiredOperands,
+    typedDests: parsed.typedDests,
+    builtin: parsed.builtin,
+    envDests: parsed.envDests,
   }
 }
 

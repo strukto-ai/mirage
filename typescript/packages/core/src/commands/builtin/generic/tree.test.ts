@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { setMountGate } from '../../../context/session_context.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { Files } from '../../../workspace/files.ts'
@@ -33,19 +33,18 @@ const DEC = new TextDecoder()
 type Operands<T> = T extends [unknown, ...infer R] ? R : never
 
 // The output read through, so the status has settled.
-async function whole(...args: Parameters<typeof generic>): Promise<CommandFnResult> {
-  const result = await generic(...args)
-  if (result === null) return null
-  return [await materialize(result[0]), result[1]]
+async function whole(
+  parsed: TreeFlags | IOResult,
+  ...args: Operands<Parameters<typeof generic>>
+): Promise<[Uint8Array, IOResult]> {
+  if (parsed instanceof IOResult) return [await parsed.materializeStdout(), parsed]
+  const [out, io] = await generic(parsed, ...args)
+  return [await materialize(out), io]
 }
 
 // tree as its builder runs it: the options read first, a refusal returned.
-async function treeGeneric(
-  ...args: Operands<Parameters<typeof generic>>
-): Promise<CommandFnResult> {
-  const parsed = parseFlags(args[1].flags)
-  if (parsed instanceof IOResult) return [null, parsed]
-  return whole(parsed, ...args)
+function treeGeneric(...args: Operands<Parameters<typeof generic>>) {
+  return whole(parseFlags(args[1].flags), ...args)
 }
 
 const FOLDERS = new Set(['/', '/docs', '/.secret'])
@@ -68,7 +67,7 @@ function ctx(flags: Record<string, string | boolean | number | string[]>): Conte
     stdin: null,
     flags,
     cwd: PathSpec.fromStrPath('/'),
-  } as unknown as Context
+  }
 }
 
 const stat = (p: PathSpec): Promise<FileStat> =>
@@ -97,7 +96,7 @@ async function run(
   readdir: (p: PathSpec) => Promise<string[]>,
   flags: Record<string, string | boolean | number | string[]>,
 ): Promise<string> {
-  const [out] = (await treeGeneric([spec('/')], ctx(flags), readdir, stat)) as [Uint8Array, unknown]
+  const [out] = await treeGeneric([spec('/')], ctx(flags), readdir, stat)
   return DEC.decode(out)
 }
 
@@ -123,7 +122,7 @@ describe('treeGeneric operand that is not a directory', () => {
       flags: {},
       cwd: PathSpec.fromStrPath('/'),
       vfs: new Files(dispatch, null, null, { logOps: false }),
-    } as unknown as Context
+    }
   }
 
   const unreached = (): Promise<never> => {
@@ -131,12 +130,12 @@ describe('treeGeneric operand that is not a directory', () => {
   }
 
   it('counts no bytes for a missing path', async () => {
-    const [out, io] = (await treeGeneric(
+    const [out, io] = await treeGeneric(
       [spec('/gone')],
-      { ...optsWith(null), flags: { du: true } } as unknown as Context,
+      { ...optsWith(null), flags: { du: true } },
       unreached,
       unreached,
-    )) as [Uint8Array, IOResult]
+    )
     expect(DEC.decode(out).trimEnd().split('\n').pop()?.trim()).toBe(
       '0 bytes used in 0 directories, 0 files',
     )
@@ -154,12 +153,7 @@ describe('treeGeneric operand that is not a directory', () => {
       err.code = 'EACCES'
       return Promise.reject(err)
     }
-    const [out, io] = (await treeGeneric(
-      [spec('/locked')],
-      optsWith(dirStat),
-      failing,
-      unreached,
-    )) as [Uint8Array, { exitCode: number }]
+    const [out, io] = await treeGeneric([spec('/locked')], optsWith(dirStat), failing, unreached)
     expect(io.exitCode).toBe(0)
     expect(DEC.decode(out)).toBe('/locked  [error opening dir]\n\n0 directories, 1 file\n')
   })
@@ -174,12 +168,12 @@ describe('treeGeneric operand that is not a directory', () => {
       err.code = 'EACCES'
       return Promise.reject(err)
     }
-    const [out, io] = (await treeGeneric(
+    const [out, io] = await treeGeneric(
       [spec('/r')],
       optsWith(dirStat),
       () => Promise.resolve(['/r/x', '/r/y']),
       denied,
-    )) as [Uint8Array, { exitCode: number }]
+    )
     expect(io.exitCode).toBe(0)
     expect(DEC.decode(out)).toBe('/r\n\n0 directories, 0 files\n')
   })
@@ -239,7 +233,7 @@ describe('treeGeneric across a nested mount', () => {
     return {
       ...ctx({}),
       vfs: new Files(dispatch, readers(['/', `${ROOT}/`]), null, { logOps: false }),
-    } as unknown as Context
+    }
   }
 
   // Real tree draws the mounted filesystem's entries under the mount
@@ -249,9 +243,9 @@ describe('treeGeneric across a nested mount', () => {
   // summaries.
   it('draws the mounted entries and none of the covered ones', async () => {
     // A run on the parent mount, so the nested mount is a boundary.
-    const [out] = (await setMountGate('/', MountMode.WRITE, () =>
+    const [out] = await setMountGate('/', MountMode.WRITE, () =>
       treeGeneric([spec('/base')], crossOpts(), backendReaddir, backendStat),
-    )) as [Uint8Array, unknown]
+    )
     expect(DEC.decode(out)).toBe(
       [
         '/base',
@@ -283,10 +277,10 @@ describe('treeGeneric across a nested mount', () => {
     const withRow = {
       ...ctx({ p: true, noreport: true }),
       vfs: new Files(dispatch, readers(['/', `${ROOT}/`]), null, { logOps: false }),
-    } as unknown as Context
-    const [out] = (await setMountGate('/', MountMode.WRITE, () =>
+    }
+    const [out] = await setMountGate('/', MountMode.WRITE, () =>
       treeGeneric([spec('/base')], withRow, backendReaddir, backendStat),
-    )) as [Uint8Array, unknown]
+    )
     const row =
       DEC.decode(out)
         .split('\n')
@@ -295,10 +289,10 @@ describe('treeGeneric across a nested mount', () => {
   })
 
   it('stops at the mount point under -L 1', async () => {
-    const withDepth = { ...crossOpts(), flags: { L: '1' } } as unknown as Context
-    const [out] = (await setMountGate('/', MountMode.WRITE, () =>
+    const withDepth = { ...crossOpts(), flags: { L: '1' } }
+    const [out] = await setMountGate('/', MountMode.WRITE, () =>
       treeGeneric([spec('/base')], withDepth, backendReaddir, backendStat),
-    )) as [Uint8Array, unknown]
+    )
     expect(DEC.decode(out)).toBe(
       ['/base', '|-- inner', '`-- top.txt', '', '2 directories, 1 file', ''].join('\n'),
     )
@@ -386,7 +380,7 @@ describe('tree sizes, orders and JSON', () => {
         '{"type":"file","name":"x.log"}]}]\n',
     ],
   ])('draws %j', async (argv, expected) => {
-    const flags = lineFlags(argv) as TreeFlags
+    const flags = lineFlags(argv)
     const root = new PathSpec({
       virtual: '/r',
       directory: '/r',
@@ -394,21 +388,14 @@ describe('tree sizes, orders and JSON', () => {
       vfsPath: 'r',
       rawPath: '/r',
     })
-    const [out, io] = (await whole(
-      flags,
-      [root],
-      ctx({}),
-      sizedReaddir,
-      sizedStat,
-      readGitignore,
-    )) as [Uint8Array, IOResult]
+    const [out, io] = await whole(flags, [root], ctx({}), sizedReaddir, sizedStat, readGitignore)
     expect([DEC.decode(out), io.exitCode]).toEqual([expected, 0])
   })
 
   it('draws a tree too long for one call', { timeout: 60_000 }, async () => {
     const names = Array.from({ length: 200_000 }, (_, i) => `/r/f${String(i)}`)
-    const flags = lineFlags(['--noreport']) as TreeFlags
-    const [out] = (await whole(
+    const flags = lineFlags(['--noreport'])
+    const [out] = await whole(
       flags,
       [
         new PathSpec({
@@ -428,7 +415,7 @@ describe('tree sizes, orders and JSON', () => {
             type: p.virtual === '/r' ? FileType.DIRECTORY : FileType.FILE,
           }),
         ),
-    )) as [Uint8Array, IOResult]
+    )
     expect(DEC.decode(out).split('\n').length).toBe(200_002)
   })
 
@@ -455,14 +442,14 @@ describe('tree sizes, orders and JSON', () => {
       rawPath: '/r',
     })
     const last = async (sort: string): Promise<string | undefined> => {
-      const flags = lineFlags([`--sort=${sort}`, '--noreport']) as TreeFlags
-      const [out] = (await whole(
+      const flags = lineFlags([`--sort=${sort}`, '--noreport'])
+      const [out] = await whole(
         flags,
         [root],
         ctx({}),
         (p: PathSpec) => Promise.resolve(p.virtual === '/r' ? ['/r/a', '/r/b'] : []),
         (p: PathSpec) => Promise.resolve(times.get(p.virtual) ?? rootStat),
-      )) as [Uint8Array, IOResult]
+      )
       return DEC.decode(out).trim().split(/\s+/).pop()
     }
     expect([await last('mtime'), await last('ctime')]).toEqual(['b', 'a'])
@@ -520,8 +507,12 @@ describe('treeGeneric while it is read', () => {
   it('writes a flat directory a bounded run at a time', async () => {
     const flat = Array.from({ length: 3000 }, (_, n) => `/f${String(n).padStart(4, '0')}`)
     const noting = (): Promise<string[]> => Promise.resolve(flat)
-    const result = await generic(parseFlags({}) as TreeFlags, [spec('/')], ctx({}), noting, stat)
-    const out = (result?.[0] as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+    const parsed = parseFlags({})
+    if (parsed instanceof IOResult) throw new Error('tree refused the default flags')
+    const [output] = await generic(parsed, [spec('/')], ctx({}), noting, stat)
+    if (output === null || output instanceof Uint8Array)
+      throw new Error('tree did not stream output')
+    const out = output[Symbol.asyncIterator]()
     const step = await out.next()
     await out.return?.()
     expect(step.done === true ? 0 : DEC.decode(step.value).split('\n').length - 1).toBe(1024)
@@ -531,14 +522,17 @@ describe('treeGeneric while it is read', () => {
     ['plain text', false, ['/']],
     ['-J', true, ['/', '/.secret', '/docs']],
   ])('reads as far as %s needs', async (_name, json, opened) => {
-    const parsed = parseFlags({ a: json }) as TreeFlags
+    const parsed = parseFlags({ a: json })
+    if (parsed instanceof IOResult) throw new Error('tree refused its flags')
     const seen: string[] = []
     const noting = (p: PathSpec): Promise<string[]> => {
       seen.push(key(p))
       return boxReaddir(p)
     }
-    const result = await generic({ ...parsed, json }, [spec('/')], ctx({}), noting, stat)
-    const out = (result?.[0] as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+    const [output] = await generic({ ...parsed, json }, [spec('/')], ctx({}), noting, stat)
+    if (output === null || output instanceof Uint8Array)
+      throw new Error('tree did not stream output')
+    const out = output[Symbol.asyncIterator]()
     await out.next()
     await out.return?.()
     expect(seen).toEqual(opened)

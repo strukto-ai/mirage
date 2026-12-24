@@ -17,12 +17,18 @@ import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { fsStrerror, isFsError } from '../../../errors/fs.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import { IOResult, type ByteSource } from '../../../io/types.ts'
-import { LineFacts, PathSpec, type ReaddirFn, type StatFn } from '../../../types.ts'
+import { IOResult, type CommandOutput, type ByteSource } from '../../../io/types.ts'
+import {
+  LineFacts,
+  PathSpec,
+  type ReaddirFn,
+  type ReadStreamFn,
+  type StatFn,
+} from '../../../types.ts'
 import { gnuBasename } from '../../../utils/path.ts'
 import { gzipCompressStream } from '../../../utils/compress.ts'
 import { isoTimestamp } from '../../../utils/dates.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { dispatchOf, linkResolver } from '../utils/links.ts'
 import { formatRecords } from '../utils/output.ts'
 import { STDIN_OPERAND } from '../utils/constants.ts'
@@ -87,7 +93,10 @@ function extractLevel(fl: FlagView): number | null {
 /** gzip's options for `command`: gunzip always decompresses and zcat also
  * writes to stdout; -q and -v, and -n and -N, are each a pair where the last
  * one typed wins. Mirrors Python's parse_flags. */
-export function parseFlags(bag: Record<string, FlagValue>, command = 'gzip'): GzipFlags {
+export function parseFlags(
+  bag: Record<string, FlagValue>,
+  command: 'gzip' | 'gunzip' | 'zcat',
+): GzipFlags {
   const fl = new FlagView(bag, specOf(command))
   const loud = lastTyped(fl, 'quiet', 'verbose')
   const name = lastTyped(fl, 'no_name', 'name')
@@ -107,6 +116,15 @@ export function parseFlags(bag: Record<string, FlagValue>, command = 'gzip'): Gz
   }
 }
 
+interface GzipGenericOptions {
+  readonly read: ReadStreamFn
+  readonly write?: (p: PathSpec, data: ByteSource) => Promise<void>
+  readonly unlink?: (p: PathSpec) => Promise<void>
+  readonly stat?: StatFn
+  readonly readdir?: ReaddirFn
+  readonly setAttrs?: SetAttrsFn
+}
+
 /**
  * gzip, gunzip and zcat over resolved operands, stdin when none.
  *
@@ -117,17 +135,11 @@ export function parseFlags(bag: Record<string, FlagValue>, command = 'gzip'): Gz
  * -v says each input's ratio once done. Mirrors Python's gzip_generic.
  */
 export async function gzipGeneric(
+  flags: GzipFlags,
   paths: PathSpec[],
   ctx: Context,
-  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
-  write?: (p: PathSpec, data: ByteSource) => Promise<void>,
-  unlink?: (p: PathSpec) => Promise<void>,
-  stat?: StatFn,
-  readdir?: ReaddirFn,
-  setAttrs?: SetAttrsFn,
-  command = 'gzip',
-): Promise<CommandFnResult> {
-  const flags = parseFlags(ctx.flags, command)
+  { read: stream, write, unlink, stat, readdir, setAttrs }: GzipGenericOptions,
+): Promise<CommandOutput> {
   const { keep, force, toStdout, quiet, verbose, recursive, named, suffix, level } = flags
   const resolver = linkResolver(ctx)
   const refused = suffixRefusal(suffix)
@@ -306,4 +318,9 @@ export function facts(fl: FlagView, operands: readonly (string | PathSpec)[]): L
     writes: operands.length > 0 && !['stdout', 'test', 'list'].some((n) => fl.asBool(n)),
     readsSubtree: fl.asBool('recursive'),
   })
+}
+
+/** A zcat line reads below its operands under -r. Mirrors Python's zcat_facts. */
+export function zcatFacts(fl: FlagView, _operands: readonly (string | PathSpec)[]): LineFacts {
+  return new LineFacts({ readsSubtree: fl.asBool('recursive') })
 }

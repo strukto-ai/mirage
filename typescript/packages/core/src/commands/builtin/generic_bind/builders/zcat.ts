@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { facts, zcatGeneric } from '../../generic/zcat.ts'
+import { gzipGeneric, parseFlags, zcatFacts } from '../../generic/gzip.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStream, resolveOrEmpty } from '../files.ts'
@@ -20,7 +20,11 @@ import { commandFiles, dirAwareStream, resolveOrEmpty } from '../files.ts'
 const zcat: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  return zcatGeneric(resolved, ctx, dirAwareStream(files, ctx), files.stat, (p) => files.readdir(p))
+  return gzipGeneric(parseFlags(ctx.flags, 'zcat'), resolved, ctx, {
+    read: dirAwareStream(files, ctx),
+    stat: files.stat,
+    readdir: files.readdir,
+  })
 }
 
 export const BUILDER: GenericCommand = {
@@ -28,5 +32,5 @@ export const BUILDER: GenericCommand = {
   read: true,
   streams: true,
   fn: zcat,
-  facts: facts,
+  facts: zcatFacts,
 }

@@ -16,7 +16,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { asyncChain, OutputStream } from '../../../io/stream.ts'
-import { IOResult, materialize } from '../../../io/types.ts'
+import { IOResult, type CommandOutput, materialize } from '../../../io/types.ts'
 import {
   LINK_TARGET_KEY,
   FileStat,
@@ -29,7 +29,7 @@ import {
 } from '../../../types.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { eisdir, enoent, isFsError, isMissError, isWalkError } from '../../../errors/fs.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import type { LinkResolve, MountView } from '../../../view/types.ts'
 import { decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { charWidth } from '../../../io/async_line_iterator.ts'
@@ -1350,7 +1350,7 @@ export async function treeGeneric(
   read: ReadStreamFn | null = null,
   reads: SiblingReads | null = null,
   statPath: ReturnType<typeof vfsStatPath> = vfsStatPath(ctx.vfs),
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   const utf8 = utf8Locale(ctx.env)
   const flags: TreeFlags = {
     ...parsed,

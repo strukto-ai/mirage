@@ -1678,7 +1678,6 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
 async def diff_generic(
     parsed: DiffFlags,
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stream: ReadStreamFn,
     readdir_fn: Callable[..., Awaitable[list[str]]],

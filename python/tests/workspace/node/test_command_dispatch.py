@@ -27,7 +27,12 @@ from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import IOResult, materialize
 from mirage.machine.handle import MachineHandle
 from mirage.policy import CommandExplanation, Deny, Route, ShellNode
-from mirage.policy.types import Outcome, Scope
+from mirage.policy.types import (
+    CommandResultContext,
+    ExecuteResultContext,
+    Outcome,
+    Scope,
+)
 from mirage.runtime.base import Runtime
 from mirage.runtime.constants import EXTERNAL_COMMANDS, IN_PROCESS
 from mirage.runtime.language import LanguageRuntime
@@ -49,6 +54,61 @@ def _ws() -> Workspace:
     return Workspace(
         {"/data": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE
     )
+
+
+class FindDiagnostics(Policy):
+    def __init__(self):
+        self.commands: list[str] = []
+        self.lines: list[str] = []
+
+    async def post_command(self, ctx: CommandResultContext) -> None:
+        if ctx.command == "find":
+            self.commands.append(ctx.stderr)
+
+    async def post_execute(self, ctx: ExecuteResultContext) -> None:
+        self.lines.append(ctx.results["stderr"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("starts", "count"), [("/other", 1), ("/base", 2), ("/base /other", 3)]
+)
+async def test_find_reports_live_diagnostics_once(starts, count):
+    seen = FindDiagnostics()
+    ws = Workspace(
+        {"/base": RAMVFS(), "/base/inner": RAMVFS(), "/other": RAMVFS()},
+        policies=[seen],
+    )
+    try:
+        io = await ws.shell(
+            rf"find {starts} -printf '\q' -exec /base/missing {{}} +"
+        )
+        expected = (
+            "find: warning: unrecognized escape `\\q'\n"
+            "find: '/base/missing': No such file or directory\n"
+        )
+        assert io.exit_code == 1
+        assert await io.stdout_str() == r"\q" * count
+        assert await io.stderr_str() == expected
+        assert seen.commands == seen.lines == [expected]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_find_records_child_stderr_before_redirection():
+    seen = FindDiagnostics()
+    ws = Workspace({"/base": RAMVFS()}, policies=[seen])
+    try:
+        io = await ws.shell(
+            "find /base -print -exec sh -c 'echo inner >&2' sh {} + 2>&1"
+        )
+        assert io.exit_code == 0
+        assert await io.stdout_str() == "/base\ninner\n"
+        assert await io.stderr_str() == ""
+        assert seen.commands == ["inner\n"]
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

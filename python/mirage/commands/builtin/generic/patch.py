@@ -18,7 +18,7 @@ from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.fs import fs_strerror, strerror_of
 from mirage.io.spool import ByteSpool
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import ByteSource, CommandOutput, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused
 from mirage.rs.stream import Served, open_stream, serve_requests
@@ -414,14 +414,13 @@ def _view(text: str | None) -> str | None:
 
 async def patch_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     read_bytes: Callable[..., Awaitable[bytes]],
     write_bytes: Callable[..., Awaitable[None]],
     stat: Callable[[PathSpec], Awaitable[FileStat]],
     changes: PatchChanges,
     chmod: PatchChmod,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     parsed = parse_flags(ctx.flags)
     if isinstance(parsed, IOResult):
         return None, parsed

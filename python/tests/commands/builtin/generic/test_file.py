@@ -39,7 +39,7 @@ def _make_backend(files: dict[str, tuple[bytes, ContentType]], dirs: set[str]):
 @pytest.mark.asyncio
 async def test_file_missing_operand_reports_and_exits_1():
     stat_fn, stream = _make_backend({}, set())
-    out, io = await file_generic([], [], Context(), stream, stat_fn)
+    out, io = await file_generic([], Context(), stat_fn, stream)
     assert out is None
     assert io.exit_code == 1
     assert io.stderr == b"file: missing operand\n"
@@ -67,9 +67,7 @@ async def _unstreamed(path):
 
 @pytest.mark.asyncio
 async def test_file_read_error_logs_and_falls_back():
-    out, _ = await file_generic(
-        [_spec("x")], [], Context(), _refused, _text_stat
-    )
+    out, _ = await file_generic([_spec("x")], Context(), _text_stat, _refused)
     assert b"x:" in out
 
 
@@ -83,9 +81,7 @@ async def test_file_reads_only_the_first_bytes():
             pulled.append(n)
             yield b"%PDF-1.4\n" if n == 0 else chunk
 
-    out, _ = await file_generic(
-        [_spec("/x")], [], Context(), stream, _big_stat
-    )
+    out, _ = await file_generic([_spec("/x")], Context(), _big_stat, stream)
     assert out == b"/x: PDF document, version 1.4\n"
     assert len(pulled) == 3
 
@@ -101,7 +97,7 @@ async def test_file_asks_a_ranged_read_for_the_header():
         )
 
     out, _ = await file_generic(
-        [_spec("/x")], [], Context(), _unstreamed, _big_stat, read_range
+        [_spec("/x")], Context(), _big_stat, _unstreamed, read_range
     )
     assert out == (
         b"/x: PNG image data, 1 x 2, 8-bit/color RGBA, non-interlaced\n"
@@ -127,7 +123,7 @@ async def test_file_reads_the_end_of_a_longer_file():
             yield b"\0" * 18 + b"\x01\x02\x03\x04"
 
     out, _ = await file_generic(
-        [_spec("/x")], [], Context(), _unstreamed, longer, read_range
+        [_spec("/x")], Context(), longer, _unstreamed, read_range
     )
     assert out == (
         b"/x: gzip compressed data, from Unix, "

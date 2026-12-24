@@ -2974,9 +2974,12 @@ export async function cpGeneric(
       continue
     }
     const srcIsDir = srcKind === FileType.DIRECTORY
+    if (srcIsDir && !flags.recursive) {
+      errors.push(`cp: -r not specified; omitting directory '${src.rawPath}'`)
+      continue
+    }
     if (
       flags.parents &&
-      (flags.recursive || !srcIsDir) &&
       !(await madeParents(
         strategy,
         stat,
@@ -3087,7 +3090,7 @@ export async function cpGeneric(
     const intoItself = flags.recursive && keyOf(target).startsWith(keyOf(src) + '/')
     if (flags.link === 'symbolic' && dispatch !== undefined) {
       const sink = flags.verbose ? lines : undefined
-      if (srcIsDir && flags.recursive && versionReaddir !== undefined) {
+      if (srcIsDir && versionReaddir !== undefined) {
         await symlinkedTree(
           dispatch,
           stat,
@@ -3111,10 +3114,6 @@ export async function cpGeneric(
         await symlinked(dispatch, stat, src, target, flags, policy, copies, errors, sink)
         continue
       }
-    }
-    if (!flags.recursive && srcIsDir) {
-      errors.push(`cp: -r not specified; omitting directory '${src.rawPath}'`)
-      continue
     }
     const probe =
       !flags.noTargetDir && target.virtual === dst.virtual

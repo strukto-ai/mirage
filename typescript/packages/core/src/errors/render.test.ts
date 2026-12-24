@@ -42,9 +42,7 @@ const EMPTY = { virtual: '/data', rawPath: '' }
 
 describe('fsErrorLine', () => {
   // The errno is the backend's; the step and the quoting are the command's.
-  // The reference fmt and base64 read lines name no operand, so those keep
-  // the plain one; an empty rawPath is the operand as typed, not the path it
-  // resolved to.
+  // An empty rawPath is the operand as typed.
   it.each([
     ['head', NOPE, enoent, `cannot open '${NOPE}' for reading`],
     ['tail', NOPE, enoent, `cannot open '${NOPE}' for reading`],
@@ -73,7 +71,7 @@ describe('fsErrorLine', () => {
     ['sed', SUB, eisdir, `read error on ${SUB}`],
     ['truncate', SUB, eisdir, `cannot open '${SUB}' for writing`],
     ['stat', SUB, eisdir, `cannot statx '${SUB}'`],
-    ['fmt', SUB, eisdir, SUB],
+    ['fmt', FILE, efbig, FILE],
     ['base64', SUB, eisdir, SUB],
     ['tac', FILE, enotdir, `failed to open '${FILE}' for reading`],
     ['stat', FILE, enotdir, `cannot statx '${FILE}'`],

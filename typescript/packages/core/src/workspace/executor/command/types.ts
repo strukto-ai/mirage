@@ -25,45 +25,38 @@ import type { EvaluationContext } from '../../evaluation.ts'
 import type { LineHandle } from '../../../execution/line/handle.ts'
 import type { ExecutionNode } from '../../types.ts'
 
-/**
- * One parsed command line, named field for field after Python's
- * `ParsedCommand` NamedTuple (executor/command/types.py). It replaces
- * a bare 15-slot positional tuple whose four identical `string[]`
- * slots could be swapped without a compile error, silently changing
- * which usage error is reported.
- */
+/** Classified operands, resolved flags and option errors in scan order. */
 export interface ParsedCommand {
-  paths: PathSpec[]
-  texts: string[]
-  flagKwargs: Record<string, FlagValue>
-  warnings: string[]
-  invalidOptions: string[]
-  ambiguousOptions: [string, readonly string[]][]
-  optionErrorKinds: string[]
-  needsValueOptions: string[]
+  readonly paths: PathSpec[]
+  readonly texts: string[]
+  readonly flagKwargs: Record<string, FlagValue>
+  readonly invalidOptions: string[]
+  readonly ambiguousOptions: [string, readonly string[]][]
+  readonly optionErrorKinds: string[]
+  readonly needsValueOptions: string[]
   // The two wordings GNU picks between for a refused choice value, in scan
   // order: `invalid argument` for a value that matches no candidate,
   // `ambiguous argument` for one that prefixes candidates spanning two or
   // more values. optionErrorKinds orders them against each other and
   // against every other refusal on the line.
-  invalidValueOptions: [string, string, WordChoices][]
-  ambiguousValueOptions: [string, string, WordChoices][]
-  invalidIntOptions: [string, string][]
-  invalidFloatOptions: [string, string][]
-  missingRequiredOptions: string[]
-  oldOptionNeedsValue: string | null
-  oldOptionRefusal: string | null
+  readonly invalidValueOptions: [string, string, WordChoices][]
+  readonly ambiguousValueOptions: [string, string, WordChoices][]
+  readonly invalidIntOptions: [string, string][]
+  readonly invalidFloatOptions: [string, string][]
+  readonly missingRequiredOptions: string[]
+  readonly oldOptionNeedsValue: string | null
+  readonly oldOptionRefusal: string | null
   // The parse's `refusedAt`: how many tape entries precede each of its
   // refusals, for a program whose own option loop reads them first.
-  refusedAt: readonly number[]
+  readonly refusedAt: readonly number[]
   // Only a CLI reads these two: the display names of required operand
   // slots the line left empty, and the dests it actually typed in scan
   // order. Both feed a usage line rendered in another program's
   // dialect, which is why they carry names and order at all.
-  missingRequiredOperands: readonly string[]
-  typedDests: readonly string[]
-  builtin: boolean
-  envDests: readonly string[]
+  readonly missingRequiredOperands: readonly string[]
+  readonly typedDests: readonly string[]
+  readonly builtin: boolean
+  readonly envDests: readonly string[]
 }
 
 /** Per-call overrides a caller can layer onto the walker's deps. */

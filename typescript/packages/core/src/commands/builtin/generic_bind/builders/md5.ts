@@ -24,8 +24,8 @@ const md5: CommandFn = async (_accessor, paths, _texts, ctx) => {
   return md5Generic(
     resolved,
     ctx,
-    dirAwareStream(files, ctx),
     dirAwareStat(files, ctx),
+    dirAwareStream(files, ctx),
     files.answers('checksum') ? files.checksum : undefined,
   )
 }

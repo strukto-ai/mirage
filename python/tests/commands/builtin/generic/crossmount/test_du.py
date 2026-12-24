@@ -47,7 +47,7 @@ async def _measured(accessor, paths, texts, opts):
     flags = parse_flags(opts)
     assert not isinstance(flags, IOResult)
     return await du_generic(
-        flags, paths, texts, opts, _resolve, _stat, _size, _entries
+        flags, paths, opts, _resolve, _stat, _size, _entries
     )
 
 

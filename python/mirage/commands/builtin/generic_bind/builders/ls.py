@@ -125,13 +125,12 @@ def _listing(program: str) -> CommandFn:
         try:
             output, io = await ls_generic(
                 resolved,
-                list(texts),
                 ctx,
                 readdir,
                 stat,
-                flags.keyword_args(),
-                program,
-                files.batch_stat,
+                flags=flags,
+                program=program,
+                batch_stat=files.batch_stat,
             )
         except BaseException:
             if reads is not None:
@@ -139,7 +138,7 @@ def _listing(program: str) -> CommandFn:
             raise
         if reads is None:
             return output, io
-        if output is None or isinstance(output, bytes):
+        if isinstance(output, bytes):
             await reads.aclose()
             return output, io
         return OutputStream(output, reads.aclose), io

@@ -18,9 +18,10 @@ import { MemoryExhausted } from '../../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
 import { type ByteSource, IOResult, materialize } from '../../../../io/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { Context } from '../../../config.ts'
 import { eacces, efbig, enoent, fsError, StaleReadError } from '../../../../errors/fs.ts'
 import { mountKey } from '../../../../utils/key_prefix.ts'
+import { resolveSource } from '../../utils/stream.ts'
 import { parseFlags, tailGeneric as generic } from './tail.ts'
 import type { FollowFlags } from './types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
@@ -37,11 +38,11 @@ type Operands<T> = T extends [unknown, ...infer R] ? R : never
 
 // tail as its builder runs it: the options read first, a refusal returned.
 async function tailGeneric(
-  ...args: Operands<Parameters<typeof generic>>
-): Promise<CommandFnResult> {
-  const parsed = parseFlags(args[2].flags)
+  ...[paths, ctx, ...files]: Operands<Parameters<typeof generic>>
+): ReturnType<typeof generic> {
+  const parsed = parseFlags(ctx.flags)
   if (parsed instanceof IOResult) return [null, parsed]
-  return generic(parsed, ...args)
+  return generic(parsed, paths, ctx, ...files)
 }
 
 function spec(path: string): PathSpec {
@@ -58,8 +59,8 @@ function ctx(flags: Record<string, string | boolean>, signal?: AbortSignal): Con
     stdin: null,
     flags,
     cwd: PathSpec.fromStrPath('/'),
-    signal,
-  } as unknown as Context
+    ...(signal === undefined ? {} : { signal }),
+  }
 }
 
 describe('tail -n', () => {
@@ -72,18 +73,16 @@ describe('tail -n', () => {
       }
     }
     const ctx = { stdin: source(), flags: { [flag]: lines }, cwd: PathSpec.fromStrPath('/') }
-    const result = await tailGeneric(
+    const [stdout] = await tailGeneric(
       [],
-      [],
-      ctx as Context,
+      ctx,
+      () => Promise.reject(new Error('stdin only')),
       () => {
         throw new Error('stdin only')
       },
-      () => Promise.reject(new Error('stdin only')),
     )
-    const [stdout] = result as [AsyncIterable<Uint8Array>, IOResult]
     const pieces: string[] = []
-    for await (const piece of stdout) pieces.push(new TextDecoder().decode(piece))
+    for await (const piece of resolveSource(stdout)) pieces.push(new TextDecoder().decode(piece))
     return pieces
   }
 
@@ -261,19 +260,17 @@ describe('tail asks the mount for the last lines', () => {
     const fs = new Growing(new Map())
     fs.set('/d/log', 'a\nb\nc\n')
     const calls: number[] = []
-    const result = await tailGeneric(
+    const [out] = await tailGeneric(
       [spec('/d/log')],
-      [],
       ctx(flags),
-      fs.stream,
       fs.stat,
+      fs.stream,
       null,
       (_p, n) => {
         calls.push(n)
         return Promise.resolve(ENC.encode('c\n'))
       },
     )
-    const [out] = result as [ByteSource, IOResult]
     const data = DEC.decode(await materialize(out))
     expect(calls).toEqual(asked === null ? [] : [asked])
     if (asked !== null) expect(data).toBe('c\n')
@@ -283,12 +280,11 @@ describe('tail asks the mount for the last lines', () => {
     const fs = new Growing(new Map())
     for (const name of ['/bad', '/good']) fs.set(name, '')
     const asked: string[] = []
-    const result = await tailGeneric(
+    const [out, io] = await tailGeneric(
       [spec('/bad'), spec('/good')],
-      [],
       ctx({ lines: '1' }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       null,
       (p) => {
         asked.push(p.virtual)
@@ -298,7 +294,6 @@ describe('tail asks the mount for the last lines', () => {
         return Promise.resolve(ENC.encode('ok\n'))
       },
     )
-    const [out, io] = result as [ByteSource, IOResult]
     const expected = stale ? '' : '==> /bad <==\n\n==> /good <==\nok\n'
     expect(DEC.decode(await materialize(out))).toBe(expected)
     expect(asked).toEqual(stale ? ['/bad'] : ['/bad', '/good'])
@@ -314,12 +309,11 @@ describe('tail asks the mount for the last lines', () => {
     async (stop) => {
       const fs = new Growing(new Map())
       for (const name of ['/big', '/gone', '/small']) fs.set(name, '')
-      const result = await tailGeneric(
+      const [out, io] = await tailGeneric(
         [spec('/big'), spec('/gone'), spec('/small')],
-        [],
         ctx({ lines: '1' }),
-        fs.stream,
         fs.stat,
+        fs.stream,
         null,
         (p) =>
           p.virtual === '/big'
@@ -328,9 +322,8 @@ describe('tail asks the mount for the last lines', () => {
               ? Promise.reject(enoent(p))
               : Promise.resolve(ENC.encode('ok\n')),
       )
-      const [out, io] = result as [ByteSource, IOResult]
       if (stop) {
-        const it = (out as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+        const it = resolveSource(out)[Symbol.asyncIterator]()
         expect(DEC.decode((await it.next()).value as Uint8Array)).toBe('==> /big <==\n')
         await it.return?.()
         expect([io.exitCode, DEC.decode(io.stderr as Uint8Array)]).toEqual([
@@ -356,12 +349,11 @@ it.each([
 ] as const)('checks size only to seek: %j', async (flags, checks) => {
   const fs = new Growing(new Map([['/d/log', ENC.encode('x\nlast')]]))
   const sizes: string[] = []
-  const result = await tailGeneric(
+  const [source, io] = await tailGeneric(
     [spec('/d/log')],
-    [],
     ctx({ ...flags }),
-    fs.stream,
     fs.stat,
+    fs.stream,
     fs.readRange,
     undefined,
     undefined,
@@ -370,8 +362,6 @@ it.each([
       return Promise.resolve(6)
     },
   )
-  if (result === null) throw new Error('missing command result')
-  const [source, io] = result
   expect(sizes).toEqual([])
   expect(DEC.decode(await materialize(source))).toBe('last')
   expect(io.exitCode).toBe(0)
@@ -390,16 +380,13 @@ it.each([
     const skip = 1 << 20
     const data = ENC.encode('x'.repeat(skip) + 'y'.repeat(remaining))
     const fs = new Growing(new Map([['/d/log', data]]), sized)
-    const result = await tailGeneric(
+    const [source, io] = await tailGeneric(
       [spec('/d/log')],
-      [],
       ctx({ bytes: `+${String(skip + 1)}` }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
     )
-    if (result === null) throw new Error('missing command result')
-    const [source, io] = result
     expect(DEC.decode(await materialize(source))).toBe('y'.repeat(remaining))
     expect(io.exitCode).toBe(0)
     expect(fs.windows).toEqual(windows)
@@ -415,19 +402,16 @@ it.each([
 ])('reuses only the windows that fit: %i bytes, %i free', async (size, room, reread) => {
   const line = 'a' + 'b'.repeat(size - CHUNK_SIZE - 3) + 'c'.repeat(CHUNK_SIZE)
   const fs = new Growing(new Map([['/d/log', ENC.encode('x\n' + line)]]))
-  const result = await tailGeneric(
+  const [source, io] = await tailGeneric(
     [spec('/d/log')],
-    [],
     ctx({ lines: '1' }),
-    fs.stream,
     fs.stat,
+    fs.stream,
     fs.readRange,
   )
-  if (result === null) throw new Error('missing command result')
-  const [source, io] = result
   let printed = ''
   await runWithMemory(new MemoryBudget(room, () => 0), async () => {
-    for await (const chunk of source as AsyncIterable<Uint8Array>) printed += DEC.decode(chunk)
+    for await (const chunk of resolveSource(source)) printed += DEC.decode(chunk)
   })
   expect(printed).toBe(line)
   expect(io.exitCode).toBe(0)
@@ -443,16 +427,13 @@ it('separates the next header after a failed reread', async () => {
     if (offset && fs.windows.length) throw fsError(p, 'EIO')
     yield* fs.readRange(p, offset, size)
   }
-  const result = await tailGeneric(
+  const [source, io] = await tailGeneric(
     [spec('/bad'), spec('/good')],
-    [],
     ctx({ lines: '1' }),
-    fs.stream,
     fs.stat,
+    fs.stream,
     ranged,
   )
-  if (result === null) throw new Error('missing command result')
-  const [source, io] = result
   const out = await runWithMemory(new MemoryBudget(CHUNK_SIZE, () => 0), () => materialize(source))
   expect(DEC.decode(out)).toBe('==> /bad <==\nshown\n==> /good <==\nok\n')
   expect(io.exitCode).toBe(1)
@@ -472,16 +453,13 @@ it('drops the suffix when a short window forces a restart', async () => {
       yield ENC.encode('a'.repeat(size ?? 0))
     }
   }
-  const result = await tailGeneric(
+  const [source, io] = await tailGeneric(
     [spec('/d/log')],
-    [],
     ctx({ lines: '1' }),
-    fs.stream,
     fs.stat,
+    fs.stream,
     short,
   )
-  if (result === null) throw new Error('missing command result')
-  const [source, io] = result
   expect(DEC.decode(await materialize(source))).toBe('new')
   expect(io.exitCode).toBe(0)
   expect(fs.wholeReads).toBe(1)
@@ -514,11 +492,9 @@ it.each([
     }
   }
   await runWithMemory(new MemoryBudget(32 << 20, () => 0), async () => {
-    const result = await tailGeneric([spec('/d/log')], [], ctx({ ...flags }), read, stat, range)
-    if (result === null) throw new Error('missing command result')
-    const [source, io] = result
+    const [source, io] = await tailGeneric([spec('/d/log')], ctx({ ...flags }), stat, read, range)
     let seen = 0
-    for await (const part of source as AsyncIterable<Uint8Array>) {
+    for await (const part of resolveSource(source)) {
       expect(part.length).toBeLessThanOrEqual(16384)
       seen += part.length
     }
@@ -535,20 +511,18 @@ it.each([{ lines: '1' }, { bytes: '4' }])(
       await Promise.resolve()
       yield ENC.encode('first\nlast')
     }
-    const result = await tailGeneric(
+    const [stdout, io] = await tailGeneric(
       [spec('/pipe')],
-      [],
       ctx(flags),
-      read,
       () =>
         Promise.resolve(new FileStat({ name: 'pipe', type: FileType.FILE, size: 0, mode: 0o600 })),
+      read,
       () => {
         throw new Error('a zero-size stat does not establish a seekable file')
       },
     )
-    if (result === null) throw new Error('missing command result')
-    expect(await materialize(result[0])).toEqual(ENC.encode('last'))
-    expect(result[1].exitCode).toBe(0)
+    expect(await materialize(stdout)).toEqual(ENC.encode('last'))
+    expect(io.exitCode).toBe(0)
   },
 )
 

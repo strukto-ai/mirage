@@ -18,7 +18,7 @@ from dataclasses import replace
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import flat_scopes
 from mirage.commands.builtin.generic.ls import ls as generic_ls
-from mirage.commands.builtin.generic.ls import ls_options
+from mirage.commands.builtin.generic.ls import parse_flags
 from mirage.commands.builtin.generic_bind.files import dispatched_call
 from mirage.commands.builtin.utils.identity import identity_from
 from mirage.commands.builtin.utils.links import (
@@ -26,8 +26,6 @@ from mirage.commands.builtin.utils.links import (
     link_view,
     mount_view,
 )
-from mirage.commands.spec import SPECS
-from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.context.session_context import current_caller, with_caller
 from mirage.runtime.types import DispatchFn
@@ -128,7 +126,10 @@ async def run_ls(
     readdir: WalkCall = p(relayed_readdir, dispatch)
     stat_fn: WalkCall = p(relayed_stat, dispatch)
     # Only -R walks; a plain listing reads one directory.
-    if FlagView(flag_kwargs, spec=SPECS["ls"]).as_bool("recursive"):
+    flags = parse_flags(
+        flag_kwargs, None if session_view is None else session_view.snapshot()
+    )
+    if flags.recursive:
         readdir, stat_fn = tree_walk(
             None
             if vfs is None
@@ -148,10 +149,7 @@ async def run_ls(
         links=links,
         mounts=mount_view(vfs, crossing=True),
         identity=identity_from(session_view),
-        **ls_options(
-            flag_kwargs,
-            None if session_view is None else session_view.snapshot(),
-        ),
+        flags=flags,
     )
     if isinstance(out, bytes):
         return out, io

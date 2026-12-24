@@ -16,12 +16,11 @@ import { describe, expect, it } from 'vitest'
 import { eacces, efbig } from '../../../errors/fs.ts'
 import { MemoryExhausted } from '../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
-import { ensureStream } from '../../../io/stream.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { resolveSource } from '../utils/stream.ts'
 import { headGeneric as generic, parseFlags } from './head.ts'
 
@@ -29,11 +28,11 @@ type Operands<T> = T extends [unknown, ...infer R] ? R : never
 
 // head as its builder runs it: the options read first, a refusal returned.
 async function headGeneric(
-  ...args: Operands<Parameters<typeof generic>>
-): Promise<CommandFnResult> {
-  const parsed = parseFlags(args[2].flags)
+  ...[paths, ctx, ...files]: Operands<Parameters<typeof generic>>
+): ReturnType<typeof generic> {
+  const parsed = parseFlags(ctx.flags)
   if (parsed instanceof IOResult) return [null, parsed]
-  return generic(parsed, ...args)
+  return generic(parsed, paths, ctx, ...files)
 }
 
 // A first pull that stalls for 2 s, then returns a line.
@@ -65,14 +64,12 @@ describe('headGeneric line counts', () => {
       cwd: PathSpec.fromStrPath('/'),
       signal: abort.signal,
     }
-    const result = await headGeneric(
+    const [stdout] = await headGeneric(
       [],
-      [],
-      ctx as Context,
+      ctx,
       () => Promise.reject(new Error('stdin only')),
       () => resolveSource(null),
     )
-    const [stdout] = result ?? [null]
     const timer = setTimeout(() => {
       abort.abort()
     }, 5)
@@ -90,14 +87,12 @@ describe('headGeneric line counts', () => {
     async (flags) => {
       const abort = new AbortController()
       const ctx = { stdin: stalled(), flags, cwd: PathSpec.fromStrPath('/'), signal: abort.signal }
-      const result = await headGeneric(
+      const [stdout] = await headGeneric(
         [],
-        [],
-        ctx as Context,
+        ctx,
         () => Promise.reject(new Error('stdin only')),
         () => resolveSource(null),
       )
-      const [stdout] = result ?? [null]
       const start = performance.now()
       const timer = setTimeout(() => {
         abort.abort()
@@ -116,7 +111,7 @@ const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
 function ctx(flags: Record<string, string | boolean>): Context {
-  return { stdin: null, flags, cwd: PathSpec.fromStrPath('/') } as Context
+  return { stdin: null, flags, cwd: PathSpec.fromStrPath('/') }
 }
 
 const fileStat = (p: PathSpec): Promise<FileStat> =>
@@ -144,9 +139,8 @@ it.each([
     const reads: string[] = []
     const windows: [string, number, number | null][] = []
     const stats: string[] = []
-    const result = await headGeneric(
+    const [stdout, io] = await headGeneric(
       [PathSpec.fromStrPath('/t')],
-      [],
       ctx(flags),
       (p) => {
         stats.push(p.virtual)
@@ -164,8 +158,8 @@ it.each([
         yield data.subarray(offset, offset + (length ?? data.length))
       },
     )
-    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe(expected)
-    expect(result?.[1].exitCode).toBe(0)
+    expect(DEC.decode(await materialize(stdout))).toBe(expected)
+    expect(io.exitCode).toBe(0)
     expect(stats).toEqual(['/t'])
     expect(windows).toEqual(window === null ? [] : [['/t', 0, window]])
     expect(reads).toEqual(window === null ? ['/t'] : [])
@@ -181,16 +175,14 @@ describe('headGeneric over chunks', () => {
       }
     }
     const ctx = { stdin: source(), flags: { [flag]: lines }, cwd: PathSpec.fromStrPath('/') }
-    const result = await headGeneric(
+    const [stdout] = await headGeneric(
       [],
-      [],
-      ctx as Context,
+      ctx,
       () => Promise.reject(new Error('stdin only')),
       () => resolveSource(null),
     )
-    const [stdout] = result ?? [null]
     const pieces: string[] = []
-    for await (const piece of stdout as AsyncIterable<Uint8Array>) pieces.push(DEC.decode(piece))
+    for await (const piece of resolveSource(stdout)) pieces.push(DEC.decode(piece))
     return pieces
   }
 
@@ -236,9 +228,8 @@ describe('head asks the mount for the first lines', () => {
   ] as const)('with %j asks for %s', async (flags, asked) => {
     const reads: string[] = []
     const calls: number[] = []
-    const result = await headGeneric(
+    const [stdout] = await headGeneric(
       [PathSpec.fromStrPath('/t')],
-      [],
       ctx(flags),
       fileStat,
       (p) => {
@@ -250,16 +241,15 @@ describe('head asks the mount for the first lines', () => {
         return Promise.resolve(ENC.encode('a\nb\n'))
       },
     )
-    const data = DEC.decode(await materialize(result?.[0] ?? null))
+    const data = DEC.decode(await materialize(stdout))
     expect(calls).toEqual(asked === null ? [] : [asked])
     if (asked !== null) expect([data, reads]).toEqual(['a\nb\n', []])
   })
 
   it('reads a file the mount leaves to the read', async () => {
     const reads: string[] = []
-    const result = await headGeneric(
+    const [stdout] = await headGeneric(
       [PathSpec.fromStrPath('/t')],
-      [],
       ctx({ lines: '2' }),
       fileStat,
       async function* (p) {
@@ -269,15 +259,14 @@ describe('head asks the mount for the first lines', () => {
       },
       () => Promise.resolve(null),
     )
-    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe('x\ny\n')
+    expect(DEC.decode(await materialize(stdout))).toBe('x\ny\n')
     expect(reads).toEqual(['/t'])
   })
 
   it('reads standard input without asking the first lines', async () => {
-    const result = await headGeneric(
+    const [stdout, io] = await headGeneric(
       [PathSpec.fromStrPath('-')],
-      [],
-      { ...ctx({ lines: '1' }), stdin: ENC.encode('in\nmore\n') } as unknown as Context,
+      { ...ctx({ lines: '1' }), stdin: ENC.encode('in\nmore\n') },
       fileStat,
       // eslint-disable-next-line require-yield
       async function* () {
@@ -286,14 +275,13 @@ describe('head asks the mount for the first lines', () => {
       },
       (p) => Promise.reject(new Error(`asked firstLines of ${p.virtual}`)),
     )
-    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe('in\n')
-    expect(result?.[1].exitCode).toBe(0)
+    expect(DEC.decode(await materialize(stdout))).toBe('in\n')
+    expect(io.exitCode).toBe(0)
   })
 
   it('reports a failed operand and prints the next', async () => {
-    const result = await headGeneric(
+    const [stdout, io] = await headGeneric(
       [PathSpec.fromStrPath('/big'), PathSpec.fromStrPath('/small')],
-      [],
       ctx({ lines: '1' }),
       fileStat,
       // eslint-disable-next-line require-yield
@@ -303,11 +291,9 @@ describe('head asks the mount for the first lines', () => {
       },
       firstLinesOrFail,
     )
-    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe(
-      '==> /big <==\n\n==> /small <==\nok\n',
-    )
-    expect(result?.[1].exitCode).toBe(1)
-    expect(DEC.decode(await materialize(result?.[1].stderr ?? null))).toBe(
+    expect(DEC.decode(await materialize(stdout))).toBe('==> /big <==\n\n==> /small <==\nok\n')
+    expect(io.exitCode).toBe(1)
+    expect(DEC.decode(await materialize(io.stderr))).toBe(
       "head: error reading '/big': File too large\n",
     )
   })
@@ -316,9 +302,8 @@ describe('head asks the mount for the first lines', () => {
     [['/locked', '/small'], '==> /small <==\nok\n'],
     [['/small', '/locked', '/small'], '==> /small <==\nok\n\n==> /small <==\nok\n'],
   ])('prints no header for an operand it may not open: %j', async (names, expected) => {
-    const result = await headGeneric(
+    const [stdout, io] = await headGeneric(
       names.map((name) => PathSpec.fromStrPath(name)),
-      [],
       ctx({ lines: '1' }),
       fileStat,
       // eslint-disable-next-line require-yield
@@ -328,9 +313,9 @@ describe('head asks the mount for the first lines', () => {
       },
       firstLinesOrFail,
     )
-    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe(expected)
-    expect(result?.[1].exitCode).toBe(1)
-    expect(DEC.decode(await materialize(result?.[1].stderr ?? null))).toBe(
+    expect(DEC.decode(await materialize(stdout))).toBe(expected)
+    expect(io.exitCode).toBe(1)
+    expect(DEC.decode(await materialize(io.stderr))).toBe(
       "head: cannot open '/locked' for reading: Permission denied\n",
     )
   })
@@ -341,9 +326,8 @@ describe('head asks the mount for the first lines', () => {
   ])(
     '-v keeps one failure when the reader stops at the header: %s',
     async (name, header, stderr) => {
-      const result = await headGeneric(
+      const [stdout, io] = await headGeneric(
         [PathSpec.fromStrPath(name)],
-        [],
         ctx({ lines: '1', verbose: true }),
         fileStat,
         // eslint-disable-next-line require-yield
@@ -353,12 +337,12 @@ describe('head asks the mount for the first lines', () => {
         },
         firstLinesOrFail,
       )
-      const out = ensureStream(result?.[0] ?? new Uint8Array())[Symbol.asyncIterator]()
+      const out = resolveSource(stdout)[Symbol.asyncIterator]()
       const first = await out.next()
       await out.return?.()
       expect(first.done === true ? '' : DEC.decode(first.value)).toBe(header)
-      expect(result?.[1].exitCode).toBe(1)
-      expect(DEC.decode(await materialize(result?.[1].stderr ?? null))).toBe(stderr)
+      expect(io.exitCode).toBe(1)
+      expect(DEC.decode(await materialize(io.stderr))).toBe(stderr)
     },
   )
 })

@@ -22,7 +22,6 @@ async def test_column_accepts_bytes_and_streams(streamed):
 
     out, io = await column_generic(
         [PathSpec.from_str_path("/f")],
-        [],
         Context(flags={"table": True}),
         read,
     )
@@ -44,7 +43,6 @@ async def test_column_feeds_large_operands_without_host_materialization():
     async def run():
         out, io = await column_generic(
             [PathSpec.from_str_path("/f")],
-            [],
             Context(flags={"table": True}),
             read,
         )
@@ -60,7 +58,6 @@ async def _column(
 ) -> tuple[bytes, bytes, int]:
     parsed = parse_command(SPECS["column"], words, "/", "column")
     out, io = await column_generic(
-        [],
         [],
         Context(flags=parse_to_kwargs(parsed), stdin=body),
         lambda path: b"",

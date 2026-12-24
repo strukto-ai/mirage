@@ -12,7 +12,7 @@ from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import missing_operand_error
 from mirage.errors.fs import eloop, enoent, enotdir
 from mirage.errors.render import fs_error_line
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import CommandOutput, IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import FileType, PathSpec, StatFn
 
@@ -201,7 +201,7 @@ async def realpath(
     cwd: str = "/",
     readlink: Callable[[str], str | None] | None = None,
     flags: RealpathFlags = RealpathFlags(),
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Print each operand's canonical path, GNU ``realpath`` (9.7).
 
     An operand that does not resolve is reported and the rest still
@@ -283,10 +283,9 @@ async def realpath(
 
 async def realpath_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stat_fn: StatFn,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     hop, stat = stdin_walk(
         link_target(links_of(ctx)),
         (

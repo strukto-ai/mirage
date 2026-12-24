@@ -15,7 +15,7 @@ from mirage.commands.spec.usage import (
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import fs_error_line
 from mirage.io.async_line_iterator import AsyncLineIterator
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import CommandOutput, IOResult
 from mirage.rs.stream import OpenStream, merge_output, open_stream
 from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import PathSpec, PolymorphicReadFn
@@ -97,10 +97,9 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> CommFlags:
 
 async def comm_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     read_stream: PolymorphicReadFn,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     parsed = parse_flags(ctx.flags)
     if len(paths) > 2:
         raise extra_operand_error(

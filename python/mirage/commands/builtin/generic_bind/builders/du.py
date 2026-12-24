@@ -547,7 +547,6 @@ async def du(
         return await du_generic(
             flags,
             paths,
-            list(texts),
             ctx,
             files.resolve_glob,
             files.stat,

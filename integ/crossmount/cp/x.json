@@ -35,6 +35,43 @@
         "x",
         "r"
       ]
+    },
+    {
+      "id": "xm_cp_mv_route_attached_target_through_symlink",
+      "seq": 15600804,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data2/tgt/a /data/cross && (cd /data/cross && echo sample > x && ln -s /data2/tgt/a linked && { cp -vtlinked/.. x; echo rc=$?; cat /data2/tgt/x; echo moved > x; mv -v --target-directory=linked/.. x; echo rc=$?; ls -1; cat /data2/tgt/x; }); rm -r /data/cross /data2/tgt",
+      "expect": {
+        "exit": 0,
+        "stdout": "'x' -> 'linked/../x'\nrc=0\nsample\ncopied 'x' -> 'linked/../x'\nremoved 'x'\nrc=0\nlinked\nmoved\n",
+        "stderr": ""
+      },
+      "flags": [
+        "t",
+        "v",
+        "target-directory"
+      ]
     }
   ]
 }

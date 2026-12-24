@@ -58,7 +58,6 @@ async def _checksum(paths, stream, stored=None, **flags):
     return await checksum_generic(
         ChecksumFlags(**flags),
         paths,
-        [],
         Context(),
         _a_file,
         stream,
@@ -202,7 +201,6 @@ async def test_only_a_hex_digest_the_checksum_op_names_asks_the_mount(
     out, io = await checksum_generic(
         parsed,
         [_spec("/b")],
-        [],
         Context(),
         _a_file,
         _fs({"/b": "abc"}),

@@ -359,7 +359,7 @@ async def test_a_listed_file_is_read_whatever_the_mount_counts():
         raise AssertionError(f"line_count asked for {path.virtual}")
 
     flags = {"lines": True, "files0_from": PathSpec.from_str_path("/l")}
-    body, io = await wc_generic([], [], Context(flags=flags), read, line_count)
+    body, io = await wc_generic([], Context(flags=flags), read, line_count)
     assert (await materialize(body), io.exit_code) == (b"2 /a\n", 0)
 
 

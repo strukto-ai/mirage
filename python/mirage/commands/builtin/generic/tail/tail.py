@@ -25,6 +25,7 @@ from mirage.commands.builtin.generic.tail.seek import (
     tail_input,
 )
 from mirage.commands.builtin.generic.tail.types import (
+    FollowFlags,
     TailCounts,
     TailFlags,
     TailRead,
@@ -58,7 +59,7 @@ from mirage.errors.types import FsCondition
 from mirage.io.cooperative import chunks
 from mirage.io.memory import check_memory
 from mirage.io.stream import OutputStream, async_chain, counted, drain
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import CommandOutput, IOResult, materialize
 from mirage.io.yield_budget import YieldBudget
 from mirage.observe.context import revision_for
 from mirage.rs.errors import StreamRefusal
@@ -236,11 +237,13 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TailFlags | IOResult:
         ),
         quiet=headers in ("quiet", "silent"),
         verbose=headers == "verbose",
-        follow=follow,
-        follow_name=by_name,
-        retry=retry,
-        interval=math.inf if interval is None else float(interval),
-        pid=pid,
+        following=FollowFlags(
+            follow=follow,
+            by_name=by_name,
+            retry=retry,
+            interval=math.inf if interval is None else float(interval),
+            pid=pid,
+        ),
     )
 
 
@@ -545,7 +548,6 @@ async def _tail_file(
 async def tail_generic(
     parsed: TailFlags,
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stat: StatFn,
     stream: PolymorphicReadFn,
@@ -557,7 +559,7 @@ async def tail_generic(
     ]
     | None = None,
     size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Run tail over resolved operands, GNU semantics; mirrors tailGeneric.
 
     The wiring resolves globs and binds the backend ops; everything else
@@ -571,7 +573,6 @@ async def tail_generic(
     Args:
         parsed (TailFlags): the options, read before the operands were.
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by tail.
         ctx (Context): Flags and stdin from the dispatcher.
         stat (StatFn): Bound stat called as ``stat(path)``.
         stream (PolymorphicReadFn): Bound reader called as
@@ -599,9 +600,10 @@ async def tail_generic(
         info = await stat(path)
         return info.size if info.type == FileType.FILE else None
 
-    seek = functools.partial(tail_input, ctx, read_range, parsed.counts)
-    stream = stdin_stream(stream, ctx.stdin)
     counts = parsed.counts
+    following = parsed.following
+    seek = functools.partial(tail_input, ctx, read_range, counts)
+    stream = stdin_stream(stream, ctx.stdin)
     n = counts.lines if counts.lines is not None else 10
     from_end = (
         counts.byte_count is None
@@ -610,8 +612,8 @@ async def tail_generic(
         and counts.terminator == 10
     )
     if (
-        parsed.follow
-        and parsed.follow_name
+        following.follow
+        and following.by_name
         and (not paths or any(is_stdin(p) for p in paths))
     ):
         return None, IOResult(exit_code=1, stderr=STDIN_BY_NAME)
@@ -620,27 +622,30 @@ async def tail_generic(
     # so too.
     warnings = (
         RETRY_IGNORED
-        if parsed.retry and not parsed.follow
+        if following.retry and not following.follow
         else RETRY_INITIAL
-        if parsed.retry and not parsed.follow_name
+        if following.retry and not following.by_name
         else b""
-    ) + (PID_IGNORED if parsed.pid is not None and not parsed.follow else b"")
+    ) + (
+        PID_IGNORED
+        if following.pid is not None and not following.follow
+        else b""
+    )
     # GNU opens nothing when a tail from the end keeps no line or byte.
     if (
-        not parsed.follow
+        not following.follow
         and counts.from_line is None
         and counts.from_byte is None
         and (n if counts.byte_count is None else counts.byte_count) == 0
     ):
         return None, IOResult(stderr=warnings or None)
-    if parsed.follow and not paths:
+    if following.follow and not paths:
         # A follow of the input nobody named is one of `-`: a directory
         # there is given up on as a named one is.
         paths = [PathSpec.from_str_path("-")]
     if paths:
         show_headers = shows_headers(parsed.verbose, parsed.quiet, len(paths))
         order, unread = await split_opened(paths, stat, "tail")
-        following = parsed.follow
         stop = next(
             (
                 i
@@ -650,22 +655,23 @@ async def tail_generic(
             None,
         )
         ends = _read_ends(counts)
+        followed = following.follow
         if stop is not None and ends:
             order = order[: stop + 1]
-            following = False
+            followed = False
         opened = [p for p in order if isinstance(p, PathSpec)]
-        readable = [p for p in opened if p.raw_path not in unread]
+        readable = {p.virtual for p in opened if p.raw_path not in unread}
         notes = operand_lines(order, unread)
         pending: list[tuple[PathSpec, str]] = []
-        if following:
+        if followed:
             pending, refusals = await unfollowable(
-                paths, readable, stat, parsed
+                paths, readable, stat, following
             )
             for i, p in enumerate(order):
                 if isinstance(p, PathSpec) and p.raw_path in refusals:
                     notes[i] = notes.get(i, b"") + refusals[p.raw_path]
         stalled = (
-            following
+            followed
             and not readable
             and not pending
             and not (show_headers and opened)
@@ -682,7 +688,7 @@ async def tail_generic(
             io.add_stderr(b"tail: no files remaining\n")
             io.exit_code = 1
             return None, io
-        if following:
+        if followed:
             # The first print reads like any other tail; the polls ask
             # the dispatcher for what the backend holds now, past the file
             # cache and past the stat the command's freshness probe kept:
@@ -698,7 +704,7 @@ async def tail_generic(
                     if read_range is None
                     else functools.partial(polled_window, dispatch)
                 )
-            followed = follow(
+            polls = follow(
                 order,
                 pending,
                 notes=notes,
@@ -714,7 +720,7 @@ async def tail_generic(
                 read_range=poll_range,
                 stat=poll_stat,
                 show_headers=show_headers,
-                flags=parsed,
+                flags=following,
                 io=io,
                 unread=frozenset(unread),
                 only_stdin=all(is_stdin(p) for p in paths),
@@ -723,7 +729,7 @@ async def tail_generic(
                 follow_op=follow_op,
                 processes=ctx.processes,
             )
-            return OutputStream(followed, followed.aclose, paced=True), io
+            return OutputStream(polls, polls.aclose, paced=True), io
         if not opened:
             return None, io
         status = TailRead(ends)

@@ -50,7 +50,8 @@ const diff: CommandFn = async (_accessor, paths, _texts, given) => {
   const resolved = await resolveOrEmpty(files, paths)
   const links = linksOf(ctx)
   const real = links === undefined ? null : (virtual: string) => links.resolve(virtual)
-  if (!(parsed.recursive || parsed.brief) && twoFiles(real, resolved)) files.readOperands(resolved)
+  if (!(parsed.recursive || parsed.options.brief) && twoFiles(real, resolved))
+    files.readOperands(resolved)
   return diffGeneric(
     parsed,
     resolved,

@@ -71,7 +71,7 @@ from mirage.context.session_context import (
 )
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
-from mirage.io.types import ByteSource, materialize
+from mirage.io.types import ByteSource
 from mirage.rs.find import FindExpr, parse_find
 from mirage.runtime.types import DispatchFn, RuntimeIdentity
 from mirage.shell.bytes import encode_text, utf8_locale
@@ -81,13 +81,16 @@ from mirage.shell.constants import NOT_FOUND_STATUS
 from mirage.shell.voice import shell_voice
 from mirage.types import Follow, PathSpec, Producer
 from mirage.utils.path import norm_dir
-from mirage.view.types import FollowOperands, SessionView, StatPath
+from mirage.view.types import FollowOperands, SessionView
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.disown.disown import handle_disown
 from mirage.workspace.executor.builtins.jobs.jobs import handle_jobs
 from mirage.workspace.executor.builtins.kill.kill import handle_kill
-from mirage.workspace.executor.builtins.links.links import operand_follow
+from mirage.workspace.executor.builtins.links.links import (
+    follow_paths,
+    operand_follow,
+)
 from mirage.workspace.executor.builtins.pgrep.killall import handle_killall
 from mirage.workspace.executor.builtins.pgrep.pgrep import (
     handle_pgrep,
@@ -142,7 +145,6 @@ from mirage.workspace.executor.command.routing import (
 from mirage.workspace.executor.command.run import (
     exec_node,
     find_start_points,
-    follow_settled,
     nested_shell,
     run_on_mount,
 )
@@ -297,8 +299,7 @@ async def _finish_find(
     registry: MountRegistry,
     context: EvaluationContext,
     execute_fn: ExecuteFn | None,
-    vfs: Files | None,
-    stat_path: StatPath | None,
+    vfs: Files,
     dispatch: DispatchFn,
     stdin: ByteSource | None = None,
     starts: list[PathSpec] | None = None,
@@ -322,8 +323,7 @@ async def _finish_find(
         registry (MountRegistry): used to route per-match dispatch.
         context (EvaluationContext): the session the line runs under.
         execute_fn (ExecuteFn | None): runs an ``-exec`` line.
-        vfs (Files | None): the name plane's facts.
-        stat_path (StatPath | None): dispatcher stat.
+        vfs (Files): the name plane's facts.
         dispatch (DispatchFn): the op dispatcher every matched row is
             deleted through.
         stdin (ByteSource | None): find's own input, for its ``-exec``
@@ -345,7 +345,7 @@ async def _finish_find(
         execute_fn=execute_fn,
         session_id=session.session_id,
         vfs=vfs,
-        stat_path=stat_path,
+        stat_path=functools.partial(path_stat, dispatch),
         dispatch=dispatch,
         identity=identity_from(
             session_view(
@@ -752,11 +752,6 @@ async def _run_cross_mount(
     # A per-operand native run is single-mount by construction, so a
     # traversal operand holding nested mounts has to fan out inside
     # it, exactly as the same operand would on a line of its own.
-    cross_stat = (
-        functools.partial(path_stat, dispatch)
-        if dispatch is not None
-        else None
-    )
     run_operand = (
         functools.partial(run_single, builtin_search=True)
         if builtin_search
@@ -824,19 +819,12 @@ async def _run_cross_mount(
             context,
             execute_fn,
             files,
-            cross_stat,
             dispatch,
             stdin=stdin,
             starts=cross_scopes,
             sink=sink,
             processes=processes,
         )
-    if cross_parsed.warnings:
-        warn = encode_text(
-            "".join(f"{cmd_name}: {w}\n" for w in cross_parsed.warnings)
-        )
-        existing = await materialize(io.stderr) if io.stderr else b""
-        io.stderr = warn + existing
     # The native sub-runs carry their own mount's scope; the
     # cross-mount command as a whole is bounded by the strictest
     # cap across the operand mounts, regardless of which sub-run
@@ -906,12 +894,9 @@ async def _run_single_mount(
     single_parsed = prepared or parse_flags(
         parts[1:], mount.spec_for(cmd_name), cmd_name, session.cwd
     )
-    paths, texts, flag_kwargs, parse_warnings = (
-        single_parsed.paths,
-        single_parsed.texts,
-        single_parsed.flag_kwargs,
-        single_parsed.warnings,
-    )
+    paths = single_parsed.paths
+    texts = single_parsed.texts
+    flag_kwargs = single_parsed.flag_kwargs
     refusal = await loop_option_error(
         cmd_name,
         single_parsed,
@@ -935,26 +920,17 @@ async def _run_single_mount(
             parts[1:], find_expr.start, mount.spec_for(cmd_name), session.cwd
         )
 
-    warn_bytes = (
-        encode_text("".join(f"{cmd_name}: {w}\n" for w in parse_warnings))
-        if parse_warnings
-        else b""
-    )
-
-    single_stat = (
-        functools.partial(path_stat, dispatch)
-        if dispatch is not None
-        else None
-    )
-    if not overrides_builtin_grammar and _should_fan_out(
+    argv = spelled_words(parts[1:])
+    fan_out = not overrides_builtin_grammar and _should_fan_out(
         cmd_name, paths, parts, session.cwd, registry, vfs=files
-    ):
+    )
+    if fan_out:
         builtin_search = is_search_command(cmd_name) and single_parsed.builtin
         # The name plane's facts plus the dispatcher-backed start-point
         # stat. A start point only the namespace serves (a nested
         # mount's ancestor) has no backend listing, so without them the
         # primary run reports the operand missing.
-        stdout, io, node = await _fan_out_traversal(
+        stdout, io = await _fan_out_traversal(
             cmd_name,
             paths,
             texts,
@@ -962,7 +938,6 @@ async def _run_single_mount(
             registry,
             mount,
             session.cwd,
-            cmd_str,
             stdin,
             vfs=files,
             session_view=view,
@@ -973,7 +948,7 @@ async def _run_single_mount(
                 context,
                 dispatch,
                 namespace,
-                argv=spelled_words(parts[1:]),
+                argv=argv,
                 execute_fn=execute_fn,
                 find=find_expr,
                 builtin_search=builtin_search,
@@ -982,47 +957,23 @@ async def _run_single_mount(
             find=find_expr,
             operand_origin=operand_origin,
         )
-        if find_expr is not None:
-            stdout = await _finish_find(
-                stdout,
-                io,
-                find_expr,
-                registry,
-                context,
-                execute_fn,
-                files,
-                single_stat,
-                dispatch,
-                stdin=stdin,
-                starts=paths,
-                sink=sink,
-                processes=processes,
-            )
-            node.exit_code = io.exit_code
-            node.stderr = await materialize(io.stderr) if io.stderr else b""
-            follow_settled(node, io)
-        if warn_bytes:
-            existing = await materialize(io.stderr) if io.stderr else b""
-            io.stderr = warn_bytes + existing
-            node.stderr = warn_bytes + (node.stderr or b"")
-        return stdout, io, node
-
-    stdout, io = await run_on_mount(
-        registry,
-        context,
-        dispatch,
-        namespace,
-        cmd_name,
-        paths,
-        texts,
-        flag_kwargs,
-        stdin=stdin,
-        mount=mount,
-        argv=spelled_words(parts[1:]),
-        execute_fn=execute_fn,
-        follow=follow,
-        find=find_expr,
-    )
+    else:
+        stdout, io = await run_on_mount(
+            registry,
+            context,
+            dispatch,
+            namespace,
+            cmd_name,
+            paths,
+            texts,
+            flag_kwargs,
+            stdin=stdin,
+            mount=mount,
+            argv=argv,
+            execute_fn=execute_fn,
+            follow=follow,
+            find=find_expr,
+        )
     if find_expr is not None:
         stdout = await _finish_find(
             stdout,
@@ -1032,7 +983,6 @@ async def _run_single_mount(
             context,
             execute_fn,
             files,
-            single_stat,
             dispatch,
             stdin=stdin,
             starts=paths,
@@ -1040,11 +990,7 @@ async def _run_single_mount(
             processes=processes,
         )
 
-    if warn_bytes:
-        existing = await materialize(io.stderr) if io.stderr else b""
-        io.stderr = warn_bytes + existing
-
-    return stdout, io, await exec_node(cmd_str, io, paths)
+    return stdout, io, await exec_node(cmd_str, io, [] if fan_out else paths)
 
 
 async def _standard_answer(
@@ -1135,7 +1081,11 @@ def _routed_scopes(
             cmd_name, raw_argv, session.cwd, parts[1:], path_scopes
         ),
     )
-    flag_scopes = path_flag_scopes(cmd_name, raw_argv, session.cwd)
+    if prepared is not None and cmd_name in ("cp", "mv"):
+        target = prepared.flag_kwargs.get("target_directory")
+        flag_scopes = [target] if isinstance(target, PathSpec) else []
+    else:
+        flag_scopes = path_flag_scopes(cmd_name, raw_argv, session.cwd)
     return [
         s
         for s in merge_scopes(routed, flag_scopes)
@@ -1616,6 +1566,20 @@ async def handle_command(
             return _failed(cmd_str, 2, encode_text(f"{error}\n"))
 
     prepared: ParsedCommand | None = None
+    if (
+        not overrides_builtin_grammar
+        and cmd_name in ("cp", "mv")
+        and cmd_spec is not None
+    ):
+        # An attached -t has no operand for the shell to follow. Resolve
+        # the directory before routing so the transfer uses its mount.
+        prepared = parse_flags(parts[1:], cmd_spec, cmd_name, session.cwd)
+        path_scopes = prepared.paths
+        destination = prepared.flag_kwargs.get("target_directory")
+        if namespace.nodes and isinstance(destination, PathSpec):
+            prepared.flag_kwargs["target_directory"] = follow_paths(
+                namespace.session_links(session), [destination]
+            )[0]
     if not overrides_builtin_grammar and cmd_name in PROGRAM_FILE_COMMANDS:
         candidate = parse_flags(
             parts[1:],
@@ -1690,8 +1654,8 @@ async def handle_command(
                     program_error,
                     await exec_node(cmd_str, program_error, prepared.paths),
                 )
-            prepared = prepared._replace(
-                texts=program_texts, flag_kwargs=program_flags
+            prepared = replace(
+                prepared, texts=program_texts, flag_kwargs=program_flags
             )
 
     routing_scopes, flag_scopes = (

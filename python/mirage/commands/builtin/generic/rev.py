@@ -14,7 +14,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.render import format_fs_error
 from mirage.io.stream import close_quietly
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import CommandOutput, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import run_stream
 from mirage.shell.bytes import utf8_locale
@@ -62,16 +62,14 @@ async def _rev_output(
 
 async def rev_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stat: StatFn,
     stream: PolymorphicReadFn,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Run rev over resolved operands; mirrors revGeneric.
 
     Args:
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by rev.
         ctx (Context): Flags and stdin from the dispatcher.
         stat (StatFn): Bound stat called as ``stat(path)``.
         stream (PolymorphicReadFn): Bound reader called as

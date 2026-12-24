@@ -37,7 +37,6 @@ async def wc(
     resolved = await resolve_or_empty(files, paths)
     return await wc_generic(
         resolved,
-        list(texts),
         ctx,
         dir_aware_stream(files, ctx),
         (files.line_count if files.answers("line_count") else None),

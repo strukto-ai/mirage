@@ -36,7 +36,6 @@ async def rev(
     files.read_operands(resolved, stops=True)
     return await rev_generic(
         resolved,
-        list(texts),
         ctx,
         dir_aware_stat(files, ctx),
         files.read,

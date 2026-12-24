@@ -1,5 +1,5 @@
 {
- "baseline": 688,
+ "baseline": 686,
  "modules": {
   "commands/cli/types": {
    "typescript_only": {
@@ -185,11 +185,6 @@
     "runWithDeadline": "Python runs monty on worker processes it kills at a deadline; a TypeScript host that runs it on its own thread (an edge isolate) fires no timer while a run holds that thread, so the run is handed the deadline it runs under, or a cap if sooner, as monty's own limit.",
     "boundDeadline": "Python runs monty on worker processes it kills at a deadline; a TypeScript host that runs it on its own thread (an edge isolate) fires no timer while a run holds that thread, so the run is handed the deadline it runs under, or a cap if sooner, as monty's own limit.",
     "settledWithin": "Python waits with asyncio.wait and its timeout; a Promise has no such wait."
-   }
-  },
-  "commands/builtin/generic/diff": {
-   "python_only": {
-    "_output": "Python wraps the stored output in an OutputStream in a helper; TypeScript builds it where it returns."
    }
   },
   "commands/builtin/generic/tree": {
@@ -1442,8 +1437,8 @@
   },
   "commands/builtin/generic/ls": {
    "python_only": {
-    "LINE_WIDTH": "The default of a Python keyword parameter and dataclass field; the TypeScript scan always passes the width.",
-    "TAB_SIZE": "The default of a Python keyword parameter and dataclass field; the TypeScript scan always passes the tab stops."
+    "LINE_WIDTH": "The default of a Python dataclass field. The TypeScript scan always passes the width.",
+    "TAB_SIZE": "The default of a Python dataclass field. The TypeScript scan always passes the tab stops."
    },
    "typescript_only": {
     "versionSortConfig": "The version-sort configuration is read once: Python's _version_sort carries functools.cache, and TypeScript keeps the value in this binding.",
@@ -2315,11 +2310,6 @@
   "commands/cli/functions/types": {
    "python_only": {
     "Unstated": "The sentinel for a default that states no JSON value: Python needs one because None is JSON's null, where TypeScript has undefined."
-   }
-  },
-  "commands/builtin/generic/tail/types": {
-   "typescript_only": {
-    "FollowFlags": "The follow options as one interface, which TailFlags.following holds and the polling loop takes alone; Python's TailFlags holds them flat."
    }
   }
  }

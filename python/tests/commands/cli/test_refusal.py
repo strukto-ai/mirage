@@ -44,30 +44,6 @@ from mirage.workspace.executor.command.types import ParsedCommand
 ARGPARSE_MESSAGE = b"gws gmail: unrecognized option '--nosuch'\n"
 
 
-def _parsed(invalid: list[str]) -> ParsedCommand:
-    """A parse result carrying the given invalid options.
-
-    Args:
-        invalid (list[str]): offending tokens as the flat parser
-            reports them.
-    """
-    return ParsedCommand(
-        flag_kwargs={},
-        paths=[],
-        texts=(),
-        warnings=[],
-        invalid_options=invalid,
-        ambiguous_options=[],
-        option_error_kinds=[],
-        needs_value_options=[],
-        invalid_value_options=[],
-        ambiguous_value_options=[],
-        invalid_int_options=[],
-        invalid_float_options=[],
-        missing_required_options=[],
-    )
-
-
 SPEC = CommandSpec(
     arguments=(
         Argument("-q", "--quiet", action="store_true", help="be quiet"),
@@ -103,13 +79,8 @@ USAGE = (
 )
 
 
-def _parsed_with(**fields) -> ParsedCommand:
-    """A parse result with the given fields set over an empty one.
-
-    Args:
-        **fields: the ParsedCommand fields to set.
-    """
-    return _parsed([])._replace(**fields)
+def _refused(**fields) -> ParsedCommand:
+    return ParsedCommand(paths=[], texts=[], flag_kwargs={}, **fields)
 
 
 # parse-options' layout, pinned against git 2.47.3: synopsis lines, then
@@ -157,7 +128,7 @@ def test_git_option_refusal_words_it_as_parse_options_does(word, streams):
 # with the `no-` it was matched under, puts the usage after it on stderr
 # and exits 129 (git 2.56.0; 2.50.1 put the usage on stdout).
 def test_git_words_an_ambiguous_abbreviation_its_own_way():
-    parsed = _parsed_with(
+    parsed = _refused(
         ambiguous_options=[("--no-m=x", ("--no-merged", "--no-move"))],
         option_error_kinds=["ambiguous"],
     )
@@ -173,18 +144,14 @@ def test_git_words_an_ambiguous_abbreviation_its_own_way():
 
 # The usage `-h` asks for is help: stdout and exit 0 (git 2.56.0).
 def test_git_answers_dash_h_with_the_usage_and_exit_zero():
-    parsed = _parsed_with(
-        invalid_options=["-h"], option_error_kinds=["invalid"]
-    )
+    parsed = _refused(invalid_options=["-h"], option_error_kinds=["invalid"])
     assert leaf_refusal(
         UsageStyle.GIT, ARGPARSE_MESSAGE, parsed, "rm", SPEC
     ) == (b"", 0, USAGE.encode())
 
 
 def test_git_names_a_short_cluster_letter_the_parser_reports_bare():
-    parsed = _parsed_with(
-        invalid_options=["Z"], option_error_kinds=["invalid"]
-    )
+    parsed = _refused(invalid_options=["Z"], option_error_kinds=["invalid"])
     msg, code, shown = leaf_refusal(
         UsageStyle.GIT, ARGPARSE_MESSAGE, parsed, "rm", SPEC
     )
@@ -203,7 +170,7 @@ def test_git_names_a_short_cluster_letter_the_parser_reports_bare():
     ],
 )
 def test_git_words_a_missing_value_on_one_line(needy, line):
-    parsed = _parsed_with(
+    parsed = _refused(
         needs_value_options=[needy], option_error_kinds=["needs_value"]
     )
     assert leaf_refusal(
@@ -214,7 +181,7 @@ def test_git_words_a_missing_value_on_one_line(needy, line):
 def test_the_default_style_is_left_exactly_as_it_was():
     # Every other installed CLI has to keep argparse's shape and its
     # exit 2: an installed name is not a GNU tool with a pinned exit.
-    parsed = _parsed_with(
+    parsed = _refused(
         invalid_options=["--nosuch"], option_error_kinds=["invalid"]
     )
     assert leaf_refusal(
@@ -226,7 +193,7 @@ def test_git_keeps_the_argparse_wording_for_errors_it_shares():
     # A refusal git has no wording of its own for keeps the spec
     # machinery's message, and only the exit code moves.
     assert leaf_refusal(
-        UsageStyle.GIT, ARGPARSE_MESSAGE, _parsed([]), "rm", SPEC
+        UsageStyle.GIT, ARGPARSE_MESSAGE, _refused(), "rm", SPEC
     ) == (ARGPARSE_MESSAGE, 129, None)
 
 
@@ -667,7 +634,7 @@ def test_clap_value_refusal_places_operands_by_the_whole_line(argv, usage):
 
 def test_clap_exits_two_like_argparse_but_for_its_own_reason():
     assert leaf_refusal(
-        UsageStyle.CLAP, ARGPARSE_MESSAGE, _parsed([]), "rm", SPEC
+        UsageStyle.CLAP, ARGPARSE_MESSAGE, _refused(), "rm", SPEC
     ) == (ARGPARSE_MESSAGE, 2, None)
 
 
@@ -825,7 +792,7 @@ def test_a_clap_operand_typed_without_its_double_dash_is_refused():
 
 def test_commander_words_a_short_option_left_without_its_value():
     spec = CommandSpec(arguments=(Argument("-d", "--depth", metavar="n"),))
-    parsed = _parsed_with(
+    parsed = _refused(
         needs_value_options=["d"], option_error_kinds=["needs_value"]
     )
     assert leaf_refusal(
@@ -847,7 +814,7 @@ def test_commander_keeps_the_argparse_wording_it_has_none_of_its_own_for(
     assert leaf_refusal(
         UsageStyle.COMMANDER,
         ARGPARSE_MESSAGE,
-        _parsed_with(**fields),
+        _refused(**fields),
         "crawl",
         spec,
     ) == (ARGPARSE_MESSAGE, 2, None)
@@ -858,7 +825,7 @@ def test_a_poppler_leaf_answers_a_bad_option_with_its_help_and_exit_99():
     assert leaf_refusal(
         UsageStyle.POPPLER,
         ARGPARSE_MESSAGE,
-        _parsed([]),
+        _refused(),
         "",
         spec,
         "pdftotext",

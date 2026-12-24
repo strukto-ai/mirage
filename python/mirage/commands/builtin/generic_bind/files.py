@@ -1452,8 +1452,12 @@ async def _stream_refusing_dirs(
     files: CommandFiles, ctx: Context, path: PathSpec
 ) -> AsyncIterator[bytes]:
     await _stat_refusing_dirs(files, ctx, path)
-    async for chunk in files.read(path):
-        yield chunk
+    source = files.read(path)
+    try:
+        async for chunk in source:
+            yield chunk
+    finally:
+        await close_quietly(source)
 
 
 def dir_aware_stream(files: CommandFiles, ctx: Context) -> ReadStreamFn:
@@ -1490,9 +1494,7 @@ async def resolve_or_empty(
         files (CommandFiles): the command's files.
         paths (Sequence[PathSpec]): Raw path operands (may hold globs).
     """
-    if paths:
-        return await files.resolve_glob(list(paths))
-    return []
+    return await files.resolve_glob(paths) if paths else []
 
 
 def refuse_reveal(

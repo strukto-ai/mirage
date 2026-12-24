@@ -54,11 +54,9 @@ const CANNOT_OPEN = 'cannot open {quoted} for reading: {strerror}'
 // failed instead of printing `<cmd>: <name>: <strerror>`. An entry is
 // [opening, reading]: the line for a name the command could not open, and
 // for one it opened that then refused the read (READ_FAILURES). null keeps
-// the plain line for that step, which is also the choice wherever the
-// reference line drops the name (`base64: read error`, `fmt: read error`):
-// mirage words a step that way only while it still says which operand
-// failed. `{quoted}` is the name always quoted, `{shown}` quoted only when it
-// needs it, `{bare}` as typed. Measured on debian:stable-slim, a directory
+// the plain line for that step. `{quoted}` is the name always quoted,
+// `{shown}` quoted only when it needs it, `{bare}` as typed. Measured on
+// debian:stable-slim, a directory
 // read on tmpfs: overlayfs answers a directory's read with EINVAL, so a tac
 // there says `read error: Invalid argument`. Mirrors Python's
 // FAILURE_WORDING.
@@ -183,6 +181,7 @@ const VETS_EMPTY_NAMES: ReadonlySet<string> = new Set(['du', 'wc'])
 function stepWording(cmdName: string, label: string, code: string | undefined): string | null {
   const wording = FAILURE_WORDING.get(cmdName)
   if (wording === undefined || (label === '-' && !WORDS_DASH.has(cmdName))) return null
+  if (cmdName === 'fmt' && code === 'EISDIR') return 'read error'
   return code !== undefined && READ_FAILURES.has(code) ? wording[1] : wording[0]
 }
 

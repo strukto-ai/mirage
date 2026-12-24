@@ -14,12 +14,13 @@
 
 import { stripSlash } from '../../../utils/slash.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { IOResult, materialize } from '../../../io/types.ts'
+import { materialize } from '../../../io/types.ts'
 import { ContentType, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../config.ts'
 import { efbig } from '../../../errors/fs.ts'
+import { resolveSource } from '../utils/stream.ts'
 import { catGeneric } from './cat.ts'
 
 const ENC = new TextEncoder()
@@ -46,7 +47,7 @@ function spec(path: string): PathSpec {
 }
 
 function ctx(): Context {
-  return { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/') } as Context
+  return { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/') }
 }
 
 async function* fileStream(path: string, pulled: string[]): AsyncIterable<Uint8Array> {
@@ -64,21 +65,18 @@ function statFn(p: PathSpec): Promise<FileStat> {
 describe('catGeneric multi-file streaming', () => {
   it('prints each file in order and leaves the cache to the dispatcher', async () => {
     const pulled: string[] = []
-    const result = await catGeneric([spec('/a.txt'), spec('/b.txt')], [], ctx(), statFn, (p) =>
+    const [stdout] = await catGeneric([spec('/a.txt'), spec('/b.txt')], ctx(), statFn, (p) =>
       fileStream(p.virtual, pulled),
     )
-    expect(result).not.toBeNull()
-    const [stdout] = result ?? [null, new IOResult()]
     expect(DEC.decode(await materialize(stdout))).toBe('a1\na2\na3\nb1\nb2\n')
   })
 
   it('does not pull the second file when the consumer stops early', async () => {
     const pulled: string[] = []
-    const result = await catGeneric([spec('/a.txt'), spec('/b.txt')], [], ctx(), statFn, (p) =>
+    const [stdout] = await catGeneric([spec('/a.txt'), spec('/b.txt')], ctx(), statFn, (p) =>
       fileStream(p.virtual, pulled),
     )
-    const [stdout] = result ?? [null]
-    const iter = (stdout as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+    const iter = resolveSource(stdout)[Symbol.asyncIterator]()
     const first = await iter.next()
     expect(first.done).toBe(false)
     expect(DEC.decode(first.value as Uint8Array)).toBe('a1\na2\na3\n')
@@ -96,9 +94,8 @@ describe('catGeneric without display flags', () => {
         yield ENC.encode(chunk)
       }
     }
-    const result = await catGeneric([spec('/a.txt')], [], ctx(), statFn, () => chunks())
-    const [stdout] = result ?? [null]
-    const iter = (stdout as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+    const [stdout] = await catGeneric([spec('/a.txt')], ctx(), statFn, () => chunks())
+    const iter = resolveSource(stdout)[Symbol.asyncIterator]()
     const first = await iter.next()
     expect(DEC.decode(first.value as Uint8Array)).toBe('hel')
     expect(pulled).toEqual(['hel'])
@@ -115,7 +112,7 @@ describe('catGeneric per-operand read failure', () => {
     // A table past its mount's read cap stats fine and refuses the rest of
     // the read; GNU cat keeps what it printed, reports the operand and goes
     // on to the next.
-    const result = await catGeneric([spec('/a.txt'), spec('/b.txt')], [], ctx(), statFn, (p) =>
+    const [stdout, io] = await catGeneric([spec('/a.txt'), spec('/b.txt')], ctx(), statFn, (p) =>
       p.virtual === '/a.txt'
         ? (async function* () {
             await Promise.resolve()
@@ -124,7 +121,6 @@ describe('catGeneric per-operand read failure', () => {
           })()
         : fileStream(p.virtual, []),
     )
-    const [stdout, io] = result ?? [null, new IOResult()]
     expect(DEC.decode(await materialize(stdout))).toBe('a1\nb1\nb2\n')
     expect(DEC.decode(await materialize(io.stderr))).toBe('cat: /a.txt: File too large\n')
     expect(io.exitCode).toBe(1)
@@ -133,18 +129,12 @@ describe('catGeneric per-operand read failure', () => {
 
 describe('displayLines flags', () => {
   async function run(text: string, flags: Record<string, boolean>): Promise<string> {
-    const result = await catGeneric(
-      [spec('/a.txt')],
-      [],
-      { ...ctx(), flags } as Context,
-      statFn,
-      () =>
-        (async function* () {
-          await Promise.resolve()
-          yield ENC.encode(text)
-        })(),
+    const [stdout] = await catGeneric([spec('/a.txt')], { ...ctx(), flags }, statFn, () =>
+      (async function* () {
+        await Promise.resolve()
+        yield ENC.encode(text)
+      })(),
     )
-    const [stdout] = result ?? [null]
     return DEC.decode(await materialize(stdout))
   }
 
@@ -165,14 +155,12 @@ describe('displayLines flags', () => {
     }
     const abort = new AbortController()
     const flags = { number: true }
-    const result = await catGeneric(
+    const [stdout] = await catGeneric(
       [],
-      [],
-      { ...ctx(), flags, stdin: ready(), signal: abort.signal } as Context,
+      { ...ctx(), flags, stdin: ready(), signal: abort.signal },
       statFn,
       () => ready(),
     )
-    const [stdout] = result ?? [null]
     const timer = setTimeout(() => {
       abort.abort()
     }, 5)
@@ -187,14 +175,12 @@ describe('displayLines flags', () => {
   // stalls must still lose to the abort, and its late line must not print.
   it('ends a stalled pull at the abort', async () => {
     const abort = new AbortController()
-    const result = await catGeneric(
+    const [stdout] = await catGeneric(
       [],
-      [],
-      { ...ctx(), flags: { number: true }, stdin: stalled(), signal: abort.signal } as Context,
+      { ...ctx(), flags: { number: true }, stdin: stalled(), signal: abort.signal },
       statFn,
       () => stalled(),
     )
-    const [stdout] = result ?? [null]
     const start = performance.now()
     const timer = setTimeout(() => {
       abort.abort()
@@ -210,9 +196,9 @@ describe('displayLines flags', () => {
 
 it('stats each operand once while retaining its stream', async () => {
   const stat = vi.fn(statFn)
-  const [stdout] = (await catGeneric([spec('/a.txt'), spec('/b.txt')], [], ctx(), stat, (p) =>
+  const [stdout] = await catGeneric([spec('/a.txt'), spec('/b.txt')], ctx(), stat, (p) =>
     fileStream(p.virtual, []),
-  )) ?? [null]
+  )
   expect(DEC.decode(await materialize(stdout))).toBe('a1\na2\na3\nb1\nb2\n')
   expect(stat).toHaveBeenCalledTimes(2)
 })

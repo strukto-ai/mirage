@@ -80,7 +80,7 @@ async def find_walk(
     """
     return await find_generic(
         resolved,
-        list(texts),
+        texts,
         ctx,
         readdir=files.readdir,
         stat=files.stat,

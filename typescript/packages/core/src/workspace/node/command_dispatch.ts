@@ -15,6 +15,8 @@
 import { crossingReason } from '../../core/machine/place.ts'
 import type { PipeWriter } from '../frame.ts'
 import { shellVoice } from '../../shell/voice.ts'
+import { Relay } from '../../commands/builtin/general/interpreter.ts'
+import { checkMemory } from '../../io/memory.ts'
 import { guardIO } from '../../commands/builtin/utils/limit.ts'
 import { isSearchCommand } from '../../commands/spec/builtins.ts'
 import { missingProgram, type RedirectResult } from '../../context/session_context.ts'
@@ -1022,6 +1024,7 @@ async function runArgv(
     // policies bind in the same window, whether or not a gate judged the
     // line, so the command tier's policy guard can fire preVfs for the
     // backend I/O a handler performs.
+    let forwarded: Uint8Array[] | undefined
     const run = async (nested: ExecuteFn = executeFn) => {
       const routedDeps = {
         ...deps,
@@ -1046,6 +1049,22 @@ async function runArgv(
               configPins([name, ...argv.args], session, registry, unplaced)),
         )
         if (crossed !== null) return crossed
+        // find sends -exec diagnostics to the live sink in order.
+        // Keep them for the policies without replaying them on io.
+        if (watched && output !== undefined && name === 'find' && command.target.kind === 'mount') {
+          const chunks: Uint8Array[] = []
+          forwarded = chunks
+          let held = 0
+          routedDeps.sink = new Relay(
+            (chunk) => output.emit(Channel.STDOUT, chunk),
+            (chunk) => {
+              held += chunk.byteLength
+              checkMemory(held)
+              chunks.push(chunk)
+              return output.emit(Channel.STDERR, chunk)
+            },
+          )
+        }
         return await runResolved(
           routedDeps,
           recurse,
@@ -1174,6 +1193,7 @@ async function runArgv(
         early.every((byte, i) => late[i] === byte)
       )
         node.stderr = concat([node.stderr, late.subarray(early.byteLength), ...said])
+      if (forwarded?.length) node.stderr = concat([...forwarded, node.stderr])
       if (!judging) return
       const ctx = gated.ctx
       const stderr = await materialize(io.stderr)
@@ -1183,7 +1203,9 @@ async function runArgv(
         {
           ...ctx,
           exitCode: io.exitCode,
-          stderr: new TextDecoder().decode(concat([stderr, ...(io.stderrPieces ?? [])])),
+          stderr: new TextDecoder().decode(
+            forwarded?.length ? node.stderr : concat([stderr, ...said]),
+          ),
           records: mine.map((r) => r.toDict()),
         },
         claimant,

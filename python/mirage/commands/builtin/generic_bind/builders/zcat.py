@@ -13,7 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.base import Accessor
-from mirage.commands.builtin.generic.zcat import facts, zcat_generic
+from mirage.commands.builtin.generic.gzip import (
+    gzip_generic,
+    parse_flags,
+    zcat_facts,
+)
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
@@ -33,14 +37,16 @@ async def zcat(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
-    return await zcat_generic(
+    return await gzip_generic(
+        parse_flags(ctx.flags, "zcat"),
         resolved,
-        list(texts),
         ctx,
-        files.stat,
-        dir_aware_stream(files, ctx),
-        files.readdir,
+        read_bytes=dir_aware_stream(files, ctx),
+        stat=files.stat,
+        readdir=files.readdir,
     )
 
 
-BUILDER = GenericCommand("zcat", zcat, read=True, streams=True, facts=facts)
+BUILDER = GenericCommand(
+    "zcat", zcat, read=True, streams=True, facts=zcat_facts
+)

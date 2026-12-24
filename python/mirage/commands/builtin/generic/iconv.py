@@ -13,7 +13,7 @@ from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.fs import fs_strerror
 from mirage.io.async_line_iterator import AsyncLineIterator
 from mirage.io.spool import ByteSpool
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import CommandOutput, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import merge_output, open_stream
 from mirage.shell.bytes import byte_view, encode_text, from_byte_view
@@ -22,11 +22,10 @@ from mirage.types import LineFacts, PathSpec, PolymorphicReadFn
 
 async def iconv_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     read_stream: PolymorphicReadFn,
     write_bytes: Callable[..., Awaitable[None]],
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Convert each operand in order through mirage-rs's iconv, as glibc
     2.41 converts.
 
@@ -35,7 +34,6 @@ async def iconv_generic(
 
     Args:
         paths (list[PathSpec]): input operands, empty for stdin.
-        texts (list[str]): unused.
         ctx (Context): flags and stdin.
         read_stream (PolymorphicReadFn): reads one operand.
         write_bytes (Callable[..., Awaitable[None]]): writes ``-o``.

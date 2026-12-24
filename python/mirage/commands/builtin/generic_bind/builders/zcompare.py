@@ -35,7 +35,7 @@ def _comparer(command: str) -> CommandFn:
         resolved = await files.resolve_glob(paths)
         return await zcompare_generic(
             resolved,
-            list(texts),
+            texts,
             ctx,
             dir_aware_stream(files, ctx),
             files.stat,

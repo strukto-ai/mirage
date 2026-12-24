@@ -959,7 +959,7 @@ async def tar_generic(
 ) -> tuple[ByteSource | None, IOResult]:
     return await tar(
         paths,
-        list(texts),
+        texts,
         parsed,
         stream=stream,
         stat=stat,

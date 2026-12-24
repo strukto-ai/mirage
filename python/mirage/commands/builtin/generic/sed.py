@@ -401,7 +401,7 @@ async def sed_generic(
     operands = list(paths)
     if flag_script:
         # With -e/-f the positional operand is a file, not the script.
-        operands = _positional_as_paths(list(texts), ctx.cwd) + operands
+        operands = _positional_as_paths(texts, ctx.cwd) + operands
     if operands and resolve_glob is not None:
         operands = await resolve_glob(operands)
     if (

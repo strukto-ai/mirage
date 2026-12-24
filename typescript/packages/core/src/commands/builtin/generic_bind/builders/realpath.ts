@@ -17,9 +17,9 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles } from '../files.ts'
 
-const realpath: CommandFn = async (_accessor, paths, texts, ctx) => {
+const realpath: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
-  return realpathGeneric(await files.resolveGlob(paths), texts, ctx, files.stat)
+  return realpathGeneric(await files.resolveGlob(paths), ctx, files.stat)
 }
 
 export const BUILDER: GenericCommand = {

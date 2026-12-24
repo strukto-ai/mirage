@@ -50,7 +50,6 @@ def _base64(program: CommandName) -> CommandFn:
         return await base64_generic(
             parsed,
             resolved,
-            list(texts),
             ctx,
             files.read,
             dir_aware_stat(files, ctx),

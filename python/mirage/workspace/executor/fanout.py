@@ -52,7 +52,6 @@ from mirage.workspace.mount import (
     MountEntry,
     MountRegistry,
 )
-from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
 
@@ -65,11 +64,9 @@ _COMPOSED = _TRAVERSAL_CMDS | {"ls", "dir", "vdir", "grep", "rg"}
 
 
 def requires_file_scopes(
-    registry: MountRegistry, files: Files | None, name: str, virtual: str
+    registry: MountRegistry, files: Files, name: str, virtual: str
 ) -> bool:
     """Whether a directory's visible owner can route by filetype."""
-    if files is None:
-        return False
     reader = reader_of(files)
     owner = reader.mount_of(virtual) if reader.visible(virtual) else None
     if owner is None:
@@ -83,7 +80,7 @@ async def _own_part(
     registry: MountRegistry,
     dispatch: DispatchFn,
     cwd: str,
-    vfs: Files | None,
+    vfs: Files,
     follow: FollowOperands | None,
     cmd_name: str,
     paths: list[PathSpec],
@@ -102,7 +99,7 @@ async def _own_part(
         registry (MountRegistry): Registry holding the mount table.
         dispatch (DispatchFn): Workspace operation dispatcher.
         cwd (str): Session working directory.
-        vfs (Files | None): Name-plane facts.
+        vfs (Files): Name-plane facts.
         follow (FollowOperands | None): The line's operand resolution,
             which the walk's globs take.
         cmd_name (str): find or du.
@@ -165,16 +162,16 @@ async def _fan_out_traversal(
     registry: MountRegistry,
     primary_mount: MountEntry,
     cwd: str,
-    cmd_str: str,
     stdin: ByteSource | None,
-    vfs: Files | None = None,
-    session_view: SessionView | None = None,
-    dispatch: DispatchFn | None = None,
-    native: RunSingle | None = None,
+    *,
+    vfs: Files,
+    session_view: SessionView,
+    dispatch: DispatchFn,
+    native: RunSingle,
     follow: FollowOperands | None = None,
     find: FindExpr | None = None,
     operand_origin: OperandOrigin | None = None,
-) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
+) -> CrossResult:
     """Compose a traversal over the mounts inside its operands.
 
     Each mount's own command answers for its part: find and du from
@@ -190,19 +187,16 @@ async def _fan_out_traversal(
         registry (MountRegistry): Registry holding the mount table.
         primary_mount (MountEntry): The mount serving the operands.
         cwd (str): Session working directory.
-        cmd_str (str): The command as typed, for the execution record.
         stdin (ByteSource | None): Standard input for the command.
-        vfs (Files | None): Name-plane facts.
-        session_view (SessionView | None): The session view.
-        dispatch (DispatchFn | None): Workspace operation dispatcher.
-        native (RunSingle | None): Single-mount runner each mount's part
+        vfs (Files): Name-plane facts.
+        session_view (SessionView): The session view.
+        dispatch (DispatchFn): Workspace operation dispatcher.
+        native (RunSingle): Single-mount runner each mount's part
             of the walk runs on.
         follow (FollowOperands | None): The line's operand resolution,
             which a walk through the dispatcher's globs take.
         find (FindExpr | None): find's parsed expression.
     """
-    if dispatch is None or native is None:
-        raise ValueError("traversal requires dispatcher and native execution")
     part = functools.partial(
         _own_part, native, registry, dispatch, cwd, vfs, follow
     )
@@ -232,7 +226,7 @@ async def _fan_out_traversal(
                 stdin,
                 nested=True,
                 follow=follow,
-                env=None if session_view is None else session_view.snapshot(),
+                env=session_view.snapshot(),
             )
         else:
             stdout, io = await handle_cross_mount(
@@ -289,23 +283,15 @@ async def _fan_out_traversal(
                 if path_visible(vis, "/" + m.prefix.strip("/"))
             )
     io.producer = Producer(command=cmd_name, prefixes=tuple(sorted(prefixes)))
-    return (
-        stdout,
-        io,
-        ExecutionNode(
-            command=cmd_str,
-            exit_code=io.exit_code,
-            stderr=await io.materialize_stderr(),
-        ),
-    )
+    return stdout, io
 
 
 async def run_with_fanout(
     run_single: RunSingle,
     registry: MountRegistry,
     cwd: str,
-    vfs: Files | None,
-    session_view: SessionView | None,
+    vfs: Files,
+    session_view: SessionView,
     cmd_name: str,
     paths: list[PathSpec],
     texts: list[str],
@@ -313,12 +299,12 @@ async def run_with_fanout(
     *,
     stdin: ByteSource | None = None,
     resolve_hint: PathSpec | None = None,
-    dispatch: DispatchFn | None = None,
+    dispatch: DispatchFn,
     follow: FollowOperands | None = None,
     find: FindExpr | None = None,
     words: Sequence[str | PathSpec],
     walk_root: str | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CrossResult:
     """One operand's native run, fanned out over the mounts nested in it.
 
     A line whose operands span mounts runs once per operand on the
@@ -334,10 +320,10 @@ async def run_with_fanout(
         run_single (RunSingle): the executor's single-mount runner.
         registry (MountRegistry): registry holding the mount table.
         cwd (str): session working directory.
-        vfs (Files | None): the name plane's facts, offered
+        vfs (Files): the name plane's facts, offered
             whole to the sub-runs.
-        session_view (SessionView | None): The session profile rendered by ls.
-        dispatch (DispatchFn | None): Operations for a unified rg walk.
+        session_view (SessionView): The session profile rendered by ls.
+        dispatch (DispatchFn): Workspace operation dispatcher.
         cmd_name (str): command name.
         paths (list[PathSpec]): this operand, as a one-element list.
         texts (list[str]): positional text operands.
@@ -355,7 +341,7 @@ async def run_with_fanout(
             of a cross-mount search carries on.
     """
     if not _should_fan_out(cmd_name, paths, words, cwd, registry, vfs):
-        if cmd_name in _TRAVERSAL_CMDS and dispatch is not None:
+        if cmd_name in _TRAVERSAL_CMDS:
             return await _own_part(
                 run_single,
                 registry,
@@ -396,7 +382,7 @@ async def run_with_fanout(
             resolve_hint=resolve_hint,
             walk_root=walk_root,
         )
-    stdout, io, _ = await _fan_out_traversal(
+    return await _fan_out_traversal(
         cmd_name,
         paths,
         texts,
@@ -404,7 +390,6 @@ async def run_with_fanout(
         registry,
         mount,
         cwd,
-        cmd_name,
         stdin,
         vfs=vfs,
         session_view=session_view,
@@ -413,4 +398,3 @@ async def run_with_fanout(
         follow=follow,
         find=find,
     )
-    return stdout, io

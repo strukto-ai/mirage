@@ -21,10 +21,10 @@ from mirage.workspace import Workspace
 from tests.commands.builtin.conftest import TrackedSource as _Tracked
 
 
-async def _head_generic(paths, texts, ctx, *args, **kwargs):
+async def _head_generic(paths, ctx, *args, **kwargs):
     parsed = parse_flags(ctx.flags)
     assert isinstance(parsed, HeadFlags)
-    return await head_generic(parsed, paths, texts, ctx, *args, **kwargs)
+    return await head_generic(parsed, paths, ctx, *args, **kwargs)
 
 
 async def _drain(gen):
@@ -204,7 +204,6 @@ async def test_head_uses_a_range_for_a_bounded_prefix(
 
     out, io = await _head_generic(
         [PathSpec.from_str_path("/t")],
-        [],
         Context(flags=flags),
         stat,
         _counted_reads(data, reads),
@@ -247,7 +246,6 @@ async def test_head_asks_first_lines_for_a_line_count(flags, asked):
 
     out, io = await _head_generic(
         [PathSpec.from_str_path("/t")],
-        [],
         Context(flags=flags),
         _file_stat,
         _counted_reads(b"x\ny\nz\n", reads),
@@ -268,7 +266,6 @@ async def test_head_reads_a_file_first_lines_leaves_to_the_read():
 
     out, _ = await _head_generic(
         [PathSpec.from_str_path("/t")],
-        [],
         Context(flags={"lines": "2"}),
         _file_stat,
         _counted_reads(b"x\ny\nz\n", reads),
@@ -285,7 +282,6 @@ async def test_head_reads_standard_input_without_first_lines():
 
     out, io = await _head_generic(
         [PathSpec.from_str_path("-")],
-        [],
         Context(flags={"lines": "1"}, stdin=b"in\nmore\n"),
         _file_stat,
         _counted_reads(b"", []),
@@ -299,7 +295,6 @@ async def test_head_reads_standard_input_without_first_lines():
 async def test_head_reports_a_failed_operand_and_prints_the_next():
     out, io = await _head_generic(
         [PathSpec.from_str_path("/big"), PathSpec.from_str_path("/small")],
-        [],
         Context(flags={"lines": "1"}),
         _file_stat,
         _counted_reads(b"", []),
@@ -328,7 +323,6 @@ async def test_head_prints_no_header_for_an_operand_it_may_not_open(
 ):
     out, io = await _head_generic(
         [PathSpec.from_str_path(name) for name in names],
-        [],
         Context(flags={"lines": "1"}),
         _file_stat,
         _counted_reads(b"", []),
@@ -362,7 +356,6 @@ async def test_head_v_keeps_one_failure_when_the_reader_stops_at_the_header(
 ):
     out, io = await _head_generic(
         [PathSpec.from_str_path(name)],
-        [],
         Context(flags={"lines": "1", "verbose": True}),
         _file_stat,
         _counted_reads(b"", []),

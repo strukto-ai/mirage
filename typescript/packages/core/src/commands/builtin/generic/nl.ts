@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import { IOResult, type CommandOutput, materialize, type ByteSource } from '../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { chainOutput, closeStream, openStream, type OpenStream } from '../../../rs/stream.ts'
 import { byteView, utf8Locale } from '../../../shell/bytes.ts'
@@ -98,7 +98,7 @@ export function nlGeneric(
   paths: PathSpec[],
   ctx: Context,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
-): CommandFnResult {
+): CommandOutput {
   stream = stdinStream(stream, ctx.stdin)
   const parsed = parseFlags(ctx.flags)
   const config = {

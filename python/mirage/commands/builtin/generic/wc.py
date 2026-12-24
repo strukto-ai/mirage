@@ -32,7 +32,13 @@ from mirage.errors.fs import fs_strerror, is_unopened
 from mirage.errors.render import ZERO_LENGTH_NAME, fs_error_line
 from mirage.errors.types import BadDescriptorError
 from mirage.io.async_line_iterator import SharedInput
-from mirage.io.types import ByteSource, IOResult, PathRecord, SizedInput
+from mirage.io.types import (
+    ByteSource,
+    CommandOutput,
+    IOResult,
+    PathRecord,
+    SizedInput,
+)
 from mirage.rs.stream import open_stream, reduce_stream
 from mirage.shell.bytes import (
     byte_view,
@@ -683,14 +689,13 @@ async def _listed(
 
 async def wc_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stream: PolymorphicReadFn,
     line_count: Callable[[PathSpec], Awaitable[int | None]] | None = None,
     size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
     stat_size: Callable[[PathSpec], Awaitable[int | None]] | None = None,
     read_many: Callable[..., Awaitable[None]] | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Run wc over resolved operands, GNU semantics; mirrors wcGeneric.
 
     The wiring resolves globs and binds the backend reader (usually the
@@ -704,7 +709,6 @@ async def wc_generic(
 
     Args:
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by wc.
         ctx (Context): Flags and stdin from the dispatcher.
         stream (PolymorphicReadFn): Bound reader called as
             ``stream(path)``.

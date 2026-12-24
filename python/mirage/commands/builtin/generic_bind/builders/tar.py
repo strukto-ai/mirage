@@ -125,7 +125,7 @@ async def tar(
         return await tar_generic(
             parsed,
             resolved,
-            list(texts),
+            texts,
             ctx,
             _windowed(prim["read_stream"], files),
             prim["stat"],
@@ -138,7 +138,7 @@ async def tar(
     return await tar_generic(
         parsed,
         resolved,
-        list(texts),
+        texts,
         ctx,
         normalized_read(files.read),
         files.stat,

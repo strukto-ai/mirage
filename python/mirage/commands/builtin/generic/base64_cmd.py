@@ -13,7 +13,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandName, FlagValue
 from mirage.commands.spec.usage import extra_operand_error
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import CommandOutput, IOResult
 from mirage.rs import StreamRefusal, run_stream
 from mirage.rs.scan import refused, scan
 from mirage.types import JsonValue, PathSpec, ReadStreamFn, StatFn
@@ -95,11 +95,10 @@ def parse_flags(
 async def base64_generic(
     parsed: Base64Flags,
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     read_stream: ReadStreamFn,
     stat: StatFn,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Run base64 or base32 (``parsed.program``) over its one operand, GNU
     semantics; mirrors base64Generic.
 
@@ -110,7 +109,6 @@ async def base64_generic(
     Args:
         parsed (Base64Flags): the options, read before the operands were.
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by base64.
         ctx (Context): Flags and stdin from the dispatcher.
         read_stream (ReadStreamFn): Bound reader called as
             ``read_stream(path)``.

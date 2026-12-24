@@ -46,7 +46,6 @@ async def cat(
     await files.read_many(resolved)
     return await cat_generic(
         resolved,
-        list(texts),
         ctx,
         dir_aware_stat(files, ctx),
         files.read,

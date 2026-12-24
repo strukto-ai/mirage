@@ -14,7 +14,7 @@
 
 import { runTextCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import type { IOResult } from '../../io/types.ts'
+import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { MountMode, PathSpec } from '../../types.ts'
 import type { Context } from '../../commands/config.ts'
@@ -199,12 +199,12 @@ describe('mktemp names and routing', () => {
 // GNU creates exclusively and tries another name, so a taken name is never
 // written over. Mirrors test_phase_r_paths.py.
 describe('mktemp never reuses a taken name', () => {
-  const ctx = { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/data') } as Context
+  const ctx: Context = { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/data') }
 
   it('draws again when a name is taken', async () => {
     const probed: string[] = []
     const written: string[] = []
-    const result = await mktempGeneric(
+    const [out, io] = await mktempGeneric(
       ['x.XXX'],
       ctx,
       () => Promise.reject(new Error('a file create makes no directory')),
@@ -217,12 +217,11 @@ describe('mktemp never reuses a taken name', () => {
         return Promise.resolve(probed.length === 1)
       },
     )
-    const [out, io] = result as [Uint8Array, IOResult]
     expect(io.exitCode).toBe(0)
     expect(probed.length).toBe(2)
     expect(probed[0]).not.toBe(probed[1])
     expect(written).toEqual([probed[1]])
-    expect(DEC.decode(out)).toBe(`${(probed[1] ?? '').slice('/data/'.length)}\n`)
+    expect(DEC.decode(await materialize(out))).toBe(`${(probed[1] ?? '').slice('/data/'.length)}\n`)
   })
 
   it('gives up when every name is taken', async () => {
@@ -231,10 +230,11 @@ describe('mktemp never reuses a taken name', () => {
       written.push(p.virtual)
       return Promise.resolve()
     }
-    const result = await mktempGeneric(['x.XXX'], ctx, record, record, () => Promise.resolve(true))
-    const [out, io] = result as [Uint8Array | null, IOResult]
+    const [out, io] = await mktempGeneric(['x.XXX'], ctx, record, record, () =>
+      Promise.resolve(true),
+    )
     expect([out, io.exitCode, written]).toEqual([null, 1, []])
-    expect(DEC.decode(io.stderr as Uint8Array)).toBe(
+    expect(await io.stderrStr()).toBe(
       "mktemp: failed to create file via template 'x.XXX': File exists\n",
     )
   })

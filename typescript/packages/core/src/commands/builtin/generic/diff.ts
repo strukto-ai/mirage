@@ -16,7 +16,7 @@ import { chunks } from '../../../io/cooperative.ts'
 import { MemoryExhausted, PipeClosed } from '../../../io/errors.ts'
 import { OutputStream, closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { DiffPool } from '../../../rs/diff_pool.ts'
-import type { DiffComputer, DiffMode, PairResult } from '../../../rs/diff_types.ts'
+import type { DiffComputer, DiffOptions, PairResult } from '../../../rs/diff_types.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { byteView, fromByteView, utf8Locale } from '../../../shell/bytes.ts'
 import { refused } from '../../../rs/scan.ts'
@@ -72,29 +72,12 @@ const DEC = new TextDecoder('utf-8', { fatal: false })
  * and how lines are written; patterns and widths are spelled one character
  * per byte, as the engine reads them. Mirrors Python's DiffFlags. */
 export interface DiffFlags {
-  readonly mode: DiffMode
-  readonly ignoreCase: boolean
-  readonly ignoreAllSpace: boolean
-  readonly ignoreSpaceChange: boolean
-  readonly ignoreTabExpansion: boolean
-  readonly ignoreTrailingSpace: boolean
-  readonly stripTrailingCr: boolean
-  readonly ignoreBlankLines: boolean
-  readonly ignoreLines: readonly string[]
-  readonly functionLines: readonly string[]
-  readonly showCFunction: boolean
-  readonly expandTabs: boolean
-  readonly initialTab: boolean
-  readonly widths: readonly string[]
-  readonly suppressCommon: boolean
-  readonly leftColumn: boolean
-  readonly text: boolean
+  /** Every pair shares these options. Its own operands determine labels and headers. */
+  readonly options: Omit<
+    { [K in keyof DiffOptions]: Readonly<DiffOptions[K]> },
+    'old_label' | 'new_label' | 'old_header' | 'new_header'
+  >
   readonly labels: readonly string[]
-  readonly utf8: boolean
-  readonly context: number
-  readonly brief: boolean
-  /** -d searches every line against every other, however many there are. */
-  readonly minimal: boolean
   readonly recursive: boolean
   /** -N reads a file missing on either side as empty. */
   readonly newFile: boolean
@@ -110,12 +93,6 @@ export interface DiffFlags {
   readonly startingFile: string | null
   /** --ignore-file-name-case pairs names that differ only by case. */
   readonly ignoreNameCase: boolean
-  /** The columns between tab stops. */
-  readonly tabSize: number
-  /** A merged output's old, new and unchanged line formats. */
-  readonly lineFormats: readonly [string, string, string]
-  /** Its old, new, unchanged and changed group formats. */
-  readonly groupFormats: readonly [string, string, string, string]
   /** --no-dereference compares a link as itself: by the path it holds. */
   readonly noDereference: boolean
   /** --from-file compares it with each operand, --to-file each with it. */
@@ -163,13 +140,10 @@ const WORDS: readonly string[] = ['from_file', 'to_file']
 /** What the typed options settle: the output style, the context, the tab
  * stops, and a merged output's line and group formats. Mirrors Python's
  * `_Settled`. */
-interface Settled {
-  readonly mode: DiffMode
-  readonly context: number
-  readonly tab_size: number
-  readonly line_formats: readonly [string, string, string]
-  readonly group_formats: readonly [string, string, string, string]
-}
+type Settled = Pick<
+  DiffFlags['options'],
+  'mode' | 'context' | 'tab_size' | 'line_formats' | 'group_formats'
+>
 
 // Each value the options were typed with, in order, null for a bare long
 // one. Mirrors Python's `_typed`.
@@ -399,28 +373,33 @@ export function parseFlags(bag: Record<string, FlagValue>, utf8 = false): DiffFl
   }
   const [exclude, excludeFrom, ignoreNameCase] = excludes(fl)
   return {
-    mode: settled.mode,
-    ignoreCase: fl.asBool('ignore_case'),
-    ignoreAllSpace: fl.asBool('ignore_all_space'),
-    ignoreSpaceChange: fl.asBool('ignore_space_change'),
-    ignoreTabExpansion: fl.asBool('ignore_tab_expansion'),
-    ignoreTrailingSpace: fl.asBool('ignore_trailing_space'),
-    stripTrailingCr: fl.asBool('strip_trailing_cr'),
-    ignoreBlankLines: fl.asBool('ignore_blank_lines'),
-    ignoreLines: ignoreLines.map((text) => byteView(text)),
-    functionLines: functionLines.map((text) => byteView(text)),
-    showCFunction: fl.asBool('show_c_function'),
-    expandTabs: fl.asBool('expand_tabs'),
-    initialTab: fl.asBool('initial_tab'),
-    widths: widths.map((text) => byteView(text)),
-    suppressCommon: fl.asBool('suppress_common_lines'),
-    leftColumn: fl.asBool('left_column'),
-    text: fl.asBool('text'),
+    options: {
+      mode: settled.mode,
+      context: settled.context,
+      ignore_case: fl.asBool('ignore_case'),
+      ignore_all_space: fl.asBool('ignore_all_space'),
+      ignore_space_change: fl.asBool('ignore_space_change'),
+      ignore_tab_expansion: fl.asBool('ignore_tab_expansion'),
+      ignore_trailing_space: fl.asBool('ignore_trailing_space'),
+      strip_trailing_cr: fl.asBool('strip_trailing_cr'),
+      ignore_blank_lines: fl.asBool('ignore_blank_lines'),
+      ignore_lines: ignoreLines.map((text) => byteView(text)),
+      function_lines: functionLines.map((text) => byteView(text)),
+      show_c_function: fl.asBool('show_c_function'),
+      expand_tabs: fl.asBool('expand_tabs'),
+      initial_tab: fl.asBool('initial_tab'),
+      widths: widths.map((text) => byteView(text)),
+      suppress_common: fl.asBool('suppress_common_lines'),
+      left_column: fl.asBool('left_column'),
+      text: fl.asBool('text'),
+      brief: fl.asBool('brief'),
+      minimal: fl.asBool('minimal'),
+      utf8,
+      tab_size: settled.tab_size,
+      line_formats: settled.line_formats,
+      group_formats: settled.group_formats,
+    },
     labels: fl.asList('label'),
-    utf8,
-    context: settled.context,
-    brief: fl.asBool('brief'),
-    minimal: fl.asBool('minimal'),
     recursive: fl.asBool('recursive'),
     newFile,
     newFirst: newFile || fl.asBool('unidirectional_new_file'),
@@ -429,9 +408,6 @@ export function parseFlags(bag: Record<string, FlagValue>, utf8 = false): DiffFl
     excludeFrom,
     startingFile: fl.asList('starting_file')[0] ?? null,
     ignoreNameCase,
-    tabSize: settled.tab_size,
-    lineFormats: settled.line_formats,
-    groupFormats: settled.group_formats,
     noDereference: fl.asBool('no_dereference'),
     fromFile,
     toFile,
@@ -528,7 +504,7 @@ export function quoteHeaderName(name: string): string {
 // namespace shows; the epoch for a side -N reads as absent; and the present
 // moment for standard input, as POSIX asks and diffutils does.
 async function headerTime(walk: Walk, path: PathSpec, absent: boolean): Promise<string> {
-  const layout = walk.flags.mode === 'context' ? contextTime : fullIsoTime
+  const layout = walk.flags.options.mode === 'context' ? contextTime : fullIsoTime
   if (absent) return layout(null, walk.zone)
   if (isStdin(path)) return layout(systemDate().toISOString(), walk.zone)
   const info =
@@ -643,18 +619,18 @@ async function sizesDiffer(
   paths: readonly [PathSpec, PathSpec],
   absent: Absent,
 ): Promise<boolean> {
-  const flags = walk.flags
+  const { options } = walk.flags
   const sizeOf = walk.sizeOf
   if (
     sizeOf === null ||
-    flags.ignoreCase ||
-    flags.ignoreAllSpace ||
-    flags.ignoreSpaceChange ||
-    flags.ignoreTabExpansion ||
-    flags.ignoreTrailingSpace ||
-    flags.stripTrailingCr ||
-    flags.ignoreBlankLines ||
-    flags.ignoreLines.length > 0
+    options.ignore_case ||
+    options.ignore_all_space ||
+    options.ignore_space_change ||
+    options.ignore_tab_expansion ||
+    options.ignore_trailing_space ||
+    options.strip_trailing_cr ||
+    options.ignore_blank_lines ||
+    options.ignore_lines.length > 0
   )
     return false
   const sizes: number[] = []
@@ -707,11 +683,11 @@ function side(walk: Walk, path: PathSpec, absent: boolean): ByteSource {
  * unless its unchanged group format is empty, or is `%=` over an empty
  * unchanged line format. Mirrors Python's `_shows_common`.
  */
-function showsCommon(flags: DiffFlags): boolean {
-  if (flags.mode === 'sides') return !flags.suppressCommon
-  if (flags.mode !== 'merged') return false
-  const group = flags.groupFormats[2]
-  const line = flags.lineFormats[2]
+function showsCommon(options: DiffFlags['options']): boolean {
+  if (options.mode === 'sides') return !options.suppress_common
+  if (options.mode !== 'merged') return false
+  const group = options.group_formats[2]
+  const line = options.line_formats[2]
   return group !== '' && (group !== '%=' || line !== '')
 }
 
@@ -721,68 +697,52 @@ async function diffPair(
   path2: PathSpec,
   absent: Absent = PRESENT,
 ): Promise<PairResult> {
-  const flags = walk.flags
+  const { options, labels, identical } = walk.flags
   const name1 = labelled(walk, path1, 0)
   const name2 = labelled(walk, path2, 1)
-  const headed = flags.mode === 'unified' || flags.mode === 'context'
+  const headed = options.mode === 'unified' || options.mode === 'context'
   const headers: string[] = []
   const sides: readonly (readonly [PathSpec, boolean])[] = [
     [path1, absent[0]],
     [path2, absent[1]],
   ]
   for (const [side, [path, gone]] of sides.entries()) {
-    const label = flags.labels[side]
+    const label = labels[side]
     if (!headed) headers.push('')
     else if (label !== undefined) headers.push(label)
     else headers.push(`${quoteHeaderName(path.rawPath)}\t${await headerTime(walk, path, gone)}`)
   }
   // Two names for one file are one file, which GNU never reads.
-  const same = !absent[0] && !absent[1] && sameFile(walk.real, path1, path2) && !showsCommon(flags)
+  const same =
+    !absent[0] && !absent[1] && sameFile(walk.real, path1, path2) && !showsCommon(options)
   const result: PairResult = same
     ? { outcome: 'equal', output: [], status: 0, stderr: [] }
-    : flags.brief && (await sizesDiffer(walk, [path1, path2], absent))
+    : options.brief && (await sizesDiffer(walk, [path1, path2], absent))
       ? { outcome: 'different', output: [], status: 1, stderr: [] }
       : await walk.computer.compare(
           {
-            mode: flags.mode,
-            context: flags.context,
-            ignore_case: flags.ignoreCase,
-            ignore_all_space: flags.ignoreAllSpace,
-            ignore_space_change: flags.ignoreSpaceChange,
-            ignore_tab_expansion: flags.ignoreTabExpansion,
-            ignore_trailing_space: flags.ignoreTrailingSpace,
-            strip_trailing_cr: flags.stripTrailingCr,
-            ignore_blank_lines: flags.ignoreBlankLines,
-            ignore_lines: [...flags.ignoreLines],
-            function_lines: [...flags.functionLines],
-            show_c_function: flags.showCFunction,
-            expand_tabs: flags.expandTabs,
-            initial_tab: flags.initialTab,
-            widths: [...flags.widths],
-            suppress_common: flags.suppressCommon,
-            left_column: flags.leftColumn,
-            text: flags.text,
-            brief: flags.brief,
-            minimal: flags.minimal,
-            utf8: flags.utf8,
+            ...options,
+            // The worker owns mutable arrays. Keep them private to this pair.
+            ignore_lines: [...options.ignore_lines],
+            function_lines: [...options.function_lines],
+            widths: [...options.widths],
+            line_formats: [...options.line_formats],
+            group_formats: [...options.group_formats],
             old_label: name1,
             new_label: name2,
             old_header: headers[0] ?? '',
             new_header: headers[1] ?? '',
-            tab_size: flags.tabSize,
-            line_formats: [...flags.lineFormats],
-            group_formats: [...flags.groupFormats],
           },
           () => side(walk, path1, absent[0]),
           () => side(walk, path2, absent[1]),
           walk.signal,
         )
-  if (result.outcome === 'equal' && flags.identical && result.status === 0)
+  if (result.outcome === 'equal' && identical && result.status === 0)
     return {
       ...result,
       output: [...result.output, ENC.encode(`Files ${name1} and ${name2} are identical\n`)],
     }
-  if (result.outcome === 'different' && flags.brief && result.status === 1)
+  if (result.outcome === 'different' && options.brief && result.status === 1)
     return {
       ...result,
       output: [ENC.encode(`Files ${name1} and ${name2} differ\n`)],
@@ -995,6 +955,7 @@ async function* diffDirs(
   start: string | null = null,
 ): Nested<boolean> {
   const flags = walk.flags
+  const { options } = flags
   const real = walk.real
   const opened: readonly [readonly string[], readonly string[]] =
     real === null
@@ -1075,8 +1036,8 @@ async function* diffDirs(
       // Side by side shows an equal pair's common lines too, so its header
       // comes with every pair the lines are not suppressed for.
       if (
-        !flags.brief &&
-        (pair.outcome === 'different' || (flags.mode === 'sides' && !flags.suppressCommon))
+        !options.brief &&
+        (pair.outcome === 'different' || (options.mode === 'sides' && !options.suppress_common))
       )
         parts.push(
           ENC.encode(
@@ -1199,18 +1160,19 @@ export async function diffGeneric(
       }
       // Two stdin sides are one file, which diff reads only to show its
       // lines as common.
-      readStdin = readStdin || dashes.length === 1 || (dashes.length === 2 && showsCommon(each))
-      let output: ByteSource | null
+      readStdin =
+        readStdin || dashes.length === 1 || (dashes.length === 2 && showsCommon(each.options))
+      let part: ByteSource | null
       let io: IOResult
       try {
-        ;[output, io] = await compare(each, pair, shared, read, readdir, backendStat, sizeOf)
+        ;[part, io] = await compare(each, pair, shared, read, readdir, backendStat, sizeOf)
       } catch (err) {
         if (!(err instanceof Fatal)) throw err
         errors.push(err.stderr)
         status = 2
         break
       }
-      if (output !== null) parts.push(output)
+      if (part !== null) parts.push(part)
       if (io.stderr !== null) errors.push(await materialize(io.stderr))
       status = Math.max(status, io.exitCode)
     }
@@ -1218,10 +1180,7 @@ export async function diffGeneric(
     await closeParts(parts)
     throw error
   }
-  return [
-    new OutputStream(outputChunks(parts), () => closeParts(parts)),
-    new IOResult({ exitCode: status, stderr: concat(errors) }),
-  ]
+  return [output(parts), new IOResult({ exitCode: status, stderr: concat(errors) })]
 }
 
 async function compare(
@@ -1241,7 +1200,7 @@ async function compare(
   if (first === undefined || second === undefined) return [null, new IOResult()]
   const both = isStdin(first) && isStdin(second)
   // Both name the one stdin, which GNU sees as the same file.
-  if (both && !showsCommon(flags)) return [null, new IOResult()]
+  if (both && !showsCommon(flags.options)) return [null, new IOResult()]
   const p0 = stdinDirectory(first, ctx.stdin)
   const p1 = stdinDirectory(second, ctx.stdin)
   const stream = stdinStream(read, ctx.stdin)
@@ -1251,7 +1210,7 @@ async function compare(
   let operands: readonly [PathSpec, PathSpec] = [p0, p1]
   const links = linksOf(ctx)
   const trouble: Uint8Array[] = []
-  let output: readonly ByteSource[] | undefined
+  let parts: readonly ByteSource[]
   let differ = false
   const owned = ctx.diff === undefined ? new DiffPool() : undefined
   const computer = ctx.diff ?? owned
@@ -1366,26 +1325,31 @@ async function compare(
       return [mismatch(walk, a, b, [kindName(rowA), kindName(rowB)]), new IOResult({ exitCode: 1 })]
     // One directory under two names holds what it holds: GNU neither lists
     // nor reads it, a merged format's too.
-    if (directories && !absent[0] && !absent[1] && sameFile(walk.real, a, b) && !showsCommon(flags))
+    if (
+      directories &&
+      !absent[0] &&
+      !absent[1] &&
+      sameFile(walk.real, a, b) &&
+      !showsCommon(flags.options)
+    )
       return [null, new IOResult()]
-    if (directories && flags.mode === 'merged')
+    if (directories && flags.options.mode === 'merged')
       throw new Fatal(ENC.encode('diff: -D option not supported with directories\n'))
     if (directories) {
       for (const [side, path] of [a, b].entries())
         if (flags.recursive && !absent[side]) await beforeFullWalk(dispatchOf(ctx), path, 'diff', 2)
-      const parts: ByteSource[] = []
-      output = parts
+      const entries: ByteSource[] = []
       try {
-        const walked = diffDirs(walk, parts, a, b, absent, [[], []], flags.startingFile)
+        const walked = diffDirs(walk, entries, a, b, absent, [[], []], flags.startingFile)
         for await (const changed of depthFirst(walked)) differ ||= changed
       } catch (err) {
-        await closeParts(parts)
+        await closeParts(entries)
         throw err
       }
-    }
-    if (output === undefined) {
+      parts = entries
+    } else {
       const pair = await diffPair(walk, a, b, absent)
-      output = pair.output
+      parts = pair.output
       differ = pair.outcome === 'different'
       for (const chunk of pair.stderr) trouble.push(chunk)
       if (pair.status === 2 && pair.stderr.length === 0)
@@ -1430,10 +1394,13 @@ async function compare(
   } finally {
     await owned?.close()
   }
-  const held = output
-  const out: ByteSource = new OutputStream(outputChunks(held), () => closeParts(held))
+  const out = output(parts)
   if (trouble.length > 0) return [out, new IOResult({ exitCode: 2, stderr: concat(trouble) })]
   return [out, new IOResult({ exitCode: differ ? 1 : 0 })]
+}
+
+function output(parts: readonly ByteSource[]): OutputStream {
+  return new OutputStream(outputChunks(parts), () => closeParts(parts))
 }
 
 async function* outputChunks(parts: readonly ByteSource[]): AsyncGenerator<Uint8Array> {

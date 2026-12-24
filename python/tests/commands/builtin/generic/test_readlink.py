@@ -17,14 +17,14 @@ def _spec(original: str, prefix: str = "") -> PathSpec:
 
 @pytest.mark.asyncio
 async def test_readlink_simple():
-    out, _ = await readlink_generic([_spec("/a/b")], [], Context())
+    out, _ = await readlink_generic([_spec("/a/b")], Context())
     assert out == b"/a/b\n"
 
 
 @pytest.mark.asyncio
 async def test_readlink_with_prefix():
     out, _ = await readlink_generic(
-        [_spec("/mnt/b", prefix="/mnt")], [], Context()
+        [_spec("/mnt/b", prefix="/mnt")], Context()
     )
     assert out == b"/mnt/b\n"
 
@@ -32,7 +32,7 @@ async def test_readlink_with_prefix():
 @pytest.mark.asyncio
 async def test_readlink_normalize_with_f():
     out, _ = await readlink_generic(
-        [_spec("/a/./b")], [], Context(flags={"canonicalize": True})
+        [_spec("/a/./b")], Context(flags={"canonicalize": True})
     )
     assert out == b"/a/b\n"
 
@@ -40,7 +40,7 @@ async def test_readlink_normalize_with_f():
 @pytest.mark.asyncio
 async def test_readlink_missing_operand():
     with pytest.raises(ValueError, match="missing operand"):
-        await readlink_generic([], [], Context())
+        await readlink_generic([], Context())
 
 
 def test_readlink_f_with_and_without_a_newline(env):

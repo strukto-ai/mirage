@@ -17,14 +17,14 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { READ_FAILURES } from '../../../errors/constants.ts'
 import { fsStrerror, isFsError } from '../../../errors/fs.ts'
 import { AsyncLineIterator } from '../../../io/async_line_iterator.ts'
-import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import { IOResult, type CommandOutput, materialize, type ByteSource } from '../../../io/types.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { closeStream, mergeOutput, openStream } from '../../../rs/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { byteView, encodeText, fromByteView } from '../../../shell/bytes.ts'
 import { LineFacts, type PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { neverOpened, stdinStream } from '../utils/stream.ts'
 
 /**
@@ -38,7 +38,7 @@ export async function iconvGeneric(
   ctx: Context,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
   write: (p: PathSpec, data: ByteSource) => Promise<void>,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   const fl = new FlagView(ctx.flags, specOf('iconv'))
   if (fl.asBool('list')) {
     const list = await openStream('iconv', { list: true })

@@ -238,13 +238,15 @@ it('runs each operand in turn, or stdin without one', async () => {
     ),
   ).toEqual(new Uint8Array())
   expect(seen).toEqual([new Uint8Array()])
-  const stream = async function* (): AsyncIterable<Uint8Array> {
+  const stream = async function* (path: PathSpec): AsyncIterable<Uint8Array> {
     await Promise.resolve()
+    if (path.virtual === '/gone') throw enoent(path)
     yield new TextEncoder().encode('a\n')
   }
   const line = 'cat: /gone: No such file or directory\n'
-  const out = perOperand([line, spec('/a')], stream, null, io, 'cat', each)
+  const out = perOperand([spec('/gone'), spec('/a')], stream, null, io, 'cat', each)
   expect(new TextDecoder().decode(await materialize(out))).toBe('a\n')
+  expect(io.exitCode).toBe(1)
   expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(line)
 })
 

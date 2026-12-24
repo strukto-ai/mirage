@@ -14,9 +14,9 @@
 
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
-import { IOResult } from '../../../io/types.ts'
+import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { resolveSource, stdinStat, stdinStream } from '../utils/stream.ts'
 import { splitReadable } from '../utils/operands.ts'
 import { extraOperandError } from '../../spec/usage.ts'
@@ -100,7 +100,7 @@ export async function base64Generic(
   ctx: Context,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
   stat: (p: PathSpec) => Promise<FileStat>,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   stream = stdinStream(stream, ctx.stdin)
   if (paths.length > 1) throw extraOperandError(parsed.program, paths[1]?.rawPath ?? '')
   if (paths.length === 1) {

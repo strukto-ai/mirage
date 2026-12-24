@@ -19,14 +19,18 @@ from types import SimpleNamespace
 import pytest
 
 from mirage.commands.builtin.generic.decompress import input_info
-from mirage.commands.builtin.generic.gzip import extract_level
-from mirage.commands.builtin.generic.gzip import gzip as compress_inputs
+from mirage.commands.builtin.generic.gzip import (
+    GzipFlags,
+    gzip_generic,
+    parse_flags,
+)
+from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
-from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.workspace.executor.command.flags import parse_flags
+from mirage.workspace.executor.command.flags import parse_flags as parse_argv
+from mirage.workspace.files import Files
 from tests.fixtures.compression import check_case, compression_cases
 
 
@@ -74,27 +78,19 @@ async def _link_target(virtual):
     return FileStat(name="secret", type=FileType.FILE, mode=0o100600)
 
 
-def _level(argv: list[str]) -> int:
-    parsed = parse_flags(argv, SPECS["gzip"], "gzip", "/")
-    return extract_level(FlagView(parsed.flag_kwargs, spec=SPECS["gzip"]))
-
-
 @pytest.mark.parametrize(
     "argv,level",
     [
         *(([f"-{digit}"], digit) for digit in range(1, 10)),
         ([], zlib.Z_DEFAULT_COMPRESSION),
         (["-1", "-9"], 9),
+        (["-9", "-1"], 1),
     ],
 )
 def test_the_digit_flags_select_the_level(argv: list[str], level: int):
-    """-1..-9 each select their own level, -1 included; none keeps zlib's.
-
-    ``-1`` is the one digit the parser disambiguates (``args_1``), so a
-    bag read by the bare digit missed it and silently compressed at
-    zlib's default. Of several, the highest digit wins.
-    """
-    assert _level(argv) == level
+    """The last digit selects the level. Without one, keep zlib's default."""
+    parsed = parse_argv(argv, SPECS["gzip"], "gzip", "/")
+    assert parse_flags(parsed.flag_kwargs, "gzip").level == level
 
 
 @pytest.mark.asyncio
@@ -126,8 +122,10 @@ async def test_compression_skips_suffixed_streams_and_reports_late_errors(
     async def unlink(path):
         removed.append(path.virtual)
 
-    _, io = await compress_inputs(
+    _, io = await gzip_generic(
+        GzipFlags(),
         [PathSpec.from_str_path(name), PathSpec.from_str_path("/good")],
+        Context(),
         read_bytes=read,
         write_bytes=write,
         unlink=unlink,
@@ -159,14 +157,15 @@ async def test_compression_stores_the_input_time_and_keeps_its_attributes():
         attrs.append((path.virtual, fields))
 
     for named in (None, False):
-        _, io = await compress_inputs(
+        _, io = await gzip_generic(
+            GzipFlags(named=named),
             [PathSpec.from_str_path("/f")],
+            Context(),
             read_bytes=_hello,
             write_bytes=write,
             unlink=_no_unlink,
             stat=_dated_input,
             set_attrs=set_attrs,
-            named=named,
         )
         assert io.exit_code == 0
         header = writes["/f.gz"][:10]
@@ -193,13 +192,14 @@ async def _dated(modified: str, *, taken: bool = False, **options):
             raise FileNotFoundError(path.virtual)
         return FileStat(name="f", type=FileType.FILE, modified=modified)
 
-    body, io = await compress_inputs(
+    body, io = await gzip_generic(
+        GzipFlags(**options),
         [PathSpec.from_str_path("/f")],
+        Context(),
         read_bytes=_hello,
         write_bytes=write,
         unlink=_no_unlink,
         stat=stat,
-        **options,
     )
     if body is not None:
         writes["/f.gz"] = await materialize(body)
@@ -259,15 +259,15 @@ async def test_recursion_asks_the_mount_before_touching_a_file():
         touched.append(path.virtual)
 
     with pytest.raises(UsageError) as refused:
-        await compress_inputs(
+        await gzip_generic(
+            GzipFlags(recursive=True),
             [PathSpec.from_str_path("/d")],
+            Context(vfs=Files(_refusing_walks, log_ops=False)),
             read_bytes=read,
             write_bytes=write,
             unlink=write,
             stat=_walked_stat,
             readdir=_two_files,
-            recursive=True,
-            dispatch=_refusing_walks,
         )
     assert str(refused.value).startswith("gzip: more than 1 files")
     assert touched == []

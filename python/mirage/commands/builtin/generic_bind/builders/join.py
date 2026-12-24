@@ -31,7 +31,6 @@ async def join(
     files = command_files(ctx, paths)
     return await join_generic(
         paths,
-        list(texts),
         ctx,
         files.resolve_glob,
         files.read,

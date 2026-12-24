@@ -80,7 +80,7 @@ _EMPTY = PathSpec(virtual="/data", directory="/", vfs_path="data", raw_path="")
         ("sed", _SUB, eisdir, f"read error on {_SUB}"),
         ("truncate", _SUB, eisdir, f"cannot open '{_SUB}' for writing"),
         ("stat", _SUB, eisdir, f"cannot statx '{_SUB}'"),
-        ("fmt", _SUB, eisdir, _SUB),
+        ("fmt", _FILE, efbig, _FILE),
         ("base64", _SUB, eisdir, _SUB),
         ("tac", _FILE, enotdir, f"failed to open '{_FILE}' for reading"),
         ("stat", _FILE, enotdir, f"cannot statx '{_FILE}'"),
@@ -91,9 +91,7 @@ _EMPTY = PathSpec(virtual="/data", directory="/", vfs_path="data", raw_path="")
 )
 def test_each_command_names_its_own_failed_step(cmd, operand, make, step):
     # The errno is the backend's; the step and the quoting are the
-    # command's. The reference fmt and base64 read lines name no operand,
-    # so those keep the plain one; an empty raw_path is the operand as
-    # typed, not the path it resolved to.
+    # command's. An empty raw_path is the operand as typed.
     exc = make(operand)
     line = fs_error_line(cmd, operand, exc)
     assert line == f"{cmd}: {step}: {exc.strerror}\n"

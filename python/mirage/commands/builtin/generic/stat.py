@@ -45,7 +45,7 @@ from mirage.errors.fs import enoent, fs_strerror
 from mirage.errors.render import fs_error_line
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import check_memory
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import ByteSource, CommandOutput, IOResult
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import byte_char, decode_text, encode_text
 from mirage.types import (
@@ -840,7 +840,7 @@ def _noted(
     notes: list[tuple[int, int, bytes]],
     printf: bool,
     failed: bool,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """The reports as output, each stderr line where it was said.
 
     Args:
@@ -887,7 +887,7 @@ async def _file_systems(
     probe: Callable[[PathSpec], Awaitable[FileStat]],
     statfs: StatfsFn | None,
     warnings: list[tuple[int, str]] | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Report the file system each operand is on, GNU ``stat -f``.
 
     The operand stat settles that a path exists first, so a missing one
@@ -964,7 +964,7 @@ async def stat(
     identity: Identity | None = None,
     statfs: StatfsFn | None = None,
     stdin: ByteSource | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Report file status, GNU stat semantics.
 
     An operand ``-`` reports what standard input is attached to, as
@@ -1111,17 +1111,15 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> StatFlags:
 
 async def stat_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stat_fn: StatFn,
     read_many: Callable[..., Awaitable[None]] | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Run stat over resolved operands, GNU semantics; mirrors
     statGeneric. Several operands ask for their stats together.
 
     Args:
         paths (list[PathSpec]): Glob-resolved operands.
-        texts (list[str]): Non-path words, unused by stat.
         ctx (Context): Flags and namespace facts from the dispatcher.
         stat_fn (StatFn): Bound stat called as ``stat_fn(path)``.
         read_many (Callable | None): offers the operands' stats together

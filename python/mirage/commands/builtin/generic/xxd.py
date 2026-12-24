@@ -547,7 +547,6 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> XxdFlags | IOResult:
 async def xxd_generic(
     parsed: XxdFlags,
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stream: ReadStreamFn,
     write_bytes: Callable[..., Awaitable[None]] | None = None,
@@ -569,7 +568,6 @@ async def xxd_generic(
             adds to every offset, and ``limit`` is -l, which ``-r``
             ignores.
         paths (list[PathSpec]): INFILE and OUTFILE, either one ``-``.
-        texts (list[str]): unused.
         ctx (Context): standard input.
         stream (ReadStreamFn): reads INFILE, and OUTFILE for ``-r`` when
             there is no ``pwrite_bytes``.

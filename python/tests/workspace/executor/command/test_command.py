@@ -22,12 +22,17 @@ from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import command
 from mirage.commands.spec import SPECS, Argument, CommandSpec
 from mirage.io.types import IOResult, materialize
-from mirage.types import MountMode
+from mirage.runtime.types import RouteDecision
+from mirage.runtime.workspace import WorkspaceRuntime
+from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.command.command import handle_command
-from mirage.workspace.executor.command.resolved import ResolvedCommand
+from mirage.workspace.executor.command.resolved import (
+    MountTarget,
+    ResolvedCommand,
+)
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.expand.argv import Argv
 from mirage.workspace.lookup.lookup import CliTarget
@@ -59,6 +64,47 @@ async def test_empty_argv_has_an_empty_successful_record():
     command = ResolvedCommand(Argv("", (), ()), Consumer.UNKNOWN)
     out, status, node = await _handle_bound(command, SessionState("test"))
     assert (out, status, node.command, node.exit_code) == (b"", 0, "", 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "starts, recorded, count",
+    [
+        (["/other"], ["/other"], 1),
+        (["/base"], [], 2),
+        (["/base", "/other"], ["/base", "/other"], 3),
+    ],
+)
+async def test_find_record_settles_after_the_last_batch(
+    starts, recorded, count
+):
+    ws = Workspace(
+        {"/base": RAMVFS(), "/base/inner": RAMVFS(), "/other": RAMVFS()}
+    )
+    try:
+        deps = ExecuteNodeDeps(
+            ws.dispatch, ws.registry, ws.namespace, ws.job_table, ws.shell
+        )
+        context = EvaluationContext(SessionState("test"))
+        context.frame.routing = RouteDecision(fallback=WorkspaceRuntime())
+        paths = tuple(PathSpec.from_str_path(name) for name in starts)
+        expr = ("-printf", r"\q", "-exec", "/base/missing", "{}", "+")
+        argv = Argv("find", (*starts, *expr), (*paths, *expr))
+        stdout, io, node = await handle_command(
+            deps,
+            partial(execute_node, deps),
+            ResolvedCommand(argv, MountTarget()),
+            context,
+        )
+        warning = b"find: warning: unrecognized escape `\\q'\n"
+        assert (node.exit_code, node.stderr) == (0, warning)
+        assert await materialize(stdout) == b"\\q" * count
+        assert node.exit_code == io.exit_code == 1
+        failure = b"find: '/base/missing': No such file or directory\n"
+        assert node.stderr == io.stderr == warning + failure
+        assert [p.virtual for p in node.paths] == recorded
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

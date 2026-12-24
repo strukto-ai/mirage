@@ -1780,6 +1780,42 @@
         "stdout": "",
         "stderr": "expand: tab size contains invalid character(s): '\\377'\n"
       }
+    },
+    {
+      "id": "expand_preserves_column_past_missing_operand",
+      "seq": 110000320,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '\\tX\\n' | expand -t 4 /data/one_byte.txt /data/expand-missing -",
+      "expect": {
+        "exit": 1,
+        "stdout": "x   X\n",
+        "stderr": "expand: /data/expand-missing: No such file or directory\n"
+      },
+      "flags": ["t"]
     }
   ]
 }

@@ -36,7 +36,7 @@ import {
   type ReaddirFn,
   type StatFn,
 } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import type { ChildMounts, LinkView, MountView, StatPath } from '../../../view/types.ts'
 import {
   STAT_FAILED_KEY,
@@ -1422,7 +1422,7 @@ function finish(
   warnings: readonly LsWarning[],
   notices: readonly string[],
   program = 'ls',
-): CommandFnResult {
+): [ByteSource, IOResult] {
   const exitCode = exitStatusFor(warnings)
   const leading = [...notices, ...warnings.map((w) => w.message)].map((line) =>
     spoken(line, program),
@@ -1445,11 +1445,18 @@ export async function lsGeneric(
   ctx: Context,
   readdir: ReaddirFn<[path: PathSpec, nofollow?: boolean, limit?: number]>,
   stat: StatFn,
-  statPath: StatPath | null = vfsStatPath(ctx.vfs) ?? null,
-  flags: LsFlags = parseFlags(new FlagView(ctx.flags, specOf('ls')), ctx.env),
-  program = 'ls',
-  batchStat: ((path: PathSpec) => Promise<FileStat | null>) | null = null,
-): Promise<CommandFnResult> {
+  {
+    program = 'ls',
+    flags = parseProgramFlags(new FlagView(ctx.flags, specOf('ls')), ctx.env ?? {}, program),
+    statPath = vfsStatPath(ctx.vfs) ?? null,
+    batchStat = null,
+  }: {
+    program?: string
+    flags?: LsFlags
+    statPath?: StatPath | null
+    batchStat?: ((path: PathSpec) => Promise<FileStat | null>) | null
+  } = {},
+): Promise<[ByteSource, IOResult]> {
   const targets: PathSpec[] =
     paths.length > 0
       ? paths

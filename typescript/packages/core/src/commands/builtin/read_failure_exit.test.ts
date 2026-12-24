@@ -74,6 +74,7 @@ const GNU_READ_EXIT: Record<string, [number, number]> = {
 // "read error" (see the python twin).
 const SILENT_HERE: ReadonlySet<string> = new Set(['zgrep x {p}'])
 const BARE_HERE: ReadonlyMap<string, string> = new Map([
+  ['fmt {p}', 'fmt: read error\n'],
   ['jq . {p}', 'jq: error: Is a directory\n'],
   ['join {p} {p}', 'join: read error: Is a directory\n'],
   ['iconv -f utf-8 -t utf-8 {p}', 'iconv: error while reading the input: Is a directory\n'],
@@ -102,7 +103,7 @@ describe('a read that fails answers like GNU', () => {
       expect(io.exitCode).toBe(missExit)
     })
 
-    const says = SILENT_HERE.has(template) ? 'is silent like GNU' : 'says Is a directory'
+    const says = SILENT_HERE.has(template) ? 'is silent like GNU' : 'reports a read failure'
     it(`${template}: directory ${says}`, async () => {
       const ws = await makeWs()
       const io = await ws.shell(template.replaceAll('{p}', '/ram/dir'))

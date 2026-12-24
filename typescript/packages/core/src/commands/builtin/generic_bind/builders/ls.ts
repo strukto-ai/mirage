@@ -33,7 +33,7 @@ import {
   treeWalk,
 } from '../../../../workspace/planner/walk.ts'
 import { MetadataFields, type FileStat, type PathSpec } from '../../../../types.ts'
-import type { CommandFn, CommandFnResult } from '../../../config.ts'
+import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 import { linksOf, mountsOf } from '../../utils/links.ts'
@@ -107,26 +107,21 @@ const listing =
       undefined,
       reads ?? undefined,
     )
-    let result: CommandFnResult
+    let result: Awaited<ReturnType<typeof lsGeneric>>
     try {
-      result = await lsGeneric(
-        resolved,
-        ctx,
-        readdir,
-        stat,
-        undefined,
+      result = await lsGeneric(resolved, ctx, readdir, stat, {
         flags,
         program,
-        files.batchStat,
-      )
+        batchStat: files.batchStat,
+      })
     } catch (error) {
       await reads?.close()
       throw error
     }
     const held = reads
-    if (held === null || result === null) return result
+    if (held === null) return result
     const [output, io] = result
-    if (output === null || output instanceof Uint8Array) {
+    if (output instanceof Uint8Array) {
       await held.close()
       return result
     }

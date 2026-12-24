@@ -17,7 +17,7 @@ import { IOResult, type ByteSource } from '../../../io/types.ts'
 import { closeQuietly } from '../../../io/stream.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import type { LinkView, MountView, StatPath } from '../../../view/types.ts'
-import type { FileStat, PathSpec, StatFn } from '../../../types.ts'
+import type { FileStat, PathSpec, ReadStreamFn, StatFn } from '../../../types.ts'
 import { FileType } from '../../../types.ts'
 import { eisdir, enoent, isDotWalkError, isFsError, isReadFailure } from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
@@ -421,24 +421,19 @@ export async function reportFsError(
 }
 
 /**
- * `each` over every operand in turn, or over stdin without one; a failed
- * operand's line (splitInOrder) is said where it stood. Mirrors Python's
- * per_operand.
+ * Apply `each` to each operand in turn, or to stdin without one.
+ * Report read failures when the stream reaches the affected operand.
  */
 export function perOperand(
-  paths: readonly (PathSpec | string)[],
-  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
+  paths: readonly PathSpec[],
+  stream: ReadStreamFn,
   stdin: ByteSource | null,
   io: IOResult,
   cmdName: string,
   each: (source: ByteSource) => AsyncIterable<Uint8Array>,
 ): AsyncIterable<Uint8Array> {
   if (paths.length === 0) return each(stdin ?? new Uint8Array())
-  return inOrder(
-    paths.map((p) => (typeof p === 'string' ? encodeText(p) : p)),
-    io,
-    (p) => each(reportedStream(stream(p), io, p, cmdName)),
-  )
+  return inOrder(paths, io, (p) => each(reportedStream(stream(p), io, p, cmdName)))
 }
 
 /**

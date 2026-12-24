@@ -43,7 +43,6 @@ async def head(
     return await head_generic(
         parsed,
         resolved,
-        list(texts),
         ctx,
         dir_aware_stat(files, ctx),
         files.read,

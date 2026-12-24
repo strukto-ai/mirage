@@ -12,7 +12,7 @@ from mirage.commands.spec.types import CommandName, FlagValue
 from mirage.commands.spec.usage import extra_operand_error
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import eexist, fs_strerror
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import CommandOutput, IOResult
 from mirage.types import LineFacts, PathSpec
 from mirage.utils.ids import IdSource, random_below
 
@@ -150,13 +150,12 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> MktempFlags:
 
 
 async def mktemp_generic(
-    paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
     mkdir_fn: Callable[..., Awaitable[None]],
     write_bytes_fn: Callable[..., Awaitable[None]],
     exists_fn: Callable[[PathSpec], Awaitable[bool]] | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Create a temporary file or directory and print its name.
 
     The create is one file or one directory, never a directory the line
@@ -172,7 +171,6 @@ async def mktemp_generic(
     ``ctx.ids``.
 
     Args:
-        paths (list[PathSpec]): unused; the template is a text operand.
         texts (list[str]): the template operand, if any.
         ctx (Context): flags, ``$TMPDIR``, cwd and the id source.
         mkdir_fn (Callable[..., Awaitable[None]]): creates one directory.

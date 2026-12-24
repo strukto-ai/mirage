@@ -19,7 +19,7 @@ import { FlagView, typedValues } from '../../../spec/flag_view.ts'
 import { REFUSED } from '../../../spec/constants.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { closeQuietly, counted, drain, OutputStream } from '../../../../io/stream.ts'
-import { IOResult, materialize, type ByteSource } from '../../../../io/types.ts'
+import { IOResult, type CommandOutput, materialize, type ByteSource } from '../../../../io/types.ts'
 import {
   FileType,
   PathSpec,
@@ -27,7 +27,7 @@ import {
   type ReadStreamFn,
   type StatFn,
 } from '../../../../types.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { Context } from '../../../config.ts'
 import { classify } from '../../../../errors/classify.ts'
 import { isFsError, isReadFailure, StaleReadError, strerrorOf } from '../../../../errors/fs.ts'
 import { shellQuoteAlways } from '../../../../utils/quote.ts'
@@ -413,10 +413,9 @@ async function* tailFile(
 export async function tailGeneric(
   parsed: TailFlags,
   paths: PathSpec[],
-  texts: string[],
   ctx: Context,
-  stream: ReadStreamFn,
   stat: StatFn,
+  stream: ReadStreamFn,
   readRange: ReadStreamFn<[PathSpec, number, number | null]> | null = null,
   lastLines?: (p: PathSpec, n: number) => Promise<Uint8Array | null>,
   followOp?: (
@@ -425,7 +424,7 @@ export async function tailGeneric(
     interval: number,
   ) => Promise<AsyncIterable<Uint8Array> | null>,
   sizeOf?: (p: PathSpec) => Promise<number | null>,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   stat = stdinStat(stat)
   // Only a seek needs a verified size.
   async function seekSize(path: PathSpec): Promise<number | null> {

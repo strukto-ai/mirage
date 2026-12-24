@@ -43,7 +43,6 @@ def test_rev_file(env):
 async def test_rev_keeps_input_failure_when_the_reader_closes():
     output, io = await rev_generic(
         [],
-        [],
         Context(stdin=b"ab\nA\xff", env={"LC_ALL": "C"}),
         AsyncMock(side_effect=AssertionError("unexpected stat")),
         Mock(side_effect=AssertionError("unexpected read")),
@@ -68,7 +67,6 @@ async def test_rev_stops_before_reading_later_metadata():
     )
     output, io = await rev_generic(
         [bad, unavailable],
-        [],
         Context(env={"LC_ALL": "C"}),
         stat,
         Mock(return_value=b"ab\nA\xff"),
