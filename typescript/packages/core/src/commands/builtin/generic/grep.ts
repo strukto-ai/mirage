@@ -421,14 +421,24 @@ export async function grepGeneric(
       null,
       readsStdin ? shared : null,
     )
+  const io = warning.byteLength > 0 ? new GrepResult({ stderr: warning }) : new GrepResult()
+  io.exitCode = 1
+  async function* warned(output: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array> {
+    // Said again as the output starts, so the warning comes first where both
+    // go to one stream.
+    const said = await materialize(io.stderr)
+    io.stderr = null
+    io.addStderr(said)
+    yield* output
+  }
   // The stream is released however the output ends, read or not.
-  const owned = (output: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array> =>
-    new OutputStream(output[Symbol.asyncIterator](), () => {
+  const owned = (output: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array> => {
+    const source = warning.byteLength > 0 ? warned(output) : output
+    return new OutputStream(source[Symbol.asyncIterator](), () => {
       searcher.close()
       return Promise.resolve()
     })
-  const io = warning.byteLength > 0 ? new GrepResult({ stderr: warning }) : new GrepResult()
-  io.exitCode = 1
+  }
   const first = paths[0]
   if (first === undefined) {
     try {

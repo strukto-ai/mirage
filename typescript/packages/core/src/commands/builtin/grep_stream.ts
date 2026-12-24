@@ -101,15 +101,11 @@ export async function openGrep(
   return [stream, stream.takeStderr()]
 }
 
-/** Record the input's status and any notice as soon as they change. Mirrors Python's settle. */
-function settle(stream: OpenStream, io: IOResult): Promise<void> | void {
+/** Record the input's status as soon as it changes, and keep any notice. Mirrors Python's settle. */
+function settle(stream: OpenStream, io: IOResult, notices: Uint8Array[]): void {
   io.exitCode = stream.status()
   const notice = stream.takeStderr()
-  if (notice.byteLength > 0) {
-    return materialize(io.stderr).then((previous) => {
-      io.stderr = concat([previous, notice])
-    })
-  }
+  if (notice.byteLength > 0) notices.push(notice)
 }
 
 /**
@@ -153,8 +149,9 @@ export function groupsOf(stream: OpenStream): [grouped: boolean, opened: boolean
  * Each chunk the backend serves is cut into probe-sized blocks, every one a
  * block of the binary-file probe. A back-reference search that needs more
  * than one call's steps leaves the stream busy, and the rest runs a bounded
- * step per `drain`, so an abort lands between steps. Mirrors Python's
- * stream_input.
+ * step per `drain`, so an abort lands between steps. The notice follows the
+ * lines the input printed, and lands even where a read fails or the reader
+ * stops early. Mirrors Python's stream_input.
  */
 export async function* streamInput(
   source: AsyncIterable<Uint8Array>,
@@ -178,47 +175,51 @@ export async function* streamInput(
   io.exitCode = 1
   let kept: Uint8Array[] | null = null
   let fed = 0
+  const notices: Uint8Array[] = []
   try {
-    // -m0 reads nothing.
-    if (!stream.done() || consumeAll) {
-      for await (const chunk of source) {
-        const pending = budget.run()
-        if (pending !== undefined) await pending
-        for (let offset = 0; offset < chunk.byteLength; offset += PROBE_BLOCK_BYTES) {
-          if ((offset > 0 || consumeAll) && stream.done()) {
-            kept?.push(chunk.slice(offset))
-            break
-          }
-          if (offset > 0) {
-            const next = budget.run()
-            if (next !== undefined) await next
-          }
-          const block =
-            chunk.byteLength <= PROBE_BLOCK_BYTES
-              ? chunk
-              : chunk.subarray(offset, offset + PROBE_BLOCK_BYTES)
-          const output = stream.feed(block)
-          const notice = settle(stream, io)
-          if (notice !== undefined) await notice
-          if (output.byteLength > 0) yield output
-          if (stream.busy()) {
-            for await (const part of drained(stream, budget, undefined, true)) {
-              await settle(stream, io)
-              if (part.byteLength > 0) yield part
+    try {
+      // -m0 reads nothing.
+      if (!stream.done() || consumeAll) {
+        for await (const chunk of source) {
+          const pending = budget.run()
+          if (pending !== undefined) await pending
+          for (let offset = 0; offset < chunk.byteLength; offset += PROBE_BLOCK_BYTES) {
+            if ((offset > 0 || consumeAll) && stream.done()) {
+              kept?.push(chunk.slice(offset))
+              break
             }
+            if (offset > 0) {
+              const next = budget.run()
+              if (next !== undefined) await next
+            }
+            const block =
+              chunk.byteLength <= PROBE_BLOCK_BYTES
+                ? chunk
+                : chunk.subarray(offset, offset + PROBE_BLOCK_BYTES)
+            const output = stream.feed(block)
+            settle(stream, io, notices)
+            if (output.byteLength > 0) yield output
+            if (stream.busy()) {
+              for await (const part of drained(stream, budget, undefined, true)) {
+                settle(stream, io, notices)
+                if (part.byteLength > 0) yield part
+              }
+            }
+            if (shared !== null) kept = pastPosition(stream, kept, block, fed)
+            fed += block.byteLength
           }
-          if (shared !== null) kept = pastPosition(stream, kept, block, fed)
-          fed += block.byteLength
+          if (stream.done() && !consumeAll) break
         }
-        if (stream.done() && !consumeAll) break
       }
+    } finally {
+      if (shared !== null && kept !== null) shared.lines.unread(concat(kept))
+      await closeQuietly(source)
+    }
+    for await (const part of drained(stream, budget, stream.finish(), true)) {
+      settle(stream, io, notices)
+      if (part.byteLength > 0) yield part
     }
   } finally {
-    if (shared !== null && kept !== null) shared.lines.unread(concat(kept))
-    await closeQuietly(source)
-  }
-  for await (const part of drained(stream, budget, stream.finish(), true)) {
-    await settle(stream, io)
-    if (part.byteLength > 0) yield part
+    if (notices.length > 0) io.stderr = concat([await materialize(io.stderr), ...notices])
   }
 }

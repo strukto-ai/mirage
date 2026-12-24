@@ -123,7 +123,8 @@ async def stream_input(
     a block of the binary-file probe. A back-reference search that needs
     more than one call's steps leaves the stream busy, and the rest runs
     a bounded step per ``drain``, so a timeout or cancellation lands
-    between steps.
+    between steps. The notice follows the lines the input printed, and
+    lands even where a read fails or the reader stops early.
 
     Args:
         source (AsyncIterator[bytes]): the input's bytes.
@@ -152,45 +153,50 @@ async def stream_input(
     io.exit_code = 1
     kept: list[bytes] | None = None
     fed = 0
+    notices: list[bytes] = []
     try:
-        # -m0 reads nothing.
-        if not stream.done() or consume_all:
-            async for chunk in source:
-                await budget.run()
-                for offset in range(0, len(chunk), PROBE_BLOCK_BYTES):
-                    if (offset or consume_all) and stream.done():
-                        if kept is not None:
-                            kept.append(chunk[offset:])
+        try:
+            # -m0 reads nothing.
+            if not stream.done() or consume_all:
+                async for chunk in source:
+                    await budget.run()
+                    for offset in range(0, len(chunk), PROBE_BLOCK_BYTES):
+                        if (offset or consume_all) and stream.done():
+                            if kept is not None:
+                                kept.append(chunk[offset:])
+                            break
+                        if offset:
+                            await budget.run()
+                        block = chunk[offset : offset + PROBE_BLOCK_BYTES]
+                        output = stream.feed(block)
+                        settle(stream, io, notices)
+                        if output:
+                            yield output
+                        if stream.busy():
+                            async for part in drained(
+                                stream, budget, every_step=True
+                            ):
+                                settle(stream, io, notices)
+                                if part:
+                                    yield part
+                        if shared is not None:
+                            kept = _past_position(stream, kept, block, fed)
+                        fed += len(block)
+                    if stream.done() and not consume_all:
                         break
-                    if offset:
-                        await budget.run()
-                    block = chunk[offset : offset + PROBE_BLOCK_BYTES]
-                    output = stream.feed(block)
-                    await settle(stream, io)
-                    if output:
-                        yield output
-                    if stream.busy():
-                        async for part in drained(
-                            stream, budget, every_step=True
-                        ):
-                            await settle(stream, io)
-                            if part:
-                                yield part
-                    if shared is not None:
-                        kept = _past_position(stream, kept, block, fed)
-                    fed += len(block)
-                if stream.done() and not consume_all:
-                    break
+        finally:
+            if shared is not None and kept:
+                shared.lines.unread(b"".join(kept))
+            await close_quietly(source)
+        async for output in drained(
+            stream, budget, stream.finish(), every_step=True
+        ):
+            settle(stream, io, notices)
+            if output:
+                yield output
     finally:
-        if shared is not None and kept:
-            shared.lines.unread(b"".join(kept))
-        await close_quietly(source)
-    async for output in drained(
-        stream, budget, stream.finish(), every_step=True
-    ):
-        await settle(stream, io)
-        if output:
-            yield output
+        if notices:
+            io.stderr = (await materialize(io.stderr)) + b"".join(notices)
 
 
 def _past_position(
@@ -226,16 +232,14 @@ def groups_of(stream: OpenStream) -> tuple[bool, bool]:
     return bool(said.get("selected")), bool(said.get("opened"))
 
 
-async def settle(stream: OpenStream, io: IOResult) -> None:
-    """Record the input's status and any notice as soon as they change.
-
-    The notice lands at once, so an input whose read later fails, or
-    whose reader stops early, still reports it.
+def settle(stream: OpenStream, io: IOResult, notices: list[bytes]) -> None:
+    """Record the input's status as soon as it changes, and keep any notice.
 
     Args:
         stream (OpenStream): the grep stream.
         io (IOResult): the input's result.
+        notices (list[bytes]): what the stream said, for the input's end.
     """
     io.exit_code = stream.status()
     if notice := stream.take_stderr():
-        io.stderr = (await materialize(io.stderr)) + notice
+        notices.append(notice)

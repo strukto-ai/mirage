@@ -150,6 +150,76 @@ it.each([
   }
 })
 
+it('holds the notice for the lines ahead of it', async () => {
+  const [stream] = await openGrep(streamConfig(flagsOf({}), 'a', true))
+  try {
+    async function* source(): AsyncIterable<Uint8Array> {
+      yield await Promise.resolve(Uint8Array.of(0x61, 0xff, 0x0a, 0x61, 0x0a))
+      yield ENC.encode('a\n')
+    }
+    const io = new IOResult({ exitCode: 1 })
+    const output = streamInput(source(), stream, 'f', false, io)[Symbol.asyncIterator]()
+    expect(DEC.decode((await output.next()).value as Uint8Array)).toBe('a\n')
+    expect([io.stderr, io.exitCode]).toEqual([null, 0])
+    // A reader that stops there still hears it.
+    await output.return?.()
+    expect(DEC.decode((io.stderr as Uint8Array | null) ?? undefined)).toBe(
+      'grep: f: binary file matches\n',
+    )
+  } finally {
+    stream.close()
+  }
+})
+
+// Outputs from GNU grep 3.11 (debian:stable-slim).
+it.each([
+  [
+    'grep foo < f 2>&1; cat f | grep foo 2>&1; cat f | grep foo |& cat; grep foo - < f 2>&1; grep foo f 2>&1',
+    'foo\ngrep: (standard input): binary file matches\nfoo\ngrep: (standard input): binary file matches\nfoo\ngrep: (standard input): binary file matches\nfoo\ngrep: (standard input): binary file matches\nfoo\ngrep: f: binary file matches\n',
+    '',
+    0,
+  ],
+  [
+    'cat f f t | grep foo - t 2>&1; cat f | grep -n --label=x -H foo 2>&1; zgrep foo < f 2>&1',
+    '(standard input):foo\n(standard input):foo\n(standard input):foo\ngrep: (standard input): binary file matches\nt:foo\nx:2:foo\ngrep: x: binary file matches\nfoo\ngrep: (standard input): binary file matches\n',
+    '',
+    0,
+  ],
+  [
+    'cat f | grep foo > out; cat out; cat f | grep foo 2>&1 | head -1',
+    'foo\nfoo\n',
+    'grep: (standard input): binary file matches\n',
+    0,
+  ],
+  [
+    "grep -E '*foo' t 2>&1; grep -E '*foo' < t 2>&1; grep -E '*foo' < f 2>&1; grep -E '*foo' f t 2>&1",
+    'grep: warning: * at start of expression\nfoo\ngrep: warning: * at start of expression\nfoo\ngrep: warning: * at start of expression\nfoo\ngrep: (standard input): binary file matches\ngrep: warning: * at start of expression\nf:foo\ngrep: f: binary file matches\nt:foo\n',
+    '',
+    0,
+  ],
+  [
+    "grep -E '*zzz' f 2>&1; echo rc=$?; grep -qE '*foo' < t 2>&1; echo rc=$?; cat f | grep -E '*foo' 2>&1 | head -1",
+    'grep: warning: * at start of expression\nrc=1\ngrep: warning: * at start of expression\nrc=0\ngrep: warning: * at start of expression\n',
+    '',
+    0,
+  ],
+])('keeps the errors of %s in place among its lines', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell(
+      "cd /data; export LC_ALL=C.UTF-8; printf 'caf\\351 foo\\nfoo\\n' > f; printf 'foo\\n' > t",
+    )
+    const io = await ws.shell(line)
+    expect([DEC.decode(io.stdout), DEC.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
 const ROWS = ['hit first\n', ...Array<string>(14).fill('miss\n'), 'hit last\n']
 // A shell writer may fill the pipe past the chunk its reader accepted.
 const PIPE_PULLS = 1 + CAPACITY / CHUNK_SIZE
