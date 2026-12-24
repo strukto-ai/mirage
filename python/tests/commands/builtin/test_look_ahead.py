@@ -18,6 +18,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -322,6 +323,98 @@ async def test_a_cancelled_search_leaves_no_read_running(searched):
         await ws.close()
 
 
+def _fall_silent() -> None:
+    pass
+
+
+def _nothing_said():
+    return _fall_silent
+
+
+def _unnamed(name: str) -> tuple[PathSpec, None]:
+    return PathSpec.from_str_path(name), None
+
+
+class NativePanic(BaseException):
+    """What a panic in native code raises: no Exception."""
+
+
+async def _three_files(end: BaseException | None, waits: bool):
+    for i in range(3):
+        yield f"/{i}"
+    if waits:
+        await asyncio.sleep(0)
+    if end is not None:
+        raise end
+
+
+# A command that takes a few turns over each file, and one that takes none.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns", [0, 5])
+@pytest.mark.parametrize("waits", [False, True])
+@pytest.mark.parametrize(
+    "end", [None, OSError, asyncio.CancelledError, NativePanic]
+)
+async def test_the_command_hears_how_the_walk_ended_after_its_files(
+    end, waits, turns
+):
+    walk = _three_files(None if end is None else end(), waits)
+    always = NextReads(
+        lambda: True, lambda *_: True, _fall_silent, lambda: True
+    )
+    found = look_ahead(walk, always, _unnamed, _nothing_said)
+    for i in range(3):
+        assert await anext(found) == f"/{i}"
+        for _ in range(turns):
+            await asyncio.sleep(0)
+    with pytest.raises(StopAsyncIteration if end is None else end):
+        await anext(found)
+
+
+# What the command asks of a walk can fail too, not only the walk.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails, at", [("room", 3), ("said", 2)])
+async def test_a_failure_beside_the_walk_ends_the_command(fails, at):
+    asked: Counter[str] = Counter()
+
+    def ask(name: str):
+        asked[name] += 1
+        if name == fails and asked[name] == at:
+            raise OSError(name)
+        return _nothing_said() if name == "said" else True
+
+    ahead = NextReads(
+        lambda: True, lambda *_: True, _fall_silent, lambda: ask("room")
+    )
+    found = look_ahead(
+        _three_files(None, True), ahead, _unnamed, lambda: ask("said")
+    )
+    assert await anext(found) == "/0"
+    with pytest.raises(OSError, match=fails):
+        await anext(found)
+
+
+@pytest.mark.asyncio
+async def test_a_command_cancelled_while_it_waits_for_the_walk_ends_at_once():
+    closed = asyncio.Event()
+
+    async def stuck():
+        try:
+            yield "/0"
+            await asyncio.Event().wait()
+        finally:
+            closed.set()
+
+    found = look_ahead(stuck(), None, _unnamed, _nothing_said)
+    assert await anext(found) == "/0"
+    command = asyncio.ensure_future(anext(found))
+    await asyncio.sleep(0)
+    command.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await command
+    assert closed.is_set()
+
+
 class SlowWalk:
     """A walk whose second folder is listed only once ``listed`` is set."""
 
@@ -386,38 +479,81 @@ async def test_a_command_that_ends_first_ends_a_waiting_walk():
 
 
 class SparseStore(RecordingStore):
-    """A store whose first file fills the output, with only empty folders
-    after it. Its tenth listing never ends."""
+    """A store whose first file ends the command, with no more files after
+    it. It does so once the walk waits for a call that never ends.
 
-    def __init__(self) -> None:
+    Args:
+        text (bytes | None): what the first file holds, None where its read
+            fails.
+        open_call (str): the call that never ends.
+    """
+
+    def __init__(self, text: bytes | None, open_call: str) -> None:
         super().__init__(covers=False)
-        self.listed = 0
+        self.text = text
+        self.open_call = open_call
+        self.waiting = asyncio.Event()
+        self.asked = 0
         self._store.files.clear()
-        self._store.files["/a"] = b"needle\n" * 3000
+        self._store.files["/a"] = text or b"needle"
         for i in range(10, 50):
             self._store.dirs.add(f"/b{i}")
+        self._store.files["/b19/.ignore"] = b"q\n"
+
+    async def _called(self, call: str) -> None:
+        self.asked += 1
+        if call == self.open_call:
+            self.waiting.set()
+            await asyncio.Event().wait()
 
     def supports(self, name: str) -> bool:
         return name != "read_tree" and super().supports(name)
 
+    async def stat(self, path):
+        await self._called(f"stat {path.vfs_path}")
+        return await super().stat(path)
+
     async def readdir(self, path):
-        self.listed += 1
-        if self.listed == 10:
-            await asyncio.Event().wait()
+        await self._called(f"list {path.vfs_path}")
         return await super().readdir(path)
+
+    async def read(self, path, offset=0, size=None):
+        await self._called(f"read {path.vfs_path}")
+        if path.vfs_path == "a":
+            await self.waiting.wait()
+            if self.text is None:
+                raise RuntimeError("the store is gone")
+        return await super().read(path, offset, size)
+
+
+# The output of grep is cut, which rg lists on after; its read fails.
+CUT = b"needle\n" * 3000
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "line", ["grep -rn --exclude-dir=q needle /m", "grep -rn needle /m"]
+    "line, text, open_call",
+    [
+        ("grep -rn --exclude-dir=q needle /m", CUT, "list b19"),
+        ("grep -rn needle /m", CUT, "list b19"),
+        ("rg -n -g '!q' needle /m", None, "list b19"),
+        ("rg -n needle /m", None, "list b19"),
+        ("rg -n needle /m", None, "read b19/.ignore"),
+    ],
 )
-async def test_a_command_that_ends_first_lists_no_more_folders(line):
-    store = SparseStore()
+async def test_a_command_that_ends_first_cancels_the_call_under_way(
+    line, text, open_call
+):
+    store = SparseStore(text, open_call)
     ws = Workspace({"/m": (store, MountMode.WRITE)})
     try:
-        await ws.shell(line)
-        listed = store.listed
-        await asyncio.sleep(0)
-        assert store.listed == listed <= 10 + WIDTH
+        before = asyncio.all_tasks()
+        with suppress(RuntimeError):
+            await ws.shell(line)
+        asked = store.asked
+        for _ in range(100):
+            await asyncio.sleep(0)
+        assert store.asked == asked
+        assert asyncio.all_tasks() <= before
     finally:
         await ws.close()

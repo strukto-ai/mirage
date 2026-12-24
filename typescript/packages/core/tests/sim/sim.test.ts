@@ -14,7 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { PolicyDenied } from '../../src/policy/errors.ts'
-import { PathSpec } from '../../src/types.ts'
+import { type FileEntry, FileStat, FileType, PathSpec } from '../../src/types.ts'
 import { mountedPath } from '../../src/utils/key_prefix.ts'
 import { RAMVFS } from '../../src/vfs/ram/ram.ts'
 import { sweep } from './checks.ts'
@@ -68,6 +68,44 @@ class PagedRAM extends RAMVFS {
   }
 }
 
+/** Names the files that hold a text, and lists a folder at a time, as a remote store does. */
+class IndexedRAM extends RAMVFS {
+  override readonly local: boolean = false
+  override readonly concurrentReads: number = 8
+
+  override supports(name: string): boolean {
+    return name !== 'read_tree' && name !== 'walk_tree' && super.supports(name)
+  }
+
+  override searchFiles(
+    scope: PathSpec,
+    query: Parameters<RAMVFS['searchFiles']>[1],
+  ): Promise<AsyncIterable<FileEntry> | null> {
+    return Promise.resolve(query.texts.length > 0 ? this.holding(scope, query.texts) : null)
+  }
+
+  private async *holding(scope: PathSpec, texts: readonly string[]): AsyncIterable<FileEntry> {
+    for (const [key, bytes] of this.store.files) {
+      const held = new TextDecoder().decode(bytes)
+      if (!texts.some((text) => held.includes(text))) continue
+      const name = key.slice(key.lastIndexOf('/') + 1)
+      const stat = new FileStat({ name, type: FileType.FILE, size: bytes.byteLength })
+      yield await Promise.resolve({ path: mountedPath(scope, key), stat })
+    }
+  }
+}
+
+function indexed(first: string): IndexedRAM {
+  const text = 'ada\n'
+  return fill(new IndexedRAM(), {
+    '/d/a/1.txt': first,
+    '/d/b/1.txt': text,
+    '/d/c/1.txt': 'nothing\n',
+    '/d/e/1.txt': text,
+    '/d/f/1.txt': text,
+  })
+}
+
 const MATCHES =
   '/d/a/1.txt:ada one\n/d/a/x/2.txt:ada two\n/d/b/3.txt:ada three\n/d/c/5.txt:ada five\n'
 
@@ -109,6 +147,35 @@ describe('shell lines, whatever the order of answers', () => {
       expect(outcomes).toEqual([[['/d/a/1.txt:ada\n/d/c/1.txt:ada\n', failure, 2]]])
     },
   )
+
+  it.each(['grep -r', 'rg', 'grep -rm 1', 'rg -m 1'])(
+    '%s over a store with an index',
+    async (command) => {
+      const search = shellLines(() => indexed('ada\n'), `${command} ada /d`)
+      const { outcomes, faults } = await sweep(search)
+      expect(faults).toEqual([])
+      const found = ['a', 'b', 'e', 'f'].map((folder) => `/d/${folder}/1.txt:ada\n`).join('')
+      expect(outcomes).toEqual([[[found, '', 0]]])
+    },
+  )
+
+  it.each(['grep -rq', 'rg -q'])('%s, which ends at the first match', async (command) => {
+    const { outcomes, faults } = await sweep(
+      shellLines(() => indexed('ada\n'), `${command} ada /d`),
+    )
+    expect(faults).toEqual([])
+    expect(outcomes).toEqual([[['', '', 0]]])
+  })
+
+  it('a search whose first file fills its output, with the walk already past it', async () => {
+    const long = () => indexed('ada\n'.repeat(2100))
+    const { outcomes, faults } = await sweep(shellLines(long, 'grep -r ada /d'))
+    expect(faults).toEqual([])
+    const [stdout, stderr] = outcomes[0]?.[0] ?? ['', '']
+    expect(outcomes).toHaveLength(1)
+    expect(stdout).toBe('/d/a/1.txt:ada\n'.repeat(2000))
+    expect(stderr).toContain('output truncated')
+  })
 
   it('cat over a store that streams its files', async () => {
     const paged = () => fill(new PagedRAM(), { '/d/1.txt': 'ada one\n', '/d/2.txt': 'ada two\n' })

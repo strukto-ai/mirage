@@ -71,6 +71,12 @@ async def look_ahead[T](
     waits for the item it came before. A walk that waits for a listing goes on
     while the command reads what it has found.
 
+    However the walk ends, the command hears of it once, after what the walk
+    found before. When the command ends first, the walk asks for nothing more,
+    the call it waits for is cancelled where the store supports it, and
+    nothing outlives the command. A call the store makes in a thread is not
+    waited for.
+
     Args:
         walk (AsyncIterator[T]): what the command searches, in order; closed
             with this.
@@ -84,7 +90,7 @@ async def look_ahead[T](
     held: deque[_Held[T]] = deque()
     named = 0
     reached = False
-    failure: Exception | None = None
+    failure: BaseException | None = None
     filling: asyncio.Task[None] | None = None
     arrived = asyncio.Event()
 
@@ -117,8 +123,18 @@ async def look_ahead[T](
         )
 
     async def fill() -> None:
-        while goes_on():
-            await pull()
+        nonlocal reached, failure
+        try:
+            while goes_on():
+                await pull()
+                arrived.set()
+        except BaseException as exc:
+            # Nothing else awaits this task: a store's client that cancels
+            # itself, or a panic in native code, ends the command too.
+            reached, failure = True, exc
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+        finally:
             arrived.set()
 
     try:

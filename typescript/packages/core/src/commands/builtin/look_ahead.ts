@@ -36,10 +36,11 @@ export interface NextReads {
   /** Whether the walk may go on: not past a file that a limit may stop it at. */
   readonly room: () => boolean
   /**
-   * The command has ended. A walk still on its way to its next file cannot be
-   * cancelled, so what it asks the mount for from here on is refused. Python
-   * cancels it.
+   * Take a step of the walk, whose calls to the mount `ended` cancels. Python
+   * cancels the walk's task.
    */
+  readonly step: <R>(step: () => Promise<R>) => Promise<R>
+  /** The command has ended, and what the walk still asks the mount for is refused. */
   readonly ended: () => void
 }
 
@@ -55,7 +56,12 @@ interface Held<T> {
  * the command reaches them, so they are read together. The walk alone decides
  * which files those are. Whatever it says on the way waits for the item it
  * came before. A walk that waits for a listing goes on while the command reads
- * what it has found. Mirrors Python's `look_ahead`.
+ * what it has found.
+ *
+ * However the walk ends, the command hears of it once, after what the walk
+ * found before. When the command ends first, the walk asks for nothing more,
+ * the call it waits for is cancelled where the store supports it, and nothing
+ * outlives the command. Mirrors Python's `look_ahead`.
  *
  * @param walk what the command searches, in order.
  * @param next where the files are named; null hands each item straight on.
@@ -77,7 +83,7 @@ export async function* lookAhead<T>(
   let named = 0
   const pull = async (): Promise<void> => {
     try {
-      const step = await walk.next()
+      const step = await (next === null ? walk.next() : next.step(() => walk.next()))
       // The command ended while the walk was on its way here.
       if (end.reached) return
       end.reached = step.done === true
@@ -101,11 +107,18 @@ export async function* lookAhead<T>(
   let filling: Promise<void> | null = null
   let arrived = (): void => undefined
   const fill = async (): Promise<void> => {
-    do {
-      await pull()
+    try {
+      do {
+        await pull()
+        arrived()
+      } while (goesOn())
+    } catch (error) {
+      end.reached = true
+      end.failure = { error }
+    } finally {
+      filling = null
       arrived()
-    } while (goesOn())
-    filling = null
+    }
   }
   try {
     for (;;) {

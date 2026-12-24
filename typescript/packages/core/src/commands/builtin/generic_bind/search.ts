@@ -1182,6 +1182,18 @@ class SearchWalk {
   }
 
   /**
+   * Take a step of the walk, whose calls `end` cancels. Where a runtime cannot
+   * tell which task is calling, the command's own calls would be cancelled with
+   * them, and `untilEnd` alone stops the walk.
+   */
+  step<R>(step: () => Promise<R>): Promise<R> {
+    if (!asyncContextIsolatesTasks) return step()
+    const caller = currentCaller()
+    const fileSignal = mergeSignals(caller.fileSignal, this.stop.signal) ?? null
+    return bindCaller({ ...caller, fileSignal }, step)
+  }
+
+  /**
    * The command has ended, perhaps with the walk on its way to its next file.
    * What the walk asks for next is refused, and its index sends no more pages.
    */
@@ -1545,6 +1557,7 @@ function folderByFolder(
       },
       // A folder the index does not answer for is walked no sooner than read.
       room: () => next.room() && latest.next !== undefined,
+      step: next.step,
       ended: next.ended,
     },
   }
@@ -1832,6 +1845,7 @@ async function searchInputs(
             waiting.reached()
           },
           room: () => waiting.room(),
+          step: (step) => walk.step(step),
           ended: () => {
             walk.end()
           },

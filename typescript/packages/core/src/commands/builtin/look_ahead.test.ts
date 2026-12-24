@@ -16,7 +16,9 @@ import { readFileSync } from 'node:fs'
 
 import { describe, expect, it, vi } from 'vitest'
 
+import { callerSignal } from '../../context/session_context.ts'
 import { type FileEntry, FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
+import { abortable } from '../../utils/abort.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { compareComponents } from '../../utils/sort.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
@@ -322,6 +324,59 @@ describe('read ahead of the files an index names', () => {
   )
 })
 
+describe('how a walk ends', () => {
+  const NEXT: NextReads = {
+    open: () => true,
+    name: () => true,
+    reached: () => undefined,
+    room: () => true,
+    step: (step) => step(),
+    ended: () => undefined,
+  }
+  const nothingSaid = () => (): void => undefined
+  const unnamed = (name: string): [PathSpec, null] => [PathSpec.fromStrPath(name), null]
+
+  async function* threeFiles(end: Error | null, waits: boolean): AsyncGenerator<string> {
+    for (const name of ['/0', '/1', '/2']) yield name
+    if (waits) await new Promise((resolve) => setImmediate(resolve))
+    if (end !== null) throw end
+  }
+
+  // A command that takes a few turns over each file, and one that takes none.
+  it.each(
+    [null, new Error('gone')].flatMap((end) =>
+      [false, true].flatMap((waits) => [0, 5].map((turns) => ({ end, waits, turns }))),
+    ),
+  )('is heard after its files: $end, $waits, $turns', async ({ end, waits, turns }) => {
+    const found = lookAhead(threeFiles(end, waits), NEXT, unnamed, nothingSaid)
+    for (const name of ['/0', '/1', '/2']) {
+      expect((await found.next()).value).toBe(name)
+      for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve))
+    }
+    if (end === null) expect((await found.next()).done).toBe(true)
+    else await expect(found.next()).rejects.toBe(end)
+  })
+
+  // What the command asks of a walk can fail too, not only the walk.
+  it.each([
+    ['room', 2],
+    ['said', 2],
+  ])('is heard where a call beside it fails: %s', async (fails, at) => {
+    const asked = new Map<string, number>()
+    const ask = <R>(name: string, answer: R): R => {
+      asked.set(name, (asked.get(name) ?? 0) + 1)
+      if (name === fails && asked.get(name) === at) throw new Error(name)
+      return answer
+    }
+    const next = { ...NEXT, room: () => ask('room', true) }
+    const found = lookAhead(threeFiles(null, true), next, unnamed, () =>
+      ask('said', () => undefined),
+    )
+    expect((await found.next()).value).toBe('/0')
+    await expect(found.next()).rejects.toThrow(fails)
+  })
+})
+
 describe('a walk that waits for a listing', () => {
   /** A walk whose second folder is listed only once `list` is called. */
   function slowWalk(): {
@@ -359,6 +414,7 @@ describe('a walk that waits for a listing', () => {
       name: (path) => named.push(path.virtual) > 0,
       reached: () => undefined,
       room: () => true,
+      step: (step) => step(),
       ended,
     }
     const found = lookAhead(
@@ -399,52 +455,100 @@ describe('a walk that waits for a listing', () => {
   })
 })
 
-/** A store whose first file fills the output, with only empty folders after it. */
+/**
+ * A store whose first file ends the command, with no more files after it. It
+ * does so once the walk waits for a call that stays open.
+ */
 class SparseStore extends RecordingStore {
-  listed = 0
+  asked = 0
+  private opened = (): void => undefined
+  private readonly waiting = new Promise<void>((resolve) => (this.opened = resolve))
 
-  /** @param ended resolves once the command has ended, as the tenth listing does. */
-  constructor(private readonly ended: Promise<void>) {
+  /**
+   * @param text what the first file holds, null where its read fails.
+   * @param open the call that stays open.
+   * @param until settles as that call does.
+   */
+  constructor(
+    private readonly text: string | null,
+    private readonly open: string,
+    private readonly until: () => Promise<void>,
+  ) {
     super({ covers: false })
     this.store.files.clear()
-    this.store.files.set('/a', ENC.encode('needle\n'.repeat(3000)))
+    this.store.files.set('/a', ENC.encode(text ?? 'needle'))
     for (let i = 10; i < 50; i++) this.store.dirs.add(`/b${String(i)}`)
+    this.store.files.set('/b19/.ignore', ENC.encode('q\n'))
+  }
+
+  private async called(call: string): Promise<void> {
+    this.asked += 1
+    if (call !== this.open) return
+    this.opened()
+    await this.until()
   }
 
   override supports(name: string): boolean {
-    return name !== 'readTree' && super.supports(name)
+    return name !== 'read_tree' && super.supports(name)
+  }
+
+  override async stat(...args: Parameters<RAMVFS['stat']>): Promise<FileStat> {
+    await this.called(`stat ${args[0].vfsPath}`)
+    return super.stat(...args)
   }
 
   override async readdir(...args: Parameters<RAMVFS['readdir']>): Promise<FileStat[]> {
-    this.listed += 1
-    if (this.listed === 10) await this.ended
+    await this.called(`list ${args[0].vfsPath}`)
     return super.readdir(...args)
+  }
+
+  override async read(...args: Parameters<RecordingStore['read']>): Promise<Uint8Array> {
+    await this.called(`read ${args[0].vfsPath}`)
+    if (args[0].vfsPath === 'a') {
+      await this.waiting
+      if (this.text === null) throw new Error('the store is gone')
+    }
+    return super.read(...args)
   }
 }
 
 describe('a walk on its way to its next file when the command ends', () => {
-  it.each([
-    'grep -rn --exclude-dir=q needle /m',
-    "rg -n -g '!q' needle /m",
-    'grep -rn needle /m',
-    'rg -n needle /m',
-  ])('lists no more folders: %s', async (line) => {
-    let listed = -1
-    const store = new SparseStore(
-      new Promise((resolve) => {
-        known.ended = () => {
-          listed = store.listed
-          resolve()
-        }
-      }),
-    )
+  /** How many calls `store` gets once the command of `line` has ended. */
+  async function askedAfterTheEnd(line: string, store: SparseStore): Promise<number> {
+    const { ended } = known
+    let asked = NaN
+    known.ended = () => {
+      asked = store.asked
+      ended()
+    }
     const ws = new Workspace({ '/m': new Mount(store, { mode: MountMode.WRITE }) })
     try {
-      await ws.shell(line)
-      expect(store.listed).toBe(listed)
+      await ws.shell(line).catch(() => undefined)
+      return store.asked - asked
     } finally {
       known.ended = () => undefined
       await ws.close()
     }
+  }
+
+  // The output of grep is cut, which rg lists on after; its read fails.
+  const cut = 'needle\n'.repeat(3000)
+  const lines: [string, string | null, string][] = [
+    ['grep -rn --exclude-dir=q needle /m', cut, 'list b19'],
+    ['grep -rn needle /m', cut, 'list b19'],
+    ["rg -n -g '!q' needle /m", null, 'list b19'],
+    ['rg -n needle /m', null, 'list b19'],
+    ['rg -n needle /m', null, 'read b19/.ignore'],
+  ]
+
+  it.each(lines)('asks for nothing more: %s', async (line, text, open) => {
+    const ended = new Promise<void>((resolve) => (known.ended = resolve))
+    expect(await askedAfterTheEnd(line, new SparseStore(text, open, () => ended))).toBe(0)
+  })
+
+  // The command waits for that call, so one never cancelled would hold it.
+  it.each(lines)('cancels the call it waits for: %s', async (line, text, open) => {
+    const cancelled = (): Promise<void> => abortable(new Promise(() => undefined), callerSignal())
+    expect(await askedAfterTheEnd(line, new SparseStore(text, open, cancelled))).toBe(0)
   })
 })
