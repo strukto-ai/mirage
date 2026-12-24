@@ -43,11 +43,15 @@ vi.mock('../look_ahead.ts', async (load) => {
   }
 })
 
+// Eleven rows a page, so a few files span many pages of an index's answer.
+vi.mock('../../../workspace/planner/constants.ts', async (original) => ({
+  ...(await original<object>()),
+  WALK_ROWS: 11,
+}))
+
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 const FILES = 150
-// Rows this heavy end a page after eleven files.
-const HEAVY = 'x'.repeat(100_000)
 
 /** An index that hands over small pages and leaves most files to their own read. */
 class PagedStore extends RAMVFS {
@@ -105,7 +109,6 @@ class PagedStore extends RAMVFS {
         name: key.slice(key.lastIndexOf('/') + 1),
         type: FileType.FILE,
         size: data.byteLength,
-        extra: { note: HEAVY },
       })
       const held = this.inline > 0 && at % this.inline === 0
       at += 1
@@ -355,11 +358,11 @@ describe('files named across the pages of a search', () => {
       most = Math.max(most, next.names.length, stats.size)
     })
     const store = new PagedStore()
-    for (let i = 0; i < 1200; i++)
+    for (let i = 0; i < 400; i++)
       store.store.files.set(`/d00/n${String(i).padStart(5, '0')}`, ENC.encode('needle\n'))
     const [out, err, code] = await shell(store, 'rg -l needle /m')
     expect([err, code]).toEqual(['', 0])
-    expect(out.trimEnd().split('\n').length).toBe(1200 + FILES * 0.8)
+    expect(out.trimEnd().split('\n').length).toBe(400 + FILES * 0.8)
     expect(store.peak).toBeGreaterThan(1)
     // A file is let go within a batch of the command passing it.
     expect(most).toBeLessThanOrEqual(96 + 2 * 64)

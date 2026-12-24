@@ -708,13 +708,6 @@ async def grep_generic(
             except WalkLimitError as exc:
                 saying.append(partial(limited, exc))
 
-    def read_whole(
-        target: _Target,
-    ) -> tuple[PathSpec, FileStat] | None:
-        if isinstance(target, bytes) or is_stdin(target.path):
-            return None
-        return target.path, target.info
-
     def heard() -> Callable[[], None]:
         lines = saying.copy()
         saying.clear()
@@ -730,7 +723,7 @@ async def grep_generic(
             walk_operands(),
             # -q ends at the first match, whatever is left to read.
             None if f.quiet else upcoming,
-            read_whole,
+            _read_whole,
             heard,
         )
         try:
@@ -754,6 +747,17 @@ async def grep_generic(
             said()
 
     return OutputStream(run(), partial(close_stream, stream)), io
+
+
+def _read_whole(target: _Target) -> tuple[PathSpec, FileStat] | None:
+    """The file a target reads whole, None for a message and for stdin.
+
+    Args:
+        target (_Target): what the walk found.
+    """
+    if isinstance(target, bytes) or is_stdin(target.path):
+        return None
+    return target.path, target.info
 
 
 def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:

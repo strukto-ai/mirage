@@ -978,9 +978,10 @@
               "search_files /db/scan needle",
               "search_files /db/one needle",
               "readdir /db",
-              "read_tree /db/scan"
+              "read_tree /db/scan",
+              "read_many /db/scan/e"
             ],
-            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "tree_entries": 1, "read": 1}
+            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "tree_entries": 1, "read_many": 1, "batch_files": 1, "read": 0}
           }
         },
         {
@@ -994,9 +995,10 @@
               "stat /db/scan",
               "search_files /db/one-more needle",
               "search_files /db/scan needle",
-              "read_tree /db/scan"
+              "read_tree /db/scan",
+              "read_many /db/scan/e"
             ],
-            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "tree_entries": 1, "read": 1}
+            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "tree_entries": 1, "read_many": 1, "batch_files": 1, "read": 0}
           }
         }
       ]

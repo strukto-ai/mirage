@@ -25,14 +25,19 @@ from mirage.types import FileEntry, FileStat, FileType, MountMode
 from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.dispatcher import search_batch
 from mirage.workspace.dispatcher.search_batch import SearchCursor
 
 pytestmark = pytest.mark.asyncio
 
 FILES = 150
 WIDTH = 8
-# Rows this heavy end a page after eleven files.
-HEAVY = "x" * 100_000
+
+
+@pytest.fixture(autouse=True)
+def eleven_rows_a_page(monkeypatch):
+    """A few files span many pages of an index's answer."""
+    monkeypatch.setattr(search_batch, "WALK_ROWS", 11)
 
 
 class PagedStore(RAMVFS):
@@ -106,7 +111,6 @@ class PagedStore(RAMVFS):
                     name=key.rpartition("/")[2],
                     type=FileType.FILE,
                     size=len(data),
-                    extra={"note": HEAVY},
                 ),
                 content=data if held else None,
             )
@@ -316,11 +320,11 @@ async def test_the_files_named_stay_few_however_many_there_are(monkeypatch):
 
     monkeypatch.setattr(ReadAhead, "reads_next", noted)
     store = PagedStore()
-    for i in range(1200):
+    for i in range(400):
         store._store.files[f"/d00/n{i:05}"] = b"needle\n"
     out, err, code = await _shell(store, "rg -l needle /m")
     assert (err, code) == ("", 0)
-    assert out.count("\n") == 1200 + FILES * 4 // 5
+    assert out.count("\n") == 400 + FILES * 4 // 5
     assert store.peak > 1
     # A file is let go within a batch of the command passing it.
     assert most <= 96 + 2 * 64

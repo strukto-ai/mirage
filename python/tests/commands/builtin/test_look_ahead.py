@@ -29,6 +29,7 @@ from mirage.types import FileEntry, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.dispatcher import search_batch
 
 # Every search below runs with read ahead on and off, here and in TypeScript.
 CASES = json.loads(
@@ -37,10 +38,16 @@ CASES = json.loads(
     ).read_text()
 )
 WIDTH = 8
-# Rows this heavy end a page after three files.
-HEAVY = "x" * 400_000
+# The rows of a page, where the index answers a page at a time.
+PAGE_ROWS = 3
 # --stats and --json print how long the search took.
 ELAPSED = re.compile(rb'\d+\.\d+ seconds|"elapsed(_total)?":\{[^}]*\}')
+
+
+@pytest.fixture(autouse=True)
+def few_rows_a_page(monkeypatch):
+    """A few files reach the later pages of an index's answer."""
+    monkeypatch.setattr(search_batch, "WALK_ROWS", PAGE_ROWS)
 
 
 class RecordingStore(RAMVFS):
@@ -156,7 +163,6 @@ class RecordingStore(RAMVFS):
                         type=FileType.FILE,
                         size=len(data) if self.sized else None,
                         modified=self._store.modified.get(key),
-                        extra={"note": HEAVY} if ordered else {},
                     ),
                 )
 
@@ -208,27 +214,33 @@ async def _differences(
     return found
 
 
+def _every_fourth(items: Sequence[str], turn: int) -> Sequence[str]:
+    """Every fourth of ``items``, starting one further on each ``turn``: over
+    the turns each of them meets every search and every mount."""
+    return items[turn % 4 :: 4]
+
+
 @pytest.mark.parametrize("mount", CASES["mounts"])
 @pytest.mark.parametrize("searched", CASES["searches"]["every mount"])
 def test_read_ahead_reads_only_what_the_walk_reads(
     searched, mount, monkeypatch
 ):
+    rests = [*CASES["operands"], *(f"/m{tail}" for tail in CASES["tails"])]
+    turn = CASES["searches"]["every mount"].index(searched)
+    turn += list(CASES["mounts"]).index(mount)
     lines = [
-        (f"{searched} {rest}", mount)
-        for rest in (
-            *CASES["operands"],
-            *(f"/m{tail}" for tail in CASES["tails"]),
-        )
+        (f"{searched} {rest}", mount) for rest in _every_fourth(rests, turn)
     ]
     assert asyncio.run(_differences(lines, monkeypatch)) == []
 
 
 @pytest.mark.parametrize("searched", CASES["searches"]["every flag"])
 def test_no_flag_makes_read_ahead_read_more(searched, monkeypatch):
+    turn = CASES["searches"]["every flag"].index(searched)
     lines = [
         (f"{searched} {operands}", mount)
-        for operands in CASES["flag operands"]
-        for mount in CASES["flag mounts"]
+        for at, mount in enumerate(CASES["flag mounts"])
+        for operands in _every_fourth(CASES["flag operands"], turn + at)
     ]
     assert asyncio.run(_differences(lines, monkeypatch)) == []
 

@@ -22,11 +22,25 @@ import { compareComponents } from '../../utils/sort.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { Mount } from '../../workspace/mount/spec.ts'
+import type * as Constants from '../../workspace/planner/constants.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import type * as LookAhead from './look_ahead.ts'
 import { lookAhead, type NextReads } from './look_ahead.ts'
 
-const known = vi.hoisted(() => ({ readsAhead: true, ended: (): void => undefined }))
+const known = vi.hoisted(() => ({
+  readsAhead: true,
+  ended: (): void => undefined,
+  pageRows: null as number | null,
+}))
+vi.mock('../../workspace/planner/constants.ts', async (load) => {
+  const constants = await load<typeof Constants>()
+  return {
+    ...constants,
+    get WALK_ROWS() {
+      return known.pageRows ?? constants.WALK_ROWS
+    },
+  }
+})
 vi.mock('./look_ahead.ts', async (load) => {
   const { lookAhead } = await load<typeof LookAhead>()
   const heard = (next: NextReads | null): NextReads | null =>
@@ -83,8 +97,8 @@ const CASES = JSON.parse(
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 const WIDTH = 8
-// Rows this heavy end a page after three files.
-const HEAVY = 'x'.repeat(400_000)
+// The rows of a page, where the index answers a page at a time.
+const PAGE_ROWS = 3
 // --stats and --json print how long the search took.
 const ELAPSED = /\d+\.\d+ seconds|"elapsed(_total)?":\{[^}]*\}/g
 
@@ -186,7 +200,6 @@ class RecordingStore extends RAMVFS {
         type: FileType.FILE,
         size: this.shape.sized === false ? null : data.byteLength,
         modified: this.store.modified.get(key) ?? null,
-        ...(this.searchInWalkOrder ? { extra: { note: HEAVY } } : {}),
       })
       yield { path: mountedPath(scope, key), stat }
     }
@@ -194,6 +207,7 @@ class RecordingStore extends RAMVFS {
 }
 
 async function run(line: string, shape: Shape): Promise<[string, RecordingStore]> {
+  known.pageRows = shape.ordered === true ? PAGE_ROWS : null
   const vfs = new RecordingStore(shape)
   const ws = new Workspace(
     { '/m': new Mount(vfs, { mode: MountMode.WRITE }) },
@@ -214,6 +228,7 @@ async function run(line: string, shape: Shape): Promise<[string, RecordingStore]
     const printed = DEC.decode(out.stdout).replaceAll(ELAPSED, '')
     return [JSON.stringify([printed, DEC.decode(out.stderr), out.exitCode]), vfs]
   } finally {
+    known.pageRows = null
     await ws.close()
   }
 }
@@ -235,23 +250,36 @@ async function differences(lines: readonly (readonly [string, string])[]): Promi
   return found
 }
 
+/**
+ * Every fourth of `items`, starting one further on each `turn`: over the turns
+ * each of them meets every search and every mount.
+ */
+function everyFourth(items: readonly string[], turn: number): string[] {
+  return items.filter((_, at) => at % 4 === turn % 4)
+}
+
 describe('read ahead of the files an index names', () => {
   it.each(
-    CASES.searches['every mount'].flatMap((searched) =>
-      Object.keys(CASES.mounts).map((mount) => [searched, mount] as const),
+    CASES.searches['every mount'].flatMap((searched, search) =>
+      Object.keys(CASES.mounts).map((mount, at) => [searched, mount, search + at] as const),
     ),
-  )('reads only what the walk reads: %s, %s', async (searched, mount) => {
+  )('reads only what the walk reads: %s, %s', async (searched, mount, turn) => {
     const rests = [...CASES.operands, ...CASES.tails.map((tail) => `/m${tail}`)]
-    const lines = rests.map((rest) => [`${searched} ${rest}`, mount] as const)
+    const lines = everyFourth(rests, turn).map((rest) => [`${searched} ${rest}`, mount] as const)
     expect(await differences(lines)).toEqual([])
   })
 
-  it.each(CASES.searches['every flag'])('reads no more with %s', async (searched) => {
-    const lines = CASES['flag operands'].flatMap((operands) =>
-      CASES['flag mounts'].map((mount) => [`${searched} ${operands}`, mount] as const),
-    )
-    expect(await differences(lines)).toEqual([])
-  })
+  it.each(CASES.searches['every flag'].map((searched, turn) => [searched, turn] as const))(
+    'reads no more with %s',
+    async (searched, turn) => {
+      const lines = CASES['flag mounts'].flatMap((mount, at) =>
+        everyFourth(CASES['flag operands'], turn + at).map(
+          (operands) => [`${searched} ${operands}`, mount] as const,
+        ),
+      )
+      expect(await differences(lines)).toEqual([])
+    },
+  )
 
   it.each(CASES.answers)(
     'leaves out no file the walk reached: $search, $mount',

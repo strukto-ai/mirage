@@ -634,7 +634,7 @@ export async function grepGeneric(
       walkOperands(),
       // -q ends at the first match, whatever is left to read.
       f.quiet ? null : (next ?? null),
-      (target) => ('path' in target && !isStdin(target.path) ? [target.path, target.info] : null),
+      readWhole,
       () => {
         const said = saying.splice(0)
         return () => {
@@ -667,6 +667,11 @@ export async function grepGeneric(
   }
 
   return [owned(run()), io]
+}
+
+/** The file a target reads whole, null for a listing and for stdin. */
+function readWhole(target: Target): readonly [PathSpec, FileStat | null] | null {
+  return 'path' in target && !isStdin(target.path) ? [target.path, target.info] : null
 }
 
 /**

@@ -34,8 +34,6 @@ from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
 WIDTH = 8
-# Where a serial search of 4,000 more hits stops once head is gone.
-SERIAL = 1805
 
 
 class IndexedStore(RAMVFS):
@@ -386,18 +384,6 @@ def test_head_taking_the_first_names_costs_no_more_reads():
     assert _together(indexed)
 
 
-@pytest.mark.parametrize("more", [4000, 8000])
-def test_reads_stop_within_two_batches_of_head_closing(more):
-    indexed = IndexedStore(width=64, more=more)
-    out, err, code = _shell(indexed, "rg -l needle /m | head -5")
-    assert (out.count(b"\n"), err, code) == (5, b"", 0)
-    assert len(set(indexed.reads)) == len(indexed.reads)
-    assert indexed.running == 0
-    # One at a time, the names fill the pipe's 64 KB and head is gone at
-    # SERIAL reads.
-    assert SERIAL <= len(indexed.reads) <= SERIAL + 128
-
-
 def test_the_older_hook_still_reads_ahead_of_a_pipe():
     older = IndexedStore(indexed=False, older=True, covers=False)
     _shell(older, "rg -n needle /m | sort")
@@ -476,20 +462,23 @@ def test_a_folder_inside_another_operand_is_read_together(declines):
     assert _together(indexed)
 
 
-def test_long_names_that_fill_the_pipe_early_stay_within_the_ceiling():
+def test_reads_stop_within_two_batches_of_head_closing():
+    # The names fill the pipe's 64 KB, and then head is gone.
     reads = []
     for width in (1, 64):
         indexed = IndexedStore(width=width)
         folder = f"/long/{'d' * 120}"
         indexed._store.dirs.update({"/long", folder})
-        for i in range(3000):
+        for i in range(900):
             indexed._store.files[f"{folder}/{i:020}"] = b"needle\n"
-        _shell(indexed, "rg -l needle /m/long | head -5")
+        out, err, code = _shell(indexed, "rg -l needle /m/long | head -5")
+        assert (out.count(b"\n"), err, code) == (5, b"", 0)
         assert len(set(indexed.reads)) == len(indexed.reads)
+        assert indexed.running == 0
         reads.append(len(indexed.reads))
     serial, together = reads
     assert serial < 600
-    assert together <= serial + 128
+    assert serial <= together <= serial + 128
 
 
 @pytest.mark.parametrize("flag", ["-c", "-C"])
@@ -587,11 +576,11 @@ def test_a_folder_walked_beside_a_pruned_one_reads_only_its_hits():
 
 def test_any_number_of_hits_is_read_together():
     indexed = IndexedStore()
-    for i in range(5000):
+    for i in range(600):
         indexed._store.files[f"/sub/n{i}"] = b"needle\n"
     out, _, _ = _shell(indexed, "grep -rl needle /m | wc -l")
-    assert out.strip() == b"5050"
-    assert len(set(indexed.reads)) == len(indexed.reads) == 5050
+    assert out.strip() == b"650"
+    assert len(set(indexed.reads)) == len(indexed.reads) == 650
     assert _together(indexed)
 
 

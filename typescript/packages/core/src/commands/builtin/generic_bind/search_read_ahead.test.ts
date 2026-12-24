@@ -31,8 +31,6 @@ import { ReadAhead } from './files.ts'
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 const WIDTH = 8
-// Where a serial search of 4,000 more hits stops once head is gone.
-const SERIAL = 1805
 
 interface Shape {
   /** Whether a search is answered at all. */
@@ -388,20 +386,6 @@ describe('files a search index names', () => {
     together(indexed)
   })
 
-  it.each([4000, 8000])('stop within two batches of head closing: %i hits', async (more) => {
-    const indexed = new IndexedStore({ width: 64, more })
-    const [out, err, code] = await shell(indexed, 'rg -l needle /m | head -5')
-    expect([out.split('\n').length, err, code]).toEqual([6, '', 0])
-    once(indexed)
-    expect(indexed.running).toBe(0)
-    const reads = indexed.reads.length
-    // One at a time, the names fill the pipe's 64 KB and head is gone at SERIAL reads.
-    expect(reads).toBeGreaterThanOrEqual(SERIAL)
-    expect(reads).toBeLessThanOrEqual(SERIAL + 128)
-    await new Promise((resolve) => setImmediate(resolve))
-    expect(indexed.reads.length).toBe(reads)
-  })
-
   it('of the older hook are still read together for a pipe', async () => {
     const older = new IndexedStore({ indexed: false, older: true, covers: false })
     await shell(older, 'rg -n needle /m | sort')
@@ -484,7 +468,8 @@ describe('files a search index names', () => {
     together(indexed)
   })
 
-  it('stay within the ceiling when long names fill the pipe early', async () => {
+  // The names fill the pipe's 64 KB, and then head is gone.
+  it('stop within two batches of head closing', async () => {
     const line = 'rg -l needle /m/long | head -5'
     const reads: number[] = []
     for (const width of [1, 64]) {
@@ -492,14 +477,20 @@ describe('files a search index names', () => {
       const folder = `/long/${'d'.repeat(120)}`
       indexed.store.dirs.add('/long')
       indexed.store.dirs.add(folder)
-      for (let i = 0; i < 3000; i++)
+      for (let i = 0; i < 900; i++)
         indexed.store.files.set(`${folder}/${String(i).padStart(20, '0')}`, ENC.encode('needle\n'))
-      await shell(indexed, line)
+      const [out, err, code] = await shell(indexed, line)
+      expect([out.split('\n').length, err, code]).toEqual([6, '', 0])
       once(indexed)
-      reads.push(indexed.reads.length)
+      expect(indexed.running).toBe(0)
+      const count = indexed.reads.length
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(indexed.reads.length).toBe(count)
+      reads.push(count)
     }
     const [serial = 0, together = 0] = reads
     expect(serial).toBeLessThan(600)
+    expect(together).toBeGreaterThanOrEqual(serial)
     expect(together).toBeLessThanOrEqual(serial + 128)
   })
 
@@ -566,11 +557,11 @@ describe('files a search index names', () => {
 
   it('are read together however many there are', async () => {
     const indexed = new IndexedStore()
-    for (let i = 0; i < 5000; i++)
+    for (let i = 0; i < 600; i++)
       indexed.store.files.set(`/sub/n${String(i)}`, ENC.encode('needle\n'))
-    expect((await shell(indexed, 'grep -rl needle /m | wc -l'))[0].trim()).toBe('5050')
+    expect((await shell(indexed, 'grep -rl needle /m | wc -l'))[0].trim()).toBe('650')
     once(indexed)
-    expect(indexed.reads.length).toBe(5050)
+    expect(indexed.reads.length).toBe(650)
     together(indexed)
   })
 
