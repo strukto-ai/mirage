@@ -1277,6 +1277,10 @@ it('answers the files a capped walk may still read', () => {
   expect(charge(a, null)).toBe(2)
   expect(charge(a, null)).toBe(2)
   expect(charge(b, null)).toBe(1)
+  // A file the line names costs nothing, and may bring along what is left.
+  ;({ charge } = cappedReads(noBytes, [walked, a], mounts))
+  expect(charge(b, null)).toBe(2)
+  expect(charge(a, null)).toBe(2)
   const shared: [PathSpec, number, number, boolean][] = []
   ;({ charge } = cappedReads(noBytes, [walked], mounts, undefined, (d, limit, count, separate) => {
     shared.push([d, limit, count, separate])

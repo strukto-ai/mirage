@@ -19,6 +19,7 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 from contextlib import suppress
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -26,8 +27,15 @@ import pytest
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.builtin.generic import grep, rg
 from mirage.commands.builtin.look_ahead import NextReads, look_ahead
-from mirage.types import FileEntry, FileStat, FileType, MountMode, PathSpec
-from mirage.utils.key_prefix import mounted_path
+from mirage.types import (
+    FileEntry,
+    FileRead,
+    FileStat,
+    FileType,
+    MountMode,
+    PathSpec,
+)
+from mirage.utils.key_prefix import mounted_path, under_path
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher import search_batch
@@ -64,6 +72,7 @@ class RecordingStore(RAMVFS):
         links (bool): whether the workspace links into the mount.
         sized (bool): whether a listing, and the answer, give sizes.
         read_before (Sequence[str]): files the read cache holds already.
+        batches (bool): whether one request reads many files.
     """
 
     local = False
@@ -79,6 +88,7 @@ class RecordingStore(RAMVFS):
         links: bool = False,
         sized: bool = True,
         read_before: Sequence[str] = (),
+        batches: bool = False,
     ) -> None:
         super().__init__()
         self.search_covers_tree = covers
@@ -90,7 +100,9 @@ class RecordingStore(RAMVFS):
         self.sized = sized
         self.sizes_always_known = sized
         self.read_before = read_before
+        self.batches = batches
         self.reads: Counter[str] = Counter()
+        self.requests = 0
         self.running = 0
         self.peak = 0
         for path, file in CASES["files"].items():
@@ -116,7 +128,20 @@ class RecordingStore(RAMVFS):
         rows = await super().read_tree(path, limit)
         return {key: self._row(row) for key, row in rows.items()}
 
+    def supports(self, name):
+        return (self.batches or name != "read_many") and super().supports(name)
+
+    async def read_many(self, paths, **_):
+        self.requests += 1
+        for path in paths:
+            self.reads[path.vfs_path] += 1
+            await asyncio.sleep(0)
+            yield FileRead(
+                path=path, data=self._store.files[f"/{path.vfs_path}"]
+            )
+
     async def read(self, path, offset=0, size=None):
+        self.requests += 1
         self.reads[path.vfs_path] += 1
         self.running += 1
         self.peak = max(self.peak, self.running)
@@ -185,6 +210,7 @@ async def _run(
         if vfs.read_before:
             await ws.shell(f"cat {' '.join(vfs.read_before)}")
             vfs.reads.clear()
+            vfs.requests = 0
         out = await ws.shell(line)
         for _ in range(100 * WIDTH):
             if vfs.running == 0:
@@ -212,6 +238,11 @@ async def _differences(
             found.append(f"{line} ({name}): {answer} != {expected}")
         if extra := ahead.reads - serial.reads:
             found.append(f"{line} ({name}): reads {dict(extra)} besides")
+        if ahead.requests > serial.requests:
+            found.append(
+                f"{line} ({name}): {ahead.requests} requests, not "
+                f"{serial.requests}"
+            )
     return found
 
 
@@ -233,6 +264,48 @@ def test_read_ahead_reads_only_what_the_walk_reads(
         (f"{searched} {rest}", mount) for rest in _every_fourth(rests, turn)
     ]
     assert asyncio.run(_differences(lines, monkeypatch)) == []
+
+
+@pytest.mark.parametrize("mount", CASES["beside a folder"]["mounts"])
+def test_a_file_named_beside_a_folder_is_read_as_the_walk_found_it(
+    mount, monkeypatch
+):
+    beside = CASES["beside a folder"]
+    lines = [
+        (f"{searched} {operands}", mount)
+        for searched, operands in product(
+            beside["searches"], beside["operands"]
+        )
+    ]
+    assert asyncio.run(_differences(lines, monkeypatch)) == []
+
+
+@pytest.mark.parametrize("operands", CASES["beside a folder"]["operands"])
+@pytest.mark.parametrize("searched", CASES["beside a folder"]["searches"])
+def test_no_file_is_read_more_often_than_the_walk_meets_it(searched, operands):
+    shape = CASES["mounts"]["covers, in order"]
+    _, vfs = asyncio.run(_run(f"{searched} {operands}", shape))
+    for file, reads in vfs.reads.items():
+        met = [
+            operand
+            for operand in operands.split()
+            if under_path(f"/m/{file}", operand)
+        ]
+        # rg reads an ignore file for its rules, wherever the walk is.
+        assert reads <= len(met) or file == "sub/.ignore", file
+
+
+@pytest.mark.parametrize("mount", CASES["beside a folder"]["limited"])
+@pytest.mark.parametrize("searched", CASES["beside a folder"]["searches"])
+def test_a_named_file_brings_no_more_than_the_limit_of_its_folder(
+    searched, mount
+):
+    shape = CASES["mounts"][mount]
+    limit = max(shape.get("search_limit", 0), shape.get("walk_limit", 0))
+    left_out = 0 if shape["covers"] else limit - 1
+    for operands in ("/m/sub/b5.txt /m/sub", "/m/sub /m/sub/b5.txt"):
+        _, vfs = asyncio.run(_run(f"{searched} {operands}", shape))
+        assert vfs.reads.total() <= limit + (limit + 2) + left_out
 
 
 @pytest.mark.parametrize("searched", CASES["searches"]["every flag"])
@@ -266,7 +339,7 @@ def test_a_limit_leaves_out_no_file_the_walk_reached(case):
 @pytest.mark.parametrize("searched", CASES["together"])
 def test_the_files_a_search_names_are_read_together(searched, mount):
     _, vfs = asyncio.run(_run(f"{searched} /m", CASES["mounts"][mount]))
-    assert vfs.peak > 1
+    assert vfs.peak > 1 or vfs.requests < vfs.reads.total()
 
 
 class ChangingStore(RecordingStore):

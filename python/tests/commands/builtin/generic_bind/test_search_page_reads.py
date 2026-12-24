@@ -233,7 +233,7 @@ async def test_a_command_that_has_ended_asks_for_no_more_pages():
     [
         (7, "rg -l needle /m/d00 /m/d01 /m/d02 /m/d03"),
         (7, "grep -rn needle /m/d00 /m/d01 /m/d02 /m/d03"),
-        (7, "rg -c needle /m/d02 /m/d00/f003 /m/d00 /m/d01"),
+        (7, "rg -c needle /m/d00/f003 /m/d02 /m/d00 /m/d01"),
         (7, "grep -rl needle /m/d02/f015 /m/d02 /m/d01"),
         (7, "rg -l needle /m/d00 /m/d00 /m/d01"),
         (7, "rg -l needle /m/d00 /m/d01 /m/d00"),

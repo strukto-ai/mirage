@@ -1248,7 +1248,8 @@
     "_wants": "Python reads the stats a backend function takes off its parameter names; a TypeScript VFS declares them by method in `handed`, which the mount's `wants` reads."
    },
    "typescript_only": {
-    "handedOf": "TypeScript carries a call's handed stats in its keyword bag and reads them off it; Python passes them to the backend function as keywords."
+    "handedOf": "TypeScript carries a call's handed stats in its keyword bag and reads them off it; Python passes them to the backend function as keywords.",
+    "untilAborted": "Python cancels the task that reads a streamed listing; a JavaScript promise cannot be cancelled, so the listing refuses its next rows once its caller's signal aborts."
    }
   },
   "core/box/client": {

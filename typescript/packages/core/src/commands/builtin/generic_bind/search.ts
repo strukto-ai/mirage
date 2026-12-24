@@ -95,7 +95,7 @@ import {
 import { isStdin } from '../utils/stream.ts'
 import { dispatchedCall, feedsPipe, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
-import { hasAborted, makeAbortError, mergeSignals } from '../../../utils/abort.ts'
+import { hasAborted, mergeSignals } from '../../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../../utils/async_context.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.search')
@@ -313,6 +313,23 @@ interface Limit {
 }
 
 /**
+ * A file a walk found, and what was to read it then. The walk can be in another
+ * folder by the time the command gets there. Mirrors Python's `FoundFile`.
+ */
+interface FoundFile {
+  readonly virtual: string
+  /**
+   * The page, or the folder's whole answer, held until the command is past the
+   * file; null where it holds none.
+   */
+  readonly page: FileBatch | null
+  /** Whether its read starts no batch of the files around it. */
+  alone?: boolean
+  /** What the walk was reading through, where the folders of a line have one each. */
+  inputs?: SearchInputs
+}
+
+/**
  * The files a walk has found that the command is not past yet. A walk that
  * goes on ahead of the command must not pass the file a limit stops it at. So
  * each file waiting counts as one the command may charge to the limit it was
@@ -321,7 +338,7 @@ interface Limit {
  * of an index's pages for the files waiting. Mirrors Python's `WaitingFiles`.
  */
 class WaitingFiles {
-  private readonly files: { virtual: string; page: FileBatch | null }[] = []
+  private readonly files: FoundFile[] = []
   private newest: FileBatch | null = null
   private reading = false
   private readonly due = new Map<string, { times: number; limit: Limit }>()
@@ -336,17 +353,26 @@ class WaitingFiles {
    * @param page the page, or the folder's whole answer, held until the command
    *   is past the file; null where it holds none.
    */
-  add(virtual: string, limit: Limit | null, page: FileBatch | null): void {
-    this.files.push({ virtual, page })
+  add(virtual: string, limit: Limit | null, page: FileBatch | null): FoundFile {
+    const found = { virtual, page }
+    this.files.push(found)
     this.newest = page ?? this.newest
-    if (limit === null) return
+    if (limit === null) return found
     const due = this.due.get(virtual)
     if (due !== undefined) {
       due.times += 1
-      return
+      return found
     }
     this.due.set(virtual, { times: 1, limit })
     limit.waiting += 1
+    return found
+  }
+
+  /** Say what reads `virtual`, the file the walk found last. */
+  readThrough(virtual: string, inputs: SearchInputs): void {
+    const found = this.files.at(-1)
+    if (found?.virtual !== virtual) throw new Error(`${virtual} is not the file found last`)
+    found.inputs = inputs
   }
 
   /** Keep the walk at the file it found last until the command has read it. */
@@ -359,10 +385,15 @@ class WaitingFiles {
     return this.due.get(virtual)?.limit
   }
 
-  /** The page that names the file the command is at, which the walk may have left. */
-  page(virtual: string): FileBatch | null {
-    const [file] = this.files
-    return this.reading && file?.virtual === virtual ? file.page : null
+  /**
+   * What the walk found, for the command's read of `virtual`, the file it is
+   * at; undefined where no walk goes ahead.
+   */
+  current(virtual: string): FoundFile | undefined {
+    const [found] = this.files
+    if (!this.reading || found === undefined) return undefined
+    if (found.virtual !== virtual) throw new Error(`${virtual} is not the file being read`)
+    return found
   }
 
   /** Whether the command has yet to pass a file below `folder`. */
@@ -415,7 +446,7 @@ type AwaitRead = (
   batch: FileBatch | null,
   indexed: boolean,
   page: FileBatch | null,
-) => void
+) => FoundFile
 
 /** The readers of one search, which count each file once toward a limit. */
 interface CappedReads {
@@ -460,7 +491,13 @@ export class ChargedReads {
  * once against the deepest walked operand above it, so a file named as an
  * operand counts nothing; the one past the limit throws WalkLimitError in its
  * place, and grep or rg stops walking the directory. A file the search rules
- * out is never read, so it costs nothing. Mirrors Python's `capped_reads`.
+ * out is never read, so it costs nothing.
+ *
+ * A fetch brings no more of the directory's files than the limit leaves, also
+ * when a file named as an operand starts it. With n of them, a directory limited
+ * to L files has at most L + n * (L + 2) fetched, and up to L - 1 more where the
+ * index leaves files out, whose own reads can use up the limit first. Mirrors
+ * Python's `capped_reads`.
  */
 export function cappedReads(
   stream: ReadStreamFn,
@@ -495,6 +532,8 @@ export function cappedReads(
         (indexedLimits.get(d.virtual)?.bound ?? -1) >= 0,
     )
     .sort((a, b) => rstripSlash(b.virtual).length - rstripSlash(a.virtual).length)
+  // Found twice where its folder is named too, a named file costs nothing
+  // either time.
   const named = new Set(operands.map((d) => d.virtual))
   const waiting = new WaitingFiles([limits, indexedLimits])
   const allowance = (
@@ -502,7 +541,6 @@ export function cappedReads(
     batch: FileBatch | null,
     indexed: boolean,
   ): readonly [PathSpec, boolean] | null => {
-    if (named.has(p.virtual)) return null
     const d = capped.find((above) => p.virtual.startsWith(`${rstripSlash(above.virtual)}/`))
     if (d === undefined) return null
     const found = waiting.limit(p.virtual)
@@ -512,6 +550,8 @@ export function cappedReads(
       (found === undefined ? indexed || batch?.candidatesCurrent(p) === true : found === kept)
     return [d, separate]
   }
+  const costs = (d: PathSpec, p: PathSpec): boolean =>
+    !named.has(p.virtual) && !charged.has(d.virtual, p.virtual)
   const limitOf = (d: PathSpec, separate: boolean): Limit => {
     const kept = separate ? indexedLimits : limits
     const limit = kept.get(d.virtual) ?? { bound: -1, taken: 0, waiting: 0 }
@@ -524,7 +564,7 @@ export function cappedReads(
     const [d, separate] = found
     const limit = limitOf(d, separate)
     const { bound, taken } = limit
-    if (!charged.has(d.virtual, p.virtual)) {
+    if (costs(d, p)) {
       if (chargeWalkRead !== undefined) chargeWalkRead(d, bound, taken, separate)
       else if (bound >= 0 && taken >= bound) throw new WalkLimitError(d, bound, separate)
       limit.taken += 1
@@ -538,8 +578,8 @@ export function cappedReads(
   }
   const awaits: AwaitRead = (path, batch, indexed, page) => {
     const found = allowance(path, batch, indexed)
-    const costs = found !== null && !charged.has(found[0].virtual, path.virtual)
-    waiting.add(path.virtual, costs ? limitOf(...found) : null, page)
+    const limit = found !== null && costs(found[0], path) ? limitOf(...found) : null
+    return waiting.add(path.virtual, limit, page)
   }
   if (capped.length === 0) return { walked: stream, indexed: stream, charge, waiting, awaits }
   async function* read(p: PathSpec, indexed = false): AsyncIterable<Uint8Array> {
@@ -1170,22 +1210,21 @@ class SearchWalk {
   askAfter(folder: string, ask: () => Promise<unknown>): void {
     const answer = this.answers.get(folder)
     if (answer === undefined || !asyncContextIsolatesTasks) return
-    const caller = currentCaller()
-    const fileSignal = mergeSignals(caller.fileSignal, this.stop.signal) ?? null
     const answered = answer instanceof SearchCursor ? answer.answered : Promise.resolve()
     void answered.then(() => {
       if (this.stop.signal.aborted) return
-      this.asking = bindCaller({ ...caller, fileSignal }, ask).catch((error: unknown) => {
+      this.asking = this.cancelledAtEnd(ask).catch((error: unknown) => {
         logger.debug?.(`Asking for the folder after ${folder}: ${String(error)}`)
       })
     })
   }
 
   /**
-   * Run `work` for the walk: `end` cancels the calls it makes, and the pages of
-   * an index it asks. Where a runtime cannot tell which task is calling, the
-   * command's own calls would be cancelled with them, so there the walk never
-   * goes on by itself (`nextReads`).
+   * Run `work` for the walk, which calls a store in no other way: `end` cancels
+   * the calls it makes and the pages of an index it asks, and the mount refuses
+   * the ones it would make after, the next rows of a listing included. Where a
+   * runtime cannot tell which task is calling, the command's own calls would be
+   * cancelled with them, so there the walk never goes on by itself (`nextReads`).
    */
   cancelledAtEnd<R>(work: () => Promise<R>): Promise<R> {
     if (!asyncContextIsolatesTasks) return work()
@@ -1196,18 +1235,12 @@ class SearchWalk {
 
   /**
    * The command has ended, perhaps with the walk on its way to its next file.
-   * What the walk asks for next is refused, and its index sends no more pages.
+   * What `cancelledAtEnd` runs is over, and the index sends no more pages.
    */
   end(): void {
     this.stop.abort()
     for (const answer of this.answers.values())
       if (answer instanceof SearchCursor) void answer.close()
-  }
-
-  /** `ask`, refused once the command has ended. */
-  untilEnd<A extends unknown[], R>(ask: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
-    const { signal } = this.stop
-    return (...args) => (hasAborted(signal) ? Promise.reject(makeAbortError(signal)) : ask(...args))
   }
 
   async close(): Promise<void> {
@@ -1486,8 +1519,8 @@ function folderByFolder(
   let early: EarlyAsk | null = null
   const entered = new Map<string, SearchInputs>()
   const inputsFor = (path: PathSpec): SearchInputs => {
-    for (const [folder, answer] of entered) if (underPath(path.virtual, folder)) return answer
-    return around
+    if (within === null || !underPath(path.virtual, within)) return around
+    return entered.get(within) ?? around
   }
   let askNext: (() => void) | null = null
   /** Let go of the folders before the walk's whose files the command is past. */
@@ -1505,13 +1538,13 @@ function folderByFolder(
   /** What answers for the file the walk named last. */
   let latest = around
   return {
-    read: (path) => inputsFor(path).read(path),
+    read: (path) => (waiting.current(path.virtual)?.inputs ?? inputsFor(path)).read(path),
     readdir: (path) => inputsFor(path).readdir(path),
     stat: (path) => inputsFor(path).stat(path),
     retainedRead: async (path) => (await inputsFor(path).retainedRead?.(path)) ?? null,
     unpruned: around.unpruned,
     settled: around.settled,
-    enter: walk.untilEnd(async (operand) => {
+    enter: async (operand) => {
       const left = within
       within = null
       askNext = null
@@ -1545,12 +1578,14 @@ function folderByFolder(
         }
       await letGo()
       return answer.enter(operand)
-    }),
+    },
     next: next && {
       open: next.open,
       name: (path, stat) => {
         latest = inputsFor(path)
-        return (latest.next ?? next).name(path, stat)
+        const named = (latest.next ?? next).name(path, stat)
+        waiting.readThrough(path.virtual, latest)
+        return named
       },
       reached: () => {
         next.reached()
@@ -1685,8 +1720,8 @@ async function searchInputs(
     }
     return {
       read,
-      readdir: walk.untilEnd(readdir),
-      stat: walk.untilEnd(
+      readdir,
+      stat:
         retainedStat === undefined && missing.size === 0
           ? stat
           : async (path) => {
@@ -1694,7 +1729,6 @@ async function searchInputs(
               if (isConfirmedMissing(absent, path)) throw absent
               return (await retainedStat?.(path)) ?? stat(path)
             },
-      ),
       settled: (folder) => settled.get(folder) ?? null,
       retainedRead,
       next,
@@ -1719,8 +1753,12 @@ async function searchInputs(
   const walked = grep === null || grep.recursive
   const mounts = mountsOf(ctx)
   const links = linksOf(ctx)
+  const readStored = (path: PathSpec): AsyncIterable<Uint8Array> => {
+    const found = waiting.current(path.virtual)
+    return found === undefined ? files.read(path) : files.readFound(path, found.alone === true)
+  }
   walk.capped ??= cappedReads(
-    files.read,
+    readStored,
     walked ? paths : [],
     mounts,
     grep?.dereference === true ? links : undefined,
@@ -1831,16 +1869,19 @@ async function searchInputs(
           open: () => files.readsOn(lineOutput),
           name: (path, stat) => {
             const hit = hitIn(path)
-            awaits(path, hit, paged && hit !== null, held(path))
+            const found = awaits(path, hit, paged && hit !== null, held(path))
+            found.alone = files.searched()
             // The batch may fetch the ignore file of a later folder with this one.
             if (rg !== null && hit?.fetches(path) === true) waiting.hold()
+            if (named.has(path.virtual)) return false
             if (!waiting.room() || !files.readsOn(lineOutput)) return false
             // What the command has written by then is not known here.
-            if (named.has(path.virtual) || linked(links, path.virtual) || writes(path)) return false
+            if (linked(links, path.virtual) || writes(path)) return false
             if (answers(path) || hit?.leaves(path) === false) return false
             // A batch drops a file it finds empty or too large, which is then read again.
             if (!unsized && stat?.size == null) return false
             files.readsNext(path, stat)
+            found.alone = false
             return true
           },
           reached: () => {
@@ -1890,18 +1931,19 @@ async function searchInputs(
         batches.set(scope, answer)
         continue
       }
-      // The walk can be pages on by the time the command reads a file.
-      const pageOf = (path: PathSpec): FileBatch | null =>
-        waiting.page(path.virtual) ?? answer.batchFor(path)
       const read = async (path: PathSpec): Promise<ByteSource | null> => {
         if (linked(links, path.virtual) || writes(path)) return null
-        const page = pageOf(path)
+        // The walk can be pages on by the time the command reads a file.
+        const found = waiting.current(path.virtual)
+        const page = found === undefined ? answer.batchFor(path) : found.page
         return page === null ? null : page.read(path, charge(path, page, true), early)
       }
       return inputs(candidateReads(stream, read), {
         retainedStat: (path) => pageStat(answer, path, rg?.maxFilesize != null),
         retainedRead:
-          rg === null ? undefined : async (path) => pageOf(path)?.retainedRead(path) ?? null,
+          rg === null
+            ? undefined
+            : async (path) => answer.batchFor(path)?.retainedRead(path) ?? null,
         next: nextReads({
           hitIn: (path) => answer.batchFor(path),
           answers: () => false,

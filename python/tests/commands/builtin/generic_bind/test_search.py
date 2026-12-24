@@ -1365,6 +1365,10 @@ def test_capped_reads_answers_the_files_the_walk_may_still_read() -> None:
     assert charge(a, None) == 2
     assert charge(a, None) == 2
     assert charge(b, None) == 1
+    # A file the line names costs nothing, and may bring along what is left.
+    charge = capped_reads(_no_bytes, [walked, a], mounts).charge
+    assert charge(b, None) == 2
+    assert charge(a, None) == 2
     shared: list[tuple[PathSpec, int, int, bool]] = []
     charge = capped_reads(
         _no_bytes,

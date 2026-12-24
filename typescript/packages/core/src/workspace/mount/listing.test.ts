@@ -16,6 +16,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ListingCheckStore, RAMIndexCacheStore } from '../../cache/index/ram.ts'
 import { commandScope } from '../../cache/index/scope.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
+import { bindCaller, currentCaller } from '../../context/session_context.ts'
 import { enoent } from '../../errors/fs.ts'
 import {
   DEFAULT_READ_TTL,
@@ -1254,6 +1255,40 @@ describe('a streamed subtree read through a mount', () => {
     }
     return out
   }
+
+  it.each([
+    ['between two pages', ['a']],
+    ['while a page is on its way', []],
+  ])('asks the store for no more rows once its caller has stopped %s', async (when, handed) => {
+    const stop = new AbortController()
+    let asked = 0
+    class Rows extends RAMVFS {
+      override async *walkTree(): AsyncIterable<[string, FileStat][]> {
+        for (const name of ['a', 'b', 'c']) {
+          asked += 1
+          if (when === 'while a page is on its way') stop.abort()
+          yield await Promise.resolve([[name, new FileStat({ name, type: FileType.FILE })]])
+        }
+      }
+    }
+    const ws = new Workspace({ '/m': new Rows() })
+    try {
+      const seen: string[] = []
+      const listing = bindCaller({ ...currentCaller(), fileSignal: stop.signal }, async () => {
+        const batches = (await ws.dispatch('walk_tree', '/m')) as AsyncIterable<
+          [string, FileStat][]
+        >
+        for await (const batch of batches) {
+          seen.push(...batch.map(([rel]) => rel))
+          stop.abort()
+        }
+      })
+      await expect(listing).rejects.toThrow(expect.objectContaining({ name: 'AbortError' }))
+      expect([seen, asked]).toEqual([handed, 1])
+    } finally {
+      await ws.close()
+    }
+  })
 
   it('is kept and answers the next', async () => {
     const store = new Folders()
