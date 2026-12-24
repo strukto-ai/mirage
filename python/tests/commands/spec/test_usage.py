@@ -38,9 +38,12 @@ def test_exit_codes_match_gnu():
 
 @pytest.mark.parametrize(
     "name",
-    ["grep", "egrep", "fgrep", "rgrep", "zgrep", "zegrep", "zfgrep", "rg"],
+    [
+        *("grep", "egrep", "fgrep", "rgrep", "zgrep", "zegrep", "zfgrep"),
+        *("rg", "cmp", "diff", "zcmp", "zdiff", "awk"),
+    ],
 )
-def test_a_failed_search_is_never_no_match(name):
+def test_a_failure_is_never_the_commands_answer(name):
     assert failure_exit_code(name) == 2
     assert failure_exit_code("cat") == 1
 

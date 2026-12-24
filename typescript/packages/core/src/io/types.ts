@@ -364,6 +364,10 @@ export class IOResult {
   // itself (`tee -p`); null leaves the writer to SIGPIPE. merge keeps the
   // right-hand one, whose stdout the result carries.
   closedStdout: ClosedPipe | null
+  // The status when an output limit stopped the command, for one whose
+  // status says that its reader left (`rg`); null when both are `exitCode`.
+  // Set after it, since a later write of `exitCode` drops it.
+  limitExitCode: number | null = null
   streamSource: IOResult | null
 
   constructor(
@@ -407,6 +411,7 @@ export class IOResult {
   set exitCode(v: number) {
     this._exitCode = v
     this.streamSource = null
+    this.limitExitCode = null
   }
 
   async materializeStdout(): Promise<Uint8Array> {

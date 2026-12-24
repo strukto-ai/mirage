@@ -13,9 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from typing import Any
 
 import pytest
 
+from mirage.io.types import ByteSource
 from mirage.types import Limit, MountMode, OnExceed
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -163,6 +165,75 @@ async def test_error_limit_precedes_control_flow(command, expected, code):
         assert await result.stdout_str() == expected
         assert result.exit_code == code
         assert "cat: output truncated" in await result.stderr_str()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, code",
+    [
+        ("rg 1 /a/n", 0),
+        ("rg -v zzz /a/n", 0),
+        ("rg --json 1 /a/n", 0),
+        ("rg 1 /a", 0),
+        ("rg -j1 1 /a", 0),
+        ("rg -j1 1 /a/n /a/nosuch", 0),
+        ("rg -j1 1 /a/nosuch /a/n", 2),
+        ("rg --passthru zzz /a/n", 1),
+        ("rg 1 /a/n /b/n", 0),
+        ("rg 1 /a /b", 0),
+        ("rg 1 /a/n && true", 0),
+        ("seq 200000 | rg 1", 0),
+        ("echo /a/n | xargs rg 1", 0),
+        ("find /a/n -exec rg 1 {} +", 0),
+        ("grep 1 /a/n", 0),
+        ("grep 1 /a/n /b/n", 0),
+    ],
+)
+async def test_a_search_cut_at_its_limit_says_so_and_keeps_its_status(
+    line, code
+):
+    # Mirage's limit is no reader that left: what the search selected
+    # decides its status, and the notice outlives the search's own stderr.
+    limits = {"rg": Limit(max_lines=2), "grep": Limit(max_lines=2)}
+    ws = Workspace(
+        {"/a": RAMVFS(), "/b": RAMVFS()},
+        mode=MountMode.WRITE,
+        command_limits=limits,
+    )
+    try:
+        await ws.shell("seq 200000 | tee /a/n > /b/n")
+        result = await ws.shell(line)
+        assert (await result.stdout_str()).count("\n") == 2
+        assert (await result.stderr_str()).count("output truncated") == 1
+        assert result.exit_code == code
+    finally:
+        await ws.close()
+
+
+class _LostVFS(RAMVFS):
+    """A store whose reads fail."""
+
+    async def read(self, *args: Any, **kwargs: Any) -> ByteSource:
+        raise RuntimeError("store unreachable")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["rg", "rg -j1", "grep"])
+async def test_a_cut_search_still_reports_a_store_that_failed(name):
+    limits = {"rg": Limit(max_lines=2), "grep": Limit(max_lines=2)}
+    ws = Workspace(
+        {"/far": _LostVFS(), "/ok": RAMVFS()},
+        mode=MountMode.WRITE,
+        command_limits=limits,
+    )
+    try:
+        await ws.shell("echo 1 > /far/a; seq 200000 > /ok/n")
+        result = await ws.shell(f"{name} 1 /far/a /ok/n")
+        assert (await result.stdout_str()).count("\n") == 2
+        assert "store unreachable" in await result.stderr_str()
+        assert result.exit_code == 2
     finally:
         await ws.close()
 

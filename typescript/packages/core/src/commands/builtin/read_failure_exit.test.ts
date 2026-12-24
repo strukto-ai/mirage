@@ -316,14 +316,52 @@ describe('a search that fails before it reads an operand', () => {
     },
   )
 
-  it('leaves patterns too large to hold to the line', async () => {
+  it.each([
+    ['grep -f - /ok/b.txt', 2],
+    ['grep x --exclude-from=- /ok/b.txt', 2],
+    ['zgrep -f - /ok/b.txt', 2],
+    ['rg -f - /ok/b.txt', 2],
+    ['sed -f - /ok/b.txt', 1],
+    ['awk -f - /ok/b.txt', 2],
+  ])('%s: a program too large to hold fails its command', async (line, code) => {
     const ws = new Workspace({ '/ok': new RAMVFS() }, { mode: MountMode.WRITE, maxMemory: 4096 })
     await ws.vfs.write('/ok/b.txt', new TextEncoder().encode('x\n'))
-    const io = await ws.shell('seq 1 5000 | grep -f - /ok/b.txt; echo after=$?')
-    expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual(['', 'line: memory exhausted\n', 1])
+    const io = await ws.shell(`seq 1 5000 | ${line}; echo after=$?`)
+    const name = line.split(' ')[0] ?? ''
+    expect([io.stdoutText, io.stderrText]).toEqual([
+      `after=${String(code)}\n`,
+      `${name}: memory exhausted\n`,
+    ])
     await ws.close()
   })
 })
+
+// 1 is an answer for cmp and diff ("they differ"), so a failure is 2.
+describe.each([new Error('store unreachable'), new MemoryExhausted()])(
+  'a store lost (%s)',
+  (lost) => {
+    it.each([
+      ['sed -f /far/a.txt /ok/b.txt', 1],
+      ['awk -f /far/a.txt /ok/b.txt', 2],
+      ['awk 1 /far/a.txt', 2],
+      ['cmp /ok/b.txt /far/a.txt', 2],
+      ['diff /ok/b.txt /far/a.txt', 2],
+      ['zcmp /ok/b.txt /far/a.txt', 2],
+      ['zdiff /ok/b.txt /far/a.txt', 2],
+      ['diff /far/a.txt /far/c.txt', 2],
+    ])('fails its command alone: %s', async (line, code) => {
+      const far = new LostVFS()
+      const ws = new Workspace({ '/far': far, '/ok': new RAMVFS() }, { mode: MountMode.WRITE })
+      for (const path of ['/far/a.txt', '/far/c.txt', '/ok/b.txt'])
+        await ws.vfs.write(path, new TextEncoder().encode('x\n'))
+      far.lost = lost
+      const io = await ws.shell(`${line}; echo after=$?`)
+      expect(io.stdoutText).toBe(`after=${String(code)}\n`)
+      expect(io.stderrText.endsWith(`: ${lost.message}\n`)).toBe(true)
+      await ws.close()
+    })
+  },
+)
 
 it.each([
   ['grep', 2],
@@ -396,5 +434,19 @@ it.each([
   ws.mount('/m').registerCommands([tree])
   const io = await ws.shell(`cd /m && ${name}`)
   expect([io.stderrText, io.exitCode]).toEqual([`${name}: boom\n`, code])
+  await ws.close()
+})
+
+it("a mount's own search tree reports a mount that is not ready", async () => {
+  const ws = new Workspace({ '/m': new RAMVFS() }, { mode: MountMode.WRITE })
+  const tree = new CLI({
+    spec: new CommandSpec({ name: 'grep' }),
+    handlers: { '': new CLIHandler({ fn: () => Promise.resolve([null, new IOResult()]) }) },
+  })
+  ws.mount('/m').registerCommands([tree])
+  await ws.shell('cd /m')
+  ws.mount('/m').beforeUse = () => Promise.reject(new Error('boom'))
+  const io = await ws.shell('grep; echo after=$?')
+  expect([io.stdoutText, io.stderrText]).toEqual(['after=2\n', 'grep: boom\n'])
   await ws.close()
 })

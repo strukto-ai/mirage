@@ -462,6 +462,7 @@ export async function runSearch(
   // the search; the result settles as it drains.
   async function* body(): AsyncGenerator<Uint8Array> {
     const codes: number[] = []
+    const limitCodes: number[] = []
     const errored: boolean[] = []
     const said: Uint8Array[] = []
     const totals = new Totals()
@@ -469,6 +470,10 @@ export async function runSearch(
     let openRecord = false
     let searched = false
     let refusal = false
+    const record = (code: number, limitCode: number | null = null): void => {
+      codes.push(code)
+      limitCodes.push(limitCode ?? code)
+    }
     try {
       for await (const scope of scopes()) {
         if (signal?.aborted === true) throw makeAbortError(signal)
@@ -488,7 +493,7 @@ export async function runSearch(
                     scope.error,
                     rg.threads !== 1 && (paths.length > 1 || scope.walked),
                   ) + '\n')
-          codes.push(2)
+          record(2)
           const quietly = grep?.noMessages === true || rg?.noMessages === true
           errored.push(!quietly)
           if (!quietly) said.push(encodeText(message))
@@ -535,7 +540,7 @@ export async function runSearch(
         } finally {
           // Recorded even when the reader stops inside this run, so what it
           // already found is reported.
-          codes.push(run.exitCode)
+          record(run.exitCode, run.limitExitCode)
           errored.push(run.exitCode !== 0 && run.stderr !== null)
           // A user command or a refused run does not say.
           searched ||= !(run instanceof RgResult) || run.searchedFiles
@@ -560,7 +565,7 @@ export async function runSearch(
         !codes.some((code) => code !== 1) &&
         paths.some(isImplicitCwd)
       ) {
-        codes.push(2)
+        record(2)
         if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
       }
       if (footed) yield await totalFooter(rg, totals, printed, started)
@@ -573,6 +578,7 @@ export async function runSearch(
       const stderr = concat([prefix, ...said])
       io.stderr = stderr.length > 0 ? stderr : null
       io.exitCode = refusal ? 2 : combinedExit(name, codes, errored, quiet)
+      io.limitExitCode = refusal ? 2 : combinedExit(name, limitCodes, errored, quiet)
     }
   }
   return [withCaller(body(), currentCaller()), io]

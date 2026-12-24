@@ -216,23 +216,23 @@ async def test_a_search_with_one_failing_call_never_says_no_match(case, call):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error", ERRORS)
 @pytest.mark.parametrize("case", PATTERN_FILES)
-async def test_a_lost_pattern_file_exits_2_unless_out_of_memory(case, error):
+async def test_a_lost_pattern_file_exits_2(case, error):
     names, line = PATTERN_FILES[case]
     fail = _failing(CALLS, ERRORS[error])
     for name in names:
-        out, err, code = await _run(name, "", line, fail)
-        if error == "memory":
-            assert (out, err, code) == ("", "line: memory exhausted\n", 1)
-        else:
-            assert (name, out) == (name, "after=2\n")
-            assert err != ""
+        out, err, _ = await _run(name, "", line, fail)
+        assert (name, out) == (name, "after=2\n")
+        assert err != ""
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error", ERRORS)
 @pytest.mark.parametrize(
     "case",
-    ["a file", "a glob", "a folder", "the working folder", "a link"],
+    [
+        *("a file", "a glob", "a folder", "the working folder", "a link"),
+        *("a file across mounts", "folders across mounts", "a nested mount"),
+    ],
 )
 async def test_a_search_on_a_mount_that_is_not_ready_exits_2(case, error):
     before, line = LINES[case]
@@ -241,9 +241,10 @@ async def test_a_search_on_a_mount_that_is_not_ready_exits_2(case, error):
         raise ERRORS[error]()
 
     def fail(ws: Workspace) -> None:
-        ws.mount("/far").before_use = not_ready
+        for prefix in ("/far", "/ok/in"):
+            ws.mount(prefix).before_use = not_ready
 
     for name in _names(line):
         out, err, _ = await _run(name, before, line, fail)
-        assert (name, out) == (name, "after=2\n")
+        assert (name, out.splitlines()[-1:]) == (name, ["after=2"])
         assert err != ""

@@ -983,8 +983,12 @@ async function* settled(
       if (!f.noMessages) io.stderr = ENC.encode(`rg: ${name}: ${tally.error}\n`)
       io.exitCode = 2
     }
-    const listed = f.filesWithoutMatch && !f.quiet ? printed : null
-    if (!failed) io.exitCode = (listed ?? tally.selected) && !cut ? 0 : 1
+    if (!failed) {
+      const listed = f.filesWithoutMatch && !f.quiet ? printed : null
+      const selected = listed ?? tally.selected
+      io.exitCode = selected && !cut ? 0 : 1
+      io.limitExitCode = selected ? 0 : 1
+    }
   }
 }
 
@@ -1336,6 +1340,7 @@ async function* searchAll(
   let selected = false
   let skipped = false
   let before = false
+  let cut = false
   let searched = 0
   const listingOrCount = f.countOnly || f.countMatches || f.filesOnly || f.filesWithoutMatch
   const records = jsonSummary(f)
@@ -1494,22 +1499,25 @@ async function* searchAll(
     // ripgrep stops at the write a closed pipe refuses. One thread counts the
     // file it was writing for nothing; the parallel searcher has counted a
     // file's match before it prints it (14.1.1).
-    if (!(runsParallel(f) && !lone)) selected = before
+    cut = !(runsParallel(f) && !lone)
   } finally {
     // ripgrep's status under --files-without-match follows the listing, not
     // the matching: 0 when a file was listed, 1 when every file matched
     // (14.1.1; GNU grep keeps the match status). A walked binary file it
     // skipped counts as one without a match, though no listing names it.
-    if (f.filesWithoutMatch && !f.quiet) selected = printed || skipped
-    let code = exitCodeFor(selected, warnings.length > 0 || stopped.size > 0, f.quiet)
+    if (f.filesWithoutMatch && !f.quiet) selected = before = printed || skipped
+    const failed = warnings.length > 0 || stopped.size > 0
+    let code = exitCodeFor(cut ? before : selected, failed, f.quiet)
+    let limitCode = exitCodeFor(selected, failed, f.quiet)
     const shown = stderrLines(f, notes, warnings)
     if (implicit && searched === 0) {
       // An error whatever --no-messages says, which only silences it.
       if (!f.noMessages) shown.push(NOTHING_SEARCHED)
-      code = 2
+      code = limitCode = 2
     }
     io.searchedFiles = searched > 0 || holdsFiles !== undefined
     io.exitCode = code
+    io.limitExitCode = limitCode
     if (shown.length > 0) io.stderr = concat([await materialize(io.stderr), formatRecords(shown)])
   }
 }

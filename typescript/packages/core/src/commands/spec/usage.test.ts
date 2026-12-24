@@ -52,13 +52,13 @@ describe('usageExitCode', () => {
 })
 
 describe('failureExitCode', () => {
-  it.each(['grep', 'egrep', 'fgrep', 'rgrep', 'zgrep', 'zegrep', 'zfgrep', 'rg'])(
-    '%s: never the no-match code',
-    (name) => {
-      expect(failureExitCode(name)).toBe(2)
-      expect(failureExitCode('cat')).toBe(1)
-    },
-  )
+  it.each([
+    ...['grep', 'egrep', 'fgrep', 'rgrep', 'zgrep', 'zegrep', 'zfgrep'],
+    ...['rg', 'cmp', 'diff', 'zcmp', 'zdiff', 'awk'],
+  ])("%s: never the command's answer", (name) => {
+    expect(failureExitCode(name)).toBe(2)
+    expect(failureExitCode('cat')).toBe(1)
+  })
 })
 
 describe('unknownOptionError', () => {
