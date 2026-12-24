@@ -983,11 +983,14 @@ class IndexedRAMVFS(RAMVFS):
         self.asked.append(f"files_containing {path.virtual}")
         if path.virtual == self.fail_containing:
             raise self.failure(path)
+        needle = text.lower() if ignore_case else text
         prefix = path.mount_path.rstrip("/") + "/"
         return [
             mounted_path(path, key)
             for key, data in self._store.files.items()
-            if key.startswith(prefix) and text in data.decode()
+            if key.startswith(prefix)
+            and needle
+            in (data.decode().lower() if ignore_case else data.decode())
         ]
 
     def search_files(

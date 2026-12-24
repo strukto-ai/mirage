@@ -1387,6 +1387,30 @@
       ]
     },
     {
+      "id": "an_older_hook_that_answers_is_asked_ignoring_case",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "decline_search": "/db/a",
+            "fail_containing": "/db/b",
+            "files": {"a/1": "NEEDLE\nplain\n", "a/2": "plain\n", "b/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -ri needle /db/a",
+          "expect": {"exit": 0, "stdout": "/db/a/1:NEEDLE\n", "stderr": ""}
+        },
+        {
+          "command": "rg -i needle /db/a",
+          "expect": {"exit": 0, "stdout": "/db/a/1:NEEDLE\n", "stderr": ""}
+        }
+      ]
+    },
+    {
       "id": "an_older_hook_policy_denial_leaves_the_folder_to_the_walk",
       "world": {
         "track_reads": true,
