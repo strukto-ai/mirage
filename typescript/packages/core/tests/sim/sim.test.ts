@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { readFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { PolicyDenied } from '../../src/policy/errors.ts'
 import { type FileEntry, FileStat, FileType, PathSpec } from '../../src/types.ts'
@@ -250,13 +251,18 @@ describe('the checks', () => {
       void parts[Symbol.asyncIterator]().next()
     })
     expect(faults).toEqual([expect.stringContaining('something left behind: 32 of 32 seeds')])
-    expect(runs[0]?.left.requests).toBe(1)
+    expect(runs[0]?.left.requests).toEqual(['read pull /d/a/1.txt'])
   })
 
   it('report a request a line leaves behind, though it ends during the next line', async () => {
     const { runs, faults } = await sweep(shellLines(tree, 'cat /d/a/1.txt &', 'wait'))
     expect(faults).toEqual([expect.stringContaining('something left behind: 32 of 32 seeds')])
-    expect(runs[0]?.left).toEqual({ byLines: 1, requests: 0, laterRequests: 0, timers: 0 })
+    expect(runs[0]?.left).toEqual({
+      byLines: ['stat /d/a/1.txt'],
+      requests: [],
+      laterRequests: [],
+      timers: 0,
+    })
   })
 
   it('report a timer nobody waits for, but not one already due', async () => {
@@ -322,6 +328,31 @@ describe('the checks', () => {
     })
     expect(outcome).toEqual([4, false])
     expect(answers.map(({ op }) => op)).toEqual(['read', 'read pull'])
+  })
+
+  it('refuse a scenario that reads the disk, name the kind of wait and still clean up', async () => {
+    let closed = false
+    const reads = simulate(0, async (gate, afterwards) => {
+      afterwards(async () => {
+        await gate.around(tree()).stat(one)
+        closed = true
+      })
+      await readFile(import.meta.filename, 'utf8')
+    })
+    await expect(reads).rejects.toThrow(/^seed 0: Error: a real wait.*: FSREQ[A-Z]+\n/)
+    expect(closed).toBe(true)
+  })
+
+  it('name a module loaded on first use as a reason to be stuck', async () => {
+    const loads = simulate(0, () => import('../fixtures/growing.ts'))
+    await expect(loads).rejects.toThrow('a module loaded on first use')
+  })
+
+  it('refuse nothing that runs outside the scenario', async () => {
+    const running = simulate(0, () => Promise.resolve('done'))
+    const outside = readFile(import.meta.filename, 'utf8')
+    await expect(running).resolves.toMatchObject({ outcome: 'done' })
+    await outside
   })
 
   it('run every cleanup of a failed scenario and report the first failure', async () => {

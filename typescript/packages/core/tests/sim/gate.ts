@@ -65,12 +65,17 @@ function firstPath(args: unknown[]): string {
 /** Where requests leave the program for a store: each answers after a delay the seed draws. */
 export class Gate {
   readonly answers: Answer[] = []
-  inFlight = 0
   /** Requests still in flight at the end of a shell line, over the lines so far. */
-  leftByLines = 0
+  readonly leftByLines: string[] = []
+  private readonly pending = new Set<{ op: string; path: string }>()
   private readonly timesAsked = new Map<string, number>()
 
   constructor(private readonly seed: number) {}
+
+  /** The requests not answered yet, as `op path`, in the order they were asked. */
+  inFlight(): string[] {
+    return [...this.pending].map(({ op, path }) => `${op} ${path}`)
+  }
 
   /**
    * `store` with its requests delayed. Each method runs on the store itself,
@@ -97,9 +102,9 @@ export class Gate {
     })
   }
 
-  /** Counts what a shell line left in flight, which a later line gives time to end unseen. */
+  /** Notes what a shell line left in flight, which a later line gives time to end unseen. */
   lineReturned(): void {
-    this.leftByLines += this.inFlight
+    this.leftByLines.push(...this.inFlight())
   }
 
   private async call(op: string, path: string, act: () => unknown): Promise<unknown> {
@@ -130,12 +135,13 @@ export class Gate {
     this.timesAsked.set(`${op} ${path}`, nth + 1)
     const delay = delayMs(this.seed, op, path, nth)
     const asked = performance.now()
-    this.inFlight += 1
+    const request = { op, path }
+    this.pending.add(request)
     await new Promise((resolve) => setTimeout(resolve, delay))
     try {
       return await act()
     } finally {
-      this.inFlight -= 1
+      this.pending.delete(request)
       this.answers.push({ op, path, asked, answered: performance.now() })
     }
   }
