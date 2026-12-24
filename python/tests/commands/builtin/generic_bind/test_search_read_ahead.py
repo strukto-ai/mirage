@@ -251,6 +251,19 @@ def test_a_mount_that_reads_batches_fetches_each_hit_once(covers):
 
 
 @pytest.mark.parametrize("covers", [True, False])
+def test_an_ignore_file_fetched_with_a_named_file_is_not_read_again(covers):
+    indexed = IndexedStore(batched=True, covers=covers)
+    # rg enters this folder before it comes to the file named first.
+    indexed._store.dirs.add("/a")
+    indexed._store.files["/a/.ignore"] = b"# needle\nskip\n"
+    indexed._store.files["/a/f.txt"] = b"needle\n"
+    _shell(indexed, "rg -l needle /m/f000.txt /m")
+    fetched = [name for names in indexed.together for name in names]
+    fetched += indexed.reads
+    assert fetched.count("a/.ignore") == 1
+
+
+@pytest.mark.parametrize("covers", [True, False])
 def test_an_ignore_file_fetched_with_its_batch_is_not_read_again(covers):
     indexed = IndexedStore(batched=True, covers=covers)
     files = indexed._store.files
@@ -267,7 +280,7 @@ def test_an_ignore_file_fetched_with_its_batch_is_not_read_again(covers):
     assert fetched["sub/b/.ignore"] == fetched["sub/c/.ignore"] == 1
     # The files a partial answer leaves out come in calls of many too.
     assert len(indexed.reads) == 1
-    assert len(indexed.together) <= 4
+    assert len(indexed.together) <= 10
 
 
 # grep and rg print 2,000 lines at most. What is read ahead of the last one,

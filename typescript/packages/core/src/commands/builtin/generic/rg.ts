@@ -1308,11 +1308,12 @@ async function preprocessed(
 }
 
 /**
- * The file a haystack reads whole, null for an operand, and for a link's
- * target, which is read through the dispatcher, past the index.
+ * The file a haystack reads whole, null for stdin, and for a link's target,
+ * which is read through the dispatcher, past the index.
  */
 function readWhole(h: Haystack): readonly [PathSpec, FileStat | null] | null {
-  return h.spec === null && h.resolver === null ? [toPathspec(h.virtual), h.stat] : null
+  if (h.resolver !== null || (h.spec !== null && isStdin(h.spec))) return null
+  return [h.spec ?? toPathspec(h.virtual), h.stat]
 }
 
 /** Whether the first match ends the search, whatever is left to read. */

@@ -199,6 +199,29 @@ async def test_files_are_read_together_at_most_two_pages_held(
     assert watch.span == 2
 
 
+class CountedPages(PagedStore):
+    """An index that counts the rows it sends, and never sends its thirtieth.
+    Its first file fills the output."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sent = 0
+        self._store.files["/d00/f000"] = b"needle\n" * 3000
+
+    async def _hits(self, scope):
+        async for row in super()._hits(scope):
+            self.sent += 1
+            if self.sent == 30:
+                await asyncio.Event().wait()
+            yield row
+
+
+async def test_a_command_that_has_ended_asks_for_no_more_pages():
+    store = CountedPages()
+    await _shell(store, "grep -rn --include=f000 needle /m")
+    assert store.sent <= 30
+
+
 # Seven files a folder make one page, and forty make four.
 @pytest.mark.parametrize("inline", [0, 3])
 @pytest.mark.parametrize(

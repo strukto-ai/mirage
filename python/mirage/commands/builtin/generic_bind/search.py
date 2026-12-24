@@ -2400,8 +2400,8 @@ async def search_inputs(
                 return False
             if hit is None and answers(path):
                 return False
-            # A batch drops a file it finds too large, which is then read
-            # again.
+            # A batch drops a file it finds empty or too large, which is then
+            # read again.
             if not unsized and (stat is None or stat.size is None):
                 return False
             files.reads_next(path, stat)

@@ -23,14 +23,23 @@ import { type FileBatch, SearchCursor } from '../../../workspace/dispatcher/sear
 import { Mount } from '../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type * as LookAhead from '../look_ahead.ts'
+import type { NextReads } from '../look_ahead.ts'
 import { ReadAhead } from './files.ts'
 
-const known = vi.hoisted(() => ({ readsAhead: true }))
+const known = vi.hoisted(() => ({ readsAhead: true, ended: (): void => undefined }))
 vi.mock('../look_ahead.ts', async (load) => {
   const { lookAhead } = await load<typeof LookAhead>()
+  const heard = (next: NextReads | null): NextReads | null =>
+    next && {
+      ...next,
+      ended: () => {
+        next.ended()
+        known.ended()
+      },
+    }
   return {
     lookAhead: ((walk, next, ...rest) =>
-      lookAhead(walk, known.readsAhead ? next : null, ...rest)) as typeof lookAhead,
+      lookAhead(walk, known.readsAhead ? heard(next) : null, ...rest)) as typeof lookAhead,
   }
 })
 
@@ -207,6 +216,38 @@ describe('files named across the pages of a search', () => {
       vi.restoreAllMocks()
     }
   })
+
+  it.each(['rg -n -g f000 needle /m', 'grep -rn --include=f000 needle /m'])(
+    'are no more pages once the command has ended: %s',
+    async (line) => {
+      const store = new PagedStore()
+      // The one file the filter leaves in fills the output.
+      store.store.files.set('/d00/f000', ENC.encode('needle\n'.repeat(3000)))
+      const rows = store.searchFiles.bind(store)
+      let sent = 0
+      let atEnd = -1
+      const ended = new Promise<void>((resolve) => {
+        known.ended = () => {
+          atEnd = sent
+          resolve()
+        }
+      })
+      store.searchFiles = async function* (scope) {
+        for await (const row of rows(scope)) {
+          sent += 1
+          if (sent === 30) await ended
+          yield row
+        }
+      }
+      try {
+        await shell(store, line)
+      } finally {
+        known.ended = () => undefined
+      }
+      // The page it was on, of eleven files, is all that still comes.
+      expect(sent).toBeLessThanOrEqual(atEnd + 11)
+    },
+  )
 
   // Seven files a folder make one page, and forty make four.
   it.each([

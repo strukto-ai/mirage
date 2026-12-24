@@ -26,12 +26,20 @@ import { Workspace } from '../../workspace/workspace/workspace.ts'
 import type * as LookAhead from './look_ahead.ts'
 import { lookAhead, type NextReads } from './look_ahead.ts'
 
-const known = vi.hoisted(() => ({ readsAhead: true }))
+const known = vi.hoisted(() => ({ readsAhead: true, ended: (): void => undefined }))
 vi.mock('./look_ahead.ts', async (load) => {
   const { lookAhead } = await load<typeof LookAhead>()
+  const heard = (next: NextReads | null): NextReads | null =>
+    next && {
+      ...next,
+      ended: () => {
+        next.ended()
+        known.ended()
+      },
+    }
   return {
     lookAhead: ((walk, next, ...rest) =>
-      lookAhead(walk, known.readsAhead ? next : null, ...rest)) as typeof lookAhead,
+      lookAhead(walk, known.readsAhead ? heard(next) : null, ...rest)) as typeof lookAhead,
   }
 })
 
@@ -315,6 +323,7 @@ describe('a walk that waits for a listing', () => {
   function ahead(
     slow: ReturnType<typeof slowWalk>,
     heard: string[],
+    ended = (): void => undefined,
   ): [AsyncGenerator<string>, string[]] {
     const named: string[] = []
     const next: NextReads = {
@@ -322,6 +331,7 @@ describe('a walk that waits for a listing', () => {
       name: (path) => named.push(path.virtual) > 0,
       reached: () => undefined,
       room: () => true,
+      ended,
     }
     const found = lookAhead(
       slow.walk,
@@ -352,12 +362,61 @@ describe('a walk that waits for a listing', () => {
 
   it('ends with a command that ends first, and names no more', async () => {
     const slow = slowWalk()
-    const [found, named] = ahead(slow, [])
+    // The walk is told before it is waited for.
+    const [found, named] = ahead(slow, [], slow.list)
     await found.next()
-    const ended = found.return(undefined)
-    slow.list()
-    await ended
+    await found.return(undefined)
     expect(slow.closed()).toBe(true)
     expect(named).toEqual(['/a/1', '/a/2'])
+  })
+})
+
+/** A store whose first file fills the output, with only empty folders after it. */
+class SparseStore extends RecordingStore {
+  listed = 0
+
+  /** @param ended resolves once the command has ended, as the tenth listing does. */
+  constructor(private readonly ended: Promise<void>) {
+    super({ covers: false })
+    this.store.files.clear()
+    this.store.files.set('/a', ENC.encode('needle\n'.repeat(3000)))
+    for (let i = 10; i < 50; i++) this.store.dirs.add(`/b${String(i)}`)
+  }
+
+  override supports(name: string): boolean {
+    return name !== 'readTree' && super.supports(name)
+  }
+
+  override async readdir(...args: Parameters<RAMVFS['readdir']>): Promise<FileStat[]> {
+    this.listed += 1
+    if (this.listed === 10) await this.ended
+    return super.readdir(...args)
+  }
+}
+
+describe('a walk on its way to its next file when the command ends', () => {
+  it.each([
+    'grep -rn --exclude-dir=q needle /m',
+    "rg -n -g '!q' needle /m",
+    'grep -rn needle /m',
+    'rg -n needle /m',
+  ])('lists no more folders: %s', async (line) => {
+    let listed = -1
+    const store = new SparseStore(
+      new Promise((resolve) => {
+        known.ended = () => {
+          listed = store.listed
+          resolve()
+        }
+      }),
+    )
+    const ws = new Workspace({ '/m': new Mount(store, { mode: MountMode.WRITE }) })
+    try {
+      await ws.shell(line)
+      expect(store.listed).toBe(listed)
+    } finally {
+      known.ended = () => undefined
+      await ws.close()
+    }
   })
 })

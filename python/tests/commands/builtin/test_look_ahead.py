@@ -371,3 +371,41 @@ async def test_a_command_that_ends_first_ends_a_waiting_walk():
     await found.aclose()
     assert slow.closed
     assert slow.named == ["/a/1", "/a/2"]
+
+
+class SparseStore(RecordingStore):
+    """A store whose first file fills the output, with only empty folders
+    after it. Its tenth listing never ends."""
+
+    def __init__(self) -> None:
+        super().__init__(covers=False)
+        self.listed = 0
+        self._store.files.clear()
+        self._store.files["/a"] = b"needle\n" * 3000
+        for i in range(10, 50):
+            self._store.dirs.add(f"/b{i}")
+
+    def supports(self, name: str) -> bool:
+        return name != "read_tree" and super().supports(name)
+
+    async def readdir(self, path):
+        self.listed += 1
+        if self.listed == 10:
+            await asyncio.Event().wait()
+        return await super().readdir(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line", ["grep -rn --exclude-dir=q needle /m", "grep -rn needle /m"]
+)
+async def test_a_command_that_ends_first_lists_no_more_folders(line):
+    store = SparseStore()
+    ws = Workspace({"/m": (store, MountMode.WRITE)})
+    try:
+        await ws.shell(line)
+        listed = store.listed
+        await asyncio.sleep(0)
+        assert store.listed == listed <= 10 + WIDTH
+    finally:
+        await ws.close()

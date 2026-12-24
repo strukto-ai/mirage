@@ -95,7 +95,7 @@ import {
 import { isStdin } from '../utils/stream.ts'
 import { dispatchedCall, feedsPipe, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
-import { hasAborted, mergeSignals } from '../../../utils/abort.ts'
+import { hasAborted, makeAbortError, mergeSignals } from '../../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../../utils/async_context.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.search')
@@ -1181,6 +1181,22 @@ class SearchWalk {
     })
   }
 
+  /**
+   * The command has ended, perhaps with the walk on its way to its next file.
+   * What the walk asks for next is refused, and its index sends no more pages.
+   */
+  end(): void {
+    this.stop.abort()
+    for (const answer of this.answers.values())
+      if (answer instanceof SearchCursor) void answer.close()
+  }
+
+  /** `ask`, refused once the command has ended. */
+  untilEnd<A extends unknown[], R>(ask: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+    const { signal } = this.stop
+    return (...args) => (hasAborted(signal) ? Promise.reject(makeAbortError(signal)) : ask(...args))
+  }
+
   async close(): Promise<void> {
     this.stop.abort()
     await this.asking
@@ -1482,7 +1498,7 @@ function folderByFolder(
     retainedRead: async (path) => (await inputsFor(path).retainedRead?.(path)) ?? null,
     unpruned: around.unpruned,
     settled: around.settled,
-    enter: async (operand) => {
+    enter: walk.untilEnd(async (operand) => {
       const left = within
       within = null
       askNext = null
@@ -1516,7 +1532,7 @@ function folderByFolder(
         }
       await letGo()
       return answer.enter(operand)
-    },
+    }),
     next: next && {
       open: next.open,
       name: (path, stat) => {
@@ -1529,6 +1545,7 @@ function folderByFolder(
       },
       // A folder the index does not answer for is walked no sooner than read.
       room: () => next.room() && latest.next !== undefined,
+      ended: next.ended,
     },
   }
 }
@@ -1654,8 +1671,8 @@ async function searchInputs(
     }
     return {
       read,
-      readdir,
-      stat:
+      readdir: walk.untilEnd(readdir),
+      stat: walk.untilEnd(
         retainedStat === undefined && missing.size === 0
           ? stat
           : async (path) => {
@@ -1663,6 +1680,7 @@ async function searchInputs(
               if (isConfirmedMissing(absent, path)) throw absent
               return (await retainedStat?.(path)) ?? stat(path)
             },
+      ),
       settled: (folder) => settled.get(folder) ?? null,
       retainedRead,
       next,
@@ -1805,7 +1823,7 @@ async function searchInputs(
             // What the command has written by then is not known here.
             if (named.has(path.virtual) || linked(links, path.virtual) || writes(path)) return false
             if (answers(path) || hit?.leaves(path) === false) return false
-            // A batch drops a file it finds too large, which is then read again.
+            // A batch drops a file it finds empty or too large, which is then read again.
             if (!unsized && stat?.size == null) return false
             files.readsNext(path, stat)
             return true
@@ -1814,6 +1832,9 @@ async function searchInputs(
             waiting.reached()
           },
           room: () => waiting.room(),
+          ended: () => {
+            walk.end()
+          },
         }
   // The inputs once the mounts have answered for `scopes`. `root` is the folder
   // a search of one, or of several in turn, is in.

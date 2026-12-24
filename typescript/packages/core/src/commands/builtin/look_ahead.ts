@@ -35,6 +35,12 @@ export interface NextReads {
   readonly reached: () => void
   /** Whether the walk may go on: not past a file that a limit may stop it at. */
   readonly room: () => boolean
+  /**
+   * The command has ended. A walk still on its way to its next file cannot be
+   * cancelled, so what it asks the mount for from here on is refused. Python
+   * cancels it.
+   */
+  readonly ended: () => void
 }
 
 interface Held<T> {
@@ -127,6 +133,7 @@ export async function* lookAhead<T>(
     if (end.failure !== null) throw end.failure.error
   } finally {
     end.reached = true
+    next?.ended()
     await closeQuietly(walk)
     await filling
   }

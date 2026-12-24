@@ -1675,15 +1675,15 @@ def _stops_at_match(f: RgFlags) -> bool:
 
 
 def _read_whole(h: Haystack) -> tuple[PathSpec, FileStat | None] | None:
-    """The file a haystack reads whole, None for an operand, and for a
-    link's target, which is read through the dispatcher, past the index.
+    """The file a haystack reads whole, None for stdin, and for a link's
+    target, which is read through the dispatcher, past the index.
 
     Args:
         h (Haystack): what the walk found.
     """
-    if h.spec is not None or h.resolver is not None:
+    if h.resolver is not None or (h.spec is not None and is_stdin(h.spec)):
         return None
-    return to_pathspec(h.virtual), h.stat
+    return h.spec or to_pathspec(h.virtual), h.stat
 
 
 async def _search_all(

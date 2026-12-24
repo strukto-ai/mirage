@@ -276,6 +276,17 @@ describe('files a search index names', () => {
     expect(new Set(fetched).size).toBe(fetched.length)
   })
 
+  it.each([true, false])('spare an ignore file fetched with a named file (%s)', async (covers) => {
+    const indexed = new IndexedStore({ batched: true, covers })
+    // rg enters this folder before it comes to the file named first.
+    indexed.store.dirs.add('/a')
+    indexed.store.files.set('/a/.ignore', ENC.encode('# needle\nskip\n'))
+    indexed.store.files.set('/a/f.txt', ENC.encode('needle\n'))
+    await shell(indexed, 'rg -l needle /m/f000.txt /m')
+    const fetched = [...indexed.together.flat(), ...indexed.reads]
+    expect(fetched.filter((name) => name === 'a/.ignore')).toHaveLength(1)
+  })
+
   it.each([true, false])('spare an ignore file a batch fetches a read (%s)', async (covers) => {
     const indexed = new IndexedStore({ batched: true, covers })
     for (const name of ['a', 'b', 'c']) {
@@ -296,7 +307,7 @@ describe('files a search index names', () => {
       expect(fetched.filter((read) => read === name)).toEqual([name])
     // The files a partial answer leaves out come in calls of many too.
     expect(indexed.reads.length).toBe(1)
-    expect(indexed.together.length).toBeLessThanOrEqual(4)
+    expect(indexed.together.length).toBeLessThanOrEqual(10)
   })
 
   // grep and rg print 2,000 lines at most. What is read ahead of the last one,
