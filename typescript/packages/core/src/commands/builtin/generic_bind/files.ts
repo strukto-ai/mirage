@@ -176,6 +176,17 @@ export interface CommandFiles {
    * so they are read ahead across the folders that hold them.
    */
   readonly readsFiles: (files: readonly PathSpec[]) => void
+  /**
+   * Say the walk reads this file whole next, after the ones it named before,
+   * so they are read ahead together.
+   */
+  readonly readsNext: (path: PathSpec, stat: FileStat | null) => void
+  /**
+   * Whether files are still read ahead for the walk: not once the reader of
+   * its pipe has left, nor, for a command that prints `lines`, while that
+   * reader may stop early.
+   */
+  readonly readsOn: (lines: boolean) => boolean
   /** Read ahead the files of a complete path-only tree in walk order. */
   readonly readsTree: (root: string, names: Iterable<string>) => void
   /** The last `n` lines; null when the file is to be read. */
@@ -315,6 +326,13 @@ class Run {
     this.order ??= new Map(this.names.map((name, i) => [name, i]))
     return this.order.get(virtual)
   }
+
+  /** Let go of the first `count` files, which the command is past. */
+  drop(count: number): string[] {
+    this.sent = Math.max(0, this.sent - count)
+    this.order = null
+    return this.names.splice(0, count)
+  }
 }
 
 // A subtree answer, or the part of a streamed walk that came in together, and,
@@ -380,6 +398,9 @@ interface Tree {
  */
 export class ReadAhead {
   private readonly operands = new Run([])
+  // The files the command's walk named ahead of its reads, in its order.
+  private readonly next = new Run([])
+  private everyNext = true
   private readonly specs = new Map<string, PathSpec>()
   private readonly stats = new Map<string, FileStat>()
   private readonly runs = new Map<string, Run>()
@@ -434,6 +455,33 @@ export class ReadAhead {
     run.reach = limit ?? -1
     this.trees.push({ root, rows: new Map(), run, before: 0 })
     if (this.trees.length > LISTINGS) this.trees.shift()
+  }
+
+  /**
+   * Say the walk reads this file whole next, after the ones it named before.
+   * An operand is read in the operands' run, and a file named twice once.
+   */
+  readsNext(path: PathSpec, stat: FileStat | null): void {
+    if (this.specs.has(path.virtual) || this.isNext(path)) return
+    const { names, order } = this.next
+    order?.set(path.virtual, names.length)
+    names.push(path.virtual)
+    if (stat !== null) this.stats.set(path.virtual, stat)
+  }
+
+  /** Whether the walk named this file ahead of its read. */
+  isNext(path: PathSpec): boolean {
+    return this.next.at(path.virtual) !== undefined
+  }
+
+  /**
+   * Whether files are still read ahead for the walk: not once the reader of
+   * its pipe has left, nor, for a command that prints `lines`, while that
+   * reader may stop early.
+   */
+  readsOn(lines: boolean): boolean {
+    if (this.outputPipe?.closedReader) return false
+    return !lines || !feedsPipe() || this.outputPipe?.drainsToEof === true
   }
 
   /** Learn the operands a glob resolved to, in order. */
@@ -647,25 +695,43 @@ export class ReadAhead {
   // held a file ends the command's read-ahead.
   private async warmed(path: PathSpec, served: boolean): Promise<Uint8Array | null> {
     const run = this.run(path.virtual)
-    const at = run?.at(path.virtual)
+    let at = run?.at(path.virtual)
     if (run === undefined || at === undefined) return null
+    if (run === this.next && at >= READ_AHEAD_HELD) {
+      // A walk names files for as long as its search goes on.
+      for (const name of run.drop(at)) {
+        run.warming.delete(name)
+        this.stats.delete(name)
+      }
+      at = 0
+    }
     let pending = run.warming.get(path.virtual)
     run.warming.delete(path.virtual)
     if (pending !== undefined && this.holding && this.unheld.has(pending)) {
       this.unhold(run, at)
       pending = undefined
     }
-    if (run !== this.operands) {
+    const told = run === this.operands || run === this.next
+    if (run === this.next) {
+      // The command passed these over without reading them.
+      for (const name of [...run.warming.keys()])
+        if ((run.at(name) ?? at) < at) run.warming.delete(name)
+    }
+    if (!told) {
       const cut = path.virtual.lastIndexOf('/')
       this.entered(run, cut > 0 ? path.virtual.slice(0, cut) : '/')
     }
     const width =
-      run === this.operands
-        ? this.holding
-          ? this.heldWidth
-          : this.warmWidth
-        : this.paced(run, at, pending !== undefined)
-    const held = this.holding || (run === this.operands ? this.everyOperand : this.every)
+      run === this.next && !this.readsOn(false)
+        ? 0
+        : told
+          ? this.holding
+            ? this.heldWidth
+            : this.warmWidth
+          : this.paced(run, at, pending !== undefined)
+    const held =
+      this.holding ||
+      (run === this.operands ? this.everyOperand : run === this.next ? this.everyNext : this.every)
     // The file being read joins its own batch only when the batch may answer
     // its read; a read with options of its own reads it anyway.
     const start = Math.max(run.sent, held && pending === undefined && served ? at : at + 1)
@@ -676,10 +742,9 @@ export class ReadAhead {
       // An operand is read in the operands' run, so a walk never fetches one
       // for its own.
       const wanted = this.reads
-      const reads =
-        run === this.operands
-          ? null
-          : (name: string): boolean => !this.specs.has(name) && (wanted === null || wanted(name))
+      const reads = told
+        ? null
+        : (name: string): boolean => !this.specs.has(name) && (wanted === null || wanted(name))
       const [window, scanned] = fetchWindow(run, start, width, this.end(run), reads)
       for (const name of window) {
         if (run.warming.has(name)) break
@@ -694,7 +759,7 @@ export class ReadAhead {
         run.sent += 1
       }
       const excluded = this.excluded
-      if (excluded !== null && run !== this.operands) {
+      if (excluded !== null && !told) {
         names = names.filter((name) => !excluded(name))
       }
       if (names.length > 0) {
@@ -721,7 +786,7 @@ export class ReadAhead {
       if (batch.holds) this.heldWidth = Math.min(READ_AHEAD_HELD, batch.concurrentReads)
     }
     // A mount that keeps a read cache warms it instead of holding bytes.
-    if (!batch.holds) this.every = this.everyOperand = false
+    if (!batch.holds) this.every = this.everyOperand = this.everyNext = false
     if (!batch.kept && !batch.holds) {
       this.kept = false
       this.trees.length = 0
@@ -822,6 +887,7 @@ export class ReadAhead {
   // files of a subtree answer it lies below, in walk order.
   private run(virtual: string): Run | undefined {
     if (this.specs.has(virtual)) return this.operands
+    if (this.next.at(virtual) !== undefined) return this.next
     const cut = virtual.lastIndexOf('/')
     const folder = cut > 0 ? virtual.slice(0, cut) : '/'
     const listed = this.runs.get(folder)
@@ -1408,7 +1474,8 @@ export function commandFiles(
       if (offered !== null && prefix === undefined && suffix === undefined)
         return heldStream(path, offered)
       // A miss must not prefetch files the request already answered.
-      const read = searchAnswered || offered !== null ? vfs.dispatch : dispatch
+      const answered = offered !== null || (searchAnswered && !ahead.isNext(path))
+      const read = answered ? vfs.dispatch : dispatch
       return stream?.(ctx, path) ?? dispatchedStream(read, path)
     }
   }
@@ -1575,6 +1642,10 @@ export function commandFiles(
     readsFiles: (files) => {
       ahead.readsFiles(files)
     },
+    readsNext: (path, stat) => {
+      ahead.readsNext(path, stat)
+    },
+    readsOn: (lines) => ahead.readsOn(lines),
     readsTree: (root, names) => {
       ahead.readsTree(root, names, mounts?.searchLimit?.(root) ?? null)
     },

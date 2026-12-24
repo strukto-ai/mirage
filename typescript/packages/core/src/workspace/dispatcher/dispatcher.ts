@@ -2239,6 +2239,7 @@ export class Dispatcher {
     // reads; a hit left out is read on its own. The bytes of one such read
     // are held until served, and let go when the next one starts.
     const unread = new Set<string>()
+    const tried = new Set<string>()
     if (
       !explicit &&
       mount.vfs.supports('readMany') &&
@@ -2351,6 +2352,7 @@ export class Dispatcher {
       // Awaiting the window yields, so the generation is compared once more
       // right before the mount is asked.
       if (names.length === 0 || this.policies.generation !== generation) return
+      for (const name of names) tried.add(name)
       let rows: (FileEntry | MissingPathError)[] | null = null
       try {
         rows = await mount.readMany(names, READ_AHEAD_BYTES, {})
@@ -2425,12 +2427,29 @@ export class Dispatcher {
       return answer instanceof FileStat ? answer : null
     }
 
+    const leaves = (path: PathSpec): boolean => {
+      const entry = held.get(path.virtual)
+      if (entry instanceof MissingPathError) return false
+      if (entry?.content !== undefined) return !candidatesCurrent(path)
+      return !unread.has(path.virtual) && !tried.has(path.virtual)
+    }
+
     if (explicit && held.size === 0) return null
     const paths = new Set<string>()
     for (const [virtual, entry] of held) {
       if (!(entry instanceof MissingPathError)) paths.add(virtual)
     }
-    return new FileBatch(paths, candidatesCurrent, read, stat, retainedRead, canPrune, answer.letGo)
+    return new FileBatch(
+      paths,
+      candidatesCurrent,
+      read,
+      stat,
+      retainedRead,
+      canPrune,
+      leaves,
+      (path) => unread.has(path.virtual),
+      answer.letGo,
+    )
   }
 
   /** Whether a search hit names the backend path its read reaches. */

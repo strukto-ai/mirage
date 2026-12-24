@@ -470,11 +470,12 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
         })
       }
     })
-    expect(said).toEqual([
-      lines(WALKED.slice(0, 4)),
-      `${name}: /db: No such file or directory\n`,
-      2,
-    ])
+    // The walk asks for a page while the files of the one before are read, so
+    // each of those is found or reported.
+    const [found = '', errors = '', exit] = said.map(String)
+    for (const file of WALKED.slice(0, 4)) expect(`${found}${errors}`).toContain(`/db/${file}`)
+    expect(errors).toContain(`${name}: /db: No such file or directory\n`)
+    expect(exit).toBe('2')
   })
 
   it('closes the index when its reader leaves', async () => {

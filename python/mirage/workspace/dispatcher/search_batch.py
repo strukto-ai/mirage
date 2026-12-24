@@ -411,7 +411,11 @@ class FileBatch:
         retained_read (Callable): answer an ordinary read from retained
             content only, without starting read-ahead.
         _can_prune (Callable[[], bool]): whether traversal may omit all misses.
-        _let_go (Callable[[], None]): stops counting the rows.
+        leaves (Callable[[PathSpec], bool]): whether a hit is left to its
+            own read, the batch neither holding nor fetching it.
+        fetches (Callable[[PathSpec], bool]): whether the batch has yet to
+            fetch a hit, with the ones after it, when the command reads it.
+        let_go (Callable[[], None]): stops counting the rows.
     """
 
     paths: Set[str]
@@ -420,7 +424,9 @@ class FileBatch:
     stat: Callable[[PathSpec], Awaitable[FileStat | None]]
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]]
     _can_prune: Callable[[], bool]
-    _let_go: Callable[[], None]
+    leaves: Callable[[PathSpec], bool]
+    fetches: Callable[[PathSpec], bool]
+    let_go: Callable[[], None]
 
     @property
     def covers_tree(self) -> bool:
@@ -429,7 +435,7 @@ class FileBatch:
 
     async def aclose(self) -> None:
         """Stop counting the rows, once the command has dropped them."""
-        self._let_go()
+        self.let_go()
 
 
 def walk_place(path: str) -> list[str]:

@@ -7,7 +7,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import aclosing
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import TypedDict, assert_never, cast
 
@@ -46,6 +46,7 @@ from mirage.commands.builtin.grep_stream import (
     stream_config,
     stream_input,
 )
+from mirage.commands.builtin.look_ahead import NextReads, look_ahead
 from mirage.commands.builtin.utils.constants import GREP_STDIN_LABEL
 from mirage.commands.builtin.utils.links import (
     links_of,
@@ -75,7 +76,7 @@ from mirage.errors.fs import fs_strerror, walk_refusal
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition, SearchIndexError, WalkLimitError
 from mirage.io.async_line_iterator import SharedInput
-from mirage.io.stream import OutputStream
+from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.regex import LineRegex
 from mirage.rs.scan import scanned
@@ -356,6 +357,27 @@ def line_warnings(fl: FlagView, matcher: LineRegex | None) -> bytes:
     return warning
 
 
+@dataclass(frozen=True, slots=True)
+class _SearchedFile:
+    """A file a line searches.
+
+    Args:
+        path (PathSpec): the file.
+        info (FileStat): its stat.
+        walked (bool): whether a walk found it.
+        operand (int): which operand's walk found it.
+    """
+
+    path: PathSpec
+    info: FileStat
+    walked: bool
+    operand: int
+
+
+# A file a line searches, or a name it prints without reading one.
+type _Target = _SearchedFile | bytes
+
+
 async def grep_generic(
     paths: list[PathSpec],
     texts: Sequence[str],
@@ -416,6 +438,7 @@ async def grep_generic(
     enter: EnterFolder = list_folder
     # The folder operand the walk is in, as a search index's pages name it.
     paged: FolderListing | None = None
+    upcoming: NextReads | None = None
     if binding is not None:
         try:
             inputs = await binding.inputs(
@@ -433,6 +456,7 @@ async def grep_generic(
             raise
         read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
         enter = inputs.enter
+        upcoming = inputs.next
     if fl.as_bool("unix_byte_offsets"):
         warning = UNIX_BYTE_OFFSETS + warning
 
@@ -526,10 +550,22 @@ async def grep_generic(
             matched or file_io.exit_code == 0, failed, f.quiet
         )
 
-    async def scan(
-        p: PathSpec, walked: bool = False, chain: tuple[str, ...] = ()
-    ) -> Nested[bytes]:
-        nonlocal failed, matched, printed, paged
+    # What the walk has said, kept until the search reaches the file it came
+    # before.
+    saying: list[Callable[[], None]] = []
+
+    def later(message: str) -> None:
+        saying.append(partial(warn, message))
+
+    async def targets(
+        p: PathSpec,
+        operand: int,
+        walked: bool = False,
+        chain: tuple[str, ...] = (),
+    ) -> Nested[_Target]:
+        """What a line searches below one operand, in order, or a name it
+        prints without reading a file. It reads none."""
+        nonlocal paged
         try:
             # The probes below go by `virtual`, which cannot carry the
             # walk's verdict on an operand it refused.
@@ -545,7 +581,8 @@ async def grep_generic(
                 if here in chain:
                     if not f.no_messages:
                         loop = f"grep: {p.raw_path}: warning: recursive"
-                        note(f"{loop} directory loop\n".encode())
+                        line = f"{loop} directory loop\n".encode()
+                        saying.append(partial(note, line))
                     return
                 chain = (*chain, here)
             entries: list[str] = []
@@ -554,7 +591,7 @@ async def grep_generic(
                     found = await enter(p.virtual)
                     match found:
                         case FolderRefused():
-                            warn(f"grep: {folder_name(p)}: {found.message}")
+                            later(f"grep: {folder_name(p)}: {found.message}")
                             return
                         case FolderOverLimit():
                             raise WalkLimitError(p, 0)
@@ -565,16 +602,16 @@ async def grep_generic(
                 if paged is None:
                     entries = await rd(p.virtual)
         except WALK_ERRORS as exc:
-            warn(f"grep: {folder_name(p)}: {_reason(exc)}")
+            later(f"grep: {folder_name(p)}: {_reason(exc)}")
             return
         if follow is not None and info.type == FileType.SYMLINK:
-            warn(f"grep: {p.raw_path}: {posix_phrase(FsCondition.ENOENT)}")
+            later(f"grep: {p.raw_path}: {posix_phrase(FsCondition.ENOENT)}")
             return
         if info.type == FileType.DIRECTORY:
             if f.skip_directories:
                 return
             if not f.recursive:
-                warn(f"grep: {p.raw_path}: Is a directory")
+                later(f"grep: {p.raw_path}: Is a directory")
                 # GNU 3.11 still lists it under -L: nothing was read
                 # from it, so nothing in it matched. -q suppresses
                 # the row like every other normal output.
@@ -599,11 +636,9 @@ async def grep_generic(
                             if row.type == FileType.DIRECTORY:
                                 continue
                         except WALK_ERRORS as exc:
-                            warn(f"grep: {child.raw_path}: {_reason(exc)}")
+                            later(f"grep: {child.raw_path}: {_reason(exc)}")
                             continue
-                    yield scan(child, True, chain)
-                    if f.quiet and matched:
-                        break
+                    yield targets(child, operand, True, chain)
             return
         if walked and info.type != FileType.FILE:
             return
@@ -612,14 +647,19 @@ async def grep_generic(
         if not search_target_admitted(f, p, info):
             return
         if guarded and writes(p):
-            warn(f"grep: {p.raw_path}: input file is also the output")
+            later(f"grep: {p.raw_path}: input file is also the output")
             return
+        yield _SearchedFile(p, info, walked, operand)
+
+    async def searched(target: _SearchedFile) -> AsyncGenerator[bytes, None]:
+        nonlocal failed, matched, printed
+        p, info = target.path, target.info
         file_io = IOResult(exit_code=1)
         try:
             try:
                 source = operand_stream(p)
                 show = not f.no_filename and (
-                    f.with_filename or walked or len(paths) > 1
+                    f.with_filename or target.walked or len(paths) > 1
                 )
                 async with aclosing(
                     search(
@@ -646,24 +686,78 @@ async def grep_generic(
         except FS_ERRORS as exc:
             warn(f"grep: {operand_label(p, f.label)}: {_reason(exc)}")
 
+    # Operands a limit stopped, whose walks go no further.
+    stopped: set[int] = set()
+
+    def limited(exc: WalkLimitError) -> None:
+        warn(None if exc.already_reported else f"grep: {exc}")
+
+    async def walk_operands() -> AsyncGenerator[_Target, None]:
+        for operand, path in enumerate(paths):
+            walk: AsyncGenerator[_Target, None] = depth_first(
+                targets(path, operand)
+            )
+            try:
+                async with aclosing(walk) as found:
+                    async for target in found:
+                        yield target
+                        if operand in stopped:
+                            break
+            except SearchIndexError as exc:
+                later(f"grep: {folder_name(path)}: {exc}")
+            except WalkLimitError as exc:
+                saying.append(partial(limited, exc))
+
+    def heard() -> Callable[[], None]:
+        lines = saying.copy()
+        saying.clear()
+
+        def say() -> None:
+            for line in lines:
+                line()
+
+        return say
+
     async def run() -> AsyncIterator[bytes]:
+        found = look_ahead(
+            walk_operands(),
+            # -q ends at the first match, whatever is left to read.
+            None if f.quiet else upcoming,
+            _read_whole,
+            heard,
+        )
         try:
-            for path in paths:
+            async for target in found:
+                if isinstance(target, bytes):
+                    said()
+                    yield target
+                    continue
                 try:
-                    async with aclosing(depth_first(scan(path))) as output:
+                    async with aclosing(searched(target)) as output:
                         async for chunk in output:
                             said()
                             yield chunk
-                except SearchIndexError as exc:
-                    warn(f"grep: {folder_name(path)}: {exc}")
                 except WalkLimitError as exc:
-                    warn(None if exc.already_reported else f"grep: {exc}")
+                    stopped.add(target.operand)
+                    limited(exc)
                 if f.quiet and matched:
                     break
         finally:
+            await close_quietly(found)
             said()
 
     return OutputStream(run(), partial(close_stream, stream)), io
+
+
+def _read_whole(target: _Target) -> tuple[PathSpec, FileStat] | None:
+    """The file a target reads whole, None for a message and for stdin.
+
+    Args:
+        target (_Target): what the walk found.
+    """
+    if isinstance(target, bytes) or is_stdin(target.path):
+        return None
+    return target.path, target.info
 
 
 def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:

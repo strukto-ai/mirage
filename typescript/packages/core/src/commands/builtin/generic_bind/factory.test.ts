@@ -69,6 +69,31 @@ describe('GENERIC_COMMANDS', () => {
     )
   })
 
+  it.each([
+    [{}, true],
+    [{ merge: true }, false],
+    [{ check: true }, false],
+  ])('marks the sort input pipe only when it sorts all of stdin (%o)', async (flags, drains) => {
+    const pipe = new PipeConsole()
+    const writer = pipe.pipeFor(Channel.STDOUT)
+    const sort = async (): Promise<string> => {
+      const result = await generic('sort').fn({} as Accessor, [], [], {
+        stdin: new SharedInput(pipe.stream()),
+        flags,
+        cwd: PathSpec.fromStrPath('/'),
+        vfs: new Files(() => Promise.resolve([null, new IOResult()])),
+      })
+      return DEC.decode(await materialize(result?.[0] ?? null))
+    }
+    const task = sort()
+    await writer?.asked()
+    expect(writer?.drainsToEof).toBe(drains)
+    await pipe.emit(Channel.STDOUT, new TextEncoder().encode('a\nb\n'))
+    pipe.end()
+    expect(await task).toBe('check' in flags ? '' : 'a\nb\n')
+    expect(writer?.drainsToEof).toBe(false)
+  })
+
   it.each(['complete', 'invalid', 'cancel'])(
     'marks the wc input pipe only while counting stdin (%s)',
     async (outcome) => {
