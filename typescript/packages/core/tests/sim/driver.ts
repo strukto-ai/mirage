@@ -17,6 +17,7 @@ import { MountMode } from '../../src/types.ts'
 import type { BaseVFS } from '../../src/vfs/base.ts'
 import { Workspace } from '../../src/workspace/workspace/workspace.ts'
 import { type Answer, Gate } from './gate.ts'
+import { RealWaits } from './real_waits.ts'
 
 const realImmediate = setImmediate
 const EPOCH = Date.UTC(2026, 0, 1)
@@ -29,14 +30,14 @@ export type Scenario<T> = (
   afterwards: (cleanup: () => Promise<void>) => void,
 ) => Promise<T>
 
-/** What was still pending when a shell line or the scenario returned. */
+/** What was still pending when a shell line or the scenario returned, a request as `op path`. */
 export interface Leftovers {
-  /** Requests in flight as each shell line returned, added up. */
-  byLines: number
+  /** Requests in flight as each shell line returned, over all the lines. */
+  byLines: readonly string[]
   /** Requests in flight the moment the scenario returned. */
-  requests: number
+  requests: readonly string[]
   /** Requests in flight once the timers already due had run. */
-  laterRequests: number
+  laterRequests: readonly string[]
   /** Timers that wait for time to pass. */
   timers: number
 }
@@ -67,7 +68,7 @@ function everythingRunnable(): Promise<void> {
 }
 
 /** Runs `work` to its end, moving the clock only when nothing else can run. */
-async function drive<T>(work: Promise<T>, gate: Gate): Promise<T> {
+async function drive<T>(work: Promise<T>, gate: Gate, realWaits: RealWaits): Promise<T> {
   const state = { settled: false }
   const settle = (): void => {
     state.settled = true
@@ -75,9 +76,12 @@ async function drive<T>(work: Promise<T>, gate: Gate): Promise<T> {
   work.then(settle, settle)
   for (let step = 0; step < MAX_STEPS; step += 1) {
     await everythingRunnable()
+    realWaits.refuse()
     if (state.settled) return work
     if (vi.getTimerCount() === 0) {
-      throw new Error(`deadlock, no timer is pending after\n${describeAnswers(gate.answers)}`)
+      throw new Error(
+        `deadlock, or a module loaded on first use: no timer is pending after\n${describeAnswers(gate.answers)}`,
+      )
     }
     vi.advanceTimersToNextTimer()
   }
@@ -96,20 +100,21 @@ async function finishLeftovers(): Promise<void> {
 async function observe<T>(
   seed: number,
   gate: Gate,
+  realWaits: RealWaits,
   scenario: Scenario<T>,
   afterwards: (cleanup: () => Promise<void>) => void,
 ): Promise<Run<T>> {
-  const outcome = await drive(scenario(gate, afterwards), gate)
+  const outcome = await drive(scenario(gate, afterwards), gate, realWaits)
   const answers = [...gate.answers]
-  const requests = gate.inFlight
+  const requests = gate.inFlight()
   const pending = vi.getTimerCount()
   vi.advanceTimersByTime(0)
   const dueTimers = pending - vi.getTimerCount()
   await everythingRunnable()
   const left = {
-    byLines: gate.leftByLines,
+    byLines: [...gate.leftByLines],
     requests,
-    laterRequests: gate.inFlight,
+    laterRequests: gate.inFlight(),
     timers: vi.getTimerCount(),
   }
   return { seed, outcome, answers, dueTimers, left }
@@ -117,25 +122,35 @@ async function observe<T>(
 
 /**
  * Runs `scenario` on a virtual clock where the seed decides when each request
- * is answered. The same seed gives the same run, as long as nothing in it
- * waits for the real network, disk or a worker. Every cleanup runs even when
- * the scenario or another cleanup fails, and the first failure is the one thrown.
+ * is answered. The same seed gives the same run, and a run that waits for the
+ * real network, disk or a worker is refused. Every cleanup runs even when the
+ * scenario or another cleanup fails, and the first failure is the one thrown.
  */
 export async function simulate<T>(seed: number, scenario: Scenario<T>): Promise<Run<T>> {
   vi.useFakeTimers({ now: EPOCH })
   const gate = new Gate(seed)
+  const realWaits = new RealWaits()
   const cleanups: (() => Promise<void>)[] = []
   const failures: unknown[] = []
   const noteFailure = (err: unknown): void => {
     failures.push(err)
   }
   try {
-    const run = observe(seed, gate, scenario, (cleanup) => cleanups.push(cleanup))
-    await run.catch(noteFailure)
-    await finishLeftovers()
-    for (const cleanup of cleanups) await drive(cleanup(), gate).catch(noteFailure)
-    if (failures.length > 0) throw failures[0]
-    return await run
+    return await realWaits.during(async () => {
+      const run = observe(seed, gate, realWaits, scenario, (cleanup) => cleanups.push(cleanup))
+      await run.catch(noteFailure)
+      await finishLeftovers()
+      for (const cleanup of cleanups) {
+        try {
+          await drive(cleanup(), gate, realWaits)
+        } catch (err) {
+          noteFailure(err)
+        }
+      }
+      if (failures.length > 0) throw failures[0]
+      realWaits.refuse()
+      return await run
+    })
   } catch (err) {
     throw new Error(`seed ${String(seed)}: ${String(err)}`, { cause: err })
   } finally {

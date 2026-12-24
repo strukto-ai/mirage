@@ -12,6 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { pbkdf2, randomUUID, scrypt } from 'node:crypto'
+import { createSocket } from 'node:dgram'
+import { readFile } from 'node:fs/promises'
+import { promisify } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
 import { PolicyDenied } from '../../src/policy/errors.ts'
 import { type FileEntry, FileStat, FileType, PathSpec } from '../../src/types.ts'
@@ -104,6 +108,39 @@ function indexed(first: string): IndexedRAM {
     '/d/e/1.txt': text,
     '/d/f/1.txt': text,
   })
+}
+
+/** One page that notes when it is closed and says how long it is. */
+class NotedPage implements AsyncIterableIterator<Uint8Array> {
+  closed = false
+  readonly #page = ENC.encode('ada\n')
+
+  size(): number {
+    return this.#page.byteLength
+  }
+
+  next(): Promise<IteratorResult<Uint8Array>> {
+    return Promise.resolve({ done: false, value: this.#page })
+  }
+
+  return(): Promise<IteratorResult<Uint8Array>> {
+    this.closed = true
+    return Promise.resolve({ done: true, value: undefined })
+  }
+
+  [Symbol.asyncIterator](): this {
+    return this
+  }
+}
+
+class NotedPageRAM extends RAMVFS {
+  constructor(private readonly page: NotedPage) {
+    super()
+  }
+
+  override read(): Promise<NotedPage> {
+    return Promise.resolve(this.page)
+  }
 }
 
 const MATCHES =
@@ -217,13 +254,18 @@ describe('the checks', () => {
       void parts[Symbol.asyncIterator]().next()
     })
     expect(faults).toEqual([expect.stringContaining('something left behind: 32 of 32 seeds')])
-    expect(runs[0]?.left.requests).toBe(1)
+    expect(runs[0]?.left.requests).toEqual(['read pull /d/a/1.txt'])
   })
 
   it('report a request a line leaves behind, though it ends during the next line', async () => {
     const { runs, faults } = await sweep(shellLines(tree, 'cat /d/a/1.txt &', 'wait'))
     expect(faults).toEqual([expect.stringContaining('something left behind: 32 of 32 seeds')])
-    expect(runs[0]?.left).toEqual({ byLines: 1, requests: 0, laterRequests: 0, timers: 0 })
+    expect(runs[0]?.left).toEqual({
+      byLines: ['stat /d/a/1.txt'],
+      requests: [],
+      laterRequests: [],
+      timers: 0,
+    })
   })
 
   it('report a timer nobody waits for, but not one already due', async () => {
@@ -265,9 +307,92 @@ describe('the checks', () => {
     expect(setTimeout).toBe(real)
   })
 
+  it('close a stream at once, though nothing was pulled or a pull is under way', async () => {
+    const closing = (pulled: boolean) => async (gate: Gate) => {
+      const page = new NotedPage()
+      const parts = (await gate.around(new NotedPageRAM(page)).read())[Symbol.asyncIterator]()
+      const pull = pulled ? parts.next() : undefined
+      const asked = performance.now()
+      await parts.return()
+      const waited = performance.now() - asked
+      await pull
+      return { closed: page.closed, waited }
+    }
+    for (const pulled of [false, true]) {
+      const { outcome } = await simulate(0, closing(pulled))
+      expect(outcome).toEqual({ closed: true, waited: 0 })
+    }
+  })
+
+  it('keep what a streamed answer offers besides its pulls', async () => {
+    const { outcome, answers } = await simulate(0, async (gate) => {
+      const page = await gate.around(new NotedPageRAM(new NotedPage())).read()
+      return [page.size(), (await page.next()).done]
+    })
+    expect(outcome).toEqual([4, false])
+    expect(answers.map(({ op }) => op)).toEqual(['read', 'read pull'])
+  })
+
+  it('refuse a scenario that reads the disk, name the kind of wait and still clean up', async () => {
+    let closed = false
+    const reads = simulate(0, async (gate, afterwards) => {
+      afterwards(async () => {
+        await gate.around(tree()).stat(one)
+        closed = true
+      })
+      await readFile(import.meta.filename, 'utf8')
+    })
+    await expect(reads).rejects.toThrow(/^seed 0: Error: a real wait.*: FSREQ[A-Z]+\n/)
+    expect(closed).toBe(true)
+  })
+
+  it.each([
+    ['PBKDF2REQUEST', () => promisify(pbkdf2)('word', 'salt', 1, 8, 'sha256')],
+    ['SCRYPTREQUEST', () => promisify(scrypt)('word', 'salt', 8)],
+    ['UDPWRAP', () => Promise.resolve(createSocket('udp4').close())],
+  ])('refuse %s', async (kind, wait) => {
+    await expect(simulate(0, wait)).rejects.toThrow(`cannot order: ${kind}\n`)
+  })
+
+  it('allow random bytes, which are there at once', async () => {
+    const { outcome } = await simulate(0, () => Promise.resolve(randomUUID().length))
+    expect(outcome).toBe(36)
+  })
+
+  it('refuse a real wait that begins after the scenario ended, behind its own failure', async () => {
+    const readLater = () => {
+      setTimeout(() => void readFile(import.meta.filename, 'utf8'), 1)
+    }
+    const returned = simulate(0, () => {
+      readLater()
+      return Promise.resolve('done')
+    })
+    await expect(returned).rejects.toThrow('a real wait')
+    const failed = simulate(0, () => {
+      readLater()
+      return Promise.reject(new Error('scenario failed'))
+    })
+    await expect(failed).rejects.toThrow('scenario failed')
+  })
+
+  it('name a module loaded on first use as a reason to be stuck', async () => {
+    const loads = simulate(0, () => import('../fixtures/growing.ts'))
+    await expect(loads).rejects.toThrow('a module loaded on first use')
+  })
+
+  it('refuse nothing that runs outside the scenario', async () => {
+    const running = simulate(0, () => Promise.resolve('done'))
+    const outside = readFile(import.meta.filename, 'utf8')
+    await expect(running).resolves.toMatchObject({ outcome: 'done' })
+    await outside
+  })
+
   it('run every cleanup of a failed scenario and report the first failure', async () => {
     const closed: string[] = []
     const failed = simulate(7, async (gate, afterwards) => {
+      afterwards(() => {
+        throw new Error('cleanup failed at once')
+      })
       afterwards(() => Promise.reject(new Error('cleanup failed')))
       afterwards(async () => {
         await gate.around(tree()).stat(one)

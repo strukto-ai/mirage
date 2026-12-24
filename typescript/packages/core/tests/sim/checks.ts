@@ -14,8 +14,7 @@
 
 import { describeAnswers, type Run, type Scenario, simulate } from './driver.ts'
 
-/** Fixed, so a pull request never fails for a seed nobody has seen. */
-const SEEDS = Array.from({ length: 32 }, (_, seed) => seed)
+const DEFAULT_SEEDS = 32
 
 export interface Sweep<T> {
   runs: Run<T>[]
@@ -35,46 +34,61 @@ function groupByOutcome<T>(runs: readonly Run<T>[]): Run<T>[][] {
 }
 
 function leavesNothing({ left }: Run<unknown>): boolean {
-  return Object.values(left).every((count) => count === 0)
+  const requests = [left.byLines, left.requests, left.laterRequests].flat()
+  return requests.length === 0 && left.timers === 0
 }
 
-function describeRuns(runs: readonly Run<unknown>[]): string {
+function describeRuns(runs: readonly Run<unknown>[], seedCount: number): string {
   const [first] = runs
   if (first === undefined) return 'no seed'
   const seeds = runs.map((run) => run.seed).join(', ')
   return [
-    `${String(runs.length)} of ${String(SEEDS.length)} seeds (${seeds}), seed ${String(first.seed)}:`,
+    `${String(runs.length)} of ${String(seedCount)} seeds (${seeds}), seed ${String(first.seed)}:`,
     `  outcome ${JSON.stringify(first.outcome)}`,
     `  left ${JSON.stringify(first.left)}`,
     describeAnswers(first.answers),
   ].join('\n')
 }
 
+export interface SweepOptions {
+  /** Drops the check for one outcome, for a scenario whose outcome rightly depends on the order. */
+  orderMatters?: boolean
+  /** Runs seeds 0 up to this one, fixed so that no run fails for a seed nobody has seen. */
+  seeds?: number
+  /** How many of the seeds run twice, all of them unless said otherwise. */
+  repeated?: number
+}
+
 /**
- * Runs `scenario` twice for each seed and checks that a seed always gives the
- * same run, that nothing is left once a shell line or the scenario returns, and
- * that every seed gives the same outcome. `orderMatters` drops the last check,
- * for a scenario whose outcome rightly depends on which request is answered first.
+ * Runs `scenario` for each seed and checks that a seed always gives the same
+ * run, that nothing is left once a shell line or the scenario returns, and that
+ * every seed gives the same outcome.
  */
 export async function sweep<T>(
   scenario: Scenario<T>,
-  { orderMatters = false }: { orderMatters?: boolean } = {},
+  { orderMatters = false, seeds = DEFAULT_SEEDS, repeated = seeds }: SweepOptions = {},
 ): Promise<Sweep<T>> {
   const runs: Run<T>[] = []
   const unstable: Run<T>[] = []
-  for (const seed of SEEDS) {
+  for (let seed = 0; seed < seeds; seed += 1) {
     const run = await simulate(seed, scenario)
-    const again = await simulate(seed, scenario)
     runs.push(run)
+    if (seed >= repeated) continue
+    const again = await simulate(seed, scenario)
     if (JSON.stringify(run) !== JSON.stringify(again)) unstable.push(run)
   }
   const leaving = runs.filter((run) => !leavesNothing(run))
   const groups = groupByOutcome(runs)
   const faults: string[] = []
-  if (unstable.length > 0) faults.push(`same seed, another run: ${describeRuns(unstable)}`)
-  if (leaving.length > 0) faults.push(`something left behind: ${describeRuns(leaving)}`)
+  const describe = (some: readonly Run<T>[]): string => describeRuns(some, seeds)
+  if (unstable.length > 0) {
+    faults.push(
+      `same seed, another run: ${describe(unstable)}\nA real wait does this, such as a module loaded on first use.`,
+    )
+  }
+  if (leaving.length > 0) faults.push(`something left behind: ${describe(leaving)}`)
   if (groups.length > 1 && !orderMatters) {
-    faults.push(`more than one outcome: ${groups.map(describeRuns).join('\n')}`)
+    faults.push(`more than one outcome: ${groups.map(describe).join('\n')}`)
   }
   const outcomes = groups.flatMap((group) => group.slice(0, 1)).map((run) => run.outcome)
   return { runs, outcomes, faults }

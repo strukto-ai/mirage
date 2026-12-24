@@ -28,7 +28,7 @@ import { classify } from '@struktoai/mirage-core/errors/index'
 import { fsError } from '@struktoai/mirage-core/errors/fs'
 import { functionsCli } from '@struktoai/mirage-core/commands/cli/functions/build'
 import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
@@ -85,6 +85,7 @@ import {
   type ProcessExecutorMixin,
 } from '@struktoai/mirage-core'
 import type { Language } from '@struktoai/mirage-core/runtime/types'
+import type { IdSource } from '@struktoai/mirage-core/utils/ids'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import { FileStat, FileType, LINK_TARGET_KEY } from '@struktoai/mirage-core/types'
 
@@ -116,6 +117,10 @@ const OWN_STORES = new Set([
   'redis',
   'gdrive',
 ])
+
+// The clock a stuck step is timed on, whatever clock the step itself runs on.
+const startWatch = setTimeout
+const stopWatch = clearTimeout
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -189,6 +194,15 @@ interface Step {
   parallel?: Step[]
 }
 
+// How the search of one folder goes wrong.
+interface SearchFault {
+  decline_search?: boolean
+  fail_search?: boolean
+  fail_containing?: boolean
+  fail_with?: string
+  fail_after?: number
+}
+
 interface MountSpecJson {
   vfs: string
   // The mount's MountMode value ("read", "write", "exec"); exec when absent.
@@ -221,6 +235,8 @@ interface MountSpecJson {
   fail_with?: string
   // How many rows the failing search sends first; absent, it fails when asked.
   fail_after?: number
+  // Each folder's own faults, by its path, where several go wrong at once.
+  folders?: Record<string, SearchFault>
   // File names the index sends whatever their text.
   always_named?: string[]
   generated_files?: number
@@ -543,7 +559,7 @@ interface KeptHandle {
   unlink?: () => Promise<void>
 }
 
-class RetainedHandles {
+export class RetainedHandles {
   private readonly core: MountCore
   private fuse: MirageFS | null = null
   private readonly opened = new Map<string, KeptHandle>()
@@ -916,7 +932,32 @@ const INDEX_FAILURES: Record<string, (scope: PathSpec) => Error> = {
   ENOENT: (scope) => fsError(scope, 'ENOENT'),
   policy_denied: (scope) => new PolicyDenied('Permission denied', scope.virtual),
   policy_error: () => new PolicyError('rule went wrong'),
+  refusal: () => new Error('search a longer word'),
   abort_error: () => new DOMException('index gave up', 'AbortError'),
+}
+
+function indexFailure(kind = 'driver'): (scope: PathSpec) => Error {
+  const failure = INDEX_FAILURES[kind]
+  if (failure === undefined) throw new Error(`unknown index failure: ${kind}`)
+  return failure
+}
+
+/**
+ * How the search of each folder goes wrong: what `folders` says of it, and what
+ * the mount's own flags say of the one folder each names.
+ */
+function searchFaults(spec: MountSpecJson): Map<string, SearchFault> {
+  const faults = new Map(Object.entries(spec.folders ?? {}))
+  for (const flag of ['decline_search', 'fail_search', 'fail_containing'] as const) {
+    const folder = spec[flag]
+    if (folder === undefined) continue
+    const fault: SearchFault = { ...faults.get(folder), [flag]: true }
+    if (spec.fail_with !== undefined) fault.fail_with = spec.fail_with
+    if (spec.fail_after !== undefined) fault.fail_after = spec.fail_after
+    faults.set(folder, fault)
+  }
+  for (const own of [spec, ...faults.values()]) indexFailure(own.fail_with)
+  return faults
 }
 
 /**
@@ -927,14 +968,10 @@ class IndexedRAMVFS extends RAMVFS {
   override readonly searchCoversTree = true
   override readonly searchLimit: number | null
   override readonly searchInWalkOrder: boolean
-  private readonly declineSearch: string | undefined
   private readonly inlineCap: number
   private readonly answersEmptyTexts: boolean
   private readonly refuseSearch: string | undefined
-  private readonly failSearch: string | undefined
-  private readonly failContaining: string | undefined
-  private readonly failAfter: number | null
-  private readonly failure: (scope: PathSpec) => Error
+  private readonly faults: ReadonlyMap<string, SearchFault>
   private readonly alwaysNamed: ReadonlySet<string>
   readonly asked: string[] = []
   readonly results = { search_hits: 0, batch_files: 0, tree_entries: 0 }
@@ -944,17 +981,10 @@ class IndexedRAMVFS extends RAMVFS {
     this.walkLimit = spec.walk_limit ?? this.walkLimit
     this.searchLimit = spec.search_limit ?? null
     this.searchInWalkOrder = spec.search_in_walk_order ?? false
-    this.declineSearch = spec.decline_search
     this.inlineCap = spec.inline_cap ?? Infinity
     this.answersEmptyTexts = spec.answers_empty_texts ?? false
     this.refuseSearch = spec.refuse_search
-    this.failSearch = spec.fail_search
-    this.failContaining = spec.fail_containing
-    this.failAfter = spec.fail_after ?? null
-    const kind = spec.fail_with ?? 'driver'
-    const failure = INDEX_FAILURES[kind]
-    if (failure === undefined) throw new Error(`unknown index failure: ${kind}`)
-    this.failure = failure
+    this.faults = searchFaults(spec)
     this.alwaysNamed = new Set(spec.always_named ?? [])
   }
 
@@ -1005,8 +1035,13 @@ class IndexedRAMVFS extends RAMVFS {
   }
 
   override supports(name: string): boolean {
-    if (name === 'files_containing') return this.failContaining !== undefined
+    if (name === 'files_containing')
+      return [...this.faults.values()].some((fault) => fault.fail_containing === true)
     return super.supports(name)
+  }
+
+  private failure(scope: PathSpec): Error {
+    return indexFailure(this.faults.get(scope.virtual)?.fail_with)(scope)
   }
 
   override filesContaining(
@@ -1015,7 +1050,8 @@ class IndexedRAMVFS extends RAMVFS {
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[]> {
     this.asked.push(`files_containing ${path.virtual}`)
-    if (path.virtual === this.failContaining) return Promise.reject(this.failure(path))
+    if (this.faults.get(path.virtual)?.fail_containing === true)
+      return Promise.reject(this.failure(path))
     const needle = opts.ignoreCase ? text.toLowerCase() : text
     const prefix = rstripSlash(path.mountPath) + '/'
     return Promise.resolve(
@@ -1038,11 +1074,12 @@ class IndexedRAMVFS extends RAMVFS {
     const mode = flags ? ` -${flags}` : ''
     this.asked.push(`search_files ${scope.virtual}${mode} ${texts.join('|') || '*'}`)
     if (texts.length === 0 && this.refuseSearch !== undefined) throw new Error(this.refuseSearch)
-    const fails = scope.virtual === this.failSearch
-    if (fails && this.failAfter === null) throw this.failure(scope)
+    const fault = this.faults.get(scope.virtual)
+    const fails = fault?.fail_search === true
+    if (fails && fault.fail_after === undefined) throw this.failure(scope)
     if (
       (texts.length === 0 && !this.answersEmptyTexts) ||
-      scope.virtual === this.declineSearch ||
+      fault?.decline_search === true ||
       texts.some((text) => [...text].length < 3)
     )
       return null
@@ -1050,7 +1087,7 @@ class IndexedRAMVFS extends RAMVFS {
       (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ignoreCase ? 'iu' : 'u'),
     )
     const rows = this.candidates(scope, terms, Math.min(inlineBytes, this.inlineCap))
-    return fails ? this.failingAfter(rows, this.failure(scope)) : rows
+    return fails ? this.failingAfter(rows, fault.fail_after ?? 0, this.failure(scope)) : rows
   }
 
   private async *candidates(
@@ -1073,12 +1110,12 @@ class IndexedRAMVFS extends RAMVFS {
     }
   }
 
-  /** The first `failAfter` of `rows`, then the failure. */
+  /** The first `left` of `rows`, then the failure. */
   private async *failingAfter(
     rows: AsyncIterable<FileEntry>,
+    left: number,
     failure: Error,
   ): AsyncIterable<FileEntry> {
-    let left = this.failAfter ?? 0
     for await (const row of rows) {
       if (left === 0) break
       yield row
@@ -1088,7 +1125,7 @@ class IndexedRAMVFS extends RAMVFS {
   }
 }
 
-function nativeLogs(ws: Workspace): string[][] {
+export function nativeLogs(ws: Workspace): string[][] {
   return ws
     .mounts()
     .flatMap(({ vfs }) =>
@@ -1305,11 +1342,12 @@ function machineSpec(spec: Record<string, unknown>): Record<string, unknown> {
   return out
 }
 
-function trackReads(vfs: BaseVFS): void {
-  const original = vfs.read.bind(vfs)
+/** Counts the reads `store` serves, under the store the workspace mounts for it. */
+function trackReads(store: BaseVFS, mounted: BaseVFS): void {
+  const original = store.read.bind(store)
   const calls: string[] = []
-  BACKEND_READS.set(vfs, calls)
-  vfs.read = (path, ...args) => {
+  BACKEND_READS.set(mounted, calls)
+  store.read = (path, ...args) => {
     calls.push(path.virtual)
     return original(path, ...args)
   }
@@ -1338,15 +1376,26 @@ function backendCounts(ws: Workspace): Map<string, number> {
   return counts
 }
 
-async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
+/** What a simulated run puts between a case and the outside world. */
+interface Simulated {
+  around: (store: BaseVFS) => BaseVFS
+  ids: IdSource
+}
+
+export async function buildWorkspace(
+  world: World,
+  runId: string,
+  simulated?: Simulated,
+): Promise<Workspace> {
   registerRuntimes(world.register_runtimes ?? {})
   const mounts: Record<string, MountSpec> = {}
   const seeds: [string, string, string][] = []
   const mountSpecs = world.mounts ?? { '/ram': { vfs: 'ram' } }
   for (const [index, [prefix, spec]] of Object.entries(mountSpecs).entries()) {
-    const vfs = await buildVfs(spec, `${runId}-${index}`)
+    const store = await buildVfs(spec, `${runId}-${index}`)
+    const vfs = simulated?.around(store) ?? store
     if (spec.cache_reads === true) Object.defineProperty(vfs, 'cachesReads', { value: true })
-    if (world.read_control !== undefined || world.track_reads === true) trackReads(vfs)
+    if (world.read_control !== undefined || world.track_reads === true) trackReads(store, vfs)
     const guards = Object.fromEntries(
       Object.entries(spec.limits ?? {}).map(([cmd, kwargs]) => [
         cmd,
@@ -1372,6 +1421,7 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
     cache: {},
     commandLimits: parseCommandLimits(world.command_limits),
   }
+  if (simulated !== undefined) options.ids = simulated.ids
   if (world.session_id !== undefined) options.sessionId = world.session_id
   if (world.max_memory !== undefined) options.maxMemory = world.max_memory
   if (world.code_mode !== undefined) options.codeMode = world.code_mode
@@ -1733,7 +1783,7 @@ async function sayWhereStuck(ws: Workspace, where: string, ended: AbortSignal): 
 // Whether each call is spelled as its expected one, a `?` there standing for
 // any one character, as in a name a command draws (zip's `ziXXXXXX`). Both
 // are read by code point, as Python reads them.
-function callsMatch(actual: readonly string[], expected: readonly string[]): boolean {
+export function callsMatch(actual: readonly string[], expected: readonly string[]): boolean {
   return (
     actual.length === expected.length &&
     actual.every((call, at) => {
@@ -1755,7 +1805,7 @@ async function runStep(
   handles?: RetainedHandles,
 ): Promise<string[]> {
   const ended = new AbortController()
-  const stuck = setTimeout(() => {
+  const stuck = startWatch(() => {
     sayWhereStuck(ws, `${caseId} ${label}`, ended.signal).catch((error: unknown) => {
       if (ended.signal.aborted) return
       process.stderr.write(`--- ${caseId} ${label}: the stuck report failed: ${String(error)}\n`)
@@ -1777,7 +1827,7 @@ async function runStep(
     if (step.expect?.backend_counts) start = backendCounts(ws)
     problems = await performStep(ws, caseId, label, step, sessionId, handles)
   } finally {
-    clearTimeout(stuck)
+    stopWatch(stuck)
     ended.abort()
   }
   if (start && step.expect?.backend_counts) {
@@ -2275,7 +2325,7 @@ function forRuntime(testCase: Case, runtime: string): Case | null {
  * `expect_on` keyed by the backend, then by `runtime@backend`, holds what
  * that variant answers differently. Mirrors run.py `_variants`.
  */
-function variants(testCase: Case): Case[] {
+export function variants(testCase: Case): Case[] {
   if (testCase.runtimes === undefined) return backendVariants(testCase)
   const unknown = testCase.runtimes.filter((r) => RUNTIME_LANGUAGE[r] === undefined)
   if (unknown.length > 0) throw new Error(`${testCase.id}: unknown runtimes ${unknown.join(', ')}`)
@@ -2418,6 +2468,26 @@ async function removeRemote(sftp: SFTPWrapper, dir: string): Promise<void> {
   })
 }
 
+/** Runs the case's steps in order and says where one differs from what it expects. */
+export async function runSteps(
+  ws: Workspace,
+  caseId: string,
+  testCase: Case,
+  handles: RetainedHandles,
+): Promise<string[]> {
+  const problems: string[] = []
+  const keys = backendKeys(testCase.backend, testCase.runtime)
+  for (const [index, listed] of (testCase.steps ?? []).entries()) {
+    const step = overlay(listed, keys)
+    problems.push(
+      ...(step.parallel !== undefined
+        ? await runParallel(ws, caseId, index, step.parallel)
+        : await runStep(ws, caseId, `step[${index}]`, step, undefined, handles)),
+    )
+  }
+  return problems
+}
+
 async function runCase(suite: string, testCase: Case): Promise<string[]> {
   const caseId = `${suite}/${testCase.id}`
   const world = testCase.world ?? {}
@@ -2452,15 +2522,7 @@ async function runCase(suite: string, testCase: Case): Promise<string[]> {
           )
       }
     }
-    const keys = backendKeys(testCase.backend, testCase.runtime)
-    for (const [index, listed] of (testCase.steps ?? []).entries()) {
-      const step = overlay(listed, keys)
-      problems.push(
-        ...(step.parallel !== undefined
-          ? await runParallel(ws, caseId, index, step.parallel)
-          : await runStep(ws, caseId, `step[${index}]`, step, undefined, handles)),
-      )
-    }
+    problems.push(...(await runSteps(ws, caseId, testCase, handles)))
   } finally {
     try {
       await handles.close()
@@ -2486,7 +2548,7 @@ function machineRequires(testCase: Case): string[] {
  * Every suite by name, `<folder>/<name>`, and its file: those under
  * integ/runtime, then those in integ/tools' runtime folders.
  */
-function suitePaths(): [string, string][] {
+export function suitePaths(): [string, string][] {
   const listed = (base: string, dir: string): [string, string][] =>
     readdirSync(join(base, dir), { recursive: true, encoding: 'utf8' })
       .filter((f) => f.endsWith('.json'))
@@ -2562,9 +2624,12 @@ async function main(): Promise<number> {
   return failures.length > 0 ? 1 : 0
 }
 
-main()
-  .then((code) => process.exit(code))
-  .catch((err: unknown) => {
-    console.error(err)
-    process.exit(1)
-  })
+const started = process.argv[1]
+if (started !== undefined && realpathSync(started) === fileURLToPath(import.meta.url)) {
+  main()
+    .then((code) => process.exit(code))
+    .catch((err: unknown) => {
+      console.error(err)
+      process.exit(1)
+    })
+}

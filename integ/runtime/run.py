@@ -898,8 +898,31 @@ INDEX_FAILURES: dict[str, Callable[[PathSpec], BaseException]] = {
         errno.EACCES, "Permission denied", scope.virtual
     ),
     "policy_error": lambda scope: PolicyError("rule went wrong"),
+    "refusal": lambda scope: ValueError("search a longer word"),
     "cancelled_error": lambda scope: asyncio.CancelledError(),
 }
+
+
+def _search_faults(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """How the search of each folder goes wrong: what ``folders`` says of it,
+    and what the mount's own flags say of the one folder each names.
+
+    Args:
+        spec (dict[str, Any]): the mount.
+    """
+    faults = {name: dict(own) for name, own in spec.get("folders", {}).items()}
+    for flag in ("decline_search", "fail_search", "fail_containing"):
+        if flag in spec:
+            own = faults.setdefault(spec[flag], {})
+            own[flag] = True
+            own.update(
+                {k: spec[k] for k in ("fail_with", "fail_after") if k in spec}
+            )
+    for own in (spec, *faults.values()):
+        kind = own.get("fail_with", "driver")
+        if kind not in INDEX_FAILURES:
+            raise ValueError(f"unknown index failure: {kind}")
+    return faults
 
 
 class IndexedRAMVFS(RAMVFS):
@@ -913,14 +936,10 @@ class IndexedRAMVFS(RAMVFS):
         self.walk_limit = spec.get("walk_limit", self.walk_limit)
         self.search_limit = spec.get("search_limit")
         self.search_in_walk_order = spec.get("search_in_walk_order", False)
-        self.decline_search: str | None = spec.get("decline_search")
         self.inline_cap: int | None = spec.get("inline_cap")
         self.answers_empty_texts: bool = spec.get("answers_empty_texts", False)
         self.refuse_search: str | None = spec.get("refuse_search")
-        self.fail_search: str | None = spec.get("fail_search")
-        self.fail_containing: str | None = spec.get("fail_containing")
-        self.fail_after: int | None = spec.get("fail_after")
-        self.failure = INDEX_FAILURES[spec.get("fail_with", "driver")]
+        self.faults = _search_faults(spec)
         self.always_named = frozenset(spec.get("always_named", ()))
         self.asked: list[str] = []
         self.results: Counter[str] = Counter()
@@ -974,15 +993,22 @@ class IndexedRAMVFS(RAMVFS):
 
     def supports(self, name: str) -> bool:
         if name == "files_containing":
-            return self.fail_containing is not None
+            return any("fail_containing" in f for f in self.faults.values())
         return super().supports(name)
+
+    def _fault(self, scope: PathSpec, flag: str) -> Any:
+        return self.faults.get(scope.virtual, {}).get(flag)
+
+    def _failure(self, scope: PathSpec) -> BaseException:
+        kind = self._fault(scope, "fail_with") or "driver"
+        return INDEX_FAILURES[kind](scope)
 
     async def files_containing(
         self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool
     ) -> list[PathSpec]:
         self.asked.append(f"files_containing {path.virtual}")
-        if path.virtual == self.fail_containing:
-            raise self.failure(path)
+        if self._fault(path, "fail_containing"):
+            raise self._failure(path)
         needle = text.lower() if ignore_case else text
         prefix = path.mount_path.rstrip("/") + "/"
         return [
@@ -1012,12 +1038,13 @@ class IndexedRAMVFS(RAMVFS):
         )
         if not texts and self.refuse_search is not None:
             raise ValueError(self.refuse_search)
-        fails = scope.virtual == self.fail_search
-        if fails and self.fail_after is None:
-            raise self.failure(scope)
+        fails = self._fault(scope, "fail_search")
+        fail_after = self._fault(scope, "fail_after")
+        if fails and fail_after is None:
+            raise self._failure(scope)
         if (
             (not texts and not self.answers_empty_texts)
-            or scope.virtual == self.decline_search
+            or self._fault(scope, "decline_search")
             or any(len(text) < 3 for text in texts)
         ):
             return None
@@ -1025,7 +1052,9 @@ class IndexedRAMVFS(RAMVFS):
         if self.inline_cap is not None:
             inline_bytes = min(inline_bytes, self.inline_cap)
         rows = self._candidates(scope, terms, ignore_case, inline_bytes)
-        return self._failing_after(rows, scope) if fails else rows
+        if not fails:
+            return rows
+        return self._failing_after(rows, fail_after, self._failure(scope))
 
     async def _candidates(
         self,
@@ -1051,21 +1080,24 @@ class IndexedRAMVFS(RAMVFS):
                 yield FileEntry(path, stat, content)
 
     async def _failing_after(
-        self, rows: AsyncIterator[FileEntry], scope: PathSpec
+        self,
+        rows: AsyncIterator[FileEntry],
+        left: int,
+        failure: BaseException,
     ) -> AsyncIterator[FileEntry]:
-        """The first ``fail_after`` of ``rows``, then the failure.
+        """The first ``left`` of ``rows``, then the failure.
 
         Args:
             rows (AsyncIterator[FileEntry]): the search's rows.
-            scope (PathSpec): the folder searched.
+            left (int): how many to send.
+            failure (BaseException): what the search raises after them.
         """
-        left = self.fail_after or 0
         async for row in rows:
             if left == 0:
                 break
             yield row
             left -= 1
-        raise self.failure(scope)
+        raise failure
 
 
 def _native_logs(ws: Workspace) -> list[list[str]]:
