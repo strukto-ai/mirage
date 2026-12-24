@@ -62,6 +62,8 @@ from mirage.commands.builtin.generic.rg import (
     is_implicit_cwd,
     json_summary,
     label_flags,
+    maps_ahead,
+    maps_files,
     rg_type_listing,
     runs_parallel,
     sort_haystacks,
@@ -361,6 +363,7 @@ async def run_search(
             haystack.spec is None,
             haystack.stat,
             resolve_hint=hint,
+            mapped=haystack.mapped,
         )
 
     async def planned_scopes(
@@ -522,14 +525,20 @@ async def run_search(
             else None
         )
         asked = set(plain) if ahead is not None else set()
+        turns = ahead
+        mapped = rg is not None and rg.mmap is True
         try:
+            if ahead is not None and rg is not None:
+                mapped, turns = await maps_ahead(
+                    rg, len(paths), ahead, lambda row: row
+                )
             for at, path in enumerate(paths):
                 if not walks:
                     yield OwnedScope(path)
                     continue
                 known = (
-                    await anext(ahead)
-                    if ahead is not None and at in asked
+                    await anext(turns)
+                    if turns is not None and at in asked
                     else None
                 )
                 budget = (
@@ -573,14 +582,19 @@ async def run_search(
                             )
                             else None
                         )
+                        lone = len(paths) == 1 and not scope.walked
                         yield replace(
                             scope,
                             walk_root=path.virtual,
                             charge_walk_read=charge,
+                            mapped=maps_files(rg, [info])
+                            if rg is not None and lone
+                            else mapped,
                         )
         finally:
-            if ahead is not None:
-                await ahead.aclose()
+            for stream in (turns, ahead):
+                if stream is not None:
+                    await stream.aclose()
 
     footed = (
         rg is not None and not rg.list_files and (rg.stats or json_summary(rg))
@@ -674,6 +688,13 @@ async def run_search(
                         )
                     ):
                         local["with_filename"] = True
+                if (
+                    rg is not None
+                    and scope.stat is not None
+                    and scope.stat.type == FileType.FILE
+                    and not scope.mapped
+                ):
+                    local["no_mmap"] = True
                 out, run = await context.run_native(
                     name,
                     [scope.path],

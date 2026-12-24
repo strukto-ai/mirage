@@ -14,8 +14,15 @@
 
 import { GzipDataError, decodeStream } from '../../../utils/compress.ts'
 import { mountParentReaddir, mountParentStat, toPathspec } from '../utils/wrap.ts'
+import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { PipeClosed } from '../../../io/errors.ts'
-import { IOResult, materialize, UnreadableInput, type ByteSource } from '../../../io/types.ts'
+import {
+  IOResult,
+  materialize,
+  SizedInput,
+  UnreadableInput,
+  type ByteSource,
+} from '../../../io/types.ts'
 import type { MountView } from '../../../view/types.ts'
 import {
   FileStat,
@@ -77,6 +84,7 @@ import {
 } from '../rg_scan.ts'
 import { Totals, recordEnd, printsContext, type RgFlags, type Tally } from '../rg_search.ts'
 import {
+  type Origin,
   type RgProgram,
   formatOutput,
   formatMessage,
@@ -124,6 +132,8 @@ export const NOTHING_SEARCHED =
   'expect.\nRunning with --debug will show why files are being skipped.'
 // ripgrep's name for stdin wherever it names the file a line came from.
 const STDIN_NAME = '<stdin>'
+// The most paths a line names for ripgrep to map their files (14.1.1).
+const MAPPED_PATHS = 10
 // The synthetic cwd operand's spelling (routing's CWD_DEFAULT_RAW.rg): a
 // line that named no path at all.
 const IMPLICIT_CWD = ''
@@ -262,6 +272,7 @@ export function parseFlags(fl: FlagView): RgFlags {
   const preCommand = last(fl, 'pre', 'no_pre') === 'pre' ? (fl.asStr('pre') ?? '') : ''
   const unrestricted = fl.asInt('unrestricted') ?? 0
   const binaryMode = binaryModeOf(fl, unrestricted)
+  const mmap = last(fl, 'mmap', 'no_mmap')
   let hidden = false
   for (const name of fl.typedOrder('hidden', 'no_hidden', 'unrestricted')) {
     if (name === 'hidden') hidden = fl.asBool(name)
@@ -383,6 +394,7 @@ export function parseFlags(fl: FlagView): RgFlags {
     encoding: values.encoding,
     regexSizeLimit: values.regex_size_limit,
     dfaSizeLimit: values.dfa_size_limit,
+    mmap: mmap === null ? null : mmap === 'mmap',
   }
 }
 
@@ -510,6 +522,59 @@ export function ignoreReader(
   return vfs === undefined ? null : new DispatchReader(vfs, walkRoot, retainedRead)
 }
 
+// Whether ripgrep maps the files a line names rather than reads them, as
+// --mmap and --no-mmap say, or else where it names few enough paths and every
+// one is a file. A NUL stays in a file it maps, and ends a line of one it
+// reads (14.1.1). `rows` is what is known of every operand, its stat for one
+// that is there. Mirrors Python's maps_files.
+export function mapsFiles(
+  f: RgFlags,
+  rows: readonly (FileStat | Error | null | undefined)[],
+): boolean {
+  if (typeof f.mmap === 'boolean') return f.mmap
+  return (
+    rows.length <= MAPPED_PATHS &&
+    rows.every((row) => !(row instanceof Error) && row?.type === FileType.FILE)
+  )
+}
+
+// mapsFiles for operands still being looked up, and what is found of them to
+// take in turn. The first that is not a file settles it, so nothing waits for
+// the rest, and a store that fails on an operand ends the search there, not
+// ahead of the others. `named` is how many paths the line names, `looks` what
+// is found of each, in order, but for standard input, and `row` the stat in
+// what is found of one. Mirrors Python's maps_ahead.
+export async function mapsAhead<T>(
+  f: RgFlags,
+  named: number,
+  looks: AsyncGenerator<T>,
+  row: (look: T) => FileStat | Error | null | undefined,
+): Promise<[mapped: boolean, turns: AsyncGenerator<T>]> {
+  const found: T[] = []
+  let failure: { error: unknown } | null = null
+  if (typeof f.mmap !== 'boolean' && named <= MAPPED_PATHS) {
+    try {
+      // Not for await, whose break would end the lookups.
+      for (let next = await looks.next(); next.done !== true; next = await looks.next()) {
+        found.push(next.value)
+        if (!mapsFiles(f, [row(next.value)])) break
+      }
+    } catch (error) {
+      failure = { error }
+    }
+  }
+  const inTurn = async function* (): AsyncGenerator<T> {
+    yield* found
+    if (failure !== null) throw failure.error
+    yield* looks
+  }
+  const rows = Array.from({ length: named }, (_, at) => {
+    const look = found[at]
+    return look === undefined ? undefined : row(look)
+  })
+  return [mapsFiles(f, rows), inTurn()]
+}
+
 // Whether -g, --iglob, -t or -T filter the files a walk searches.
 export function filtersFiles(f: RgFlags): boolean {
   return f.globs.length > 0 || f.iglobs.length > 0 || f.typeSelections.length > 0
@@ -601,6 +666,8 @@ export async function rgGeneric(
   // ripgrep reads stdin through Rust's stdio, which takes a descriptor no
   // read can use (`<&-`, `0<&1`) for one at its end.
   const stdin = ctx.stdin instanceof UnreadableInput ? new Uint8Array() : (ctx.stdin ?? null)
+  const redirected = stdin instanceof SizedInput || (stdin instanceof SharedInput && stdin.seekable)
+  const stdinOrigin = redirected ? 'stdin' : 'pipe'
   // Every `-` operand reads stdin through one cursor, as grep's do. With no
   // operand typed, the implicit one below is stdin's sole reader, so a search
   // that stops early closes the input.
@@ -687,7 +754,16 @@ export async function rgGeneric(
       f.searchZip !== true &&
       (f.pre ?? null) === null
     ) {
-      const single = await searchSingle(first, pat, f, st, operandReaddir, stream, ctx.signal)
+      const single = await searchSingle(
+        first,
+        pat,
+        f,
+        st,
+        operandReaddir,
+        stream,
+        stdinOrigin,
+        ctx.signal,
+      )
       if (single !== null) return await noted(owned(pat, single), notes, f)
     }
     const warnings: string[] = []
@@ -785,6 +861,7 @@ export async function rgGeneric(
               ctx.cwd.virtual,
               io,
               stopped,
+              stdinOrigin,
               ctx.signal,
               ctx.shell,
               notes,
@@ -871,9 +948,12 @@ async function searchSingle(
   st: (path: string) => Promise<FileStat>,
   rd: (path: string) => Promise<string[]>,
   stream: ReadStreamFn,
+  // What stdin is.
+  stdin: Origin,
   signal?: AbortSignal,
 ): Promise<CommandFnResult | null> {
   let size: number | null = null
+  let origin = stdin
   if (!isStdin(p)) {
     // The probes below go by `virtual`, which cannot carry the walk's verdict:
     // the empty name would read as the cwd and walk it.
@@ -894,6 +974,7 @@ async function searchSingle(
     }
     if (s.type === FileType.DIRECTORY) return null
     size = s.size
+    origin = mapsFiles(f, [s]) ? 'mapped' : 'file'
   }
   const name = printedPath(operandName(p), f)
   const label = (f.withFilename || f.vimgrep) && !f.noFilename ? name : null
@@ -905,7 +986,7 @@ async function searchSingle(
   return [
     written(
       settled(
-        streamHaystack(stream(p), pat, f, name, label, tally, signal, true, isStdin(p), size),
+        streamHaystack(stream(p), pat, f, name, label, tally, signal, true, origin, size),
         f,
         label,
         tally,
@@ -1108,20 +1189,29 @@ export async function* haystacks(
   // does -j1 and a sort; every other line runs its parallel walker.
   const parallel = runsParallel(f)
   const several = parallel && paths.length > 1
+  const step = async (p: PathSpec): Promise<[[FileStat | null, boolean] | null, string[]]> => {
+    const said: string[] = []
+    return [await lookedUp(p, st, operandReaddir, said, several), said]
+  }
   // The parallel walker looks every operand up before it searches any, so one
   // that is not there is reported even when the output's reader stops early;
   // the one-thread walker reaches each in turn, and stops at a closed pipe
   // before the rest (14.1.1).
   const ahead: ([FileStat | null, boolean] | null)[] | null = parallel ? [] : null
+  const looks = globLevel(paths, step, parallel ? width : undefined)
+  let mapped: boolean
+  let turns = looks
   if (ahead !== null) {
-    const step = async (p: PathSpec): Promise<[[FileStat | null, boolean] | null, string[]]> => {
-      const said: string[] = []
-      return [await lookedUp(p, st, operandReaddir, said, several), said]
-    }
-    for await (const [entry, said] of globLevel(paths, step, width)) {
+    for await (const [entry, said] of looks) {
       ahead.push(entry)
       warnings.push(...said)
     }
+    mapped = mapsFiles(
+      f,
+      ahead.map((entry) => entry?.[0]),
+    )
+  } else {
+    ;[mapped, turns] = await mapsAhead(f, paths.length, looks, ([entry]) => entry?.[0])
   }
   // The operands `stacks` holds the root rules of, as settled before the walk:
   // a folder can still be refused when the walk reaches it.
@@ -1136,10 +1226,14 @@ export async function* haystacks(
     )
   }
   for (const [index, p] of paths.entries()) {
-    const entry =
-      ahead === null
-        ? await lookedUp(p, st, operandReaddir, warnings, several)
-        : (ahead[index] ?? null)
+    let entry = ahead?.[index] ?? null
+    if (ahead === null) {
+      const turn = await turns.next()
+      if (turn.done !== true) {
+        warnings.push(...turn.value[1])
+        entry = turn.value[0]
+      }
+    }
     if (entry === null) continue
     const [s, isDir] = entry
     if (isStdin(p)) {
@@ -1153,7 +1247,7 @@ export async function* haystacks(
       continue
     }
     if (!isDir) {
-      yield { virtual: p.virtual, shown: p.rawPath, stat: s, spec: p, resolver: null }
+      yield { virtual: p.virtual, shown: p.rawPath, stat: s, spec: p, resolver: null, mapped }
       continue
     }
     const stack = rooted[index] === true ? await stacks?.next() : undefined
@@ -1198,7 +1292,7 @@ export async function* haystacks(
         undefined,
         found.listing,
       )) {
-        yield hit
+        yield f.mmap === true ? { ...hit, mapped: true } : hit
         if (stopped.has(p.virtual)) break
       }
     } catch (err) {
@@ -1344,6 +1438,8 @@ async function* searchAll(
   // Collects each directory whose walk a read stopped at its mount's
   // `walkLimit`.
   stopped: Set<string>,
+  // What stdin is.
+  stdin: Origin,
   signal?: AbortSignal,
   // Runs --pre's command in the session.
   shell?: ShellFn,
@@ -1388,13 +1484,14 @@ async function* searchAll(
           h.spec === null && h.resolver !== null
             ? h.resolver.read(h.logical ?? h.virtual)
             : stream(h.spec ?? toPathspec(h.virtual))
-        const pipe = h.spec !== null && isStdin(h.spec)
+        const fromStdin = h.spec !== null && isStdin(h.spec)
+        let origin: Origin = fromStdin ? stdin : h.mapped === true ? 'mapped' : 'file'
         let source = opened
-        let size = pipe || h.stat === null ? null : h.stat.size
+        let size = fromStdin || h.stat === null ? null : h.stat.size
         const pre = f.pre ?? null
         if (
           pre !== null &&
-          !pipe &&
+          !fromStdin &&
           preGlobs.verdict(walkCandidate(h.shown, cwd), false) !== Verdict.IGNORE
         ) {
           const [text, refusal] = await preprocessed(
@@ -1410,11 +1507,13 @@ async function* searchAll(
           }
           source = ensureStream(text)
           size = text.byteLength
-        } else if (f.searchZip === true && !pipe) {
+          origin = 'file'
+        } else if (f.searchZip === true && !fromStdin) {
           const codec = SEARCH_CODECS.get(h.virtual.slice(h.virtual.lastIndexOf('.') + 1))
           if (codec !== undefined) {
             source = upToDamage(decodeStream(opened, codec), faults)
             size = null
+            origin = 'file'
           }
         }
         for await (const c of streamHaystack(
@@ -1426,7 +1525,7 @@ async function* searchAll(
           tally,
           signal,
           !walked,
-          pipe,
+          origin,
           size,
         )) {
           if (!progressive) {

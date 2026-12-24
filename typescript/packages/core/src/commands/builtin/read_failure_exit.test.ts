@@ -259,6 +259,15 @@ class LostVFS extends RAMVFS {
   }
 }
 
+/** A store that fails on one of its files. */
+class LostFileVFS extends RAMVFS {
+  override stat(...args: Parameters<RAMVFS['stat']>): ReturnType<RAMVFS['stat']> {
+    return args[0].virtual === '/far/lost.txt'
+      ? Promise.reject(new Error('store unreachable'))
+      : super.stat(...args)
+  }
+}
+
 describe('a search that fails before it reads an operand', () => {
   it.each([
     ['grep -f /far/a.txt /ok/b.txt', '', 'grep: store unreachable\n'],
@@ -273,6 +282,8 @@ describe('a search that fails before it reads an operand', () => {
     ['egrep x /ok/b.txt /far/*.txt', '/ok/b.txt:x\n', 'grep: store unreachable\n'],
     ['zgrep x /ok/b.txt /far/*.txt', '', 'zgrep: store unreachable\n'],
     ['rg x /ok/b.txt /far/*.txt', '/ok/b.txt:x\n', 'rg: store unreachable\n'],
+    ['rg x /ok/b.txt /far/a.txt', '/ok/b.txt:x\n', 'rg: store unreachable\n'],
+    ['rg x /far/a.txt /ok/b.txt', '', 'rg: store unreachable\n'],
   ])('%s exits 2 and the line goes on', async (line, out, err) => {
     const far = new LostVFS()
     const ws = new Workspace({ '/far': far, '/ok': new RAMVFS() }, { mode: MountMode.WRITE })
@@ -282,6 +293,41 @@ describe('a search that fails before it reads an operand', () => {
     const io = await ws.shell(`${line}; echo after=$?`)
     expect(io.stdoutText).toBe(`${out}after=2\n`)
     expect(io.stderrText).toBe(err)
+    await ws.close()
+  })
+
+  it.each([
+    [
+      'rg -j1 x /far/a.txt /far/lost.txt /far/a.txt',
+      '/far/a.txt:x\n',
+      'rg: store unreachable\n',
+      2,
+    ],
+    [
+      'rg --sort path -c x /far/a.txt /far/gone /far/lost.txt',
+      '/far/a.txt:1\n',
+      'rg: /far/gone: IO error for operation on /far/gone: ' +
+        'No such file or directory (os error 2)\nrg: store unreachable\n',
+      2,
+    ],
+    ['rg -j1 -q x /far/a.txt /far/lost.txt', '', '', 0],
+    [
+      'rg x /ok/b.txt /ok/gone /far/lost.txt',
+      '/ok/b.txt:x\n',
+      'rg: /ok/gone: No such file or directory (os error 2)\nrg: store unreachable\n',
+      2,
+    ],
+  ])('%s ends at the operand its store fails on', async (line, out, err, code) => {
+    const ws = new Workspace(
+      { '/far': new LostFileVFS(), '/ok': new RAMVFS() },
+      { mode: MountMode.WRITE },
+    )
+    await ws.vfs.write('/far/a.txt', new TextEncoder().encode('x\n'))
+    await ws.vfs.write('/ok/b.txt', new TextEncoder().encode('x\n'))
+    const io = await ws.shell(line)
+    expect(io.stdoutText).toBe(out)
+    expect(io.stderrText).toBe(err)
+    expect(io.exitCode).toBe(code)
     await ws.close()
   })
 

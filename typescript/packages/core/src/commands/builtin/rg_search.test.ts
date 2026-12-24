@@ -53,7 +53,7 @@ async function search(
       tally,
       undefined,
       true,
-      false,
+      'file',
     )) {
       out.push(chunk)
     }
@@ -226,7 +226,7 @@ describe('encoded haystacks', () => {
       const pat = await openRg(pattern, false, f)
       try {
         const out = await bytesOf(
-          streamHaystack(parts(data), pat, f, 'f', null, tally, undefined, true, false),
+          streamHaystack(parts(data), pat, f, 'f', null, tally, undefined, true, 'file'),
         )
         return [DEC.decode(new Uint8Array(out)), tally.selected]
       } finally {

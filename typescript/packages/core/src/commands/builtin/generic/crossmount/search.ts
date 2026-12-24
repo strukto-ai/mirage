@@ -19,6 +19,8 @@ import { operandOutput, runSeparator } from './utils.ts'
 import { GrepResult, filenameMode, lineWarnings, parseFlags } from '../grep.ts'
 import {
   labelFlags,
+  mapsAhead,
+  mapsFiles,
   parseFlags as parseRgFlags,
   walkFilter,
   filtersFiles,
@@ -252,6 +254,7 @@ export async function runSearch(
       path,
       walked: haystack.spec === null,
       ...(haystack.stat === null ? {} : { stat: haystack.stat }),
+      mapped: haystack.mapped === true,
     }
     if (original === undefined && haystack.logical === undefined) return scope
     try {
@@ -398,13 +401,17 @@ export async function runSearch(
           )
         : null
     const asked = new Set(ahead === null ? [] : plain)
+    let turns = ahead
+    let mapped = rg?.mmap === true
     try {
+      if (ahead !== null && rg !== null)
+        [mapped, turns] = await mapsAhead(rg, paths.length, ahead, (row) => row)
       for (const [at, path] of paths.entries()) {
         if (!walks || isStdin(path)) {
           yield { path, walked: false }
           continue
         }
-        const next = ahead !== null && asked.has(at) ? await ahead.next() : undefined
+        const next = turns !== null && asked.has(at) ? await turns.next() : undefined
         const known = next === undefined || next.done === true ? undefined : next.value
         const mounts = mountView(files)
         const budget = rg?.listFiles === true ? undefined : new WalkBudget(path, mounts ?? null)
@@ -434,10 +441,12 @@ export async function runSearch(
             (grep !== null || !mounts?.isRoot(target.virtual))
               ? budget.chargeRead.bind(budget, target.virtual)
               : undefined
+          const lone = paths.length === 1 && !scope.walked
           yield {
             ...scope,
             walkRoot: path.virtual,
             ...(chargeWalkRead === undefined ? {} : { chargeWalkRead }),
+            mapped: rg !== null && lone ? mapsFiles(rg, [scope.stat]) : mapped,
           }
         }
       }
@@ -513,6 +522,8 @@ export async function runSearch(
           )
             local.with_filename = true
         }
+        if (rg !== null && scope.stat?.type === FileType.FILE && scope.mapped !== true)
+          local.no_mmap = true
         const [out, run] = await runNative(name, [scope.path], [...texts], local, {
           ...(scope.resolveHint === undefined ? {} : { resolveHint: scope.resolveHint }),
           ...(signal === undefined ? {} : { signal }),

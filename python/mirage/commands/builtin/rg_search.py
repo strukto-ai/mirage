@@ -38,7 +38,8 @@ class RgFlags:
     regex_size_limit and dfa_size_limit are ripgrep's compile limits in
     bytes, None for its own. ignore_sources is which ignore files the walk
     reads, after --no-ignore and its kin. no_ignore_messages silences what
-    the ignore files say about themselves.
+    the ignore files say about themselves. mmap is --mmap or --no-mmap,
+    None when the line left ripgrep to pick.
     """
 
     ignore_case: bool
@@ -109,6 +110,7 @@ class RgFlags:
     encoding: str = "auto"
     regex_size_limit: int | None = None
     dfa_size_limit: int | None = None
+    mmap: bool | None = None
 
 
 def record_end(f: RgFlags) -> bytes:
@@ -274,7 +276,7 @@ class Tally:
     Args:
         selected (bool): a line was selected.
         binary (bool): a binary-file notice stood in for the lines.
-        skipped (bool): a walked binary file went unsearched, which no
+        skipped (bool): a walked binary file was left, which no count or
             listing names but --files-without-match's status counts.
         matches (int): the matches in the selected lines, counted for
             --stats and --json.
@@ -342,7 +344,9 @@ class Totals:
         """
         self.matches += tally.matches
         self.matched_lines += tally.matched_lines
-        self.with_match += int(tally.selected)
+        # A file left at a NUL counts here for the matches ahead of it.
+        left = tally.skipped and tally.matched_lines > 0
+        self.with_match += int(tally.selected or left)
         self.searched += 1
         self.printed += printed
         self.bytes_searched += tally.searched

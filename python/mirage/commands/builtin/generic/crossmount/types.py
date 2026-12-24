@@ -128,6 +128,8 @@ class OwnedScope:
     resolve_hint: PathSpec | None = None
     charge_walk_read: WalkScopeCharge | None = None
     charge_walk_file: WalkFileCharge | None = None
+    # ripgrep maps the file rather than reads it, as the whole line decides.
+    mapped: bool = False
 
 
 @dataclass(frozen=True, slots=True)

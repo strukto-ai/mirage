@@ -148,6 +148,99 @@
         "stdout": "binary file matches (found \"\\0\" byte around offset 10009)\nrc=0\nrc=1\n1\nrc=0\nrc=1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "rg_prints_nothing_where_a_nul_hides_a_line_ahead_of_the_match",
+      "seq": 15800088,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "mkdir -p /data/rgnb && cd /data/rgnb && printf 'one\\nfoo \\0\\n' > f && printf 'x\\0 foo\\n' > g; for o in -B1 -C1 --passthru -A1; do rg $o foo f; echo rc=$?; done; rg -B1 foo < f; echo rc=$?; rg -B1 foo g; echo rc=$?; rg -B1 foo < g; echo rc=$?; rg -U -B1 'foo.*\\n' f; echo rc=$?; rg -c -B1 foo f; cd /",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nbinary file matches (found \"\\0\" byte around offset 8)\nrc=0\nrc=1\nbinary file matches (found \"\\0\" byte around offset 1)\nrc=0\nrc=1\nrc=1\n1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "rg_keeps_a_nul_in_a_line_of_a_file_it_maps_and_ends_one_it_reads",
+      "seq": 15800089,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "mkdir -p /data/rgnv/d && cd /data/rgnv && printf 'a \\0 foo\\n' > v && cp v d/w; rg -v foo v; echo rc=$?; rg -v foo < v; echo rc=$?; rg -vc bar v; rg -vc --no-mmap bar v; rg -vc bar < v; rg -j1 -vc bar v v; rg -j1 -vc bar v d; rg -j1 -vc --mmap --binary bar v d; rg -j1 -vc bar v nope; echo rc=$?; cd /",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nbinary file matches (found \"\\0\" byte around offset 2)\nrc=0\n1\n2\n2\nv:1\nv:1\nv:2\nv:1\nd/w:1\nv:2\nrc=2\n",
+        "stderr": "rg: nope: IO error for operation on nope: No such file or directory (os error 2)\n"
+      }
+    },
+    {
+      "id": "rg_looks_for_a_nul_past_its_first_read",
+      "seq": 15800091,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "mkdir -p /data/rgnf && cd /data/rgnf && { echo foo; yes ................................................................ | head -1200; printf 'foo \\0\\nfoo\\n'; } > f; rg foo f; rg foo < f; rg -A1 foo --no-mmap f; rg -B1 foo f; rg foo /data/rgnf; rg -l foo /data/rgnf; rg -c foo /data/rgnf; echo rc=$?; rg -c --mmap foo /data/rgnf; echo rc=$?; cd /",
+      "expect": {
+        "exit": 0,
+        "stdout": "foo\nbinary file matches (found \"\\0\" byte around offset 78008)\nfoo\nbinary file matches (found \"\\0\" byte around offset 78008)\nfoo\n................................................................\n--\nbinary file matches (found \"\\0\" byte around offset 78008)\nfoo\n--\n................................................................\nbinary file matches (found \"\\0\" byte around offset 78008)\n/data/rgnf/f:foo\n/data/rgnf/f: WARNING: stopped searching binary file after match (found \"\\0\" byte around offset 78008)\n/data/rgnf/f\nrc=1\nrc=1\n",
+        "stderr": ""
+      }
     }
   ]
 }

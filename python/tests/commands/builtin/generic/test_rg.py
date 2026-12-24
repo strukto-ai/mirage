@@ -1927,6 +1927,154 @@ GNU_RG = [
         "",
         0,
     ),
+    (
+        "printf 'a \\0 foo\\n' > v; rg -v foo v; echo rc=$?; "
+        "rg -v foo < v; echo rc=$?",
+        'rc=1\nbinary file matches (found "\\0" byte around offset 2)\nrc=0\n',
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; rg -vc bar v; rg -vc bar < v; "
+        "rg -vc bar - < v; cat v | rg -vc bar",
+        "1\n2\n2\n2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; rg -vc --no-mmap bar v; "
+        "rg -vc --no-mmap --mmap bar v; rg -vc --mmap --no-mmap bar v; "
+        "rg -vc --mmap bar < v",
+        "2\n1\n2\n2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; ln -s v l; rg -vc bar l; "
+        "rg -vc -E none bar v; rg -vc -E utf-8 bar v",
+        "1\n1\n2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; gzip -c v > v.gz; rg -z -vc bar v; "
+        "rg -z -vc bar v.gz; rg --pre cat -vc bar v",
+        "1\n2\n2\n",
+        "",
+        0,
+    ),
+    ("printf '\\357\\273\\277a \\0 foo\\n' > v; rg -vc bar v", "2\n", "", 0),
+    (
+        "printf 'a \\0 foo\\n' > v; mkdir d; rg -j1 -vc bar v v; "
+        "rg -j1 -vc bar v d; rg -j1 -vc --mmap bar v d",
+        "v:1\nv:1\nv:2\nv:1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; rg -j1 -vc bar v nope; echo rc=$?",
+        "v:2\nrc=2\n",
+        "rg: nope: IO error for operation on nope: No such file or "
+        "directory (os error 2)\n",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; rg -j1 -vc bar v - < v",
+        "v:2\n<stdin>:2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; "
+        "rg -j1 -vc bar v v v v v v v v v v | uniq -c | tr -s ' '; "
+        "rg -j1 -vc bar v v v v v v v v v v v | uniq -c | tr -s ' '",
+        " 10 v:1\n 11 v:2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; rg -vc bar v v; "
+        "rg --sort path -vc bar v v; rg --stats -vc bar v v | head -2",
+        "v:1\nv:1\nv:1\nv:1\nv:1\nv:1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; "
+        'rg -j1 --json -v foo v v | grep -c \'"type":"match"\'; '
+        "rg -j1 --json --no-mmap -v foo v v | grep -c "
+        '\'"type":"match"\'',
+        "0\n2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; mkdir d; cp v d; rg -vc bar d; "
+        "echo rc=$?; rg --binary -vc bar d; rg --binary --mmap -vc bar d",
+        "rc=1\nd/v:2\nd/v:1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; { echo foo; "
+        "yes "
+        "................................................................ "
+        "| head -1200; "
+        "printf 'foo \\0\\n'; } > d/f; rg foo d; rg -l foo d; "
+        "rg -c foo d; echo rc=$?; rg --mmap -c foo d; echo rc=$?; "
+        "rg --stats -c foo d | sed -n '2,5p'",
+        "d/f:foo\n"
+        "d/f: WARNING: stopped searching binary file after match (found "
+        '"\\0" byte around offset 78008)\n'
+        "d/f\nrc=1\nrc=1\n1 matches\n1 matched lines\n"
+        "1 files contained matches\n1 files searched\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'one\\nfoo \\0\\n' > f; for o in -B1 -C1 --passthru -A1; "
+        "do rg $o foo f; echo rc=$?; rg $o foo < f; echo rc=$?; done",
+        "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\n"
+        'binary file matches (found "\\0" byte around offset 8)\nrc=0\n'
+        'binary file matches (found "\\0" byte around offset 8)\nrc=0\n',
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\0 foo\\n' > f; rg -B1 foo f; echo rc=$?; "
+        "rg -B1 foo < f; echo rc=$?",
+        'binary file matches (found "\\0" byte around offset 1)\nrc=0\nrc=1\n',
+        "",
+        0,
+    ),
+    (
+        "printf 'one\\nfoo \\0\\n' > f; rg -c -B1 foo f; "
+        "rg -l -B1 foo f; rg -B1 -o foo f; echo rc=$?; "
+        "rg -U -B1 'foo.*\\n' f; echo rc=$?",
+        "1\nf\nrc=1\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo foo; "
+        "yes "
+        "................................................................ "
+        "| head -1200; "
+        "printf 'bar\\0\\nfoo\\n'; } > f; rg foo f; rg foo < f; "
+        "rg -A1 foo < f | cut -c1-9",
+        "foo\nfoo\nfoo\n"
+        'binary file matches (found "\\0" byte around offset 78007)\n'
+        "foo\n.........\n--\nbinary fi\n",
+        "",
+        0,
+    ),
+    (
+        "echo foo > a; echo foo > b; rg -j1 foo a nope b; echo rc=$?",
+        "a:foo\nb:foo\nrc=2\n",
+        "rg: nope: IO error for operation on nope: No such file or "
+        "directory (os error 2)\n",
+        0,
+    ),
 ]
 
 
@@ -2292,6 +2440,49 @@ GNU_RG_ACROSS = [
         "printf 'foo\\n' > m/b; "
         "rg --sort path --one-file-system foo m",
         "m/b:foo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; cp v m/v; rg -j1 -vc bar v m/v; "
+        "rg -j1 --no-mmap -vc bar v m/v",
+        "v:1\nm/v:1\nv:2\nm/v:2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; cp v m/v; mkdir d; "
+        "rg -j1 -vc bar v m/v d; rg -j1 --mmap -vc bar v m/v d",
+        "v:2\nm/v:2\nv:1\nm/v:1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; cp v m/v; rg -j1 -vc bar v m/v nope; "
+        "echo rc=$?",
+        "v:2\nm/v:2\nrc=2\n",
+        "rg: nope: IO error for operation on nope: No such file or "
+        "directory (os error 2)\n",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; cp v m/v; "
+        "rg --sort path -vc bar v m/v; "
+        "rg --sort path --no-mmap -vc bar v m/v",
+        "v:1\nm/v:1\nv:2\nm/v:2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\0 foo\\n' > v; cp v m/v; rg -j1 -vc bar v - m/v < v",
+        "v:2\n<stdin>:2\nm/v:2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'one\\nfoo \\0\\n' > f; cp f m/f; rg -j1 -B1 foo f m/f; "
+        "echo rc=$?",
+        "rc=1\n",
         "",
         0,
     ),
