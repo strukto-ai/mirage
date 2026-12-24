@@ -4,14 +4,12 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
-    Mapping,
     Sequence,
-    Set,
 )
 from contextlib import aclosing
 from dataclasses import replace
 from functools import partial
-from typing import TypedDict, cast
+from typing import TypedDict, assert_never, cast
 
 from mirage.commands.builtin.grep_binary import (
     GrepFlags,
@@ -26,6 +24,9 @@ from mirage.commands.builtin.grep_pattern import (
 from mirage.commands.builtin.grep_pushdown import (
     EnterFolder,
     FolderListing,
+    FolderOverLimit,
+    FolderRefused,
+    FolderWalk,
     SearchBinding,
     compiled_hints,
     grep_originals,
@@ -411,8 +412,6 @@ async def grep_generic(
         except BaseException:
             stream.close()
             raise
-    refused_operands: Set[str] = frozenset()
-    refusals: Mapping[str, str] = {}
     enter: EnterFolder = list_folder
     # The folder operand the walk is in, as a search index's pages name it.
     paged: FolderListing | None = None
@@ -432,8 +431,6 @@ async def grep_generic(
             stream.close()
             raise
         read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
-        refused_operands = inputs.refused_operands
-        refusals = inputs.refusals
         enter = inputs.enter
     if fl.as_bool("unix_byte_offsets"):
         warning = UNIX_BYTE_OFFSETS + warning
@@ -553,12 +550,17 @@ async def grep_generic(
             entries: list[str] = []
             if info.type == FileType.DIRECTORY and f.recursive:
                 if not walked:
-                    paged = await enter(p.virtual)
-                if not walked and p.virtual in refusals:
-                    warn(f"grep: {p.raw_path}: {refusals[p.virtual]}")
-                    return
-                if not walked and p.virtual in refused_operands:
-                    raise WalkLimitError(p, 0)
+                    found = await enter(p.virtual)
+                    match found:
+                        case FolderRefused():
+                            warn(f"grep: {p.raw_path}: {found.message}")
+                            return
+                        case FolderOverLimit():
+                            raise WalkLimitError(p, 0)
+                        case FolderWalk():
+                            paged = found.listing
+                        case _:
+                            assert_never(found)
                 if paged is None:
                     entries = await rd(p.virtual)
         except WALK_ERRORS as exc:

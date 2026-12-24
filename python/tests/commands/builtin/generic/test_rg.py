@@ -9,6 +9,11 @@ from mirage.commands.builtin.generic.rg import (
     parse_flags,
     rg_generic,
 )
+from mirage.commands.builtin.grep_pushdown import (
+    FolderRefused,
+    SearchBinding,
+    SearchInputs,
+)
 from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
@@ -2442,3 +2447,45 @@ async def test_an_excluded_ignore_file_still_gives_rg_its_rules():
         assert found.stdout == b"/data/b.txt:needle\n"
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_folder_is_not_listed_to_word_the_empty_search():
+    # A search of the cwd that found no file walks the whole listing, to say
+    # whether there was one, and leaves out a folder already refused.
+    readdir, stat, _, read = _make_backend({"/sub/nested.txt": b"nested\n"})
+    refused = FolderRefused("index went away")
+    listed: list[str] = []
+
+    async def list_dir(path):
+        listed.append(path.virtual)
+        return await readdir(path)
+
+    async def enter(folder):
+        return refused
+
+    async def inputs(*_):
+        return SearchInputs(
+            read=read,
+            readdir=list_dir,
+            stat=stat,
+            settled=lambda folder: refused,
+            enter=enter,
+            unpruned=(list_dir, stat),
+        )
+
+    cwd = PathSpec(
+        vfs_path="sub", virtual="/sub", directory="/sub", raw_path=""
+    )
+    output, io = await rg_generic(
+        [cwd],
+        ["nested"],
+        Context(cwd=cwd),
+        readdir=list_dir,
+        stat=stat,
+        read=read,
+        binding=SearchBinding("none", inputs),
+    )
+    assert await _drain_async(output) == b""
+    assert b"index went away" in await _drain_async(io.stderr)
+    assert (io.exit_code, listed) == (2, [])
