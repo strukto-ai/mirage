@@ -17,6 +17,8 @@ use super::value::{Deferring, Dumping, Object, Parsing, Retirement, Value, defer
 /// The most entries an emptied run keeps room for in each list of dead
 /// values, which no charge covers.
 const KEPT_ENTRIES: usize = 1 << 10;
+/// The room for stack blocks a run keeps for the next.
+const KEPT_BLOCKS: usize = 64;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Target {
@@ -162,6 +164,13 @@ impl Arena {
         self.charge
             .set(self.entries.capacity() * std::mem::size_of::<Entry>());
         self.entries.len()
+    }
+
+    /// Keep the room of this empty stack for the next run, up to
+    /// `KEPT_BLOCKS`, uncharged until that run fills it.
+    fn rest(&mut self) {
+        self.entries.shrink_to(KEPT_BLOCKS);
+        self.charge.set(0);
     }
 
     fn next(&self, p: Ptr) -> Ptr {
@@ -358,6 +367,8 @@ pub(crate) struct Vm {
     teardown: Vec<Retirement>,
     /// The emptied list `next` defers dropped containers into.
     sink: Vec<Retirement>,
+    /// The emptied list a builtin's operands are taken off the stack into.
+    args: Vec<Value>,
     clock: Clock,
     pub(crate) steps: u64,
     pub(crate) host: Host,
@@ -379,11 +390,13 @@ impl Vm {
     }
 
     /// Empty this run, which retired whole, for the next run to start in.
-    /// It gives back all it charged, its stack's room and the empty
-    /// environment a new host holds too, and keeps only the room its
-    /// emptied lists of dead values grew to, up to `KEPT_ENTRIES` each,
-    /// which no charge covers.
+    /// It gives back all it charged and keeps only the room its stack and
+    /// its emptied lists grew to, up to `KEPT_BLOCKS` and `KEPT_ENTRIES`
+    /// each, which no charge covers.
     pub(crate) fn empty(&mut self) {
+        let mut arena = std::mem::take(&mut self.arena);
+        let args = std::mem::take(&mut self.args);
+        arena.rest();
         let mut teardown = std::mem::take(&mut self.teardown);
         let mut sink = std::mem::take(&mut self.sink);
         let mut retired = std::mem::take(&mut self.retired);
@@ -395,7 +408,8 @@ impl Vm {
             self.limits,
             Arc::clone(&self.meter),
         );
-        self.host.env = Value::Null;
+        self.arena = arena;
+        self.args = args;
         self.teardown = teardown;
         self.sink = sink;
         self.retired = retired;
@@ -443,6 +457,7 @@ impl Vm {
             meter,
             teardown: Vec::new(),
             sink: Vec::new(),
+            args: Vec::new(),
             clock: Clock::default(),
             steps: 0,
             host: Host::default(),
@@ -467,8 +482,11 @@ impl Vm {
     /// value is freed across calls too. True once nothing is left.
     /// Cancellation retires a run this way, a bounded slice at a time.
     pub(crate) fn retire(&mut self, count: usize) -> bool {
-        for _ in 0..count {
-            if self.retire_dead() {
+        let mut left = count;
+        while left > 0 {
+            left = left.saturating_sub(1);
+            if let Some(weight) = self.retire_dead() {
+                left = left.saturating_sub(weight);
                 continue;
             }
             if let Some(task) = &mut self.pending {
@@ -478,11 +496,14 @@ impl Vm {
                 }
                 continue;
             }
-            let retirement = match self.arena.entries.pop() {
+            match self.arena.entries.pop() {
                 Some(entry) => match entry.block {
-                    Block::Value(value) => Retirement::value(value),
-                    Block::Frame(frame) => Retirement::values(frame.locals),
-                    Block::Fork(fork) => Retirement::value(fork.value_at_path),
+                    Block::Value(value) => left = left.saturating_sub(self.retire_value(value)),
+                    Block::Frame(frame) if frame.locals.is_empty() => {}
+                    Block::Frame(frame) => self.teardown.push(Retirement::values(frame.locals)),
+                    Block::Fork(fork) => {
+                        left = left.saturating_sub(self.retire_value(fork.value_at_path));
+                    }
                 },
                 None if !self.retiring_roots => {
                     self.retiring_roots = true;
@@ -493,9 +514,8 @@ impl Vm {
                         std::mem::replace(&mut self.host.origin, Value::Null),
                         std::mem::replace(&mut self.host.filename, Value::Null),
                     ] {
-                        self.teardown.push(Retirement::value(root));
+                        left = left.saturating_sub(self.retire_value(root));
                     }
-                    continue;
                 }
                 None => {
                     if let Some(raise) = self.error.take() {
@@ -527,8 +547,7 @@ impl Vm {
                     }
                     break;
                 }
-            };
-            self.teardown.push(retirement);
+            }
         }
         self.arena.entries.is_empty()
             && self.teardown.is_empty()
@@ -541,34 +560,40 @@ impl Vm {
             && self.host.messages.is_empty()
     }
 
-    fn retire_dead(&mut self) -> bool {
+    /// Free one node of what the run dropped, or one light value whole:
+    /// what that weighed, None when nothing waits.
+    fn retire_dead(&mut self) -> Option<usize> {
         if let Some(chunk) = self.teardown.last_mut() {
             match chunk.next() {
-                Some(value) => {
-                    if let Some(children) = Retirement::split(value) {
-                        self.teardown.push(children);
-                    }
-                }
+                Some(value) => match Retirement::free(value) {
+                    Ok(weight) => return Some(weight),
+                    Err(value) => self.teardown.extend(Retirement::split(value)),
+                },
                 None => {
                     self.teardown.pop();
                 }
             }
-            return true;
+            return Some(1);
         }
         if let Some(task) = self.retired.last_mut() {
             match task.retire() {
-                Some(value) => self.teardown.push(Retirement::value(value)),
+                Some(value) => return Some(self.retire_value(value)),
                 None => {
                     self.retired.pop();
                 }
             }
-            return true;
+            return Some(1);
         }
-        false
+        None
     }
 
-    pub(crate) fn retire_value(&mut self, value: Value) {
-        self.teardown.push(Retirement::value(value));
+    /// Free `value` now when it is light, else with the run's other dead
+    /// values: what freeing it weighed so far.
+    pub(crate) fn retire_value(&mut self, value: Value) -> usize {
+        Retirement::free(value).unwrap_or_else(|value| {
+            self.teardown.push(Retirement::value(value));
+            1
+        })
     }
 
     pub(crate) fn retire_reading(&mut self, parsing: Box<Parsing>) {
@@ -764,7 +789,8 @@ impl Vm {
                 ))));
             }
             deferred.collect(&mut self.teardown);
-            if self.retire_dead() {
+            if let Some(weight) = self.retire_dead() {
+                *budget = budget.saturating_sub(weight as u64);
                 continue;
             }
             let bc = self.arena.frame(self.curr_frame).bc;
@@ -1055,7 +1081,7 @@ impl Vm {
                 }
             }
             Op::CallBuiltin(f, nargs) => {
-                let mut args = Vec::with_capacity(*nargs);
+                let mut args = std::mem::take(&mut self.args);
                 for _ in 0..*nargs {
                     args.push(self.pop());
                 }
@@ -1080,13 +1106,17 @@ impl Vm {
                     }
                 };
                 let Some(result) = result else {
-                    for arg in args.into_iter().rev() {
+                    while let Some(arg) = args.pop() {
                         self.push(arg);
                     }
+                    self.args = args;
                     self.pc = pc;
                     return Flow::Pause;
                 };
-                self.teardown.push(Retirement::values(args));
+                while let Some(arg) = args.pop() {
+                    self.retire_value(arg);
+                }
+                self.args = args;
                 match result {
                     Ok(value) => self.push(value),
                     Err(Fault::Error(message)) => return Flow::Raise(Raise::Error(message)),

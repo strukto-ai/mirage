@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 
 use serde::Deserialize;
 
+use super::value::Value;
 use crate::{Stream, StreamError};
 
 pub(super) const LIMIT: usize = 16 * 1024;
@@ -41,6 +42,39 @@ impl Default for Config {
             seq: false,
             separator: true,
             check_only: false,
+        }
+    }
+}
+
+impl Config {
+    /// Whether `value` prints as its compact dump or, raw, its own text,
+    /// with nothing before it.
+    pub(super) fn prints_as_is(&self, value: &Value) -> bool {
+        let laid_out = match value {
+            Value::Array(items) => !items.is_empty(),
+            Value::Object(fields) => fields.len() > 0,
+            _ => false,
+        };
+        !self.check_only
+            && !self.ascii_output
+            && !self.nul_output
+            && (!self.seq || self.raw(value))
+            && (!laid_out || self.compact && !self.sort_keys)
+    }
+
+    /// Whether `value` is a string that prints as its own text.
+    pub(super) fn raw(&self, value: &Value) -> bool {
+        self.raw_output && matches!(value, Value::String(_))
+    }
+
+    /// The byte that ends each printed value.
+    pub(super) fn terminator(&self) -> Option<u8> {
+        if !self.separator {
+            None
+        } else if self.nul_output {
+            Some(0)
+        } else {
+            (!self.join_output).then_some(b'\n')
         }
     }
 }
@@ -882,13 +916,7 @@ impl Formatter {
     }
 
     fn ended(&mut self, out: &mut Vec<u8>) {
-        if self.options.separator {
-            if self.options.nul_output {
-                out.push(0);
-            } else if !self.options.join_output {
-                out.push(b'\n');
-            }
-        }
+        out.extend(self.options.terminator());
         self.state = State::Cleanup { refused: false };
     }
 

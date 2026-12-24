@@ -56,6 +56,10 @@ grep-matcher.workspace = true
 name = "hot_loops"
 harness = false
 
+[[bench]]
+name = "jq_documents"
+harness = false
+
 # The 1.88 floor pdf_oxide brings makes clippy suggest let chains,
 # `is_multiple_of` and `as_chunks` across code written for 1.85, whose forms
 # stay.
