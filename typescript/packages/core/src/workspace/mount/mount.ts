@@ -298,6 +298,7 @@ async function* asStream(
 async function* untilAborted<T>(batches: AsyncIterable<T>): AsyncGenerator<T> {
   currentCaller().fileSignal?.throwIfAborted()
   for await (const batch of batches) {
+    currentCaller().fileSignal?.throwIfAborted()
     yield batch
     currentCaller().fileSignal?.throwIfAborted()
   }
