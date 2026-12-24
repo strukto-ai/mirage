@@ -185,7 +185,7 @@ def read_fail_exit_code_from_line(cmd_name: str, rendered: bytes) -> int:
     /other/missing` answers 1 while `sort missing` answers 2, a split GNU
     does not have. Classified against the very strerrors the renderer
     wrote, so the forward and backward directions cannot drift; a blob
-    that carries no failed-read line keeps the catch-all 1.
+    that carries no failed-read line answers ``failure_exit_code``.
 
     One fetch can render several lines, because one operand can be a glob
     the owning mount expanded, and the most severe code is the answer:
@@ -202,7 +202,7 @@ def read_fail_exit_code_from_line(cmd_name: str, rendered: bytes) -> int:
         one = _line_read_fail_code(cmd_name, line)
         if one is not None:
             code = max(code, one)
-    return code or 1
+    return code or failure_exit_code(cmd_name)
 
 
 def python_option_error(cmd_name: str, line: str) -> tuple[bytes, int]:

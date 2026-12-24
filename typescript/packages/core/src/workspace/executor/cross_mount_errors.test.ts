@@ -149,7 +149,7 @@ describe('cross-mount relay glob expansion', () => {
       { mode: MountMode.WRITE, maxMemory: '1MB' },
     )
     const r = await runCmd(ws, 'jq -s . /a/x.json /b/y.json')
-    expect([r.code, r.err]).toEqual([1, 'jq: memory exhausted\n'])
+    expect([r.code, r.err]).toEqual([2, 'jq: memory exhausted\n'])
   })
 
   // cmp -l streams across mounts and finds its difference as it drains; the

@@ -302,15 +302,16 @@ def test_read_fail_exit_ignores_anything_that_is_not_a_failed_read():
     # integ's lancedb_sed_i_readonly and notion_sed_i_readonly pin.
     assert read_fail_exit_code("sed", PermissionError("-i not supported")) == 1
     assert read_fail_exit_code("sed", ValueError("bad script")) == 1
-    assert read_fail_exit_code("sort", PermissionError("/locked")) == 1
-    assert read_fail_exit_code("sort", RuntimeError("transport")) == 1
-    # A lost conditional write is a write failure, never sort's read 2.
-    assert read_fail_exit_code("sort", stale_write("/x")) == 1
+    # A lost conditional write is a write failure, never sed's read 2.
+    assert read_fail_exit_code("sed", stale_write("/x")) == 1
 
 
-def test_a_failed_rg_never_answers_its_no_match():
-    assert read_fail_exit_code("rg", RuntimeError("transport")) == 2
-    assert read_fail_exit_code("rg", PermissionError("/locked")) == 2
+@pytest.mark.parametrize("name", ["rg", "sort", "jq"])
+def test_a_failure_never_answers_a_commands_own_1(name):
+    # 1 is an answer of theirs: no match, out of order, false or null.
+    assert read_fail_exit_code(name, RuntimeError("transport")) == 2
+    assert read_fail_exit_code(name, PermissionError("/locked")) == 2
+    assert read_fail_exit_code(name, stale_write("/x")) == 2
 
 
 def test_read_fail_exit_line_reads_the_terminal_errno():
@@ -339,7 +340,7 @@ def test_read_fail_exit_line_takes_the_most_severe_of_a_blob():
     assert read_fail_exit_code_from_line("sort", blob) == 2
 
 
-def test_read_fail_exit_line_keeps_the_catch_all_for_anything_else():
+def test_read_fail_exit_line_answers_the_failure_code_for_anything_else():
     # A line that carries no strerror is not a failed read, and neither
     # is one whose only strerror sits inside the path.
     assert (
@@ -353,6 +354,7 @@ def test_read_fail_exit_line_keeps_the_catch_all_for_anything_else():
         read_fail_exit_code_from_line("sed", b"sed: /ram/Is a directory\n")
         == 1
     )
+    assert read_fail_exit_code_from_line("sort", b"sort: store down\n") == 2
 
 
 def test_curl_usage_errors_exit_2():

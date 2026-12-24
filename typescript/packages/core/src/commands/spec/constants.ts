@@ -861,11 +861,12 @@ export const BZIP2_FAMILY: ReadonlySet<string> = new Set(['bzip2', 'bunzip2', 'b
 export const OLD_OPTION_EXIT = 2
 
 // The exit code of a failure that has no number of its own, such as a handler
-// that threw or a command out of memory. grep and rg answer 1 for no match, and
-// cmp and diff for files that differ, so their failures are 2, as GNU's and
-// ripgrep's are. mawk's are 2 as well. Absent means 1. The name decides, as in
-// READ_FAIL_EXIT, so a mount's own grep answers 2 too: its caller reads 1 the
-// same way.
+// that threw or a command out of memory. grep and rg answer 1 for no match, cmp
+// and diff for files that differ, `sort -c` for lines out of order and `jq -e`
+// for a last value of false or null, so their failures are 2, as GNU's,
+// ripgrep's and jq's are. mawk's are 2 as well. Absent means 1. The name
+// decides, as in READ_FAIL_EXIT, so a mount's own grep answers 2 too: its
+// caller reads 1 the same way.
 // Mirrors Python's FAILURE_EXIT.
 export const FAILURE_EXIT: Readonly<Record<string, number>> = Object.freeze({
   grep: 2,
@@ -880,7 +881,9 @@ export const FAILURE_EXIT: Readonly<Record<string, number>> = Object.freeze({
   diff: 2,
   zcmp: 2,
   zdiff: 2,
+  sort: 2,
   awk: 2,
+  jq: 2,
 })
 
 // The exit code of a command refused on one operand before it ran (an
@@ -927,8 +930,6 @@ export const USAGE_EXIT: Readonly<Record<string, number>> = Object.freeze({
 // vim-common). A command whose every failure has one code is in FAILURE_EXIT
 // instead. The python twin is READ_FAIL_EXIT in commands/spec/constants.py.
 export const READ_FAIL_EXIT: Readonly<Record<string, number>> = Object.freeze({
-  sort: 2,
-  jq: 2,
   xxd: 2,
   sed: 2,
   unzip: 9,

@@ -269,6 +269,35 @@ it.each(['rg', 'rg -j1', 'grep'])(
   },
 )
 
+/** A store that fails to read the files named `lost`. */
+class PartlyLostVFS extends RAMVFS {
+  override read(...args: Parameters<RAMVFS['read']>): ReturnType<RAMVFS['read']> {
+    if (args[0].virtual.endsWith('/lost')) return Promise.reject(new Error('store unreachable'))
+    return super.read(...args)
+  }
+}
+
+// The caller already has all it takes: nothing past the cut failed it.
+it.each(['rg 1 /a', 'rg -j1 1 /a', 'rg 1 /a/f /a/lost', 'grep -r 1 /a'])(
+  'a cut search leaves out a failure past its cut: %s',
+  async (line) => {
+    const limits = { rg: new Limit({ maxLines: 2 }), grep: new Limit({ maxLines: 2 }) }
+    const ws = new Workspace(
+      { '/a': new PartlyLostVFS() },
+      { mode: MountMode.WRITE, commandLimits: limits },
+    )
+    try {
+      await ws.shell('seq 11 19 > /a/f; echo 1 > /a/lost')
+      const result = await ws.shell(line)
+      expect(DEC.decode(result.stdout).split('\n')).toHaveLength(3)
+      expect(DEC.decode(result.stderr)).toMatch(/^(rg|grep): output truncated/)
+      expect(result.exitCode).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
 it('keeps profile limits on the session across storage and forks', async () => {
   const ws = new Workspace(
     { '/data': [new RAMVFS(), MountMode.EXEC, { head: new Limit({ maxLines: 1 }) }] },

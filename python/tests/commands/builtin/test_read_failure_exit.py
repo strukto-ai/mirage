@@ -128,6 +128,10 @@ async def _boom(*args: Any, **kwargs: Any) -> None:
     raise RuntimeError("boom")
 
 
+async def _exhausted(*args: Any, **kwargs: Any) -> ByteSource:
+    raise MemoryExhausted()
+
+
 async def _missing(*args: Any, **kwargs: Any) -> None:
     raise FileNotFoundError("/m/nope")
 
@@ -464,21 +468,54 @@ async def test_a_program_too_large_to_hold_fails_its_command(line, code):
         ("zcmp /ok/b.txt /far/a.txt", 2),
         ("zdiff /ok/b.txt /far/a.txt", 2),
         ("diff /far/a.txt /far/c.txt", 2),
+        ("sort -c /far/a.txt", 2),
+        ("sort /ok/b.txt /far/a.txt", 2),
+        ("jq -e . /far/a.txt", 2),
+        ("jq -es . /ok/b.txt /far/a.txt", 2),
     ],
 )
 @pytest.mark.parametrize(
     "lost", [RuntimeError("store unreachable"), MemoryExhausted()]
 )
 async def test_a_lost_store_fails_its_command_alone(line, code, lost):
-    # 1 is an answer for cmp and diff ("they differ"), so a failure is 2.
+    # 1 is an answer for cmp and diff ("they differ"), `sort -c` ("out of
+    # order") and `jq -e` ("false"), so a failure is 2.
     far = LostVFS()
     ws = Workspace({"/far/": far, "/ok/": RAMVFS()}, mode=MountMode.WRITE)
     for path in ("/far/a.txt", "/far/c.txt", "/ok/b.txt"):
-        await ws.vfs.write(path, b"x\n")
+        await ws.vfs.write(path, b"1\n")
     far.lost = lost
     result = await ws.shell(f"{line}; echo after=$?")
     assert await result.stdout_str() == f"after={code}\n"
     assert (await result.stderr_str()).endswith(f": {lost}\n")
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name,others",
+    [
+        ("cmp", "/ok/b.txt"),
+        ("zcmp", "/ok/b.txt"),
+        ("diff", "/ok/b.txt"),
+        ("zdiff", "/ok/b.txt"),
+        ("diff", "--from-file=/ok/b.txt /ok/c.txt"),
+        ("zdiff", "--from-file=/ok/b.txt /ok/c.txt"),
+    ],
+)
+async def test_a_comparison_out_of_memory_prints_its_own_name_alone(
+    name, others
+):
+    far = LostVFS()
+    ws = Workspace({"/far/": far, "/ok/": RAMVFS()}, mode=MountMode.WRITE)
+    for path in ("/far/a.txt", "/ok/b.txt", "/ok/c.txt"):
+        await ws.vfs.write(path, path.encode() + b"\n")
+    # A file that is found and then does not fit.
+    far.read = _exhausted
+    result = await ws.shell(f"{name} {others} /far/a.txt")
+    assert await result.stdout_str() == ""
+    assert await result.stderr_str() == f"{name}: memory exhausted\n"
+    assert result.exit_code == 2
     await ws.close()
 
 
@@ -510,8 +547,8 @@ async def test_a_mounts_own_command_misses_a_file_under_its_name(name, code):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["grep", "rgrep", "zegrep"])
-async def test_a_mounts_own_search_reports_a_mount_that_is_not_ready(name):
+@pytest.mark.parametrize("name", ["grep", "rgrep", "zegrep", "sort", "jq"])
+async def test_a_mounts_own_command_reports_a_mount_that_is_not_ready(name):
     ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
     ws.mount("/m").register_commands([_own(name, _silent)])
     await ws.shell("cd /m")

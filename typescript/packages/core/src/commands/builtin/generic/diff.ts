@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { chunks } from '../../../io/cooperative.ts'
-import { PipeClosed } from '../../../io/errors.ts'
+import { MemoryExhausted, PipeClosed } from '../../../io/errors.ts'
 import { OutputStream, closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { DiffPool } from '../../../rs/diff_pool.ts'
 import type { DiffComputer, DiffMode, PairResult } from '../../../rs/diff_types.ts'
@@ -1402,6 +1402,7 @@ async function compare(
         err instanceof Fatal ||
         err instanceof UsageError ||
         err instanceof CommandTimeoutError ||
+        err instanceof MemoryExhausted ||
         err instanceof PipeClosed ||
         (err instanceof Error && err.name === 'AbortError')
       )
