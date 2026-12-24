@@ -104,6 +104,7 @@ from mirage.workspace.dispatcher.read_batch import (
 from mirage.workspace.dispatcher.search_batch import (
     FileBatch,
     SearchCursor,
+    index_failure,
     walk_place,
 )
 from mirage.workspace.files import reader_of
@@ -680,25 +681,40 @@ async def _containing_hits(
     whole_word: bool,
     ignore_case: bool,
     prune: bool,
+    settled: dict[str, FolderSearch] | None,
 ) -> set[str] | None:
     """Union complete answers in bounded batches. A pruned tree needs the
-    virtual spelling, while a walk checks case-folded mount keys.
+    virtual spelling, while a walk checks case-folded mount keys. With
+    ``settled``, a scope whose index fails is refused there and names no
+    file, and the others are still asked; without it the failure is raised.
     """
+
+    async def ask(scope: PathSpec, text: str) -> list[PathSpec] | None:
+        try:
+            return await files.files_containing(
+                scope,
+                text,
+                whole_word=whole_word,
+                ignore_case=ignore_case,
+                prune=prune,
+            )
+        except PolicyDenied:
+            raise
+        except Exception as exc:
+            if settled is None:
+                raise
+            failure = index_failure(exc)
+            if not isinstance(failure, SearchIndexError):
+                raise
+            settled[scope.virtual] = FolderRefused(str(failure))
+            return []
+
     found: set[str] = set()
     queries = product(scopes, dict.fromkeys(texts))
     try:
         for batch in batched(queries, OPERAND_CONCURRENCY):
             answers = await asyncio.gather(
-                *(
-                    files.files_containing(
-                        scope,
-                        text,
-                        whole_word=whole_word,
-                        ignore_case=ignore_case,
-                        prune=prune,
-                    )
-                    for scope, text in batch
-                )
+                *(ask(scope, text) for scope, text in batch)
             )
             for answer in answers:
                 if answer is None:
@@ -720,6 +736,7 @@ async def _containing_tree(
     fixed_pattern: str | None,
     terms: SearchTerms | None,
     links: LinkView | None,
+    settled: dict[str, FolderSearch],
     *,
     read_ahead: bool,
 ) -> dict[str, list[str]] | None:
@@ -761,8 +778,9 @@ async def _containing_tree(
         if terms is not None
         else flags.ignore_case,
         prune=True,
+        settled=settled,
     )
-    if paths is None:
+    if paths is None or root.virtual in settled:
         return None
     tree = _candidate_tree(root.virtual, paths, links)
     if (
@@ -963,7 +981,7 @@ async def _asked(
     message is kept for the scope, as ``before_full_walk`` takes a refusal:
     the walk then reports the operand and reads nothing there. The mount
     decides which errors end the command instead
-    (``BatchCollector.failure``).
+    (``index_failure``).
 
     Args:
         files (CommandFiles): the command's files.
@@ -1154,6 +1172,7 @@ async def ruled_out(
     terms: SearchTerms,
     *,
     read_ahead: bool = False,
+    settled: dict[str, FolderSearch] | None = None,
 ) -> Callable[[PathSpec], Awaitable[bool]] | None:
     """A test for the walked files a search for ``terms`` cannot match,
     by the search of the mount serving each of ``dirs``; None when one of
@@ -1186,6 +1205,8 @@ async def ruled_out(
         terms (SearchTerms): what the search is asked for.
         read_ahead (bool): whether the walk reads every file the search
             leaves in, so they may be read ahead.
+        settled (dict[str, FolderSearch] | None): takes each directory whose
+            search fails as refused (``_containing_hits``); None raises.
     """
     vfs = ctx.vfs
     if not dirs or vfs is None:
@@ -1207,6 +1228,7 @@ async def ruled_out(
         whole_word=terms.whole_word,
         ignore_case=terms.ignore_case,
         prune=False,
+        settled=settled,
     )
     if found is None:
         return None
@@ -2124,10 +2146,9 @@ async def search_inputs(
         tree_batch = None if root is None else batches.get(root.virtual)
         # A refused folder is reported and left unread, so no other search
         # of it runs, and no walk limit stands in for the mount's message.
-        refused = root is not None and root.virtual in settled
         if (
             root is not None
-            and not refused
+            and root.virtual not in settled
             and tree_batch is None
             and root.virtual in prune_scopes
             and containing
@@ -2142,6 +2163,7 @@ async def search_inputs(
                 fixed_pattern,
                 fallback,
                 links,
+                settled,
                 read_ahead=(
                     reads_all
                     and local_rules
@@ -2193,7 +2215,7 @@ async def search_inputs(
         if (
             root is not None
             and len(paths) == 1
-            and not refused
+            and root.virtual not in settled
             and root.virtual in index_only
             and tree_batch is None
         ):
@@ -2213,6 +2235,7 @@ async def search_inputs(
                 named,
                 fallback,
                 read_ahead=reads_all,
+                settled=settled,
             )
             if narrows and fallback is not None
             else None

@@ -37,9 +37,6 @@ a changed case. Its output is not a contract:
 
 - `files_without_a_match_differ_on_an_index_file_error_today`
 - `an_index_that_cancels_itself_ends_the_line_without_a_word_today` (Python)
-- `an_older_hook_that_fails_ends_the_line_today`
-- `an_older_hook_file_error_stops_rg_but_not_grep_today`
-- `an_older_hook_file_error_ends_the_line_when_read_whole_today`
 
 `shortcuts.json` exercises native head, tail, line count, checksum, search and
 follow operations with no hooks, then checks cold and warm reads under separately

@@ -188,7 +188,10 @@ from mirage.vfs.types import (
 from mirage.view.constants import WALK_METADATA_FIELDS
 from mirage.view.types import SessionAccess, StatPath
 from mirage.workspace.dispatcher.constants import CALLS
-from mirage.workspace.dispatcher.search_batch import BatchCollector
+from mirage.workspace.dispatcher.search_batch import (
+    BatchCollector,
+    index_failure,
+)
 from mirage.workspace.executor.command.handler import (
     answered,
     call_leaf,
@@ -3311,7 +3314,7 @@ class MountEntry:
                             except Exception as exc:
                                 if collector is None:
                                     raise
-                                raise collector.failure(exc)
+                                raise index_failure(exc)
                             handed = None
                             if result is None:
                                 continue

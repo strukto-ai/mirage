@@ -1199,7 +1199,7 @@
       ]
     },
     {
-      "id": "an_older_hook_that_fails_ends_the_line_today",
+      "id": "an_older_hook_that_fails_ends_its_folder_alone",
       "world": {
         "track_reads": true,
         "mounts": {
@@ -1223,41 +1223,86 @@
           "command": "grep -r needle /db/a /db/b /db/c",
           "expect": {
             "exit": 2,
-            "stdout": "/db/a/1:needle\n",
-            "stderr": "grep: index went away\n",
-            "backend_counts": {"search_files": 2, "readdir": 0, "read_tree": 0}
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "grep: /db/b: index went away\n",
+            "backend_counts": {"search_files": 3, "readdir": 0, "read_tree": 0}
           }
         },
         {
           "command": "rg needle /db/a /db/b /db/c",
           "expect": {
             "exit": 2,
-            "stdout": "/db/a/1:needle\n",
-            "stderr": "rg: index went away\n",
-            "backend_counts": {"search_files": 2, "readdir": 1, "read_tree": 0}
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: index went away\n",
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
           }
         },
         {
           "command": "grep -r needle /any/a /any/b /any/c",
           "expect": {
             "exit": 2,
-            "stdout": "",
-            "stderr": "grep: index went away\n"
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "grep: /any/b: index went away\n"
           }
         },
-        {"command": "rg needle /any/a /any/b /any/c", "expect": {"exit": 2, "stdout": "", "stderr": "rg: index went away\n"}},
+        {
+          "command": "rg needle /any/a /any/b /any/c",
+          "expect": {
+            "exit": 2,
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
+            "stderr": "rg: /any/b: index went away\n"
+          }
+        },
         {
           "command": "rg --sort modified needle /db/a /db/b /db/c",
           "expect": {
             "exit": 2,
-            "stdout": "",
-            "stderr": "rg: index went away\n"
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
+            "stderr": "rg: /db/b: index went away\n"
           }
         }
       ]
     },
     {
-      "id": "an_older_hook_file_error_stops_rg_but_not_grep_today",
+      "id": "an_older_hook_that_fails_on_the_only_folder_is_reported_or_silenced",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "search_in_walk_order": true,
+            "decline_search": "/db/b",
+            "fail_containing": "/db/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          },
+          "/any": {
+            "vfs": "indexed",
+            "decline_search": "/any/b",
+            "fail_containing": "/any/b",
+            "files": {"a/1": "needle\nplain\n", "b/1": "needle\nplain\n", "b/2": "needle\nplain\n", "c/1": "needle\nplain\n"}
+          }
+        }
+      },
+      "steps": [
+        {"command": "grep -r needle /db/b", "expect": {"exit": 2, "stdout": "", "stderr": "grep: /db/b: index went away\n"}},
+        {"command": "grep -rs needle /db/b", "expect": {"exit": 2, "stdout": "", "stderr": ""}},
+        {"command": "rg needle /db/b", "expect": {"exit": 2, "stdout": "", "stderr": "rg: /db/b: index went away\n"}},
+        {"command": "rg --no-messages needle /db/b", "expect": {"exit": 2, "stdout": "", "stderr": ""}},
+        {
+          "command": "grep -r needle /any/b",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: /any/b: index went away\n"
+          }
+        },
+        {"command": "grep -rs needle /any/b", "expect": {"exit": 2, "stdout": "", "stderr": ""}},
+        {"command": "rg needle /any/b", "expect": {"exit": 2, "stdout": "", "stderr": "rg: /any/b: index went away\n"}},
+        {"command": "rg --no-messages needle /any/b", "expect": {"exit": 2, "stdout": "", "stderr": ""}}
+      ]
+    },
+    {
+      "id": "an_older_hook_file_error_ends_its_folder_alone",
       "world": {
         "track_reads": true,
         "mounts": {
@@ -1285,15 +1330,15 @@
           "command": "rg needle /db/a /db/b /db/c",
           "expect": {
             "exit": 2,
-            "stdout": "/db/a/1:needle\n",
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
             "stderr": "rg: /db/b: Permission denied\n",
-            "backend_counts": {"search_files": 2, "readdir": 1, "read_tree": 0}
+            "backend_counts": {"search_files": 3, "readdir": 1, "read_tree": 0}
           }
         }
       ]
     },
     {
-      "id": "an_older_hook_file_error_ends_the_line_when_read_whole_today",
+      "id": "an_older_hook_file_error_ends_its_folder_alone_when_read_whole",
       "world": {
         "track_reads": true,
         "mounts": {
@@ -1319,7 +1364,7 @@
           "command": "grep -r needle /any/a /any/b /any/c",
           "expect": {
             "exit": 2,
-            "stdout": "",
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
             "stderr": "grep: /any/b: Permission denied\n"
           }
         },
@@ -1327,7 +1372,7 @@
           "command": "rg needle /any/a /any/b /any/c",
           "expect": {
             "exit": 2,
-            "stdout": "",
+            "stdout": "/any/a/1:needle\n/any/c/1:needle\n",
             "stderr": "rg: /any/b: Permission denied\n"
           }
         },
@@ -1335,7 +1380,7 @@
           "command": "rg --sort modified needle /db/a /db/b /db/c",
           "expect": {
             "exit": 2,
-            "stdout": "",
+            "stdout": "/db/a/1:needle\n/db/c/1:needle\n",
             "stderr": "rg: /db/b: Permission denied\n"
           }
         }
