@@ -28,7 +28,7 @@ import { classify } from '@struktoai/mirage-core/errors/index'
 import { fsError } from '@struktoai/mirage-core/errors/fs'
 import { functionsCli } from '@struktoai/mirage-core/commands/cli/functions/build'
 import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
@@ -85,6 +85,7 @@ import {
   type ProcessExecutorMixin,
 } from '@struktoai/mirage-core'
 import type { Language } from '@struktoai/mirage-core/runtime/types'
+import type { IdSource } from '@struktoai/mirage-core/utils/ids'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import { FileStat, FileType, LINK_TARGET_KEY } from '@struktoai/mirage-core/types'
 
@@ -116,6 +117,10 @@ const OWN_STORES = new Set([
   'redis',
   'gdrive',
 ])
+
+// The clock a stuck step is timed on, whatever clock the step itself runs on.
+const startWatch = setTimeout
+const stopWatch = clearTimeout
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -287,7 +292,7 @@ interface PolicySpec {
   on_exceed?: string
 }
 
-interface Case {
+export interface Case {
   id: string
   hosts?: string[]
   runtimes?: string[]
@@ -543,7 +548,7 @@ interface KeptHandle {
   unlink?: () => Promise<void>
 }
 
-class RetainedHandles {
+export class RetainedHandles {
   private readonly core: MountCore
   private fuse: MirageFS | null = null
   private readonly opened = new Map<string, KeptHandle>()
@@ -1088,7 +1093,7 @@ class IndexedRAMVFS extends RAMVFS {
   }
 }
 
-function nativeLogs(ws: Workspace): string[][] {
+export function nativeLogs(ws: Workspace): string[][] {
   return ws
     .mounts()
     .flatMap(({ vfs }) =>
@@ -1305,11 +1310,12 @@ function machineSpec(spec: Record<string, unknown>): Record<string, unknown> {
   return out
 }
 
-function trackReads(vfs: BaseVFS): void {
-  const original = vfs.read.bind(vfs)
+/** Counts the reads `store` serves, under the store the workspace mounts for it. */
+function trackReads(store: BaseVFS, mounted: BaseVFS): void {
+  const original = store.read.bind(store)
   const calls: string[] = []
-  BACKEND_READS.set(vfs, calls)
-  vfs.read = (path, ...args) => {
+  BACKEND_READS.set(mounted, calls)
+  store.read = (path, ...args) => {
     calls.push(path.virtual)
     return original(path, ...args)
   }
@@ -1338,15 +1344,26 @@ function backendCounts(ws: Workspace): Map<string, number> {
   return counts
 }
 
-async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
+/** What a simulated run puts between a case and the outside world. */
+interface Simulated {
+  around: (store: BaseVFS) => BaseVFS
+  ids: IdSource
+}
+
+export async function buildWorkspace(
+  world: World,
+  runId: string,
+  simulated?: Simulated,
+): Promise<Workspace> {
   registerRuntimes(world.register_runtimes ?? {})
   const mounts: Record<string, MountSpec> = {}
   const seeds: [string, string, string][] = []
   const mountSpecs = world.mounts ?? { '/ram': { vfs: 'ram' } }
   for (const [index, [prefix, spec]] of Object.entries(mountSpecs).entries()) {
-    const vfs = await buildVfs(spec, `${runId}-${index}`)
+    const store = await buildVfs(spec, `${runId}-${index}`)
+    const vfs = simulated?.around(store) ?? store
     if (spec.cache_reads === true) Object.defineProperty(vfs, 'cachesReads', { value: true })
-    if (world.read_control !== undefined || world.track_reads === true) trackReads(vfs)
+    if (world.read_control !== undefined || world.track_reads === true) trackReads(store, vfs)
     const guards = Object.fromEntries(
       Object.entries(spec.limits ?? {}).map(([cmd, kwargs]) => [
         cmd,
@@ -1372,6 +1389,7 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
     cache: {},
     commandLimits: parseCommandLimits(world.command_limits),
   }
+  if (simulated !== undefined) options.ids = simulated.ids
   if (world.session_id !== undefined) options.sessionId = world.session_id
   if (world.max_memory !== undefined) options.maxMemory = world.max_memory
   if (world.code_mode !== undefined) options.codeMode = world.code_mode
@@ -1755,7 +1773,7 @@ async function runStep(
   handles?: RetainedHandles,
 ): Promise<string[]> {
   const ended = new AbortController()
-  const stuck = setTimeout(() => {
+  const stuck = startWatch(() => {
     sayWhereStuck(ws, `${caseId} ${label}`, ended.signal).catch((error: unknown) => {
       if (ended.signal.aborted) return
       process.stderr.write(`--- ${caseId} ${label}: the stuck report failed: ${String(error)}\n`)
@@ -1777,7 +1795,7 @@ async function runStep(
     if (step.expect?.backend_counts) start = backendCounts(ws)
     problems = await performStep(ws, caseId, label, step, sessionId, handles)
   } finally {
-    clearTimeout(stuck)
+    stopWatch(stuck)
     ended.abort()
   }
   if (start && step.expect?.backend_counts) {
@@ -2275,7 +2293,7 @@ function forRuntime(testCase: Case, runtime: string): Case | null {
  * `expect_on` keyed by the backend, then by `runtime@backend`, holds what
  * that variant answers differently. Mirrors run.py `_variants`.
  */
-function variants(testCase: Case): Case[] {
+export function variants(testCase: Case): Case[] {
   if (testCase.runtimes === undefined) return backendVariants(testCase)
   const unknown = testCase.runtimes.filter((r) => RUNTIME_LANGUAGE[r] === undefined)
   if (unknown.length > 0) throw new Error(`${testCase.id}: unknown runtimes ${unknown.join(', ')}`)
@@ -2418,6 +2436,26 @@ async function removeRemote(sftp: SFTPWrapper, dir: string): Promise<void> {
   })
 }
 
+/** Runs the case's steps in order and says where one differs from what it expects. */
+export async function runSteps(
+  ws: Workspace,
+  caseId: string,
+  testCase: Case,
+  handles: RetainedHandles,
+): Promise<string[]> {
+  const problems: string[] = []
+  const keys = backendKeys(testCase.backend, testCase.runtime)
+  for (const [index, listed] of (testCase.steps ?? []).entries()) {
+    const step = overlay(listed, keys)
+    problems.push(
+      ...(step.parallel !== undefined
+        ? await runParallel(ws, caseId, index, step.parallel)
+        : await runStep(ws, caseId, `step[${index}]`, step, undefined, handles)),
+    )
+  }
+  return problems
+}
+
 async function runCase(suite: string, testCase: Case): Promise<string[]> {
   const caseId = `${suite}/${testCase.id}`
   const world = testCase.world ?? {}
@@ -2452,15 +2490,7 @@ async function runCase(suite: string, testCase: Case): Promise<string[]> {
           )
       }
     }
-    const keys = backendKeys(testCase.backend, testCase.runtime)
-    for (const [index, listed] of (testCase.steps ?? []).entries()) {
-      const step = overlay(listed, keys)
-      problems.push(
-        ...(step.parallel !== undefined
-          ? await runParallel(ws, caseId, index, step.parallel)
-          : await runStep(ws, caseId, `step[${index}]`, step, undefined, handles)),
-      )
-    }
+    problems.push(...(await runSteps(ws, caseId, testCase, handles)))
   } finally {
     try {
       await handles.close()
@@ -2486,7 +2516,7 @@ function machineRequires(testCase: Case): string[] {
  * Every suite by name, `<folder>/<name>`, and its file: those under
  * integ/runtime, then those in integ/tools' runtime folders.
  */
-function suitePaths(): [string, string][] {
+export function suitePaths(): [string, string][] {
   const listed = (base: string, dir: string): [string, string][] =>
     readdirSync(join(base, dir), { recursive: true, encoding: 'utf8' })
       .filter((f) => f.endsWith('.json'))
@@ -2562,9 +2592,12 @@ async function main(): Promise<number> {
   return failures.length > 0 ? 1 : 0
 }
 
-main()
-  .then((code) => process.exit(code))
-  .catch((err: unknown) => {
-    console.error(err)
-    process.exit(1)
-  })
+const started = process.argv[1]
+if (started !== undefined && realpathSync(started) === fileURLToPath(import.meta.url)) {
+  main()
+    .then((code) => process.exit(code))
+    .catch((err: unknown) => {
+      console.error(err)
+      process.exit(1)
+    })
+}
