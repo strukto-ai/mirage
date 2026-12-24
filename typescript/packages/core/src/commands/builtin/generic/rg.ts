@@ -630,8 +630,7 @@ export async function rgGeneric(
     pat = await openRg(resolution.pattern, resolution.neverMatch, f)
   }
   try {
-    let refusedOperands: ReadonlySet<string> = new Set()
-    let refusals: ReadonlyMap<string, string> = new Map()
+    let settled: SearchInputs['settled'] = () => null
     let retainedRead: SearchInputs['retainedRead']
     let unpruned: SearchInputs['unpruned']
     let enter: EnterFolder = listFolder
@@ -655,8 +654,7 @@ export async function rgGeneric(
       read = inputs.read
       readdir = inputs.readdir
       stat = inputs.stat
-      refusedOperands = inputs.refusedOperands
-      refusals = inputs.refusals
+      settled = inputs.settled
       retainedRead = inputs.retainedRead
       unpruned = inputs.unpruned
       enter = inputs.enter
@@ -708,7 +706,7 @@ export async function rgGeneric(
       statFn: (path: string) => Promise<FileStat>,
       warnings: string[],
       notes: string[],
-      enterFn: EnterFolder = listFolder,
+      enterFn: EnterFolder,
     ): AsyncGenerator<Haystack> =>
       haystacks(
         paths,
@@ -726,8 +724,7 @@ export async function rgGeneric(
         {
           operandReaddir: readdirFn,
           enter: enterFn,
-          refusedOperands,
-          refusals,
+          settled,
           ...(concurrentReads === undefined
             ? {}
             : { width: (path: PathSpec) => concurrentReads(path.virtual) }),
@@ -743,6 +740,7 @@ export async function rgGeneric(
         mountParentStat((path: string) => statAll(toPathspec(path)), mounts),
         [],
         [],
+        async (folder) => settled(folder) ?? listFolder(folder),
       )
       try {
         return (await every.next()).done !== true
@@ -1048,13 +1046,12 @@ function lead(
 // mounts --one-file-system keeps each walk to its operand's own, null when
 // the walk may enter any directory; `resolver` the namespace's links and the
 // dispatcher past them, which -L walks through; `stopped` the directories a
-// search stopped at their mount's `walkLimit`. Only refuse a `refusedOperands`
-// entry if it resolves to a directory. `refusals` are directory operands whose
-// mount refused the search, each with the mount's message, reported as
-// ripgrep reports a directory it cannot read. `notes` collects a walked
-// directory's ignore-file lines that do not compile (null logs them). `width`
-// is how many operands the mount serving one is asked about together, one at a
-// time when absent.
+// search stopped at their mount's `walkLimit`. `enter` says what to do with a
+// directory operand, and a refused one is reported as ripgrep reports a
+// directory it cannot read; `settled` says so before the walk. `notes`
+// collects a walked directory's ignore-file lines that do not compile (null
+// logs them). `width` is how many operands the mount serving one is asked
+// about together, one at a time when absent.
 export async function* haystacks(
   paths: readonly PathSpec[],
   rd: (path: string) => Promise<string[]>,
@@ -1072,8 +1069,7 @@ export async function* haystacks(
     operandReaddir?: (path: string) => Promise<string[]>
     visit?: (operandIndex: number, path: string) => boolean
     operandOrigin?: (path: PathSpec) => PathSpec | undefined
-    refusedOperands?: ReadonlySet<string>
-    refusals?: ReadonlyMap<string, string>
+    settled?: SearchInputs['settled']
     width?: (path: PathSpec) => number
     enter?: EnterFolder
   } = {},
@@ -1082,8 +1078,7 @@ export async function* haystacks(
     operandReaddir = rd,
     visit,
     operandOrigin,
-    refusedOperands = new Set<string>(),
-    refusals = new Map<string, string>(),
+    settled = () => null,
     width,
     enter = listFolder,
   } = options
@@ -1108,10 +1103,7 @@ export async function* haystacks(
   }
   // The operands `stacks` holds the root rules of, as settled before the walk:
   // a folder can still be refused when the walk reaches it.
-  const rooted = paths.map(
-    (p, i) =>
-      ahead?.[i]?.[1] === true && !refusals.has(p.virtual) && !refusedOperands.has(p.virtual),
-  )
+  const rooted = paths.map((p, i) => ahead?.[i]?.[1] === true && settled(p.virtual) === null)
   let stacks: AsyncGenerator<IgnoreStack> | null = null
   if (ahead !== null && reader !== null && visit === undefined) {
     const held = new Map<string, Promise<DirRules | null>>()
@@ -1143,18 +1135,17 @@ export async function* haystacks(
       continue
     }
     const stack = rooted[index] === true ? await stacks?.next() : undefined
-    const paged = await enter(p.virtual)
-    const refusal = refusals.get(p.virtual)
-    if (refusal !== undefined) {
-      warnings.push(`rg: ${p.rawPath}: ${refusal}`)
-      continue
-    }
-    if (refusedOperands.has(p.virtual)) {
-      if (!stopped.has(p.virtual)) {
-        stopped.add(p.virtual)
-        warnings.push(`rg: ${new WalkLimitError(p, 0).message}`)
-      }
-      continue
+    const found = await enter(p.virtual)
+    switch (found.kind) {
+      case 'refused':
+        warnings.push(`rg: ${p.rawPath}: ${found.message}`)
+        continue
+      case 'overLimit':
+        if (!stopped.has(p.virtual)) {
+          stopped.add(p.virtual)
+          warnings.push(`rg: ${new WalkLimitError(p, 0).message}`)
+        }
+        continue
     }
     let crosses: ((path: string) => boolean) | null = null
     if (boundary !== null) {
@@ -1183,7 +1174,7 @@ export async function* haystacks(
         original?.dotted ?? original?.virtual,
         stack?.done === false ? stack.value : null,
         undefined,
-        paged,
+        found.listing,
       )) {
         yield hit
         if (stopped.has(p.virtual)) break

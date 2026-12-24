@@ -339,11 +339,9 @@ export async function grepGeneric(
       throw error
     }
   }
-  let refusedOperands: ReadonlySet<string> = new Set()
   let enter: EnterFolder = listFolder
   // The folder operand the walk is in, as a search index's pages name it.
   let paged: FolderListing | null = null
-  let refusals: ReadonlyMap<string, string> = new Map()
   if (binding !== undefined) {
     try {
       const inputs = await binding.inputs(
@@ -358,8 +356,6 @@ export async function grepGeneric(
       readdir = inputs.readdir
       enter = inputs.enter
       stat = inputs.stat
-      refusedOperands = inputs.refusedOperands
-      refusals = inputs.refusals
     } catch (error) {
       searcher.close()
       throw error
@@ -482,13 +478,17 @@ export async function grepGeneric(
         chain = [...chain, here]
       }
       if (info.type === FileType.DIRECTORY && f.recursive) {
-        if (!walked) paged = await enter(p.virtual)
-        const refusal = walked ? undefined : refusals.get(p.virtual)
-        if (refusal !== undefined) {
-          warn(`${name}: ${p.rawPath}: ${refusal}`)
-          return
+        if (!walked) {
+          const found = await enter(p.virtual)
+          switch (found.kind) {
+            case 'refused':
+              warn(`${name}: ${p.rawPath}: ${found.message}`)
+              return
+            case 'overLimit':
+              throw new WalkLimitError(p, 0)
+          }
+          paged = found.listing
         }
-        if (!walked && refusedOperands.has(p.virtual)) throw new WalkLimitError(p, 0)
         entries = paged === null ? await rd(p.virtual) : paged.children(p.virtual)
       }
     } catch (error) {
