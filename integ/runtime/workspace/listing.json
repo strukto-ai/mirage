@@ -81,6 +81,11 @@
               "items/2.json"
             ]
           }
+        },
+        "command_limits": {
+          "rg": {
+            "max_lines": 1
+          }
         }
       },
       "steps": [
@@ -98,6 +103,22 @@
             "exit": 0,
             "stdout": "/api/items/0.json\n/api/items/1.json\n/api/items/3.json\n/api/items/sub/4.json\nrc=1\n",
             "stderr": "find: '/api/items/2.json': upstream 502 Bad Gateway\n"
+          }
+        },
+        {
+          "command": "sort -c /api/items/2.json; echo \"rc=$?\"; jq -e .id /api/items/2.json; echo \"rc=$?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "rc=2\nrc=2\n",
+            "stderr": "sort: upstream 502 Bad Gateway\njq: upstream 502 Bad Gateway\n"
+          }
+        },
+        {
+          "command": "rg id /api/items; echo \"rc=$?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "/api/items/0.json:{\"id\": 0}\nrc=0\n",
+            "stderr_contains": "rg: output truncated"
           }
         }
       ]
