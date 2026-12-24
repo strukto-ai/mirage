@@ -218,7 +218,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "( for p in 'x a+ ab' 'xa?a xa?b c' '^ab b ^' 'ab abc' 'abc ab'; do echo \"$p\"; printf 'xab\\nabc 100500\\nb\\n1099990\\n' | rg -no -f <(printf '%s\\n' $p; seq 100000 109999) -; echo rc=$?; done )",
+      "command": "( set -f; for p in 'x a+ ab' 'xa?a xa?b c' '^ab b ^' 'ab abc' 'abc ab'; do echo \"$p\"; printf 'xab\\nabc 100500\\nb\\n1099990\\n' | rg -no -f <(printf '%s\\n' $p; seq 100000 109999) -; echo rc=$?; done )",
       "expect": {
         "exit": 0,
         "stdout": "x a+ ab\n1:x\n1:a\n2:a\n2:100500\n4:109999\nrc=0\nxa?a xa?b c\n1:xa\n2:c\n2:100500\n4:109999\nrc=0\n^ab b ^\n1:\n1:b\n2:ab\n2:100500\n3:b\n4:\nrc=0\nab abc\n1:ab\n2:ab\n2:100500\n4:109999\nrc=0\nabc ab\n1:ab\n2:abc\n2:100500\n4:109999\nrc=0\n",
