@@ -918,6 +918,10 @@ def _search_faults(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
             own.update(
                 {k: spec[k] for k in ("fail_with", "fail_after") if k in spec}
             )
+    for own in (spec, *faults.values()):
+        kind = own.get("fail_with", "driver")
+        if kind not in INDEX_FAILURES:
+            raise ValueError(f"unknown index failure: {kind}")
     return faults
 
 

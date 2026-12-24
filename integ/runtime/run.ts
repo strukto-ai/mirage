@@ -936,6 +936,12 @@ const INDEX_FAILURES: Record<string, (scope: PathSpec) => Error> = {
   abort_error: () => new DOMException('index gave up', 'AbortError'),
 }
 
+function indexFailure(kind = 'driver'): (scope: PathSpec) => Error {
+  const failure = INDEX_FAILURES[kind]
+  if (failure === undefined) throw new Error(`unknown index failure: ${kind}`)
+  return failure
+}
+
 /**
  * How the search of each folder goes wrong: what `folders` says of it, and what
  * the mount's own flags say of the one folder each names.
@@ -950,6 +956,7 @@ function searchFaults(spec: MountSpecJson): Map<string, SearchFault> {
     if (spec.fail_after !== undefined) fault.fail_after = spec.fail_after
     faults.set(folder, fault)
   }
+  for (const own of [spec, ...faults.values()]) indexFailure(own.fail_with)
   return faults
 }
 
@@ -1034,10 +1041,7 @@ class IndexedRAMVFS extends RAMVFS {
   }
 
   private failure(scope: PathSpec): Error {
-    const kind = this.faults.get(scope.virtual)?.fail_with ?? 'driver'
-    const failure = INDEX_FAILURES[kind]
-    if (failure === undefined) throw new Error(`unknown index failure: ${kind}`)
-    return failure(scope)
+    return indexFailure(this.faults.get(scope.virtual)?.fail_with)(scope)
   }
 
   override filesContaining(

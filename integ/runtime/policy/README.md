@@ -72,4 +72,5 @@ how many bytes the fixture can return with the candidates. `fail_search` names
 the folder whose search fails and `fail_with` how, `fail_after` sends that many
 rows first, `fail_containing` gives the index a `files_containing` hook that
 fails for one folder. `folders` gives each of several folders its own such
-flags. `always_named` lists file names it returns whatever their text.
+flags, where one that would name the folder is `true` instead. `always_named`
+lists file names it returns whatever their text.
