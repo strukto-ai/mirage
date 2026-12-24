@@ -823,8 +823,6 @@ USAGE_EXIT = {
 # vim-common). A command whose every failure has one code is in FAILURE_EXIT
 # instead. Plain strings for the same no-cycle reason as USAGE_EXIT.
 READ_FAIL_EXIT = {
-    "sort": 2,
-    "jq": 2,
     "xxd": 2,
     "sed": 2,
     "unzip": 9,
@@ -846,10 +844,11 @@ READ_FAIL_EXIT_ISDIR = {
 
 # The exit code of a failure that has no number of its own, such as a handler
 # that raised or a command out of memory. grep and rg answer 1 for no match,
-# and cmp and diff for files that differ, so their failures are 2, as GNU's and
-# ripgrep's are. mawk's are 2 as well. Absent means 1. The name decides, as in
-# READ_FAIL_EXIT, so a mount's own grep answers 2 too: its caller reads 1 the
-# same way.
+# cmp and diff for files that differ, `sort -c` for lines out of order and
+# `jq -e` for a last value of false or null, so their failures are 2, as GNU's,
+# ripgrep's and jq's are. mawk's are 2 as well. Absent means 1. The name
+# decides, as in READ_FAIL_EXIT, so a mount's own grep answers 2 too: its
+# caller reads 1 the same way.
 FAILURE_EXIT = {
     "grep": 2,
     "egrep": 2,
@@ -863,7 +862,9 @@ FAILURE_EXIT = {
     "diff": 2,
     "zcmp": 2,
     "zdiff": 2,
+    "sort": 2,
     "awk": 2,
+    "jq": 2,
 }
 
 # The exit code of a command refused on one operand before it ran (an

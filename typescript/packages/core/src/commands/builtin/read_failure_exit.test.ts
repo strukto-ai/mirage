@@ -336,7 +336,8 @@ describe('a search that fails before it reads an operand', () => {
   })
 })
 
-// 1 is an answer for cmp and diff ("they differ"), so a failure is 2.
+// 1 is an answer for cmp and diff ("they differ"), `sort -c` ("out of order")
+// and `jq -e` ("false"), so a failure is 2.
 describe.each([new Error('store unreachable'), new MemoryExhausted()])(
   'a store lost (%s)',
   (lost) => {
@@ -349,11 +350,15 @@ describe.each([new Error('store unreachable'), new MemoryExhausted()])(
       ['zcmp /ok/b.txt /far/a.txt', 2],
       ['zdiff /ok/b.txt /far/a.txt', 2],
       ['diff /far/a.txt /far/c.txt', 2],
+      ['sort -c /far/a.txt', 2],
+      ['sort /ok/b.txt /far/a.txt', 2],
+      ['jq -e . /far/a.txt', 2],
+      ['jq -es . /ok/b.txt /far/a.txt', 2],
     ])('fails its command alone: %s', async (line, code) => {
       const far = new LostVFS()
       const ws = new Workspace({ '/far': far, '/ok': new RAMVFS() }, { mode: MountMode.WRITE })
       for (const path of ['/far/a.txt', '/far/c.txt', '/ok/b.txt'])
-        await ws.vfs.write(path, new TextEncoder().encode('x\n'))
+        await ws.vfs.write(path, new TextEncoder().encode('1\n'))
       far.lost = lost
       const io = await ws.shell(`${line}; echo after=$?`)
       expect(io.stdoutText).toBe(`after=${String(code)}\n`)
@@ -362,6 +367,18 @@ describe.each([new Error('store unreachable'), new MemoryExhausted()])(
     })
   },
 )
+
+it.each(['cmp', 'zcmp', 'diff', 'zdiff'])('%s out of memory names itself', async (name) => {
+  const far = new LostVFS()
+  const ws = new Workspace({ '/far': far, '/ok': new RAMVFS() }, { mode: MountMode.WRITE })
+  for (const path of ['/far/a.txt', '/ok/b.txt'])
+    await ws.vfs.write(path, new TextEncoder().encode('x\n'))
+  // A file that is found and then does not fit.
+  far.read = () => Promise.reject(new MemoryExhausted())
+  const io = await ws.shell(`${name} /ok/b.txt /far/a.txt`)
+  expect([io.stderrText, io.exitCode]).toEqual([`${name}: memory exhausted\n`, 2])
+  await ws.close()
+})
 
 it.each([
   ['grep', 2],

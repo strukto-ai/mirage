@@ -1465,7 +1465,7 @@
           "command": "seq 1 2000 | jq -Rs length; echo \"jq=$?\"",
           "expect": {
             "exit": 0,
-            "stdout": "jq=1\n",
+            "stdout": "jq=2\n",
             "stderr": "jq: memory exhausted\n"
           }
         },
@@ -1473,7 +1473,7 @@
           "command": "jq -n '[range(100000)] | length'; echo \"jq=$?\"",
           "expect": {
             "exit": 0,
-            "stdout": "jq=1\n",
+            "stdout": "jq=2\n",
             "stderr": "jq: memory exhausted\n"
           }
         },
@@ -1553,7 +1553,7 @@
           "command": "{ printf '\"'; seq 1 2000 | tr -d '\\n'; printf '\"\\n'; } | jq length; echo \"jq=$?\"",
           "expect": {
             "exit": 0,
-            "stdout": "jq=1\n",
+            "stdout": "jq=2\n",
             "stderr": "jq: memory exhausted\n"
           }
         },

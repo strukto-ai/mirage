@@ -185,7 +185,7 @@ async def test_cross_mount_relay_out_of_memory_speaks_as_the_command():
         max_memory="1MB",
     )
     code, _, err = await run_text(ws, "jq -s . /a/x.json /b/y.json")
-    assert (code, err) == (1, "jq: memory exhausted\n")
+    assert (code, err) == (2, "jq: memory exhausted\n")
 
 
 class _SeesResults(Policy):

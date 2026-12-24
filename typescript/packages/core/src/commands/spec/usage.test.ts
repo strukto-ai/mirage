@@ -362,8 +362,8 @@ describe('readFailExitCode', () => {
     // A read the mount refuses to render whole (EFBIG) is a failed read too.
     expect(readFailExitCode('rg', fsErr('EFBIG'))).toBe(2)
     expect(readFailExitCode('cat', fsErr('EFBIG'))).toBe(1)
-    // A lost conditional write is a write failure, never sort's read 2.
-    expect(readFailExitCode('sort', fsErr('STALE_WRITE'))).toBe(1)
+    // A lost conditional write is a write failure, never sed's read 2.
+    expect(readFailExitCode('sed', fsErr('STALE_WRITE'))).toBe(1)
   })
 
   it('splits by errno for the commands that do', () => {
@@ -388,11 +388,13 @@ describe('readFailExitCode', () => {
     // integ's lancedb_sed_i_readonly and notion_sed_i_readonly pin.
     expect(readFailExitCode('sed', fsErr('EACCES', '-i not supported'))).toBe(1)
     expect(readFailExitCode('sed', new Error('bad script'))).toBe(1)
-    expect(readFailExitCode('sort', fsErr('EACCES'))).toBe(1)
-    expect(readFailExitCode('sort', new Error('transport'))).toBe(1)
-    // rg's 1 is no match, never a failure.
-    expect(readFailExitCode('rg', new Error('transport'))).toBe(2)
-    expect(readFailExitCode('rg', fsErr('EACCES'))).toBe(2)
+  })
+
+  it.each(['rg', 'sort', 'jq'])("never answers %s's own 1 for a failure", (name) => {
+    // 1 is an answer of theirs: no match, out of order, false or null.
+    expect(readFailExitCode(name, new Error('transport'))).toBe(2)
+    expect(readFailExitCode(name, fsErr('EACCES'))).toBe(2)
+    expect(readFailExitCode(name, fsErr('STALE_WRITE'))).toBe(2)
   })
 })
 
@@ -417,7 +419,8 @@ describe('readFailExitCodeFromLine', () => {
     expect(readFailExitCodeFromLine('sort', blob)).toBe(2)
   })
 
-  it('keeps the catch-all for anything that is not a failed read', () => {
+  it('answers the failure code for anything that is not a failed read', () => {
+    expect(readFailExitCodeFromLine('sort', 'sort: store down\n')).toBe(2)
     expect(readFailExitCodeFromLine('sed', 'sed: -e expression #1: unknown\n')).toBe(1)
     expect(readFailExitCodeFromLine('sed', '')).toBe(1)
     expect(readFailExitCodeFromLine('sed', 'sed: /ram/Is a directory\n')).toBe(1)

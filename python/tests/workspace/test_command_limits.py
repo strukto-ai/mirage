@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from mirage.io.types import ByteSource
-from mirage.types import Limit, MountMode, OnExceed
+from mirage.types import Limit, MountMode, OnExceed, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.session.session import SessionState
@@ -234,6 +234,39 @@ async def test_a_cut_search_still_reports_a_store_that_failed(name):
         assert (await result.stdout_str()).count("\n") == 2
         assert "store unreachable" in await result.stderr_str()
         assert result.exit_code == 2
+    finally:
+        await ws.close()
+
+
+class _PartlyLostVFS(RAMVFS):
+    """A store that fails to read the files named ``lost``."""
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> ByteSource:
+        if path.virtual.endswith("/lost"):
+            raise RuntimeError("store unreachable")
+        return await super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    ["rg 1 /a", "rg -j1 1 /a", "rg 1 /a/f /a/lost", "grep -r 1 /a"],
+)
+async def test_a_cut_search_leaves_out_a_failure_past_its_cut(line):
+    # The caller already has all it takes: nothing past the cut failed it.
+    limits = {"rg": Limit(max_lines=2), "grep": Limit(max_lines=2)}
+    ws = Workspace(
+        {"/a": _PartlyLostVFS()}, mode=MountMode.WRITE, command_limits=limits
+    )
+    try:
+        await ws.shell("seq 11 19 > /a/f; echo 1 > /a/lost")
+        result = await ws.shell(line)
+        name = line.split()[0]
+        assert (await result.stdout_str()).count("\n") == 2
+        assert (await result.stderr_str()).startswith(f"{name}: output trunc")
+        assert result.exit_code == 0
     finally:
         await ws.close()
 

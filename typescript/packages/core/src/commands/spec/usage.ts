@@ -156,7 +156,7 @@ function lineReadFailCode(cmdName: string, line: string): number | null {
  * /other/missing` answers 1 while `sort missing` answers 2, a split GNU
  * does not have. Classified against the very strerrors the renderer
  * wrote, so the forward and backward directions cannot drift; a blob that
- * carries no failed-read line keeps the catch-all 1.
+ * carries no failed-read line answers `failureExitCode`.
  *
  * One fetch can render several lines, because one operand can be a glob
  * the owning mount expanded, and the most severe code is the answer: sed
@@ -172,7 +172,7 @@ export function readFailExitCodeFromLine(cmdName: string, rendered: string): num
     const one = lineReadFailCode(cmdName, line)
     if (one !== null) code = Math.max(code, one)
   }
-  return code || 1
+  return code || failureExitCode(cmdName)
 }
 
 /**

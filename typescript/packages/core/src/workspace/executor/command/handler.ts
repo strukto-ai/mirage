@@ -358,7 +358,8 @@ async function rendered(
 /**
  * Keep a deferred failure on its command, after any emitted bytes, and
  * what the command says once done after that (`closing`, which speaks
- * once its output has ended).
+ * once its output has ended). Once the reader has left, a `source` that
+ * fails as it closes is cleanup, not the command's failure.
  */
 export async function* framed(
   source: ByteSource,
@@ -366,12 +367,20 @@ export async function* framed(
   voice: HandlerVoice,
   closing?: (io: IOResult) => Promise<void>,
 ): AsyncGenerator<Uint8Array> {
+  // Whether a chunk is with the reader, which leaves by not coming back for
+  // the next.
+  let lent = false
   try {
     try {
-      if (voice.splits || source instanceof Uint8Array) yield* chunks(source)
-      else yield* source
+      const pulled = voice.splits || source instanceof Uint8Array ? chunks(source) : source
+      for await (const chunk of pulled) {
+        lent = true
+        yield chunk
+        lent = false
+      }
     } catch (err) {
       if (voice.passes(err)) throw err
+      if (lent) return
       const [printed, stderr, exitCode] = voice.fail(err)
       if (printed !== null) yield* chunks(printed)
       io.stderr = concat([await io.materializeStderr(), stderr])
