@@ -46,6 +46,7 @@ from mirage.rs.stream import (
     merge_output,
 )
 from mirage.shell.bytes import encode_text, from_byte_view
+from mirage.shell.console.pipe import mark_pipe_reader_draining
 from mirage.types import JsonValue, LineFacts, PathSpec, PolymorphicReadFn
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.quote import shell_quote, shell_quote_always
@@ -914,6 +915,12 @@ async def _sorted(
             else stdin or b""
         )
         return b"", await _check_stream(source, path, parsed)
+    # A merge writes as it reads, so its own reader can end it early.
+    release = (
+        mark_pipe_reader_draining(stdin)
+        if not paths and not parsed.merge
+        else None
+    )
     try:
         ordered = await _external_records(paths, read, stdin, parsed)
         if parsed.output is not None and isinstance(ordered, OutputStream):
@@ -923,6 +930,9 @@ async def _sorted(
             stderr=encode_text(f"{refusal.message}\n"),
             exit_code=refusal.status,
         )
+    finally:
+        if release is not None:
+            release()
     if isinstance(ordered, bytes):
         return b"", IOResult(stderr=ordered, exit_code=2)
     if isinstance(ordered, OutputStream):

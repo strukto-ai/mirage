@@ -40,6 +40,7 @@ import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { refused, scan } from '../../../rs/scan.ts'
 import { fromByteView } from '../../../shell/bytes.ts'
+import { markPipeReaderDraining } from '../../../shell/console/pipe.ts'
 import { OPERAND, REFUSED } from '../../spec/constants.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { type FlagValue } from '../../spec/types.ts'
@@ -780,6 +781,11 @@ async function sorted(
     ]
   }
   let ordered: ByteSpool | OutputStream | Uint8Array
+  // A merge writes as it reads, so its own reader can end it early.
+  const release =
+    paths.length === 0 && !parsed.merge && ctx.signal?.aborted !== true
+      ? markPipeReaderDraining(ctx.stdin)
+      : undefined
   try {
     ordered = await externalRecords(paths, stream, ctx.stdin, parsed, ctx.signal)
     if (parsed.output !== null && ordered instanceof OutputStream)
@@ -790,6 +796,8 @@ async function sorted(
       new Uint8Array(),
       new IOResult({ exitCode: error.status, stderr: ENC.encode(`${error.message}\n`) }),
     ]
+  } finally {
+    release?.()
   }
   if (ordered instanceof Uint8Array)
     return [new Uint8Array(), new IOResult({ exitCode: 2, stderr: ordered })]

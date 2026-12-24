@@ -19,6 +19,7 @@ from typing import Literal, Protocol
 from pydantic import TypeAdapter
 
 from mirage.commands.builtin.grep_binary import GrepFlags
+from mirage.commands.builtin.look_ahead import NextReads
 from mirage.commands.builtin.rg_glob import IgnoreRules
 from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.builtin.types import RegexSyntax
@@ -226,6 +227,8 @@ class SearchInputs:
             every file, where ``readdir`` names only the files a search
             index found; None where it names them all.
         enter (EnterFolder): takes the walk into a folder operand.
+        next (NextReads | None): where the walk names the files it reads
+            next; None where they are not read together.
     """
 
     read: ReadStreamFn
@@ -235,6 +238,7 @@ class SearchInputs:
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None = None
     unpruned: tuple[ReaddirFn, StatFn] | None = None
     enter: EnterFolder = list_folder
+    next: NextReads | None = None
 
 
 @dataclass(frozen=True, slots=True)

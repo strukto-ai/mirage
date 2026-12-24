@@ -41,11 +41,13 @@ import {
   compiledHints,
   grepOriginals,
   type SearchBinding,
+  type SearchInputs,
   type EnterFolder,
   type FolderListing,
   folderName,
   listFolder,
 } from '../grep_pushdown.ts'
+import { lookAhead } from '../look_ahead.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { nameEnd, type GrepFlags } from '../grep_binary.ts'
 import { groupsOf, openGrep, streamConfig, streamInput } from '../grep_stream.ts'
@@ -291,6 +293,16 @@ export function searchTargetAdmitted(f: GrepFlags, path: PathSpec, info: FileSta
   )
 }
 
+/** A file a line searches, or a name it prints without reading one. */
+interface SearchedFile {
+  readonly path: PathSpec
+  readonly info: FileStat
+  readonly walked: boolean
+  /** Which operand's walk found it. */
+  readonly operand: number
+}
+type Target = SearchedFile | { readonly listed: Uint8Array }
+
 export async function grepGeneric(
   name: string,
   paths: PathSpec[],
@@ -361,6 +373,7 @@ export async function grepGeneric(
   let enter: EnterFolder = listFolder
   // The folder operand the walk is in, as a search index's pages name it.
   let paged: FolderListing | null = null
+  let next: SearchInputs['next']
   if (binding !== undefined) {
     try {
       const inputs = await binding.inputs(
@@ -375,6 +388,7 @@ export async function grepGeneric(
       readdir = inputs.readdir
       enter = inputs.enter
       stat = inputs.stat
+      next = inputs.next
     } catch (error) {
       searcher.close()
       throw error
@@ -472,11 +486,23 @@ export async function grepGeneric(
     io.exitCode = exitCodeFor(matched || fileIO.exitCode === 0, failed, f.quiet)
   }
 
-  async function* scan(
+  // What the walk has said, kept until the search reaches the file it came
+  // before.
+  const saying: (() => void)[] = []
+
+  function later(message: string): void {
+    saying.push(() => {
+      warn(message)
+    })
+  }
+
+  // What a line searches below one operand, in order. It reads no file.
+  async function* targets(
     p: PathSpec,
+    operand: number,
     walked = false,
     chain: readonly string[] = [],
-  ): Nested<Uint8Array> {
+  ): Nested<Target> {
     let info: FileStat
     let entries: Iterable<string> | AsyncIterable<string> = []
     try {
@@ -487,8 +513,12 @@ export async function grepGeneric(
       if (follow !== null && info.type === FileType.DIRECTORY) {
         const here = follow.resolve(p.virtual)
         if (chain.includes(here)) {
-          if (!f.noMessages)
-            note(ENC.encode(`${name}: ${p.rawPath}: warning: recursive directory loop\n`))
+          if (!f.noMessages) {
+            const line = ENC.encode(`${name}: ${p.rawPath}: warning: recursive directory loop\n`)
+            saying.push(() => {
+              note(line)
+            })
+          }
           return
         }
         chain = [...chain, here]
@@ -498,7 +528,7 @@ export async function grepGeneric(
           const found = await enter(p.virtual)
           switch (found.kind) {
             case 'refused':
-              warn(`${name}: ${folderName(p)}: ${found.message}`)
+              later(`${name}: ${folderName(p)}: ${found.message}`)
               return
             case 'overLimit':
               throw new WalkLimitError(p, 0)
@@ -509,21 +539,21 @@ export async function grepGeneric(
       }
     } catch (error) {
       if (!isWalkError(error)) throw error
-      warn(`${name}: ${folderName(p)}: ${reason(error)}`)
+      later(`${name}: ${folderName(p)}: ${reason(error)}`)
       return
     }
     if (follow !== null && info.type === FileType.SYMLINK) {
-      warn(`${name}: ${p.rawPath}: ${posixPhrase('ENOENT')}`)
+      later(`${name}: ${p.rawPath}: ${posixPhrase('ENOENT')}`)
       return
     }
     if (info.type === FileType.DIRECTORY) {
       if (f.skipDirectories === true) return
       if (!f.recursive) {
-        warn(`${name}: ${p.rawPath}: Is a directory`)
+        later(`${name}: ${p.rawPath}: Is a directory`)
         // GNU 3.11 still lists it under -L: nothing was read from it, so
         // nothing in it matched. -q suppresses the row like every other
         // normal output.
-        if (f.filesWithoutMatch && !f.quiet) yield ENC.encode(p.rawPath + nameEnd(f))
+        if (f.filesWithoutMatch && !f.quiet) yield { listed: ENC.encode(p.rawPath + nameEnd(f)) }
         return
       }
       for await (const entry of entries) {
@@ -539,13 +569,12 @@ export async function grepGeneric(
             probe = await walkedSt(entry)
           } catch (error) {
             if (!isWalkError(error)) throw error
-            warn(`${name}: ${child.rawPath}: ${reason(error)}`)
+            later(`${name}: ${child.rawPath}: ${reason(error)}`)
             continue
           }
           if (probe.type === FileType.DIRECTORY) continue
         }
-        yield scan(child, true, chain)
-        if (f.quiet && matched) break
+        yield targets(child, operand, true, chain)
       }
       return
     }
@@ -553,9 +582,13 @@ export async function grepGeneric(
     if (!searchTargetAdmitted(f, p, info)) return
     if (walked && excluded?.(p.virtual) === true) return
     if (guarded && writes(p)) {
-      warn(`grep: ${p.rawPath}: input file is also the output`)
+      later(`grep: ${p.rawPath}: input file is also the output`)
       return
     }
+    yield { path: p, info, walked, operand }
+  }
+
+  async function* searched({ path: p, info, walked }: SearchedFile): AsyncGenerator<Uint8Array> {
     const fileIO = new IOResult({ exitCode: 1 })
     try {
       try {
@@ -584,20 +617,61 @@ export async function grepGeneric(
     }
   }
 
+  // Operands a limit stopped, whose walks go no further.
+  const stopped = new Set<number>()
+
+  async function* walkOperands(): AsyncGenerator<Target> {
+    for (const [operand, path] of paths.entries()) {
+      try {
+        for await (const target of depthFirst(targets(path, operand))) {
+          yield target
+          if (stopped.has(operand)) break
+        }
+      } catch (err) {
+        if (err instanceof SearchIndexError) later(`${name}: ${folderName(path)}: ${err.message}`)
+        else if (err instanceof WalkLimitError)
+          saying.push(() => {
+            limited(err)
+          })
+        else throw err
+      }
+    }
+  }
+
+  function limited(err: WalkLimitError): void {
+    warn(err.alreadyReported ? null : `grep: ${err.message}`)
+  }
+
   async function* run(): AsyncIterable<Uint8Array> {
+    const found = lookAhead(
+      walkOperands(),
+      // -q ends at the first match, whatever is left to read.
+      f.quiet ? null : (next ?? null),
+      readWhole,
+      () => {
+        const said = saying.splice(0)
+        return () => {
+          for (const say of said) say()
+        }
+      },
+    )
     try {
-      for (const path of paths) {
+      for await (const target of found) {
+        if ('listed' in target) {
+          said()
+          yield target.listed
+          continue
+        }
         try {
-          for await (const chunk of depthFirst(scan(path))) {
+          for await (const chunk of searched(target)) {
             said()
             if (!io.grouped) [io.grouped, io.opened] = groupsOf(searcher)
             yield chunk
           }
         } catch (err) {
-          if (err instanceof SearchIndexError) warn(`${name}: ${folderName(path)}: ${err.message}`)
-          else if (err instanceof WalkLimitError)
-            warn(err.alreadyReported ? null : `grep: ${err.message}`)
-          else throw err
+          if (!(err instanceof WalkLimitError)) throw err
+          stopped.add(target.operand)
+          limited(err)
         }
         if (f.quiet && matched) break
       }
@@ -608,6 +682,11 @@ export async function grepGeneric(
   }
 
   return [owned(run()), io]
+}
+
+/** The file a target reads whole, null for a listing and for stdin. */
+function readWhole(target: Target): readonly [PathSpec, FileStat | null] | null {
+  return 'path' in target && !isStdin(target.path) ? [target.path, target.info] : null
 }
 
 /**

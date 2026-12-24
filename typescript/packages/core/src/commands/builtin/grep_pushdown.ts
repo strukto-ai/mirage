@@ -24,6 +24,7 @@ import {
   type StatFn,
 } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
+import type { NextReads } from './look_ahead.ts'
 import type { GrepFlags } from './grep_binary.ts'
 import type { IgnoreRules } from './rg_glob.ts'
 import type { RgFlags } from './rg_search.ts'
@@ -171,6 +172,8 @@ export interface SearchInputs {
    * a search index found; absent where it names them all.
    */
   readonly unpruned?: readonly [ReaddirFn, StatFn] | undefined
+  /** Where the walk names the files it reads next; absent where none is read ahead. */
+  readonly next?: NextReads | undefined
 }
 
 /** Select readers and lend the matcher while checking an ordered prefix. */
