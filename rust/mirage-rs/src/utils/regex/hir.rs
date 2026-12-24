@@ -1,4 +1,4 @@
-use regex_syntax::hir::{self, Hir, Repetition};
+use regex_syntax::hir::{self, Hir, HirKind, Repetition};
 
 use super::class::Members;
 use super::parse::{Ast, Look, Unit};
@@ -25,11 +25,31 @@ pub(crate) struct Lower {
     pub(crate) nul_lines: bool,
     /// `.` leaves out the NUL byte, as regcomp's syntax has it.
     pub(crate) dot_skips_nul: bool,
+    /// A word is made of the locale's letters and digits, not of ASCII's.
+    pub(crate) unicode_words: bool,
 }
 
 impl Lower {
     pub(crate) fn pattern(&self, ast: &Ast, word: bool, line: bool) -> Hir {
-        wrap(self.ast(ast), word, line)
+        self.wrap(self.ast(ast), word, line)
+    }
+
+    /// -x spans the whole record; -w wants no word character on either side
+    /// of the match, which an empty match at a record's edge satisfies.
+    pub(crate) fn wrap(&self, body: Hir, word: bool, line: bool) -> Hir {
+        let (open, close) = if line {
+            (hir::Look::StartLF, hir::Look::EndLF)
+        } else if word && self.unicode_words {
+            (
+                hir::Look::WordStartHalfUnicode,
+                hir::Look::WordEndHalfUnicode,
+            )
+        } else if word {
+            (hir::Look::WordStartHalfAscii, hir::Look::WordEndHalfAscii)
+        } else {
+            return body;
+        };
+        Hir::concat(vec![Hir::look(open), body, Hir::look(close)])
     }
 
     /// An expression every text `ast` matches also matches, which the
@@ -38,7 +58,7 @@ impl Lower {
     /// assertions left out, since it matches the text the group took
     /// whatever stands around it; one inside that copy, or past `COPIED`
     /// nodes of copies, reads as any text. Under UTF-8 the word anchors,
-    /// which the automata read as ASCII's, are left out too.
+    /// which the automata do not read, are left out too.
     pub(crate) fn superset(&self, ast: &Ast) -> Hir {
         let mut groups = Vec::new();
         groups_of(ast, &mut groups);
@@ -165,6 +185,10 @@ impl Lower {
             Look::SubjectEnd if self.terminator.is_some() => hir::Look::EndLF,
             Look::Start | Look::SubjectStart => hir::Look::Start,
             Look::End | Look::GroupedEnd | Look::SubjectEnd => hir::Look::End,
+            Look::Word if self.unicode_words => hir::Look::WordUnicode,
+            Look::NotWord if self.unicode_words => hir::Look::WordUnicodeNegate,
+            Look::WordStart if self.unicode_words => hir::Look::WordStartUnicode,
+            Look::WordEnd if self.unicode_words => hir::Look::WordEndUnicode,
             Look::Word => hir::Look::WordAscii,
             Look::NotWord => hir::Look::WordAsciiNegate,
             Look::WordStart => hir::Look::WordStartAscii,
@@ -173,17 +197,33 @@ impl Lower {
     }
 }
 
-/// -x spans the whole record; -w wants no word character on either side
-/// of the match, which an empty match at a record's edge satisfies.
-pub(crate) fn wrap(body: Hir, word: bool, line: bool) -> Hir {
-    let (open, close) = if line {
-        (hir::Look::StartLF, hir::Look::EndLF)
-    } else if word {
-        (hir::Look::WordStartHalfAscii, hir::Look::WordEndHalfAscii)
-    } else {
-        return body;
-    };
-    Hir::concat(vec![Hir::look(open), body, Hir::look(close)])
+/// `hir`, an expression for one line, as one that finds the same matches in
+/// each line of a text of many: its edges are those of a line, and nothing
+/// in it matches a newline. None for one that reads CRLF line ends.
+pub(super) fn in_each_line(hir: &Hir) -> Option<Hir> {
+    let all = |parts: &[Hir]| parts.iter().map(in_each_line).collect::<Option<Vec<_>>>();
+    Some(match hir.kind() {
+        HirKind::Look(hir::Look::Start) => Hir::look(hir::Look::StartLF),
+        HirKind::Look(hir::Look::End) => Hir::look(hir::Look::EndLF),
+        HirKind::Look(hir::Look::StartCRLF | hir::Look::EndCRLF) => return None,
+        HirKind::Literal(literal) if literal.0.contains(&b'\n') => Hir::fail(),
+        HirKind::Class(class) => {
+            let mut members = match class.clone() {
+                hir::Class::Bytes(class) => Members::Bytes(class),
+                hir::Class::Unicode(class) => Members::Chars(class),
+            };
+            members.without(b'\n');
+            members.hir()
+        }
+        HirKind::Empty | HirKind::Look(_) | HirKind::Literal(_) => hir.clone(),
+        HirKind::Capture(capture) => in_each_line(&capture.sub)?,
+        HirKind::Repetition(repetition) => Hir::repetition(Repetition {
+            sub: Box::new(in_each_line(&repetition.sub)?),
+            ..repetition.clone()
+        }),
+        HirKind::Concat(parts) => Hir::concat(all(parts)?),
+        HirKind::Alternation(parts) => Hir::alternation(all(parts)?),
+    })
 }
 
 /// Each group's expression and its nodes by its number, for the copies a

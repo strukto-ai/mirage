@@ -31,6 +31,16 @@
         "stdout": "6\n2\n定\n2\n2\n规\n6\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "expr_locale_utf8_wide_word_count",
+      "seq": 28160024,
+      "command": "( export LC_ALL=C.UTF-8; expr \"é$(printf '%0300d' 0) x\" : '\\w\\{0,250\\}'; expr \"aé b\" : '\\(\\w\\{0,250\\}\\)' )",
+      "expect": {
+        "exit": 0,
+        "stdout": "250\naé\n",
+        "stderr": ""
+      }
     }
   ]
 }

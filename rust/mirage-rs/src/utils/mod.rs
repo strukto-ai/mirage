@@ -1,5 +1,7 @@
 pub(crate) mod calendar;
 pub(crate) mod compress;
+#[cfg(test)]
+pub(crate) mod dice;
 pub(crate) mod generated;
 pub(crate) mod glob;
 pub(crate) mod path;

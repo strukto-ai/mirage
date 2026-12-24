@@ -183,6 +183,31 @@ describe('LineRegex', () => {
     ])
   })
 
+  it.each<[string, string, [number, number]]>([
+    [String.raw`\w{0,250}NEEDLE`, 'x é' + 'a'.repeat(40) + 'NEEDLE', [2, 49]],
+    ['.{0,3000}NEEDLE.{0,600}', 'é'.repeat(5000) + 'NEEDLE' + 'c'.repeat(900), [2000, 5606]],
+    [String.raw`\b\w{3,2000}\b`, 'é ' + 'aé'.repeat(900) + '.', [2, 1802]],
+  ])('takes a count of any width: %j', async (pattern, line, want) => {
+    const lines = new LineRegex([pattern], 'extended', false, true)
+    expect(await lines.extents(line)).toEqual([want])
+    const regex = new PosixRegex(pattern, true, 'posix', false, true)
+    expect(await regex.search(line)).toEqual([want])
+    expect(await regex.matches(line)).toBe(true)
+  })
+
+  it.each(['extended', 'perl'] as const)(
+    'stops a search with a wide count at an abort: %s',
+    async (syntax) => {
+      const regex = new LineRegex(['.{0,3000}(foo|bar).{3000}Q'], syntax, false, true)
+      const controller = new AbortController()
+      const search = regex.extents('foo bar '.repeat(1 << 15), controller.signal)
+      controller.abort()
+      await expect(search).rejects.toMatchObject({ name: 'AbortError' })
+      const line = 'foo' + 'a'.repeat(3000) + 'Q'
+      expect(await regex.extents(line)).toEqual([[0, line.length]])
+    },
+  )
+
   it('cancels a long automata search and reuses the matcher', async () => {
     const regex = new LineRegex(['^[a-z]+Q$'], 'extended', false, true)
     const controller = new AbortController()

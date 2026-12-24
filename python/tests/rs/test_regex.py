@@ -142,6 +142,42 @@ async def test_counted_extents_resume_with_unicode_offsets() -> None:
     ) == [(63, 66), (129, 132)]
 
 
+@pytest.mark.parametrize(
+    "pattern,line,want",
+    [
+        (r"\w{0,250}NEEDLE", "x é" + "a" * 40 + "NEEDLE", (2, 49)),
+        (
+            ".{0,3000}NEEDLE.{0,600}",
+            "é" * 5000 + "NEEDLE" + "c" * 900,
+            (2000, 5606),
+        ),
+        (r"\b\w{3,2000}\b", "é " + "aé" * 900 + ".", (2, 1802)),
+    ],
+)
+@pytest.mark.asyncio
+async def test_no_count_is_too_wide(pattern, line, want):
+    lines = LineRegex([pattern], "extended", utf8=True)
+    assert await lines.extents(line) == [want]
+    regex = PosixRegex(pattern, extended=True, utf8=True)
+    assert await regex.search(line) == [want]
+    assert await regex.matches(line)
+
+
+@pytest.mark.parametrize("syntax", ["extended", "perl"])
+@pytest.mark.asyncio
+async def test_a_cancel_stops_a_search_with_a_wide_count(
+    monkeypatch: pytest.MonkeyPatch, syntax
+) -> None:
+    monkeypatch.setattr("mirage.io.yield_budget.YIELD_CALLS", 2)
+    regex = LineRegex([".{0,3000}(foo|bar).{3000}Q"], syntax, utf8=True)
+    task = asyncio.create_task(regex.extents("foo bar " * (1 << 15)))
+    asyncio.get_running_loop().call_soon(task.cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    line = "foo" + "a" * 3000 + "Q"
+    assert await regex.extents(line) == [(0, len(line))]
+
+
 @pytest.mark.asyncio
 async def test_long_automata_search_cancels_and_reuses_the_matcher(
     monkeypatch: pytest.MonkeyPatch,

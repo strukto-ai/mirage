@@ -8,8 +8,11 @@ mod translate;
 use std::sync::OnceLock;
 
 use fancy_regex::{BytesMode, Regex, RegexBuilder, RuntimeError};
+use regex_syntax::hir::{Hir, Look};
 
 pub(crate) use translate::{Mode, PcreError};
+
+use super::regex::counted::Reading;
 
 /// The backtracking limits a search climbs: one that outgrows a limit runs
 /// again under the next, so its caller can charge the work to within a
@@ -29,9 +32,32 @@ pub(crate) struct Pcre {
     /// A regular pattern every match of this one also matches, for the
     /// literals each match holds.
     pub(crate) regular: String,
+    /// The pattern without what only a backtracker reads: every match of
+    /// this one lies in one of it, which starts no later.
+    pub(crate) hir: Hir,
+    /// `hir` is all of the pattern, so what searches it needs no backtracker.
+    pub(crate) exact: bool,
+    /// The pattern says where a search began, so it cannot begin at a match
+    /// of `hir`.
+    tied: bool,
     /// Whether a match can hold a NUL, so cross a `--null-data` record.
     pub(crate) matches_nul: bool,
+    groups: usize,
+    names: Vec<(String, usize)>,
     bytes: bool,
+    unicode: bool,
+}
+
+/// The bytes backtracking reads before a search begins to skip to where a
+/// match could start: what finds that takes time to build.
+const LONG: usize = 1 << 12;
+
+/// The most bytes an automaton takes for a part of the pattern that
+/// fancy-regex hands to one: room for a few hundred of a Unicode class.
+const DELEGATED: usize = 32 << 20;
+
+fn is_word(c: char) -> bool {
+    c == '_' || c.is_ascii_alphanumeric() || charset::pcre_word().contains(u32::from(c))
 }
 
 fn build(source: &str, bytes: bool, limit: usize) -> Result<Regex, fancy_regex::Error> {
@@ -42,6 +68,7 @@ fn build(source: &str, bytes: bool, limit: usize) -> Result<Regex, fancy_regex::
             BytesMode::UnicodeBytes
         })
         .backtrack_limit(limit)
+        .delegate_size_limit(DELEGATED)
         .build()
 }
 
@@ -61,45 +88,61 @@ impl Pcre {
     pub(crate) fn new(pattern: &[char], mode: Mode) -> Result<Self, PcreError> {
         let translated = translate::translate(pattern, mode)?;
         let source = translate::source(&translated, mode.whole_line);
-        let first = build(&source, mode.bytes, LIMITS[0]).map_err(|err| PcreError {
+        let hir = if mode.whole_line {
+            let (start, end) = (Hir::look(Look::Start), Hir::look(Look::End));
+            Hir::concat(vec![start, translated.hir, end])
+        } else {
+            translated.hir
+        };
+        let compiled = Self {
+            source,
+            tiers: [const { OnceLock::new() }; LIMITS.len()],
+            regular: translated.regular,
+            hir,
+            exact: translated.exact,
+            tied: translated.tied,
+            matches_nul: translated.nul,
+            groups: translated.groups + 1,
+            names: translated.names,
+            bytes: mode.bytes,
+            unicode: mode.unicode,
+        };
+        if !compiled.exact {
+            compiled.backtracks()?;
+        }
+        Ok(compiled)
+    }
+
+    /// Build the backtracker, which `find` and `captures` run: refused where
+    /// it does not take the pattern.
+    pub(crate) fn backtracks(&self) -> Result<(), PcreError> {
+        let first = build(&self.source, self.bytes, LIMITS[0]).map_err(|err| PcreError {
             message: format!("{err} is not supported in mirage"),
             offset: 0,
         })?;
-        let tiers = [
-            OnceLock::from(first),
-            OnceLock::new(),
-            OnceLock::new(),
-            OnceLock::new(),
-            OnceLock::new(),
-        ];
-        Ok(Self {
-            source,
-            tiers,
-            regular: translated.regular,
-            matches_nul: translated.nul,
-            bytes: mode.bytes,
-        })
+        self.tiers[0].get_or_init(|| first);
+        Ok(())
+    }
+
+    /// How a search for `hir` reads its subject.
+    pub(crate) fn reading(&self) -> Reading {
+        Reading {
+            terminator: b'\n',
+            text: !self.bytes,
+            word: self.unicode.then_some(is_word),
+        }
+    }
+
+    /// Whether a search is to begin where `hir` first matches, once `read`
+    /// bytes were handed to `find` and `captures`, this search's among them.
+    pub(crate) fn skips(&self, read: usize) -> bool {
+        read > LONG && !self.tied
     }
 
     fn tier(&self, tier: usize) -> &Regex {
         self.tiers[tier].get_or_init(|| {
             build(&self.source, self.bytes, LIMITS[tier]).expect("the pattern built once")
         })
-    }
-
-    /// Try the exact translated expression for a counted search without
-    /// subgroups. The widened expression used for lookup hints cannot
-    /// decide matches. PCRE-only syntax stays with the compiled engine.
-    pub(crate) fn counted_hir(&self) -> Option<regex_syntax::hir::Hir> {
-        if !self.source.contains('{') || self.group_count() != 1 {
-            return None;
-        }
-        regex_syntax::ParserBuilder::new()
-            .unicode(!self.bytes)
-            .utf8(false)
-            .build()
-            .parse(&self.source)
-            .ok()
     }
 
     /// Run `search` under each limit until one answers: its answer, and
@@ -163,15 +206,14 @@ impl Pcre {
 
     /// The groups the pattern numbers, group 0 included.
     pub(crate) fn group_count(&self) -> usize {
-        self.tier(0).captures_len()
+        self.groups
     }
 
     /// Each named group and its number.
     pub(crate) fn capture_names(&self) -> impl Iterator<Item = (&str, usize)> {
-        self.tier(0)
-            .capture_names()
-            .enumerate()
-            .filter_map(|(index, name)| name.map(|name| (name, index)))
+        self.names
+            .iter()
+            .map(|(name, number)| (name.as_str(), *number))
     }
 
     /// The length of the character at `pos`, for stepping past an empty

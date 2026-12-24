@@ -1411,6 +1411,42 @@ mod tests {
         assert_eq!(status, 0);
     }
 
+    /// A -P pattern that needs no backtracker is searched for in many lines
+    /// at once, and prints what the same extended pattern does.
+    #[test]
+    fn a_regular_perl_pattern_prints_what_an_extended_one_does() {
+        let text = b"foo bar\n\n bar foo\nfoobar\nfoo\n1 a\nlast foo";
+        for pattern in [
+            "foo$", "^foo", "[^a]*o", "o|r", r"\\bbar", r"\\w+", r"\\s", "^$", "x*", "zz",
+        ] {
+            for options in [
+                "",
+                r#","count":true"#,
+                r#","count":true,"invert":true"#,
+                r#","invert":true,"line_numbers":true"#,
+                r#","only_matching":true,"byte_offsets":true"#,
+                r#","only_matching":true,"word":true"#,
+                r#","line":true,"line_numbers":true"#,
+                r#","max_count":2,"after":1"#,
+                r#","ignore_case":true,"files_with_matches":true"#,
+            ] {
+                let run = |syntax: &str, size: usize| {
+                    let config = format!(
+                        r#"{{"patterns":["{pattern}"],"syntax":"{syntax}","utf8":true{options}}}"#
+                    );
+                    grep(&config, &text.chunks(size).collect::<Vec<_>>())
+                };
+                for size in [3, text.len()] {
+                    assert_eq!(
+                        run("perl", size),
+                        run("extended", size),
+                        "{pattern}{options}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn perl_word_and_line_wrap_the_pattern_as_gnu_does() {
         let word = r#"{"patterns":["ab"],"syntax":"perl","word":true}"#;

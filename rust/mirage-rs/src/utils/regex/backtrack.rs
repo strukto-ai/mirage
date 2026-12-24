@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::Step;
 use super::class::{Members, same_letter, word_char};
 use super::parse::{Ast, Look, TOO_BIG, Unit};
@@ -163,6 +165,9 @@ fn groups(ast: &Ast) -> usize {
 struct Compiler {
     insts: Vec<Inst>,
     sets: Vec<Members>,
+    /// The set each part of the expression compiled to, by its address: an
+    /// interval writes a part out many times.
+    known: HashMap<*const Ast, usize>,
     next_register: usize,
     shape: Shape,
 }
@@ -176,9 +181,14 @@ impl Compiler {
         Ok(self.insts.len() - 1)
     }
 
-    fn set(&mut self, members: Members) -> Result<(), &'static str> {
-        self.sets.push(members);
-        self.push(Inst::Set(self.sets.len() - 1))?;
+    /// The set of `ast`, made once for all the times it is written out.
+    fn set(&mut self, ast: &Ast, members: impl FnOnce() -> Members) -> Result<(), &'static str> {
+        let sets = &mut self.sets;
+        let set = *self.known.entry(ast).or_insert_with(|| {
+            sets.push(members());
+            sets.len() - 1
+        });
+        self.push(Inst::Set(set))?;
         Ok(())
     }
 
@@ -192,33 +202,40 @@ impl Compiler {
                         Unit::Byte(b) => b.is_ascii_alphabetic(),
                     };
                 if folds {
-                    self.set(Members::folded(*unit, self.shape.utf8))?;
+                    let utf8 = self.shape.utf8;
+                    self.set(ast, || Members::folded(*unit, utf8))?;
                 } else {
                     self.push(Inst::Unit(*unit))?;
                 }
             }
             Ast::Any if self.shape.multiline || self.shape.dot_skips_nul => {
-                let mut members = Members::any(self.shape.utf8);
-                if self.shape.multiline {
-                    members.without(b'\n');
-                }
-                if self.shape.dot_skips_nul || (self.shape.multiline && self.shape.nul_lines) {
-                    members.without(0);
-                }
-                self.set(members)?;
+                let shape = self.shape;
+                self.set(ast, || {
+                    let mut members = Members::any(shape.utf8);
+                    if shape.multiline {
+                        members.without(b'\n');
+                    }
+                    if shape.dot_skips_nul || (shape.multiline && shape.nul_lines) {
+                        members.without(0);
+                    }
+                    members
+                })?;
             }
             Ast::Any => {
                 self.push(Inst::Any)?;
             }
             Ast::Set(set) => {
-                let mut members = Members::of(set, self.shape.utf8, self.shape.ignore_case);
-                if self.shape.multiline && set.negated && set.bracket {
-                    members.without(b'\n');
-                    if self.shape.nul_lines {
-                        members.without(0);
+                let shape = self.shape;
+                self.set(ast, || {
+                    let mut members = Members::of(set, shape.utf8, shape.ignore_case);
+                    if shape.multiline && set.negated && set.bracket {
+                        members.without(b'\n');
+                        if shape.nul_lines {
+                            members.without(0);
+                        }
                     }
-                }
-                self.set(members)?;
+                    members
+                })?;
             }
             Ast::Look(look) => {
                 self.push(Inst::Edge(Edge::Look(*look)))?;
@@ -294,7 +311,7 @@ fn word_byte(b: u8) -> bool {
 }
 
 /// The unit that ends at `pos` of a record starting at `begin`.
-pub(super) fn unit_before(hay: &[u8], begin: usize, pos: usize, utf8: bool) -> Option<Unit> {
+pub(crate) fn unit_before(hay: &[u8], begin: usize, pos: usize, utf8: bool) -> Option<Unit> {
     if pos <= begin {
         return None;
     }
@@ -378,6 +395,7 @@ impl Program {
         let mut compiler = Compiler {
             insts: Vec::new(),
             sets: Vec::new(),
+            known: HashMap::new(),
             next_register: slots,
             shape,
         };
@@ -661,9 +679,9 @@ impl Program {
     /// longer counts and an alternation's earlier branches first. Without
     /// back-references the search remembers every state it has failed
     /// from, so it takes time in proportion to the text, and an iteration
-    /// that consumes nothing is never taken; with them it spends `budget`
-    /// as `run` does, and out of steps keeps its place in `scratch` for a
-    /// call with `resume` to go on from.
+    /// that consumes nothing is never taken. It spends `budget` as `run`
+    /// does, and out of steps keeps its place in `scratch` for a call with
+    /// `resume` to go on from.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn captures(
         &self,
@@ -707,6 +725,11 @@ impl Program {
                 if pos > stop {
                     break;
                 }
+                if *budget == 0 {
+                    stack.push((pc, pos, undo.len()));
+                    return Step::Paused;
+                }
+                *budget -= 1;
                 if remember {
                     let bit = pc * width + (pos - start);
                     let (word, mask) = (bit / 64, 1u64 << (bit % 64));
@@ -714,12 +737,6 @@ impl Program {
                         break;
                     }
                     visited[word] |= mask;
-                } else {
-                    if *budget == 0 {
-                        stack.push((pc, pos, undo.len()));
-                        return Step::Paused;
-                    }
-                    *budget -= 1;
                 }
                 if let Inst::Match = self.insts[pc] {
                     if pos == stop {

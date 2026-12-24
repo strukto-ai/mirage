@@ -1154,6 +1154,41 @@
         "stdout": "1\n1\n1\n1\n0\nn\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "dbl_regex_wide_word_count",
+      "seq": 28160026,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( LC_ALL=C.UTF-8; p='\\w{0,250}!'; [[ \"x é_abc!\" =~ $p ]]; echo $? \"${BASH_REMATCH[0]}\"; p='^(.{0,900})b(.{0,900})$'; [[ $(printf '%0500db%0700d' 0 0) =~ $p ]]; echo $? ${#BASH_REMATCH[1]} ${#BASH_REMATCH[2]} )",
+      "expect": {
+        "exit": 0,
+        "stdout": "0 é_abc!\n0 500 700\n",
+        "stderr": ""
+      }
     }
   ]
 }

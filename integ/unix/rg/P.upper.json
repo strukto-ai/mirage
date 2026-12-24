@@ -1095,6 +1095,77 @@
         "pcre2",
         "only_matching"
       ]
+    },
+    {
+      "id": "rg_P_word_edges_in_a_long_line",
+      "seq": 28160020,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "printf '%0300000d NEEDLE é%050d\\n' 0 0 | rg -oP '.{0,30}\\bNEEDLE\\b.{0,30}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "00000000000000000000000000000 NEEDLE é0000000000000000000000000000\n",
+        "stderr": ""
+      },
+      "flags": [
+        "pcre2",
+        "only_matching"
+      ]
+    },
+    {
+      "id": "rg_P_wide_count_keeps_its_groups",
+      "seq": 28160021,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "printf '%0200000dNEEDLE x\\n' 0 | rg -oP -r '[$2]' '(.{0,3000})(NEE)DLE\\b' ; printf '%09000d the the\\n' 0 | rg -oP -r '<$1>' '\\b(\\w+) \\1\\b'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[NEE]\n<the>\n",
+        "stderr": ""
+      },
+      "flags": [
+        "pcre2",
+        "only_matching",
+        "replace"
+      ]
     }
   ]
 }

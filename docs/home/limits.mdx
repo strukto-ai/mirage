@@ -209,7 +209,8 @@ we plan to fix them: if you hit one, please
     regex, `diff`, `patch` and `jq --slurp` keep their working data in
     memory, and a whole-result API call collects its output.
   - `rg` limits each search's scratch storage to 64 MiB and refuses a pattern
-    that would need more; `--regex-size-limit` governs compilation only.
+    whose groups would need more; `--regex-size-limit` governs compilation
+    only.
   - Disk, SSH, OPFS, GridFS, Drive, Dropbox, OneDrive, SharePoint and Box
     write by streaming upload. S3 uploads in 8 MiB parts, up to 10,000 parts
     (about 78 GiB). A presigned or conditional write to a custom S3 endpoint
