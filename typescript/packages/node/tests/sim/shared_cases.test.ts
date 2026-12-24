@@ -115,6 +115,17 @@ const LEAVES_BEHIND: ReadonlyMap<string, RegExp> = new Map([
   ['a_search_cut_at_its_limit_says_so_and_keeps_its_status', /^stat \/b\/n$/],
 ])
 
+/** The generated cases take longer than all the others, so a short run keeps those that caught a race. */
+const GENERATED = 'policy/search_fault_mixes/'
+const SHORT_RUN_PICK: ReadonlySet<string> = new Set([
+  `${GENERATED}hook_denied_then_hook_fails`,
+  `${GENERATED}hook_fails_then_hook_denied`,
+])
+
+function runsNow(name: string): boolean {
+  return LONG_RUN || !name.startsWith(GENERATED) || SHORT_RUN_PICK.has(name)
+}
+
 function whyNotSimulated({ id, runtime, world, requires }: Case): string | undefined {
   if (runtime !== undefined || world?.machines !== undefined) return 'it starts a runtime'
   const mounts = Object.values(world?.mounts ?? {})
@@ -131,7 +142,9 @@ const listed = suitePaths()
       .flatMap(variants)
       .map((testCase): [name: string, testCase: Case] => [`${suite}/${testCase.id}`, testCase]),
   )
-const simulated = listed.filter(([, testCase]) => whyNotSimulated(testCase) === undefined)
+const simulated = listed.filter(
+  ([name, testCase]) => runsNow(name) && whyNotSimulated(testCase) === undefined,
+)
 
 type Line = [stdout: string, stderr: string, exitCode: number]
 
@@ -232,5 +245,7 @@ describe('shared policy cases, whatever the order of answers', { timeout: 120_00
     const ids = new Set(listed.map(([, testCase]) => testCase.id))
     const named = [...NOT_SIMULATED.keys(), ...LEAVES_BEHIND.keys()]
     expect(named.filter((id) => !ids.has(id))).toEqual([])
+    const names = new Set(listed.map(([name]) => name))
+    expect([...SHORT_RUN_PICK].filter((name) => !names.has(name))).toEqual([])
   })
 })
