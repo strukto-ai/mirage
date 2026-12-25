@@ -42,7 +42,7 @@ async function search(
   const f = flagsOf(flags)
   const out: Uint8Array[] = []
   const tally = { selected: false }
-  const pat = await openRg(pattern, false, f)
+  const pat = await openRg([pattern], f)
   try {
     for await (const chunk of streamHaystack(
       source(data),
@@ -101,7 +101,7 @@ describe('smartCaseFolds', () => {
     ['[a-z', false, true],
     ['(?P<Name', false, false],
   ])('%s (fixed %s) folds: %s', (pattern, fixed, folds) => {
-    expect(smartCaseFolds(pattern, fixed)).toBe(folds)
+    expect(smartCaseFolds([pattern], fixed)).toBe(folds)
   })
 })
 
@@ -199,7 +199,7 @@ describe('PCRE2 keep', () => {
 
   it('falls back to PCRE2 under auto only when the default refuses', async () => {
     expect(await search('aa\nab\n', '(a)\\1', { engine: 'auto' })).toBe('aa\n')
-    await expect(openRg('(a)\\1', false, flagsOf({}))).rejects.toThrow(
+    await expect(openRg(['(a)\\1'], flagsOf({}))).rejects.toThrow(
       /backreferences are not supported/,
     )
   })
@@ -223,7 +223,7 @@ describe('encoded haystacks', () => {
     async function found(data: number[], pattern: string, flags: Record<string, FlagValue>) {
       const f = flagsOf(flags)
       const tally = { selected: false }
-      const pat = await openRg(pattern, false, f)
+      const pat = await openRg([pattern], f)
       try {
         const out = await bytesOf(
           streamHaystack(parts(data), pat, f, 'f', null, tally, undefined, true, 'file'),
@@ -311,8 +311,8 @@ describe('splitFooter', () => {
 // A pattern that is not UTF-8, or one the regex engine refuses, is a usage
 // error in rg's words before any haystack is read.
 it('refuses a pattern that is not UTF-8 or does not parse', async () => {
-  await expect(openRg('\udcff', false, flagsOf({}))).rejects.toThrow(
+  await expect(openRg(['\udcff'], flagsOf({}))).rejects.toThrow(
     new UsageError('rg: pattern given is not valid UTF-8'),
   )
-  await expect(openRg('(', false, flagsOf({}))).rejects.toThrow(/^rg: regex parse error/)
+  await expect(openRg(['('], flagsOf({}))).rejects.toThrow(/^rg: regex parse error/)
 })

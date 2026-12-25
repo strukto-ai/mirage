@@ -1,4 +1,4 @@
-import { mergePatternList } from '../grep_pattern.ts'
+import { patternLines } from '../grep_pattern.ts'
 import { parseFlags as grepFlags } from './grep.ts'
 import { parseFlags as rgFlags } from './rg.ts'
 import { UsageError } from '../../errors.ts'
@@ -243,12 +243,9 @@ export async function prepareProgram(
   const out = Object.fromEntries(Object.entries(bag).filter(([name]) => name !== key))
   if (isSearchCommand(name)) flagOccurrences(out).push(...flagOccurrences(bag))
   if (isSearchCommand(name) || name === 'zgrep') {
-    const expressions = fl.asList('regexp')
-    let pattern = expressions.length > 0 ? expressions.join('\n') : null
-    for (const data of pieces) pattern = mergePatternList(pattern, data)
     // An empty pattern-file list preserves grep's zero-pattern sentinel.
     out[key] = []
-    out.regexp = pattern === null ? [] : [pattern]
+    out.regexp = [...fl.asList('regexp'), ...pieces.flatMap(patternLines)]
   } else if (name === 'sed') {
     const expressions = fl.asList('expression').values()
     const scripts = pieces.map((data) => decodeText(data)).values()

@@ -1057,7 +1057,12 @@ describe('original search patterns', () => {
     ],
     ['rg -l --null-data -a needle', ['needle'], SearchSyntax.RIPGREP, [SearchMode.NUL_RECORDS]],
     ['rg -l --engine auto needle', ['needle'], SearchSyntax.RIPGREP, []],
-    ["rg -lF -e 'needle\n' -e ''", ['needle\n', ''], SearchSyntax.RIPGREP_FIXED, []],
+    [
+      "rg -lUF -e 'needle\n' -e ''",
+      ['needle\n', ''],
+      SearchSyntax.RIPGREP_FIXED,
+      [SearchMode.MULTILINE],
+    ],
     ["LC_ALL=C grep -rl 'a+b'", ['a+b'], SearchSyntax.GREP_BASIC, [SearchMode.BYTES]],
     [
       "LC_ALL=C grep -rlExw 'a+b'",

@@ -41,10 +41,10 @@ export function patternArg(texts: readonly string[], flags: FlagView): string | 
 
 const SURROGATE = /[\ud800-\udfff]/u
 
-function patternArguments(texts: readonly string[], flags: FlagView): readonly string[] {
+/** The -e values, or the positional where there are none, as typed. */
+export function patternArguments(texts: readonly string[], flags: FlagView): string[] {
   const e = flags.asList('regexp')
-  if (e.length > 0) return e
-  return texts[0] === undefined ? [] : [texts[0]]
+  return e.length > 0 ? e : texts.slice(0, 1)
 }
 
 /** Preserve inline argument boundaries before joining the pattern list. */
@@ -60,9 +60,46 @@ export function inlinePatterns(
   return patterns
 }
 
-// Resolve the full pattern list from -e values, the positional, and -f
-// pattern files (read via the backend stream). Shared by the grep, rg, and
-// zgrep generics. When -f supplies zero patterns the NEVER_MATCH sentinel is
+/** The patterns a -f file holds, one a line; an empty file holds none. */
+export function patternLines(data: Uint8Array): string[] {
+  if (data.length === 0) return []
+  const text = decodeText(data)
+  return (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n')
+}
+
+/**
+ * Every pattern a line gives: each -e value or the positional as typed, then
+ * each line of a -f file (read via the backend stream), or null when it gives
+ * none. An empty list, from -f files that hold none, matches nothing.
+ */
+export async function patternList(
+  name: string,
+  texts: readonly string[],
+  flags: FlagView,
+  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
+): Promise<{ patterns: string[] | null; error: string | null }> {
+  const patterns = patternArguments(texts, flags)
+  // `raw` rather than `asList`, mirroring Python's `flags.raw(file_key)`: an
+  // empty -f list still means "-f was supplied".
+  const files = flags.raw('file')
+  if (!Array.isArray(files)) return { patterns: patterns.length > 0 ? patterns : null, error: null }
+  for (const file of files) {
+    const patternSpec = PathSpec.fromStrPath(file instanceof PathSpec ? file.virtual : file)
+    let fileData: Uint8Array
+    try {
+      fileData = await materialize(stream(patternSpec))
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      const shown = file instanceof PathSpec ? file.rawPath : file
+      return { patterns: null, error: `${name}: ${shown}: ${msg}\n` }
+    }
+    for (const line of patternLines(fileData)) patterns.push(line)
+  }
+  return { patterns, error: null }
+}
+
+// `patternList` as grep and zgrep read it: a newline in an argument separates
+// patterns too. When -f supplies zero patterns the NEVER_MATCH sentinel is
 // returned with neverMatch=true (callers must skip -F escaping for it).
 export async function resolvePattern(
   name: string,
@@ -70,45 +107,10 @@ export async function resolvePattern(
   flags: FlagView,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
 ) {
-  let pattern = patternArg(texts, flags)
-  let neverMatch = false
-  // `raw` rather than `asList`, mirroring Python's `flags.raw(file_key)`: an
-  // empty -f list still means "-f was supplied", which is what turns on the
-  // NEVER_MATCH sentinel below.
-  const patternFiles = flags.raw('file')
-  if (Array.isArray(patternFiles)) {
-    for (const file of patternFiles) {
-      const patternSpec = PathSpec.fromStrPath(file instanceof PathSpec ? file.virtual : file)
-      let fileData: Uint8Array
-      try {
-        fileData = await materialize(stream(patternSpec))
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        const shown = file instanceof PathSpec ? file.rawPath : file
-        return { pattern: null, neverMatch: false, error: `${name}: ${shown}: ${msg}\n` }
-      }
-      pattern = mergePatternList(pattern, fileData)
-    }
-    if (pattern === null) {
-      pattern = NEVER_MATCH
-      neverMatch = true
-    }
-  }
-  return { pattern, neverMatch, error: null }
-}
-
-export function mergePatternList(
-  pattern: string | null,
-  fileData: Uint8Array | null,
-): string | null {
-  const parts: string[] = pattern === null ? [] : pattern.split('\n')
-  if (fileData !== null && fileData.length > 0) {
-    let text = decodeText(fileData)
-    if (text.endsWith('\n')) text = text.slice(0, -1)
-    for (const item of text.split('\n')) parts.push(item)
-  }
-  if (parts.length === 0) return null
-  return parts.join('\n')
+  const { patterns, error } = await patternList(name, texts, flags, stream)
+  if (patterns === null) return { pattern: null, neverMatch: false, error }
+  const neverMatch = patterns.length === 0
+  return { pattern: neverMatch ? NEVER_MATCH : patterns.join('\n'), neverMatch, error }
 }
 
 /**

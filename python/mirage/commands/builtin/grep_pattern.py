@@ -45,15 +45,18 @@ def pattern_arg(texts: Sequence[str], flags: FlagView) -> str | None:
             itself be a newline-separated list), or None when neither -e nor
             a positional pattern was supplied.
     """
-    patterns = _pattern_arguments(texts, flags)
+    patterns = pattern_arguments(texts, flags)
     return "\n".join(patterns) if patterns else None
 
 
-def _pattern_arguments(
-    texts: Sequence[str], flags: FlagView
-) -> tuple[str, ...]:
-    e_values = flags.as_list("regexp")
-    return tuple(e_values) if e_values else tuple(texts[:1])
+def pattern_arguments(texts: Sequence[str], flags: FlagView) -> list[str]:
+    """The -e values, or the positional where there are none, as typed.
+
+    Args:
+        texts (Sequence[str]): positional TEXT operands.
+        flags (FlagView): typed view over raw flag kwargs.
+    """
+    return flags.as_list("regexp") or list(texts[:1])
 
 
 def inline_patterns(
@@ -63,10 +66,47 @@ def inline_patterns(
     # Program-file preparation keeps the key with an empty list after merging.
     if flags.typed_order("file"):
         return None
-    patterns = _pattern_arguments(texts, flags)
+    patterns = pattern_arguments(texts, flags)
     # The public strings carry no representation for invalid UTF-8 bytes.
     if not patterns or any(_SURROGATE.search(text) for text in patterns):
         return None
+    return tuple(patterns)
+
+
+def pattern_lines(data: bytes) -> list[str]:
+    """The patterns a -f file holds, one a line; an empty file holds none.
+
+    Args:
+        data (bytes): the file's content.
+    """
+    return decode_text(data).removesuffix("\n").split("\n") if data else []
+
+
+async def pattern_list(
+    texts: Sequence[str],
+    flags: FlagView,
+    stream: Callable[[PathSpec], AsyncIterator[bytes]],
+    usage: str,
+) -> list[str]:
+    """Every pattern a line gives: each -e value or the positional as typed,
+    then each line of a -f file. An empty list, from -f files that hold
+    none, matches nothing.
+
+    Args:
+        texts (Sequence[str]): positional TEXT operands.
+        flags (FlagView): typed view over raw flag kwargs.
+        stream (Callable[[PathSpec], AsyncIterator[bytes]]): reads a -f
+            pattern file.
+        usage (str): usage error message when no pattern was supplied.
+    """
+    patterns = pattern_arguments(texts, flags)
+    files = flags.raw("file")
+    if isinstance(files, (PathSpec, list)):
+        for file in files if isinstance(files, list) else [files]:
+            if isinstance(file, PathSpec):
+                patterns += pattern_lines(await materialize(stream(file)))
+    elif not patterns:
+        raise UsageError(usage)
     return patterns
 
 
@@ -76,7 +116,8 @@ async def resolve_pattern(
     stream: Callable[[PathSpec], AsyncIterator[bytes]],
     usage: str,
 ) -> tuple[str, bool]:
-    """Resolve the search pattern from -e/positional/-f flag arguments.
+    """``pattern_list`` as grep reads it: a newline in an argument separates
+    patterns too.
 
     Args:
         texts (Sequence[str]): positional TEXT operands.
@@ -87,51 +128,11 @@ async def resolve_pattern(
 
     Returns:
         tuple[str, bool]: (newline-separated pattern list, never_match) where
-            never_match is True when -f supplied zero patterns (GNU: match
-            nothing; -F escaping must be skipped for the sentinel).
+            never_match is True when -f supplied zero patterns, which match
+            nothing (-F escaping must be skipped for the sentinel).
     """
-    pattern = pattern_arg(texts, flags)
-
-    pattern_file = flags.raw("file")
-    if isinstance(pattern_file, (PathSpec, list)):
-        raw = (
-            pattern_file if isinstance(pattern_file, list) else [pattern_file]
-        )
-        for pf in [item for item in raw if isinstance(item, PathSpec)]:
-            pattern = merge_pattern_list(
-                pattern, await materialize(stream(pf))
-            )
-        if pattern is None:
-            return NEVER_MATCH, True
-    if pattern is None:
-        raise UsageError(usage)
-    return pattern, False
-
-
-def merge_pattern_list(
-    pattern: str | None,
-    file_data: bytes | None,
-) -> str | None:
-    """Merge a pattern list with the content of a -f pattern file.
-
-    Args:
-        pattern (str | None): newline-separated pattern list from -e or the
-            positional argument, or None when only -f supplied patterns.
-        file_data (bytes | None): raw -f file content, or None without -f.
-
-    Returns:
-        str | None: merged newline-separated pattern list, or None when the
-            list is empty (GNU: zero patterns match nothing).
-    """
-    parts: list[str] = [] if pattern is None else pattern.split("\n")
-    if file_data:
-        text = decode_text(file_data)
-        if text.endswith("\n"):
-            text = text[:-1]
-        parts.extend(text.split("\n"))
-    if not parts:
-        return None
-    return "\n".join(parts)
+    patterns = await pattern_list(texts, flags, stream, usage)
+    return ("\n".join(patterns), False) if patterns else (NEVER_MATCH, True)
 
 
 def matcher_syntax(fl: FlagView, prog: str = "grep") -> RegexSyntax:

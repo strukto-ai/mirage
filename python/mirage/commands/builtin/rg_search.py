@@ -240,33 +240,35 @@ def _regex_literals(pattern: str) -> Iterator[str]:
         i += 1
 
 
-def smart_case_folds(pattern: str, fixed_string: bool) -> bool:
-    """Whether -S searches ``pattern`` without regard to case: it has at
+def smart_case_folds(patterns: list[str], fixed_string: bool) -> bool:
+    """Whether -S searches ``patterns`` without regard to case: they have at
     least one literal character and none of them is uppercase.
 
     Args:
-        pattern (str): the newline-joined pattern list.
+        patterns (list[str]): the pattern list.
         fixed_string (bool): -F, where every character is a literal.
     """
     found = False
-    for part in pattern.split("\n"):
-        for ch in part if fixed_string else _regex_literals(part):
+    for pattern in patterns:
+        for ch in pattern if fixed_string else _regex_literals(pattern):
             found = True
             if ch.isupper():
                 return False
     return found
 
 
-def folds_case(pattern: str, fixed: bool, f: RgFlags) -> bool:
-    """Whether the search ignores case: -i, or -S over a pattern with no
-    uppercase literal in it.
+def folds_case(patterns: list[str], fixed: bool, f: RgFlags) -> bool:
+    """Whether the search ignores case: -i, or -S over patterns with no
+    uppercase literal in them.
 
     Args:
-        pattern (str): the newline-joined pattern list.
+        patterns (list[str]): the pattern list.
         fixed (bool): the patterns are literals (-F).
         f (RgFlags): the parsed flags.
     """
-    return f.ignore_case or (f.smart_case and smart_case_folds(pattern, fixed))
+    return f.ignore_case or (
+        f.smart_case and smart_case_folds(patterns, fixed)
+    )
 
 
 @dataclass(slots=True)

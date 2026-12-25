@@ -656,6 +656,11 @@ describe('rg feeds its stream', () => {
   )
 })
 
+const NEWLINE_REFUSED =
+  'rg: the literal "\\n" is not allowed in a regex\n\n' +
+  'Consider enabling multiline mode with the --multiline flag (or -U for short).\n' +
+  'When multiline mode is enabled, new line characters can be matched.\n'
+
 // Outputs from ripgrep 14.1.1 (debian:stable-slim), each line in a
 // fresh directory. Mirrors test_rg.py.
 it.each([
@@ -999,6 +1004,18 @@ it.each([
   ],
   ["printf 'foo\\n' > f; rg -e '' -c f", '1\n', '', 0],
   ["printf 'foo\\n' > f; rg --regexp=foo --regexp=bar f", 'foo\n', '', 0],
+  [
+    "printf 'abab\\nab b\\na b\\n' > f; for o in -oU -oUP -oUF -oUw; do rg $o $'b\\na' f; echo; done; rg -oU -e $'b\\na' -e 'ab b' f",
+    'b\na\nb\na\n\n'.repeat(3) + 'b\na\n\nb\na\nb\na\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'ab\\n' > f; rg $'a\\nb' f; echo rc=$?; rg -F -e b -e $'a\\nb' f; echo rc=$?; rg -P $'a\\nb' f; echo rc=$?; rg -FP $'a\\nb' f; echo rc=$?; rg $'(?x)a\\nb' f; rg -P $'(?x)a # note\\nb' f",
+    'rc=2\nrc=2\nrc=1\nrc=1\nab\nab\n',
+    NEWLINE_REFUSED.repeat(2),
+    0,
+  ],
   [
     "printf 'foo\\n' > f; rg; echo rc=$?",
     'rc=2\n',
@@ -1404,6 +1421,12 @@ it.each([
     "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg --sort path foo .",
     './a:foo\n./m/b:foo\n',
     '',
+    0,
+  ],
+  [
+    "printf 'foo\\nbar\\n' > a; printf 'bar\\nfoo\\n' > m/b; rg -j1 -nU $'foo\\nbar' a m; rg $'foo\\nbar' a m; echo rc=$?",
+    'a:1:foo\na:2:bar\nrc=2\n',
+    NEWLINE_REFUSED,
     0,
   ],
   ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 foo a m/b", 'a:foo\nm/b:foo\n', '', 0],

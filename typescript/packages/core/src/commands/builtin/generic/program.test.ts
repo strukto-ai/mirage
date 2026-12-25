@@ -55,7 +55,7 @@ describe('rg program files from stdin', () => {
       noDispatch,
     )
     expect(error).toBeNull()
-    expect([texts, flags]).toEqual([['/in'], { file: [], regexp: ['a\nb'] }])
+    expect([texts, flags]).toEqual([['/in'], { file: [], regexp: ['a', 'b'] }])
     expect(await materialize(rest)).toEqual(new Uint8Array())
   })
 })

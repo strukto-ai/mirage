@@ -35,22 +35,17 @@ export class RgProgram {
   constructor(readonly stream: OpenStream) {}
 }
 
-export function streamConfig(
-  pattern: string,
-  neverMatch: boolean,
-  f: RgFlags,
-): Record<string, JsonValue> {
-  // PCRE2 folds as -S reads the pattern here, which the default engine works
+export function streamConfig(patterns: string[], f: RgFlags): Record<string, JsonValue> {
+  // PCRE2 folds as -S reads the patterns here, which the default engine works
   // out itself; --engine auto hands it the same answer.
   const pcre = f.engine !== 'default'
   return {
-    pattern,
-    never_match: neverMatch,
+    patterns,
     engine: f.engine,
     ban_nul: !(f.text || f.nullData),
     regex_size_limit: f.regexSizeLimit ?? null,
     dfa_size_limit: f.dfaSizeLimit ?? null,
-    ignore_case: pcre ? foldsCase(pattern, f.fixedString, f) : f.ignoreCase,
+    ignore_case: pcre ? foldsCase(patterns, f.fixedString, f) : f.ignoreCase,
     smart_case: f.smartCase && !pcre,
     whole_word: f.wholeWord,
     line_regexp: f.lineRegexp,
@@ -91,15 +86,15 @@ export function streamConfig(
   }
 }
 
-export async function openRg(pattern: string, neverMatch: boolean, f: RgFlags): Promise<RgProgram> {
+export async function openRg(patterns: string[], f: RgFlags): Promise<RgProgram> {
   try {
-    new TextDecoder('utf-8', { fatal: true }).decode(encodeText(pattern))
+    new TextDecoder('utf-8', { fatal: true }).decode(encodeText(patterns.join('\n')))
   } catch (error) {
     if (error instanceof TypeError) throw new UsageError('rg: pattern given is not valid UTF-8')
     throw error
   }
   try {
-    return new RgProgram(await openStream('rg', streamConfig(pattern, neverMatch, f)))
+    return new RgProgram(await openStream('rg', streamConfig(patterns, f)))
   } catch (error) {
     if (error instanceof StreamRefusal) throw new UsageError(`rg: ${error.message}`)
     throw error

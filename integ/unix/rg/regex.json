@@ -708,6 +708,42 @@
       "flags": [
         "only_matching"
       ]
+    },
+    {
+      "id": "rg_reads_a_newline_typed_in_a_pattern",
+      "seq": 28160049,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( t() { printf 'abab\\nab b\\na b\\n'; }; for o in -o -oP; do t | rg $o $'(?x)a\\nb'; echo; t | rg $o $'(?x)a # note\\nb'; echo; done; t | rg -o --null-data $'b\\na' | tr '\\0' '@' )",
+      "expect": {
+        "exit": 0,
+        "stdout": "ab\nab\nab\n\nab\nab\nab\n\nab\nab\nab\n\nab\nab\nab\n\nb\na@b\na@",
+        "stderr": ""
+      },
+      "flags": [
+        "only_matching",
+        "pcre2",
+        "null_data"
+      ]
     }
   ]
 }

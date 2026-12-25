@@ -32,7 +32,7 @@ async def test_rg_pattern_file_from_stdin_lowers_to_regexp():
         "rg", ["/in"], {"file": [_typed("-")]}, b"a\nb\n", _no_dispatch
     )
     assert error is None
-    assert (texts, flags) == (["/in"], {"file": [], "regexp": ["a\nb"]})
+    assert (texts, flags) == (["/in"], {"file": [], "regexp": ["a", "b"]})
     assert await materialize(rest) == b""
 
 

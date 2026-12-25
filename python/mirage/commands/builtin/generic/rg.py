@@ -18,7 +18,7 @@ from typing import TypedDict, TypeVar, assert_never, cast
 
 from mirage.commands.builtin.grep_pattern import (
     inline_patterns,
-    resolve_pattern,
+    pattern_list,
 )
 from mirage.commands.builtin.grep_pushdown import (
     EnterFolder,
@@ -910,13 +910,8 @@ async def rg_generic(
             and not f.invert
         ):
             inline = inline_patterns(texts, fl)
-        pattern, never_match = await resolve_pattern(
-            texts,
-            fl,
-            operand_stream,
-            RG_NO_PATTERN,
-        )
-        pat = open_rg(pattern, never_match, f)
+        patterns = await pattern_list(texts, fl, operand_stream, RG_NO_PATTERN)
+        pat = open_rg(patterns, f)
 
     try:
         settled: Callable[[str], FolderSearch | None] = _none_settled

@@ -1148,10 +1148,10 @@ async def test_rg_prefers_rendered_ignore_rules_to_inline_bytes() -> None:
         ),
         ("rg -l --engine auto needle", ("needle",), SearchSyntax.RIPGREP, ()),
         (
-            "rg -lF -e 'needle\n' -e ''",
+            "rg -lUF -e 'needle\n' -e ''",
             ("needle\n", ""),
             SearchSyntax.RIPGREP_FIXED,
-            (),
+            (SearchMode.MULTILINE,),
         ),
         (
             "LC_ALL=C grep -rl 'a+b'",

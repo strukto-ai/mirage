@@ -825,6 +825,13 @@ async def test_rg_stops_at_the_write_a_closed_pipe_refuses():
     ]
 
 
+NEWLINE_REFUSED = (
+    'rg: the literal "\\n" is not allowed in a regex\n\n'
+    "Consider enabling multiline mode with the --multiline flag (or -U for "
+    "short).\nWhen multiline mode is enabled, new line characters can be "
+    "matched.\n"
+)
+
 GNU_RG = [
     (
         "mkdir -p d/s; "
@@ -1464,6 +1471,26 @@ GNU_RG = [
         "printf 'foo\\n' > f; rg --regexp=foo --regexp=bar f",
         "foo\n",
         "",
+        0,
+    ),
+    (
+        "printf 'abab\\nab b\\na b\\n' > f; "
+        "for o in -oU -oUP -oUF -oUw; do rg $o $'b\\na' f; echo; done; "
+        "rg -oU -e $'b\\na' -e 'ab b' f",
+        "b\na\nb\na\n\n" * 3 + "b\na\n\nb\na\nb\na\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'ab\\n' > f; "
+        "rg $'a\\nb' f; echo rc=$?; "
+        "rg -F -e b -e $'a\\nb' f; echo rc=$?; "
+        "rg -P $'a\\nb' f; echo rc=$?; "
+        "rg -FP $'a\\nb' f; echo rc=$?; "
+        "rg $'(?x)a\\nb' f; "
+        "rg -P $'(?x)a # note\\nb' f",
+        "rc=2\nrc=2\nrc=1\nrc=1\nab\nab\n",
+        NEWLINE_REFUSED * 2,
         0,
     ),
     (
@@ -2176,6 +2203,15 @@ GNU_RG_ACROSS = [
         "rg --sort path foo .",
         "./a:foo\n./m/b:foo\n",
         "",
+        0,
+    ),
+    (
+        "printf 'foo\\nbar\\n' > a; "
+        "printf 'bar\\nfoo\\n' > m/b; "
+        "rg -j1 -nU $'foo\\nbar' a m; "
+        "rg $'foo\\nbar' a m; echo rc=$?",
+        "a:1:foo\na:2:bar\nrc=2\n",
+        NEWLINE_REFUSED,
         0,
     ),
     (

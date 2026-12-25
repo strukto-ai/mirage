@@ -260,7 +260,11 @@ impl Program {
         } = builder.build_nfa(patterns, captures).map_err(|err| {
             let mut message = err.to_string();
             if message.contains("the literal") && message.contains("not allowed") {
-                message.push_str("\n\nUse --multiline (-U) to match newline characters.");
+                message.push_str(
+                    "\n\nConsider enabling multiline mode with the --multiline flag \
+                     (or -U for short).\nWhen multiline mode is enabled, new line \
+                     characters can be matched.",
+                );
             }
             if message.contains("look-around")
                 || message.contains("backreferences are not supported")

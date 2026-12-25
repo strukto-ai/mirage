@@ -37,7 +37,7 @@ import {
   RgResult,
 } from '../rg.ts'
 import type { GrepFlags } from '../../grep_binary.ts'
-import { patternArg, compilePattern } from '../../grep_pattern.ts'
+import { compilePattern, patternArg, patternArguments } from '../../grep_pattern.ts'
 import type { LineRegex } from '../../../../rs/regex.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../../grep_select.ts'
 import { isStdin } from '../../utils/stream.ts'
@@ -262,9 +262,9 @@ export async function runSearch(
       )
   }
   if (rg !== null && !rg.listFiles) {
-    const pattern = patternArg(texts, view)
-    if (pattern !== null) {
-      const program = await openRg(pattern, false, rg)
+    const patterns = patternArguments(texts, view)
+    if (patterns.length > 0) {
+      const program = await openRg(patterns, rg)
       program.stream.close()
     }
   }

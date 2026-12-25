@@ -2,9 +2,7 @@ from collections.abc import Sequence
 
 from mirage.commands.builtin.generic.grep import parse_flags as grep_flags
 from mirage.commands.builtin.generic.rg import parse_flags as rg_flags
-from mirage.commands.builtin.grep_pattern import (
-    merge_pattern_list,
-)
+from mirage.commands.builtin.grep_pattern import pattern_lines
 from mirage.commands.builtin.rg_scan import os_error_text
 from mirage.commands.builtin.utils.paths import dispatch_stat
 from mirage.commands.builtin.utils.stream import is_stdin, resolve_source
@@ -296,13 +294,12 @@ async def prepare_program(
     out = FlagBag(flags) if is_search_command(name) else dict(flags)
     out.pop(key)
     if name in ("grep", "rg", "zgrep"):
-        inline = fl.as_list("regexp")
-        pattern = "\n".join(inline) if inline else None
-        for data in pieces:
-            pattern = merge_pattern_list(pattern, data)
         # An empty pattern-file list preserves grep's zero-pattern sentinel.
         out[key] = []
-        out["regexp"] = [] if pattern is None else [pattern]
+        out["regexp"] = [
+            *fl.as_list("regexp"),
+            *(line for data in pieces for line in pattern_lines(data)),
+        ]
     elif name == "sed":
         expressions = iter(fl.as_list("expression"))
         scripts = iter(decode_text(data) for data in pieces)

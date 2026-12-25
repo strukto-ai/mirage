@@ -16,8 +16,8 @@ import { describe, expect, it } from 'vitest'
 import {
   compilePattern,
   matcherSyntax,
-  mergePatternList,
   NEVER_MATCH,
+  patternLines,
   patternWarnings,
   resolvePattern,
 } from './grep_pattern.ts'
@@ -80,25 +80,14 @@ describe('compilePattern', () => {
   })
 })
 
-describe('mergePatternList', () => {
-  it('file only', () => {
-    expect(mergePatternList(null, ENC.encode('foo\nbar\n'))).toBe('foo\nbar')
-  })
-
-  it('combines flag and file patterns', () => {
-    expect(mergePatternList('x', ENC.encode('y\nz\n'))).toBe('x\ny\nz')
-  })
-
-  it('no file keeps the pattern', () => {
-    expect(mergePatternList('x', null)).toBe('x')
-  })
-
-  it('empty file yields null (GNU: zero patterns)', () => {
-    expect(mergePatternList(null, new Uint8Array())).toBeNull()
-  })
-
-  it('single blank line is one empty pattern', () => {
-    expect(mergePatternList(null, ENC.encode('\n'))).toBe('')
+describe('patternLines', () => {
+  it.each([
+    ['foo\nbar\n', ['foo', 'bar']],
+    ['foo\nbar', ['foo', 'bar']],
+    ['\n', ['']],
+    ['', []],
+  ])('reads one pattern a line from %j', (data, patterns) => {
+    expect(patternLines(ENC.encode(data))).toEqual(patterns)
   })
 })
 

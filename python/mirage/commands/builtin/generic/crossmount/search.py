@@ -75,7 +75,11 @@ from mirage.commands.builtin.generic.rg import (
     parse_flags as parse_rg_flags,
 )
 from mirage.commands.builtin.grep_binary import GrepFlags
-from mirage.commands.builtin.grep_pattern import compile_pattern, pattern_arg
+from mirage.commands.builtin.grep_pattern import (
+    compile_pattern,
+    pattern_arg,
+    pattern_arguments,
+)
 from mirage.commands.builtin.grep_select import dir_admitted, excluded_by
 from mirage.commands.builtin.rg_scan import (
     Haystack,
@@ -363,9 +367,9 @@ async def run_search(
                 grep.line_regexp,
             )
     if rg is not None and not rg.list_files:
-        pattern = pattern_arg(texts, view)
-        if pattern is not None:
-            open_rg(pattern, False, rg).stream.close()
+        patterns = pattern_arguments(texts, view)
+        if patterns:
+            open_rg(patterns, rg).stream.close()
     quiet = grep.quiet if grep is not None else bool(rg and rg.quiet)
     # -q stops at the first match, but --stats and --json count every file.
     stops = quiet and not (rg is not None and (rg.stats or rg.json))
