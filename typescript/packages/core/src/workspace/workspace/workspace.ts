@@ -509,6 +509,7 @@ export class Workspace {
     for (const key of Object.keys(options)) {
       if (!Object.hasOwn(known, key)) throw new Error(`Workspace: unknown option \`${key}\``)
     }
+    this.checkNetwork(options.network)
     // The workspace-level default a mount overrides, as `mode` is.
     this.#connections = new ConnectionRegistry(options.connections)
     this.io = new IOConfig(options.io)
@@ -584,6 +585,9 @@ export class Workspace {
       this.clock,
       this.ids,
     )
+    this.registry.checkNetwork = (setting) => {
+      this.checkNetwork(setting)
+    }
     this.registry.tools.machines = new Map(Object.entries(handles))
     this.registry.sessionProcesses = (session) => this.sessionProcesses(session)
     this.registry.fillEnv = (session, names) => this.fillTreeEnv(session, names)
@@ -1264,6 +1268,15 @@ export class Workspace {
     return LOCAL_MACHINE
   }
 
+  /**
+   * Refuse a `network` setting this host could not hold its requests to.
+   * Core takes any; a host that sends a request by its host name alone never
+   * sees the address it reaches, so it refuses to deny one.
+   */
+  protected checkNetwork(_setting: NetworkSetting | null | undefined): void {
+    // A host that judges each connection's address holds every setting.
+  }
+
   /** Add a machine to the workspace's ordered set; `Runtimes.add` places it. */
   addMachine(name: string, spec: MachineSpec): Runtime {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
@@ -1844,6 +1857,7 @@ export class Workspace {
     inline: SessionProfile | null = null,
     defer = true,
   ): CompiledProfile {
+    this.checkNetwork(base?.network)
     return compileProfile(
       withInline(base, inline, this.workspaceProcesses),
       this.profileName(profile),

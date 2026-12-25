@@ -56,6 +56,25 @@ describe('@struktoai/mirage-browser Workspace', () => {
   })
 })
 
+it('refuses to deny an address in any network setting, as a page never sees one', async () => {
+  const network = { denied_domains: ['10.0.0.0/8'] }
+  const unseen = /never sees the address/
+  expect(() => new Workspace({}, { network })).toThrow(unseen)
+  expect(() => new Workspace({}, { profiles: { guest: { network } } })).toThrow(unseen)
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    expect(() => {
+      ws.setProfile('guest', { network })
+    }).toThrow(unseen)
+    expect(() => ws.createSession('guest', { profile: { network } })).toThrow(unseen)
+    ws.createSession('guest')
+    await expect(ws.setSessionProfile('guest', { network })).rejects.toThrow(unseen)
+    await ws.setSessionProfile('guest', { network: { denied_domains: ['evil.test'] } })
+  } finally {
+    await ws.close()
+  }
+})
+
 it('handles binary grep through the browser workspace', async () => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

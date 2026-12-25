@@ -246,6 +246,22 @@ export default tseslint.config(
     },
   },
   {
+    // Bun answers `undici` with a stub of its own that has no dispatchers, so
+    // `new Workspace(...)` failed there, and with it an OpenCode plugin.
+    files: ['packages/*/src/**/*.ts'],
+    ignores: ['packages/{openai-agents,vercel}/src/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'undici', message: "Import 'undici/index.js'; Bun stubs the bare name." },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // The vercel and openai adapters are the agent loops a browser app
     // bundles, so every module they load must run without Node. A
     // `node:crypto` import in file_version.ts typechecked, tested and

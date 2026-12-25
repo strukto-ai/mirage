@@ -50,7 +50,8 @@ import {
 import { hostname } from 'node:os'
 import { HOST } from '@struktoai/mirage-core/runtime/constants'
 import { watch } from './io/gateway.ts'
-import { releaseNetwork, watchNetwork } from './io/network.ts'
+import { refuseUnseenAddresses } from '@struktoai/mirage-core/io/web/network'
+import { BUN, releaseNetwork, watchNetwork } from './io/network.ts'
 import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import './commands/builtin/utils/http.ts'
 import './io/spool.ts'
@@ -123,6 +124,11 @@ export class Workspace extends CoreWorkspace {
   /** This host, by its name. */
   protected override hostMachine(): MachineName {
     return new MachineName(HOST, hostname())
+  }
+
+  /** Bun's own fetch never shows the address a request reaches. */
+  protected override checkNetwork(setting: Parameters<typeof refuseUnseenAddresses>[0]): void {
+    if (BUN) refuseUnseenAddresses(setting)
   }
 
   private fuseSetupPromise: Promise<void> | null = null

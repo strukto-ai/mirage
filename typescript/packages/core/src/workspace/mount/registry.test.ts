@@ -836,6 +836,21 @@ describe('MountRegistry.heldInMemory', () => {
 })
 
 describe('MountRegistry.networkOf', () => {
+  it('refuses a setting its host cannot hold, however often a stored session asks', () => {
+    const reg = new MountRegistry({}, MountMode.WRITE)
+    const refused: unknown[] = []
+    reg.checkNetwork = (setting) => {
+      refused.push(setting)
+      throw new Error('no address is seen here')
+    }
+    const setting = { denied_domains: ['10.0.0.0/8'] }
+    for (let i = 0; i < 2; i += 1) {
+      expect(() => reg.networkOf(setting)).toThrow('no address is seen here')
+    }
+    expect(refused).toEqual([setting, setting])
+    expect(reg.networkOf(null)).toBeNull()
+  })
+
   it('starts the host watch once a profile narrows a workspace that limits nothing', () => {
     const reg = new MountRegistry({ '/data': new RAMVFS() }, MountMode.WRITE)
     const watch = vi.fn()

@@ -17,7 +17,16 @@ import type { Policy } from '../../policy/base.ts'
 import { type Policies, postNetworkGate, preNetworkGate } from '../../policy/policies.ts'
 import type { NetworkContext, NetworkEnd } from '../../policy/types.ts'
 import type { Limit } from '../../types.ts'
-import { REACHING, portOf, routed, targetOf, watchNetwork } from './network.ts'
+import {
+  REACHING,
+  followed,
+  judged,
+  portOf,
+  redirectOf,
+  replaceFetch,
+  targetOf,
+  watchNetwork,
+} from './network.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.io.web.gateway')
@@ -45,37 +54,46 @@ function measured(body: BodyInit | null | undefined): number | null {
 }
 
 /**
- * The page's side of the gateway: each fetch a listening workspace's line
- * makes asks every live workspace's preNetwork once, by host name, since a
- * page resolves no address and cannot tell one task's binding from
- * another's. Its body is counted and cut past the tightest Limit, an upload
- * past it, or of a size the page cannot know, is refused before it is sent,
- * and a redirect is refused, since a page cannot see where one goes before
- * following it. postNetwork hears how it ended, once. The counts are the
- * bodies' bytes, since a page never sees the wire. Mirrors Python's
- * `_Gateway`.
+ * Each live workspace with a policy that listens for connections, by its
+ * policies: a nested call binds the same workspace's egress again, and a
+ * workspace judges a request once.
  */
-async function through(
-  send: typeof fetch,
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
-): Promise<Response> {
+async function listeners(): Promise<Map<Policies, Egress>> {
   const live = liveEgress()
   const answers = await Promise.all(live.map((egress) => egress.hooked))
-  // A nested call binds the same workspace's egress again: each workspace
-  // judges a request once.
   const owners = new Map<Policies, Egress>()
   live.forEach((egress, at) => {
     if (answers[at] === true && egress.policies !== null) owners.set(egress.policies, egress)
   })
-  try {
-    input = routed(input)
-  } catch (err) {
-    logger.debug?.(`gateway: ${String(err)}`)
-    throw new TypeError('Failed to fetch')
-  }
+  return owners
+}
+
+/** Whether a live workspace has a policy that listens for connections, or may. */
+function heard(): boolean {
+  return liveEgress().some((egress) => egress.listening !== false && egress.policies !== null)
+}
+
+/**
+ * The page's side of the gateway: each request a listening workspace's line
+ * makes clears the network rule, then asks every live workspace's preNetwork
+ * once, by host name, since a page resolves no address and cannot tell one
+ * task's binding from another's. Its body is counted and cut past the
+ * tightest Limit, and an upload past it, or of a size the page cannot know,
+ * is refused before it is sent. A redirect asks again for where it goes; a
+ * page cannot see that, so there one is refused. postNetwork hears how each
+ * request ended, once. The counts are the bodies' bytes, since a page never
+ * sees the wire. Mirrors Python's `_Gateway`.
+ */
+async function through(
+  owners: ReadonlyMap<Policies, Egress>,
+  send: typeof fetch,
+  asking: RequestInfo | URL,
+  init: RequestInit | undefined,
+  follows: boolean,
+): Promise<Response> {
+  const input = judged(asking)
   const target = targetOf(input)
-  if (owners.size === 0 || !REACHING.has(target.protocol)) return send(input, init)
+  if (!REACHING.has(target.protocol)) return send(input, init)
   const host = target.hostname
   const port = portOf(target)
   const started = Date.now()
@@ -140,22 +158,16 @@ async function through(
         }, deadline * 1000)
   const asked = init?.signal ?? (input instanceof Request ? input.signal : null)
   const signal = asked == null ? stop.signal : AbortSignal.any([asked, stop.signal])
-  // A redirect the page would follow goes where no policy saw, so it is not
-  // followed; one the caller handles itself is handed back as fetch gives it.
-  const redirect = init?.redirect ?? (input instanceof Request ? input.redirect : 'follow')
   let response: Response
   try {
-    response = await send(input, {
-      ...init,
-      signal,
-      redirect: redirect === 'follow' ? 'manual' : redirect,
-    })
+    response = await send(input, { ...init, signal })
   } catch (err) {
     if (timer !== null) clearTimeout(timer)
     await ended(stop.signal.aborted ? 'limit' : 'error', sent ?? 0, 0)
     throw err
   }
-  if (response.type === 'opaqueredirect' && redirect === 'follow') {
+  // Where it goes is hidden from the page, so no policy could be asked.
+  if (response.type === 'opaqueredirect' && follows) {
     if (timer !== null) clearTimeout(timer)
     await ended('refused', sent ?? 0, 0)
     throw new TypeError('Failed to fetch')
@@ -230,11 +242,17 @@ export function watch(): void {
   watching = true
   watchNetwork()
   const send = globalThis.fetch.bind(globalThis)
-  globalThis.fetch = (input, init) => through(send, input, init)
+  const relayed: typeof fetch = async (input, init) => {
+    const owners = await listeners()
+    if (owners.size === 0) return send(input, init)
+    const follows = redirectOf(input, init) === 'follow'
+    return followed((hop, options) => through(owners, send, hop, options, follows), input, init)
+  }
+  replaceFetch(relayed, () => !heard())
   const Socket = globalThis.WebSocket
   globalThis.WebSocket = class extends Socket {
     constructor(url: string | URL, protocols?: string | string[]) {
-      if (liveEgress().some((egress) => egress.listening !== false && egress.policies !== null)) {
+      if (heard()) {
         throw new DOMException(
           `A policy listens for connections, so ${String(url)} is refused`,
           'SecurityError',

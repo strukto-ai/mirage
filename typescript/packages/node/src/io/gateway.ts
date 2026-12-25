@@ -14,6 +14,7 @@
 
 import { type Egress, liveEgress, opened } from '@struktoai/mirage-core/io/gateway'
 import { networkRoute } from '@struktoai/mirage-core/io/network'
+import { watch as watchRequests } from '@struktoai/mirage-core/io/web/gateway'
 import { PolicyDenied } from '@struktoai/mirage-core/policy/errors'
 import type { Policy } from '@struktoai/mirage-core/policy/base'
 import {
@@ -28,7 +29,7 @@ import { runDetached } from '@struktoai/mirage-core/utils/async_context'
 import { AsyncResource } from 'node:async_hooks'
 import dns from 'node:dns/promises'
 import net from 'node:net'
-import { type ConnectOptions, relayAt, watchNetwork } from './network.ts'
+import { BUN, type ConnectOptions, relayAt, watchNetwork } from './network.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.io.gateway')
@@ -147,7 +148,8 @@ class Gateway {
   private readonly waiting = new Map<number, (ticket: Ticket) => void>()
 
   constructor() {
-    this.server = net.createServer((socket) => {
+    // Held from the start: Bun drops what a socket reads before it is paused.
+    this.server = net.createServer({ pauseOnConnect: true }, (socket) => {
       void this.serve(socket)
     })
     this.server.unref()
@@ -181,7 +183,6 @@ class Gateway {
     client.on('error', (err) => {
       logger.debug?.(`gateway: program side failed: ${String(err)}`)
     })
-    client.pause()
     const ticket = await this.claimed(client.remotePort ?? 0)
     try {
       await this.pass(ticket, client)
@@ -417,4 +418,5 @@ export function watch(): void {
   watchNetwork()
   connect = Reflect.get(net.Socket.prototype, 'connect') as Connect
   net.Socket.prototype.connect = connecting as typeof net.Socket.prototype.connect
+  if (BUN) watchRequests()
 }

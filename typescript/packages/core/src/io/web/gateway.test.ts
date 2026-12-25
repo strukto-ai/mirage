@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { runWithEgress } from '../gateway.ts'
+import { networkRule } from '../network.ts'
 import type { Policy } from '../../policy/base.ts'
 import { Policies } from '../../policy/policies.ts'
 import type { NetworkContext, NetworkResultContext } from '../../policy/types.ts'
@@ -22,6 +23,8 @@ import { watch } from './gateway.ts'
 
 // What the page's fetch was handed, and answers as the test sets.
 const sent: { url: string; init: RequestInit | undefined }[] = []
+// Where Bun's fetch opened a connection ahead of any request.
+const ahead: string[] = []
 let answer: () => Response = () => new Response('ok')
 
 // Counts each method's calls and keeps how each request ended.
@@ -48,10 +51,14 @@ function judged<T>(policy: Policy, fn: () => Promise<T>): Promise<T> {
 describe('the page gateway', () => {
   beforeAll(() => {
     vi.stubGlobal('location', { href: 'https://page.test/' })
-    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    const own = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       sent.push({ url: input instanceof Request ? input.url : String(input), init })
       return Promise.resolve(answer())
-    })
+    }
+    const preconnect = (url: string): void => {
+      ahead.push(url)
+    }
+    vi.stubGlobal('fetch', Object.assign(own, { preconnect }))
     watch()
   })
 
@@ -78,6 +85,51 @@ describe('the page gateway', () => {
     const manual = await judged(policy, () => fetch('https://api.test/a', { redirect: 'manual' }))
     expect(manual.type).toBe('opaqueredirect')
     answer = () => new Response('ok')
+  })
+
+  it('follows a redirect it can see, asking about each hop', async () => {
+    const policy = new Watch()
+    const answers = [
+      new Response('moved', { status: 302, headers: { location: 'https://next.test/b' } }),
+      new Response('there'),
+    ]
+    answer = () => answers.shift() ?? new Response('ok')
+    sent.length = 0
+    const response = await judged(policy, () => fetch('https://api.test/a'))
+    expect(await response.text()).toBe('there')
+    expect(sent.map(({ url }) => url)).toEqual(['https://api.test/a', 'https://next.test/b'])
+    expect(policy.asked.map(({ host }) => host)).toEqual(['api.test', 'next.test'])
+    expect(policy.ended.map(({ host, ended }) => [host, ended])).toEqual([
+      ['api.test', 'closed'],
+      ['next.test', 'closed'],
+    ])
+    answer = () => new Response('ok')
+  })
+
+  it('asks no policy about a request the network rule refuses', async () => {
+    const policy = new Watch()
+    const rule = networkRule({ allowed_domains: ['api.test'] })
+    const line = (url: string): Promise<Response> =>
+      runWithEgress(rule, new Policies([policy]), () => fetch(url))
+    sent.length = 0
+    await expect(line('https://other.test/')).rejects.toThrow('Failed to fetch')
+    expect([sent, policy.asked, policy.ended]).toEqual([[], [], []])
+    await line('https://api.test/')
+    expect(policy.asked.map(({ host }) => host)).toEqual(['api.test'])
+  })
+
+  it('opens no connection ahead of a request while a policy listens', async () => {
+    const preconnect = (url: string): void => {
+      ;(Reflect.get(fetch, 'preconnect') as (url: string) => void)(url)
+    }
+    ahead.length = 0
+    await judged(new Watch(), () => {
+      preconnect('https://api.test/')
+      return Promise.resolve()
+    })
+    expect(ahead).toEqual([])
+    preconnect('https://api.test/')
+    expect(ahead).toEqual(['https://api.test/'])
   })
 
   it("keeps a Request's own signal and the response's URL", async () => {
