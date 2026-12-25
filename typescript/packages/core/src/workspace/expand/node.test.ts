@@ -67,6 +67,12 @@ it.each([
   ['echo hi | { exec < f; for i in $(cat); do echo $i; done; }', 'file\n'],
   ['for i in 1; do exec < f; for ((j=$(wc -l); j < 3; j++)); do echo $j; done; done', '1\n2\n'],
   ['echo hi | case hi in $(cat)) echo matched;; esac', 'matched\n'],
+  // A copy of the input a child shell closes stays open in its parent.
+  ['echo hi | { x=$(exec 3<&0); cat; }', 'hi\n'],
+  ['echo hi | { cat <(exec 3<&0); cat; }', 'hi\n'],
+  ['echo hi | { (exec 3<&0); cat; }', 'hi\n'],
+  ["echo hi | { bash -c 'exec 3<&0'; cat; }", 'hi\n'],
+  ['echo hi | { exec 3<&0; exec 3<&-; cat; }', 'hi\n'],
   // No input at all ends at once.
   ['x=$(cat); echo "[$x]"', '[]\n'],
 ])('hands a substitution the input of its shell: %s', async (line, expected) => {
@@ -111,6 +117,9 @@ describe.each([
     ['x=$(PROGRAM <<< in)', 'a [in]\nb [in]\n'],
     ['x=$(echo in | tee >(PROGRAM) > /dev/null)', 'a [in]\nb [in]\n'],
     ['PROGRAM; x=', 'b\na []\n'],
+    ['exec 3<&0; x=$(PROGRAM <&3)', 'a [b]\n'],
+    ['exec 3<&0; x=$({ PROGRAM; } <&3)', 'a [b]\n'],
+    ['exec 3<&0; x=$(exec <&3; PROGRAM)', 'a [b]\n'],
     // So does what `exec <` opened, as before.
     ['exec < /f; x=$(PROGRAM)', 'a [file]\n'],
   ])('takes no inherited input: %s', async (line, expected) => {
@@ -134,4 +143,25 @@ describe.each([
       await ws.close()
     }
   })
+})
+
+it("closes a kept copy of a line's input with its descriptor", async () => {
+  let closed = false
+  async function* source(): AsyncGenerator<Uint8Array> {
+    try {
+      yield new TextEncoder().encode('a\n')
+      yield await Promise.resolve(new TextEncoder().encode('b\n'))
+    } finally {
+      closed = true
+    }
+  }
+  const { ws } = makeIntegrationWS()
+  try {
+    await ws.shell('exec 3<&0; read x <&3', { stdin: source() })
+    expect(closed).toBe(false)
+    await ws.shell('exec 3<&-')
+    expect(closed).toBe(true)
+  } finally {
+    await ws.close()
+  }
 })

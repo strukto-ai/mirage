@@ -664,6 +664,41 @@
         "stdout": "a\nb\na\nM b\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "cmdsub_stdin_copy_closed",
+      "seq": 1346219,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '1\\n2\\n' | while read l; do x=$(exec 3<&0); echo $l; done; echo hi | { ( exec 3<&0 ); bash -c 'exec 3<&0'; exec 3<&0; exec 3<&-; cat; }",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n2\nhi\n",
+        "stderr": ""
+      }
     }
   ]
 }

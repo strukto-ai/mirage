@@ -1474,6 +1474,7 @@ async def run_prepared_line(
         # no other line can see it.
         bind_caller(current_caller().changed({"line_writer": frame.writer}))
     previous_alias_expansion = effective_session._alias_expansion
+    borrowed = effective_session._borrowed
     effective_session._alias_expansion = None
     # bash adds a line to history only when it is non-empty (anything
     # before its newline): a blank line is skipped, while a
@@ -1825,6 +1826,8 @@ async def run_prepared_line(
         context.frame.routing = outer_routing
         context.frame.line_timeout = outer_timeout
         if is_line:
+            # A copy of the line's input that outlives it is the session's.
+            effective_session._borrowed = borrowed
             # Every read of the line has ended, so what a read kept of the
             # aliases it changed goes with it.
             effective_session._alias_marks.clear()

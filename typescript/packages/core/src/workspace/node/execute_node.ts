@@ -483,8 +483,7 @@ async function runRedirected(
         namespace.sessionLinks(context.session),
       )
   const expand = expandAs(forked)
-  // The targets, and a simple command's words, expand before the redirects
-  // apply. One hoisted off a pipeline's stage has no node of its own.
+  // The targets and a simple command's words expand before the redirects.
   if (
     stdin !== null &&
     (redirects.some((r) => typeof r.target === 'string' && maySubstitute(r.target)) ||
@@ -732,11 +731,7 @@ export async function executeNode(
   context.frame.processSub = processSubs.open
   const writers = context.frame.writers
   context.frame.writers = writers.filter(([path]) => path !== null)
-  // The statements a construct runs, and the substitutions a node's words
-  // hold, all read one descriptor, as bash's do: `read` takes its line and
-  // the command after it gets the rest, in a group, a loop, a list, a
-  // subshell or a nested shell alike. A plain command's own input reaches it
-  // as its producer cut it.
+  // A construct's statements and a word's substitutions share one input.
   if (stdin !== null && (STREAMING_KINDS.has(nodeKind(node)) || maySubstitute(getText(node))))
     stdin = share(stdin)
   const fd0 = context.frame.fd0

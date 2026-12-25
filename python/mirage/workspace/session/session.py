@@ -669,8 +669,7 @@ class SessionState:
     # stdout) or is refused (`0: Bad file descriptor`); None for the
     # read end itself.
     exec_stdin_identity: str | None = None
-    # The readers a fork inherited: its parent still holds them, so the
-    # fork closing one never closes the parent's.
+    # The readers another shell, a redirect or the line's caller closes.
     _borrowed: list[SharedInput] = field(default_factory=list, repr=False)
     # The process substitutions a descriptor of this shell kept past their
     # command (`exec 3< <(cmd)`), which it ends once none names them, or

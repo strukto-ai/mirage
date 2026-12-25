@@ -102,9 +102,9 @@ class ExecutionFrame:
     may read by path (``f <(cmd)`` running ``cat "$1"``).
     ``stdin`` is the pipe a pipeline stage reads, which a program the
     stage starts reads too while its standard input is still that pipe.
-    ``fd0`` is the input the running node reads, which the ``$( )`` and
-    ``<( )`` its words hold read too. ``inherited`` is that input in the
-    frames of such a substitution (``for_program``).
+    ``fd0`` is what a ``$( )`` or ``<( )`` in the running node's words
+    reads. ``inherited`` is the input a substitution only inherited
+    (``for_program``).
     ``stdin_writer`` is the one program that writes that pipe
     (``gen | tee log``), None when the stage before is anything else,
     and in a pipeline with no process table: what the stage writes is
@@ -208,7 +208,9 @@ class ExecutionFrame:
         writer = self.stdin_writer
         return writer if writer is not None and given is writer.pipe else None
 
-    def for_program(self, stdin: ByteSource | None) -> ByteSource | None:
+    def for_program(
+        self, stdin: ByteSource | None, session: SessionState | None
+    ) -> ByteSource | None:
         """What a program or a CLI is given of ``stdin``: nothing of the
         input a substitution only inherited. Many take all of their input
         whether they need it or not, which would end the loop around the
@@ -216,9 +218,12 @@ class ExecutionFrame:
 
         Args:
             stdin (ByteSource | None): the input its command reads.
+            session (SessionState | None): its shell, whose own ``exec <``
+                input it is given.
         """
-        # shortcut: one that does read its input gets none here, until
-        # programs are fed only what they ask for.
+        if session is not None and stdin is session.exec_stdin:
+            return stdin
+        # shortcut: none at all, until programs read only what they ask for.
         source = stdin
         while self.inherited is not None and isinstance(source, SharedInput):
             if source.lines is self.inherited.lines:

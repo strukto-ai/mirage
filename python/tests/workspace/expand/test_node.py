@@ -80,6 +80,12 @@ async def test_a_heredoc_body_expands_by_its_own_escapes():
             "1\n2\n",
         ),
         ("echo hi | case hi in $(cat)) echo matched;; esac", "matched\n"),
+        # A copy of the input a child shell closes stays open in its parent.
+        ("echo hi | { x=$(exec 3<&0); cat; }", "hi\n"),
+        ("echo hi | { cat <(exec 3<&0); cat; }", "hi\n"),
+        ("echo hi | { (exec 3<&0); cat; }", "hi\n"),
+        ("echo hi | { bash -c 'exec 3<&0'; cat; }", "hi\n"),
+        ("echo hi | { exec 3<&0; exec 3<&-; cat; }", "hi\n"),
         # No input at all ends at once.
         ('x=$(cat); echo "[$x]"', "[]\n"),
     ],
@@ -132,6 +138,9 @@ async def test_a_substitution_leaves_a_pipe_still_being_written():
         ("x=$(PROGRAM <<< in)", "a [in]\nb [in]\n"),
         ("x=$(echo in | tee >(PROGRAM) > /dev/null)", "a [in]\nb [in]\n"),
         ("PROGRAM; x=", "b\na []\n"),
+        ("exec 3<&0; x=$(PROGRAM <&3)", "a [b]\n"),
+        ("exec 3<&0; x=$({ PROGRAM; } <&3)", "a [b]\n"),
+        ("exec 3<&0; x=$(exec <&3; PROGRAM)", "a [b]\n"),
         # So does what `exec <` opened, as before.
         ("exec < /f; x=$(PROGRAM)", "a [file]\n"),
     ],
@@ -156,5 +165,26 @@ async def test_a_program_in_a_substitution_takes_no_inherited_input(
         body = line.replace("PROGRAM", program)
         io = await asyncio.wait_for(ws.shell(loop.replace("BODY", body)), 10)
         assert await io.stdout_str() == expected
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_kept_copy_of_a_lines_input_closes_with_its_descriptor():
+    closed = asyncio.Event()
+
+    async def source():
+        try:
+            yield b"a\n"
+            yield b"b\n"
+        finally:
+            closed.set()
+
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("exec 3<&0; read x <&3", stdin=source())
+        assert not closed.is_set()
+        await ws.shell("exec 3<&-")
+        assert closed.is_set()
     finally:
         await ws.close()

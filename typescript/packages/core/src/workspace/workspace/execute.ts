@@ -967,6 +967,7 @@ async function runPreparedLine(
   // A line read now (`eval`, `source`, a trap action, `$( )`) expands the
   // aliases as they are now, not those of the function running it.
   const outerView = effectiveSession.aliasView
+  const borrowed = effectiveSession.borrowed
   effectiveSession.aliasView = null
   // A line run on its caller's evaluation (a CLI's own `ws.shell`) routes
   // itself; the caller's route comes back when it ends.
@@ -1275,6 +1276,8 @@ async function runPreparedLine(
     else context.frame.routing = outerRouting
     context.frame.lineTimeout = outerTimeout
     if (options.record !== false) {
+      // A copy of the line's input that outlives it is the session's.
+      effectiveSession.borrowed = borrowed
       // Every read of the line has ended, so what a read kept of the
       // aliases it changed goes with it.
       effectiveSession.aliasMarks.clear()

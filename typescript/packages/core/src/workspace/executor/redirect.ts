@@ -1337,7 +1337,7 @@ async function runRedirects(
       }
       continue
     }
-    // `0<&0` moves nothing, so an `exec` under it outlasts it.
+    // `N>&N` moves nothing, so an `exec` under it outlasts it.
     if (r.move || r.target !== r.fd) expanded.push(...redirectOperations(r))
     const refused = unusable(r)
     if (refused !== null) return opened.failed(refused)
@@ -1434,7 +1434,10 @@ async function runRedirects(
     Object.keys(unbound).map((field) => [field, session[field as keyof typeof unbound]]),
   )
   const borrowed = session.borrowed
+  const inherited = context.frame.inherited
   if (claimed.has(FD_STDIN)) {
+    // A program is given the input its line names (`<&3`).
+    context.frame.inherited = null
     // The input it replaced stays open till the redirect ends.
     session.borrowed = [
       ...borrowed,
@@ -1533,6 +1536,7 @@ async function runRedirects(
     if (cancelled === null) await recorder.abort()
     Object.assign(session, held)
     session.borrowed = borrowed
+    context.frame.inherited = inherited
     session.shadowed.length = depth
     leave()
     session.jobOutput = jobOutput

@@ -267,8 +267,7 @@ async def handle_pipe(
         if i > 0:
             child_evaluation.frame.stdin = input_stream
             child_evaluation.frame.stdin_writer = writers[i]
-        # A stage that is a shell reads one descriptor with its EXIT action;
-        # a program's input reaches it as its producer cut it.
+        # A stage that is a shell shares its input with its EXIT action.
         stage_input = (
             input_stream if one_program(cmd, child) else share(input_stream)
         )

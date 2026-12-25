@@ -303,7 +303,7 @@ class Runtime(ABC, Generic[E]):
             caller.evaluation.frame if caller.evaluation is not None else None
         )
         if frame is not None:
-            ctx = replace(ctx, stdin=frame.for_program(ctx.stdin))
+            ctx = replace(ctx, stdin=frame.for_program(ctx.stdin, session))
         machine = self.machine
         if (
             machine is None

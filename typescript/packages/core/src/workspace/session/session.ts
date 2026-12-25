@@ -712,8 +712,7 @@ export class SessionState {
   // from fd 0 copies that (`exec 2<&0` then writes to stdout) or is
   // refused (`0: Bad file descriptor`); null for the read end itself.
   execStdinIdentity: string | null = null
-  // The readers a fork inherited: its parent still holds them, so the fork
-  // closing one never closes the parent's. Mirrors Python's _borrowed.
+  // The readers another shell, a redirect or the line's caller closes.
   borrowed: SharedInput[] = []
   // The process substitutions a descriptor of this shell kept past their
   // command (`exec 3< <(cmd)`), which it ends once none names them, or as it

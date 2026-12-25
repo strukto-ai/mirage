@@ -290,8 +290,7 @@ export async function handlePipe(
       const borrowed = session.borrowed
       if (inParent && session.execStdin !== null)
         session.borrowed = [...borrowed, session.execStdin]
-      // A stage that is a shell reads one descriptor with its EXIT action; a
-      // program's input reaches it as its producer cut it.
+      // A stage that is a shell shares its input with its EXIT action.
       const stageInput = oneProgram(cmd, child) ? input : share(input)
       try {
         const statement = async (): Promise<RedirectResult> => {

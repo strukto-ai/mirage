@@ -94,10 +94,9 @@ export class ExecutionFrame {
   // The pipe a pipeline stage reads, which a program the stage starts reads
   // too while its standard input is still that pipe.
   stdin: ByteSource | null = null
-  // The input the running node reads, which the `$( )` and `<( )` its words
-  // hold read too.
+  // What a `$( )` or `<( )` in the running node's words reads.
   fd0: ByteSource | null = null
-  // That input in the frames of such a substitution (`forProgram`).
+  // The input a substitution only inherited (`forProgram`).
   inherited: SharedInput | null = null
   // The one program that writes that pipe (`gen | tee log`), null when the
   // stage before is anything else, and in a pipeline with no process table:
@@ -188,10 +187,11 @@ export class ExecutionFrame {
    * (`while read f; do n=$(git log "$f"); done`).
    *
    * @param stdin the input its command reads.
+   * @param session its shell, whose own `exec <` input it is given.
    */
-  forProgram(stdin: ByteSource | null): ByteSource | null {
-    // shortcut: one that does read its input gets none here, until programs
-    // are fed only what they ask for.
+  forProgram(stdin: ByteSource | null, session: SessionState | null): ByteSource | null {
+    if (session !== null && stdin === session.execStdin) return stdin
+    // shortcut: none at all, until programs read only what they ask for.
     let source: unknown = stdin
     while (this.inherited !== null && source instanceof SharedInput) {
       if (source.lines === this.inherited.lines) return null

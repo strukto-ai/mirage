@@ -628,7 +628,7 @@ export async function runWalked(
   const leaf: CommandSpecInit = walked.leaf
   const evaluation = getCurrentEvaluation()
   const ctx: Context = {
-    stdin: evaluation === null ? stdin : evaluation.frame.forProgram(stdin),
+    stdin: evaluation === null ? stdin : evaluation.frame.forProgram(stdin, session),
     flags: walked.flags,
     cwd: PathSpec.fromStrPath(session.cwd),
     env: envSnapshot(session),

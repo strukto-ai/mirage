@@ -657,8 +657,7 @@ async def _run_redirected(
         forked=forked,
         links=namespace.session_links(context.session),
     )
-    # The targets, and a simple command's words, expand before the redirects
-    # apply. One hoisted off a pipeline's stage has no node of its own.
+    # The targets and a simple command's words expand before the redirects.
     if stdin is not None and (
         any(
             isinstance(r.target, str) and may_substitute(r.target)
@@ -882,11 +881,7 @@ async def execute_node(
     await line_handle.checkpoint(deps.cancel)
     job_table = deps.job_table
     sink = deps.sink
-    # The statements a construct runs, and the substitutions a node's words
-    # hold, all read one descriptor, as bash's do: `read` takes its line and
-    # the command after it gets the rest, in a group, a loop, a list, a
-    # subshell or a nested shell alike. A plain command's own input reaches
-    # it as its producer cut it.
+    # A construct's statements and a word's substitutions share one input.
     if stdin is not None and (
         node_kind(node) in STREAMING_KINDS or may_substitute(get_text(node))
     ):

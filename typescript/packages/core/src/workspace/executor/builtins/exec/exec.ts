@@ -404,7 +404,10 @@ function readEnd(
 ): SharedInput | null {
   if (fd === FD_STDIN && stdin !== null) {
     const source = share(stdin)
-    return source instanceof SharedInput ? source : null
+    if (!(source instanceof SharedInput)) return null
+    // Whoever handed this input over closes it, not this copy.
+    session.borrowed = [...session.borrowed, source]
+    return source
   }
   if (fd > FD_STDERR) return session.descriptors.get(fd)?.source ?? null
   const held =

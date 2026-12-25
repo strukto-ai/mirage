@@ -791,13 +791,13 @@ async def run_walked(
             raise RuntimeError("CLI shell is unavailable")
         return await context.shell(line, data)
 
+    evaluation = get_current_evaluation()
+    if evaluation is not None:
+        stdin = evaluation.frame.for_program(stdin, session)
     # Most CLIs never read the files: an API client has no filesystem,
     # while `git` is nothing but one. None outside a workspace, so a verb
     # that needs them refuses there on its own. A leaf at the root is the
     # program itself, so its spec takes the name it is installed under.
-    evaluation = get_current_evaluation()
-    if evaluation is not None:
-        stdin = evaluation.frame.for_program(stdin)
     ctx = Context(
         stdin=stdin,
         flags=walked.flags,

@@ -1704,7 +1704,7 @@ async def _handle_redirect(
                         _shell_failure(bad_descriptor_line(bad))
                     )
             continue
-        # `0<&0` moves nothing, so an `exec` under it outlasts it.
+        # `N>&N` moves nothing, so an `exec` under it outlasts it.
         if r.move or r.target != r.fd:
             expanded.extend(redirect_operations(r))
         unusable = _unusable(r)
@@ -1830,7 +1830,10 @@ async def _handle_redirect(
     }
     held = {field: getattr(session, field) for field in unbound}
     borrowed = session._borrowed
+    inherited = context.frame.inherited
     if FD_STDIN in claimed:
+        # A program is given the input its line names (`<&3`).
+        context.frame.inherited = None
         # The input it replaced stays open till the redirect ends.
         session._borrowed = [
             *borrowed,
@@ -1947,6 +1950,7 @@ async def _handle_redirect(
         for field, value in held.items():
             setattr(session, field, value)
         session._borrowed = borrowed
+        context.frame.inherited = inherited
         del session.shadowed[depth:]
         reset_caller(enclosing)
         leave()
