@@ -19,7 +19,7 @@ import { closeQuietly, ensureStream } from '../io/stream.ts'
 import { OpLog, type OpRecord, type Recorder } from '../observe/record.ts'
 import { finishRecord, OpTimer, record } from '../observe/context.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
-import { asyncContextIsolatesTasks, serving } from '../utils/async_context.ts'
+import { asyncContextIsolatesTasks, callersOwn, serving } from '../utils/async_context.ts'
 import type { FileStat, SetAttrFields } from '../types.ts'
 import { FileType, type MountMode, PathSpec } from '../types.ts'
 import { isEnotdir, isFsError, isMissingPath } from '../errors/fs.ts'
@@ -395,10 +395,11 @@ export class Files {
   private async through(
     op: string,
     path: string | PathSpec,
-    args: readonly unknown[] = [],
+    given: readonly unknown[] = [],
     kwargs: OpKwargs = {},
     sessionId?: string,
   ): Promise<unknown> {
+    const args = given.map(callersOwn)
     if (!this.logOps) return (await this.dispatch(op, path, args, kwargs))[0]
     const timer = new OpTimer(this.clock)
     const report = new OpReport()

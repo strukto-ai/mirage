@@ -386,14 +386,65 @@ describe('patchNodeFs — routed calls', () => {
     expect(causes.join()).toMatch(/ECONNREFUSED|AccessDenied/)
   })
 
-  it('leaves a module to node, whoever imports it', async () => {
+  it.each<[string, (ws: Workspace, source: AsyncIterable<Uint8Array>) => Promise<unknown>]>([
+    ['a line', (ws, stdin) => ws.shell('read a; cat > /got', { stdin })],
+    ['a write', (ws, data) => ws.vfs.write('/got', data)],
+    [
+      'a write that runs out of room',
+      (ws, data) => expect(ws.vfs.write('/small/got', data)).rejects.toThrow(),
+    ],
+  ])('runs an iterator handed to %s as the program’s own', async (_name, call) => {
+    // The workspace pulls and closes the iterator, and what runs in it is
+    // still the program's: the path it reads is the mount's, not the host
+    // file spelled alike.
+    const note = join(scratch, 'note.txt')
+    writeFileSync(note, 'host')
+    const fs = requireCjs('fs') as Fs
+    const ws = new Workspace(
+      { '/': new RAMVFS(), '/small': new RAMVFS({ capacity: 1000 }) },
+      { mode: MountMode.WRITE },
+    )
+    await ws.shell(`mkdir -p ${scratch}`)
+    await ws.vfs.write(note, 'mount')
+    restore = patchNodeFs(ws)
+    const seen: string[] = []
+    const source = async function* (): AsyncGenerator<Uint8Array> {
+      try {
+        seen.push(await fs.promises.readFile(note, 'utf8'))
+        yield new TextEncoder().encode('a line\n')
+        yield new Uint8Array(2000)
+      } finally {
+        seen.push(await fs.promises.readFile(note, 'utf8'))
+      }
+    }
+    await call(ws, source())
+    expect(seen).toEqual(['mount', 'mount'])
+    await ws.close()
+  })
+
+  it.each<[string, object]>([
+    ['', {}],
+    [
+      ', whatever the program makes of a stack',
+      { prepareStackTrace: (_error: Error, frames: unknown) => frames, stackTraceLimit: 0 },
+    ],
+  ])('leaves a module to node, whoever imports it%s', async (_name, settings) => {
     // node's loader reads a module's file through the `fs` the patch swaps.
     writeFileSync(join(scratch, 'one.mjs'), "export default 'one'\n")
     writeFileSync(join(scratch, 'two.cjs'), "module.exports = () => import('./one.mjs')\n")
     const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    const prepareStackTrace: unknown = Reflect.get(Error, 'prepareStackTrace')
+    const { stackTraceLimit } = Error
     restore = patchNodeFs(ws)
-    const load = requireCjs(join(scratch, 'two.cjs')) as () => Promise<{ default: string }>
-    expect((await load()).default).toBe('one')
+    let loaded = ''
+    try {
+      Object.assign(Error, settings)
+      const load = requireCjs(join(scratch, 'two.cjs')) as () => Promise<{ default: string }>
+      loaded = (await load()).default
+    } finally {
+      Object.assign(Error, { prepareStackTrace, stackTraceLimit })
+    }
+    expect(loaded).toBe('one')
     await ws.close()
   })
 

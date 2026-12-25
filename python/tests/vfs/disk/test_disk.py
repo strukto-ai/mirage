@@ -52,6 +52,14 @@ def test_folder_versions_must_be_a_boolean(tmp_path, value):
     assert not root.exists()
 
 
+def test_a_root_is_made_on_the_host_whoever_builds_the_disk(tmp_path):
+    # Inside the block the program's own `os` calls on a mounted path go to
+    # the mount; the root of a disk it builds there is still the host's.
+    with Workspace({f"{tmp_path}/": RAMVFS()}, mode=MountMode.WRITE):
+        DiskVFS(str(tmp_path / "root"))
+    assert (tmp_path / "root").is_dir()
+
+
 def test_a_capacity_that_is_not_a_size_is_refused(tmp_path):
     with pytest.raises(VFSConfigError, match="disk: capacity must be a size"):
         DiskVFS(str(tmp_path), capacity="1.5MB")

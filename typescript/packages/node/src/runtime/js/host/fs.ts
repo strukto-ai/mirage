@@ -20,6 +20,7 @@ import { createRequire } from 'node:module'
 import { posix } from 'node:path'
 import { type Interface, createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import * as util from 'node:util'
 import { classify } from '@struktoai/mirage-core/errors/classify'
 import { ebadf, einval, isMissingPath } from '@struktoai/mirage-core/errors/fs'
 import { posixErrno, posixPhrase } from '@struktoai/mirage-core/errors/posix'
@@ -98,6 +99,10 @@ function fsError(error: unknown, syscall: string, path?: string): Error {
 }
 
 const syncRefusals = new WeakSet<Error>()
+// Bun has none, and loads its modules without `fs`.
+const { getCallSites } = util as Partial<typeof util>
+// Enough to look past the functions of `fs` that call one another.
+const LOADER_FRAMES = 8
 
 function syncRefusal(name: string, path: string): NodeJS.ErrnoException {
   const err = refusal('ENOTSUP', name, path)
@@ -111,13 +116,14 @@ function syncRefusal(name: string, path: string): NodeJS.ErrnoException {
  * a module's file through the public `fs`, always synchronously, by itself or
  * through another function of `fs`, and no hook of node's covers every such
  * read (`module.registerHooks` misses a CommonJS module that `import` loads).
+ * It asks node for the frames, since a program may format an error's stack as
+ * it likes or keep none.
  */
-function calledByLoader(fn: Fn): boolean {
-  const here: { stack?: string } = {}
-  Error.captureStackTrace(here, fn)
-  const callers = (here.stack ?? '').split('\n').slice(1)
-  const caller = callers.find((frame) => !frame.includes('node:fs:'))
-  return caller?.includes('node:internal/modules/') === true
+function calledByLoader(): boolean {
+  // This function and the patched one that asks come first.
+  const callers = getCallSites?.(LOADER_FRAMES).slice(2) ?? []
+  const caller = callers.find((site) => site.scriptName !== 'node:fs')
+  return caller?.scriptName.startsWith('node:internal/modules/') === true
 }
 
 /** An options argument's fields; node takes null, a number (a mode)
@@ -1356,7 +1362,7 @@ export function patchNodeFs(ws: Workspace): () => void {
         try {
           return routed(...args)
         } catch (err) {
-          if (!syncRefusals.has(err as Error) || !calledByLoader(call)) throw err
+          if (!syncRefusals.has(err as Error) || !calledByLoader()) throw err
           return serving(() => node(...args))
         }
       }

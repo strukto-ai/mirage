@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -20,7 +21,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.bridge.sync import run_async_from_sync
+from mirage.bridge.sync import callers_own, run_async_from_sync
 from mirage.execution.process.types import SpawnRequest
 from mirage.observe.store import RAMObserverStore
 from mirage.policy import Policy
@@ -339,6 +340,59 @@ print("kept", state.exists())
 """
 
 
+# An iterator the caller hands over is the caller's own code, though the
+# workspace is what pulls and closes it, at times from inside a backend's
+# write: the path it opens is the mount's, not the host file spelled alike.
+HANDED_OVER = """
+import asyncio
+import tempfile
+from pathlib import Path
+
+from mirage import MountMode, Workspace
+from mirage.vfs.disk import DiskVFS
+from mirage.vfs.ram import RAMVFS
+
+root = Path(tempfile.mkdtemp()).resolve()
+(root / "note.txt").write_text("host")
+note = str(root / "note.txt")
+
+
+async def source(seen):
+    try:
+        seen.append(open(note).read())
+        yield b"a line\\n"
+        yield bytes(2000)
+    finally:
+        seen.append(open(note).read())
+
+
+async def main(ws):
+    await ws.shell(f"mkdir -p {root}")
+    await ws.vfs.write(note, b"mount")
+    for name, call in {
+        "line": lambda data: ws.shell("read a; cat > /got", stdin=data),
+        "write": lambda data: ws.vfs.write("/got", data),
+        "disk": lambda data: ws.vfs.write("/disk/got", data),
+        "full": lambda data: ws.vfs.write("/small/got", data),
+    }.items():
+        seen = []
+        try:
+            await call(source(seen))
+        except OSError:
+            seen.append("refused")
+        print(name, *seen)
+
+
+mounts = {
+    "/": RAMVFS(),
+    "/disk": DiskVFS(str(root / "disk")),
+    "/small": RAMVFS(capacity=1000),
+}
+with Workspace(mounts, mode=MountMode.WRITE) as ws:
+    asyncio.run(main(ws))
+"""
+
+
 async def chunks(seen: list[bool]) -> AsyncIterator[bytes]:
     """A backend-shaped stream that records the bypass as it yields."""
     for text in (b"a", b"b"):
@@ -524,6 +578,44 @@ class TestServing:
         )
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == ["jobs []", "kept True"]
+
+    @pytest.mark.parametrize("iterator", [True, False])
+    def test_a_backend_the_callers_iterator_reaches_is_not_the_callers(
+        self, iterator
+    ):
+        seen = []
+
+        class Source:
+            async def __aiter__(self) -> AsyncIterator[bytes]:
+                seen.append(in_host_io())
+                with host_io():
+                    seen.append(in_host_io())
+                seen.append(in_host_io())
+                yield b""
+
+        async def pulled(given: AsyncIterator[bytes]) -> None:
+            with host_io():
+                async for _ in given:
+                    seen.append(in_host_io())
+
+        source = aiter(Source()) if iterator else Source()
+        asyncio.run(pulled(callers_own(source)))
+        assert seen == [False, True, False, True]
+
+    def test_an_iterator_the_caller_hands_over_stays_the_callers_own(self):
+        proc = subprocess.run(
+            [sys.executable, "-c", HANDED_OVER],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == [
+            "line mount mount",
+            "write mount mount",
+            "disk mount mount",
+            "full mount mount refused",
+        ]
 
     def test_the_workspace_reaches_the_host_while_it_serves_a_call(self):
         proc = subprocess.run(

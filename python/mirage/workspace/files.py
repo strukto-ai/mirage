@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal, TypedDict, overload
 
-from mirage.bridge.sync import serving
+from mirage.bridge.sync import callers_own, serving
 from mirage.cache.staged.stage import Stage
 from mirage.cache.write_batch import WriteBatch
 from mirage.context import (
@@ -398,6 +398,8 @@ class Files:
             **kwargs: op arguments, by the op function's names.
         """
         typed = PathSpec.from_str_path(path, cwd="/")
+        if "data" in kwargs:
+            kwargs["data"] = callers_own(kwargs["data"])
         if not self._log_ops:
             answer, _ = await self._dispatch(op, typed, **kwargs)
             return answer

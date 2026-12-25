@@ -157,7 +157,7 @@ import {
   WritePolicy,
 } from '../../types.ts'
 import { abortable, makeAbortError } from '../../utils/abort.ts'
-import { asyncContextIsolatesTasks, serving } from '../../utils/async_context.ts'
+import { asyncContextIsolatesTasks, callersOwn, serving } from '../../utils/async_context.ts'
 import {
   type Clock,
   parseSystemTime,
@@ -3111,10 +3111,12 @@ export class Workspace {
     )
       return this.runShell(command, options)
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    const stdin = callersOwn(options.stdin)
     const execution = new ShellExecution(
       (sink, signal, lineHandle) =>
         this.runShell(command, {
           ...options,
+          ...(stdin === undefined ? {} : { stdin }),
           stream: false,
           sink,
           signal,

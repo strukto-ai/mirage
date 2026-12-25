@@ -13,7 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FallbackStorage, asyncContextIsolatesTasks, createAsyncContext } from './async_context.ts'
+import {
+  FallbackStorage,
+  SERVING,
+  asyncContextIsolatesTasks,
+  callersOwn,
+  createAsyncContext,
+  serving,
+} from './async_context.ts'
 
 describe('the resolved storage on node', () => {
   it('isolates two overlapping runs, which is what the flag claims', async () => {
@@ -237,4 +244,40 @@ it('fallback captures retain all conservative gates, including duplicate binding
     expect(storage.getStore()).toBe('middle')
   })
   expect(storage.liveStores()).toEqual([])
+})
+
+describe('an iterator a caller handed over', () => {
+  async function* source(seen: unknown[]): AsyncGenerator<number> {
+    try {
+      seen.push(await Promise.resolve(SERVING.getStore()))
+      yield 1
+      yield 2
+    } finally {
+      seen.push(SERVING.getStore())
+    }
+  }
+
+  it.each<[string, (seen: unknown[]) => AsyncIterable<number>]>([
+    ['iterator', source],
+    ['iterable', (seen) => ({ [Symbol.asyncIterator]: () => source(seen) })],
+  ])('runs an %s as the caller, whoever pulls and closes it', async (_name, make) => {
+    const seen: unknown[] = []
+    const given = callersOwn(make(seen))
+    await serving(async () => {
+      for await (const part of given) {
+        seen.push(part, SERVING.getStore())
+        break
+      }
+    })
+    expect(seen).toEqual([false, 1, true, false])
+  })
+
+  it('passes on bytes, and what the workspace’s own code hands on', () => {
+    const bytes = new Uint8Array(1)
+    expect(callersOwn(bytes)).toBe(bytes)
+    const own = source([])
+    serving(() => {
+      expect(callersOwn(own)).toBe(own)
+    })
+  })
 })

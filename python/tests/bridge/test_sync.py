@@ -296,7 +296,7 @@ def test_what_runs_for_a_synchronous_caller_is_marked_as_serving():
     try:
         assert bridge.run(serving, "serving") is True
         assert run_async_from_sync(serving()) is True
-        assert SERVING.get() is False
+        assert SERVING.get() is None
     finally:
         bridge.shutdown()
 

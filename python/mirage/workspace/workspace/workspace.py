@@ -40,7 +40,13 @@ from typing import Any, BinaryIO, Literal, TypeVar, overload
 
 from pydantic import BaseModel
 
-from mirage.bridge.sync import SyncBridge, blocking, handed, serving
+from mirage.bridge.sync import (
+    SyncBridge,
+    blocking,
+    callers_own,
+    handed,
+    serving,
+)
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexConfig
@@ -4835,6 +4841,7 @@ class Workspace:
                 what it changes stays on that session.
         """
         self._sync_bridge.observe()
+        stdin = callers_own(stdin)
         if stream and sink is not None:
             raise ValueError("stream and sink are mutually exclusive")
         if not stream and (

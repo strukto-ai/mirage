@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from threading import Lock
 from typing import TypeVar
 
-from mirage.bridge.sync import SERVING
+from mirage.bridge.sync import SERVING, serving
 
 T = TypeVar("T")
 
@@ -66,18 +66,22 @@ _depth = 0
 def in_host_io() -> bool:
     """Whether the call is the workspace's own, so the entry points stay
     shut: a backend is serving an op, or the workspace is serving a
-    call."""
-    return _depth > 0 or SERVING.get()
+    call. An iterator the caller handed over is the caller's, even when a
+    backend's write is what pulls it."""
+    mark = SERVING.get()
+    return _depth > 0 if mark is None else mark
 
 
 @contextmanager
 def host_io() -> Iterator[None]:
-    """Run a backend call with patched `open`/`os` functions transparent."""
+    """Run a backend call with patched `open`/`os` functions transparent,
+    a call the caller's own iterator makes included (``callers_own``)."""
     global _depth
     with _lock:
         _depth += 1
     try:
-        yield
+        with serving():
+            yield
     finally:
         with _lock:
             _depth -= 1
