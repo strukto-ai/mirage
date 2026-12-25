@@ -58,7 +58,7 @@ import { formatRecords } from '../../utils/output.ts'
 import { concat, startsWith } from '../../../../utils/bytes.ts'
 import { stripSlash } from '../../../../utils/slash.ts'
 import { abortable, makeAbortError } from '../../../../utils/abort.ts'
-import { chunks } from '../../../../io/cooperative.ts'
+import { YieldBudget } from '../../../../io/yield_budget.ts'
 import { currentCaller, withCaller } from '../../../../context/session_context.ts'
 import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
 import { isFsError } from '../../../../errors/fs.ts'
@@ -157,8 +157,8 @@ function operandStats(
  * One run's output. Each message of the run is said ahead of the output that
  * follows it. `noted` is the diagnostics every run repeats as it starts, which
  * the search says once itself, and `say` says a message of the search's. `cut`
- * cuts the footer off the whole output, held until the run has ended. Mirrors
- * Python's `_in_place`.
+ * cuts the footer off the whole output, held until the run has ended, and
+ * `signal` stops what is then handed on. Mirrors Python's `_in_place`.
  */
 async function* inPlace(
   output: AsyncGenerator<Uint8Array>,
@@ -166,6 +166,7 @@ async function* inPlace(
   noted: Uint8Array,
   say: (message: Uint8Array) => void,
   cut?: (data: Uint8Array) => Uint8Array,
+  signal?: AbortSignal,
 ): AsyncGenerator<Uint8Array> {
   const held: [Channel, Uint8Array][] = []
   let at = 0
@@ -182,7 +183,10 @@ async function* inPlace(
     if (cut !== undefined) {
       const printed = held.filter(([channel]) => channel === Channel.STDOUT)
       let left = cut(concat(printed.map(([, data]) => data))).byteLength
+      const budget = new YieldBudget(signal)
       for (const [channel, data] of held) {
+        const pending = budget.run()
+        if (pending !== undefined) await pending
         at += 1
         if (channel === Channel.STDERR) hear(data)
         else if (left > 0) {
@@ -614,14 +618,15 @@ export async function runSearch(
         // A match in a binary file opens no group, and grep prints the
         // separator after it. A user command does not say.
         const groups = run instanceof GrepResult ? run : null
-        const output = operandOutput(name, scope.path, out, run, signal)
         const walked = scope.stat?.type === FileType.DIRECTORY
-        const pieces = footed
-          ? chunks(
-              inPlace(output, run, noted, say, (data) => cutFooter(data, rg, walked, totals)),
-              signal,
-            )
-          : inPlace(output, run, noted, say)
+        const pieces = inPlace(
+          operandOutput(name, scope.path, out, run, signal),
+          run,
+          noted,
+          say,
+          footed ? (data) => cutFooter(data, run, rg, walked, totals) : undefined,
+          signal,
+        )
         try {
           let first = true
           for await (const data of pieces) {
@@ -678,11 +683,19 @@ export async function runSearch(
 
 /**
  * One run's output with its --stats block or --json summary cut off and added
- * to `totals`. A run that walked a directory on
- * ripgrep's parallel searcher closed its last --heading group with a blank
- * line too; that line goes with its footer. Mirrors Python's `_cut_footer`.
+ * to `totals`. A run that failed before it keeps every line, whatever the last
+ * ones look like. A run that walked a directory on ripgrep's parallel searcher
+ * closed its last --heading group with a blank line too; that line goes with
+ * its footer. Mirrors Python's `_cut_footer`.
  */
-function cutFooter(data: Uint8Array, f: RgFlags, walked: boolean, totals: Totals): Uint8Array {
+function cutFooter(
+  data: Uint8Array,
+  run: IOResult,
+  f: RgFlags,
+  walked: boolean,
+  totals: Totals,
+): Uint8Array {
+  if (run instanceof RgResult && !run.footed) return data
   const summary = jsonSummary(f)
   const [head, part] = splitFooter(data, summary)
   if (part === null) return data
