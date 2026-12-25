@@ -9,6 +9,7 @@
 // PCRE2-exception; see licenses/third_party/pcre2.txt).
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 
@@ -127,9 +128,13 @@ pub(crate) struct Translated {
     /// `\G` ties a match to where the search began, so it cannot begin at a
     /// match of `hir`.
     pub(crate) tied: bool,
-    /// A search that moves on steps over a CRLF whole: PCRE2 does in CRLF
-    /// mode, unless the pattern names a CR or an LF.
+    /// A match could start inside a CRLF, which a search that moves on steps
+    /// over whole. PCRE2 does so in CRLF mode, except for a pattern that names
+    /// a CR or an LF and is tried elsewhere than where lines start.
     pub(crate) whole_crlf: bool,
+    /// A `\K` is in the pattern, so a match can start past where its attempt
+    /// began.
+    pub(crate) keeps: bool,
     /// The groups the pattern numbers, and the number of each named one.
     pub(crate) groups: usize,
     pub(crate) names: Vec<(String, usize)>,
@@ -243,6 +248,31 @@ impl Frame {
     }
 }
 
+/// What every way through a piece starts with.
+#[derive(Clone, PartialEq, Eq)]
+enum First {
+    /// Nothing yet: the piece opens or closes a group.
+    Nothing,
+    /// A `.`, which a `*` makes a line's start.
+    Dot,
+    /// Where a line starts: at `^`, or at `.*`, with the groups around those.
+    Line(Vec<usize>),
+    Other,
+}
+
+impl First {
+    /// What either of two branches starts with.
+    fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Line(mut groups), Self::Line(more)) => {
+                groups.extend(more);
+                Self::Line(groups)
+            }
+            _ => Self::Other,
+        }
+    }
+}
+
 /// One emitted item: its fancy-regex text, its regular approximation, and
 /// what it adds to `Translated::hir`.
 #[derive(Clone)]
@@ -250,6 +280,7 @@ struct Piece {
     text: String,
     regular: String,
     hir: Hir,
+    first: First,
 }
 
 impl Piece {
@@ -258,12 +289,17 @@ impl Piece {
             text: text.into(),
             regular: regular.into(),
             hir,
+            first: First::Other,
         }
     }
 
     /// A group's opener or closer, or the bar between two alternatives.
     fn mark(text: impl Into<String>, regular: impl Into<String>) -> Self {
-        Self::new(text, regular, Hir::empty())
+        Self::new(text, regular, Hir::empty()).starting(First::Nothing)
+    }
+
+    fn starting(self, first: First) -> Self {
+        Self { first, ..self }
     }
 
     fn assertion(text: impl Into<String>, hir: Hir) -> Self {
@@ -273,19 +309,47 @@ impl Piece {
 
 const BAR: &str = "|";
 
+/// An empty choice, which keeps fancy-regex 0.20.0 from rewriting a pattern it
+/// `misreads`.
+const APART: &str = "(?:|)";
+
+/// Whether fancy-regex 0.20.0 takes `X+Y?X+` for `X+(?:YX+)?`, which a single
+/// X matches: `next` is the second `X+`.
+fn misreads(branch: &[Hir], next: &Hir) -> bool {
+    let [.., first, optional] = branch else {
+        return false;
+    };
+    let repeats = |hir: &Hir, least: u32| match hir.kind() {
+        HirKind::Repetition(each) => each.min == least,
+        _ => false,
+    };
+    repeats(next, 1) && repeats(optional, 0) && first == next
+}
+
 fn join(pieces: impl IntoIterator<Item = Piece>) -> Piece {
     let mut out = Piece::mark("", "");
     let mut branches = vec![Vec::new()];
+    let mut firsts = vec![First::Nothing];
     for piece in pieces {
+        let branch = branches.last_mut().expect("a branch");
+        if misreads(branch, &piece.hir) {
+            out.text.push_str(APART);
+        }
         out.text.push_str(&piece.text);
         out.regular.push_str(&piece.regular);
         if piece.text == BAR {
             branches.push(Vec::new());
-        } else {
-            branches.last_mut().expect("a branch").push(piece.hir);
+            firsts.push(First::Nothing);
+            continue;
+        }
+        branch.push(piece.hir);
+        let first = firsts.last_mut().expect("a branch");
+        if *first == First::Nothing {
+            *first = piece.first;
         }
     }
     out.hir = Hir::alternation(branches.into_iter().map(Hir::concat).collect());
+    out.first = firsts.into_iter().reduce(First::or).expect("a branch");
     out
 }
 
@@ -356,6 +420,7 @@ struct Translator {
     bodies: Vec<(usize, Hir)>,
     exact: bool,
     tied: bool,
+    keeps: bool,
     /// The whole pattern folds outside the translation: sets still fold
     /// before they are negated, literals stay as written.
     folded: bool,
@@ -402,6 +467,8 @@ const LINE_START: &str = "(?:^|(?<=\\n)(?!\\z))";
 const LINE_START_CRLF: &str = "(?:^|(?<=[\\r\\n])(?!\\z))";
 const LINE_END: &str = "(?=\\n|\\z)";
 const LINE_END_CRLF: &str = "(?=[\\r\\n]|\\z)";
+/// Not inside a CRLF, unless the search began there.
+const OUTSIDE_CRLF: &str = "(?!(?<=\\r)(?!\\G)\\n)";
 
 fn parse_number(digits: &[char], radix: u32) -> u64 {
     digits.iter().fold(0u64, |acc, ch| {
@@ -438,6 +505,7 @@ impl Translator {
             bodies: Vec::new(),
             exact: true,
             tied: false,
+            keeps: false,
             folded: false,
             names_newline: false,
             wide: RefCell::default(),
@@ -495,11 +563,13 @@ impl Translator {
         if self.size >= LARGEST {
             return Err(self.fail(TOO_LARGE, Some(self.src.len())));
         }
-        let joined = join(self.out);
-        let whole_crlf = self.mode.crlf && !self.names_newline;
+        let joined = join(std::mem::take(&mut self.out));
+        let whole_crlf = self.mode.crlf
+            && starts_at_newline(&joined.hir)
+            && (!self.names_newline || self.goes_by_line(&joined));
         // `Look::StartLF` holds after a `\n` that ends the subject too.
         let exact = self.exact
-            && !(whole_crlf && starts_at_newline(&joined.hir))
+            && !whole_crlf
             && !at_edge(&joined.hir, true, |part| {
                 matches!(part.kind(), HirKind::Look(Look::StartLF))
             });
@@ -511,9 +581,21 @@ impl Translator {
             hir: joined.hir,
             tied: self.tied,
             whole_crlf,
+            keeps: self.keeps,
             groups: self.groups,
             names: self.names,
         })
+    }
+
+    /// Whether PCRE2 tries the pattern only where lines start: every way
+    /// through it starts with `^`, or with a `.*` that no back-reference
+    /// repeats, and it cannot look for one of two letters instead.
+    fn goes_by_line(&self, whole: &Piece) -> bool {
+        let First::Line(groups) = &whole.first else {
+            return false;
+        };
+        let repeated = |(number, _): &(usize, usize)| groups.contains(number);
+        !self.backrefs.iter().any(repeated) && !few_starts(&whole.hir, self.folded)
     }
 
     fn skip_space(&mut self) {
@@ -569,12 +651,12 @@ impl Translator {
             '\\' => self.escape(),
             '.' => {
                 self.pos += 1;
-                let cs = if self.flags.s {
-                    charset::all()
+                let (cs, first) = if self.flags.s {
+                    (charset::all(), First::Other)
                 } else {
-                    self.within_line()
+                    (self.within_line(), First::Dot)
                 };
-                let piece = self.class_piece(&cs);
+                let piece = self.class_piece(&cs).starting(first);
                 self.atom(piece, (1, Some(1)), Item::Type, 1);
                 Ok(())
             }
@@ -586,6 +668,8 @@ impl Translator {
                     (true, false) => (LINE_START, Some(Look::StartLF)),
                 };
                 self.assertion(text, look);
+                let piece = self.out.last_mut().expect("the assertion");
+                piece.first = First::Line(Vec::new());
                 Ok(())
             }
             '$' => {
@@ -625,7 +709,7 @@ impl Translator {
     }
 
     fn literals(&mut self, run: usize) {
-        let mut piece = Piece::mark("", "");
+        let mut piece = Piece::new("", "", Hir::empty());
         let mut bytes = Vec::new();
         let mut size = 0;
         for at in self.pos..self.pos + run {
@@ -1028,6 +1112,9 @@ impl Translator {
         let edge = frame.kind == Kind::Ahead && self.edge(&frame);
         self.out.push(closer);
         let mut whole = join(self.out.drain(frame.out_start..));
+        if frame.negative || !matches!(whole.first, First::Line(_)) {
+            whole.first = First::Other;
+        }
         self.exact &= frame.kind != Kind::Atomic;
         if let Some(group) = frame.group {
             self.bodies.push((group, whole.hir.clone()));
@@ -1180,10 +1267,21 @@ impl Translator {
         }
         (frame.low, frame.high) = add_width((frame.low, frame.high), (least, most));
         let regular = format!("{}{token}", body.regular);
-        let text = match suffix {
-            Some('+') => format!("(?>{}{token})", body.text),
-            Some('?') => format!("{}{token}?", body.text),
+        // What takes no text matches once or not at all, and fancy-regex
+        // repeats no look-around.
+        let lazy = suffix == Some('?');
+        let repeated = match (width.1, low, high) {
+            (Some(0), 0, Some(0)) => format!("(?:{}|){{0}}", body.text),
+            (Some(0), 0, _) if lazy => format!("(?:|{})", body.text),
+            (Some(0), 0, _) => format!("(?:{}|)", body.text),
+            (Some(0), ..) => body.text,
+            _ if lazy => format!("{}{token}?", body.text),
             _ => format!("{}{token}", body.text),
+        };
+        let text = if suffix == Some('+') {
+            format!("(?>{repeated})")
+        } else {
+            repeated
         };
         // PCRE2 leaves a loop at a turn that takes nothing, whichever way of
         // the body that was; a regular search tries the ways left first.
@@ -1192,10 +1290,19 @@ impl Translator {
         let hir = Hir::repetition(Repetition {
             min: low as u32,
             max: high.map(|high| high as u32),
-            greedy: suffix != Some('?'),
+            greedy: !lazy,
             sub: Box::new(body.hir),
         });
-        self.out.push(Piece::new(text, regular, hir));
+        let plain = self.stack.iter().all(|frame| frame.kind == Kind::Group);
+        let first = match body.first {
+            First::Line(groups) if low > 0 => First::Line(groups),
+            First::Dot if plain && low == 0 && high.is_none() => {
+                First::Line(self.stack.iter().filter_map(|frame| frame.group).collect())
+            }
+            _ => First::Other,
+        };
+        self.out
+            .push(Piece::new(text, regular, hir).starting(first));
         self.quantified = true;
         self.atom_width = (least, most);
         Ok(())
@@ -1322,7 +1429,8 @@ impl Translator {
             return Ok(());
         }
         if let Some(cs) = self.class_escape(ch)? {
-            let piece = self.class_piece(&cs);
+            let first = if ch == 'N' { First::Dot } else { First::Other };
+            let piece = self.class_piece(&cs).starting(first);
             let property = "pP".contains(ch) || self.mode.unicode && "dDsSwW".contains(ch);
             let every = "pP".contains(ch) && charset::all().minus(&cs).is_empty();
             let size = if property && !every { 3 } else { 1 };
@@ -1365,6 +1473,7 @@ impl Translator {
         {
             return Err(self.fail(KEEP_IN_LOOKAROUND, Some(self.src.len())));
         }
+        self.keeps = true;
         self.assertion("\\K", None);
         Ok(())
     }
@@ -1739,6 +1848,7 @@ impl Translator {
         }
         let mut cs = CharSet::default();
         let mut fixed = CharSet::default();
+        let mut named = Vec::new();
         let mut first = true;
         loop {
             if self.flags.xx {
@@ -1762,8 +1872,8 @@ impl Translator {
                     .map(|&c| u32::from(c))
                     .collect();
                 self.pos = end.map_or(self.src.len(), |end| end + 2);
-                text.iter().for_each(|&cp| self.name(cp));
                 cs = cs.union(&CharSet::chars(&text));
+                named.extend(text);
                 continue;
             }
             if self.starts_with(self.pos, "\\E") {
@@ -1786,7 +1896,7 @@ impl Translator {
                 }
                 Member::Char(low) => low,
             };
-            self.name(low);
+            named.push(low);
             if !ranged {
                 cs = cs.union(&CharSet::chars(&[low]));
                 continue;
@@ -1802,8 +1912,12 @@ impl Translator {
             if high < low {
                 return Err(self.fail(RANGE_ORDER, Some(self.pos - 1)));
             }
-            self.name(high);
+            named.push(high);
             cs = cs.union(&CharSet::of(&[(low, high)]));
+        }
+        // PCRE2 has no set for all but one letter, and does not look at which.
+        if !(negated && named.len() == 1 && fixed.is_empty()) {
+            named.into_iter().for_each(|cp| self.name(cp));
         }
         let cs = self.caseless(&cs).union(&fixed);
         Ok(if negated { cs.negate() } else { cs })
@@ -2027,6 +2141,61 @@ fn at_edge(hir: &Hir, end: bool, wanted: fn(&Hir) -> bool) -> bool {
     }
 }
 
+/// Whether every match of `hir` starts with one of two letters, a letter that
+/// `folds` being two.
+fn few_starts(hir: &Hir, folds: bool) -> bool {
+    let mut starts = BTreeSet::new();
+    let cased = |c: &&char| folds && (c.is_lowercase() || c.is_uppercase());
+    find_starts(hir, &mut starts) == Some(true)
+        && starts.len() + starts.iter().filter(cased).count() <= 2
+}
+
+/// Add the letters a match of `hir` starts with, and tell whether one always
+/// does. None past two, and for what PCRE2 looks no further into: a letter
+/// under `*`, or a group that can match nothing.
+fn find_starts(hir: &Hir, starts: &mut BTreeSet<char>) -> Option<bool> {
+    let always = match hir.kind() {
+        HirKind::Empty | HirKind::Look(_) => false,
+        HirKind::Literal(literal) => {
+            starts.insert(char::from(literal.0[0]));
+            true
+        }
+        HirKind::Class(Class::Unicode(class)) => {
+            starts.extend(class.iter().flat_map(|r| r.start()..=r.end()).take(3));
+            true
+        }
+        HirKind::Class(Class::Bytes(class)) => {
+            let bytes = class.iter().flat_map(|r| r.start()..=r.end());
+            starts.extend(bytes.take(3).map(char::from));
+            true
+        }
+        HirKind::Capture(capture) => find_starts(&capture.sub, starts)?,
+        HirKind::Repetition(repetition) => {
+            let sub = &repetition.sub;
+            let skipped = repetition.max == Some(1) || matches!(sub.kind(), HirKind::Class(_));
+            if !find_starts(sub, starts)? || repetition.min == 0 && !skipped {
+                return None;
+            }
+            repetition.min > 0
+        }
+        HirKind::Concat(each) => {
+            let mut always = false;
+            for part in each {
+                always = always || find_starts(part, starts)?;
+            }
+            always
+        }
+        HirKind::Alternation(each) => {
+            let mut always = true;
+            for part in each {
+                always &= find_starts(part, starts)?;
+            }
+            always
+        }
+    };
+    (starts.len() <= 2).then_some(always)
+}
+
 fn is_nullable(hir: &Hir) -> bool {
     hir.properties().minimum_len() == Some(0)
 }
@@ -2219,11 +2388,14 @@ pub(crate) fn translate(pattern: &[char], mode: Mode) -> Result<Translated, Pcre
 }
 
 /// The source fancy-regex compiles: the translation, folded throughout
-/// when it asks.
+/// when it asks. Where a match cannot say that its attempt began inside a
+/// CRLF, the pattern refuses to begin there.
 pub(crate) fn source(translated: &Translated, whole_line: bool) -> String {
     let fold = if translated.fold { "(?i)" } else { "" };
     if whole_line {
         format!("{fold}^(?:{})\\z", translated.source)
+    } else if translated.whole_crlf && translated.keeps {
+        format!("{fold}{OUTSIDE_CRLF}(?:{})", translated.source)
     } else {
         format!("{fold}{}", translated.source)
     }

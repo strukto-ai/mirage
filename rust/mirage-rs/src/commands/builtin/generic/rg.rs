@@ -5138,6 +5138,73 @@ mod tests {
         check_pcre2(lines, &json!({"crlf":true}), cases);
     }
 
+    /// The matches ripgrep 14.1.1 counts under -U --crlf, the same when the
+    /// first line is long enough for a search to look ahead.
+    #[test]
+    fn pcre2_steps_over_a_crlf_where_ripgrep_does() {
+        let counts = [
+            // An attempt counts from where it began, whatever `\K` lets go of.
+            (r"(?s:.)\K\s", 5),
+            (r"\s\K\sX", 1),
+            (r"\s\K\S", 1),
+            (r"\s\K\s", 4),
+            (r"\s\K\w b", 0),
+            (r"(?:\s\K|b)\s", 5),
+            (r"\r\K\n", 4),
+            // A set of all but one letter names none.
+            (r"\s\w", 1),
+            (r"\s[^\n]", 1),
+            (r"\s(?i)[^\n]", 1),
+            (r"\s(?=[^\n])", 1),
+            (r"\s[^\n\r]", 3),
+            (r"\s[^\nx]", 4),
+            (r"\s[\n]", 4),
+            // `^` and `.*` go from one line's start to the next.
+            (r"^\s*\n", 1),
+            (r"^.*\n", 0),
+            (r".*\n", 0),
+            (r".*?\n", 0),
+            (r".{0,}\n", 0),
+            (r"\N*\n", 0),
+            (r"(.*)\n", 0),
+            (r"(?=^)\s*\n", 1),
+            (r"(?:^\n|^\s)\w", 0),
+            (r"(?:^\s)+\n", 1),
+            (r"(?:^\s)?\n", 4),
+            (r"(|^)\s*\n", 3),
+            (r"(?!x)\s*\n", 3),
+            (r"(.*)\n\1", 4),
+            (r"(?>.*)\n", 4),
+            (r"(?=.*)\n", 4),
+            (r".{0,5}\n", 4),
+            (r"(?s).*\n", 1),
+            // Unless one of two letters starts every match.
+            (r"^\n", 4),
+            (r"^\r?\n", 4),
+            (r"^\r*\n", 1),
+            (r"^[ \t]*\n", 0),
+            (r"^(?:\n|X)", 5),
+            (r"^(?:\n|X|b)", 2),
+            (r"(?i)^(?:\n|X)", 1),
+            (r"(?i:^\n|^X)", 1),
+            (r"^\n|^\w", 3),
+        ];
+        for first in [1, 5000] {
+            let text = format!("{}\r\nX\r\n\r\nb b\r\n", "a".repeat(first));
+            for (pattern, count) in counts {
+                let config = json!({"patterns":[pattern],"engine":"pcre2","crlf":true,
+                                    "multiline":true,"count_matches":true});
+                let printed = if count == 0 {
+                    String::new()
+                } else {
+                    format!("{count}\r\n")
+                };
+                let (out, _, _) = run(text.as_bytes(), config);
+                assert_eq!(out, printed.as_bytes(), "{pattern} after {first}");
+            }
+        }
+    }
+
     #[test]
     fn pcre2_searches_across_nul_records_and_ends_no_line_at_the_end() {
         let cases = [

@@ -390,6 +390,46 @@
         "P",
         "F"
       ]
+    },
+    {
+      "id": "grep_f_names_a_file_by_its_bytes",
+      "seq": 28160061,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/gfn; ( cd /data/gfn; printf '[\\n' > p; ln -s p $'p\\xff'; { grep -f $'p\\xff' /data/a.txt; grep -E -f $'./p\\xff' /data/a.txt; grep -A $'1\\xff' hello /data/a.txt; } 2>&1 | od -An -tx1 )",
+      "expect": {
+        "exit": 0,
+        "stdout": " 67 72 65 70 3a 20 70 ff 3a 31 3a 20 49 6e 76 61\n 6c 69 64 20 72 65 67 75 6c 61 72 20 65 78 70 72\n 65 73 73 69 6f 6e 0a 67 72 65 70 3a 20 2e 2f 70\n ff 3a 31 3a 20 49 6e 76 61 6c 69 64 20 72 65 67\n 75 6c 61 72 20 65 78 70 72 65 73 73 69 6f 6e 0a\n 67 72 65 70 3a 20 31 ff 3a 20 69 6e 76 61 6c 69\n 64 20 63 6f 6e 74 65 78 74 20 6c 65 6e 67 74 68\n 20 61 72 67 75 6d 65 6e 74 0a\n",
+        "stderr": ""
+      },
+      "flags": [
+        "f",
+        "E",
+        "A"
+      ]
     }
   ]
 }

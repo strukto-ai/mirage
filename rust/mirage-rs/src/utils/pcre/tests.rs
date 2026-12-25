@@ -170,6 +170,28 @@ fn keep_of_an_unmatched_branch_is_skipped() {
     );
 }
 
+// What ripgrep 14.1.1 prints for `rg -oP` over "a ab a-b".
+#[test]
+fn repeats_match_as_they_are_written() {
+    let rows: &[(&str, &[&str])] = &[
+        // Each of two repeats takes a letter of its own.
+        (r"(?<!\S)\w+-?\w+(?!\S)", &["ab", "a-b"]),
+        (r"(?<!\S)(?:\w+)-{0,2}\w{1,}(?!\S)", &["ab", "a-b"]),
+        (r"(?<!\S)(?:\w+-?\w+)+(?!\S)", &["ab", "a-b"]),
+        (r"(?<!\S)\w+-?\w*(?!\S)", &["a", "ab", "a-b"]),
+        // What takes no text matches once or not at all.
+        (r"a(?:(?!\w))?", &["a", "a", "a"]),
+        (r"\w(?:$)*", &["a", "a", "b", "a", "b"]),
+        (r"b(?:(?!\w)){2}", &["b", "b"]),
+        (r"(?:(?=(a)))?\w\1?", &["a", "a", "b", "a", "b"]),
+        (r"a(?:\b)??b?", &["a", "ab", "a"]),
+        (r"b(?:\b){0}", &["b", "b"]),
+    ];
+    for &(pattern, want) in rows {
+        assert_eq!(only(pattern, "a ab a-b", true), want, "{pattern}");
+    }
+}
+
 #[test]
 fn groups_number_as_the_pattern_does() {
     let pcre = compile(r"a\K(b)(?<n>c)", Mode::default()).unwrap();

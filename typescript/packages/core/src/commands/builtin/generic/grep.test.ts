@@ -202,6 +202,12 @@ it.each([
     'grep: d: Is a directory\n',
     0,
   ],
+  [
+    "printf '[\\n' > $'p\\xff'; for o in -f$'p\\xff' -A$'1\\xff'; do grep $o x p 2>&1 | od -An -tx1 | head -n 1; done",
+    ' 67 72 65 70 3a 20 70 ff 3a 31 3a 20 49 6e 76 61\n 67 72 65 70 3a 20 31 ff 3a 20 69 6e 76 61 6c 69\n',
+    '',
+    0,
+  ],
 ])('answers %s as GNU grep does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

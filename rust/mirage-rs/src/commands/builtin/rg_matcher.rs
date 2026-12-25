@@ -1370,6 +1370,10 @@ impl Search {
                         self.phase = Phase::Done;
                         break;
                     }
+                    Step::Done(Some((start, _))) if self.steps_over(pcre, start) => {
+                        self.at = start + 1;
+                        continue;
+                    }
                     Step::Done(Some((start, _))) => from = start,
                 }
             }
@@ -1395,8 +1399,7 @@ impl Search {
                     break;
                 }
             };
-            if pcre.whole_crlf && start > self.at && self.haystack[start - 1..].starts_with(b"\r\n")
-            {
+            if !pcre.keeps && self.steps_over(pcre, start) {
                 self.at = start + 1;
                 continue;
             }
@@ -1416,6 +1419,12 @@ impl Search {
             }
         }
         matches!(self.phase, Phase::Done)
+    }
+
+    /// Whether a -P search begun at `self.at` steps over `at`, which is inside
+    /// a CRLF.
+    fn steps_over(&self, pcre: &Pcre, at: usize) -> bool {
+        pcre.whole_crlf && at > self.at && self.haystack[at - 1..].starts_with(b"\r\n")
     }
 
     /// Where the next match is looked for, after one from `start` to `end`.

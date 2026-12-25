@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { utf8Locale } from '../../../shell/bytes.ts'
+import { encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { isStdin, operandLabel } from '../utils/stream.ts'
 import { stdinStream, stdinStat } from '../utils/stream.ts'
 import { chunks } from '../../../io/cooperative.ts'
@@ -341,7 +341,7 @@ export async function grepGeneric(
   } catch (error) {
     if (!(error instanceof Error)) throw error
     const exitCode = error instanceof UsageError ? error.exitCode : 2
-    return [null, new IOResult({ exitCode, stderr: ENC.encode(error.message + '\n') })]
+    return [null, new IOResult({ exitCode, stderr: encodeText(error.message + '\n') })]
   }
   const inline = binding?.lookup === 'grouped' && !f.invert ? inlinePatterns(texts, fl) : null
   const resolution = await resolvePattern(name, texts, fl, stream)
@@ -350,7 +350,7 @@ export async function grepGeneric(
       null,
       new IOResult({
         exitCode: 2,
-        stderr: ENC.encode(resolution.error ?? `${GREP_NO_PATTERN}\n`),
+        stderr: encodeText(resolution.error ?? `${GREP_NO_PATTERN}\n`),
       }),
     ]
   const pattern = resolution.neverMatch ? null : resolution.pattern
@@ -376,7 +376,7 @@ export async function grepGeneric(
       : warnings
   } catch (error) {
     if (!(error instanceof UsageError)) throw error
-    return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(error.message + '\n') })]
+    return [null, new IOResult({ exitCode: 2, stderr: encodeText(error.message + '\n') })]
   }
   // The named operands grep searches are fetched together only once the
   // pattern has compiled, so a line grep refuses reads none of them.
