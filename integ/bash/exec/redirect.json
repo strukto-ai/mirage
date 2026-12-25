@@ -849,7 +849,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/xhold && cd /data/xhold && echo x > f; exec 5>&1; { exec 1< f; echo hi; echo rc=$? >&5; read l <&1; echo \"$l\" >&5; } 1>&-; rm -r /data/xhold",
+      "command": "mkdir -p /data/xhold && echo x > /data/xhold/f && cd /data/xhold; exec 5>&1; { exec 1< f; echo hi; echo rc=$? >&5; read l <&1; echo \"$l\" >&5; } 1>&-; rm -r /data/xhold",
       "expect": {
         "exit": 0,
         "stdout": "rc=1\nx\n",
