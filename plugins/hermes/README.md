@@ -73,12 +73,12 @@ A Hermes plugin may take keys only from the Hermes profile, so the plugin refuse
 
 These are not available:
 
-| Not available                                                                                                                                           | Because                                                                  |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| A `lancedb` uri on another cloud, such as `gs://` or `az://`                                                                                            | it signs in with that cloud's own login                                  |
-| A mount with a `refresh_token` or `client_secret`: Google (`gdrive`, `gmail` and the `gws` CLI), Box and Dropbox | Mirage would renew the OAuth token itself, which a Hermes plugin may not |
-| A `secrets:` block, or a key from `dotenv`, `1password` or `aws-sm`, in any `env:` block, including a session profile's                                 | it is a key store other than Hermes                                      |
-| A backend, CLI or runtime named by a `module:Class` reference, or one outside Mirage's own list                                                         | the plugin cannot vouch for what that code reads                         |
+| Not available                                                                                                           | Because                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| A `lancedb` uri on another cloud, such as `gs://` or `az://`                                                            | it signs in with that cloud's own login                                  |
+| A mount with a `refresh_token` or `client_secret`: Google (`gdrive`, `gmail` and the `gws` CLI), Box and Dropbox        | Mirage would renew the OAuth token itself, which a Hermes plugin may not |
+| A `secrets:` block, or a key from `dotenv`, `1password` or `aws-sm`, in any `env:` block, including a session profile's | it is a key store other than Hermes                                      |
+| A backend, CLI or runtime named by a `module:Class` reference, or one outside Mirage's own list                         | the plugin cannot vouch for what that code reads                         |
 
 A Google, Box or Dropbox mount works with a short-lived `access_token` until it expires.
 
