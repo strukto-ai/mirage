@@ -27,6 +27,9 @@ import { abortable } from '../utils/abort.ts'
 import { parent } from '../utils/path.ts'
 import { stripSlash } from '../utils/slash.ts'
 
+const ENC = new TextEncoder()
+const DEC = new TextDecoder()
+
 /**
  * The longest what a command was answered serves the rest of it, in seconds.
  * What is made of an answer is kept for the mount's bound from when it lands,
@@ -123,18 +126,16 @@ export class ResponseCache<K, V> {
 }
 
 /** What is kept for one command. */
-class Held<V> {
+class Held {
   /** Oldest first: when each expires, and the answer. */
-  readonly answers = new Map<string, { expires: number | null; value: V }>()
+  readonly answers = new Map<string, { expires: number | null; value: Uint8Array }>()
   /** Those a read has had since they were kept, oldest first. */
   readonly served = new Set<string>()
   size = 0
 
-  constructor(private readonly sizeOf: (value: V) => number) {}
-
-  keep(key: string, value: V, expires: number | null): void {
+  keep(key: string, value: Uint8Array, expires: number | null): void {
     this.answers.set(key, { expires, value })
-    this.size += this.sizeOf(value)
+    this.size += value.byteLength
   }
 
   /** Let one answer go. */
@@ -143,7 +144,19 @@ class Held<V> {
     if (kept === undefined) return
     this.answers.delete(key)
     this.served.delete(key)
-    this.size -= this.sizeOf(kept.value)
+    this.size -= kept.value.byteLength
+  }
+
+  /**
+   * Let answers go until the rest hold `most` bytes: those a read has had
+   * first, then the oldest.
+   */
+  shrink(most: number): void {
+    while (this.size > most) {
+      const [first] = this.served.size > 0 ? this.served : this.answers.keys()
+      if (first === undefined) return
+      this.drop(first)
+    }
   }
 }
 
@@ -155,9 +168,9 @@ class Held<V> {
  * nothing and every drop of its mount's own caches clears it, answers still on
  * their way included. Mirrors Python's `CommandCache`.
  */
-export abstract class CommandCache<V> extends ResponseCache<string, V> {
+export class CommandCache extends ResponseCache<string, Uint8Array> {
   protected override readonly longest = ANSWER_SECONDS
-  private held = new WeakMap<CommandKey, Held<V>>()
+  private held = new WeakMap<CommandKey, Held>()
 
   /**
    * @param maxItems the most answers kept for a command.
@@ -171,8 +184,6 @@ export abstract class CommandCache<V> extends ResponseCache<string, V> {
     super()
   }
 
-  protected abstract sizeOf(value: V): number
-
   override clear(): void {
     super.clear()
     this.held = new WeakMap()
@@ -182,22 +193,32 @@ export abstract class CommandCache<V> extends ResponseCache<string, V> {
     this.clear()
   }
 
-  /** What is kept for the running command, undefined where nothing is. */
-  protected ofCommand(): Held<V> | undefined {
+  /** The most bytes kept for a command, by the memory left now. */
+  private most(): number {
+    return Math.min(this.maxBytes, (memoryRoom() ?? Infinity) / MEMORY_SHARE)
+  }
+
+  /**
+   * What is kept for the running command, undefined where nothing is. Memory
+   * may have run low since, so it is held to the limit again.
+   */
+  protected ofCommand(): Held | undefined {
     const command = commandKey()
-    return command === null ? undefined : this.held.get(command)
+    const held = command === null ? undefined : this.held.get(command)
+    held?.shrink(this.most())
+    return held
   }
 
   /**
    * The answer that makes room for a newer one, the oldest; undefined where
    * the newer is not kept.
    */
-  protected yields(held: Held<V>): string | undefined {
+  protected yields(held: Held): string | undefined {
     const [oldest] = held.answers.keys()
     return oldest
   }
 
-  protected override kept(key: string): { value: V } | undefined {
+  protected override kept(key: string): { value: Uint8Array } | undefined {
     const kept = this.ofCommand()?.answers.get(key)
     if (kept === undefined || (kept.expires !== null && Date.now() >= kept.expires)) {
       return undefined
@@ -205,19 +226,19 @@ export abstract class CommandCache<V> extends ResponseCache<string, V> {
     return kept
   }
 
-  protected override keep(key: string, value: V): void {
+  protected override keep(key: string, value: Uint8Array): void {
     const command = commandKey()
     if (command === null || this.ttl === 0) return
     let held = this.held.get(command)
     if (held === undefined) {
-      held = new Held((each) => this.sizeOf(each))
+      held = new Held()
       this.held.set(command, held)
     }
     held.drop(key)
-    const size = this.sizeOf(value)
-    const most = Math.min(this.maxBytes, (memoryRoom() ?? Infinity) / MEMORY_SHARE)
-    while (size <= most) {
-      if (held.answers.size < this.maxItems && held.size + size <= most) {
+    const most = this.most()
+    held.shrink(most)
+    while (value.byteLength <= most) {
+      if (held.answers.size < this.maxItems && held.size + value.byteLength <= most) {
         held.keep(key, value, this.ttl === null ? null : Date.now() + this.ttl * 1000)
         return
       }
@@ -236,16 +257,12 @@ export abstract class CommandCache<V> extends ResponseCache<string, V> {
  * walk's window. A file that does not fit takes the place of those a read has
  * had, so a walk that reads as it lists never fills them.
  */
-export class ListingBodies extends CommandCache<Uint8Array> {
+export class ListingBodies extends CommandCache {
   constructor() {
     super(4096, 1 << 20)
   }
 
-  protected sizeOf(value: Uint8Array): number {
-    return value.byteLength
-  }
-
-  protected override yields(held: Held<Uint8Array>): string | undefined {
+  protected override yields(held: Held): string | undefined {
     const [oldest] = held.served
     return oldest
   }
@@ -299,7 +316,7 @@ export class ListingBodies extends CommandCache<Uint8Array> {
  * poll, a stat that checks a listing) asks too, and its answer takes the place
  * of the one kept. Mirrors Python's `CommandAnswers`.
  */
-export class CommandAnswers extends CommandCache<string> {
+export class CommandAnswers extends CommandCache {
   /** The questions of each command whose answers are on their way. */
   private asked = new WeakMap<CommandKey, Map<string, Promise<string>>>()
 
@@ -310,10 +327,6 @@ export class CommandAnswers extends CommandCache<string> {
   override clear(): void {
     super.clear()
     this.asked = new WeakMap()
-  }
-
-  protected sizeOf(value: string): number {
-    return value.length
   }
 
   /**
@@ -344,7 +357,7 @@ export class CommandAnswers extends CommandCache<string> {
       const signal = callerSignal()
       for (;;) {
         const kept = this.kept(key)
-        if (kept !== undefined) return decoded(kept.value)
+        if (kept !== undefined) return decoded(DEC.decode(kept.value))
         const asked = this.asked.get(command)?.get(key)
         if (asked === undefined) break
         try {
@@ -372,7 +385,7 @@ export class CommandAnswers extends CommandCache<string> {
       const answer = decoded(text)
       check(answer)
       // A change or a newer ask since then is not to be undone.
-      if (current()) this.keep(key, text)
+      if (current()) this.keep(key, ENC.encode(text))
       answered(text)
       return answer
     } catch (err) {

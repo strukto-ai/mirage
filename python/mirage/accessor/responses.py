@@ -140,15 +140,12 @@ class ResponseCache(Generic[K, V]):
         return None
 
 
-T = TypeVar("T", bytes, str)
-
-
-class _Held(Generic[T]):
+class _Held:
     """What is kept for one command."""
 
     def __init__(self) -> None:
         # Oldest first: when each expires, and the answer.
-        self.answers: dict[str, tuple[float | None, T]] = {}
+        self.answers: dict[str, tuple[float | None, bytes]] = {}
         # Those a read has had since they were kept, oldest first.
         self.served: dict[str, None] = {}
         self.size = 0
@@ -164,8 +161,18 @@ class _Held(Generic[T]):
         if kept is not None:
             self.size -= len(kept[1])
 
+    def shrink(self, most: int) -> None:
+        """Let answers go until the rest hold ``most`` bytes: those a read
+        has had first, then the oldest.
 
-class CommandCache(ResponseCache[str, T]):
+        Args:
+            most (int): the most bytes to keep.
+        """
+        while self.size > most:
+            self.drop(next(iter(self.served or self.answers)))
+
+
+class CommandCache(ResponseCache[str, bytes]):
     """Answers kept for the one command that fetched them, for
     ``_ANSWER_SECONDS`` at most, and let go once its output is drained
     (``CommandKey``).
@@ -186,9 +193,7 @@ class CommandCache(ResponseCache[str, T]):
         super().__init__()
         self._max_items = max_items
         self._max_bytes = max_bytes
-        self._held: WeakKeyDictionary[CommandKey, _Held[T]] = (
-            WeakKeyDictionary()
-        )
+        self._held: WeakKeyDictionary[CommandKey, _Held] = WeakKeyDictionary()
 
     def clear(self) -> None:
         super().clear()
@@ -197,21 +202,32 @@ class CommandCache(ResponseCache[str, T]):
     def changed(self, path: str | None, kind: FileChangeKind) -> None:
         self.clear()
 
-    def _of_command(self) -> _Held[T] | None:
-        """What is kept for the running command, None where nothing is."""
-        command = command_key()
-        return None if command is None else self._held.get(command)
+    def _most(self) -> int:
+        """The most bytes kept for a command, by the memory left now."""
+        room = memory_room()
+        if room is None:
+            return self._max_bytes
+        return min(self._max_bytes, room // MEMORY_SHARE)
 
-    def _yields(self, held: _Held[T]) -> str | None:
+    def _of_command(self) -> _Held | None:
+        """What is kept for the running command, None where nothing is.
+        Memory may have run low since, so it is held to the limit again."""
+        command = command_key()
+        held = None if command is None else self._held.get(command)
+        if held is not None:
+            held.shrink(self._most())
+        return held
+
+    def _yields(self, held: _Held) -> str | None:
         """The answer that makes room for a newer one, the oldest; None
         where the newer is not kept.
 
         Args:
-            held (_Held[T]): what is kept for the command.
+            held (_Held): what is kept for the command.
         """
         return next(iter(held.answers), None)
 
-    def _kept(self, key: str) -> tuple[float | None, T] | None:
+    def _kept(self, key: str) -> tuple[float | None, bytes] | None:
         held = self._of_command()
         kept = None if held is None else held.answers.get(key)
         if kept is None or (
@@ -220,7 +236,7 @@ class CommandCache(ResponseCache[str, T]):
             return None
         return kept
 
-    def _keep(self, key: str, value: T) -> None:
+    def _keep(self, key: str, value: bytes) -> None:
         command = command_key()
         if command is None or self._ttl == 0:
             return
@@ -228,12 +244,8 @@ class CommandCache(ResponseCache[str, T]):
         if held is None:
             held = self._held[command] = _Held()
         held.drop(key)
-        room = memory_room()
-        most = (
-            self._max_bytes
-            if room is None
-            else min(self._max_bytes, room // MEMORY_SHARE)
-        )
+        most = self._most()
+        held.shrink(most)
         while len(value) <= most:
             if (
                 len(held.answers) < self._max_items
@@ -251,7 +263,7 @@ class CommandCache(ResponseCache[str, T]):
             held.drop(oldest)
 
 
-class ListingBodies(CommandCache[bytes]):
+class ListingBodies(CommandCache):
     """Files already rendered to size a listing, for the reads of the
     command that listed them.
 
@@ -264,7 +276,7 @@ class ListingBodies(CommandCache[bytes]):
     def __init__(self) -> None:
         super().__init__(max_items=4096, max_bytes=1 << 20)
 
-    def _yields(self, held: _Held[bytes]) -> str | None:
+    def _yields(self, held: _Held) -> str | None:
         return next(iter(held.served), None)
 
     def collector(self) -> Callable[[str, bytes], None]:
@@ -302,7 +314,7 @@ class ListingBodies(CommandCache[bytes]):
         return kept[1]
 
 
-class CommandAnswers(CommandCache[str]):
+class CommandAnswers(CommandCache):
     """What the running command has already asked its service, so it asks
     each question once: a search and the listing after it, or a listing
     and the reads of its files, often send the same request. One asked
@@ -383,7 +395,7 @@ class CommandAnswers(CommandCache[str]):
             mine.set_result(text)
             # A change or a newer ask since then is not to be undone.
             if self._asked.get((command, key)) is mine:
-                self._keep(key, text)
+                self._keep(key, text.encode())
             return answer
         finally:
             if self._asked.get((command, key)) is mine:
@@ -402,11 +414,11 @@ class CommandAnswers(CommandCache[str]):
             self.clear()
 
 
-def _decoded(text: str) -> Any:
+def _decoded(text: str | bytes) -> Any:
     """What a JSON answer says, None for an empty one.
 
     Args:
-        text (str): the answer's body.
+        text (str | bytes): the answer's body, UTF-8 where it was kept.
     """
     return json.loads(text) if text else None
 
