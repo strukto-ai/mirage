@@ -773,7 +773,7 @@ class CodexChannel:
             ws = runner.ws
             session = ws.get_session(self._session_id).fork()
             session.job_output = JobOutput(
-                session.job_output or session.tty.jobs
+                session.job_output or session.tty.jobs, session.terminal
             )
             stdin: ByteSource = b"" if proc.stdin is None else proc.stdin
             async with await ws.shell(

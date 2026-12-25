@@ -19,7 +19,8 @@ import { OutputStream } from '../io/stream.ts'
 import { DeviceInput, DirectoryInput } from '../io/types.ts'
 import type { ByteSource, FstatFn, OpenedStat } from '../io/types.ts'
 import {
-  DESCRIPTOR_FOLDER,
+  DESCRIPTOR_FOLDER_LINK,
+  DESCRIPTOR_FOLDER_TARGET,
   DESCRIPTOR_PATHS,
   FD_BOTH,
   FD_CLOSE,
@@ -27,7 +28,13 @@ import {
   FD_STDOUT,
 } from './constants.ts'
 import { SharedInput } from '../io/async_line_iterator.ts'
-import { type Channel, JobConsole, type OwnedStream, Terminal } from './console/index.ts'
+import {
+  type Channel,
+  JobConsole,
+  type OwnedStream,
+  type StreamOwner,
+  Terminal,
+} from './console/index.ts'
 import { PathSpec } from '../types.ts'
 import { Redirect, RedirectKind } from './types.ts'
 import { encodeText } from './bytes.ts'
@@ -58,15 +65,18 @@ export function unsupportedDescriptor(redirects: readonly Redirect[]): number | 
 
 /**
  * The descriptor a path names, null for any other path: a standard one by its
- * name (`/dev/stderr`), or `/dev/fd/N`, always for 0 to 2 and past them only
- * while the shell holds N open, so the pipe a process substitution puts there
- * stays the path it is. Mirrors Python's `descriptor_of`.
+ * name (`/dev/stderr`), or `/dev/fd/N` and `/proc/self/fd/N`, always for 0 to 2
+ * and past them only while the shell holds N open, so the pipe a process
+ * substitution puts there stays the path it is. Mirrors Python's
+ * `descriptor_of`.
  */
 export function descriptorOf(path: string, isOpen: (fd: number) => boolean): number | null {
   const named = Object.hasOwn(DESCRIPTOR_PATHS, path) ? DESCRIPTOR_PATHS[path] : undefined
   if (named !== undefined) return named
-  if (!path.startsWith(DESCRIPTOR_FOLDER)) return null
-  const digits = path.slice(DESCRIPTOR_FOLDER.length)
+  const slash = path.lastIndexOf('/')
+  const folder = path.slice(0, slash)
+  if (folder !== DESCRIPTOR_FOLDER_LINK && folder !== DESCRIPTOR_FOLDER_TARGET) return null
+  const digits = path.slice(slash + 1)
   if (!/^[0-9]{1,9}$/.test(digits)) return null
   const fd = Number(digits)
   return fd <= FD_STDERR || isOpen(fd) ? fd : null
@@ -220,22 +230,17 @@ export class FileInput extends SharedInput {
 }
 
 /**
- * Who a stream a level was given belongs to: a redirect level's recorder,
- * or a session, whose own line its terminal streams are. Mirrors Python's
- * StreamOwner.
- */
-export type StreamOwner = symbol
-
-/**
  * The stdout or stderr a level was given rather than opened. A descriptor
  * copied from it (`3>&1`, `exec 3>&1`) keeps naming it after the level
  * rebinds its own (`3>&1 >f`), as bash's copy keeps the open file
- * description. Mirrors Python's Inherited.
+ * description. `origin` is the stream of a shell that a redirect's own was as
+ * it began. Mirrors Python's Inherited.
  */
 export class Inherited {
   constructor(
     readonly owner: StreamOwner,
     readonly channel: Channel,
+    readonly origin: Inherited | null = null,
   ) {}
 }
 
@@ -266,7 +271,7 @@ export class Recorder extends JobConsole {
   get busy(): boolean {
     return this.pending > 0 || this.chunks.length > 0
   }
-  private async record(key: Channel | Inherited, data: Uint8Array): Promise<void> {
+  protected async record(key: Channel | Inherited, data: Uint8Array): Promise<void> {
     this.pending++
     const before = this.writing
     let done = (): void => undefined
@@ -331,13 +336,20 @@ export class Recorder extends JobConsole {
 }
 
 /**
- * Send bytes written to a stream another level owns toward it: up through
- * the sink, or the enclosing level's recorder when the level returns its
- * output as a value or writes to a terminal of its own (a line's, a
- * substitution's), which owns no stream above it. A console that keeps no
- * streams takes them on their channel. False when there is nowhere above.
- * `enclosing` is the enclosing level's recorder, its caller's. Mirrors
- * Python's deliver.
+ * The console a level's writes to a stream above it go on to: its sink, or
+ * the enclosing level's recorder when the level returns its output as a value
+ * or writes to a terminal of its own (a line's, a substitution's), which owns
+ * no stream above it. `enclosing` is that recorder, its caller's. Mirrors
+ * Python's beyond.
+ */
+export function beyond(sink: JobConsole | null, enclosing: JobConsole | null): JobConsole | null {
+  return sink !== null && !(sink instanceof Terminal) ? sink : enclosing
+}
+
+/**
+ * Send bytes written to a stream another level owns toward it (`beyond`). A
+ * console that keeps no streams takes them on their channel. False when there
+ * is nowhere above. Mirrors Python's deliver.
  */
 export async function deliver(
   sink: JobConsole | null,
@@ -345,7 +357,7 @@ export async function deliver(
   data: ByteSource,
   enclosing: JobConsole | null,
 ): Promise<boolean> {
-  const target = sink !== null && !(sink instanceof Terminal) ? sink : enclosing
+  const target = beyond(sink, enclosing)
   if (target === null) return false
   for await (const part of chunks(data)) await target.emitTo(stream, part)
   return true
@@ -357,4 +369,42 @@ export interface Descriptor {
   readonly source: SharedInput | null
   readonly file: FileDescription | null
   readonly stream?: Inherited | null
+}
+
+/** The files a level's descriptors write, which an op of the line may reach (`Caller.streamed`). */
+export interface OpenFiles {
+  /** The open file descriptions, one of them maybe twice. */
+  descriptions(): Iterable<FileDescription>
+  /** Commit what went into a file, for an op that reaches it: one of `descriptions`, or any other. */
+  hold(file: FileDescription): Promise<void>
+}
+
+/**
+ * A descriptor a running redirect took over, which it puts back as it ends.
+ * Mirrors Python's Shadowed.
+ */
+export interface Shadowed {
+  /**
+   * The stream it writes, which stays open meanwhile, as bash keeps a copy;
+   * null when it writes none, or the shell ends with the redirect, which keeps
+   * none.
+   */
+  readonly held: Inherited | null
+  /** Where an `exec` had moved it (`SessionState.moved`). */
+  readonly moved: Descriptor | null
+  /** What the redirect points it at. */
+  readonly given: Descriptor
+}
+
+/** A redirect a shell runs a command under. Mirrors Python's Level. */
+export interface Level {
+  /** The descriptors it took over. */
+  readonly shadowed: ReadonlyMap<number, Shadowed>
+  /**
+   * Where an `exec` had stdout and stderr (`SessionState.moved`) as its
+   * command began.
+   */
+  readonly began: ReadonlyMap<number, Descriptor | null>
+  /** The shell's descriptors as it found them. */
+  readonly before: ReadonlyMap<number, Descriptor>
 }

@@ -20,9 +20,12 @@ import { closeQuietly, OutputStream } from '../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../io/types.ts'
 import { FileDescription } from '../../shell/descriptors.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
-import { FileStat, FileType, PathSpec } from '../../types.ts'
+import { enoent } from '../../errors/fs.ts'
+import { FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
+import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SessionState } from '../session/session.ts'
-import { createFile, openedStat, writeDescription } from './create.ts'
+import { Workspace } from '../workspace/workspace.ts'
+import { createFile, FileWriters, openedStat, writeDescription } from './create.ts'
 
 const SCOPE = new PathSpec({ virtual: '/data/f', directory: '/data/', vfsPath: '' })
 
@@ -335,4 +338,239 @@ describe('openedStat', () => {
     expect(await fstat.size()).toBeNull()
     expect(asked).toEqual([])
   })
+})
+
+it('sends a write that waited past the end straight to its file', async () => {
+  // A write still waiting for its turn as the level lets its files go does not
+  // claim one: nothing would let that go again.
+  const dispatch = new FakeDispatch(true)
+  const file = new FileDescription(SCOPE, true)
+  const files = new FileWriters(dispatch.fn, new SessionState({ sessionId: 't' }))
+  let release = (): void => undefined
+  file.writing = new Promise((resolve) => (release = resolve))
+  const late = files.write(file, new TextEncoder().encode('late\n'))
+  await files.finish()
+  release()
+  await late
+  expect(file.emit).toBeNull()
+  expect(files.busy).toBe(false)
+  expect(dispatch.calls.map(([op]) => op)).toEqual(['append'])
+})
+
+it('goes on into its file with a job that outlives the statement', async () => {
+  // What the job writes joins the stream the statement has open on the file,
+  // and goes straight into the file once the statement has ended.
+  const landed: string[] = []
+  const dispatch: DispatchFn = async (op, _path, args) => {
+    if (op === 'append')
+      landed.push(new TextDecoder().decode(await materialize((args as [ByteSource])[0])))
+    return [null, new IOResult()]
+  }
+  const encode = (text: string): Uint8Array => new TextEncoder().encode(text)
+  let joined = (): void => undefined
+  let over = (): void => undefined
+  const half = new Promise<void>((resolve) => (joined = resolve))
+  const ended = new Promise<void>((resolve) => (over = resolve))
+  async function* output(): AsyncGenerator<Uint8Array> {
+    yield encode('one\n')
+    joined()
+    await ended
+    yield encode('two\n')
+  }
+  const session = new SessionState({ sessionId: 't' })
+  const file = new FileDescription(SCOPE, true)
+  const files = new FileWriters(dispatch, session)
+  await files.write(file, encode('statement\n'))
+  const job = writeDescription(dispatch, session, file, output())
+  await half
+  await files.finish()
+  over()
+  await job
+  expect(landed).toEqual(['statement\none\n', 'two\n'])
+})
+
+it('waits for a commit under way as it keeps what was written', async () => {
+  // A command stopped as an op of the line commits its file (`{ echo a; wc -l
+  // < f; } > f`) no longer waits for it; the statement it leaves does. Mirrors
+  // python's test_a_cancel_waits_for_what_a_commit_has_taken.
+  const landed: string[] = []
+  let entered = (): void => undefined
+  let go = (): void => undefined
+  const writing = new Promise<void>((resolve) => (entered = resolve))
+  const gate = new Promise<void>((resolve) => (go = resolve))
+  const dispatch: DispatchFn = async (op, _path, args) => {
+    if (op === 'append') {
+      entered()
+      await gate
+      landed.push(new TextDecoder().decode(await materialize((args as [ByteSource])[0])))
+    }
+    return [null, new IOResult()]
+  }
+  const file = new FileDescription(SCOPE, true)
+  const files = new FileWriters(dispatch, new SessionState({ sessionId: 't' }))
+  files.open(file)
+  await files.write(file, new TextEncoder().encode('taken\n'))
+  const held = files.hold(file)
+  await writing
+  const kept = files.keep().then(() => [...landed])
+  go()
+  expect(await kept).toEqual(['taken\n'])
+  await held
+})
+
+it.each([enoent('/data/f'), new Error('no answer')])(
+  'leaves a descriptor where it was when its store has no size: %s',
+  async (unsized) => {
+    // A long write that fails, and the look at where it stopped does too: the
+    // write's own error is told, and a later one goes on from where it began,
+    // not over the start of the file.
+    const file = new FileDescription(SCOPE)
+    file.offset = 4
+    const cut = new Error('cut off')
+    let fail = (): void => undefined
+    let over = false
+    const failed = new Promise<void>((resolve) => (fail = resolve))
+    const dispatch: DispatchFn = async (op, _path, args) => {
+      if (op === 'append') {
+        await (args as [AsyncIterable<Uint8Array>])[0][Symbol.asyncIterator]().next()
+        over = true
+        fail()
+        throw cut
+      }
+      if (op === 'stat' && over) throw unsized
+      return [new FileStat({ name: 'f', size: 4, type: FileType.FILE }), new IOResult()]
+    }
+    const files = new FileWriters(dispatch, new SessionState({ sessionId: 't' }))
+    await files.write(file, new TextEncoder().encode('one\n'))
+    await failed
+    await files.write(file, new TextEncoder().encode('two\n'))
+    await files.finish()
+    expect(files.failure).toEqual([file, cut])
+    expect(file.offset).toBe(4)
+  },
+)
+
+// Mirage's own words, for a mount that is full: what a redirect onto the file
+// says. The descriptor stays where the store stopped, so what fits still lands.
+it.each([
+  ['exec 3>&1 > f; head -c 200 /dev/zero; echo rc=$? >&3; echo on >&3', 'rc=1\non\n'],
+  [
+    'exec 3> f; head -c 200 /dev/zero >&3; echo rc=$?; echo on >&3; echo rc=$?; cat f',
+    'rc=1\nrc=0\non\n',
+  ],
+  [
+    'exec 3> f; echo a >&3; head -c 200 /dev/zero >&3; echo rc=$?; echo on >&3; cat f',
+    'rc=1\na\non\n',
+  ],
+  [
+    'exec 3>> f; echo a >&3; head -c 200 /dev/zero >&3; echo rc=$?; echo on >&3; cat f',
+    'rc=1\na\non\n',
+  ],
+  ['exec 3<> f; head -c 200 /dev/zero >&3; echo rc=$?; echo on >&3; cat f', 'rc=1\non\n'],
+])('fails the statement alone when a file takes no more: %s', async (line, said) => {
+  const ws = new Workspace({ '/data': new RAMVFS({ capacity: 100 }) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    expect([io.stdoutText, io.stderrText]).toEqual([said, 'bash: line 1: f: Disk quota exceeded\n'])
+  } finally {
+    await ws.close()
+  }
+})
+
+// A file an `exec` or a redirect has open takes each write as it is made,
+// so the line's own commands, and a reader beside it, find it there.
+// Outputs from bash 5.2 (debian:stable-slim); mirrors python's test_a_file_takes_each_write_as_it_is_made.
+describe('a file takes each write as it is made', () => {
+  it.each<[string, string, string, number]>([
+    [
+      '( exec > f; for i in 1 2; do echo $i; until [ -e go ]; do sleep .01; done; done ) & until [ -s f ]; do sleep .01; done; cat f; touch go; wait; cat f',
+      '1\n1\n2\n',
+      '',
+      0,
+    ],
+    [
+      '( exec > f; for i in 1 2 3; do echo $i; if [ $i = 2 ]; then touch up; sleep 100; fi; done ) & until [ -e up ]; do sleep .01; done; kill $!; wait 2> /dev/null; cat f',
+      '1\n2\n',
+      '',
+      0,
+    ],
+    ['exec 3>&1 > f; { echo a; wc -c < f >&3; echo b; }; cat f >&3', '2\na\nb\n', '', 0],
+    [
+      'exec 3>&1 > f; { echo a; mv f g; echo b; }; cat g >&3; ls f >&3 2> /dev/null || echo gone >&3',
+      'a\nb\ngone\n',
+      '',
+      0,
+    ],
+    ["exec 3>&1 > f; { echo aa; : > f; echo b; }; tr '\\0' . < f >&3", '...b\n', '', 0],
+    [
+      'exec 3>&1 > f; { echo a; rm f; echo b; }; ls f >&3 2> /dev/null || echo gone >&3',
+      'gone\n',
+      '',
+      0,
+    ],
+    ['exec 3>&1 > f; { echo a; echo c >> f; echo b; }; cat f >&3', 'a\nb\n', '', 0],
+    ['exec 3>&1 >> f; { echo a; echo c >> f; echo b; }; cat f >&3', 'a\nc\nb\n', '', 0],
+    [
+      'exec 3>&1 > f 2>&1; { echo a; echo e >&2; tail -n 1 f >&3; echo b; }; cat f >&3',
+      'e\na\ne\nb\n',
+      '',
+      0,
+    ],
+    ['exec 3> f; { echo a; echo b >&3; wc -c < f >&2; echo c; } >&3; cat f', 'a\nb\nc\n', '4\n', 0],
+    [
+      'exec 3> f; for i in 1 2; do echo $i; tail -n 1 f >&2; done >&3; cat f',
+      '1\n2\n',
+      '1\n2\n',
+      0,
+    ],
+    [
+      '( exec 3> f; { echo a; until [ -e go ]; do sleep .01; done; } >&3 ) & until [ -s f ]; do sleep .01; done; cat f; touch go; wait',
+      'a\n',
+      '',
+      0,
+    ],
+    [
+      'exec 3>&1 > >(while read l; do echo "$l" > got; done); { echo a; until [ -e got ]; do sleep .01; done; cat got >&3; }',
+      'a\n',
+      '',
+      0,
+    ],
+    ['{ echo a >&2; cat f; echo b >&2; } 2> f; cat f', 'a\na\nb\n', '', 0],
+    [
+      '{ echo a >&2; mv f g; echo b >&2; } 2> f; cat g; ls f 2> /dev/null || echo gone',
+      'a\nb\ngone\n',
+      '',
+      0,
+    ],
+    ['{ echo a; echo e >&2; cat g; echo b; } > f 2> g; cat f g', 'a\ne\nb\ne\n', '', 0],
+    ['for i in 1 2; do echo $i >&2; cat f; done 2> f', '1\n1\n2\n', '', 0],
+    ['{ echo a >&2; { echo b >&2; } 2>> f; echo c >&2; } 2> f; cat f', 'a\nc\n', '', 0],
+    ['{ echo a >&2; exec 2> g; echo b >&2; cat f; } 2> f; cat f g', 'a\na\nb\n', '', 0],
+    [
+      '{ { until [ -e go ]; do sleep .01; done; echo late >&2; } & echo now >&2; } 2> f; cat f; touch go; wait; cat f',
+      'now\nnow\nlate\n',
+      '',
+      0,
+    ],
+    [
+      '{ echo a >&2; until [ -e go ]; do sleep .01; done; } 2> f & until [ -s f ]; do sleep .01; done; cat f; touch go; wait',
+      'a\n',
+      '',
+      0,
+    ],
+  ])(
+    '%s',
+    async (line, stdout, stderr, status) => {
+      const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+      try {
+        await ws.shell('cd /data')
+        const io = await ws.shell(line)
+        expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([stdout, stderr, status])
+      } finally {
+        await ws.close()
+      }
+    },
+    10_000,
+  )
 })

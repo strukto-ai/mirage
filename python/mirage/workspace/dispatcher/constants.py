@@ -137,6 +137,12 @@ COPY_OPS = call_names(_VFS_CALLS, effects={Effect.COPY})
 # judged as a write, and on the mount that serves the path.
 DESTINATION_OPS = frozenset({"rename"}) | COPY_OPS
 
+# Ops that open what a name leads to, through a descriptor's own name
+# (``/dev/stderr``) to what the descriptor has open.
+OPENING_OPS = frozenset(
+    {"read", "write", "append", "pwrite", "truncate", "stat"}
+)
+
 # Ops that take a name, and every name below it, from the file there: a
 # redirect writing that file follows a rename and loses it to a removal.
 UNLINKING_OPS = call_names(_VFS_CALLS, effects={Effect.REMOVE, Effect.RENAME})

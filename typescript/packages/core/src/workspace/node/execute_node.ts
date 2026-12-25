@@ -76,7 +76,7 @@ import { concat } from '../../utils/bytes.ts'
 import { childContext, type EvaluationContext } from '../evaluation.ts'
 import { LineHandle } from '../../execution/line/handle.ts'
 import { aliasMark, aliasView } from '../executor/builtins/alias/index.ts'
-import { installExecRedirects } from '../executor/builtins/exec/index.ts'
+import { installExecRedirects, shareHolds } from '../executor/builtins/exec/index.ts'
 import { handleTest, handleUnset } from '../executor/builtins/index.ts'
 import { brokenPipe } from '../executor/broken_pipe.ts'
 import { fail, isValidName, result } from '../executor/builtins/shared.ts'
@@ -96,8 +96,15 @@ import {
   LoopSignal,
   type CommandAdmit,
 } from '../executor/control.ts'
-import { drained, reportJobs, reportReaped, startShell, tell } from '../executor/background.ts'
-import { handleConnection, handlePipe, handleSubshell } from '../executor/pipes.ts'
+import {
+  drained,
+  inPlace,
+  reportJobs,
+  reportReaped,
+  startShell,
+  tell,
+} from '../executor/background.ts'
+import { forkedStatement, handleConnection, handlePipe, handleSubshell } from '../executor/pipes.ts'
 import { handleRedirect } from '../executor/redirect.ts'
 import {
   assignmentStatus,
@@ -328,6 +335,7 @@ async function runPipeline(
       stages.commands,
       stages.stderrFlags,
       context,
+      deps.dispatch,
       stdin,
       callStack,
       deps.signal,
@@ -701,12 +709,21 @@ export async function executeNode(
         ...(lineHandle !== undefined ? { lineHandle } : {}),
         ...opts,
       })
+    const run = (sink?: JobConsole): Promise<RedirectResult> =>
+      executeNode(
+        sink === undefined ? deps : withOpts(deps, { sink }),
+        node,
+        context,
+        stdin,
+        callStack,
+        ownDiagnostics,
+      )
     return endShell(
       executeFn,
       session,
       stdin,
       callStack,
-      executeNode(deps, node, context, stdin, callStack, ownDiagnostics),
+      deps.sink === undefined ? run() : forkedStatement(run, session, deps.dispatch, deps.sink),
     )
   }
   const lineHandle =
@@ -719,6 +736,7 @@ export async function executeNode(
     context,
     deps.registry,
     deps.jobTable,
+    deps.dispatch,
     deps.signal,
     deps.sink,
   )
@@ -978,12 +996,13 @@ async function forkSubshell(
     }
     return subshellRan[1].exitCode
   }
+  if (session.holds.length > 0 && inPlace(node, session)) shareHolds(session, child.session)
   const owner = currentCaller().process
   if (context.frame.shell === null && owner !== null) {
     // The whole of what its runner runs (`( sleep 3; echo x ) &`) is the
     // runner itself, as bash forks a job's subshell once: it keeps the INT
     // its job ignores, and the captures it holds.
-    child.session.holds = session.holds
+    shareHolds(session, child.session)
     forked(owner)
     const code = await run()
     return subshellRan ?? result(getText(node), { exitCode: code })
@@ -1412,10 +1431,12 @@ async function executeNodeBody(
 
   if (kind === NodeKind.COMMAND) {
     const expanded: ExpandedWords = { words: null }
+    let made: ExecutionNode | null = null
     try {
       const ran = await commandScope(() =>
         executeCommand(called, recurse, node, context, stdin, callStack, expanded),
       )
+      made = ran[2]
       return sink === undefined ? ran : await drained(sink, ...ran)
     } catch (err) {
       // SIGPIPE ends a program alone; a builtin or a function writes as the
@@ -1426,6 +1447,7 @@ async function executeNodeBody(
       // the shell's); a command that never expanded (an alias) leaves it to
       // its caller.
       if (!(err instanceof PipeClosed) || expanded.words === null) throw err
+      const said = made?.stderr ?? new Uint8Array()
       const program = forks(node, session, expanded.words)
       const broken = brokenPipe(expanded.words, session, program)
       if (broken === null) {
@@ -1440,14 +1462,18 @@ async function executeNodeBody(
         return [
           null,
           new IOResult({ exitCode: SIGPIPE_STATUS }),
-          new ExecutionNode({ command: getText(node), exitCode: SIGPIPE_STATUS }),
+          new ExecutionNode({ command: getText(node), exitCode: SIGPIPE_STATUS, stderr: said }),
         ]
       }
       const [stderr, status] = broken
       const failed: [ByteSource | null, IOResult, ExecutionNode] = [
         null,
         new IOResult({ exitCode: status, stderr: stderr.byteLength > 0 ? stderr : null }),
-        new ExecutionNode({ command: getText(node), exitCode: status }),
+        new ExecutionNode({
+          command: getText(node),
+          exitCode: status,
+          stderr: concat([said, stderr]),
+        }),
       ]
       if (sink === undefined) return failed
       try {

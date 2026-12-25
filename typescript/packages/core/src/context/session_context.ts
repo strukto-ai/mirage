@@ -30,11 +30,12 @@ import { fromUnits, units } from '../rs/document.ts'
 import { visibilityMatcher } from '../rs/policy.ts'
 import { shellVoice, useVoice } from '../shell/voice.ts'
 import type { JobConsole } from '../shell/console/index.ts'
-import type { FileDescription } from '../shell/descriptors.ts'
+import { DESCRIPTOR_ROOTS, FD_STDIN, OUTPUT_FDS } from '../shell/constants.ts'
+import { descriptorOf, openedStats, type OpenFiles } from '../shell/descriptors.ts'
 import { endsLine } from '../shell/helpers.ts'
 import type { Redirect, TSNodeLike } from '../shell/types.ts'
-import type { Limit, PathSpec, PolicyDecision, Visibility, WalkProbe } from '../types.ts'
-import { MountMode, weakerMode } from '../types.ts'
+import type { Limit, PolicyDecision, Visibility, WalkProbe } from '../types.ts'
+import { MountMode, PathSpec, weakerMode } from '../types.ts'
 import { mergeSignals } from '../utils/abort.ts'
 import { asyncContextIsolatesTasks, createAsyncContext } from '../utils/async_context.ts'
 import { leadsHidden, pathVisible } from '../utils/hidden.ts'
@@ -205,10 +206,9 @@ export interface Caller {
   // each moved along a rename the call makes of its file and kept when the
   // call removes it, so the file a descriptor holds keeps its own.
   readonly reading: readonly OpenedStat[]
-  // The descriptions the redirects around the call write as their commands
-  // write, each with what an op that reaches its file runs first: it commits
-  // what went in and keeps the rest for the command's end.
-  readonly streamed: readonly (readonly [FileDescription, () => Promise<void>])[]
+  // The files the redirects and the shells around the call write, which an op
+  // that reaches one has commit first what went in.
+  readonly streamed: readonly OpenFiles[]
   // The regular file the running command's stdout writes, null when it
   // writes anywhere else.
   readonly outputFile: string | null
@@ -303,6 +303,41 @@ const callerStorage = createAsyncContext<Caller>()
 /** The caller bound to the current async context. */
 export function currentCaller(): Caller {
   return callerStorage.getStore() ?? UNBOUND
+}
+
+/** Write a file that has lost its name, which nothing can read again. Mirrors Python's _nowhere. */
+function nowhere(): Promise<void> {
+  return Promise.resolve()
+}
+
+/**
+ * What the running command has open under a descriptor's name (`/dev/stderr`,
+ * `/dev/fd/3`): the path the file it has open there has now, which Linux opens
+ * anew, or what writes the stream. A file the line removed, or renamed another
+ * over, still takes what is written to it, and nothing reads it. Null for any
+ * other path, and for a descriptor that is closed or holds neither. Mirrors
+ * Python's named_open.
+ */
+export function namedOpen(
+  path: string,
+  caller: Caller = currentCaller(),
+): PathSpec | ((data: Uint8Array) => Promise<void>) | null {
+  if (!DESCRIPTOR_ROOTS.some((root) => path.startsWith(root))) return null
+  const { session, enclosing } = caller
+  if (session === null || enclosing === null) return null
+  const fd = descriptorOf(path, (n) => session.descriptors.has(n))
+  if (fd === null || fd === FD_STDIN) return null
+  const held = session.descriptors.get(fd)
+  if (held === undefined || held.stream != null)
+    for (const [channel, own] of OUTPUT_FDS)
+      if (own === fd) return (data) => enclosing.emit(channel, data)
+  if (held === undefined) return null
+  const { file, source, stream } = held
+  if (stream != null) return (data) => enclosing.emitTo(stream, data)
+  if (file !== null) return file.lost ? nowhere : file.where
+  const [stat] = openedStats([source])
+  if (stat !== undefined) return stat.named()
+  return source?.path == null ? null : PathSpec.fromStrPath(source.path)
 }
 
 /**
@@ -1372,6 +1407,23 @@ export function requirePathsWritable(
       const blame = readonlyBelow(path.virtual, mountPrefix, mountMode, access)
       if (blame !== null) throw erofs(blame, `mount ${mountPrefix} is read-only`)
     }
+  }
+}
+
+/** `access` for a call `caller` makes, naming the streams that caller has open (`SessionAccess.streamAt`). */
+export function accessBy(access: SessionAccess, caller: Caller): SessionAccess {
+  const { sessionId, visibility, umask, shopts, mountModes, commandLimits } = access
+  return {
+    sessionId,
+    visibility,
+    umask,
+    shopts,
+    mountModes,
+    ...(commandLimits === undefined ? {} : { commandLimits }),
+    streamAt: (path) => {
+      const opened = namedOpen(path, caller)
+      return typeof opened === 'function' ? opened : null
+    },
   }
 }
 

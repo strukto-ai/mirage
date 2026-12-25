@@ -40,6 +40,7 @@ from mirage.shell.join import shell_join
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.broken_pipe import broken_pipe
+from mirage.workspace.executor.statement import outside_of
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.lookup.constants import (
     DEFAULT_NICENESS,
@@ -117,7 +118,9 @@ def _run_program(
         node.exit_code = ran.exit_code
         return IOResult(exit_code=ran.exit_code)
 
-    stdout, io = line_output(run, sink=sink, broken=broken)
+    stdout, io = line_output(
+        run, sink=sink, broken=broken, outside=outside_of(session, sink)
+    )
     return stdout, io, node
 
 

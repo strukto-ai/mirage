@@ -19,14 +19,33 @@ import { asyncChain, discardStreams } from '../../io/stream.ts'
 import type { ExecutionFrame } from '../frame.ts'
 import { readFailExitCode } from '../../commands/spec/usage.ts'
 import type { SharedInput } from '../../io/async_line_iterator.ts'
-import { type ByteSource, IOResult, type UnreadableInput } from '../../io/types.ts'
-import { materialize } from '../../io/types.ts'
+import {
+  type ByteSource,
+  type IOResult,
+  materialize,
+  type UnreadableInput,
+} from '../../io/types.ts'
 import { PipeClosed } from '../../io/errors.ts'
+import type { BytePipe } from '../../io/pipe.ts'
+import type { DispatchFn } from '../../runtime/types.ts'
 import { formatFsError } from '../../errors/render.ts'
 import type { ExecutionNode, StatusWriter } from '../types.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
-import { Inherited, Recorder, type StreamOwner, deliver } from '../../shell/descriptors.ts'
-import { Channel, type JobConsole } from '../../shell/console/index.ts'
+import {
+  beyond,
+  deliver,
+  type Descriptor,
+  Inherited,
+  type OpenFiles,
+  Recorder,
+} from '../../shell/descriptors.ts'
+import {
+  Channel,
+  type JobConsole,
+  type Outside,
+  type OwnedStream,
+  type StreamOwner,
+} from '../../shell/console/index.ts'
 import { interleaved } from '../../shell/console/utils.ts'
 import { concat } from '../../utils/bytes.ts'
 import { pipelineTransparent } from '../../shell/node_kind.ts'
@@ -36,9 +55,10 @@ import { commandText } from '../../shell/printer.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { shellVoice } from '../../shell/voice.ts'
 import { BASH_BUILTINS } from '../lookup/constants.ts'
-import { ERREXIT_EXEMPT_TYPES, NESTED_SHELLS } from '../../shell/constants.ts'
+import { ERREXIT_EXEMPT_TYPES, NESTED_SHELLS, OUTPUT_FDS } from '../../shell/constants.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import type { SessionState } from '../session/session.ts'
+import { FileWriters } from './create.ts'
 import { abortedLine, lineStatusWriter } from '../abort.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import { isControlFlowError } from '../workspace/failure.ts'
@@ -419,10 +439,81 @@ export function assignmentStatus(frame: ExecutionFrame, seqBefore: number): numb
 
 /**
  * One piece of what a statement wrote, in order: its channel, its bytes, and
- * whether it went to the terminal through a copy, which an `exec` diversion of
- * the shell's own output leaves where it is. Mirrors Python's Written.
+ * whether it is settled on the channel, wherever an `exec` moves that one.
+ * Mirrors Python's Written.
  */
 export type Written = readonly [Channel, ByteSource, boolean]
+
+/**
+ * What one statement of a shell writes, sent on as it is written. What an
+ * `exec` of the shell moved to a file goes into it (`files`). `dropped` keeps
+ * which channels were written on a descriptor that takes no bytes, and what it
+ * names, for `divertStatement` to answer as the statement ends. Everything else
+ * goes to `sink` at once, or waits when there is none. `own` is the shell's
+ * terminal, null for a nested program of the same shell, whose own loop settles
+ * what goes there. Mirrors Python's StatementRecorder.
+ */
+export class StatementRecorder extends Recorder {
+  readonly files: FileWriters
+  readonly dropped: [Channel, string][] = []
+  private readonly enclosing = currentCaller().enclosing
+  private readonly depth: number
+
+  constructor(
+    readonly session: SessionState,
+    readonly sink: JobConsole | null,
+    readonly own: StreamOwner | null,
+    dispatch: DispatchFn,
+  ) {
+    super()
+    this.depth = session.levels.length
+    this.files = new FileWriters(dispatch, session)
+  }
+
+  /**
+   * Where the shell's own `exec` has the channel now (`SessionState.moved`),
+   * beneath the redirects the statement runs. Mirrors Python's moved.
+   */
+  moved(channel: Channel): Descriptor | null {
+    const fd = OUTPUT_FDS.get(channel)
+    return fd === undefined ? null : this.session.moved(fd, this.depth)
+  }
+
+  override pipeFor(channel: Channel): BytePipe | null {
+    return this.moved(channel) === null ? (this.sink?.pipeFor(channel) ?? null) : null
+  }
+
+  override unread(channel: Channel): boolean {
+    return this.moved(channel) === null && this.sink?.unread(channel) === true
+  }
+
+  override async emit(channel: Channel, data: Uint8Array): Promise<void> {
+    const moved = this.moved(channel)
+    if (moved === null) await this.settle(channel, data)
+    else if (moved.stream != null) await this.emitTo(moved.stream, data)
+    else if (moved.file !== null) await this.files.write(moved.file, data)
+    else this.dropped.push([channel, moved.identity])
+  }
+
+  override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
+    if (this.sink === null || !(stream instanceof Inherited)) await super.emitTo(stream, data)
+    else if (!(await this.send(stream, data))) await this.sink.emit(stream.channel, data)
+  }
+
+  /**
+   * Send bytes on to a stream of a shell or a level around this one; false
+   * when the stream is this shell's own, or there is nothing around it.
+   * Mirrors Python's send.
+   */
+  async send(stream: Inherited, data: ByteSource): Promise<boolean> {
+    return stream.owner !== this.own && (await deliver(this.sink, stream, data, this.enclosing))
+  }
+
+  private async settle(channel: Channel, data: Uint8Array): Promise<void> {
+    if (this.sink === null) await this.record(channel, data)
+    else await this.sink.emit(channel, data)
+  }
+}
 
 /**
  * Output written as it is, stdout then stderr, none of it through a copy of
@@ -437,11 +528,33 @@ export function asWritten(stdout: ByteSource | null, stderr: Uint8Array | null):
 }
 
 /**
- * Run a statement into `recorder`: what it writes to an enclosing level's
- * stream lands among what it writes. Mirrors Python's recording.
+ * What is around a pipe or a capture a shell starts a child on: the child
+ * writes to the shell's terminal, and to the streams the shell's descriptors
+ * copied, past it, and holds open the ones set aside for a redirect. `sink`
+ * is where the shell writes. Mirrors Python's outside_of.
  */
-export async function recording<T>(recorder: Recorder, run: () => Promise<T>): Promise<T> {
-  return bindCaller({ ...currentCaller(), enclosing: recorder }, run)
+export function outsideOf(session: SessionState, sink: JobConsole | null): Outside | null {
+  const above = beyond(sink, currentCaller().enclosing)
+  if (above === null) return null
+  const owners = new Set([session.terminal])
+  const streams = [...session.descriptors.values()].map(({ stream }) => stream ?? null)
+  for (const held of [...streams, ...session.setAside()])
+    for (let stream = held; stream !== null; stream = stream.origin) owners.add(stream.owner)
+  return { console: above, owners }
+}
+
+/**
+ * Run a statement into `recorder`, whose files `files` are: what it writes to
+ * an enclosing level's stream lands among what it writes. Mirrors Python's
+ * recording.
+ */
+export async function recording<T>(
+  recorder: Recorder,
+  files: OpenFiles,
+  run: () => Promise<T>,
+): Promise<T> {
+  const caller = currentCaller()
+  return bindCaller({ ...caller, enclosing: recorder, streamed: [...caller.streamed, files] }, run)
 }
 
 /**
@@ -465,64 +578,21 @@ export function recordJobs(
 }
 
 /**
- * Land what jobs wrote into `recorder` once the statement's output was taken,
- * and end the recording (`recordJobs`). What jobs write from the end on waits
- * until what was recorded has landed, so nothing written later overtakes it,
- * and nothing is left in `recorder` unread. Mirrors Python's land_late.
- */
-export async function landLate(
-  recorder: Recorder,
-  leave: (after?: Promise<void>) => void,
-  own: StreamOwner | null,
-  sink: JobConsole | null,
-  allStdout: (ByteSource | null)[],
-  mergedIo: IOResult,
-): Promise<IOResult> {
-  const { busy } = recorder
-  if (!busy) {
-    leave()
-    return mergedIo
-  }
-
-  let landed = (): void => undefined
-  leave(
-    new Promise<void>((resolve) => {
-      landed = resolve
-    }),
-  )
-  try {
-    while (recorder.busy)
-      mergedIo = await land(
-        await statementOutput(recorder, null, new IOResult(), own, sink),
-        sink,
-        allStdout,
-        mergedIo,
-      )
-  } finally {
-    landed()
-  }
-  return mergedIo
-}
-
-/**
  * What a statement wrote that stays with the shell running it, taken off
  * `recorder`. Bytes written to the shell's terminal through a copy (`exec
- * 3>&1`, whose owner is `own`) stay, flagged; bytes written to an enclosing
- * level's stream go on there. What the statement returned rather than wrote
- * comes last, its stderr taken off `io`. Mirrors Python's statement_output.
+ * 3>&1`) stay, settled there; bytes written to an enclosing level's stream go
+ * on there. What the statement returned rather than wrote comes last, its
+ * stderr taken off `io`. Mirrors Python's statement_output.
  */
 export async function statementOutput(
-  recorder: Recorder,
+  recorder: StatementRecorder,
   stdout: ByteSource | null,
   io: IOResult,
-  own: StreamOwner | null,
-  sink: JobConsole | null,
 ): Promise<Written[]> {
   const written: Written[] = []
   for (const [key, data] of await recorder.take()) {
-    if (!(key instanceof Inherited)) written.push([key, data, false])
-    else if (key.owner === own || !(await deliver(sink, key, data, currentCaller().enclosing)))
-      written.push([key.channel, data, true])
+    if (!(key instanceof Inherited)) written.push([key, data, true])
+    else if (!(await recorder.send(key, data))) written.push([key.channel, data, true])
   }
   let returned: [Channel | Inherited, ByteSource | null][]
   try {

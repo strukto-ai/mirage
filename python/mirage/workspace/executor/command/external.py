@@ -23,6 +23,7 @@ from mirage.errors.types import CommandTimeoutError
 from mirage.execution.process.types import ProcessTraits
 from mirage.execution.types import MachineName
 from mirage.io import IOResult
+from mirage.io.errors import PipeClosed
 from mirage.io.types import ByteSource
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.base import Runtime
@@ -169,8 +170,8 @@ async def run_external(
         finally:
             if joined is not None:
                 reset_caller(joined)
+            node.stderr = b"".join(said)
             await registry.settle(runtime)
-        node.stderr = b"".join(said)
         return result
 
     def settled() -> None:
@@ -221,6 +222,7 @@ async def execute_program(
     except (
         CommandTimeoutError,
         MirageAbortError,
+        PipeClosed,
         SyncModeNotImplementedError,
     ):
         raise

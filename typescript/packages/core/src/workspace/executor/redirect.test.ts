@@ -1834,7 +1834,8 @@ describe('a live redirect channel', () => {
       landed.set(scope.virtual, new TextDecoder().decode(await materialize(args[0] as ByteSource)))
       return [null, new IOResult()]
     }) as unknown as DispatchFn
-    const recorder = new PipeRecorder(dispatch, new Map(), new Map(), null, false)
+    const session = new SessionState({ sessionId: 't' })
+    const recorder = new PipeRecorder(dispatch, session, new Map(), new Map(), null, false)
     recorder.streamTo(bad)
     recorder.streamTo(good, Channel.STDERR)
     await recorder.emit(Channel.STDOUT, encode('out\n'))
@@ -1843,8 +1844,8 @@ describe('a live redirect channel', () => {
     await recorder.emit(Channel.STDERR, encode('err\n'))
     await recorder.finishWriter()
     expect(Object.fromEntries(landed)).toEqual({ '/good': 'err\n' })
-    expect(recorder.file).toBe(bad)
-    expect(String(recorder.failure)).toContain('upload refused')
+    expect(recorder.files.failure?.[0]).toBe(bad)
+    expect(String(recorder.files.failure?.[1])).toContain('upload refused')
   })
 })
 

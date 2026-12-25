@@ -2063,6 +2063,336 @@
         "stdout": "hi\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "a_stage_writes_a_copied_stream_past_its_pipe",
+      "seq": 1380045,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "{ echo group >&3 | sed 's/^/P:/'; } 3>&1; ( echo subshell >&3 | sed 's/^/P:/' ) 3>&1; f() { echo function >&3 | sed 's/^/P:/'; }; f 3>&1; ( exec 3>&1; echo exec >&3 | sed 's/^/P:/' ); { echo stderr >&3 | sed 's/^/P:/'; } 3>&2; { { echo copy >&4 | sed 's/^/P:/'; } 4>&3; } 3>&1; { echo x | cat <(echo substitution >&3) | sed 's/^/P:/'; } 3>&1; { v=$(echo captured >&3); echo \"v=$v\"; } 3>&1; { echo xargs | xargs -I{} sh -c 'echo {} >&3' | sed 's/^/P:/'; } 3>&1; { timeout 5 sh -c 'echo timeout >&3' | sed 's/^/P:/'; } 3>&1; { find . . . -maxdepth 0 -exec sh -c 'echo found >&3; echo out' \\; | true; } 3>&1 2>/dev/null; { echo closed >&3 | sed 's/^/P:/'; } 3>&-; { { echo piped >&3; } 3>&1 | sed 's/^/P:/'; } 3>&2; { ls /missing; echo out; } 3>&1 1>&2 2>&3 3>&- | sed 's/^/ERR:/'",
+      "expect": {
+        "exit": 0,
+        "stdout": "group\nsubshell\nfunction\nexec\ncopy\nsubstitution\ncaptured\nv=\nxargs\ntimeout\nfound\nfound\nfound\nP:piped\nERR:ls: cannot access '/missing': No such file or directory\n",
+        "stderr": "stderr\nbash: line 1: 3: Bad file descriptor\nout\n"
+      }
+    },
+    {
+      "id": "a_capture_waits_for_a_job_only_through_its_own_stream",
+      "seq": 1380046,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/xhold; w() { until [ -e /data/xhold/$1 ]; do sleep 0.05; done; }; ( exec 3>&1; x=$( { w a; echo late >&3; echo b > /data/xhold/b; } >/dev/null & ); echo \"x=$x\"; echo a > /data/xhold/a; w b; { { w c; echo late >&3; echo d > /data/xhold/d; } >/dev/null & } | cat; echo piped; echo c > /data/xhold/c; w d; x=$( { { { w e; echo in >&3; } >/dev/null & } | cat; echo e > /data/xhold/e; } 3>&1 ); echo \"x=$x\" ); rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "x=\nlate\npiped\nlate\nx=in\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_job_holds_a_capture_by_a_copy_of_a_crossed_stream",
+      "seq": 1380047,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/xhold; w() { until [ -e /data/xhold/$1 ]; do sleep 0.05; done; }; x=$( exec 2>&1 > /dev/null; { exec 3>&2 2> /dev/null; w a; echo late >&3; } & echo a > /data/xhold/a ); echo \"x=$x\"; rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "x=late\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_capture_leaves_a_job_that_writes_past_it",
+      "seq": 1380048,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/xhold; w() { until [ -e /data/xhold/$1 ]; do sleep 0.05; done; }; { x=$( exec 1>&2; { w a; echo late; echo b > /data/xhold/b; } & ); echo \"x=$x\"; echo a > /data/xhold/a; w b; x=$( y=$( { w c; echo gone; echo d > /data/xhold/d; } > /dev/null & ) 2>&1; echo \"y=$y\" ); echo \"$x\"; echo c > /data/xhold/c; w d; } 2>&1; rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "x=\nlate\ny=\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_job_shell_holds_what_its_parent_set_aside",
+      "seq": 1380049,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/xhold; w() { until [ -e /data/xhold/$1 ]; do sleep 0.05; done; }; { { { w a; echo end > /data/xhold/b; } & } > /dev/null; } | { echo a > /data/xhold/a; cat; cat /data/xhold/b; }; rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "end\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "commands_write_the_streams_named_in_dev",
+      "seq": 1380050,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/xhold && cd /data/xhold && { echo w | tee /dev/stderr; echo w | tee /dev/stdout | cat -n; printf 'b\\na\\na\\n' > in; sort -o /dev/stdout in | cat -n; uniq in /dev/stderr; cp in /dev/fd/3 3> f; cat f; tar -cf /dev/stdout in | tar -tf -; exec 4> g; echo x | tee /dev/fd/4 > /dev/null; cat g; { echo w | tee /dev/stderr; echo rc=$?; } 2>&-; find in -exec cp {} /dev/stdout \\; ; }; rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "w\n     1\tw\n     2\tw\n     1\ta\n     2\ta\n     3\tb\nb\na\na\nin\nx\nw\nrc=1\nb\na\na\n",
+        "stderr": "w\nb\na\n"
+      }
+    },
+    {
+      "id": "relayed_commands_meet_the_closed_pipe",
+      "seq": 1380051,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "{ trap '' PIPE; while echo; do sleep 0.02; done 2> /dev/null; trap - PIPE; for c in 'xargs echo' 'nohup echo x' 'stdbuf -oL echo x' 'timeout 5 echo x' 'xargs nohup echo' 'nohup xargs echo'; do $c <<< 1; echo \"st=$?\" >&2; done; find /data -maxdepth 0 -exec echo x \\; ; echo \"st=$?\" >&2; find /data -maxdepth 0 -exec echo x {} +; echo \"st=$?\" >&2; } | true",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": "xargs: echo: terminated by signal 13\nst=125\nst=141\nst=141\nst=141\nxargs: nohup: terminated by signal 13\nst=125\nxargs: echo: terminated by signal 13\nst=125\nfind: 'echo' terminated by signal 13\nst=0\nfind: 'echo' terminated by signal 13\nst=1\n"
+      }
+    },
+    {
+      "id": "a_group_stderr_reaches_its_file_as_it_is_written",
+      "seq": 1380052,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/xhold && cd /data/xhold && : > f && { { echo a >&2; cat f; echo w | tee -a /dev/stderr > /dev/null; echo b >&2; } 2>> f; cat f; for i in 1 2; do echo $i >&2; tail -n 1 g; done 2> g; cat g; }; rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\na\nw\nb\n1\n2\n1\n2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_file_that_lost_its_name_takes_what_its_descriptor_is_written",
+      "seq": 1380053,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/xhold && cd /data/xhold && ( echo o > r; exec 3> f; mv r f; echo w | tee /dev/fd/3; cat f; exec 3> g; rm g; echo x | tee /dev/fd/3; ls; exec 3>&-; echo a > h; exec 4< h; mv h i; cat /dev/fd/4; { echo e >&2; rm f; echo y | tee /dev/stderr; } 2>> f; ls ); rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "w\no\nx\nf\na\ny\ni\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_job_holds_a_capture_by_the_name_of_its_stream",
+      "seq": 1380054,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/xhold; w() { until [ -e /data/xhold/$1 ]; do sleep 0.05; done; }; x=$( { w a; echo late; } > /dev/stdout & echo a > /data/xhold/a ); echo \"x=$x\"; x=$( { w b; echo both >&2; } &> /proc/self/fd/1 & echo b > /data/xhold/b ); echo \"x=$x\"; x=$( { w c; echo gone; echo d > /data/xhold/d; } > /dev/stderr & ) 2> /dev/null; echo \"x=$x\"; echo c > /data/xhold/c; w d; rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "x=late\nx=both\nx=\n",
+        "stderr": "gone\n"
+      }
+    },
+    {
+      "id": "a_subshell_holds_its_pipe_until_its_last_command_replaces_it",
+      "seq": 1380055,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/xhold; w() { until [ -e /data/xhold/$1 ]; do sleep 0.05; done; }; export -f w; { { ( trap ':' EXIT; bash -c 'w a; echo trapped > /data/xhold/b' ) & } > /dev/null; } | { echo a > /data/xhold/a; cat; cat /data/xhold/b; }; { { ( w c; echo before > /data/xhold/d; bash -c 'w e; echo f > /data/xhold/f' ) & } > /dev/null; } | { echo c > /data/xhold/c; cat; cat /data/xhold/d; echo closed; echo e > /data/xhold/e; w f; }; j() { { w g; echo h > /data/xhold/h; } & }; j > /dev/null | { cat; echo closed; echo g > /data/xhold/g; w h; }; rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "trapped\nbefore\nclosed\nclosed\n",
+        "stderr": ""
+      }
     }
   ]
 }

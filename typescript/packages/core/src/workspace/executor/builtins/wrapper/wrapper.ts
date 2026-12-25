@@ -48,6 +48,7 @@ import { Consumer, WrapperAnswer } from '../../../lookup/types.ts'
 import type { NamespaceLinks, StatPath } from '../../../../view/types.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
+import { outsideOf } from '../../statement.ts'
 import { ExecutionNode } from '../../../types.ts'
 
 /**
@@ -99,6 +100,8 @@ function runProgram(
     0,
     sink,
     broken,
+    true,
+    outsideOf(session, sink ?? null),
   )
   return [stdout, io, node]
 }

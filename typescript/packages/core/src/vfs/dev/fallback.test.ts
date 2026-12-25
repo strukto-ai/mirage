@@ -56,6 +56,72 @@ it('refuses descriptor access when fallback contexts overlap', async () => {
   expect(files.get('/fd/63')).toBeUndefined()
 })
 
+// Without task isolation the async context answers the newest live caller, here
+// the stage after; the command says whose streams it has.
+it.each([
+  ['echo w | tee /dev/stdout | wc -l', '2\n', ''],
+  ['echo w | tee /dev/stderr | cat | wc -l', '1\n', 'w\n'],
+  ["printf 'b\\na\\n' > in; sort -o /dev/stdout in | sed 's/^/P:/'", 'P:a\nP:b\n', ''],
+  ["exec 3>&1; echo w | tee /dev/fd/3 | sed 's/^/P:/'", 'w\nP:w\n', ''],
+])('writes the streams of the command that names them: %s', async (line, stdout, stderr) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    expect([io.stdoutText, io.stderrText]).toEqual([stdout, stderr])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('keeps a named stream to its own session while browser sessions overlap', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  ws.createSession('peer')
+  let peerIn!: () => void
+  const entered = new Promise<void>((r) => {
+    peerIn = r
+  })
+  let release!: () => void
+  const held = new Promise<void>((r) => {
+    release = r
+  })
+  const gate = (fn: () => Promise<void>): CLI =>
+    new CLI({
+      spec: new CommandSpec({ name: 'gate' }),
+      handlers: {
+        '': new CLIHandler({
+          fn: async () => {
+            await fn()
+            return [null, new IOResult()]
+          },
+        }),
+      },
+    })
+  ws.registerCli(
+    'await-peer',
+    gate(() => entered),
+  )
+  ws.registerCli(
+    'hold',
+    gate(async () => {
+      peerIn()
+      await held
+    }),
+  )
+  const own = ws.shell(
+    'cd /data; echo secret > in; exec 3>&1; await-peer; for to in stdout stderr fd/3; do cp in /dev/$to; done',
+  )
+  const peer = ws.shell('exec 3>&1; hold; echo peer', { sessionId: 'peer' })
+  try {
+    const io = await own
+    expect([io.stdoutText, io.stderrText]).toEqual(['secret\nsecret\n', 'secret\n'])
+  } finally {
+    release()
+    expect((await peer).stdoutText).toBe('peer\n')
+    await ws.close()
+  }
+})
+
 it('refuses moving a live pipe across mounts while browser sessions overlap', async () => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   ws.createSession('peer')

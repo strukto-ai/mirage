@@ -25,7 +25,9 @@ class PipeFiles(ABC):
 
     @abstractmethod
     def holds_pipe(self, key: str) -> bool:
-        """Whether a pipe endpoint sits at ``key`` or anywhere below it.
+        """Whether a pipe endpoint sits at ``key``, or one a listing shows
+        anywhere below it. A stream the running command writes is in no
+        listing, so it counts at its own name alone.
 
         Args:
             key (str): the store key.

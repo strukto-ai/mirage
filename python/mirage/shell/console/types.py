@@ -23,13 +23,22 @@ class Channel(str, Enum):
     CONTROL = "control"
 
 
+class StreamOwner:
+    """Who a stream a level was given belongs to: a redirect level's
+    recorder, or a session, whose own line its terminal streams are."""
+
+
 class OwnedStream(Protocol):
     """A stream a level owns, written by name rather than by channel.
 
     A copy of a level's stdout or stderr (``3>&1``) keeps naming it after
     the level rebinds its own. A console that keeps no streams writes it
-    on its channel.
+    on its channel, unless the stream is of the shell outside
+    (``Outside``).
     """
+
+    @property
+    def owner(self) -> StreamOwner: ...
 
     @property
     def channel(self) -> Channel: ...

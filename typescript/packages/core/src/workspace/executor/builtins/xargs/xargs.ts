@@ -50,7 +50,7 @@ import { Relay } from '../../../../commands/builtin/general/interpreter.ts'
 import { type BytePipe, CAPACITY } from '../../../../io/pipe.ts'
 import { JobConsole } from '../../../../shell/console/job_console.ts'
 import { PipeConsole } from '../../../../shell/console/pipe.ts'
-import { Channel } from '../../../../shell/console/types.ts'
+import { Channel, type OwnedStream } from '../../../../shell/console/types.ts'
 import {
   CANNOT_EXECUTE_STATUS,
   NOT_FOUND_STATUS,
@@ -74,6 +74,7 @@ import type { NamespaceLinks } from '../../../../view/types.ts'
 import { pump } from '../../background.ts'
 import { brokenPipe } from '../../broken_pipe.ts'
 import { forkCommand } from '../../fork.ts'
+import { outsideOf } from '../../statement.ts'
 import { ignoredSignals } from '../../traps.ts'
 import { readScriptBytes } from '../script/script.ts'
 import { EXEC_BYTES, STANDARD_WIDTH, UNUSED_BYTES } from '../constants.ts'
@@ -1025,6 +1026,10 @@ class ChildConsole extends JobConsole {
     }
   }
 
+  override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
+    await this.out.emitTo(stream, data)
+  }
+
   override pipeFor(channel: Channel): BytePipe | null {
     return this.out.pipeFor(channel)
   }
@@ -1527,6 +1532,7 @@ export async function handleXargs(
   const state = new OutputState()
   merged.output = state
   const node = new ExecutionNode({ command: 'xargs' })
+  const outside = outsideOf(context.session, statement)
   const said = (data: Uint8Array): Promise<void> => {
     merged.addStderr(data)
     return Promise.resolve()
@@ -1537,7 +1543,14 @@ export async function handleXargs(
     // before it has been handed on, so the two keep the order they were
     // written in (`2>&1`), and with a statement to write to, goes there as it
     // is said.
-    const out = new PipeConsole(false, CAPACITY, null, statement ?? new Relay(said, said), true)
+    const out = new PipeConsole(
+      false,
+      CAPACITY,
+      null,
+      statement ?? new Relay(said, said),
+      true,
+      outside,
+    )
     const drive = (async (): Promise<[number | null, boolean]> => {
       try {
         return await runLines(executeFn, events, context, plan.jobs, out, {

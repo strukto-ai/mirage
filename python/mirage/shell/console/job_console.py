@@ -12,7 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from __future__ import annotations
+
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 
 from mirage.io.pipe import BytePipe
 from mirage.shell.bytes import encode_text
@@ -24,7 +27,23 @@ from mirage.shell.console.types import (
     ConsoleChunk,
     OwnedStream,
     ReadResult,
+    StreamOwner,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class Outside:
+    """What is around a pipe or a capture a child shell writes into: the
+    streams the child was handed that are not of its making (``3>&1`` on
+    a group around the pipeline), which it writes past the pipe.
+
+    Args:
+        console (JobConsole): where those streams go on.
+        owners (frozenset[StreamOwner]): who owns them.
+    """
+
+    console: JobConsole
+    owners: frozenset[StreamOwner]
 
 
 class JobConsole:
@@ -50,6 +69,7 @@ class JobConsole:
     # under (``joined``).
     joins_errors: bool = False
     exec_streams: tuple[str | None, str | None] = (None, None)
+    outside: Outside | None = None
 
     def __init__(
         self, store: ConsoleStore | None = None, finished: bool = False
@@ -77,6 +97,16 @@ class JobConsole:
             exec_stdout,
             exec_stderr,
         )
+
+    def unread(self, channel: Channel) -> bool:
+        """Whether the reader of what a writer puts on ``channel`` has
+        left, however many commands hand it on (``xargs``, ``nohup``).
+
+        Args:
+            channel (Channel): the stream written.
+        """
+        pipe = self.pipe_for(channel)
+        return pipe is not None and pipe.closed_reader
 
     def pipe_for(self, channel: Channel) -> BytePipe | None:
         """The pipe that reads what this console takes on ``channel``,
@@ -135,14 +165,18 @@ class JobConsole:
         await self._store.append(channel, data)
 
     async def emit_to(self, stream: OwnedStream, data: bytes) -> None:
-        """Append output written to a stream a level owns; this console
-        keeps it on its channel.
+        """Append output written to a stream a level owns: past this
+        console when the stream is of the shell outside, else on its
+        channel.
 
         Args:
             stream (OwnedStream): the stream the bytes were written to.
             data (bytes): the payload.
         """
-        await self.emit(stream.channel, data)
+        if self.outside is not None and stream.owner in self.outside.owners:
+            await self.outside.console.emit_to(stream, data)
+        else:
+            await self.emit(stream.channel, data)
 
     async def finish(self, outcome: str) -> None:
         """Record how the job ended and release every waiting reader.

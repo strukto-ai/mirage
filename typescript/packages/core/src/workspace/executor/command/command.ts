@@ -93,6 +93,7 @@ import { pathStat } from '../../mount/namespace/probe.ts'
 import { MountCommandUnsupported, type MountRegistry } from '../../mount/registry.ts'
 import { makeCheckUnlink, makeStorageKey } from '../../mount/storage.ts'
 import type { SessionState } from '../../session/session.ts'
+import { asyncContextIsolatesTasks } from '../../../utils/async_context.ts'
 import type { Context } from '../../../commands/config.ts'
 import { envSnapshot, sessionView, visibleEnv } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
@@ -299,15 +300,22 @@ export async function fillTreeEnv(
  * The dispatch a command's own ops go through: every op it issues is made by
  * the command, its admission gate included, so a rule scoped to the command
  * reaches the entries below its operands, and a CLI's own reads and every
- * mount run below (one run, a fan-out or a cross-mount) included. Mirrors
+ * mount run below (one run, a fan-out or a cross-mount) included. Without task
+ * isolation the async context may hold another command's caller, so there it says
+ * whose descriptors the command has, and where it writes (`sink`). Mirrors
  * Python's made_by_command.
  */
 export function madeByCommand(
   dispatch: CallerDispatchFn,
   admission: EntryGate | null,
+  session: SessionState,
+  sink: JobConsole | null,
 ): CallerDispatchFn {
-  return (op, path, args, kwargs, report, caller) =>
-    dispatch(op, path, args, kwargs, report, caller ?? { ...currentCaller(), ruleGate: admission })
+  return (op, path, args, kwargs, report, caller) => {
+    const made = caller ?? { ...currentCaller(), ruleGate: admission }
+    const own = asyncContextIsolatesTasks ? made : { ...made, session, enclosing: sink }
+    return dispatch(op, path, args, kwargs, report, own)
+  }
 }
 
 /** The result of a line that ended before anything ran. Mirrors Python's `_failed`. */
@@ -976,7 +984,7 @@ export async function handleCommand(
     )
   }
 
-  const dispatch = madeByCommand(deps.dispatch, admission)
+  const dispatch = madeByCommand(deps.dispatch, admission, session, sink ?? null)
   // The command's own files keep no op log: the dispatcher accounts for the line.
   const commandFiles = (follow: FollowOperands | null): Files =>
     new Files(

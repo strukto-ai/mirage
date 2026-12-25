@@ -16,8 +16,8 @@ import { SharedInput } from '../../io/async_line_iterator.ts'
 import { checkMemory } from '../../io/memory.ts'
 import { BytePipe, CAPACITY } from '../../io/pipe.ts'
 import type { ByteSource } from '../../io/types.ts'
-import { JobConsole } from './job_console.ts'
-import { Channel } from './types.ts'
+import { JobConsole, type Outside } from './job_console.ts'
+import { Channel, type OwnedStream } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.shell.console.pipe')
@@ -54,12 +54,12 @@ export function markPipeReaderDraining(stdin: ByteSource | null): (() => void) |
  * it there directly: stderr waits until the stdout written before it has
  * been handed on, so the two keep their order where they meet (`{ a | b; }
  * 2>&1`), never until a reader downstream asks for more; and once that fd's
- * reader has left, a write of stdout is refused, as bash's is. Mirrors
- * Python's `PipeConsole`.
+ * reader has left, a write of stdout is refused, as bash's is. `outside`
+ * is the streams a writer here was handed from around the pipe, and where
+ * they go on. Mirrors Python's `PipeConsole`.
  */
 export class PipeConsole extends JobConsole {
   private readonly pipe: BytePipe
-  private readonly shellFd: JobConsole | undefined
   private muted = false
   private held = 0
 
@@ -69,10 +69,18 @@ export class PipeConsole extends JobConsole {
     gate: (() => Promise<void> | null) | null = null,
     private errors?: JobConsole,
     private readonly ordered = false,
+    outside: Outside | null = null,
   ) {
     super()
+    this.outside = outside
     this.pipe = new BytePipe(bufferBytes, false, gate, true)
-    this.shellFd = ordered ? errors : undefined
+    if (ordered && errors !== undefined) this.pipe.unread = () => errors.unread(Channel.STDOUT)
+  }
+
+  override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
+    // Behind the stdout written before it, as stderr goes.
+    if (this.ordered && this.outside?.owners.has(stream.owner) === true) await this.pipe.handed()
+    await super.emitTo(stream, data)
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
@@ -95,11 +103,6 @@ export class PipeConsole extends JobConsole {
       }
       await super.emit(channel, data)
     } else if (!this.muted) {
-      if (
-        channel === Channel.STDOUT &&
-        this.shellFd?.pipeFor(Channel.STDOUT)?.closedReader === true
-      )
-        this.pipe.closeReader()
       await this.pipe.write(data).catch((error: unknown) => {
         if (!this.muted) throw error
         logger.debug?.(`console pipe: a muted write is dropped: ${String(error)}`)
@@ -110,6 +113,7 @@ export class PipeConsole extends JobConsole {
   /** Keep stderr here from now on, for a pipeline that is failing: what its stages say after it fails goes with it, as before. */
   quiet(): void {
     this.errors = undefined
+    this.outside = null
   }
 
   override pipeFor(channel: Channel): BytePipe | null {

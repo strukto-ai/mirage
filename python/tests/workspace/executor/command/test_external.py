@@ -806,6 +806,40 @@ async def test_the_record_keeps_streamed_and_returned_stderr(line):
     assert any(said in results for results in seen.results)
 
 
+class WarnsThenGoesOn(ProcessProbe):
+    async def run_process(
+        self, engine, paths, texts, ctx, output, errors
+    ) -> RunResult:
+        await errors(b"warning\n")
+        while True:
+            await output(b"y\n")
+
+
+# So does the record of one its reader stopped, early or before its first
+# write.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "warn-tool | head -n 1",
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; "
+        "trap - PIPE; warn-tool; } | true",
+    ],
+)
+async def test_the_record_keeps_the_stderr_of_a_program_its_reader_stopped(
+    line,
+):
+    seen = SeesResults()
+    async with workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[WarnsThenGoesOn()],
+        policies=[seen],
+    ) as ws:
+        await ws.shell(line)
+    assert '"stderr": "warning\\n"' in seen.results[0]
+
+
 class EndlessProbe(ProcessProbe):
     async def run_process(
         self, engine, paths, texts, ctx, output, errors
@@ -824,6 +858,19 @@ async def test_a_program_its_reader_stopped_exits_141():
             'endless-tool | head -n 1; echo "${PIPESTATUS[@]}"'
         )
         assert await result.stdout_str() == "y\n141 0\n"
+
+
+# So does one that left before the program wrote anything.
+@pytest.mark.asyncio
+async def test_a_program_nobody_reads_any_more_exits_141():
+    async with workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[EndlessProbe()]
+    ) as ws:
+        result = await ws.shell(
+            "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; "
+            "trap - PIPE; endless-tool; echo st=$? >&2; } | true"
+        )
+        assert await result.stderr_str() == "st=141\n"
 
 
 # An output cap stops the program the same way, and the command's record,

@@ -38,10 +38,12 @@ import {
   walkSpelling,
 } from '../../commands/builtin/utils/paths.ts'
 import {
+  accessBy,
   type Caller,
   type CallerDispatchFn,
   callerSignal,
   currentCaller,
+  namedOpen,
   whilePaused,
   effectivePathMode,
   explaining,
@@ -135,7 +137,14 @@ import { Policies, PolicyDenied } from '../../policy/index.ts'
 import type { DryRun, EntryGate, VfsExplanation } from '../../policy/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
-import { openedStats } from '../../shell/descriptors.ts'
+import {
+  DESCRIPTOR_FOLDER_LINK,
+  DESCRIPTOR_FOLDER_TARGET,
+  DESCRIPTOR_PATHS,
+  DESCRIPTOR_ROOTS,
+  FD_STDIN,
+} from '../../shell/constants.ts'
+import { type FileDescription, openedStats } from '../../shell/descriptors.ts'
 import type { Visibility } from '../../types.ts'
 import {
   type CacheFacts,
@@ -206,6 +215,7 @@ import {
   SERIAL_WRITE_OPS,
   SETATTR_KEYS,
   STAMP_WRITE_OPS,
+  OPENING_OPS,
   UNLINKING_OPS,
   XATTR_OPS,
 } from './constants.ts'
@@ -488,6 +498,40 @@ async function collected(data: unknown, limit: number, path: PathSpec): Promise<
     await closeQuietly(data as ByteSource)
   }
   return concat(chunks)
+}
+
+/**
+ * Where a descriptor's name leads (`/dev/stdout`): the file the running command
+ * has open there, or its stream's entry in `/dev`. Any other path is itself. A
+ * closed stdout or stderr has no entry, which is ENOENT, and nor has one of a
+ * session other than `owner`: without task isolation the async context's caller
+ * may be another session's. Mirrors Python's _opened_path.
+ */
+function openedPath(path: PathSpec, caller: Caller, owner?: string): PathSpec {
+  const own = owner === undefined || caller.session?.sessionId === owner
+  const opened = own ? namedOpen(path.virtual, caller) : null
+  if (opened === null) {
+    if (
+      caller.enclosing !== null &&
+      Object.hasOwn(DESCRIPTOR_PATHS, path.virtual) &&
+      DESCRIPTOR_PATHS[path.virtual] !== FD_STDIN
+    )
+      throw enoent(path)
+    return path
+  }
+  const { virtual, directory, vfsPath } =
+    opened instanceof PathSpec
+      ? opened
+      : PathSpec.fromStrPath(path.virtual.replace(DESCRIPTOR_FOLDER_TARGET, DESCRIPTOR_FOLDER_LINK))
+  return new PathSpec({ virtual, directory, vfsPath, rawPath: path.rawPath })
+}
+
+/**
+ * The files the redirects and the shells around a call write
+ * (`Caller.streamed`), each once. Mirrors Python's _written_files.
+ */
+function writtenFiles(caller: Caller): FileDescription[] {
+  return [...new Set(caller.streamed.flatMap((files) => [...files.descriptions()]))]
 }
 
 /** The stats of the files the caller's redirects and its session's `exec`
@@ -1215,12 +1259,11 @@ export class Dispatcher {
     )
     // Without task isolation a caller read off the async context may be
     // another task's, so its session counts only where tasks are isolated;
-    // elsewhere the checks keep folding every live session.
-    bound.access =
-      this.access ??
-      (caller.session === null || !asyncContextIsolatesTasks
-        ? undefined
-        : sessionAccess(caller.session))
+    // elsewhere the checks keep folding every live session, and what runs
+    // below is told the streams the caller has open.
+    bound.access = asyncContextIsolatesTasks
+      ? (this.access ?? (caller.session === null ? undefined : sessionAccess(caller.session)))
+      : this.access && accessBy(this.access, caller)
     bound.caller = caller
     bound.state = this.state
     return bound
@@ -1267,8 +1310,10 @@ export class Dispatcher {
       const held = whilePaused(caller ?? this.caller ?? undefined)
       if (held !== null) await held
       const making = caller ?? this.caller ?? currentCaller()
-      const streamed = making.streamed
-      if (streamed.length > 0) await this.handOver(streamed, name, path, args, kwargs)
+      if (OPENING_OPS.has(name) && DESCRIPTOR_ROOTS.some((root) => path.virtual.startsWith(root)))
+        path = openedPath(path, making, this.access?.sessionId)
+      const written = writtenFiles(making)
+      if (written.length > 0) await this.handOver(making, written, name, path, args, kwargs)
       if (caller !== undefined && caller !== this.caller) {
         const view = this.forCaller(caller)
         const run = (): ReturnType<DispatchFn> => view.dispatch(name, path, args, kwargs, report)
@@ -1322,7 +1367,7 @@ export class Dispatcher {
       const dst = args?.[0] instanceof PathSpec ? args[0] : null
       const reading = UNLINKING_OPS.has(name) ? opened(making) : []
       const moved =
-        (streamed.length > 0 || reading.length > 0) && UNLINKING_OPS.has(name)
+        (written.length > 0 || reading.length > 0) && UNLINKING_OPS.has(name)
           ? ([this.spelled(path, false), dst === null ? null : this.spelled(dst, false)] as const)
           : null
       const taken = moved === null ? [] : await losingName(reading, ...moved)
@@ -1331,7 +1376,7 @@ export class Dispatcher {
           ? await run()
           : await this.admitWrite(run)
       if (moved !== null) {
-        this.carry(streamed, ...moved)
+        this.carry(written, ...moved)
         carryOpened(reading, taken, ...moved)
       }
       return answer
@@ -1363,13 +1408,15 @@ export class Dispatcher {
   }
 
   /**
-   * Have a redirect that writes a file this op reaches, by any spelling or,
-   * for a rename or removal, through a directory above it, commit what its
-   * command wrote so far, so the op finds what a descriptor's writes would
-   * have left there (`{ seq 3; wc -l < f; } > f`).
+   * Have a redirect, or a shell its `exec` moved, that writes a file this op
+   * reaches, by any spelling or, for a rename or removal, through a directory
+   * above it, commit what its command wrote so far, so the op finds what a
+   * descriptor's writes would have left there (`{ seq 3; wc -l < f; } > f`).
+   * `written` is the caller's written files.
    */
   private async handOver(
-    streamed: Caller['streamed'],
+    caller: Caller,
+    written: readonly FileDescription[],
     name: string,
     path: PathSpec,
     args: readonly unknown[] | undefined,
@@ -1380,15 +1427,15 @@ export class Dispatcher {
         .filter((p): p is PathSpec => p instanceof PathSpec)
         .map((p) => this.spelled(p)),
     )
-    for (const [file, hold] of streamed) {
+    for (const file of written) {
       const target = this.followed(file.where.virtual)
       if (reached.has(target) || (UNLINKING_OPS.has(name) && ownerPrefix(reached, target) !== null))
-        await hold()
+        for (const files of caller.streamed) await files.hold(file)
     }
   }
 
   /**
-   * Move each streamed description along a rename of its file or a directory
+   * Move each written description along a rename of its file or a directory
    * above it; lose it to a removal of either or to a file renamed over it, as
    * a descriptor keeps writing an unlinked file. The op's names are walked
    * before it runs, as the kernel walks them, a final link itself: a rename
@@ -1397,8 +1444,8 @@ export class Dispatcher {
    * session or through FUSE leaves the old name bound; carry a backend's file
    * identity once every VFS reports one.
    */
-  private carry(streamed: Caller['streamed'], src: string, to: string | null): void {
-    for (const [file] of streamed) {
+  private carry(written: readonly FileDescription[], src: string, to: string | null): void {
+    for (const file of written) {
       const at = file.where.virtual
       if (ownerPrefix([src], at) !== null) {
         if (to === null) file.lost = true
@@ -2480,7 +2527,7 @@ export class Dispatcher {
 
   /** Whether an output descriptor can replace a search answer. */
   private batchRedirected(virtual: string, caller: Caller): boolean {
-    for (const [file] of caller.streamed) {
+    for (const file of writtenFiles(caller)) {
       if (underPath(this.followed(file.where.virtual), virtual)) return true
     }
     return caller.outputFile !== null && underPath(this.followed(caller.outputFile), virtual)
@@ -3030,7 +3077,9 @@ export class Dispatcher {
     let holdable = false
     const alone: number[] = []
     const reading = caller ?? this.caller ?? currentCaller()
-    const redirected = new Set(reading.streamed.map(([file]) => this.followed(file.where.virtual)))
+    const redirected = new Set(
+      writtenFiles(reading).map((file) => this.followed(file.where.virtual)),
+    )
     const stage = reading.stage?.open === true ? reading.stage : null
     const batches = new Map<string, [MountEntry, CacheManager, PathSpec[]]>()
     const toHold = new Map<string, [MountEntry, [PathSpec, Call][]]>()
@@ -3699,7 +3748,9 @@ export class Dispatcher {
    * copy is declined the same way: the bytes it moves never pass through a
    * read. A tree copy is declined too when a link stands below its
    * destination: the backend writes each child name as it is, where the
-   * walk's copies follow the link. Mirrors Python's Dispatcher._declines.
+   * walk's copies follow the link; and a file copy onto a descriptor's name
+   * (`/dev/stderr`), whose write opens what the descriptor has open. Mirrors
+   * Python's Dispatcher._declines.
    */
   private async declines(call: Call): Promise<boolean> {
     if (!NATIVE_WALK_OPS.has(call.name)) return false
@@ -3724,7 +3775,11 @@ export class Dispatcher {
     // as a read. Only a postVfs hook needs the bytes, and then the caller moves
     // them through a read and a write, so the bytes it judges are the bytes
     // that land.
-    if (call.name === 'copy') return this.policies.wantsFor('postVfs', this.sessionId())
+    if (call.name === 'copy')
+      return (
+        (call.dst !== null && namedOpen(call.dst.virtual, this.caller ?? undefined) !== null) ||
+        this.policies.wantsFor('postVfs', this.sessionId())
+      )
     // Inside a line the gate above answered for the profile's path rules,
     // scoped to these paths; only a coded hook is left to ask.
     return (

@@ -68,6 +68,7 @@ from mirage.context import (
     bind_caller,
     current_caller,
     hidden_refusal,
+    named_open,
     reset_caller,
     while_paused,
 )
@@ -156,6 +157,13 @@ from mirage.rs.namespace import (
 )
 from mirage.rs.policy import visibility_config
 from mirage.shell.bytes import encode_text
+from mirage.shell.constants import (
+    DESCRIPTOR_FOLDER_LINK,
+    DESCRIPTOR_FOLDER_TARGET,
+    DESCRIPTOR_PATHS,
+    DESCRIPTOR_ROOTS,
+    FD_STDIN,
+)
 from mirage.shell.descriptors import FileDescription, opened_stats
 from mirage.types import (
     DEFAULT_READ_TTL,
@@ -225,6 +233,7 @@ from mirage.workspace.dispatcher.constants import (
     NAMESPACE_TABLE_OPS,
     NATIVE_WALK_OPS,
     NO_FOLLOW_OPS,
+    OPENING_OPS,
     POLICY_WRITE_OPS,
     READ_SHORTCUT_OPS,
     READ_STAND_IN_OPS,
@@ -762,6 +771,49 @@ def _cut_short(files: list[StagedFile], mounts: dict[str, MountEntry]) -> bool:
         return True
     mount = next(iter(mounts.values()))
     return not mount.batches_write() or any(held.appended for held in files)
+
+
+def _opened_path(path: PathSpec, caller: Caller) -> PathSpec:
+    """Where a descriptor's name leads (``/dev/stdout``): the file the
+    running command has open there, or its stream's entry in ``/dev``. Any
+    other path is itself.
+
+    Args:
+        path (PathSpec): the path an op names.
+        caller (Caller): who makes the op.
+
+    Raises:
+        FileNotFoundError: the command's stdout or stderr is closed.
+    """
+    opened = named_open(path.virtual, caller)
+    if opened is None:
+        if (
+            caller.enclosing is not None
+            and DESCRIPTOR_PATHS.get(path.virtual, FD_STDIN) != FD_STDIN
+        ):
+            raise enoent(path)
+        return path
+    if not isinstance(opened, PathSpec):
+        opened = PathSpec.from_str_path(
+            path.virtual.replace(
+                DESCRIPTOR_FOLDER_TARGET, DESCRIPTOR_FOLDER_LINK, 1
+            )
+        )
+    return replace(opened, raw_path=path.raw_path)
+
+
+def _written_files(caller: Caller) -> list[FileDescription]:
+    """The files the redirects and the shells around a call write
+    (``Caller.streamed``), each once.
+
+    Args:
+        caller (Caller): the caller.
+    """
+    found: dict[int, FileDescription] = {}
+    for files in caller.streamed:
+        for file in files.descriptions():
+            found[id(file)] = file
+    return list(found.values())
 
 
 async def _await_all(work: Iterable[Awaitable[None]]) -> None:
@@ -1646,12 +1698,17 @@ class Dispatcher:
         system_clock = self._namespace.registry.system_clock
         policies = self._namespace.registry.policies
         try:
+            if name in OPENING_OPS and path.virtual.startswith(
+                DESCRIPTOR_ROOTS
+            ):
+                path = _opened_path(path, caller)
             moved = None
             reading = _opened(caller) if name in UNLINKING_OPS else []
             taken: list[tuple[OpenedStat, FileStat | None]] = []
-            if caller.streamed:
-                await self._hand_over(caller.streamed, name, path, kwargs)
-            if name in UNLINKING_OPS and (caller.streamed or reading):
+            written = _written_files(caller)
+            if written:
+                await self._hand_over(caller, written, name, path, kwargs)
+            if name in UNLINKING_OPS and (written or reading):
                 dst = kwargs.get("dst")
                 moved = (
                     self._spelled(path, last=False),
@@ -1694,7 +1751,7 @@ class Dispatcher:
                         ),
                     )
             if moved is not None:
-                self._carry(caller.streamed, *moved)
+                self._carry(written, *moved)
                 _carry_opened(reading, taken, *moved)
             return answer
         finally:
@@ -1712,23 +1769,21 @@ class Dispatcher:
 
     async def _hand_over(
         self,
-        streamed: tuple[
-            tuple[FileDescription, Callable[[], Awaitable[None]]], ...
-        ],
+        caller: Caller,
+        written: list[FileDescription],
         name: str,
         path: PathSpec,
         kwargs: dict[str, Any],
     ) -> None:
-        """Have a redirect that writes a file this op reaches, by any
-        spelling or, for a rename or removal, through a directory above
-        it, commit what its command wrote so far, so the op finds what a
-        descriptor's writes would have left there (``{ seq 3; wc -l < f;
-        } > f``).
+        """Have a redirect, or a shell its ``exec`` moved, that writes a
+        file this op reaches, by any spelling or, for a rename or removal,
+        through a directory above it, commit what its command wrote so
+        far, so the op finds what a descriptor's writes would have left
+        there (``{ seq 3; wc -l < f; } > f``).
 
         Args:
-            streamed (tuple[tuple[FileDescription,
-                Callable[[], Awaitable[None]]], ...]): the caller's
-                streamed descriptions, each with its hold.
+            caller (Caller): the caller, whose ``streamed`` write them.
+            written (list[FileDescription]): the caller's written files.
             name (str): the op.
             path (PathSpec): the op's path.
             kwargs (dict[str, Any]): its arguments, a destination among
@@ -1741,23 +1796,22 @@ class Dispatcher:
                 *(v for v in kwargs.values() if isinstance(v, PathSpec)),
             )
         }
-        for file, hold in streamed:
+        for file in written:
             target = self._followed(file.where.virtual)
             if target in reached or (
                 name in UNLINKING_OPS
                 and owner_prefix(reached, target) is not None
             ):
-                await hold()
+                for files in caller.streamed:
+                    await files.hold(file)
 
     def _carry(
         self,
-        streamed: tuple[
-            tuple[FileDescription, Callable[[], Awaitable[None]]], ...
-        ],
+        written: list[FileDescription],
         src: str,
         to: str | None,
     ) -> None:
-        """Move each streamed description along a rename of its file or
+        """Move each written description along a rename of its file or
         a directory above it; lose it to a removal of either or to a file
         renamed over it, as a descriptor keeps writing an unlinked file.
         The op's names are walked before it runs, as the kernel walks
@@ -1768,13 +1822,11 @@ class Dispatcher:
         a backend's file identity once every VFS reports one.
 
         Args:
-            streamed (tuple[tuple[FileDescription,
-                Callable[[], Awaitable[None]]], ...]): the caller's
-                streamed descriptions.
+            written (list[FileDescription]): the caller's written files.
             src (str): what the op renamed or removed.
             to (str | None): where a rename put it, None for a removal.
         """
-        for file, _ in streamed:
+        for file in written:
             at = file.where.virtual
             if owner_prefix((src,), at) is not None:
                 if to is None:
@@ -3080,7 +3132,7 @@ class Dispatcher:
 
     def _batch_redirected(self, virtual: str, caller: Caller) -> bool:
         """Whether an output descriptor can replace a search answer."""
-        for file, _ in caller.streamed:
+        for file in _written_files(caller):
             if under_path(self._followed(file.where.virtual), virtual):
                 return True
         return caller.output_file is not None and under_path(
@@ -3560,7 +3612,8 @@ class Dispatcher:
         holdable = False
         alone: list[int] = []
         redirected = {
-            self._followed(file.where.virtual) for file, _ in caller.streamed
+            self._followed(file.where.virtual)
+            for file in _written_files(caller)
         }
         stage = caller.stage if caller.stage and caller.stage.open else None
         batches: dict[
@@ -4265,7 +4318,9 @@ class Dispatcher:
         file copy is declined the same way: the bytes it moves never pass
         through a read. A tree copy is declined too when a link stands
         below its destination: the backend writes each child name as it
-        is, where the walk's copies follow the link.
+        is, where the walk's copies follow the link; and a file copy onto
+        a descriptor's name (``/dev/stderr``), whose write opens what the
+        descriptor has open.
 
         Args:
             call (_Call): the followed op.
@@ -4294,7 +4349,10 @@ class Dispatcher:
         # the caller moves them through a read and a write, so the bytes it
         # judges are the bytes that land.
         if call.name == "copy":
-            return await self._namespace.registry.policies.wants_for(
+            return (
+                call.dst is not None
+                and named_open(call.dst.virtual, call.caller) is not None
+            ) or await self._namespace.registry.policies.wants_for(
                 "post_vfs", _session_id(call.caller)
             )
         # Inside a line the gate above answered for the profile's path

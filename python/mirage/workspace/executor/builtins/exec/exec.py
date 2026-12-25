@@ -12,9 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import errno
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
+from contextlib import aclosing
+from functools import partial
 from itertools import groupby
 from operator import itemgetter
 from typing import Any
@@ -29,8 +32,10 @@ from mirage.context import (
 from mirage.context.session_context import RedirectGuard, RedirectResult
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import is_aborting, strerror_of
+from mirage.execution.job.waits import Held
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import PipeInput, SharedInput, share
+from mirage.io.cooperative import chunks
 from mirage.io.errors import PipeClosed
 from mirage.io.stream import async_chain, close_quietly, discard_streams
 from mirage.io.types import (
@@ -43,7 +48,8 @@ from mirage.io.types import (
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
-from mirage.shell.console import Channel, JobConsole, JobOutput, OwnedStream
+from mirage.shell.console import Channel, JobConsole, JobOutput
+from mirage.shell.console.types import OwnedStream
 from mirage.shell.constants import (
     CANNOT_EXECUTE_STATUS,
     FD_BOTH,
@@ -52,6 +58,7 @@ from mirage.shell.constants import (
     FD_STDIN,
     FD_STDOUT,
     NOT_FOUND_STATUS,
+    OUTPUT_FDS,
     SIGPIPE_STATUS,
 )
 from mirage.shell.descriptors import (
@@ -61,6 +68,7 @@ from mirage.shell.descriptors import (
     Inherited,
     Recorder,
     bad_descriptor_line,
+    deliver,
     named_descriptor,
     redirect_operations,
     unsupported_descriptor,
@@ -78,6 +86,7 @@ from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.exec.constants import (
     CLOSED,
     EXEC_STREAM_FIELDS,
+    EXEC_STREAM_UNBOUND,
     OPEN_FOR_READ_WRITE,
     OPEN_FOR_READING,
     OPENS_NO_FILE,
@@ -97,6 +106,7 @@ from mirage.workspace.executor.builtins.shared import (
 )
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.create import (
+    FileWriters,
     create_file,
     open_read,
     opened_stat,
@@ -107,9 +117,12 @@ from mirage.workspace.executor.find_action_dispatch import (
     ran_file,
 )
 from mirage.workspace.executor.statement import (
+    StatementRecorder,
     Written,
     answer_closed,
+    land,
     record_status,
+    statement_output,
     write_error_line,
     writer_forks,
 )
@@ -267,6 +280,8 @@ async def handle_exec_command(
     runner = current_caller().process
     if runner is not None and runner.record.parent is not None:
         runner.one_command = True
+    session.kept = ()
+    settle_holds(session)
     token = set_program_invocation(
         session, f"{shell_voice()}exec: {head}", "not found"
     )
@@ -347,7 +362,7 @@ async def install_exec_redirects(
     if err is None:
         await session.release_inputs(before + owned)
         await session.let_go_substitutions()
-        _settle_holds(session)
+        settle_holds(session)
         return None, IOResult(), ExecutionNode(command="exec", exit_code=0)
     try:
         if isinstance(err, bytes):
@@ -452,15 +467,13 @@ async def _install_descriptor(
         source = _read_end(session, target, stdin)
         original = session.descriptors.get(target)
         stream = original.stream if original is not None else None
-        if (
-            stream is None
-            and fd > FD_STDERR
-            and (original is None or original.file is None)
-            and identity in (TO_STDOUT, TO_STDERR)
-        ):
-            stream = Inherited(
-                session.terminal,
-                Channel.STDOUT if identity == TO_STDOUT else Channel.STDERR,
+        if identity in (TO_STDOUT, TO_STDERR):
+            # A forked shell copies its stream as it has it, wherever the
+            # shell around it had moved that one.
+            stream = _own_stream(session, target) or stream
+        if stream is not None and stream.owner is session.terminal:
+            identity = (
+                TO_STDOUT if stream.channel == Channel.STDOUT else TO_STDERR
             )
         _bind(
             session,
@@ -580,15 +593,31 @@ async def _roll_back(
             as they stood before the line.
         err (bytes): the diagnostic of the redirect that failed.
     """
-    partial = session.exec_stderr
+    moved = session.rebound(FD_STDERR)
     for name, value in saved.items():
         setattr(session, name, value)
-    out, err_bytes, _ = await _route(
-        dispatch, session, partial, err, TO_STDERR
-    )
-    return _exec_failure(
-        await materialize(err_bytes) or None, await materialize(out) or None
-    )
+    if moved is None:
+        return _exec_failure(err)
+    if moved.stream is None:
+        try:
+            await write_moved(dispatch, session, moved, err)
+        except PipeClosed:
+            raise
+        except Exception as exc:
+            if isinstance(exc, SyncModeNotImplementedError) or is_aborting(
+                exc
+            ):
+                raise
+            logger.debug("exec write failed for %s: %s", moved.identity, exc)
+    elif not await deliver(
+        None, moved.stream, err, current_caller().enclosing
+    ):
+        return (
+            _exec_failure(None, err)
+            if moved.stream.channel == Channel.STDOUT
+            else _exec_failure(err)
+        )
+    return _exec_failure(None)
 
 
 def _error_line(label: str, exc: Exception) -> bytes:
@@ -639,138 +668,184 @@ def _identity(session: SessionState, fd: int) -> tuple[str, bool]:
         session (SessionState): shell session state.
         fd (int): the descriptor being copied.
     """
-    if fd > FD_STDERR:
-        descriptor = session.descriptors.get(fd)
-        return (
-            (descriptor.identity, descriptor.append)
-            if descriptor
-            else (CLOSED, False)
-        )
     if fd == FD_STDIN:
         identity = session.exec_stdin_identity
         return (TO_STDIN if identity is None else identity), False
-    if fd == FD_STDERR:
-        return (
-            TO_STDERR if session.exec_stderr is None else session.exec_stderr,
-            session.exec_stderr_append,
-        )
-    return (
-        TO_STDOUT if session.exec_stdout is None else session.exec_stdout,
-        session.exec_stdout_append,
-    )
+    descriptor = session.descriptors.get(fd)
+    if descriptor is not None:
+        return descriptor.identity, descriptor.append
+    own = {FD_STDOUT: TO_STDOUT, FD_STDERR: TO_STDERR}
+    return own.get(fd, CLOSED), False
 
 
-def descriptor_name(session: SessionState, fd: int) -> str:
-    """What a writing descriptor of a shell points at, named as a dup
-    copies it (``_identity``): ``&1`` or ``&2`` for the terminal's own
-    streams, a path, or ``CLOSED``.
+def held_stream(session: SessionState, fd: int) -> Inherited | None:
+    """The stream a descriptor of a shell writes, whatever redirects it was
+    copied under (``Inherited.origin``): the shell's own stdout or stderr
+    as it was given them, or another shell's; None for a file or a closed
+    one.
 
     Args:
         session (SessionState): the shell.
         fd (int): the descriptor.
     """
-    return _identity(session, fd)[0]
+    own = _own_stream(session, fd)
+    if own is not None:
+        return own
+    descriptor = session.descriptors.get(fd)
+    stream = None if descriptor is None else descriptor.stream
+    return stream if stream is None or stream.origin is None else stream.origin
 
 
-def _settle_holds(session: SessionState) -> None:
+def _own_stream(session: SessionState, fd: int) -> Inherited | None:
+    """The shell's own stdout or stderr as it was given them; None for
+    another descriptor, or one a redirect or an ``exec`` pointed elsewhere.
+
+    Args:
+        session (SessionState): the shell.
+        fd (int): the descriptor.
+    """
+    taken = any(fd in level.shadowed for level in session.levels)
+    for channel, own in OUTPUT_FDS.items():
+        if own == fd and not taken and session.moved(fd) is None:
+            return Inherited(session.terminal, channel)
+    return None
+
+
+def settle_holds(session: SessionState) -> None:
     """Let go of each capture the shell holds open as a child once none
-    of its descriptors leads into it any more (``exec 2>/dev/null``): fd
-    0 too (``exec 0>&1``), and the ones a running redirect shadows.
+    of its descriptors leads into it any more (``exec 2>/dev/null``, a
+    job's own ``> f``): fd 0 too (``exec 0>&1``), and the ones set aside
+    for a redirect (``set_aside``).
 
     Args:
         session (SessionState): the shell, its descriptors just rebound.
     """
     if not session.holds:
         return
-    named = {
-        descriptor_name(session, fd)
-        for fd in {FD_STDIN, FD_STDOUT, FD_STDERR, *session.descriptors}
+    streams = [
+        *session.set_aside(),
+        *(
+            held_stream(session, fd)
+            for fd in {FD_STDOUT, FD_STDERR, *session.descriptors}
+        ),
+    ]
+    held = {
+        own
+        for stream in streams
+        if (own := _held_as(session, stream)) is not None
     }
-    named.update(session.shadowed)
     for hold in session.holds:
-        hold.settle(named)
+        hold.settle(held)
 
 
-def _passed(at: JobConsole, channel: Channel) -> bool:
-    """Whether every level on the way from ``at`` passes ``channel`` on
-    as it is, so no redirect between a child and its shell's terminal
-    routes it.
+def _held_as(session: SessionState, stream: Inherited | None) -> Held | None:
+    """How the holds a shell shares name a stream it writes; None for no
+    stream, and for its stdout or stderr when it was given a file as that.
 
     Args:
-        at (JobConsole): where the child writes.
-        channel (Channel): stdout or stderr.
+        session (SessionState): the shell.
+        stream (Inherited | None): the stream.
     """
-    left: set[Channel | OwnedStream] = {channel}
-    while isinstance(at, JobOutput):
-        left = at.passes(left)
-        at = at.target
-    return left == {channel}
+    if stream is None:
+        return None
+    owner = None if stream.owner is session.terminal else stream.owner
+    return session.held_as.get(
+        (stream.owner, stream.channel), (owner, stream.channel)
+    )
+
+
+def share_holds(session: SessionState, child: SessionState) -> None:
+    """Have a subshell that takes its shell's place hold what the shell
+    holds: its stdout and stderr are what the shell's are now
+    (``( cmd ) 2>/dev/null &``), and a copy of the shell's own names them
+    still (``( cmd >&3 ) 3>&1 &``).
+
+    Args:
+        session (SessionState): the shell.
+        child (SessionState): the subshell.
+    """
+    child.holds = session.holds
+    child.held_as = dict(session.held_as)
+    for channel, fd in OUTPUT_FDS.items():
+        for owner, stream in (
+            (session.terminal, Inherited(session.terminal, channel)),
+            (child.terminal, held_stream(session, fd)),
+        ):
+            child.held_as[owner, channel] = _held_as(session, stream)
 
 
 class ForkRoute(JobOutput):
-    """Where a child a shell starts (a job, a process substitution)
-    writes: the shell's stdout and stderr as they stood then. A later
-    ``exec`` moves the shell's own streams, not the child's, which goes on
-    writing the terminal stream it was given (``cmd & exec 2>log`` leaves
-    the job's stderr on the terminal), as a forked child keeps its
-    descriptors. A channel a redirect on the way routes (``JobRoute``) is
-    left to it.
+    """Where a child a shell starts (a job, a process substitution), or a
+    redirect it runs, writes: the shell's stdout and stderr as they stood
+    then. A later ``exec`` moves the shell's own streams, not the child's,
+    which goes on writing the stream it was given (``cmd & exec 2>log``
+    leaves the job's stderr on the terminal), as a forked child keeps its
+    descriptors. What stands as the redirect running the shell left it goes
+    on to that (``JobRoute``).
 
     Args:
         target (JobConsole): where the shell's jobs write.
         session (SessionState): the shell.
+        dispatch (DispatchFn): op dispatcher, for a file an ``exec`` of
+            the shell had moved a stream to.
     """
 
-    def __init__(self, target: JobConsole, session: SessionState) -> None:
+    def __init__(
+        self, target: JobConsole, session: SessionState, dispatch: DispatchFn
+    ) -> None:
         super().__init__(target)
         self.session = session
+        self.dispatch = dispatch
+        self.under = bool(session.levels)
         self.given = {
-            channel: descriptor_name(session, fd)
-            for fd, channel in (
-                (FD_STDOUT, Channel.STDOUT),
-                (FD_STDERR, Channel.STDERR),
-            )
-            if _passed(target, channel)
+            channel: session.rebound(fd) for channel, fd in OUTPUT_FDS.items()
         }
 
-    def _moved(self, channel: Channel) -> Inherited | None:
-        """The terminal stream the child was given on ``channel`` once the
-        shell has pointed its own elsewhere; None while it has not, once it
-        has ended, or when the child was given no terminal stream there.
-        Between the shell's lines no program routes its terminal, which is
-        then where its jobs write (``bash -c 'exec > >(cat); echo b'``
-        draining once its last line ended).
-
-        Args:
-            channel (Channel): stdout or stderr.
-        """
-        name = self.given.get(channel)
-        fd = FD_STDOUT if channel == Channel.STDOUT else FD_STDERR
-        if (
-            name is None
-            or self.session.closed
-            or not self.session._line_open
-            or descriptor_name(self.session, fd) == name
-        ):
-            return None
-        if name == TO_STDOUT:
-            return Inherited(self.session.terminal, Channel.STDOUT)
-        if name == TO_STDERR:
-            return Inherited(self.session.terminal, Channel.STDERR)
-        return None
-
     async def emit(self, channel: Channel, data: bytes) -> None:
-        """Write what the child wrote on the stream it was given.
+        """Write what the child wrote on the stream it was given: with the
+        shell's own output while the shell still has it there, among what
+        its statement writes. Between the shell's lines no program routes
+        its terminal, which is then where its jobs write (``bash -c 'exec
+        > >(cat); echo b'`` draining once its last line ended).
 
         Args:
             channel (Channel): stdout or stderr.
             data (bytes): the bytes.
         """
-        stream = self._moved(channel)
-        if stream is None:
+        given = self.given.get(channel)
+        if given is not None and given.stream is None:
+            await write_moved(self.dispatch, self.session, given, data)
+        elif given is not None and given.stream is not None:
+            await super().emit_to(given.stream, data)
+        elif (
+            self.under
+            or self.session.closed
+            or not self.session._line_open
+            or self.session.moved(OUTPUT_FDS[channel], 0) is None
+        ):
             await super().emit(channel, data)
         else:
-            await super().emit_to(stream, data)
+            await super().emit_to(
+                Inherited(self.session.terminal, channel), data
+            )
+
+    def passes(
+        self, streams: set[Channel | OwnedStream]
+    ) -> set[Channel | OwnedStream]:
+        """Which of the shell's streams the child's reach, as it was given
+        them.
+
+        Args:
+            streams (set[Channel | OwnedStream]): what the child writes.
+        """
+        reached: set[Channel | OwnedStream] = set()
+        for stream in streams:
+            given = self.given[stream] if isinstance(stream, Channel) else None
+            if given is None:
+                reached.add(stream)
+            elif given.stream is not None:
+                reached.add(given.stream)
+        return reached
 
 
 def _read_end(
@@ -811,8 +886,9 @@ def _bind(
 ) -> None:
     """Point a writing stream at an identity.
 
-    A stream on its own terminal end is stored as None, the undiverted
-    state every reader of `exec_stdout`/`exec_stderr` already knows.
+    Stdout or stderr back where the shell, or the redirect running it,
+    has it (``_as_given``) is stored as None, the undiverted state every
+    reader of `exec_stdout`/`exec_stderr` already knows.
 
     Args:
         session (SessionState): shell session state.
@@ -824,15 +900,17 @@ def _bind(
         file (FileDescription | None): the open file it shares.
         stream (Inherited | None): the terminal stream it copies.
     """
-    session.descriptors[fd] = Descriptor(
+    bound = Descriptor(
         identity,
         append,
         read_end,
         read_end.description if isinstance(read_end, FileInput) else file,
         stream,
     )
+    session.descriptors[fd] = bound
     if fd > FD_STDERR:
         return
+    kept = fd != FD_STDIN and _as_given(session, fd, bound)
     if fd == FD_STDIN:
         session.exec_stdin = read_end
         session.exec_stdin_identity = (
@@ -844,96 +922,77 @@ def _bind(
             else None
         )
     elif fd == FD_STDERR:
-        session.exec_stderr = None if identity == TO_STDERR else identity
-        session.exec_stderr_append = append
+        session.exec_stderr = None if kept else identity
         session.exec_stderr_input = read_end
     else:
-        session.exec_stdout = None if identity == TO_STDOUT else identity
-        session.exec_stdout_append = append
+        session.exec_stdout = None if kept else identity
         session.exec_stdout_input = read_end
 
 
-async def _route(
+def _as_given(session: SessionState, fd: int, bound: Descriptor) -> bool:
+    """Whether a binding of stdout or stderr is what the innermost running
+    redirect that took it over points it at, or the shell's own terminal
+    where none did (``exec 3>&1 >f; exec >&3``). A closed one never is, as
+    it holds nothing to tell it by.
+
+    Args:
+        session (SessionState): the shell.
+        fd (int): the descriptor, 1 or 2.
+        bound (Descriptor): what an ``exec`` points it at.
+    """
+    for level in reversed(session.levels):
+        if fd in level.shadowed:
+            given = level.shadowed[fd].given
+            return (
+                bound.file is given.file
+                and bound.stream is given.stream
+                and bound.source is given.source
+                and CLOSED not in (bound.identity, given.identity)
+            )
+    own = Channel.STDOUT if fd == FD_STDOUT else Channel.STDERR
+    return (
+        bound.stream is not None
+        and bound.stream.owner is session.terminal
+        and bound.stream.channel == own
+    )
+
+
+def own_output(session: SessionState, fds: Iterable[int]) -> None:
+    """Point a forked shell's stdout, or stderr, at the pipe or the capture
+    it was forked onto, in place of what the shell around it had there.
+
+    Args:
+        session (SessionState): the forked shell.
+        fds (Iterable[int]): the descriptors, 1 or 2.
+    """
+    for fd in fds:
+        for name, value in EXEC_STREAM_UNBOUND[fd].items():
+            setattr(session, name, value)
+        session.descriptors.pop(fd, None)
+
+
+async def write_moved(
     dispatch: DispatchFn,
     session: SessionState,
-    binding: str | None,
+    moved: Descriptor,
     data: ByteSource,
-    own: str,
-) -> tuple[ByteSource | None, ByteSource | None, bool]:
-    """Deliver one stream's bytes where its binding points.
-
-    To the terminal's stdout, to the terminal's stderr, into a file, or
-    nowhere. Returns the bytes for each terminal stream and whether the
-    write failed: a stream bound to stdin (`exec 1>&0`) or to a file's
-    read end (`exec 1<f`) cannot be written, which is bash's
+) -> bool:
+    """Write what went to a stream an ``exec`` moved to a file or away;
+    False when the descriptor takes no write: one bound to stdin
+    (`exec 1>&0`) or to a file's read end (`exec 1<f`), which is bash's
     `write error: Bad file descriptor`.
 
     Args:
         dispatch (DispatchFn): op dispatcher.
         session (SessionState): shell session state.
-        binding (str | None): the stream's `exec` binding.
-        data (bytes): what the statement wrote on it.
-        own (str): the stream's own terminal end, used when undiverted.
+        moved (Descriptor): where the stream points.
+        data (ByteSource): what was written on it.
     """
-    target = own if binding is None else binding
-    descriptor = session.descriptors.get(1 if own == TO_STDOUT else 2)
-    if (
-        descriptor is not None
-        and descriptor.file is not None
-        and descriptor.identity == target
-    ):
-        await write_description(dispatch, session, descriptor.file, data)
-        return None, None, False
-    if target.startswith(OPEN_FOR_READ_WRITE):
-        source = (
-            session.exec_stdout_input
-            if own == TO_STDOUT
-            else session.exec_stderr_input
-        )
-        if isinstance(source, FileInput):
-            await write_description(
-                dispatch, session, source.description, data
-            )
-            return None, None, False
-    if target == TO_STDOUT:
-        return data, None, False
-    if target == TO_STDERR:
-        return None, data, False
-    if target == TO_STDIN or target.startswith(OPEN_FOR_READING):
-        await discard_streams(data)
-        return None, None, True
-    if target == CLOSED:
-        await discard_streams(data)
-    else:
-        await _append(dispatch, target, data)
-    return None, None, False
-
-
-async def route_rebound(
-    dispatch: DispatchFn,
-    session: SessionState,
-    channel: Channel,
-    data: bytes,
-) -> tuple[ByteSource | None, ByteSource | None, bool] | None:
-    """Send one write where an ``exec`` binding points its channel, for
-    a redirect level whose own descriptor the binding shadows: None
-    while the channel is unbound, else what is left for the level's
-    stdout and stderr (``exec >&2`` crosses over, a file takes it all)
-    and whether the binding refused the write (``exec 1<f``).
-
-    Args:
-        dispatch (DispatchFn): op dispatcher.
-        session (SessionState): shell session state.
-        channel (Channel): the stream the write is on.
-        data (bytes): the bytes written.
-    """
-    stdout = channel == Channel.STDOUT
-    binding = session.exec_stdout if stdout else session.exec_stderr
-    if binding is None:
-        return None
-    return await _route(
-        dispatch, session, binding, data, TO_STDOUT if stdout else TO_STDERR
-    )
+    if moved.file is not None:
+        await write_description(dispatch, session, moved.file, data)
+        return True
+    await discard_streams(data)
+    return moved.identity == CLOSED
 
 
 def _stdout_to_stderr(node: TSNodeLike) -> bool:
@@ -976,149 +1035,196 @@ def diverted_file(
         file = None if bound is None else bound.file
         if file is None or file.source is not None or file.pipe:
             return None
-        return file.scope.virtual
+        return file
     return sink.output_file if isinstance(sink, Recorder) else None
 
 
 async def divert_statement(
-    dispatch: DispatchFn | None,
-    session: SessionState,
+    recorder: StatementRecorder,
     written: list[Written],
     io: IOResult,
     statement: TSNodeLike,
     command: str,
 ) -> list[Written]:
-    """Send one statement's output where the shell's `exec` bindings point.
+    """Send what one statement returned where the shell's `exec` bindings
+    point, and answer for what it wrote there as it ran.
 
     Called after each statement of a shell's own loop; with no `exec`
-    redirect in force the output passes through. A stream bound to a
-    file is appended to it (the first write to each target having
-    truncated it at `exec` time), one bound to the other terminal
-    stream crosses over (`exec 2>&1` puts stderr on stdout), a closed
-    one is dropped, and one bound to stdin fails with bash's `write
-    error: Bad file descriptor`, which is reported on stderr through
-    stderr's own binding and makes the statement's status 1, which `$?`
-    shows. An unwritable stderr fails only a statement that sent its own
-    stdout there (``>&2``); a lost diagnostic leaves the status the
-    command earned. A closed pipe is SIGPIPE for the writer: a program or
-    subshell ends with 141, the shell's own write ends the shell. Returns
-    what is left for the terminal, in the order it was written.
+    redirect in force the output passes through. What a stream bound to
+    a file takes is written there (the file was truncated at `exec`
+    time), and is all in place before the next statement runs. One bound
+    to another stream crosses over (`exec 2>&1` puts stderr on stdout),
+    and a closed one is dropped. One bound to stdin fails with bash's
+    `write error: Bad file descriptor`, and a file whose store refused
+    the bytes with the words a redirect onto it has, which is reported on
+    stderr through stderr's own binding and makes the statement's status
+    1, which `$?` shows. An unwritable stderr fails only a statement that
+    sent its own stdout there (``>&2``); a lost diagnostic leaves the
+    status the command earned. A closed pipe is SIGPIPE for the writer: a
+    program or subshell ends with 141, the shell's own write ends the
+    shell. Returns what is left for the terminal, in the order it was
+    written.
 
     Args:
-        dispatch (DispatchFn | None): op dispatcher, None for a loop
-            that diverts nothing.
-        session (SessionState): shell session state.
-        written (list[Written]): the statement's output in order; what
-            went to the terminal through a copy keeps its place.
+        recorder (StatementRecorder): what the statement wrote into.
+        written (list[Written]): the statement's output in order.
         io (IOResult): the statement's result; its exit status is
             amended in place.
         statement (TSNodeLike): the statement that wrote it.
         command (str): the statement's recorded line; its first word
             names the writer in a write error.
     """
-    if dispatch is None or (
-        session.exec_stdout is None and session.exec_stderr is None
+    session, files = recorder.session, recorder.files
+    if (
+        session.exec_stdout is None
+        and session.exec_stderr is None
+        and not recorder.dropped
+        and not files.busy
+        and files.failure is None
     ):
         return written
     earned = io.exit_code
     rest: list[Written] = []
-    failed = unwritable = False
     runs = [
-        (channel, kept, async_chain([chunk[1] for chunk in run]))
-        for (channel, kept), run in groupby(written, key=itemgetter(0, 2))
+        (channel, async_chain([chunk[1] for chunk in run]), settled)
+        for (channel, settled), run in groupby(written, key=itemgetter(0, 2))
     ]
-    for index, (channel, kept, data) in enumerate(runs):
-        if kept:
-            rest.append((channel, data, True))
-            continue
+    for index, (channel, data, settled) in enumerate(runs):
         try:
-            refused = await _routed(dispatch, session, channel, data, rest)
+            await _routed(recorder, channel, data, settled, rest)
         except PipeClosed:
             # SIGPIPE keeps what the writer already said on stderr.
-            for later, kept_later, more in runs[index + 1 :]:
-                if later != Channel.STDERR:
-                    continue
-                if kept_later:
-                    rest.append((later, more, True))
-                else:
-                    await _routed(dispatch, session, later, more, rest)
+            for later, more, fixed in runs[index + 1 :]:
+                if later == Channel.STDERR:
+                    await _routed(recorder, later, more, fixed, rest)
             if channel == Channel.STDOUT and await answer_closed(
                 io,
-                lambda said, data: _routed(
-                    dispatch, session, said, data, rest
-                ),
+                lambda said, data: _routed(recorder, said, data, False, rest),
             ):
                 break
             if not writer_forks(statement, session, io):
                 raise ExitSignal(SIGPIPE_STATUS) from None
             io.exit_code = SIGPIPE_STATUS
             break
-        if refused:
-            failed = failed or channel == Channel.STDOUT
-            unwritable = unwritable or channel == Channel.STDERR
-    if failed:
-        line = write_error_line(command)
+    say = partial(_routed, recorder, Channel.STDERR, settled=False, rest=rest)
+    failed = await land_files(files, session, say)
+    unwritable = {on for on, name in recorder.dropped if name != CLOSED}
+    recorder.dropped.clear()
+    if Channel.STDOUT in failed | unwritable:
         io.exit_code = 1
-        await _routed(dispatch, session, Channel.STDERR, line, rest)
-    elif unwritable and io.exit_code == 0 and _stdout_to_stderr(statement):
+        if not failed:
+            await say(write_error_line(command))
+    elif (
+        failed | unwritable
+        and io.exit_code == 0
+        and _stdout_to_stderr(statement)
+    ):
         io.exit_code = 1
     if io.exit_code != earned:
         record_status(session, io.exit_code)
     return rest
 
 
-async def _routed(
-    dispatch: DispatchFn,
+async def land_files(
+    files: FileWriters,
     session: SessionState,
+    say: Callable[[bytes], Awaitable[None]],
+) -> set[Channel]:
+    """Commit what a statement wrote to the files a shell's ``exec`` moved
+    its streams to, and say of one whose store refused the bytes what a
+    redirect onto it says.
+
+    Args:
+        files (FileWriters): the statement's files.
+        session (SessionState): the shell.
+        say (Callable[[bytes], Awaitable[None]]): writes its stderr, left
+            alone when that is what the file takes.
+
+    Returns:
+        set[Channel]: the streams that were refused.
+    """
+    await files.finish()
+    if files.failure is None:
+        return set()
+    (file, reason), files.failure = files.failure, None
+    refused = {
+        channel
+        for channel, fd in OUTPUT_FDS.items()
+        if (bound := session.moved(fd)) is not None and bound.file is file
+    }
+    if Channel.STDERR not in refused:
+        await say(_error_line(file.scope.raw_path, reason))
+    return refused or {Channel.STDOUT}
+
+
+async def _routed(
+    recorder: StatementRecorder,
     channel: Channel,
     data: ByteSource,
+    settled: bool,
     rest: list[Written],
-) -> bool:
-    """Route one run of output through its stream's binding, adding what
-    reaches the terminal to ``rest``; True when the write failed.
+) -> None:
+    """Send one run of output where its stream points, adding what
+    reaches the terminal to ``rest``.
 
     Args:
-        dispatch (DispatchFn): op dispatcher.
-        session (SessionState): shell session state.
+        recorder (StatementRecorder): what the statement wrote into.
         channel (Channel): the stream the statement wrote on.
-        data (bytes): the bytes, in the order they were written.
+        data (ByteSource): the bytes, in the order they were written.
+        settled (bool): they stay on the channel.
         rest (list[Written]): what is left for the terminal so far.
     """
-    stdout = channel == Channel.STDOUT
-    out, err, failed = await _route(
-        dispatch,
-        session,
-        session.exec_stdout if stdout else session.exec_stderr,
-        data,
-        TO_STDOUT if stdout else TO_STDERR,
-    )
-    rest.extend(
-        (stream, part, False)
-        for stream, part in ((Channel.STDOUT, out), (Channel.STDERR, err))
-        if part
-    )
-    return failed
+    moved = None if settled else recorder.moved(channel)
+    if moved is None:
+        rest.append((channel, data, True))
+    elif moved.stream is not None:
+        if not await recorder.send(moved.stream, data):
+            rest.append((moved.stream.channel, data, True))
+    elif moved.file is not None:
+        async with aclosing(chunks(data)) as source:
+            async for part in source:
+                await recorder.files.write(moved.file, part)
+    else:
+        await discard_streams(data)
+        recorder.dropped.add((channel, moved.identity))
 
 
-async def _append(dispatch: DispatchFn, target: str, data: ByteSource) -> None:
-    """Append bytes to an `exec` target, or drop them if it is closed.
+async def land_late(
+    recorder: StatementRecorder,
+    leave: Callable[..., None],
+    all_stdout: list[ByteSource | None],
+    merged_io: IOResult,
+) -> IOResult:
+    """Drain late job output in order. Only pending writes need a barrier.
 
     Args:
-        dispatch (DispatchFn): op dispatcher.
-        target (str): the target path, or `""` for a closed stream.
-        data (bytes): the bytes to write.
+        recorder (StatementRecorder): the statement's recorder.
+        leave (Callable[..., None]): ends the recording.
+        all_stdout (list[ByteSource | None]): stdout the shell returns.
+        merged_io (IOResult): the shell's result so far.
     """
-    if target == CLOSED:
-        return
-    scope = _to_scope(target)
+    rest: list[Written] = []
+    say = partial(_routed, recorder, Channel.STDERR, settled=False, rest=rest)
+    await land_files(recorder.files, recorder.session, say)
+    if rest:
+        merged_io = await land(rest, recorder.sink, all_stdout, merged_io)
+    if not recorder.busy:
+        leave()
+        return merged_io
+
+    landed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    leave(landed)
     try:
-        await dispatch("append", scope, data=data)
-    except PipeClosed:
-        raise
-    except Exception as exc:
-        if isinstance(exc, SyncModeNotImplementedError) or is_aborting(exc):
-            raise
-        logger.debug("exec write failed for %s: %s", target, exc)
+        while recorder.busy:
+            rest = []
+            for channel, data, settled in await statement_output(
+                recorder, None, IOResult()
+            ):
+                await _routed(recorder, channel, data, settled, rest)
+            merged_io = await land(rest, recorder.sink, all_stdout, merged_io)
+    finally:
+        landed.set_result(None)
+    return merged_io
 
 
 async def exec_builtin(call: BuiltinCall) -> Result:

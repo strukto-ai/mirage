@@ -74,7 +74,7 @@ import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { programText } from '../../background.ts'
-import { redirectedBody, reportedCommand } from '../../statement.ts'
+import { outsideOf, redirectedBody, reportedCommand } from '../../statement.ts'
 import { brokenPipe } from '../../broken_pipe.ts'
 import { ignoredSignals, ownAction } from '../../traps.ts'
 import type { BuiltinCall } from '../types.ts'
@@ -412,7 +412,14 @@ export async function handleTimeout(
   }
 
   const nested = shellProgram(name, session, registry, links)
-  const sink = new PipeConsole(false, CAPACITY, null, statement, statement !== undefined)
+  const sink = new PipeConsole(
+    false,
+    CAPACITY,
+    null,
+    statement,
+    statement !== undefined,
+    outsideOf(session, statement ?? null),
+  )
   // The inner result lands here as soon as it exists.
   const held: IOResult[] = []
   const abort = new AbortController()

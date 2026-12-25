@@ -14,7 +14,9 @@ export class EvaluationContext {
 
   /** An evaluation on a fork of this session: a job or a stage. */
   fork(): EvaluationContext {
-    return new EvaluationContext(this.session.fork(), this.frame.fork(), this)
+    const session = this.session.fork()
+    this.session.lend(session)
+    return new EvaluationContext(session, this.frame.fork(), this)
   }
 
   /**

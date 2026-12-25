@@ -44,10 +44,8 @@ export const OPEN_FOR_READ_WRITE = '<>'
 // unit when a later redirect on the line fails.
 export const EXEC_STREAM_FIELDS = [
   'execStdout',
-  'execStdoutAppend',
   'execStdoutInput',
   'execStderr',
-  'execStderrAppend',
   'execStderrInput',
   'execStdin',
   'execStdinUnreadable',
@@ -58,8 +56,8 @@ export const EXEC_STREAM_FIELDS = [
 // redirect in force: what a statement's own redirect of the stream holds it
 // at while the statement runs.
 export const EXEC_STREAM_UNBOUND = {
-  1: { execStdout: null, execStdoutAppend: false, execStdoutInput: null },
-  2: { execStderr: null, execStderrAppend: false, execStderrInput: null },
+  1: { execStdout: null, execStdoutInput: null },
+  2: { execStderr: null, execStderrInput: null },
 } as const
 
 /**

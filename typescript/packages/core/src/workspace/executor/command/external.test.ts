@@ -836,6 +836,45 @@ describe('streamed stderr', () => {
   )
 })
 
+class WarnsThenGoesOn extends ProcessProbe {
+  override async runProcess(
+    _e: unknown,
+    _p: PathSpec[],
+    _argv: string[],
+    _ctx: Context,
+    out: OutputFn,
+    errors: OutputFn,
+  ): Promise<RunResult> {
+    await errors(ENC.encode('warning\n'))
+    for (;;) await out(ENC.encode('y\n'))
+  }
+}
+
+// So does the record of one its reader stopped, early or before its first
+// write.
+it.each([
+  'warn-tool | head -n 1',
+  "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap - PIPE; warn-tool; } | true",
+])('keeps the stderr of a program its reader stopped in the record: %s', async (line) => {
+  const results: string[] = []
+  const seen: Policy = {
+    postExecute(ctx: ExecuteResultContext) {
+      results.push(JSON.stringify(ctx.results))
+      return null
+    },
+  }
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { machines: [new WarnsThenGoesOn()], mode: MountMode.EXEC, policies: [seen] },
+  )
+  try {
+    await ws.shell(line)
+    expect(results[0]).toContain('"stderr":"warning\\n"')
+  } finally {
+    await ws.close()
+  }
+})
+
 class EndlessProbe extends ProcessProbe {
   override async runProcess(
     _e: unknown,
@@ -857,6 +896,23 @@ it('exits 141 when its reader stopped it', async () => {
   try {
     const io = await ws.shell('endless-tool | head -n 1; echo "${PIPESTATUS[@]}"')
     expect(new TextDecoder().decode(await materialize(io.stdout))).toBe('y\n141 0\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+// So does one that left before the program wrote anything.
+it('exits 141 when nobody reads it any more', async () => {
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { machines: [new EndlessProbe()], mode: MountMode.EXEC },
+  )
+  try {
+    const io = await ws.shell(
+      "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; " +
+        'trap - PIPE; endless-tool; echo st=$? >&2; } | true',
+    )
+    expect(new TextDecoder().decode(await materialize(io.stderr))).toBe('st=141\n')
   } finally {
     await ws.close()
   }

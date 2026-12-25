@@ -97,6 +97,7 @@ from mirage.types import PathSpec
 from mirage.workspace.evaluation import EvaluationContext, child_context
 from mirage.workspace.executor.background import (
     drained,
+    in_place,
     report_jobs,
     report_reaped,
     start_shell,
@@ -105,7 +106,10 @@ from mirage.workspace.executor.background import (
 from mirage.workspace.executor.broken_pipe import broken_pipe
 from mirage.workspace.executor.builtins import handle_test, handle_unset
 from mirage.workspace.executor.builtins.alias import alias_mark, alias_view
-from mirage.workspace.executor.builtins.exec import install_exec_redirects
+from mirage.workspace.executor.builtins.exec import (
+    install_exec_redirects,
+    share_holds,
+)
 from mirage.workspace.executor.builtins.shared import (
     fail,
     is_valid_name,
@@ -126,6 +130,7 @@ from mirage.workspace.executor.control import (
 )
 from mirage.workspace.executor.deps import ExecuteNodeDeps, with_opts
 from mirage.workspace.executor.pipes import (
+    forked_statement,
     handle_connection,
     handle_pipe,
     handle_subshell,
@@ -448,6 +453,7 @@ async def _run_pipeline(
             commands,
             stderr_flags,
             context,
+            deps.dispatch,
             stdin,
             call_stack,
             processes,
@@ -860,12 +866,20 @@ async def execute_node(
         if node.type == NT.REDIRECTED_STATEMENT:
             whole = get_redirects(node)[0]
             context.frame.ending = None if whole is None else whole.id
+        run = partial(execute_node, deps, node, context, stdin, call_stack)
         return await end_shell(
             deps.execute_fn,
             session,
             stdin,
             call_stack,
-            execute_node(deps, node, context, stdin, call_stack),
+            run()
+            if deps.sink is None
+            else forked_statement(
+                lambda console: run(sink=console),
+                session,
+                deps.dispatch,
+                deps.sink,
+            ),
         )
     await line_handle.checkpoint(deps.cancel)
     job_table = deps.job_table
@@ -873,7 +887,9 @@ async def execute_node(
     run = partial(_execute_node_body, deps, node, context, stdin, call_stack)
     # The node's own `<(...)` files go when it ends, so a command still
     # reading one is read out first.
-    process_subs = ProcessSubScope(context, deps.registry, job_table, sink)
+    process_subs = ProcessSubScope(
+        context, deps.registry, job_table, deps.dispatch, sink
+    )
     previous = context.frame.process_sub
     context.frame.process_sub = process_subs.open
     writers = context.frame.writers
@@ -1116,12 +1132,14 @@ async def _fork_subshell(
         child.session.process_id = process.record.pid
         child.frame.shell = None if execs else process
 
+    if session.holds and in_place(node, session):
+        share_holds(session, child.session)
     owner = current_caller().process
     if context.frame.shell is None and owner is not None:
         # The whole of what its runner runs (`( sleep 3; echo x ) &`)
         # is the runner itself, as bash forks a job's subshell once:
         # it keeps the INT its job ignores, and the captures it holds.
-        child.session.holds = session.holds
+        share_holds(session, child.session)
         forked(owner)
         await run_subshell()
         return results[0]
@@ -1598,6 +1616,7 @@ async def _execute_node_body(
 
     if kind == NodeKind.COMMAND:
         expanded = ExpandedWords()
+        made: ExecutionNode | None = None
         try:
             async with command_scope():
                 ran = await execute_command(
@@ -1609,6 +1628,7 @@ async def _execute_node_body(
                     cs,
                     expanded=expanded,
                 )
+            made = ran[2]
             return ran if sink is None else await drained(sink, *ran)
         except PipeClosed:
             # SIGPIPE ends a program alone; a builtin or a function writes
@@ -1621,6 +1641,7 @@ async def _execute_node_body(
             # caller.
             if expanded.words is None:
                 raise
+            said = b"" if made is None else made.stderr
             program = forks(node, session, expanded.words)
             broken = broken_pipe(expanded.words, session, program)
             if broken is None:
@@ -1639,14 +1660,20 @@ async def _execute_node_body(
                     None,
                     IOResult(exit_code=SIGPIPE_STATUS),
                     ExecutionNode(
-                        command=get_text(node), exit_code=SIGPIPE_STATUS
+                        command=get_text(node),
+                        exit_code=SIGPIPE_STATUS,
+                        stderr=said,
                     ),
                 )
             stderr, status = broken
             failed = (
                 None,
                 IOResult(exit_code=status, stderr=stderr or None),
-                ExecutionNode(command=get_text(node), exit_code=status),
+                ExecutionNode(
+                    command=get_text(node),
+                    exit_code=status,
+                    stderr=said + stderr,
+                ),
             )
             if sink is None:
                 return failed

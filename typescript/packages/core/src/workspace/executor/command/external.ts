@@ -19,6 +19,7 @@ import { CommandTimeoutError } from '../../../errors/types.ts'
 import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import { hasAborted } from '../../../utils/abort.ts'
 import { runOutput } from '../../../commands/builtin/general/interpreter.ts'
+import { PipeClosed } from '../../../io/errors.ts'
 import type { ByteSource, IOResult } from '../../../io/types.ts'
 import { bindCaller, currentCaller } from '../../../context/session_context.ts'
 import type { ProcessTraits } from '../../../execution/process/types.ts'
@@ -130,13 +131,11 @@ export async function runExternal(
         { kind, output, errors: told },
       )
     try {
-      const result =
-        sink?.joined(session.execStdout, session.execStderr) === true
-          ? await bindCaller({ ...currentCaller(), joinsErrors: true }, execute)
-          : await execute()
-      node.stderr = concat(said)
-      return result
+      return await (sink?.joined(session.execStdout, session.execStderr) === true
+        ? bindCaller({ ...currentCaller(), joinsErrors: true }, execute)
+        : execute())
     } finally {
+      node.stderr = concat(said)
       await registry.settle(runtime)
     }
   }
@@ -183,6 +182,7 @@ export async function executeProgram(
   } catch (error) {
     if (
       error instanceof CommandTimeoutError ||
+      error instanceof PipeClosed ||
       error instanceof SyncModeNotImplementedError ||
       (error instanceof Error && error.name === 'AbortError') ||
       hasAborted(ctx.signal)

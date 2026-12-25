@@ -27,6 +27,7 @@ import { runFirst } from '../../io/yield_budget.ts'
 import { LINE_NAME } from '../../policy/builtin/output_cap.ts'
 import { type Decisions, isPending } from '../../policy/decisions.ts'
 import type { HandOff } from '../../policy/types.ts'
+import type { DispatchFn } from '../../runtime/types.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
 import type { ProcessRunner } from '../../execution/process/types.ts'
@@ -37,14 +38,17 @@ import { Channel, JobConsole, JobOutput, type OwnedStream, Tee } from '../../she
 import { interleaved } from '../../shell/console/utils.ts'
 import {
   FD_BOTH,
-  FD_CLOSE,
+  FD_STDERR,
+  FD_STDOUT,
   FORK_FAILED,
   FORK_FAILED_STATUS,
+  OUTPUT_FDS,
   SHELL_IGNORED_SIGNALS,
   SIGTERM,
   TIMEOUT_STATUS,
 } from '../../shell/constants.ts'
 import { signalReport, signalReported } from '../../shell/signals.ts'
+import { namedDescriptor } from '../../shell/descriptors.ts'
 import { ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import {
   getPipelineStages,
@@ -54,8 +58,8 @@ import {
 } from '../../shell/helpers.ts'
 import { ENDING_SIGNALS, STOP_WAIT_SECONDS } from '../../execution/job/constants.ts'
 import type { JobHandle, JobTable, JobWaits } from '../../execution/job/index.ts'
-import type { Hold } from '../../execution/job/waits.ts'
-import { backgroundPipeline, NodeKind, nodeKind, simpleCommand } from '../../shell/node_kind.ts'
+import type { Held, Hold } from '../../execution/job/waits.ts'
+import { backgroundPipeline, simpleCommand } from '../../shell/node_kind.ts'
 import { commandArgs, commandInvocations } from '../../shell/parse/names.ts'
 import { retainPrograms } from '../../shell/parse/program.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
@@ -80,9 +84,15 @@ import {
   reportedCommand,
   statementStdin,
 } from './statement.ts'
-import { armSignals, ignoredSignals, inheritTraps, ownAction, startJobTraps } from './traps.ts'
-import { descriptorName, ForkRoute } from './builtins/exec/index.ts'
-import { CLOSED, TO_STDERR, TO_STDOUT } from './builtins/exec/constants.ts'
+import {
+  armSignals,
+  ignoredSignals,
+  inheritTraps,
+  ownAction,
+  startJobTraps,
+  trapsItsEnd,
+} from './traps.ts'
+import { ForkRoute, settleHolds } from './builtins/exec/index.ts'
 import { sessionOf } from './builtins/jobspec.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -266,55 +276,140 @@ export class JobCopy extends JobConsole {
   }
 }
 
-/**
- * The streams a job started from `node` writes, by descriptor, as its shell
- * hands them on, each with what its descriptor names (`descriptorName`): its
- * stdout and stderr where an `exec` left them (`exec 2>&1` crosses stderr
- * over) and the copies the shell holds (`3>&1`), after the job's own
- * redirects (`sleep 9 >/dev/null &`), a copy naming what it copies. A stream
- * sent to a file or closed is gone.
- */
-export function jobStreams(
-  node: TSNodeLike,
-  session: SessionState,
-): Map<number, [string, Channel | OwnedStream]> {
-  const terminal = new Map<string, Channel>([
-    [TO_STDOUT, Channel.STDOUT],
-    [TO_STDERR, Channel.STDERR],
-  ])
-  const fds = new Map<number, [string, Channel | OwnedStream | null]>()
-  for (const fd of [1, 2]) {
-    const name = descriptorName(session, fd)
-    fds.set(fd, [name, terminal.get(name) ?? null])
-  }
-  for (const [fd, descriptor] of session.descriptors)
-    if (fd > 2) fds.set(fd, [descriptor.identity, descriptor.stream ?? null])
-  if (nodeKind(node) === NodeKind.REDIRECT)
-    for (const r of getRedirects(node)[1]) {
-      if (r.target === FD_CLOSE) fds.delete(r.fd)
-      else if (typeof r.target === 'number') fds.set(r.fd, fds.get(r.target) ?? [CLOSED, null])
-      else for (const fd of r.fd === FD_BOTH ? [1, 2] : [r.fd]) fds.set(fd, [CLOSED, null])
-    }
-  const streams = new Map<number, [string, Channel | OwnedStream]>()
-  for (const [fd, [name, stream]] of fds) if (stream !== null) streams.set(fd, [name, stream])
-  return streams
+/** How a child holds a stream of a shell around it (`Hold`). Mirrors Python's held_key. */
+function heldKey({ owner, channel }: OwnedStream): Held {
+  return [owner, channel]
 }
 
 /**
- * Count a child in the capture one of its streams leads into, held by what
- * those descriptors named as it started; null when none leads there.
- * Mirrors Python's capture_hold.
+ * The streams a child is handed, by descriptor, each as the child has it and as
+ * its shell hands it on: its stdout and stderr where an `exec` left them (`exec
+ * 2>&1` crosses stderr over) and the copies the shell holds (`3>&1`). A stream
+ * sent to a file or closed is gone.
+ */
+export function handedStreams(session: SessionState): Map<number, [Held, Channel | OwnedStream]> {
+  const fds = new Map<number, [Held, Channel | OwnedStream]>()
+  for (const [channel, fd] of OUTPUT_FDS) {
+    const moved = session.moved(fd)
+    const stream = moved === null ? channel : moved.stream
+    if (stream != null) fds.set(fd, [[null, channel], stream])
+  }
+  for (const [fd, { stream }] of session.descriptors) {
+    if (fd <= 2 || stream == null) continue
+    const origin = stream.origin ?? stream
+    fds.set(fd, [heldKey(origin), origin])
+  }
+  return fds
+}
+
+/**
+ * The streams a job started from `node` holds (`handedStreams`). The job lets
+ * go of them as its redirects point it elsewhere (`settleHolds`), but for a
+ * pipeline, whose stages do, so what each is started with counts already.
+ */
+function jobStreams(node: TSNodeLike, session: SessionState): [Held, Channel | OwnedStream][] {
+  const handed = handedStreams(session)
+  const [command, redirects] =
+    node.type === NT.REDIRECTED_STATEMENT ? getRedirects(node) : [node, []]
+  if (command === null || !backgroundPipeline(node)) return [...handed.values()]
+  const stages = getPipelineStages(command, redirects)
+  return stages.commands.flatMap((stage, i) => {
+    const fds = new Map(handed)
+    if (i < stages.commands.length - 1) {
+      fds.delete(FD_STDOUT)
+      if (stages.stderrFlags[i] === true) fds.delete(FD_STDERR)
+    }
+    let own = stages.redirects[i] ?? []
+    if (own.length === 0 && stage.type === NT.REDIRECTED_STATEMENT) own = getRedirects(stage)[1]
+    for (const r of own.flatMap((r) => namedDescriptor(r, (fd) => fds.has(fd)) ?? [r])) {
+      const copied = typeof r.target === 'number' ? fds.get(r.target) : undefined
+      for (const fd of r.fd === FD_BOTH ? OUTPUT_FDS.values() : [r.fd]) {
+        fds.delete(fd)
+        if (copied !== undefined) fds.set(fd, copied)
+      }
+    }
+    return [...fds.values()]
+  })
+}
+
+function statements(node: TSNodeLike): TSNodeLike[] {
+  return node.namedChildren.filter((child) => child.type !== NT.COMMENT)
+}
+
+/**
+ * Whether a job runs in a shell, which holds what its parent's redirects set
+ * aside (`SessionState.kept`). One program does not. A subshell does until its
+ * last command starts (`inPlace`); one that `!` negates, or a pipeline's stage,
+ * counts as that command from the start.
+ */
+function staysShell(node: TSNodeLike, session: SessionState): boolean {
+  if (node.type === NT.REDIRECTED_STATEMENT) {
+    const [body] = getRedirects(node)
+    return body !== null && staysShell(body, session)
+  }
+  if (node.type !== NT.NEGATED_COMMAND && node.type !== NT.PIPELINE)
+    return node.type === NT.SUBSHELL || !forks(node, session)
+  const lasts =
+    node.type === NT.PIPELINE ? getPipelineStages(node).commands : node.namedChildren.slice(0, 1)
+  return lasts.some((stage) => {
+    let last = stage.type === NT.REDIRECTED_STATEMENT ? (getRedirects(stage)[0] ?? stage) : stage
+    while (last.type === NT.SUBSHELL || last.type === NT.LIST) {
+      const inner = statements(last).at(-1)
+      if (inner === undefined) break
+      last = inner
+    }
+    return last.type === NT.SUBSHELL || !forks(last, session)
+  })
+}
+
+/**
+ * Whether bash runs a program or a subshell in the place of the subshell it
+ * ends, which is no shell from then on: the only command of a subshell, or the
+ * last of several when it is a program with no redirect and the subshell has no
+ * trap to run after it. Mirrors Python's in_place.
+ *
+ * @param command the command, under any redirects, as its subshell starts it.
+ * @param session the subshell.
+ */
+export function inPlace(command: TSNodeLike, session: SessionState): boolean {
+  if (!forks(command, session)) return false
+  const under = command.parent?.type === NT.REDIRECTED_STATEMENT ? command.parent : null
+  let last = under ?? command
+  let listed = false
+  while (last.parent?.type === NT.LIST) {
+    if (statements(last.parent).at(-1)?.id !== last.id) return false
+    last = last.parent
+    listed = true
+  }
+  if (last.parent?.type !== NT.SUBSHELL) return false
+  const commands = statements(last.parent)
+  if (commands.at(-1)?.id !== last.id || (listed && commands.length > 1)) return false
+  if (commands.length === 1 && !listed) return true
+  return (
+    command.type === NT.COMMAND &&
+    under === null &&
+    !command.namedChildren.some((child) => REDIRECT_NODE_TYPES.has(child.type)) &&
+    !trapsItsEnd(session)
+  )
+}
+
+/**
+ * Count a child in each capture one of the streams it holds open leads into,
+ * held by those streams. `waits` is the innermost capture around it. Mirrors
+ * Python's capture_hold.
  */
 export function captureHold(
   waits: JobWaits,
   start: JobConsole,
-  streams: ReadonlyMap<number, [string, Channel | OwnedStream]>,
+  streams: Iterable<[Held, Channel | OwnedStream]>,
   ended: () => Promise<void>,
-): Hold | null {
-  const named = new Set<string>()
-  for (const [name, stream] of streams.values())
-    if (waits.reaches(start, new Set([stream]))) named.add(name)
-  return named.size === 0 ? null : waits.add(ended, named)
+): Hold[] {
+  const held = new Map<JobWaits, Held[]>()
+  for (const [own, stream] of streams) {
+    const into = waits.reached(start, stream)
+    if (into !== null) held.set(into, [...(held.get(into) ?? []), own])
+  }
+  return [...held].map(([into, owned]) => into.add(ended, owned))
 }
 
 /**
@@ -437,6 +532,12 @@ export async function runProgram(
   sink: JobConsole | null = null,
 ): Promise<RedirectResult> {
   currentCaller().process?.programSignaled(null)
+  const command = context.session.holds.length > 0 ? statementCommand(node) : null
+  if (command !== null && inPlace(command, context.session)) {
+    context.frame.ending = command.id ?? null
+    context.session.kept = []
+    settleHolds(context.session)
+  }
   armSignals(context.session, context.frame.shell)
   const shell = context.frame.shell
   if (shell === null || !forked(node, context.session)) return run()
@@ -659,6 +760,8 @@ export async function handleBackground(
   right: TSNodeLike | null,
   context: EvaluationContext,
   jobTable: JobTable,
+  // For the job's output.
+  dispatch: DispatchFn,
   stdin: ByteSource | null = null,
   callStack: CallStack | null = null,
   // The line's hand-off and the decisions it lives in. The claims the
@@ -686,7 +789,7 @@ export async function handleBackground(
   const piped = backgroundPipeline(left)
   const oneCommand = command !== null && command.type === NT.COMMAND
   const ends = oneCommand && !forks(command, session)
-  const inPlace = (oneCommand && !ends) || (command !== null && command.type === NT.SUBSHELL)
+  const whole = (oneCommand && !ends) || (command !== null && command.type === NT.SUBSHELL)
   const heldInputs = holdInputs(bgSession.openInputs())
   session.holdSubstitutions(bgSession)
   const dropHolds = async (): Promise<void> => {
@@ -705,10 +808,10 @@ export async function handleBackground(
   inheritTraps(bgSession)
   const body = left.type === NT.NEGATED_COMMAND ? (left.namedChildren[0] ?? left) : left
   startJobTraps(bgSession, !simpleCommand(body))
-  const output = new ForkRoute(session.jobOutput ?? session.tty.jobs, session)
+  const output = new ForkRoute(session.jobOutput ?? session.tty.jobs, session, dispatch)
   // A job is a shell of its own: what jobs it starts write into the
   // statement it runs, then where it writes.
-  bgSession.jobOutput = new JobOutput(output)
+  bgSession.jobOutput = new JobOutput(output, bgSession.terminal)
   // A job is a child shell outside every loop: `{ break; } &` in a loop
   // refuses, as bash's does.
   const bgCallStack = (callStack ?? new CallStack()).fork(false, simpleCommand(left) ? null : true)
@@ -745,10 +848,19 @@ export async function handleBackground(
   const stopped = AbortSignal.any([killed, expiry.signal])
   childEvaluation.frame.abortSignal = stopped
   const cmdStrInner = left.text
+  if (!staysShell(left, session)) bgSession.kept = []
+  const waits = session.jobWaits
+  const streams: [Held, Channel | OwnedStream][] = []
+  if (waits !== null) {
+    streams.push(...jobStreams(left, session))
+    for (const kept of bgSession.kept) streams.push([heldKey(kept), kept])
+  }
   let entered = false
   const runBg = async (job: JobHandle): Promise<[IOResult, ExecutionNode]> => {
     entered = true
-    childEvaluation.frame.shell = inPlace ? null : job.process
+    if (waits !== null)
+      bgSession.holds.push(...captureHold(waits, output, streams, () => job.console.waitFinished()))
+    childEvaluation.frame.shell = whole ? null : job.process
     if (job.process !== null) job.process.pipeline = piped
     // What the job writes stays in its console and goes where its shell
     // writes as it is written: the terminal, or the substitution or pipe
@@ -946,13 +1058,6 @@ export async function handleBackground(
   if (lastStage !== undefined && lastCommand !== undefined && onAMachine(lastCommand, context))
     await lastStage.placed(RUN_START_WAIT_SECONDS)
   session.lastBgJobId = job.lastPid
-  const hold =
-    session.jobWaits === null
-      ? null
-      : captureHold(session.jobWaits, output, jobStreams(left, session), () =>
-          job.console.waitFinished(),
-        )
-  if (hold !== null) bgSession.holds.push(hold)
   // The job runs first, up to its first wait, as a forked child runs before
   // its shell goes on: what it writes on the way is there for what the line
   // runs next, a subshell, a substitution or the next line.
@@ -989,7 +1094,7 @@ export async function handleBackground(
  * job plane, which is a programming error once a `&` shows up, not a
  * reason to run it inline. `bound` is `fd0Binding` as the body started,
  * so an `exec <` in it replaces `stdin` for the statements after it; a
- * job still gets the body's own stdin.
+ * job still gets the body's own stdin. `dispatch` is for a job's output.
  */
 export function runStatement(
   executeNode: ExecuteNodeFn,
@@ -999,6 +1104,7 @@ export function runStatement(
   bound: readonly [SharedInput | null, UnreadableInput | null],
   callStack: CallStack | null,
   jobTable: JobTable | null,
+  dispatch: DispatchFn,
   handed: HandOff | null = null,
   decisions: Decisions | null = null,
 ): Promise<RedirectResult> {
@@ -1015,6 +1121,7 @@ export function runStatement(
     null,
     context,
     jobTable,
+    dispatch,
     stdin,
     callStack,
     handed,

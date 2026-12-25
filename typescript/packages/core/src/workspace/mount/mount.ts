@@ -692,9 +692,8 @@ export class MountEntry {
    */
   private viewFor(access?: SessionAccess): BaseVFS {
     if (access === undefined) return this.vfs
-    if (this.vfs instanceof DevVFS || this.vfs instanceof HistoryViewVFS) {
-      return this.vfs.forSession(access.sessionId)
-    }
+    if (this.vfs instanceof DevVFS) return this.vfs.forSession(access.sessionId, access.streamAt)
+    if (this.vfs instanceof HistoryViewVFS) return this.vfs.forSession(access.sessionId)
     return this.vfs
   }
 

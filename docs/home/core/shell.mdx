@@ -55,6 +55,7 @@ worker.jsonl 7
   | Command lists | `;`, newlines, `&&`, `\|\|` and `!` |
   | Pipelines | `\|` and `\|&`; `$?` and `${PIPESTATUS[@]}`. With job control off, `shopt -s lastpipe` runs the last stage in the current shell |
   | Redirection | `>`, `>>`, `<`, `<>`, `>\|`, `2>`, `2>&1`, `&>`, `&>>`; duplicating and closing descriptors |
+  | Named streams | `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N`, for a redirect or a command that opens a file: `tee /dev/stderr` |
   | Inline input | `<<EOF`, `<<-EOF` and `<<<` |
   | Quoting | `'...'`, `"..."`, backslash escapes and `$'...'` |
   | Expansion | Variables, `${name:-default}`, substring and pattern operations, `$(command)`, backticks and `$((expression))` |
@@ -949,8 +950,9 @@ error exits 2.
 ## Output to files
 
 Most commands write a redirect's file as they print, so
-`{ echo a; sleep 9; } > f` shows `a` in `f` at once. `tar`, `gzip` and a few
-machine programs write when they end.
+`{ echo a; sleep 9; } > f` shows `a` in `f` at once, and so does a script that
+starts with `exec > f`. `tar`, `gzip` and a few machine programs write when
+they end.
 
 <Accordion title="Which commands stream, and what a reader sees">
   - Stream as they print: a sandbox program, a `host` machine's programs
@@ -967,7 +969,8 @@ machine programs write when they end.
   - What a stopped command wrote stays, whether `kill`, `timeout` or a
     cancelled call stopped it.
   - A RAM mount shows a streaming write within a tenth of a second; an object
-    store such as S3 publishes it when the write ends.
+    store such as S3 publishes it when the write ends, which after
+    `exec > f` is the end of each statement.
 </Accordion>
 
 ## Limits
@@ -979,9 +982,7 @@ Mirage runs a supported subset of Bash, not a full Bash installation.
 - `set` and `shopt` recognize more option names than they implement.
 - A whole `shell()` call is parsed before it runs, so enable `extglob` in an
   earlier call, or use `eval` after enabling it.
-- Command substitutions and background jobs do not inherit stdin. A write
-  through an already open output descriptor appends rather than tracking an
-  offset.
+- Command substitutions and background jobs do not inherit stdin.
 - A process substitution's `/dev/fd/N` belongs to the command that opened
   it. An input producer can keep running after that command ends; the
   command waits for output consumers. One an `exec` keeps

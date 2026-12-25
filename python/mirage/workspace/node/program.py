@@ -24,16 +24,14 @@ from mirage.context.session_context import (
 )
 from mirage.io import IOResult
 from mirage.io.errors import PipeClosed
-from mirage.io.pipe import BytePipe
 from mirage.io.stream import async_chain
 from mirage.io.types import ByteSource, materialize
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.observe.context import active_records
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.call_stack import CallStack
-from mirage.shell.console import Channel, JobConsole
+from mirage.shell.console import Channel, JobConsole, StreamOwner
 from mirage.shell.constants import SIGPIPE_STATUS
-from mirage.shell.descriptors import Recorder, StreamOwner
 from mirage.shell.errors import DiscardSignal, ExitSignal, ReturnSignal
 from mirage.shell.helpers import (
     get_text,
@@ -51,6 +49,7 @@ from mirage.workspace.executor.builtins.alias.alias import expanding_aliases
 from mirage.workspace.executor.builtins.exec import (
     divert_statement,
     diverted_file,
+    land_late,
 )
 from mirage.workspace.executor.control import (
     LoopSignal,
@@ -60,12 +59,12 @@ from mirage.workspace.executor.control import (
 )
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.executor.statement import (
+    StatementRecorder,
     as_written,
     errexit_acts,
     failed_read,
     fd0_binding,
     land,
-    land_late,
     record_jobs,
     record_status,
     recording,
@@ -93,39 +92,8 @@ LineWalk = Callable[
 ]
 
 
-class StatementRecorder(Recorder):
-    """Forward ordinary output while retaining chunks needing descriptor routing."""
-
-    def __init__(self, session: SessionState, sink: JobConsole | None) -> None:
-        super().__init__()
-        self._session = session
-        self._sink = sink
-
-    def _forward(self) -> JobConsole | None:
-        if (
-            not self.chunks
-            and self._session.exec_stdout is None
-            and self._session.exec_stderr is None
-        ):
-            return self._sink
-        return None
-
-    def pipe_for(self, channel: Channel) -> BytePipe | None:
-        sink = self._forward()
-        return sink.pipe_for(channel) if sink is not None else None
-
-    async def emit(self, channel: Channel, data: bytes) -> None:
-        sink = self._forward()
-        if sink is not None:
-            await sink.emit(channel, data)
-        else:
-            await super().emit(channel, data)
-
-
 async def recorded_launch(
-    session: SessionState,
-    sink: JobConsole | None,
-    own: StreamOwner | None,
+    recorder: StatementRecorder,
     all_stdout: list[ByteSource | None],
     merged_io: IOResult,
     launch: Callable[
@@ -145,18 +113,14 @@ async def recorded_launch(
     it in place of the launch's result.
 
     Args:
-        session (SessionState): the shell launching the job.
-        sink (JobConsole | None): the shell's sink, if it has one.
-        own (StreamOwner | None): the stream owner of the shell's
-            terminal.
+        recorder (StatementRecorder): the launch's recorder.
         all_stdout (list[ByteSource | None]): stdout the shell returns.
         merged_io (IOResult): the shell's result so far.
         launch (Callable[[], Awaitable[tuple[ByteSource | None,
             IOResult, ExecutionNode]]]): launches the job.
     """
-    recorder = StatementRecorder(session, sink)
-    recorder.output_file = diverted_file(session, sink)
-    leave = record_jobs(session, recorder)
+    recorder.output_file = diverted_file(recorder.session, recorder.sink)
+    leave = record_jobs(recorder.session, recorder)
     launched: tuple[ByteSource | None, IOResult, ExecutionNode] | ExitSignal
     try:
         try:
@@ -164,15 +128,14 @@ async def recorded_launch(
         except ExitSignal as sig:
             launched = sig
         try:
-            merged_io = await land_late(
-                recorder, leave, own, sink, all_stdout, merged_io
-            )
+            merged_io = await land_late(recorder, leave, all_stdout, merged_io)
         except PipeClosed:
             logger.debug("job: its output found a closed pipe")
             await recorder.close()
         return launched, merged_io
     finally:
         leave()
+        await recorder.files.keep()
 
 
 async def execute_program(
@@ -290,7 +253,7 @@ async def _statement(
         call_stack (CallStack | None): the program's frames.
         recorder (StatementRecorder): where it writes as it runs.
     """
-    with recording(recorder):
+    with recording(recorder, recorder.files):
         stdout, io, ran = await recurse(
             child, context, stdin, call_stack, sink=recorder
         )
@@ -384,11 +347,11 @@ async def _run_program(
         )
     ):
         ended = statements[0]
-        recorder = StatementRecorder(session, sink)
+        recorder = StatementRecorder(session, sink, own, dispatch)
         recorder.output_file = diverted_file(session, sink)
         leave = record_jobs(session, recorder)
         try:
-            with recording(recorder):
+            with recording(recorder, recorder.files):
                 stdout, io, walked, rest = await walk(
                     statements,
                     statement_stdin(session, stdin, bound),
@@ -409,18 +372,15 @@ async def _run_program(
                 if rest is None:
                     record_status(session, io.exit_code, transparent=True)
                 written = await divert_statement(
-                    dispatch,
-                    session,
-                    await statement_output(recorder, stdout, io, own, sink),
+                    recorder,
+                    await statement_output(recorder, stdout, io),
                     io,
                     statements[0],
                     "",
                 )
                 merged_io = await land(written, sink, all_stdout, merged_io)
                 merged_io = await merged_io.merge(io)
-            merged_io = await land_late(
-                recorder, leave, own, sink, all_stdout, merged_io
-            )
+            merged_io = await land_late(recorder, leave, all_stdout, merged_io)
             if rest != 0:
                 merged_io = await land(
                     await run_signal_traps(
@@ -436,21 +396,25 @@ async def _run_program(
                 )
         except Unwinding as sig:
             merged_io = await land(
-                await statement_output(recorder, None, IOResult(), own, sink),
+                await divert_statement(
+                    recorder,
+                    await statement_output(recorder, None, IOResult()),
+                    IOResult(),
+                    ended,
+                    "",
+                ),
                 sink,
                 all_stdout,
                 merged_io,
             )
-            merged_io = await land_late(
-                recorder, leave, own, sink, all_stdout, merged_io
-            )
+            merged_io = await land_late(recorder, leave, all_stdout, merged_io)
             resumes, merged_io, last_exec = await _unwound(
                 sig,
                 ended,
                 context,
                 stdin,
                 call_stack,
-                sink,
+                recorder,
                 inline,
                 execute_fn,
                 all_stdout,
@@ -464,6 +428,7 @@ async def _run_program(
             )
         finally:
             leave()
+            await recorder.files.keep()
     while i < len(children):
         child = children[i]
 
@@ -503,9 +468,7 @@ async def _run_program(
         last_row = child.end_point[0]
         if not reread and is_backgrounded(child):
             launched, merged_io = await recorded_launch(
-                session,
-                sink,
-                own,
+                StatementRecorder(session, sink, own, dispatch),
                 all_stdout,
                 merged_io,
                 partial(
@@ -515,6 +478,7 @@ async def _run_program(
                     None,
                     context,
                     job_table,
+                    dispatch,
                     stdin,
                     call_stack,
                     handed,
@@ -553,9 +517,7 @@ async def _run_program(
         at = i
         i += 1
         armed = err_trap_armed(session)
-        # Ordinary output progresses while the statement runs. Descriptor
-        # copies and exec diversions retain their order for routing below.
-        recorder = StatementRecorder(session, sink)
+        recorder = StatementRecorder(session, sink, own, dispatch)
         recorder.output_file = diverted_file(session, sink)
         leave = record_jobs(session, recorder)
         try:
@@ -563,7 +525,7 @@ async def _run_program(
             # `while read` sees it, and each statement reads on from where
             # the one before it stopped.
             if reread and reader is not None:
-                with recording(recorder):
+                with recording(recorder, recorder.files):
                     stdout, io, last_exec = await _read_on(
                         reader,
                         node,
@@ -601,9 +563,8 @@ async def _run_program(
             # every statement after the `exec` diverts here, so nothing
             # bubbles to the terminal and stderr lands in its own target.
             written = await divert_statement(
-                dispatch,
-                session,
-                await statement_output(recorder, stdout, io, own, sink),
+                recorder,
+                await statement_output(recorder, stdout, io),
                 io,
                 child,
                 last_exec.command or "",
@@ -625,9 +586,7 @@ async def _run_program(
                 all_stdout,
                 merged_io,
             )
-            merged_io = await land_late(
-                recorder, leave, own, sink, all_stdout, merged_io
-            )
+            merged_io = await land_late(recorder, leave, all_stdout, merged_io)
             merged_io = await land(
                 await run_signal_traps(
                     execute_fn,
@@ -644,21 +603,25 @@ async def _run_program(
             # What it wrote before it left; the ERR action answering it
             # left after that was landed.
             merged_io = await land(
-                await statement_output(recorder, None, IOResult(), own, sink),
+                await divert_statement(
+                    recorder,
+                    await statement_output(recorder, None, IOResult()),
+                    IOResult(),
+                    child,
+                    "",
+                ),
                 sink,
                 all_stdout,
                 merged_io,
             )
-            merged_io = await land_late(
-                recorder, leave, own, sink, all_stdout, merged_io
-            )
+            merged_io = await land_late(recorder, leave, all_stdout, merged_io)
             resumes, merged_io, last_exec = await _unwound(
                 sig,
                 child,
                 context,
                 stdin,
                 call_stack,
-                sink,
+                recorder,
                 inline,
                 execute_fn,
                 all_stdout,
@@ -671,6 +634,7 @@ async def _run_program(
             break
         finally:
             leave()
+            await recorder.files.keep()
         if errexit_acts(child, io.exit_code, session):
             if not inline:
                 merged_io = await _exit_shell(
@@ -714,7 +678,7 @@ async def _unwound(
     context: EvaluationContext,
     stdin: ByteSource | None,
     call_stack: CallStack | None,
-    sink: JobConsole | None,
+    recorder: StatementRecorder,
     inline: bool,
     execute_fn: Callable[..., Any] | None,
     all_stdout: list[Any],
@@ -734,7 +698,7 @@ async def _unwound(
         context (EvaluationContext): the shell.
         stdin (ByteSource | None): its standard input.
         call_stack (CallStack | None): its frames.
-        sink (JobConsole | None): where its output goes as it is written.
+        recorder (StatementRecorder): where the statement wrote.
         inline (bool): the program runs on its caller's frames.
         execute_fn (Callable[..., Any] | None): runs the EXIT action.
         all_stdout (list[Any]): what the program wrote so far.
@@ -745,13 +709,20 @@ async def _unwound(
         the result, and the statement's node.
     """
     session = context.session
+    sink = recorder.sink
     if (
         isinstance(sig, DiscardSignal)
         and not (call_stack is not None and call_stack.subshell)
         and not session.shell_options.get("errexit")
     ):
         merged_io = await land(
-            as_written(sig.stdout, sig.stderr),
+            await divert_statement(
+                recorder,
+                as_written(sig.stdout, sig.stderr),
+                IOResult(),
+                child,
+                "",
+            ),
             sink,
             all_stdout,
             merged_io,
@@ -789,7 +760,16 @@ async def _unwound(
     # the EXIT action before it dies of it.
     try:
         merged_io = await land(
-            as_written(sig.stdout, stderr), sink, all_stdout, merged_io
+            await divert_statement(
+                recorder,
+                as_written(sig.stdout, stderr),
+                IOResult(),
+                child,
+                "",
+            ),
+            sink,
+            all_stdout,
+            merged_io,
         )
     except PipeClosed:
         await _exit_shell(

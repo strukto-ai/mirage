@@ -671,7 +671,7 @@ class CodexChannel {
       // on and whose output it reports.
       const ws = this.entry.runner.ws
       const session = ws.getSession(this.sessionId).fork()
-      session.jobOutput = new JobOutput(session.jobOutput ?? session.tty.jobs)
+      session.jobOutput = new JobOutput(session.jobOutput ?? session.tty.jobs, session.terminal)
       const execution = await ws.shell(line, {
         sessionId: this.sessionId,
         session,
