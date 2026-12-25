@@ -30,6 +30,7 @@ from mirage.commands.builtin.generic.crossmount.search import (
     run_search,
 )
 from mirage.commands.builtin.generic.grep import GrepResult
+from mirage.commands.builtin.generic.rg import RgResult
 from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.builtin.rg_search import Totals
 from mirage.commands.builtin.rg_stream import format_totals
@@ -144,6 +145,34 @@ async def test_what_a_run_says_goes_out_among_its_output(
     footers = [data for _, data in pairs[8:]]
     assert len(footers) == (kind is not None)
     assert all(total in footer for footer in footers)
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_fails_early_keeps_lines_that_look_like_totals():
+    # Its totals never came, so what it printed last is the file's.
+    paths = (PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b"))
+    lines = format_totals(Totals(matches=7), "stats", 0.0)
+
+    async def run(cmd, operands, words, bag, **_):
+        result = RgResult()
+
+        async def out():
+            yield lines
+            raise enoent(operands[0])
+
+        return out(), result
+
+    stream, _ = await run_search(
+        SearchRequest(
+            name="rg", paths=paths, texts=("x",), flags={"stats": True}
+        ),
+        SearchContext(
+            dispatch=_file, run_native=run, files=None, cwd="/", utf8=False
+        ),
+    )
+    printed = await materialize(stream)
+    assert printed.startswith(lines + lines)
+    assert b"\n0 matches\n" in printed[len(lines + lines) :]
 
 
 @pytest.mark.asyncio
@@ -850,6 +879,7 @@ class StatRecordingRAM(RAMVFS):
         ("rg -q --no-mmap needle /a/f /b/d", []),
         ("rg -q needle /a/f - /b/g < /a/f", []),
         ("rg -q needle /a/f /b/g /b/d /b/h", ["/b/g", "/b/d"]),
+        ("rg -q needle /a/f /a/nope /b/h", []),
     ],
 )
 async def test_a_quiet_search_across_mounts_asks_no_later_operand_ahead(
@@ -925,10 +955,15 @@ async def test_a_search_across_mounts_walks_an_operand_before_later_stats_land()
 
 
 @pytest.mark.asyncio
-async def test_a_reader_that_stops_waits_on_no_later_operand_stat():
+@pytest.mark.parametrize(
+    ("name", "flags"),
+    [("grep", {"recursive": True}), ("rg", {"sort": "path"})],
+)
+async def test_a_reader_that_stops_waits_on_no_later_operand_stat(name, flags):
     # The later operand's stat, asked ahead, never answers; the reader
-    # stops after the first operand's output and is not held up by it.
-    paths = (PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b"))
+    # stops after the first operand's output and is not held up by it. A
+    # missing path settles that rg maps none of them.
+    paths = tuple(map(PathSpec.from_str_path, ("/m1/a", "/m1/no", "/m2/b")))
     stalled = asyncio.Event()
 
     async def dispatch(
@@ -936,6 +971,8 @@ async def test_a_reader_that_stops_waits_on_no_later_operand_stat():
     ) -> tuple[FileStat, IOResult]:
         if op == "stat" and path.virtual == "/m2/b":
             await stalled.wait()
+        if op == "stat" and path.virtual == "/m1/no":
+            raise enoent(path)
         return await _file(op, path)
 
     async def run(cmd, operands, words, bag, **_):
@@ -947,15 +984,13 @@ async def test_a_reader_that_stops_waits_on_no_later_operand_stat():
         return out(), IOResult()
 
     stream, _ = await run_search(
-        SearchRequest(
-            name="grep", paths=paths, texts=("x",), flags={"recursive": True}
-        ),
+        SearchRequest(name=name, paths=paths, texts=("x",), flags=flags),
         SearchContext(
             dispatch=dispatch, run_native=run, files=None, cwd="/", utf8=False
         ),
     )
     try:
-        async with aclosing(stream) as output:
+        async with aclosing(stream) as output, asyncio.timeout(5):
             assert await anext(output) == b"/m1/a:x\n"
     finally:
         stalled.set()

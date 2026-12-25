@@ -104,9 +104,9 @@ from mirage.context.session_context import current_caller, with_caller
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import fs_error_line
 from mirage.io import IOResult
-from mirage.io.cooperative import chunks as byte_chunks
 from mirage.io.stream import close_quietly
 from mirage.io.types import materialize
+from mirage.io.yield_budget import YieldBudget
 from mirage.rs.regex import LineRegex
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import byte_view, encode_text
@@ -250,7 +250,9 @@ async def _in_place(
                 data for channel, data in held if channel is Channel.STDOUT
             ]
             left = len(cut(b"".join(printed)))
+            budget = YieldBudget()
             while held:
+                await budget.run()
                 channel, data = held.popleft()
                 if channel is Channel.STDERR:
                     hear(data)
@@ -803,7 +805,7 @@ async def run_search(
                     charge_walk_file=scope.charge_walk_file,
                 )
                 before = spoken
-                pieces = operand_output(name, scope.path, out, run)
+                cut = None
                 if footed:
                     assert rg is not None
                     walked = (
@@ -811,13 +813,19 @@ async def run_search(
                         and scope.stat.type == FileType.DIRECTORY
                     )
                     cut = partial(
-                        _cut_footer, f=rg, walked=walked, totals=totals
+                        _cut_footer,
+                        run=run,
+                        f=rg,
+                        walked=walked,
+                        totals=totals,
                     )
-                    pieces = byte_chunks(
-                        _in_place(pieces, run, noted, say, cut)
-                    )
-                else:
-                    pieces = _in_place(pieces, run, noted, say)
+                pieces = _in_place(
+                    operand_output(name, scope.path, out, run),
+                    run,
+                    noted,
+                    say,
+                    cut,
+                )
                 # A match in a binary file opens no group, and grep prints
                 # the separator after it. A user command does not say.
                 groups = run if isinstance(run, GrepResult) else None
@@ -897,10 +905,11 @@ async def run_search(
 
 
 def _cut_footer(
-    data: bytes, f: RgFlags, walked: bool, totals: Totals
+    data: bytes, run: IOResult, f: RgFlags, walked: bool, totals: Totals
 ) -> bytes:
     """One run's output with its --stats block or --json summary cut off
-    and added to ``totals``.
+    and added to ``totals``. A run that failed before it keeps every line,
+    whatever the last ones look like.
 
     A run that walked a directory on ripgrep's parallel searcher closed
     its last --heading group with a blank line too; that line goes with
@@ -908,10 +917,13 @@ def _cut_footer(
 
     Args:
         data (bytes): the run's output.
+        run (IOResult): its result.
         f (RgFlags): the parsed flags.
         walked (bool): the run walked a directory.
         totals (Totals): the line's totals so far.
     """
+    if isinstance(run, RgResult) and not run.footed:
+        return data
     summary = json_summary(f)
     head, part = split_footer(data, summary)
     if part is None:

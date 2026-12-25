@@ -586,9 +586,12 @@ class RgResult(IOResult):
     Args:
         searched_files (bool): whether the run searched a file. An index
             that named none and spared the listing counts as a search.
+        footed (bool): whether it got to print its --stats block or its
+            --json summary.
     """
 
     searched_files: bool = True
+    footed: bool = False
 
 
 class _DispatchReader:
@@ -710,9 +713,12 @@ async def maps_ahead(
     row: Callable[[_T], FileStat | OSError | None],
 ) -> tuple[bool, list[_T], AsyncGenerator[_T, None]]:
     """``maps_files`` for operands still being looked up, what is found of
-    those up to the first folder, and what is found of them all to take in
-    turn. A folder settles it, so nothing waits for the rest, and a store
-    that fails on an operand ends the search there, not ahead of the others.
+    those looked at for it, and what is found of them all to take in turn.
+    One that is not a file settles it, so nothing waits for the rest, and a
+    store that fails on an operand ends the search there, not ahead of the
+    others. ripgrep's parallel walker names a missing path before it
+    searches any, so the look goes on past one, but where the first match
+    ends the search, which may need none of the rest.
 
     Args:
         f (RgFlags): the parsed flags.
@@ -722,12 +728,15 @@ async def maps_ahead(
     """
     found: list[_T] = []
     failure: Exception | None = None
+    names = runs_parallel(f) and not _stops_at_match(f)
     if f.mmap is None and named <= MAPPED_PATHS:
         try:
             async for look in looks:
                 found.append(look)
                 known = row(look)
-                if isinstance(known, FileStat) and known.type != FileType.FILE:
+                if names and isinstance(known, OSError):
+                    continue
+                if not maps_files(f, [known]):
                     break
         except Exception as exc:
             failure = exc
@@ -2050,6 +2059,7 @@ async def _search_all(
         say()
         if implicit and searched == 0 and not f.no_messages:
             io.add_stderr(format_records([NOTHING_SEARCHED]))
+        io.footed = records or f.stats
         if records:
             yield format_output(
                 pat,

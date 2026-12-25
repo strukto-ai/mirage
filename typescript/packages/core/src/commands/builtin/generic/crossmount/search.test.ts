@@ -36,6 +36,7 @@ import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { Totals } from '../../rg_search.ts'
 import { formatTotals } from '../../rg_stream.ts'
 import { GrepResult } from '../grep.ts'
+import { RgResult } from '../rg.ts'
 import { runSearch } from './search.ts'
 import type { RunSingle } from './types.ts'
 
@@ -162,6 +163,36 @@ it.each([
   },
 )
 
+it('keeps lines that look like totals where a run failed before its own', async () => {
+  const lines = new Totals()
+  lines.matches = 7
+  const totals = await formatTotals(lines, 'stats', 0)
+  const native: RunSingle = (_cmd, operands) => {
+    async function* out(): AsyncGenerator<Uint8Array> {
+      await Promise.resolve()
+      yield totals
+      throw enoent(operands[0] ?? '')
+    }
+    return Promise.resolve([out(), new RgResult()])
+  }
+  const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
+  const [stream] = await runSearch(
+    { name: 'rg', paths, texts: ['x'], flags: { stats: true } },
+    {
+      dispatch: file,
+      runNative: native,
+      files: undefined,
+      cwd: '/',
+      utf8: false,
+      signal: undefined,
+    },
+  )
+  const printed = new TextDecoder().decode(await materialize(stream))
+  const kept = new TextDecoder().decode(totals).repeat(2)
+  expect(printed.slice(0, kept.length)).toBe(kept)
+  expect(printed.slice(kept.length)).toContain('\n0 matches\n')
+})
+
 it('releases a native pull that stalls while rg buffers its footer', async () => {
   const controller = new AbortController()
   const pulling = deferred<undefined>()
@@ -210,11 +241,12 @@ it('releases a native pull that stalls while rg buffers its footer', async () =>
   await pulling.promise
   controller.abort()
   await expect(reading).rejects.toMatchObject({ name: 'AbortError' })
+  // What the run had said is there as soon as the search has stopped.
+  expect(new TextDecoder().decode(await materialize(io.stderr))).toBe('prior diagnostic\n')
+  expect(io.exitCode).toBe(2)
   await closed.promise
   expect(signal).toBe(controller.signal)
   expect(started).toEqual(['/m1/a'])
-  expect(new TextDecoder().decode(await materialize(io.stderr))).toBe('prior diagnostic\n')
-  expect(io.exitCode).toBe(2)
 })
 
 it('keeps directory ignore notes when rg splits a directory into files', async () => {
@@ -785,6 +817,7 @@ it.each([
   ['rg -q --no-mmap needle /a/f /b/d', []],
   ['rg -q needle /a/f - /b/g < /a/f', []],
   ['rg -q needle /a/f /b/g /b/d /b/h', ['/b/g', '/b/d']],
+  ['rg -q needle /a/f /a/nope /b/h', []],
 ])('%s asks no later operand ahead that it does not need', async (line, asked) => {
   const later = new StatRecordingRAM()
   const ws = new Workspace({ '/a': new RAMVFS(), '/b': later }, { mode: MountMode.WRITE })
@@ -859,10 +892,15 @@ it('walks an operand of a search across mounts before later stats land', async (
 // Twin of test_a_reader_that_stops_waits_on_no_later_operand_stat: the later
 // operand's stat, asked ahead, never answers; the reader stops after the first
 // operand's output and is not held up by it.
-it('waits on no later operand stat once its reader stops', async () => {
+// A missing path settles that rg maps none of them.
+it.each([
+  ['grep', { recursive: true }],
+  ['rg', { sort: 'path' }],
+] as const)('waits on no later operand stat once its reader stops (%s)', async (name, flags) => {
   const stalled = deferred<undefined>()
   const dispatch: DispatchFn = async (op, path) => {
     if (op === 'stat' && path.virtual === '/m2/b') await stalled.promise
+    if (op === 'stat' && path.virtual === '/m1/no') throw enoent(path)
     return [new FileStat({ name: path.virtual, type: FileType.FILE }), new IOResult()]
   }
   const native: RunSingle = (_cmd, operands) => {
@@ -873,9 +911,9 @@ it('waits on no later operand stat once its reader stops', async () => {
     }
     return Promise.resolve([out(), new IOResult()])
   }
-  const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
+  const paths = ['/m1/a', '/m1/no', '/m2/b'].map((path) => PathSpec.fromStrPath(path))
   const [stream] = await runSearch(
-    { name: 'grep', paths, texts: ['x'], flags: { recursive: true } },
+    { name, paths, texts: ['x'], flags },
     {
       dispatch,
       runNative: native,
