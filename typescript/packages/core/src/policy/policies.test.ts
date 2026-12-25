@@ -730,6 +730,7 @@ describe('Limit', () => {
       producer: { command: 'echo', prefixes: [], declared: null },
       exitCode: 0,
       output: new Uint8Array(),
+      stderr: new Uint8Array(),
       results: {},
     })
     expect(deny).toBeNull()
@@ -813,7 +814,7 @@ describe('Limit end to end', () => {
       policy: Boom,
       command: 'echo secret; echo forbidden >&2',
       stdout: '',
-      stderr: 'forbidden\necho: Permission denied\n',
+      stderr: 'echo: Permission denied\n',
       exitCode: 126,
       failed: true,
     },
@@ -2279,6 +2280,7 @@ function ran(line: string): ExecuteResultContext {
     producer: { command: line, prefixes: [], declared: null },
     exitCode: 0,
     output: new Uint8Array(),
+    stderr: new Uint8Array(),
     results: {},
   }
 }

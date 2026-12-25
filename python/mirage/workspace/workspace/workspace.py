@@ -354,7 +354,7 @@ from mirage.workspace.workspace.execute import (
     join_grace,
 )
 from mirage.workspace.workspace.explainer import Explainer
-from mirage.workspace.workspace.failure import placement_refused
+from mirage.workspace.workspace.failure import line_refused
 from mirage.workspace.workspace.fill import fill_env
 from mirage.workspace.workspace.kernel_mounts import KernelMounts
 from mirage.workspace.workspace.lifecycle import (
@@ -1296,7 +1296,7 @@ class Workspace:
             else JudgmentMode.EXPLAIN,
         )
         if isinstance(placed, (Deny, Pending)):
-            refused = placement_refused(placed, line)
+            refused = line_refused(placed, line)
             said = explained_line(
                 line,
                 judged,

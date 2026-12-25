@@ -1444,6 +1444,7 @@ async function callStructured(
     }
     const exitCode = result.isError === true ? 1 : 0
     const stderr = exitCode ? mcpText(result) : ''
+    const errors = new TextEncoder().encode(stderr)
     if (await postCommandGate(policies, { ...ctx, exitCode, stderr, records: [] }, null, signal))
       return denied
     const output = new TextEncoder().encode(compactJsonText(result))
@@ -1454,11 +1455,8 @@ async function callStructured(
         producer: { command: name, prefixes: [], declared: null },
         exitCode,
         output,
-        results: new ExecutionNode({
-          command: line,
-          stderr: new TextEncoder().encode(stderr),
-          exitCode,
-        }).toDict(),
+        stderr: errors,
+        results: new ExecutionNode({ command: line, stderr: errors, exitCode }).toDict(),
       },
       null,
       signal,

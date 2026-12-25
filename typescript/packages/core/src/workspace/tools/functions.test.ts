@@ -971,6 +971,32 @@ except NameError:
     }
   })
 
+  it("shows a line policy a tool's error as stderr", async () => {
+    const mcp = await servedMcp()
+    const ws = new Workspace(
+      {},
+      {
+        policies: [
+          {
+            postExecute: (ctx) =>
+              DEC.decode(ctx.stderr) === 'boom' ? { kind: 'deny', reason: 'private error' } : null,
+          },
+        ],
+      },
+    )
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp))
+      const tools = ws.tools.mcp
+      expect(await tools.get('fail_always')?.execute({})).toMatchObject({
+        content: [{ text: 'fail_always: Permission denied' }],
+      })
+      expect((await tools.get('list_items')?.execute({}))?.isError).not.toBe(true)
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  })
+
   it('keeps a native tool usable after a transport failure', async () => {
     const mcp = await servedMcp()
     const ws = new Workspace({})

@@ -18,8 +18,8 @@ import { setAdmission } from '../../context/session_context.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
-import { LineSelection, postExecuteGate, decisionOf, renderDeny } from '../../policy/index.ts'
-import type { Claimant, RouteContext } from '../../policy/types.ts'
+import { LineSelection, postExecuteGate } from '../../policy/index.ts'
+import type { Claimant, Deny, Pending, RouteContext } from '../../policy/types.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
@@ -156,25 +156,25 @@ export async function runCommandTree(
 }
 
 /**
- * Put what a line printed to its `postExecute` policies and answer with what
- * they let through. Mirrors Python's `judge_line`.
+ * Put what a line wrote to its `postExecute` policies and answer with what
+ * they let through, or with what refuses it. Mirrors Python's `judge_line`.
  *
- * The boundary consultation, the one way a line's output leaves under such a
- * policy: what preExecute saw, the envelope's producer facts, the output and
- * each command's result become the postExecute context; the policies answer
- * with Limits (tightest merged), enforced by guardOutput. A Deny or an Ask the
- * host has not approved drops the output; an Ask is claimed on the line's
- * hand-off as a preExecute one is. The line's own result is left as it was, so
- * an answer that comes too late changes nothing.
+ * The boundary consultation, the one way what a line wrote leaves under such
+ * a policy: what preExecute saw, the envelope's producer facts, both streams
+ * and each command's result become the postExecute context; the policies answer
+ * with Limits (tightest merged), enforced by guardOutput on each stream. A Deny
+ * or an Ask the host has not approved drops both; an Ask is claimed on the
+ * line's hand-off as a preExecute one is. The line's own result is left as it
+ * was, so an answer that comes too late changes nothing.
  *
  * @param registry the workspace's policies and decisions.
  * @param route what `preExecute` saw of the line.
- * @param io how the line ended and what it printed.
+ * @param io how the line ended and what it wrote.
  * @param execNode what each command of it returned.
  * @param claimant the line on its hand-off, where an approval is claimed.
  * @param signal the run's kill channel.
- * @param limit the output bound the line has besides the policies' (a line a
- *   runtime runs whole).
+ * @param limit what bounds its stdout besides the policies' (a line a runtime
+ *   runs whole).
  * @param selects whether the line is one command on its session's own
  *   terminal, whose lines a policy may select.
  * @param timeout the line's deadline in seconds, a selection's too.
@@ -191,14 +191,15 @@ export async function judgeLine(
   selects = false,
   timeout: number | null = null,
   budgetStart?: number,
-): Promise<IOResult> {
-  const producer = io.producer ?? { command: '', prefixes: [], declared: null }
+): Promise<IOResult | Deny | Pending> {
   const output = await io.materializeStdout()
+  const errors = await io.materializeStderr()
   const judged = {
     ...route,
-    producer,
+    producer: io.producer ?? { command: '', prefixes: [], declared: null },
     exitCode: io.exitCode,
     output,
+    stderr: errors,
     results: execNode.toDict(),
   }
   const selection = LineSelection.forResult(judged, selects)
@@ -212,17 +213,18 @@ export async function judgeLine(
   )
   let refused = decision
   let stdout: Uint8Array = new Uint8Array()
-  let stderr = io.stderr
+  let stderr: Uint8Array = new Uint8Array()
   let exitCode = io.exitCode
   if (refused === null) {
-    const [guarded, guardedErr, guardedCode] = await guardOutput(
+    const [said, cut, saidCode] = await guardOutput(errors, null, exitCode, bound)
+    const [guarded, notice, guardedCode] = await guardOutput(
       output,
-      stderr,
-      exitCode,
+      null,
+      saidCode,
       Limit.aggr([limit, bound]),
     )
     stdout = await materialize(guarded)
-    stderr = guardedErr
+    stderr = concat([await materialize(said), await materialize(notice ?? cut)])
     exitCode = guardedCode
     if (selection !== null && exitCode === 0 && stdout.byteLength > 0) {
       const selected = await selection.apply(stdout, timeout, budgetStart)
@@ -230,20 +232,8 @@ export async function judgeLine(
       else refused = selected
     }
   }
-  if (refused === null) {
-    return new IOResult({
-      stdout,
-      stderr,
-      exitCode,
-      producer: io.producer,
-      decision: io.decision,
-    })
-  }
-  const [denied, code] = renderDeny(producer.command || 'line', refused)
-  return new IOResult({
-    stderr: concat([await materialize(stderr), denied]),
-    exitCode: code,
-    producer: io.producer,
-    decision: decisionOf(refused),
-  })
+  return (
+    refused ??
+    new IOResult({ stdout, stderr, exitCode, producer: io.producer, decision: io.decision })
+  )
 }

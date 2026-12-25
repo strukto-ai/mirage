@@ -333,7 +333,7 @@ it.each([
     expect(result.exitCode).toBe(124)
     expect(result.decision).toBeNull()
     expect(result.stdoutText).toBe('')
-    expect(result.stderrText).toBe('runtime warning\nline: timed out after 1s\n')
+    expect(result.stderrText).toBe('line: timed out after 1s\n')
   } finally {
     clock.mockRestore()
     vi.useRealTimers()
@@ -356,12 +356,12 @@ class Unfinished extends Box {
 
 it.each([
   [true, 1, 'box broke\n'],
-  [false, 124, 'line: timed out after 0.2s\n'],
+  [false, 124, 'line: timed out after 1s\n'],
 ])(
   'has its policies judge a whole line its runtime does not finish: fails %s',
   async (fails, status, said) => {
     for (const answer of [null, { kind: 'deny', reason: 'no' }] as const) {
-      const asked: [number, string][] = []
+      const asked: [number, string, string][] = []
       const ws = new Workspace(
         { '/': new RAMVFS() },
         {
@@ -370,21 +370,19 @@ it.each([
           policies: [
             {
               postExecute(ctx) {
-                asked.push([ctx.exitCode, DEC.decode(ctx.output)])
+                asked.push([ctx.exitCode, DEC.decode(ctx.output), DEC.decode(ctx.stderr)])
                 return answer
               },
             },
           ],
-          commandLimits: { '@line': new Limit({ timeoutSeconds: 0.2 }) },
+          commandLimits: { '@line': new Limit({ timeoutSeconds: 1 }) },
         },
       )
       try {
         expect(await python3(ws)).toEqual(
-          answer === null
-            ? [status, 'box\n', said]
-            : [126, '', `${said}python3: Permission denied\n`],
+          answer === null ? [status, 'box\n', said] : [126, '', 'python3: Permission denied\n'],
         )
-        expect(asked).toEqual([[status, 'box\n']])
+        expect(asked).toEqual([[status, 'box\n', said]])
       } finally {
         await ws.close()
       }

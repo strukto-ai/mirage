@@ -337,16 +337,6 @@ export class Capture extends Terminal {
     } else await super.put(channel, data, job)
   }
 
-  /**
-   * A terminal for a line that writes here whose output a policy judges first.
-   * The policy may cut it to fit, so it holds what the workspace's
-   * `max_memory` has left, not this one's limit. What the line says on stderr
-   * waits for no policy.
-   */
-  aside(): Terminal {
-    return new Aside(this)
-  }
-
   /** The value's size with `data` at its end. */
   private grown(data: Uint8Array): number {
     let end = data.byteLength
@@ -364,18 +354,6 @@ export class Capture extends Terminal {
     }
     this.newlines += newlines
     return this.size
-  }
-}
-
-/** What one line writes to a capture, held apart (`Capture.aside`). */
-class Aside extends Terminal {
-  constructor(private readonly of: Capture) {
-    super()
-  }
-
-  override async put(channel: Channel, data: Uint8Array, job: boolean): Promise<void> {
-    if (channel === Channel.STDERR) await this.of.put(channel, data, job)
-    else await super.put(channel, data, job)
   }
 }
 

@@ -112,12 +112,13 @@ export interface Policy {
   ): Action | Action[] | null | Promise<Action | Action[] | null>
   /**
    * Judge one finished line's output: what `preExecute` saw, plus the exit
-   * code, the output and each command's result. A Deny, or an Ask the host
-   * has not approved, drops the output (exit 126, a refusal record); a
-   * Limit merges with every other opining policy's (tightest per field)
-   * and caps it at the workspace boundary. A host policy can register a
-   * line selector with `ctx.selectLines`. The selector receives stdout only
-   * after approval and output limits.
+   * code, the output, the stderr and each command's result. A Deny, or an
+   * Ask the host has not approved, drops what the line wrote, stderr too
+   * (exit 126, a refusal record); a Limit merges with every other opining
+   * policy's (tightest per field) and caps each stream at the workspace
+   * boundary. A host policy can register a line selector with
+   * `ctx.selectLines`. The selector receives stdout only after approval and
+   * output limits.
    */
   postExecute?(
     ctx: ExecuteResultContext,

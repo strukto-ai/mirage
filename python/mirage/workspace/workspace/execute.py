@@ -124,6 +124,7 @@ from mirage.workspace.executor.control import (
     Unwinding,
     carried,
     ended,
+    take_stderr,
     take_stdout,
 )
 from mirage.workspace.executor.deps import ExecuteNodeDeps
@@ -180,7 +181,7 @@ from mirage.workspace.tools.types import CLIInstall, CLIInvocation
 from mirage.workspace.types import ExecutionNode, StatusWriter
 from mirage.workspace.workspace.failure import (
     failure_result,
-    placement_refused,
+    line_refused,
 )
 from mirage.workspace.workspace.fill import (
     AtOnce,
@@ -398,7 +399,7 @@ async def recurse(
                     else None
                 )
                 capture = Capture(limit, errors=errors)
-                written = capture if route is None else capture.aside()
+                written = capture if route is None else Terminal()
                 deps = ExecuteNodeDeps(
                     ws.dispatch,
                     ws.registry,
@@ -567,6 +568,9 @@ async def recurse(
                 if not capture.over:
                     raise
             await capture.emit(Channel.STDERR, await io.materialize_stderr())
+        # Here, as a signal may end the line that waits for this one.
+        if io.decision is not None:
+            nested.latest = io.decision
         return io
 
     try:
@@ -611,8 +615,6 @@ async def recurse(
             if child_token is not None:
                 reset_caller(child_token)
             await session.close_inputs()
-    if io.decision is not None:
-        nested.latest = io.decision
     return io
 
 
@@ -809,7 +811,7 @@ async def execute_line(
             frame.judged = True
         if tty is None:
             onto = sink
-            tty = sink.aside() if isinstance(sink, Capture) else Terminal()
+            tty = Terminal()
         sink = None
     run_line = partial(
         run_prepared_line,
@@ -1572,6 +1574,7 @@ async def _stopped(
     if isinstance(exc, Unwinding):
         return IOResult(
             stdout=await take_stdout(exc),
+            stderr=await take_stderr(exc),
             exit_code=(
                 exc.io.exit_code
                 if isinstance(exc, LoopSignal)
@@ -1719,12 +1722,12 @@ async def _run_judged(
     )
     try:
         if cause is None:
-            return await _run_limited(
+            judged = await _run_limited(
                 ws, session, answer, timeout, budget_start
             )
         else:
             task = asyncio.current_task()
-            io = await _run_apart(
+            judged = await _run_apart(
                 _run_limited(
                     ws, session, answer, context.frame.line_timeout, None
                 ),
@@ -1732,12 +1735,18 @@ async def _run_judged(
                 and task is not None
                 and not task.cancelling(),
             )
+        io = (
+            judged
+            if isinstance(judged, IOResult)
+            else line_refused(judged, command)
+        )
     except (MirageAbortError, asyncio.CancelledError):
         raise
     except Exception as exc:
         io = failure_result(exc, command)
-        io.stderr = err + await io.materialize_stderr()
         cause = cause or exc
+    if cause is None:
+        return io
     if io.decision and isinstance(cause, (ExitSignal, ReturnSignal)):
         # What a refused line leaves is the refusal's status.
         cause.exit_code = io.exit_code
@@ -2062,7 +2071,7 @@ async def run_prepared_line(
                 # A question on the line as a whole holds it for its
                 # retry like one on a command.
                 held = isinstance(placed, Pending)
-                io = placement_refused(placed, command)
+                io = line_refused(placed, command)
                 record_status(session, io.exit_code)
                 return io
             decision = placed

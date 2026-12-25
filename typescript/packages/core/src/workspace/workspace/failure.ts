@@ -91,14 +91,16 @@ export function failureResult(
 }
 
 /**
- * The line's result when `preExecute` held it back: a policy refused it,
- * or it waits on the host. A deny is a policy outcome, not a mistake: it
- * folds into the line's result through the outcome table admission
- * renders with, never a throw. The denied party is the command, so the
- * message carries its name like every per-command error, in bash's voice;
- * the reason rides `decision`. Mirrors Python's `placement_refused`.
+ * The line's result when `preExecute` held it back, or `postExecute` what it
+ * wrote: a policy refused it, or it waits on the host. A deny is a policy
+ * outcome, not a mistake: it folds into the line's result through the outcome
+ * table admission renders with, never a throw. The denied party is the
+ * command, so the message carries its name like every per-command error, in
+ * bash's voice and as the line spells it: which command ran last can tell what
+ * one of them read. The reason rides `decision`. Mirrors Python's
+ * `line_refused`.
  */
-export function placementRefused(action: Deny | Pending, command: string): ExecuteResult {
+export function lineRefused(action: Deny | Pending, command: string): ExecuteResult {
   const name = commandName(command) || command
   const [stderr, exitCode] = renderDeny(name, action)
   return new ExecuteResult(new Uint8Array(), stderr, exitCode, decisionOf(action))
