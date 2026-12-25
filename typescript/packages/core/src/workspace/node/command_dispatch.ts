@@ -169,6 +169,7 @@ import {
 } from '../session/state.ts'
 import { ExecutionNode } from '../types.ts'
 import { admit, Admitted, admitRedirect, classifiedWords, type Refused } from './admission.ts'
+import { speak } from './diagnostics.ts'
 import { UNREADABLE_LINES } from './explain.ts'
 import { programLines, runsFunction, type Word, wordLiteral, wordValue } from './inner_lines.ts'
 import { argvFrame, claimantFor, evaluatedFrom, wholeOccurrence } from './occurrence.ts'
@@ -817,6 +818,7 @@ async function runCommandBody(
     ),
   )
   if (expanded !== undefined) expanded.words = [argv.name, ...argv.args]
+  if (context.frame.diagnostics.length > 0) await speak(context)
 
   // Capture xtrace before the body runs so `set -x` itself is not
   // traced (bash enables tracing only for the following commands). A body

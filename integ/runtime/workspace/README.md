@@ -8,4 +8,4 @@ The in-mirage runtime, which takes whatever no other runtime captures.
 | `lockdown.json`     | a route program that refuses a line                                                 |
 | `listing.json`      | `ls` and `find` keep going past a failing record                                    |
 | `interpreters.json` | with no language runtime, no `python3` or `node` is on PATH, and each alias says so |
-| `timeout.json`      | the `@line` limit stops what `find` and `xargs` run, whoever reads them             |
+| `timeout.json`      | the `@line` limit stops what `find` and `xargs` run, and keeps what was said        |

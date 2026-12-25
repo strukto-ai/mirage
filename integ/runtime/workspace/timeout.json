@@ -47,6 +47,32 @@
           }
         }
       ]
+    },
+    {
+      "id": "line_limit_keeps_what_a_substitution_said",
+      "note": "A substitution writes to the stderr of its shell as it goes, so the limit loses nothing of it.",
+      "world": {
+        "machines": {},
+        "mounts": {
+          "/ram": {
+            "vfs": "ram"
+          }
+        },
+        "command_limits": {
+          "@line": {
+            "timeout_seconds": 1
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "x=$(echo side >&2; sleep 5)",
+          "expect": {
+            "exit": 124,
+            "stderr": "side\nline: timed out after 1s\n"
+          }
+        }
+      ]
     }
   ]
 }

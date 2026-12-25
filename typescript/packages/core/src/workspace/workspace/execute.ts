@@ -117,6 +117,7 @@ import {
   type Judged,
   type Walked,
 } from '../node/explain.ts'
+import { speak } from '../node/diagnostics.ts'
 import { parseRows, refusedRow } from '../node/program.ts'
 import { runCommandTree } from '../node/run_tree.ts'
 import type { DriftQueue } from '../snapshot/drift.ts'
@@ -646,6 +647,7 @@ function recurse(
     if (session !== innerContext.session)
       innerContext = new EvaluationContext(session, innerContext.frame.fork(), innerContext)
     innerOpts.evaluation = innerContext
+    const errors = opts.substitution === true ? await speak(innerContext) : null
     if (opts.substitution === true && opts.node?.type === NT.COMMAND_SUBSTITUTION) {
       // A background evaluation can outlive the line that created this entry point.
       const substitutionParser = parser.fork()
@@ -659,7 +661,7 @@ function recurse(
           }
           // The file is the substitution's value, never what the line
           // shows: the read writes to its capture alone.
-          const capture = new Capture(opts.limit ?? null)
+          const capture = new Capture(opts.limit, undefined, null, errors)
           const route = (await env.registry.policies.wantsFor('postExecute', session.sessionId))
             ? env.router.context(
                 cmd,
@@ -755,6 +757,7 @@ function recurse(
         child?.terminate()
       },
       outside,
+      errors,
     )
     const waits = new JobWaits(
       capture.jobs,

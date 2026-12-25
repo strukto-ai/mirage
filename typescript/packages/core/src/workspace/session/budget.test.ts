@@ -184,6 +184,21 @@ describe('max_env', () => {
     expect(err.startsWith('why\nbash: xmalloc: ')).toBe(true)
   })
 
+  it('counts what a substitution says against max_memory', async () => {
+    // It goes out as it is written, and the statement's record keeps it.
+    const ws = new Workspace({ '/': new RAMVFS() }, { maxMemory: 1 << 20 })
+    try {
+      const io = await ws.shell('{ x=$(yes | head -n 1000000 >&2); } 2>/dev/null; echo after')
+      expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([
+        '',
+        'line: memory exhausted\n',
+        1,
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
   it.each([
     // Neither the newlines it ends in nor its NUL bytes are its value.
     ["x=$(yes '' | head -n 5000); echo ${#x}", '0\n'],

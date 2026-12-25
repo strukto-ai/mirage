@@ -296,6 +296,31 @@ describe('the line deadline stops what find and xargs run', () => {
   )
 })
 
+// A substitution writes to its shell's stderr, so what it said is not lost
+// with it.
+it.each([
+  ['x=$(echo a >&2; sleep 5)', 124, '', 'a\nline: timed out after 0.5s\n'],
+  [
+    'echo $(echo a >&2) $(cat /nope; sleep 5)',
+    124,
+    '',
+    'a\ncat: /nope: No such file or directory\nline: timed out after 0.5s\n',
+  ],
+  ['{ x=$(echo a >&2; sleep 5); } 2>&1 | cat', 124, 'a\n', 'line: timed out after 0.5s\n'],
+  ['x=$(echo a >&2; kill $$)', 143, '', 'a\n'],
+])('a stopped line keeps what its substitution said: %s', async (line, code, out, err) => {
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.WRITE, commandLimits: { '@line': new Limit({ timeoutSeconds: 0.5 }) } },
+  )
+  try {
+    const r = await ws.shell(line)
+    expect([r.exitCode, r.stdoutText, r.stderrText]).toEqual([code, out, err])
+  } finally {
+    await ws.close()
+  }
+})
+
 // A job runs under the `@line` limit of the line that started it, from its
 // own start: past it the job answers 124 and the line's message, while the
 // line's own deadline leaves it alone.

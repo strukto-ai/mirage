@@ -298,6 +298,8 @@ export class Terminal extends JobConsole {
  * ends the substitution, as bash's ends once bash fails to allocate its value,
  * and what writes on finds its reader gone. `outside` is the streams the
  * substitution's shell was handed from around it, and where they go on.
+ * `errors` writes to its shell's own stderr, which is its too; null keeps what
+ * it says for its shell to write.
  */
 export class Capture extends Terminal {
   /** Whether the value passed `limit`. */
@@ -311,6 +313,7 @@ export class Capture extends Terminal {
     readonly limit: number | null = null,
     private readonly full: () => void = () => undefined,
     outside: Outside | null = null,
+    private readonly errors: ((data: Uint8Array) => Promise<void>) | null = null,
   ) {
     super(outside)
   }
@@ -325,7 +328,8 @@ export class Capture extends Terminal {
       }
       if (this.over) throw new PipeClosed()
     }
-    await super.put(channel, data, job)
+    if (channel === Channel.STDERR && this.errors !== null) await this.errors(data)
+    else await super.put(channel, data, job)
   }
 
   /**

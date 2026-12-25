@@ -61,7 +61,12 @@ export interface DryGate {
 
 /** Temporary state of one evaluation; never part of a session record. */
 export class ExecutionFrame {
+  // What the running statement's words have to say; the statement and where it
+  // writes that, around its own redirects, null to keep it for the statement's
+  // end; and what it wrote there already (`speak`).
   diagnostics: (string | Uint8Array)[] = []
+  errors: readonly [TSNodeLike, JobConsole] | null = null
+  spoken: Uint8Array[] = []
   cmdsubSeq = 0
   cmdsubStatus = 0
   processSub: ((node: TSNodeLike, executeLine: ProcessSubLine) => Promise<string>) | null = null

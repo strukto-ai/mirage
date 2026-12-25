@@ -192,6 +192,46 @@ async def test_the_line_deadline_stops_what_find_and_xargs_run(line, reader):
     assert list(ram.accessor.store.files) == ["/a"]
 
 
+# A substitution writes to its shell's stderr, so what it said is not lost
+# with it.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,code,out,err",
+    [
+        (
+            "x=$(echo a >&2; sleep 5)",
+            124,
+            "",
+            "a\nline: timed out after 0.5s\n",
+        ),
+        (
+            "echo $(echo a >&2) $(cat /nope; sleep 5)",
+            124,
+            "",
+            "a\ncat: /nope: No such file or directory\n"
+            "line: timed out after 0.5s\n",
+        ),
+        (
+            "{ x=$(echo a >&2; sleep 5); } 2>&1 | cat",
+            124,
+            "a\n",
+            "line: timed out after 0.5s\n",
+        ),
+        ("x=$(echo a >&2; kill $$)", 143, "", "a\n"),
+    ],
+)
+async def test_a_stopped_line_keeps_what_its_substitution_said(
+    line, code, out, err
+):
+    ws = _ws(line=0.5)
+    r = await ws.shell(line)
+    assert (r.exit_code, await r.stdout_str(), await r.stderr_str()) == (
+        code,
+        out,
+        err,
+    )
+
+
 @pytest.mark.asyncio
 async def test_foreground_timeout_leaves_a_background_job_alone():
     ws = _ws(line=0.6)

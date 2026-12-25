@@ -109,6 +109,7 @@ from mirage.workspace.history.line import LineHistory
 from mirage.workspace.lookup.lookup import runs_on_machine
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.mount.registry import MountRegistry
+from mirage.workspace.node.diagnostics import speak
 from mirage.workspace.node.explain import (
     Judged,
     Walked,
@@ -320,6 +321,7 @@ async def recurse(
         context = EvaluationContext(session)
     elif context.session is not session:
         context = EvaluationContext(session, context.frame.fork(), context)
+    errors = await speak(context) if substitution else None
     if (
         substitution
         and node is not None
@@ -354,7 +356,7 @@ async def recurse(
                     )
                     else None
                 )
-                capture = Capture(limit)
+                capture = Capture(limit, errors=errors)
                 written = capture if route is None else capture.aside()
                 deps = ExecuteNodeDeps(
                     ws.dispatch,
@@ -432,7 +434,7 @@ async def recurse(
         if child is not None:
             child.terminate()
 
-    capture = Capture(limit, full, outside)
+    capture = Capture(limit, full, outside, errors)
     waits = JobWaits(
         capture.jobs,
         session.job_output or session.tty.jobs,
