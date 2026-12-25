@@ -1,0 +1,277 @@
+{
+  "cases": [
+    {
+      "id": "discord_scope_lists_only_selected_days",
+      "seq": 880020,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "ls '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001'",
+      "expect": {
+        "exit": 0,
+        "stdout": "2026-06-01\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_glob_cannot_widen",
+      "seq": 880021,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "ls -d '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001'/2026-* | wc -l",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_boundary_messages",
+      "seq": 880022,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "cat '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/chat.jsonl' | jq -r .content",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_start\nscope_last\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_find",
+      "seq": 880023,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "find '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001' -name chat.jsonl",
+      "expect": {
+        "exit": 0,
+        "stdout": "/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/chat.jsonl\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_before_day_absent",
+      "seq": 880024,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "ls '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-05-31' >/dev/null 2>&1; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_before_read_absent",
+      "seq": 880025,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "cat '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-05-31/chat.jsonl' >/dev/null 2>&1; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_before_stat_absent",
+      "seq": 880026,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "test -e '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-05-31/chat.jsonl'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_end_day_absent",
+      "seq": 880027,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "ls '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-02' >/dev/null 2>&1; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_end_read_absent",
+      "seq": 880028,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "cat '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-02/chat.jsonl' >/dev/null 2>&1; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_end_stat_absent",
+      "seq": 880029,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "test -e '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-02/chat.jsonl'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_attachments_follow_messages",
+      "seq": 880030,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "ls '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/files'",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_last__500000000000000013.txt\nscope_start__500000000000000012.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_attachment_read",
+      "seq": 880031,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "cat '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/files/scope_start__500000000000000012.txt'",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_excluded_attachment_read",
+      "seq": 880032,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "cat '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/files/scope_before__500000000000000011.txt' >/dev/null 2>&1; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_excluded_attachment_stat",
+      "seq": 880033,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "test -e '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/files/scope_before__500000000000000011.txt'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_search_cannot_escape",
+      "seq": 880034,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "rg -w scope_before '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_warm_other_mount",
+      "seq": 880035,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "cat '/full/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/chat.jsonl' >/dev/null; cat '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/chat.jsonl' | jq -r .content",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_start\nscope_last\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_start_only",
+      "seq": 880036,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "cat '/since/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-02/chat.jsonl' | jq -r .content",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_end\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_end_only",
+      "seq": 880037,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "cat '/until/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/chat.jsonl' | jq -r .content",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_before\nscope_start\nscope_last\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_size_matches_render",
+      "seq": 880038,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "n=$(cat '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/chat.jsonl' | wc -c); s=$(stat -c %s '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/chat.jsonl'); test \"$n\" = \"$s\"; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_context_still_visible",
+      "seq": 880039,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "test -d '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "discord_scope_grep_cannot_escape",
+      "seq": 880040,
+      "targets": [
+        "discord-time-scope"
+      ],
+      "command": "grep -rlw scope_before '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001'; echo $?; grep -rlw scope_start '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001'; grep -w scope_start '/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/chat.jsonl\n/discord/Mirage HQ__100000000000000001/channels/general__200000000000000001/2026-06-01/files/scope_start__500000000000000012.txt\n2\n",
+        "stderr": "grep: /discord/Mirage HQ__100000000000000001/channels/general__200000000000000001: Is a directory\n"
+      }
+    }
+  ]
+}
