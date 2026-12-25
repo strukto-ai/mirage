@@ -233,25 +233,25 @@ async def _slow(workspace: SlackWorkspace) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "line, arrange, config",
+    "line, arrange, search_timeout",
     [
-        ("grep -rlw text /slack/channels", _as_is, {}),
-        ("grep -rlw Lima /slack/channels", _as_is, {}),
-        ("grep -rlw nothing /slack/channels", _as_is, {}),
-        ("grep -rlw deploy /slack/channels", _too_many_pages, {}),
-        ("grep -rlw acme /slack/channels", _on_its_own_domain, {}),
-        ("grep -rlw Launch /slack/channels", _files_without_shares, {}),
-        ("grep -rlw deploy /slack/channels", _refused, {}),
-        ("grep -rlw deploy /slack/channels", _reset, {}),
-        ("grep -rlw deploy /slack/channels", _slow, {"timeout": 0.5}),
+        ("grep -rlw text /slack/channels", _as_is, None),
+        ("grep -rlw Lima /slack/channels", _as_is, None),
+        ("grep -rlw nothing /slack/channels", _as_is, None),
+        ("grep -rlw deploy /slack/channels", _too_many_pages, None),
+        ("grep -rlw acme /slack/channels", _on_its_own_domain, None),
+        ("grep -rlw Launch /slack/channels", _files_without_shares, None),
+        ("grep -rlw deploy /slack/channels", _refused, None),
+        ("grep -rlw deploy /slack/channels", _reset, None),
+        ("grep -rlw deploy /slack/channels", _slow, 0.5),
     ],
 )
 async def test_every_day_is_read_when_search_cannot_answer(
-    slack, slack_workspace, line, arrange, config
+    slack, slack_workspace, line, arrange, search_timeout
 ):
     full = await slack(line, walk_limit=-1)
     await arrange(slack_workspace)
-    out, code, read, _ = await slack(line, **config)
+    out, code, read, _ = await slack(line, search_timeout=search_timeout)
     assert (out, code, read) == full[:3]
 
 

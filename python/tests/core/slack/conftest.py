@@ -12,11 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from functools import partial
 from typing import Any
 
 import pytest
 
 import mirage.core.slack.fs.read as read_mod
+import mirage.core.slack.search as search_mod
+from mirage.accessor.slack import SlackAccessor
+from mirage.core.slack.client import slack_get
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.types import FileStat, Limit, MountMode, PathSpec
 from mirage.vfs.slack.slack import SlackVFS
@@ -24,6 +28,19 @@ from mirage.workspace.workspace import Workspace
 from tests.fixtures.slack_workspace import SlackWorkspace, slack_workspace
 
 __all__ = ["slack_workspace"]
+
+
+async def _impatient_search(
+    seconds: float,
+    accessor: SlackAccessor,
+    method: str,
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if not method.startswith("search."):
+        return await slack_get(accessor, method, params)
+    config = accessor.config.model_copy(update={"timeout": seconds})
+    async with SlackAccessor(config) as client:
+        return await slack_get(client, method, params)
 
 
 @pytest.fixture
@@ -35,9 +52,12 @@ def slack(slack_workspace: SlackWorkspace, monkeypatch):
     alone cannot tell a read day from a listed one.
 
     Returns:
-        an async ``run(line, walk_limit=None, **config)`` giving the
-        output, the exit code, the channel days read and the queries
-        searched; ``walk_limit`` is the mount's ``"*"`` command limit.
+        an async ``run(line, walk_limit=None, search_timeout=None,
+        **config)`` giving the output, the exit code, the channel days
+        read and the queries searched. ``walk_limit`` is the mount's
+        ``"*"`` command limit. ``search_timeout`` is how many seconds a
+        search may take; every other call keeps the default limit, since
+        a read on a slow machine may take as long.
     """
 
     reads: list[str] = []
@@ -66,7 +86,15 @@ def slack(slack_workspace: SlackWorkspace, monkeypatch):
                     reads.append(f"{channel}/{parts[-2]}")
             return await super().batch_read(paths, limit, entries, parents)
 
-    async def run(line: str, walk_limit: int | None = None, **config: Any):
+    async def run(
+        line: str,
+        walk_limit: int | None = None,
+        search_timeout: float | None = None,
+        **config: Any,
+    ):
+        if search_timeout is not None:
+            impatient = partial(_impatient_search, search_timeout)
+            monkeypatch.setattr(search_mod, "slack_get", impatient)
         reads.clear()
         await slack_workspace.record()
         limits = (

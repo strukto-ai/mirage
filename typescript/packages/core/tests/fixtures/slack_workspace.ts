@@ -55,7 +55,6 @@ interface Listed {
 export interface SlackOptions {
   token?: string
   searchToken?: string
-  timeout?: number
   startTime?: string
   endTime?: string
 }

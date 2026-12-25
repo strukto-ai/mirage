@@ -387,6 +387,12 @@ describe('background job kill', () => {
   it('a killed subshell stops its EXIT action', async () => {
     const ws = buildWs()
     const reached: string[] = []
+    const kill = () => {
+      ws.jobTable.processes
+        .live()
+        .find((p) => p.record.command.startsWith('(trap') && p.record.parent !== null)
+        ?.terminate()
+    }
     for (const name of ['started', 'reached'])
       ws.registerCli(
         name,
@@ -396,6 +402,8 @@ describe('background job kill', () => {
             '': new CLIHandler({
               fn: () => {
                 reached.push(name)
+                // Due before the sleep's end, so it comes first on a slow machine too.
+                if (name === 'started') setTimeout(kill, 10)
                 return Promise.resolve([null, new IOResult()])
               },
             }),
@@ -403,19 +411,8 @@ describe('background job kill', () => {
         }),
       )
     try {
-      const running = ws.shell('(trap "started; sleep 0.3; reached" EXIT; true); echo after')
-      const subshell = () =>
-        ws.jobTable.processes
-          .live()
-          .find((p) => p.record.command.startsWith('(trap') && p.record.parent !== null)
-      const deadline = Date.now() + 3000
-      while (subshell() === undefined) {
-        if (Date.now() > deadline) throw new Error('the subshell never started')
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      subshell()?.terminate()
-      expect((await running).stdoutText).toBe('after\n')
+      const line = '(trap "started; sleep 0.3; reached" EXIT; true); echo after'
+      expect((await ws.shell(line)).stdoutText).toBe('after\n')
       await new Promise((resolve) => setTimeout(resolve, 600))
       expect(reached).toEqual(['started'])
     } finally {

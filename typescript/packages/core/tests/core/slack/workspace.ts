@@ -30,12 +30,23 @@ export class SlackWorkspace extends BaseWorkspace {
     return super.config(options) as SlackConfig & SlackFields
   }
 
-  /** A Mirage accessor on the workspace, over the real HTTP transport. */
-  accessor(options: SlackOptions = {}): SlackAccessor {
+  /**
+   * A Mirage accessor on the workspace, over the real HTTP transport.
+   *
+   * @param searchTimeout how many seconds a search may take. Every other call
+   *   keeps the default limit, since a read on a slow machine may take as long.
+   */
+  accessor(options: SlackOptions = {}, searchTimeout?: number): SlackAccessor {
     const config = this.config(options)
-    return new SlackAccessor(
-      new NodeSlackTransport(config.token, config.searchToken, config.baseUrl, config.timeout),
-      config,
-    )
+    const client = (timeout?: number): NodeSlackTransport =>
+      new NodeSlackTransport(config.token, config.searchToken, config.baseUrl, timeout)
+    const transport = client(config.timeout)
+    if (searchTimeout !== undefined) {
+      const search = client(searchTimeout)
+      const call = transport.call.bind(transport)
+      transport.call = (endpoint, ...rest) =>
+        endpoint.startsWith('search.') ? search.call(endpoint, ...rest) : call(endpoint, ...rest)
+    }
+    return new SlackAccessor(transport, config)
   }
 }
