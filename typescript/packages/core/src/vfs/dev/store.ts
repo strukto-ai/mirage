@@ -15,9 +15,9 @@
 import { DEV_RDEV } from '../../core/dev/constants.ts'
 import { refuseTty } from '../../core/dev/device.ts'
 import { PipeFiles } from '../../core/dev/mixin.ts'
-import type { DevicePipe } from '../../core/dev/pipe.ts'
+import { DescriptorPipe, type DevicePipe } from '../../core/dev/pipe.ts'
 import type { DevFileState } from './types.ts'
-import { liveSessions } from '../../context/session_context.ts'
+import { liveSessions, namedOpen } from '../../context/session_context.ts'
 import { enoent, eacces, einval, fsError } from '../../errors/fs.ts'
 import { Made } from '../../utils/dates.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
@@ -60,7 +60,10 @@ export class DevFiles extends PipeFiles {
 
   pipeOf(key: string): DevicePipe | null {
     const row = this.state.inputs.get(key)
-    return row?.owner === this.owner() ? row.pipe : null
+    if (row?.owner === this.owner()) return row.pipe
+    if (DEV_NAMES.has(stripSlash(key))) return null
+    const write = namedOpen(`/dev${key}`)
+    return typeof write === 'function' ? new DescriptorPipe(write) : null
   }
 
   private owner(): string | null {
@@ -75,7 +78,9 @@ export class DevFiles extends PipeFiles {
 
   holdsPipe(key: string): boolean {
     const under = rstripSlash(key) + '/'
-    return [...this.visibleInputs().keys()].some((k) => k === key || k.startsWith(under))
+    return (
+      this.pipeOf(key) !== null || [...this.visibleInputs().keys()].some((k) => k.startsWith(under))
+    )
   }
 
   visibleInputs(): Map<string, DevicePipe> {
@@ -122,7 +127,8 @@ export class DevFiles extends PipeFiles {
   }
 
   override has(key: string): boolean {
-    if (key.startsWith('/fd/')) return this.visibleInputs().has(key)
+    if (this.pipeOf(key) !== null) return true
+    if (key.startsWith('/fd/')) return false
     return this.state.files.has(key) || this.syntheticActive(stripSlash(key))
   }
 

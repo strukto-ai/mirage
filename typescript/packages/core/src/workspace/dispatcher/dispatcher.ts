@@ -42,6 +42,7 @@ import {
   type CallerDispatchFn,
   callerSignal,
   currentCaller,
+  namedOpen,
   whilePaused,
   effectivePathMode,
   explaining,
@@ -135,6 +136,13 @@ import { Policies, PolicyDenied } from '../../policy/index.ts'
 import type { DryRun, EntryGate, VfsExplanation } from '../../policy/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
+import {
+  DESCRIPTOR_FOLDER_LINK,
+  DESCRIPTOR_FOLDER_TARGET,
+  DESCRIPTOR_PATHS,
+  DESCRIPTOR_ROOTS,
+  FD_STDIN,
+} from '../../shell/constants.ts'
 import { type FileDescription, openedStats } from '../../shell/descriptors.ts'
 import type { Visibility } from '../../types.ts'
 import {
@@ -206,6 +214,7 @@ import {
   SERIAL_WRITE_OPS,
   SETATTR_KEYS,
   STAMP_WRITE_OPS,
+  OPENING_OPS,
   UNLINKING_OPS,
   XATTR_OPS,
 } from './constants.ts'
@@ -488,6 +497,30 @@ async function collected(data: unknown, limit: number, path: PathSpec): Promise<
     await closeQuietly(data as ByteSource)
   }
   return concat(chunks)
+}
+
+/**
+ * Where a descriptor's name leads (`/dev/stdout`): the file the running command
+ * has open there, or its stream's entry in `/dev`. Any other path is itself. A
+ * closed stdout or stderr has no entry, which is ENOENT. Mirrors Python's
+ * _opened_path.
+ */
+function openedPath(path: PathSpec, caller: Caller): PathSpec {
+  const opened = namedOpen(path.virtual, caller)
+  if (opened === null) {
+    if (
+      caller.enclosing !== null &&
+      Object.hasOwn(DESCRIPTOR_PATHS, path.virtual) &&
+      DESCRIPTOR_PATHS[path.virtual] !== FD_STDIN
+    )
+      throw enoent(path)
+    return path
+  }
+  const { virtual, directory, vfsPath } =
+    opened instanceof PathSpec
+      ? opened
+      : PathSpec.fromStrPath(path.virtual.replace(DESCRIPTOR_FOLDER_TARGET, DESCRIPTOR_FOLDER_LINK))
+  return new PathSpec({ virtual, directory, vfsPath, rawPath: path.rawPath })
 }
 
 /**
@@ -1275,6 +1308,8 @@ export class Dispatcher {
       const held = whilePaused(caller ?? this.caller ?? undefined)
       if (held !== null) await held
       const making = caller ?? this.caller ?? currentCaller()
+      if (OPENING_OPS.has(name) && DESCRIPTOR_ROOTS.some((root) => path.virtual.startsWith(root)))
+        path = openedPath(path, making)
       const written = writtenFiles(making)
       if (written.length > 0) await this.handOver(making, written, name, path, args, kwargs)
       if (caller !== undefined && caller !== this.caller) {

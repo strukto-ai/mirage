@@ -16,11 +16,11 @@ from collections.abc import Iterator
 from enum import Enum
 from typing import TypeVar, overload
 
-from mirage.context import get_current_session
+from mirage.context import get_current_session, named_open
 from mirage.core.dev.constants import DEV_RDEV
 from mirage.core.dev.device import refuse_tty
 from mirage.core.dev.mixin import PipeFiles
-from mirage.core.dev.pipe import DevicePipe
+from mirage.core.dev.pipe import DescriptorPipe, DevicePipe
 from mirage.errors.fs import eacces, einval, enoent, fs_error
 from mirage.errors.types import FsCondition
 from mirage.utils.dates import Made
@@ -51,7 +51,9 @@ class DevFiles(PipeFiles):
     of using bytes no reader sees, and removing it is EPERM (GNU: ``rm
     /dev/fd/63``), since only the scope that opened it releases it.
     Membership and listing still see it, and the bulk ``items``/``values``
-    views count it as empty, a FIFO storing nothing.
+    views count it as empty, a FIFO storing nothing. A stream the running
+    command writes is one too, under each of its names (``/dev/stderr``,
+    ``/dev/fd/2``), which no listing shows.
     """
 
     def __init__(
@@ -80,16 +82,17 @@ class DevFiles(PipeFiles):
 
     def pipe_of(self, key: str) -> DevicePipe | None:
         row = self.state.inputs.get(key)
-        return (
-            row.pipe
-            if row is not None and row.owner == self._owner()
-            else None
-        )
+        if row is not None and row.owner == self._owner():
+            return row.pipe
+        if key.lstrip("/") in _DEV_NAMES:
+            return None
+        write = named_open(f"/dev{key}")
+        return DescriptorPipe(write) if callable(write) else None
 
     def holds_pipe(self, key: str) -> bool:
         under = key.rstrip("/") + "/"
-        return any(
-            k == key or k.startswith(under) for k in self._visible_inputs()
+        return self.pipe_of(key) is not None or any(
+            k.startswith(under) for k in self._visible_inputs()
         )
 
     def _listed_bytes(self, key: str) -> bytes:
@@ -140,8 +143,10 @@ class DevFiles(PipeFiles):
     def __contains__(self, key: _T) -> bool:
         if not isinstance(key, str):
             return False
+        if self.pipe_of(key) is not None:
+            return True
         if key.startswith("/fd/"):
-            return key in self._visible_inputs()
+            return False
         if key in self.state.files:
             return True
         return self._synthetic_active(key.strip("/"))

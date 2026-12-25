@@ -30,11 +30,12 @@ import { fromUnits, units } from '../rs/document.ts'
 import { visibilityMatcher } from '../rs/policy.ts'
 import { shellVoice, useVoice } from '../shell/voice.ts'
 import type { JobConsole } from '../shell/console/index.ts'
-import type { OpenFiles } from '../shell/descriptors.ts'
+import { DESCRIPTOR_ROOTS, FD_STDIN, OUTPUT_FDS } from '../shell/constants.ts'
+import { descriptorOf, type OpenFiles } from '../shell/descriptors.ts'
 import { endsLine } from '../shell/helpers.ts'
 import type { Redirect, TSNodeLike } from '../shell/types.ts'
-import type { Limit, PathSpec, PolicyDecision, Visibility, WalkProbe } from '../types.ts'
-import { MountMode, weakerMode } from '../types.ts'
+import type { Limit, PolicyDecision, Visibility, WalkProbe } from '../types.ts'
+import { MountMode, PathSpec, weakerMode } from '../types.ts'
 import { mergeSignals } from '../utils/abort.ts'
 import { asyncContextIsolatesTasks, createAsyncContext } from '../utils/async_context.ts'
 import { leadsHidden, pathVisible } from '../utils/hidden.ts'
@@ -302,6 +303,32 @@ const callerStorage = createAsyncContext<Caller>()
 /** The caller bound to the current async context. */
 export function currentCaller(): Caller {
   return callerStorage.getStore() ?? UNBOUND
+}
+
+/**
+ * What the running command has open under a descriptor's name (`/dev/stderr`,
+ * `/dev/fd/3`): the path of the file it has open there, which Linux opens anew,
+ * or what writes the stream. Null for any other path, and for a descriptor that
+ * is closed or holds neither. Mirrors Python's named_open.
+ */
+export function namedOpen(
+  path: string,
+  caller: Caller = currentCaller(),
+): PathSpec | ((data: Uint8Array) => Promise<void>) | null {
+  if (!DESCRIPTOR_ROOTS.some((root) => path.startsWith(root))) return null
+  const { session, enclosing } = caller
+  if (session === null || enclosing === null) return null
+  const fd = descriptorOf(path, (n) => session.descriptors.has(n))
+  if (fd === null || fd === FD_STDIN) return null
+  const held = session.descriptors.get(fd)
+  if (held === undefined || held.stream != null)
+    for (const [channel, own] of OUTPUT_FDS)
+      if (own === fd) return (data) => enclosing.emit(channel, data)
+  if (held === undefined) return null
+  const { file, source, stream } = held
+  if (stream != null) return (data) => enclosing.emitTo(stream, data)
+  if (file !== null) return file.where
+  return source?.path == null ? null : PathSpec.fromStrPath(source.path)
 }
 
 /**

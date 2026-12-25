@@ -19,7 +19,8 @@ import { OutputStream } from '../io/stream.ts'
 import { DeviceInput, DirectoryInput } from '../io/types.ts'
 import type { ByteSource, FstatFn, OpenedStat } from '../io/types.ts'
 import {
-  DESCRIPTOR_FOLDER,
+  DESCRIPTOR_FOLDER_LINK,
+  DESCRIPTOR_FOLDER_TARGET,
   DESCRIPTOR_PATHS,
   FD_BOTH,
   FD_CLOSE,
@@ -64,15 +65,18 @@ export function unsupportedDescriptor(redirects: readonly Redirect[]): number | 
 
 /**
  * The descriptor a path names, null for any other path: a standard one by its
- * name (`/dev/stderr`), or `/dev/fd/N`, always for 0 to 2 and past them only
- * while the shell holds N open, so the pipe a process substitution puts there
- * stays the path it is. Mirrors Python's `descriptor_of`.
+ * name (`/dev/stderr`), or `/dev/fd/N` and `/proc/self/fd/N`, always for 0 to 2
+ * and past them only while the shell holds N open, so the pipe a process
+ * substitution puts there stays the path it is. Mirrors Python's
+ * `descriptor_of`.
  */
 export function descriptorOf(path: string, isOpen: (fd: number) => boolean): number | null {
   const named = Object.hasOwn(DESCRIPTOR_PATHS, path) ? DESCRIPTOR_PATHS[path] : undefined
   if (named !== undefined) return named
-  if (!path.startsWith(DESCRIPTOR_FOLDER)) return null
-  const digits = path.slice(DESCRIPTOR_FOLDER.length)
+  const slash = path.lastIndexOf('/')
+  const folder = path.slice(0, slash)
+  if (folder !== DESCRIPTOR_FOLDER_LINK && folder !== DESCRIPTOR_FOLDER_TARGET) return null
+  const digits = path.slice(slash + 1)
   if (!/^[0-9]{1,9}$/.test(digits)) return null
   const fd = Number(digits)
   return fd <= FD_STDERR || isOpen(fd) ? fd : null

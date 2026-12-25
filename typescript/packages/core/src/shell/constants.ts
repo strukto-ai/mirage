@@ -54,15 +54,14 @@ export const OUTPUT_FDS = new Map<Channel, number>([
   [Channel.STDERR, FD_STDERR],
 ])
 
-// The paths that name a standard descriptor, as Linux gives them, and the
-// folder whose entries name each descriptor by its number: bash opens a
-// redirect onto one as the descriptor it stands for.
+// The paths that name a standard descriptor, as Linux gives them: bash opens a
+// redirect onto one as the descriptor it stands for, as onto an entry of
+// `DESCRIPTOR_FOLDER_LINK`, which names each by its number.
 export const DESCRIPTOR_PATHS: Readonly<Record<string, number>> = {
   '/dev/stdin': 0,
   '/dev/stdout': 1,
   '/dev/stderr': 2,
 }
-export const DESCRIPTOR_FOLDER = '/dev/fd/'
 // The paths an operand names standard input by.
 export const STDIN_PATHS: ReadonlySet<string> = new Set(['/dev/stdin', '/dev/fd/0'])
 // The link that names standard input, and what it links to on Linux: the
@@ -84,6 +83,8 @@ export const DESCRIPTOR_LINK_SIZE = 64
 // process's own folder under /proc.
 export const DESCRIPTOR_FOLDER_LINK = '/dev/fd'
 export const DESCRIPTOR_FOLDER_TARGET = '/proc/self/fd'
+// What every path naming a descriptor starts with.
+export const DESCRIPTOR_ROOTS = ['/dev/', `${DESCRIPTOR_FOLDER_TARGET}/`] as const
 export const PROC_ROOT = '/proc'
 export const PROC_SELF = '/proc/self'
 

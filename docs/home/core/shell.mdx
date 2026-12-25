@@ -55,6 +55,7 @@ worker.jsonl 7
   | Command lists | `;`, newlines, `&&`, `\|\|` and `!` |
   | Pipelines | `\|` and `\|&`; `$?` and `${PIPESTATUS[@]}`. With job control off, `shopt -s lastpipe` runs the last stage in the current shell |
   | Redirection | `>`, `>>`, `<`, `<>`, `>\|`, `2>`, `2>&1`, `&>`, `&>>`; duplicating and closing descriptors |
+  | Named streams | `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N`, for a redirect or a command that opens a file: `tee /dev/stderr` |
   | Inline input | `<<EOF`, `<<-EOF` and `<<<` |
   | Quoting | `'...'`, `"..."`, backslash escapes and `$'...'` |
   | Expansion | Variables, `${name:-default}`, substring and pattern operations, `$(command)`, backticks and `$((expression))` |

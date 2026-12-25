@@ -68,6 +68,7 @@ from mirage.context import (
     bind_caller,
     current_caller,
     hidden_refusal,
+    named_open,
     reset_caller,
     while_paused,
 )
@@ -156,6 +157,13 @@ from mirage.rs.namespace import (
 )
 from mirage.rs.policy import visibility_config
 from mirage.shell.bytes import encode_text
+from mirage.shell.constants import (
+    DESCRIPTOR_FOLDER_LINK,
+    DESCRIPTOR_FOLDER_TARGET,
+    DESCRIPTOR_PATHS,
+    DESCRIPTOR_ROOTS,
+    FD_STDIN,
+)
 from mirage.shell.descriptors import FileDescription, opened_stats
 from mirage.types import (
     DEFAULT_READ_TTL,
@@ -225,6 +233,7 @@ from mirage.workspace.dispatcher.constants import (
     NAMESPACE_TABLE_OPS,
     NATIVE_WALK_OPS,
     NO_FOLLOW_OPS,
+    OPENING_OPS,
     POLICY_WRITE_OPS,
     READ_SHORTCUT_OPS,
     READ_STAND_IN_OPS,
@@ -762,6 +771,35 @@ def _cut_short(files: list[StagedFile], mounts: dict[str, MountEntry]) -> bool:
         return True
     mount = next(iter(mounts.values()))
     return not mount.batches_write() or any(held.appended for held in files)
+
+
+def _opened_path(path: PathSpec, caller: Caller) -> PathSpec:
+    """Where a descriptor's name leads (``/dev/stdout``): the file the
+    running command has open there, or its stream's entry in ``/dev``. Any
+    other path is itself.
+
+    Args:
+        path (PathSpec): the path an op names.
+        caller (Caller): who makes the op.
+
+    Raises:
+        FileNotFoundError: the command's stdout or stderr is closed.
+    """
+    opened = named_open(path.virtual, caller)
+    if opened is None:
+        if (
+            caller.enclosing is not None
+            and DESCRIPTOR_PATHS.get(path.virtual, FD_STDIN) != FD_STDIN
+        ):
+            raise enoent(path)
+        return path
+    if not isinstance(opened, PathSpec):
+        opened = PathSpec.from_str_path(
+            path.virtual.replace(
+                DESCRIPTOR_FOLDER_TARGET, DESCRIPTOR_FOLDER_LINK, 1
+            )
+        )
+    return replace(opened, raw_path=path.raw_path)
 
 
 def _written_files(caller: Caller) -> list[FileDescription]:
@@ -1660,6 +1698,10 @@ class Dispatcher:
         system_clock = self._namespace.registry.system_clock
         policies = self._namespace.registry.policies
         try:
+            if name in OPENING_OPS and path.virtual.startswith(
+                DESCRIPTOR_ROOTS
+            ):
+                path = _opened_path(path, caller)
             moved = None
             reading = _opened(caller) if name in UNLINKING_OPS else []
             taken: list[tuple[OpenedStat, FileStat | None]] = []

@@ -2213,6 +2213,66 @@
         "stdout": "end\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "commands_write_the_streams_named_in_dev",
+      "seq": 1380050,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/xhold && cd /data/xhold && { echo w | tee /dev/stderr; echo w | tee /dev/stdout | cat -n; printf 'b\\na\\na\\n' > in; sort -o /dev/stdout in | cat -n; uniq in /dev/stderr; cp in /dev/fd/3 3> f; cat f; tar -cf /dev/stdout in | tar -tf -; exec 4> g; echo x | tee /dev/fd/4 > /dev/null; cat g; { echo w | tee /dev/stderr; echo rc=$?; } 2>&-; find in -exec cp {} /dev/stdout \\; ; }; rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "w\n     1\tw\n     2\tw\n     1\ta\n     2\ta\n     3\tb\nb\na\na\nin\nx\nw\nrc=1\nb\na\na\n",
+        "stderr": "w\nb\na\n"
+      }
+    },
+    {
+      "id": "a_group_stderr_reaches_its_file_as_it_is_written",
+      "seq": 1380052,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/xhold && cd /data/xhold && : > f && { { echo a >&2; cat f; echo w | tee -a /dev/stderr > /dev/null; echo b >&2; } 2>> f; cat f; for i in 1 2; do echo $i >&2; tail -n 1 g; done 2> g; cat g; }; rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\na\nw\nb\n1\n2\n1\n2\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -27,6 +27,7 @@ from collections.abc import (
 )
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, ClassVar, TypeVar
 
 from mirage.cache.staged.stage import Stage
@@ -48,7 +49,8 @@ from mirage.policy.types import (
 from mirage.rs.document import from_units, units
 from mirage.rs.policy import visibility_matcher
 from mirage.shell.console import JobConsole
-from mirage.shell.descriptors import OpenFiles
+from mirage.shell.constants import DESCRIPTOR_ROOTS, FD_STDIN, OUTPUT_FDS
+from mirage.shell.descriptors import OpenFiles, descriptor_of
 from mirage.shell.helpers import ends_line
 from mirage.shell.types import Redirect, TSNodeLike
 from mirage.shell.voice import shell_voice, use_voice
@@ -390,6 +392,47 @@ _caller_storage: ContextVar[Caller] = ContextVar(
 def current_caller() -> Caller:
     """The caller bound to the current async context."""
     return _caller_storage.get()
+
+
+def named_open(
+    path: str, caller: Caller | None = None
+) -> PathSpec | Callable[[bytes], Awaitable[None]] | None:
+    """What the running command has open under a descriptor's name
+    (``/dev/stderr``, ``/dev/fd/3``): the path of the file it has open
+    there, which Linux opens anew, or what writes the stream. None for any
+    other path, and for a descriptor that is closed or holds neither.
+
+    Args:
+        path (str): the absolute path.
+        caller (Caller | None): who names it; None for the current one.
+    """
+    if not path.startswith(DESCRIPTOR_ROOTS):
+        return None
+    if caller is None:
+        caller = current_caller()
+    session, console = caller.session, caller.enclosing
+    if session is None or console is None:
+        return None
+    fd = descriptor_of(path, session.descriptors.__contains__)
+    if fd is None or fd == FD_STDIN:
+        return None
+    held = session.descriptors.get(fd)
+    if held is None or held.stream is not None:
+        for channel, own in OUTPUT_FDS.items():
+            if own == fd:
+                return partial(console.emit, channel)
+    if held is None:
+        return None
+    if held.stream is not None:
+        return partial(console.emit_to, held.stream)
+    if held.file is not None:
+        return held.file.where
+    source = held.source
+    return (
+        PathSpec.from_str_path(source.path)
+        if source is not None and source.path is not None
+        else None
+    )
 
 
 async def while_paused(caller: Caller | None = None) -> None:

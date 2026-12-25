@@ -14,7 +14,12 @@
 
 import asyncio
 import weakref
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+)
 
 from mirage.errors.fs import ebadf
 from mirage.io.pipe import BytePipe
@@ -101,3 +106,19 @@ class DevicePipe:
         if self._source is None:
             self._source = self.pipe.stream()
         return await anext(self._source, b"")
+
+
+class DescriptorPipe(DevicePipe):
+    """A stream the running command has a descriptor open on, named by its
+    path (``tee /dev/stderr``): each write goes on as it comes.
+
+    Args:
+        emit (Callable[[bytes], Awaitable[None]]): writes the stream.
+    """
+
+    def __init__(self, emit: Callable[[bytes], Awaitable[None]]) -> None:
+        super().__init__(readable=False)
+        self._emit = emit
+
+    async def write(self, data: bytes, path: PathSpec) -> None:
+        await self._emit(data)

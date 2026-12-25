@@ -102,3 +102,18 @@ export class DevicePipe {
     return taken
   }
 }
+
+/**
+ * A stream the running command has a descriptor open on, named by its path
+ * (`tee /dev/stderr`): each write goes on as it comes, through `emit`. Mirrors
+ * Python's DescriptorPipe.
+ */
+export class DescriptorPipe extends DevicePipe {
+  constructor(private readonly emit: (data: Uint8Array) => Promise<void>) {
+    super(false)
+  }
+
+  override write(data: Uint8Array): Promise<void> {
+    return this.emit(data)
+  }
+}

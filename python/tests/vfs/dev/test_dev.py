@@ -241,3 +241,198 @@ async def test_files_under_dev_count_against_max_memory():
         assert await result.stdout_str() == "refused 3\n"
     finally:
         await ws.close()
+
+
+NAMED_STREAMS = [
+    (
+        "echo w | tee /dev/stderr",
+        "w\n",
+        "w\n",
+        0,
+    ),
+    (
+        "echo w | tee /dev/stdout | cat -n",
+        "     1\tw\n     2\tw\n",
+        "",
+        0,
+    ),
+    (
+        "echo w | tee -a /dev/stderr 2>&1 | cat -n",
+        "     1\tw\n     2\tw\n",
+        "",
+        0,
+    ),
+    (
+        "echo w | tee /dev/stderr 2> f; cat f",
+        "w\nw\n",
+        "",
+        0,
+    ),
+    (
+        "echo w | tee /proc/self/fd/2",
+        "w\n",
+        "w\n",
+        0,
+    ),
+    (
+        "exec 3> f; echo w | tee /dev/fd/3; cat f",
+        "w\nw\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1; echo w | tee /dev/fd/3 > /dev/null",
+        "w\n",
+        "",
+        0,
+    ),
+    (
+        "echo w | tee /dev/fd/9; echo rc=$?",
+        "w\nrc=1\n",
+        "tee: /dev/fd/9: No such file or directory\n",
+        0,
+    ),
+    (
+        "{ echo w | tee /dev/stderr; echo rc=$?; } 2>&-",
+        "w\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' > in; sort -o /dev/stdout in | cat -n",
+        "     1\ta\n     2\tb\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'b\\nb\\n' > in; uniq in /dev/stderr",
+        "",
+        "b\n",
+        0,
+    ),
+    (
+        "echo x > in; cp in /dev/stdout | cat -n",
+        "     1\tx\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > in; cp in /dev/fd/3 3> f; cat f",
+        "x\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > in; tar -cf /dev/stdout in | tar -tf -",
+        "in\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 | sed -n 'w /dev/fd/3' 3>&1",
+        "1\n2\n3\n",
+        "",
+        0,
+    ),
+    (
+        "echo x | awk '{ print > \"/dev/fd/3\" }' 3>&1",
+        "x\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3< <(echo x); echo a > f; exec 4< f; cat /dev/fd/4",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "[ -e /dev/stdout ] && [ -w /dev/stderr ] && echo yes; [ -e "
+        "/dev/stderr ] 2>&- || echo closed",
+        "yes\nclosed\n",
+        "",
+        0,
+    ),
+    (
+        "touch /dev/stdout; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        'v=$(echo w | tee /dev/stderr); echo "[$v]"',
+        "[w]\n",
+        "w\n",
+        0,
+    ),
+    (
+        "seq 100000 | tee /dev/stderr 2>&1 | head -n 1; echo "
+        '"${PIPESTATUS[@]}"',
+        "1\n141 141 0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > in; find in -exec cp {} /dev/stdout \\;",
+        "x\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a >&2; echo w | tee /dev/stderr > /dev/null; echo b >&2; } "
+        "2> f; cat f",
+        "w\nb\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a >&2; echo w | tee -a /dev/stderr > /dev/null; echo b "
+        ">&2; } 2>> f; cat f",
+        "a\nw\nb\n",
+        "",
+        0,
+    ),
+    (
+        "f() { echo a >&2; sort -o /dev/stderr <<< w; echo b >&2; }; f 2> "
+        "f; cat f",
+        "w\nb\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a; echo w | tee -a /dev/stdout > /dev/null; echo b; } >> "
+        "f; cat f",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a >&3; echo w | tee -a /dev/fd/3 > /dev/null; echo b >&3; "
+        "} 3>> f; cat f",
+        "a\nw\nb\n",
+        "",
+        0,
+    ),
+]
+
+
+# A command that opens `/dev/stderr` or `/dev/fd/N` writes what the
+# descriptor has open, a file anew.
+# Outputs from bash 5.2 (debian:stable-slim).
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), NAMED_STREAMS)
+async def test_a_command_opens_a_stream_by_its_name(
+    line, stdout, stderr, status
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        async with asyncio.timeout(10):
+            io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

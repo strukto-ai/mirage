@@ -38,7 +38,8 @@ from mirage.shell.console import (
     Terminal,
 )
 from mirage.shell.constants import (
-    DESCRIPTOR_FOLDER,
+    DESCRIPTOR_FOLDER_LINK,
+    DESCRIPTOR_FOLDER_TARGET,
     DESCRIPTOR_PATHS,
     FD_BOTH,
     FD_CLOSE,
@@ -81,9 +82,10 @@ def unsupported_descriptor(redirects: Iterable[Redirect]) -> int | None:
 
 def descriptor_of(path: str, is_open: Callable[[int], bool]) -> int | None:
     """The descriptor a path names, None for any other path: a standard
-    one by its name (``/dev/stderr``), or ``/dev/fd/N``, always for 0 to
-    2 and past them only while the shell holds N open, so the pipe a
-    process substitution puts there stays the path it is.
+    one by its name (``/dev/stderr``), or ``/dev/fd/N`` and
+    ``/proc/self/fd/N``, always for 0 to 2 and past them only while the
+    shell holds N open, so the pipe a process substitution puts there
+    stays the path it is.
 
     Args:
         path (str): the absolute path.
@@ -92,9 +94,9 @@ def descriptor_of(path: str, is_open: Callable[[int], bool]) -> int | None:
     """
     if path in DESCRIPTOR_PATHS:
         return DESCRIPTOR_PATHS[path]
-    if not path.startswith(DESCRIPTOR_FOLDER):
+    folder, _, digits = path.rpartition("/")
+    if folder not in (DESCRIPTOR_FOLDER_LINK, DESCRIPTOR_FOLDER_TARGET):
         return None
-    digits = path[len(DESCRIPTOR_FOLDER) :]
     if not digits.isascii() or not digits.isdigit() or len(digits) > 9:
         return None
     fd = int(digits)
