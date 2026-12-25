@@ -27,11 +27,22 @@ import {
 import { ShellVars } from '../../rs/session.ts'
 import { EnvVar, type EnvEntries } from '../../secrets/config.ts'
 import { ShellArray } from '../../shell/array.ts'
-import { Terminal, type JobOutput } from '../../shell/console/index.ts'
-import { DEFAULT_PATH, IFS_DEFAULT, SHELL_ARGV0 } from '../../shell/constants.ts'
-import type { Descriptor, StreamOwner } from '../../shell/descriptors.ts'
+import {
+  type Channel,
+  type JobOutput,
+  type StreamOwner,
+  Terminal,
+} from '../../shell/console/index.ts'
+import {
+  DEFAULT_PATH,
+  FD_STDERR,
+  FD_STDOUT,
+  IFS_DEFAULT,
+  SHELL_ARGV0,
+} from '../../shell/constants.ts'
+import type { Descriptor, FileDescription, Inherited, Level } from '../../shell/descriptors.ts'
 import type { JobTable, JobWaits } from '../../execution/job/index.ts'
-import type { Hold } from '../../execution/job/waits.ts'
+import type { Held, Hold } from '../../execution/job/waits.ts'
 import { lineRow, sourceRow } from '../../shell/helpers.ts'
 import type { AliasExpansion, TSNodeLike } from '../../shell/types.ts'
 import type { ManagedRef, ShellVar } from '../../shell/variable.ts'
@@ -599,13 +610,13 @@ export class SessionState {
   jobOutput: JobOutput | null = null
   jobWaits: JobWaits | null = null
   // The captures this shell holds open as a child of the shell that started
-  // it, which its `exec` lets go of; a fork starts with none.
+  // it, which its redirects and its `exec` let go of; a fork starts with none.
+  // `heldAs` is how they name its streams when it shares them with the shell it
+  // took the place of, null for a file.
   holds: Hold[] = []
-  // What the descriptors a running redirect of this shell shadows point at,
-  // which it puts back when it ends: they stay open meanwhile, as bash keeps
-  // a copy of each, so a capture or a kept process substitution they lead
-  // into stays held.
-  shadowed: (readonly [string, Descriptor | undefined])[] = []
+  heldAs: ReadonlyMap<StreamOwner, ReadonlyMap<Channel, Held | null>> = new Map()
+  // The redirects this shell is running a command under, the outermost first.
+  levels: Level[] = []
   // A per-call line's jobs, which a callback in it reaches; null otherwise.
   jobTable: JobTable | null = null
   shellOptions: Record<string, boolean>
@@ -707,11 +718,18 @@ export class SessionState {
   // 1<f` or `exec 1<&0`, which a dup shares the offset of.
   descriptors = new Map<number, Descriptor>()
   execStdout: string | null = null
-  execStdoutAppend = false
   execStdoutInput: SharedInput | null = null
   execStderr: string | null = null
-  execStderrAppend = false
   execStderrInput: SharedInput | null = null
+  // Where the `exec` of the shell that forked this one had moved the stdout
+  // and stderr it was handed: that shell sends on what comes up to it there,
+  // so this one passes it up like any stream it was given (`moved`).
+  readonly lent = new Map<number, Descriptor>()
+  // The streams the shells around this one had set aside for the redirects it
+  // was forked under, which it holds open while it stays a shell, as bash's
+  // forked shell has a copy of each descriptor its parent saved
+  // (`{ { sleep 1; } & } >/dev/null | cat` takes a second).
+  kept: readonly Inherited[] = []
   execStdin: SharedInput | null = null
   execStdinUnreadable: UnreadableInput | null = null
   // What fd 0 holds when it is not its own read end: CLOSED after `exec
@@ -970,10 +988,8 @@ export class SessionState {
     forked.umask = this.umask
     forked.descriptors = new Map(this.descriptors)
     forked.execStdout = this.execStdout
-    forked.execStdoutAppend = this.execStdoutAppend
     forked.execStdoutInput = this.execStdoutInput
     forked.execStderr = this.execStderr
-    forked.execStderrAppend = this.execStderrAppend
     forked.execStderrInput = this.execStderrInput
     forked.execStdin = this.execStdin
     forked.execStdinUnreadable = this.execStdinUnreadable
@@ -1004,6 +1020,7 @@ export class SessionState {
     child.lineNode = this.lineNode
     child.aliasExpansion = this.aliasExpansion
     child.signalTrapsInherited = [...child.signalTraps.values()].some((action) => action !== '')
+    this.lend(child)
     return child
   }
 
@@ -1074,7 +1091,75 @@ export class SessionState {
     child.getoptsPos = 0
     child.getoptsOptind = null
     child.errexitIgnored = false
+    this.lend(child)
+    child.kept = []
     return child
+  }
+
+  /**
+   * Where an `exec` of this shell moved its stdout or stderr (`fd`, 1 or 2);
+   * null while it still is what the shell, or the redirect running it, was
+   * given there. `depth` is how many running redirects (`levels`) the asker
+   * runs under, the ones past it being looked beneath; all of them by default.
+   * Mirrors Python's moved.
+   */
+  moved(fd: number, depth: number = this.levels.length): Descriptor | null {
+    for (let i = depth; i < this.levels.length; i++) {
+      const shadow = this.levels[i]?.shadowed.get(fd)
+      if (shadow !== undefined) return shadow.moved
+    }
+    if ((fd === FD_STDOUT ? this.execStdout : this.execStderr) === null) return null
+    const descriptor = this.descriptors.get(fd)
+    return descriptor === undefined || descriptor === this.lent.get(fd) ? null : descriptor
+  }
+
+  /**
+   * What an `exec` pointed stdout or stderr at since the innermost running
+   * redirect began, or the shell did; null while it stands as it did then.
+   * Mirrors Python's rebound.
+   */
+  rebound(fd: number): Descriptor | null {
+    const began = this.levels.at(-1)?.began.get(fd) ?? null
+    return this.moved(fd) === began ? null : (this.descriptors.get(fd) ?? null)
+  }
+
+  /**
+   * Hand `child`, which this shell forks, its stdout and stderr as they are
+   * (`lent`), and what its redirects set aside (`kept`). One that takes no
+   * write (`exec 1<f`) refuses the child's own, so the child has it like one it
+   * moved. Mirrors Python's lend.
+   */
+  lend(child: SessionState): void {
+    for (const [fd, bound] of [
+      [FD_STDOUT, this.execStdout],
+      [FD_STDERR, this.execStderr],
+    ] as const) {
+      const held = bound === null ? undefined : this.descriptors.get(fd)
+      if (held !== undefined && (held.file ?? held.stream ?? null) !== null)
+        child.lent.set(fd, held)
+    }
+    child.kept = this.setAside()
+  }
+
+  /**
+   * The streams this shell holds open under no descriptor of its own: what the
+   * redirects it runs a command under took over, and what the shells around it
+   * had set aside (`kept`). Mirrors Python's set_aside.
+   */
+  setAside(): Inherited[] {
+    const streams = [...this.kept]
+    for (const { shadowed } of this.levels)
+      for (const { held } of shadowed.values()) if (held !== null) streams.push(held)
+    return streams
+  }
+
+  /**
+   * The files the shell's descriptors hold open to write, those a running
+   * redirect took over among them. Mirrors Python's open_files.
+   */
+  *openFiles(): Iterable<FileDescription> {
+    for (const table of [this.descriptors, ...this.levels.map(({ before }) => before)])
+      for (const { file } of table.values()) if (file !== null) yield file
   }
 
   /** The site recorded for this definition, if present. */
@@ -1300,10 +1385,12 @@ export class SessionState {
     )
   }
 
-  /** This shell's descriptors, and the ones a running redirect shadows and puts back. */
+  /** This shell's descriptors, and the ones a running redirect took over and puts back. */
   private keptDescriptors(): Descriptor[] {
-    const shadowed = this.shadowed.flatMap(([, kept]) => (kept === undefined ? [] : [kept]))
-    return [...this.descriptors.values(), ...shadowed]
+    const taken = this.levels.flatMap((level) =>
+      [...level.shadowed.values()].flatMap((shadow) => shadow.kept ?? []),
+    )
+    return [...this.descriptors.values(), ...taken]
   }
 
   /** The paths of the live pipes this shell's descriptors read or write. */
@@ -1347,8 +1434,8 @@ export class SessionState {
 
   /**
    * End every process substitution this shell kept, as the shell ends,
-   * each run out first unless `wait` is false or its line was cancelled. One
-   * a job still holds is the job's to end, unless they are stopped. A `<( )`
+   * each `>( )` run out first unless `wait` is false or its line was cancelled.
+   * One a job still holds is the job's to end, unless they are stopped. A `<( )`
    * may be reading an input that stays open, so it goes on with no reader, as
    * bash waits for none. Mirrors Python's end_substitutions.
    */

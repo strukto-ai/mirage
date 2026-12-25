@@ -170,6 +170,41 @@ fn keep_of_an_unmatched_branch_is_skipped() {
     );
 }
 
+// What ripgrep 14.1.1 prints for `rg -oP`.
+#[test]
+fn repeats_match_as_they_are_written() {
+    let rows: &[(&str, &[&str])] = &[
+        // Each of two repeats takes a letter of its own.
+        (r"(?<!\S)\w+-?\w+(?!\S)", &["ab", "a-b"]),
+        (r"(?<!\S)(?:\w+)-{0,2}\w{1,}(?!\S)", &["ab", "a-b"]),
+        (r"(?<!\S)(?:\w+-?\w+)+(?!\S)", &["ab", "a-b"]),
+        (r"(?<!\S)\w+-?\w*(?!\S)", &["a", "ab", "a-b"]),
+        // A part that takes no text repeats too.
+        (r"a(?:(?!\w))?", &["a", "a", "a"]),
+        (r"\w(?:$)*", &["a", "a", "b", "a", "b"]),
+        (r"b(?:(?!\w)){2}", &["b", "b"]),
+        (r"(?:(?=(a)))?\w\1?", &["a", "a", "b", "a", "b"]),
+        (r"a(?:\b)??b?", &["a", "ab", "a"]),
+        (r"b(?:\b){0}", &["b", "b"]),
+    ];
+    for &(pattern, want) in rows {
+        assert_eq!(only(pattern, "a ab a-b", true), want, "{pattern}");
+    }
+    // Each turn can set another group, and a loop ends at one without text.
+    let turns = [
+        ("{2}", true),
+        ("{0,2}", true),
+        ("{2,}", true),
+        ("+", false),
+        ("*", false),
+    ];
+    for (turn, twice) in turns {
+        let pattern = format!(r"(?:(?=(a))|(?=(aa))){turn}\1\2");
+        let want: &[&str] = if twice { &["aaa"] } else { &[] };
+        assert_eq!(only(&pattern, "a aaa", true), want, "{pattern}");
+    }
+}
+
 #[test]
 fn groups_number_as_the_pattern_does() {
     let pcre = compile(r"a\K(b)(?<n>c)", Mode::default()).unwrap();
@@ -276,7 +311,7 @@ fn what_mirage_cannot_express_is_refused() {
         r"(a)\g<1>",
         "(?|(a)|(b))",
         "(a)(?(1)b|c)",
-        r"\p{Greek}",
+        r"\p{Bidi_Class=AL}",
         "(?*a)",
         "(*SKIP)a",
     ] {

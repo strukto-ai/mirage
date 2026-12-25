@@ -15,6 +15,7 @@
 import re
 from collections.abc import Mapping
 
+from mirage.shell.console.types import Channel
 from mirage.shell.types import (
     BuiltinGroup,
     NodeType,
@@ -100,11 +101,13 @@ FD_STDERR = 2
 FD_BOTH = -1
 FD_CLOSE = -1
 
-# The paths that name a standard descriptor, as Linux gives them, and the
-# folder whose entries name each descriptor by its number: bash opens a
-# redirect onto one as the descriptor it stands for.
+# The descriptor behind each channel a command writes on.
+OUTPUT_FDS = {Channel.STDOUT: FD_STDOUT, Channel.STDERR: FD_STDERR}
+
+# The paths that name a standard descriptor, as Linux gives them: bash
+# opens a redirect onto one as the descriptor it stands for, as onto an
+# entry of `DESCRIPTOR_FOLDER_LINK`, which names each by its number.
 DESCRIPTOR_PATHS = {"/dev/stdin": 0, "/dev/stdout": 1, "/dev/stderr": 2}
-DESCRIPTOR_FOLDER = "/dev/fd/"
 # The paths an operand names standard input by.
 STDIN_PATHS = frozenset({"/dev/stdin", "/dev/fd/0"})
 # The link that names standard input, and what it links to on Linux:
@@ -127,6 +130,8 @@ DESCRIPTOR_LINK_SIZE = 64
 # /proc/self at that process's own folder under /proc.
 DESCRIPTOR_FOLDER_LINK = "/dev/fd"
 DESCRIPTOR_FOLDER_TARGET = "/proc/self/fd"
+# What every path naming a descriptor starts with.
+DESCRIPTOR_ROOTS = ("/dev/", f"{DESCRIPTOR_FOLDER_TARGET}/")
 PROC_ROOT = "/proc"
 PROC_SELF = "/proc/self"
 

@@ -297,3 +297,21 @@ async def test_a_shell_ends_without_a_substitution_that_waits_for_input(line):
     finally:
         waiting.set()
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_job_lets_go_of_a_substitution_its_own_redirect_closes():
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await asyncio.wait_for(
+            ws.shell(
+                "exec 3> >(cat; touch /gone); "
+                "{ { :; } > /dev/null; "
+                "until [ -e /gone ]; do sleep .05; done; echo job; } 3>&- & "
+                "exec 3>&-; wait $!"
+            ),
+            5,
+        )
+        assert (await io.stdout_str(), io.exit_code) == ("job\n", 0)
+    finally:
+        await ws.close()

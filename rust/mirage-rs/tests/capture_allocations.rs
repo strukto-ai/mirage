@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 fn ordinary_and_quiet_searches_do_not_retain_unused_capture_rows() {
     for quiet in [false, true] {
         let config = serde_json::to_vec(&serde_json::json!({
-            "pattern": "(a)".repeat(10_000),
+            "patterns": ["(a)".repeat(10_000)],
             "quiet": quiet,
         }))
         .unwrap();

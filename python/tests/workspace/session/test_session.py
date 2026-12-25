@@ -19,9 +19,17 @@ from mirage.policy.match import Outcome
 from mirage.policy.types import CommandRule, Decision, Scope
 from mirage.secrets.config import EnvVar
 from mirage.shell.array import array_set, make_array
-from mirage.shell.constants import DEFAULT_PATH
+from mirage.shell.console import Channel
+from mirage.shell.constants import DEFAULT_PATH, FD_STDERR, FD_STDOUT
+from mirage.shell.descriptors import (
+    Descriptor,
+    FileDescription,
+    Inherited,
+    Level,
+    Shadowed,
+)
 from mirage.shell.variable import ManagedRef, ShellVar, VarAttr
-from mirage.types import MountMode
+from mirage.types import MountMode, PathSpec
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.constants import INHERITED_FIELDS
 from mirage.workspace.session.session import (
@@ -55,8 +63,11 @@ TRANSIENT_FIELDS = (
     "_line_rows",
     "_line_open",
     "terminal",
+    "held_as",
     "holds",
-    "shadowed",
+    "kept",
+    "levels",
+    "lent",
     "_alias_expansion",
     "status_writer",
     "_borrowed",
@@ -804,3 +815,60 @@ def test_a_new_shell_carries_home_as_a_login_exports_it():
     assert parent.new_shell().vars["HOME"] == ShellVar("/root")
     bare = SessionState(session_id="s")
     assert "HOME" not in bare.new_shell().vars
+
+
+def _exec_stdout(session: SessionState, path: str) -> Descriptor:
+    """Point a session's stdout at a file, as ``exec > path`` does."""
+    file = FileDescription(PathSpec.from_str_path(path))
+    session.exec_stdout = path
+    session.descriptors[FD_STDOUT] = Descriptor(path, file=file)
+    return session.descriptors[FD_STDOUT]
+
+
+def test_moved_is_where_an_exec_put_a_stream_beneath_the_redirects_run():
+    session = SessionState(session_id="t")
+    assert session.moved(FD_STDOUT) is None
+    log = _exec_stdout(session, "/data/log")
+    assert session.moved(FD_STDOUT) is log
+    assert session.moved(FD_STDERR) is None
+    # `cmd >f` takes fd 1 over: what runs under it finds it as given, and an
+    # asker around it still finds the log.
+    own = Inherited(session.terminal, Channel.STDOUT)
+    given = Descriptor("/data/f")
+    session.levels.append(
+        Level({FD_STDOUT: Shadowed(own, log, given)}, {1: None, 2: None}, {})
+    )
+    session.exec_stdout = None
+    session.descriptors[FD_STDOUT] = given
+    assert session.moved(FD_STDOUT) is None
+    assert session.moved(FD_STDOUT, 0) is log
+    assert session.rebound(FD_STDOUT) is None
+    inner = _exec_stdout(session, "/data/g")
+    assert session.moved(FD_STDOUT) is inner
+    assert session.moved(FD_STDOUT, 0) is log
+    assert session.rebound(FD_STDOUT) is inner
+
+
+def test_rebound_starts_from_the_innermost_redirect():
+    session = SessionState(session_id="t")
+    log = _exec_stdout(session, "/data/log")
+    assert session.rebound(FD_STDOUT) is log
+    session.levels.append(Level({}, {FD_STDOUT: log, FD_STDERR: None}, {}))
+    assert session.rebound(FD_STDOUT) is None
+    terminal = Inherited(session.terminal, Channel.STDOUT)
+    session.exec_stdout = None
+    session.descriptors[FD_STDOUT] = back = Descriptor("&1", stream=terminal)
+    assert session.rebound(FD_STDOUT) is back
+
+
+def test_a_child_shell_is_given_the_streams_its_parent_moved():
+    session = SessionState(session_id="t")
+    log = _exec_stdout(session, "/data/log")
+    for child in (session.subshell(), session.new_shell()):
+        # It passes them up to the parent, which sends them on to the log.
+        assert child.descriptors[FD_STDOUT] is log
+        assert child.moved(FD_STDOUT) is None
+        assert child.rebound(FD_STDOUT) is None
+        inner = _exec_stdout(child, "/data/inner")
+        assert child.moved(FD_STDOUT) is inner
+    assert session.moved(FD_STDOUT) is log

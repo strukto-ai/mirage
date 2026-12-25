@@ -24,6 +24,10 @@ class BytePipe:
             (``runs_on``), as a writer process fills a kernel pipe.
 
     Attributes:
+        unread (Callable[[], bool] | None): whether nobody reads any more
+            what the reader hands on, for a pipe that relays a command's
+            output: its writer is refused then, as one writing there
+            itself is.
         drains_to_eof (bool): the active reader committed to consuming stdin.
         run_on_room (int | None): space left while the executor accounts
             for writes after reader exit, otherwise None.
@@ -51,6 +55,7 @@ class BytePipe:
         self._capacity = capacity
         self._gate = gate
         self._shell = shell
+        self.unread: Callable[[], bool] | None = None
         self.drains_to_eof = False
         self.run_on_room: int | None = None
         self._steady_writer = False
@@ -74,6 +79,12 @@ class BytePipe:
 
     @property
     def closed_reader(self) -> bool:
+        if (
+            not self._reader_closed
+            and self.unread is not None
+            and self.unread()
+        ):
+            self.close_reader()
         return self._reader_closed
 
     @property
@@ -129,6 +140,8 @@ class BytePipe:
             await self._gate()
         for start in range(0, len(data), CHUNK_SIZE):
             chunk = data[start : start + CHUNK_SIZE]
+            if self.closed_reader:
+                raise PipeClosed(start)
             while (
                 self._bytes + len(chunk) > self._capacity
                 and not self._reader_closed

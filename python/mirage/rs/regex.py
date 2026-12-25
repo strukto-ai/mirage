@@ -24,7 +24,7 @@ from typing import Literal, TypeAlias
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import RegexError, SearchLimit, StreamRefusal
 from mirage.rs.stream import OpenStream, open_stream
-from mirage.shell.bytes import encode_text, from_byte_view
+from mirage.shell.bytes import byte_view, encode_text, from_byte_view
 from mirage.types import JsonValue
 
 Span: TypeAlias = tuple[int, int]
@@ -384,6 +384,8 @@ class LineRegex:
         word (bool): -w.
         line (bool): -x, which outranks -w.
         git (bool): Git's POSIX syntax and empty-match rules for -o.
+        origins (Sequence[str]): where grep says each pattern is from, as
+            its refusal names them.
 
     Raises:
         RegexError: a pattern GNU grep refuses, in its wording.
@@ -399,6 +401,7 @@ class LineRegex:
         line: bool = False,
         *,
         git: bool = False,
+        origins: Sequence[str] = (),
     ) -> None:
         self.utf8 = utf8
         self.ignore_case = ignore_case
@@ -414,6 +417,7 @@ class LineRegex:
                 "word": word,
                 "line": line,
                 "git": git,
+                "origins": [byte_view(origin) for origin in origins],
             }
         )
         meta = self._streams.metadata

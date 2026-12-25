@@ -18,7 +18,7 @@ from typing import TypedDict, TypeVar, assert_never, cast
 
 from mirage.commands.builtin.grep_pattern import (
     inline_patterns,
-    resolve_pattern,
+    pattern_list,
 )
 from mirage.commands.builtin.grep_pushdown import (
     EnterFolder,
@@ -910,13 +910,14 @@ async def rg_generic(
             and not f.invert
         ):
             inline = inline_patterns(texts, fl)
-        pattern, never_match = await resolve_pattern(
-            texts,
-            fl,
-            operand_stream,
-            RG_NO_PATTERN,
+        patterns = await pattern_list(
+            "rg", texts, fl, operand_stream, RG_NO_PATTERN
         )
-        pat = open_rg(pattern, never_match, f)
+        # -f files that hold no pattern leave ripgrep nothing to search for,
+        # so it reads no operand, whatever the output mode (14.1.1).
+        if not patterns:
+            return None, IOResult(exit_code=1)
+        pat = open_rg(patterns, f)
 
     try:
         settled: Callable[[str], FolderSearch | None] = _none_settled

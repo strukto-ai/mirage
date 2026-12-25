@@ -30,6 +30,7 @@ import type { LineTable } from '../../execution/line/table.ts'
 import { PathSpec, underCeiling } from '../../types.ts'
 import { literalTree } from '../../shell/literal.ts'
 import {
+  FD_STDOUT,
   FORK_FAILED,
   FORK_FAILED_STATUS,
   INTERRUPTED_STATUS,
@@ -47,7 +48,7 @@ import type { Observer } from '../../observe/observer.ts'
 import type { OpLog, OpRecord, Recorder } from '../../observe/record.ts'
 import { Channel } from '../../shell/console/types.ts'
 import type { JobConsole } from '../../shell/console/job_console.ts'
-import { Capture, JobOutput, Terminal } from '../../shell/console/index.ts'
+import { Capture, JobOutput, type Outside, Terminal } from '../../shell/console/index.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import {
   currentCaller,
@@ -87,11 +88,12 @@ import { wholeLineRuntime } from '../../runtime/table.ts'
 import { RouteError } from '../../runtime/routing/errors.ts'
 import type { Deny, HandOff, Pending } from '../../policy/index.ts'
 import type { PolicyDecision } from '../../types.ts'
-import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
-import { getText, inputSubstitutionRedirect } from '../../shell/helpers.ts'
+import { NodeType as NT, ProcessSubDirection, type TSNodeLike } from '../../shell/types.ts'
+import { getProcessSubDirection, getText, inputSubstitutionRedirect } from '../../shell/helpers.ts'
 import { LineHistory } from '../history/line.ts'
 import {
   fd0Binding,
+  outsideOf,
   recordStatus,
   restoreStatus,
   snapshotStatus,
@@ -125,6 +127,7 @@ import { ended, isUnwinding } from '../executor/control.ts'
 import { startShell } from '../executor/background.ts'
 import { finishShell, inheritTraps } from '../executor/traps.ts'
 import { expandingAliases } from '../executor/builtins/alias/index.ts'
+import { ownOutput } from '../executor/builtins/exec/index.ts'
 import type { ResolvedSource } from '../../secrets/types.ts'
 import { cliEnvNames, fillEnv, fillNames, guestBound, lineNodes } from './fill.ts'
 import { isPending } from '../../policy/decisions.ts'
@@ -348,7 +351,7 @@ function beside(env: ExecuteEnv, source: SessionState): SessionState {
   const session = source.fork()
   session.processId = null
   session.jobTable = env.jobTable.child()
-  session.jobOutput = new JobOutput(source.tty.jobs)
+  session.jobOutput = new JobOutput(source.tty.jobs, session.terminal)
   return session
 }
 
@@ -717,11 +720,20 @@ function recurse(
       }
     }
     const substitution = opts.substitution === true
+    let outside: Outside | null = null
     if (substitution) {
+      outside = outsideOf(session, null)
       innerContext = childContext(innerContext, opts.records ?? null)
       innerContext.frame.substitution = true
       innerContext.frame.inherit(opts.stdin ?? null, innerContext.session)
       session = innerContext.session
+      // A `>( )` writes where its shell does; what else runs here writes into
+      // a pipe or a capture of its own.
+      if (
+        opts.node === undefined ||
+        getProcessSubDirection(opts.node) !== ProcessSubDirection.OUTPUT
+      )
+        ownOutput(session, [FD_STDOUT])
       // A backtick's body is read as it runs, so a refusal in it names
       // the substitution, as bash's does; a `$( )` was read with its
       // line.
@@ -735,11 +747,18 @@ function recurse(
     }
     const bound = fd0Binding(session)
     let child: ProcessHandle | null = null
-    const capture = new Capture(opts.limit ?? null, () => {
-      child?.terminate()
-    })
-    const waits = new JobWaits(capture.jobs)
-    const rest = session.jobOutput ?? session.tty.jobs
+    const capture = new Capture(
+      opts.limit ?? null,
+      () => {
+        child?.terminate()
+      },
+      outside,
+    )
+    const waits = new JobWaits(
+      capture.jobs,
+      session.jobOutput ?? session.tty.jobs,
+      session.jobWaits,
+    )
     if (substitution) {
       session.terminalOutput = false
       // bash runs a substitution without `set -e` unless
@@ -749,6 +768,7 @@ function recurse(
       // A substitution reads its pipe until every writer has closed
       // it, so what a job it started writes is part of its value,
       // and it ends when its jobs do. They are its own jobs.
+      capture.jobs.own = session.terminal
       session.jobOutput = capture.jobs
       session.jobWaits = waits
       const caller = innerOpts.jobTable ?? env.jobTable
@@ -843,7 +863,7 @@ function recurse(
       )
       const code = await process.reap(opts.signal ?? null)
       const io = done[0] ?? new IOResult({ exitCode: code })
-      await waits.join(rest)
+      await waits.join()
       const [out, err] = captured(capture)
       io.stdout = out.byteLength > 0 ? out : null
       io.stderr = err.byteLength > 0 ? err : null

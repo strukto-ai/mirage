@@ -3,7 +3,9 @@ from collections.abc import Sequence
 from mirage.commands.builtin.generic.grep import parse_flags as grep_flags
 from mirage.commands.builtin.generic.rg import parse_flags as rg_flags
 from mirage.commands.builtin.grep_pattern import (
-    merge_pattern_list,
+    pattern_lines,
+    pattern_origins,
+    typed_patterns,
 )
 from mirage.commands.builtin.rg_scan import os_error_text
 from mirage.commands.builtin.utils.paths import dispatch_stat
@@ -68,7 +70,7 @@ def program_file_refusal(
         path (PathSpec): the program file, as typed.
         exc (BaseException): why it could not be read.
     """
-    shown = path.raw_path or path.virtual
+    shown = path.raw_path
     strerror = strerror_of(exc)
     read_failed = isinstance(exc, IsADirectoryError)
     if name == "sed":
@@ -113,13 +115,15 @@ def program_files(name: str, flags: dict[str, FlagValue]) -> list[PathSpec]:
     """The invocation's program files, or an empty list for inline programs.
 
     grep's --exclude-from files count: they are read the same way, once,
-    before routing.
+    before routing. rg reads no pattern to list files or types.
 
     Args:
         name (str): a PROGRAM_FILE_COMMANDS member.
         flags (dict[str, FlagValue]): spec-bound flags with PATH values.
     """
     fl = FlagView(flags, spec=SPECS[name])
+    if name == "rg" and (fl.as_bool("files") or fl.as_bool("type_list")):
+        return []
     files = fl.as_paths(FILE_KEYS[name])
     return [*files, *fl.as_paths("exclude_from")] if name == "grep" else files
 
@@ -296,13 +300,18 @@ async def prepare_program(
     out = FlagBag(flags) if is_search_command(name) else dict(flags)
     out.pop(key)
     if name in ("grep", "rg", "zgrep"):
-        inline = fl.as_list("regexp")
-        pattern = "\n".join(inline) if inline else None
-        for data in pieces:
-            pattern = merge_pattern_list(pattern, data)
-        # An empty pattern-file list preserves grep's zero-pattern sentinel.
-        out[key] = []
-        out["regexp"] = [] if pattern is None else [pattern]
+        read = [pattern_lines(name, data) for data in pieces]
+        out["regexp"] = typed_patterns(fl, read)
+        # Once read, the option holds where each pattern is from, which only
+        # grep's refusal of one says. An empty list still tells no pattern
+        # from no -f.
+        out[key] = (
+            []
+            if name == "rg" or fl.as_bool("fixed_strings")
+            else pattern_origins(
+                fl, list(zip(files, map(len, read), strict=True))
+            )
+        )
     elif name == "sed":
         expressions = iter(fl.as_list("expression"))
         scripts = iter(decode_text(data) for data in pieces)

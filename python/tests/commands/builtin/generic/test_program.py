@@ -29,11 +29,31 @@ async def _no_dispatch(op, path):
 @pytest.mark.asyncio
 async def test_rg_pattern_file_from_stdin_lowers_to_regexp():
     texts, flags, rest, error = await prepare_program(
-        "rg", ["/in"], {"file": [_typed("-")]}, b"a\nb\n", _no_dispatch
+        "rg",
+        ["/in"],
+        {"file": [_typed("-")], "regexp": ["c"]},
+        b"a\nb\n",
+        _no_dispatch,
     )
     assert error is None
-    assert (texts, flags) == (["/in"], {"file": [], "regexp": ["a\nb"]})
+    assert (texts, flags) == (["/in"], {"file": [], "regexp": ["a", "b", "c"]})
     assert await materialize(rest) == b""
+
+
+@pytest.mark.asyncio
+async def test_a_grep_pattern_keeps_where_it_is_from():
+    # Each line of an -e value is a pattern too, so it takes a place.
+    _, flags, _, _ = await prepare_program(
+        "grep",
+        ["/in"],
+        {"file": [_typed("-")], "regexp": ["c\nd"]},
+        b"a\nb\n",
+        _no_dispatch,
+    )
+    assert flags == {
+        "file": ["-:1", "-:2", "", ""],
+        "regexp": ["a", "b", "c\nd"],
+    }
 
 
 @pytest.mark.asyncio
@@ -95,6 +115,15 @@ GNU_PROGRAM = [
         "printf 'a\\n' > f; mkdir d; grep -f d f; echo rc=$?",
         "rc=2\n",
         "grep: d: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; grep -f '' f; echo rc=$?; "
+        "rg -f '' f; echo rc=$?; sed -f '' f; echo rc=$?",
+        "rc=2\nrc=2\nrc=4\n",
+        "grep: : No such file or directory\n"
+        "rg: : No such file or directory (os error 2)\n"
+        "sed: couldn't open file : No such file or directory\n",
         0,
     ),
     (

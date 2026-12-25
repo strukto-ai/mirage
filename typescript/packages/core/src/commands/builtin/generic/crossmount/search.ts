@@ -37,7 +37,7 @@ import {
   RgResult,
 } from '../rg.ts'
 import type { GrepFlags } from '../../grep_binary.ts'
-import { patternArg, compilePattern } from '../../grep_pattern.ts'
+import { compilePattern, patternArg, patternArguments } from '../../grep_pattern.ts'
 import type { LineRegex } from '../../../../rs/regex.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../../grep_select.ts'
 import { isStdin } from '../../utils/stream.ts'
@@ -215,7 +215,7 @@ export async function runSearch(
   const listing = rg === null ? null : rgTypeListing(rg)
   if (listing !== null) return listing
   // It looks at no operand, so a run on none of them says all the line does.
-  if (grep !== null && endsEarly(grep)) {
+  if (grep !== null && endsEarly(grep, patternArg(texts, view))) {
     const stdin = PathSpec.fromStrPath('/dev/stdin')
     return runNative(name, [stdin], [...texts], flags, signal ? { signal } : {})
   }
@@ -259,14 +259,8 @@ export async function runSearch(
         grep.syntax,
         utf8,
         grep.lineRegexp,
+        view.asList('file'),
       )
-  }
-  if (rg !== null && !rg.listFiles) {
-    const pattern = patternArg(texts, view)
-    if (pattern !== null) {
-      const program = await openRg(pattern, false, rg)
-      program.stream.close()
-    }
   }
   const quiet = grep?.quiet ?? rg?.quiet ?? false
   // -q stops at the first match, but --stats and --json count every file.
@@ -274,6 +268,13 @@ export async function runSearch(
   const owners = paths.map((p) => mountView(files)?.rootOf(p.virtual))
   const excluded = excludedBy(mountView(files, false, name))
   const walk = rg === null ? null : walkFilter(rg, undefined, ignores ?? undefined, excluded)
+  if (rg !== null && !rg.listFiles) {
+    const patterns = patternArguments(texts, view)
+    if (patterns.length > 0) {
+      const program = await openRg(patterns, rg)
+      program.stream.close()
+    } else if (Array.isArray(view.raw('file'))) return [null, new IOResult({ exitCode: 1 })]
+  }
   const admit = (path: PathSpec, stat: FileStat): boolean => {
     // rg's own walker filters what lies below its operands.
     if (grep === null) throw new Error(`No traversal filter for ${name}`)

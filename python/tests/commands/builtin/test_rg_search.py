@@ -50,7 +50,7 @@ async def _search(
         c
         async for c in stream_haystack(
             _source(data),
-            open_rg(pattern, False, f),
+            open_rg([pattern], f),
             f,
             "f",
             label,
@@ -104,7 +104,7 @@ async def _search(
     ],
 )
 def test_smart_case_folds_only_an_all_lowercase_pattern(pattern, fixed, folds):
-    assert smart_case_folds(pattern, fixed) is folds
+    assert smart_case_folds([pattern], fixed) is folds
 
 
 @pytest.mark.asyncio
@@ -257,7 +257,7 @@ async def test_auto_falls_back_to_pcre2_only_when_the_default_refuses():
         True,
     )
     with pytest.raises(UsageError) as caught:
-        open_rg(r"(a)\1", False, _flags())
+        open_rg([r"(a)\1"], _flags())
     assert "backreferences are not supported" in str(caught.value)
 
 
@@ -267,9 +267,9 @@ def test_a_pattern_not_utf8_or_not_parsing_is_refused():
     with pytest.raises(
         UsageError, match="^rg: pattern given is not valid UTF-8$"
     ):
-        open_rg("\udcff", False, _flags())
+        open_rg(["\udcff"], _flags())
     with pytest.raises(UsageError, match="^rg: regex parse error"):
-        open_rg("(", False, _flags())
+        open_rg(["("], _flags())
 
 
 @pytest.mark.asyncio

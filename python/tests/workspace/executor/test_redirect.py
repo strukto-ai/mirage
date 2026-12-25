@@ -1653,7 +1653,9 @@ async def test_a_failed_live_file_does_not_silence_the_other_channel():
             raise RuntimeError("upload refused")
         landed[scope.virtual] = await materialize(data)
 
-    recorder = PipeRecorder(dispatch, {}, {}, None, False)
+    recorder = PipeRecorder(
+        dispatch, SessionState(session_id="t"), {}, {}, None, False
+    )
     recorder.stream_to(bad)
     recorder.stream_to(good, Channel.STDERR)
     await recorder.emit(Channel.STDOUT, b"out\n")
@@ -1662,8 +1664,10 @@ async def test_a_failed_live_file_does_not_silence_the_other_channel():
     await recorder.emit(Channel.STDERR, b"err\n")
     await recorder.finish_writer()
     assert landed == {"/good": b"err\n"}
-    assert recorder.file is bad
-    assert str(recorder.failure) == "upload refused"
+    assert recorder.files.failure is not None
+    failed, reason = recorder.files.failure
+    assert failed is bad
+    assert str(reason) == "upload refused"
 
 
 @pytest.mark.asyncio

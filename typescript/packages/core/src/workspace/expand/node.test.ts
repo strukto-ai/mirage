@@ -246,3 +246,18 @@ it.each([
     await ws.close()
   }
 })
+
+it('has a job let go of a substitution its own redirect closes', async () => {
+  const { ws } = makeIntegrationWS()
+  try {
+    const io = await ws.shell(
+      'exec 3> >(cat; touch /data/gone); { { :; } > /dev/null; until [ -e /data/gone ]; do sleep .05; done; echo job; } 3>&- & exec 3>&-; wait $!',
+    )
+    expect([new TextDecoder().decode(await materialize(io.stdout)), io.exitCode]).toEqual([
+      'job\n',
+      0,
+    ])
+  } finally {
+    await ws.close()
+  }
+})

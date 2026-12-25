@@ -23,8 +23,8 @@ from mirage.io.errors import LineEnded, PipeClosed
 from mirage.io.memory import check_memory
 from mirage.io.pipe import BytePipe
 from mirage.observe.observer import kept_output_bytes
-from mirage.shell.console.job_console import JobConsole
-from mirage.shell.console.types import Channel, OwnedStream
+from mirage.shell.console.job_console import JobConsole, Outside
+from mirage.shell.console.types import Channel, OwnedStream, StreamOwner
 
 
 class Terminal(JobConsole):
@@ -38,10 +38,14 @@ class Terminal(JobConsole):
     streaming the line), every chunk goes straight on to it; what it
     keeps must fit in what the workspace's ``max_memory`` has left. A
     session has one (``tty``), shared by every fork of it.
+
+    Args:
+        outside (Outside | None): for a capture (``Capture``).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, outside: Outside | None = None) -> None:
         super().__init__()
+        self.outside = outside
         self.chunks: deque[tuple[Channel, bytes, bool]] = deque()
         self.held = 0
         self.reader: JobConsole | None = None
@@ -77,6 +81,9 @@ class Terminal(JobConsole):
         return (
             self.reader.pipe_for(channel) if self.reader is not None else None
         )
+
+    def unread(self, channel: Channel) -> bool:
+        return self.reader is not None and self.reader.unread(channel)
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         """Take what the line wrote.
@@ -290,14 +297,17 @@ class Capture(Terminal):
         limit (int | None): the most bytes the value may hold, None for
             no limit.
         full (Callable[[], None]): called once the value passes it.
+        outside (Outside | None): the streams the substitution's shell was
+            handed from around it, and where they go on.
     """
 
     def __init__(
         self,
         limit: int | None = None,
         full: Callable[[], None] = lambda: None,
+        outside: Outside | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(outside)
         self.limit = limit
         self.over = False
         self._full = full
@@ -370,6 +380,7 @@ class JobSide(JobConsole):
     def __init__(self, terminal: Terminal) -> None:
         super().__init__()
         self.terminal = terminal
+        self.outside = terminal.outside
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         """Take what a job wrote.
@@ -393,11 +404,17 @@ class JobOutput(JobConsole):
 
     Args:
         target (JobConsole): where the shell writes.
+        own (StreamOwner | None): the terminal of a forked shell. Its
+            streams (``exec 3>&1``) are the ones the shell was given, so
+            past the shell they are its stdout and stderr.
     """
 
-    def __init__(self, target: JobConsole) -> None:
+    def __init__(
+        self, target: JobConsole, own: StreamOwner | None = None
+    ) -> None:
         super().__init__()
         self.target = target
+        self.own = own
         self.recorder: JobConsole | None = None
         self._taken: list[JobConsole] = []
         self._tail: asyncio.Future[Any] | None = None
@@ -492,24 +509,33 @@ class JobOutput(JobConsole):
             data (bytes): the bytes.
         """
         if self._tail is None:
-            await self._destination().emit_to(stream, data)
+            await self._send(stream, data)
         else:
-            await self._in_turn(
-                lambda: self._destination().emit_to(stream, data)
-            )
+            await self._in_turn(lambda: self._send(stream, data))
+
+    async def _send(self, stream: OwnedStream, data: bytes) -> None:
+        if self.recorder is None and stream.owner is self.own:
+            await self.target.emit(stream.channel, data)
+        else:
+            await self._destination().emit_to(stream, data)
 
     def passes(
         self, streams: set[Channel | OwnedStream]
     ) -> set[Channel | OwnedStream]:
         """Which of the writes of the shell this leads to (``target``),
         or the streams above it, a job's streams reach: a shell passes
-        them on as they are, a redirect (``JobRoute``) through its
-        descriptors.
+        them on, its own (``own``) on their channel, a redirect
+        (``JobRoute``) through its descriptors.
 
         Args:
             streams (set[Channel | OwnedStream]): what the job writes.
         """
-        return set(streams)
+        return {
+            stream.channel
+            if not isinstance(stream, Channel) and stream.owner is self.own
+            else stream
+            for stream in streams
+        }
 
 
 class Tee(JobConsole):

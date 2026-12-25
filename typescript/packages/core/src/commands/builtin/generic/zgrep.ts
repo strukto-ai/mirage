@@ -24,7 +24,7 @@ import { GREP_STDIN_LABEL, STDIN_OPERAND } from '../utils/constants.ts'
 import { linkResolver } from '../utils/links.ts'
 import { operandLabel } from '../utils/stream.ts'
 import { decompressInputs } from './decompress.ts'
-import { listingMode, maxCount } from './grep.ts'
+import { endsEarly, listingMode, maxCount } from './grep.ts'
 import type { GrepFlags } from '../grep_binary.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { openGrep, streamConfig, streamInput } from '../grep_stream.ts'
@@ -85,11 +85,16 @@ export async function zgrepGeneric(
     if (!(err instanceof UsageError)) throw err
     return [null, new IOResult({ exitCode: 2, stderr: encodeText(err.message + '\n') })]
   }
+  const pattern = resolution.neverMatch ? null : resolution.pattern
+  // The grep that zgrep runs on a file ends before it counts.
+  if (endsEarly(f, pattern)) f.countOnly = false
   const [stream, warnings] = await openGrep(
     streamConfig(
       f,
-      resolution.neverMatch || f.maxCount === 0 ? null : resolution.pattern,
+      f.maxCount === 0 ? null : pattern,
       utf8Locale(ctx.env),
+      'none',
+      fl.asList('file'),
     ),
   )
   const showFilename = f.withFilename || (paths.length > 1 && !f.noFilename)

@@ -25,12 +25,23 @@ import { MontyUnavailableError } from '../../../runtime/python/monty/errors.ts'
 import { PyodideUnavailableError } from '../../../runtime/python/pyodide/errors.ts'
 import type { CommandRuntime, OutputFn, RunResult } from '../../../runtime/types.ts'
 import { encodeText } from '../../../shell/bytes.ts'
-import { Channel, JobConsole } from '../../../shell/console/index.ts'
+import {
+  Channel,
+  JobConsole,
+  type Outside,
+  type OwnedStream,
+} from '../../../shell/console/index.ts'
 import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
 import type { PathSpec, Producer } from '../../../types.ts'
 import { errorVirtualPath, isFsError } from '../../../errors/fs.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
-import { ABORT_JOIN_MS, hasAborted, runCancellable, mergeSignals } from '../../../utils/abort.ts'
+import {
+  ABORT_JOIN_MS,
+  hasAborted,
+  mergeSignals,
+  runCancellable,
+  settledWithin,
+} from '../../../utils/abort.ts'
 import { concat } from '../../../utils/bytes.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import {
@@ -41,6 +52,10 @@ import {
 import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.builtin.general.interpreter')
+
+// How long a run whose write was refused has to end by itself, as a program
+// SIGPIPE kills does, before it is stopped.
+const REFUSED_SECONDS = 0.05
 
 /**
  * A runtime run as a command's output, handed over as it runs.
@@ -84,11 +99,16 @@ export function runOutput(
   // closed pipe itself and ends on its own (a find whose commands are the ones
   // a write kills), whose status it keeps.
   stops = true,
+  // Where the output goes on, whose reader's leaving refuses the run's next
+  // write at once, as the closed pipe itself would; null for a program only
+  // its stop ends.
+  onward: JobConsole | null = null,
 ): [OutputStream, IOResult] {
   const pipe = new BytePipe()
   const stop = new AbortController()
   const runSignal = mergeSignals(signal, stop.signal) ?? stop.signal
   const caller = currentCaller()
+  if (onward !== null) pipe.unread = () => onward.unread(Channel.STDOUT)
   const io = new IOResult({ producer })
   const state = new OutputState()
   io.output = state
@@ -101,7 +121,7 @@ export function runOutput(
   // keep the order the program wrote them in (`2>&1`).
   const ordered = async (chunk: Uint8Array): Promise<void> => {
     await pipe.drain()
-    await errors?.(chunk)
+    if (chunk.byteLength > 0) await errors?.(chunk)
   }
   let held = 0
   const keep = (chunk: Uint8Array): Promise<void> => {
@@ -145,20 +165,26 @@ export function runOutput(
   const close = (): Promise<void> => {
     closing ??= (async () => {
       pipe.closeReader()
+      if (refused && task !== undefined) await settledWithin(task, REFUSED_SECONDS)
       if (stops && task !== undefined && !settled) {
         stopped = true
         stop.abort()
       }
-      if (task !== undefined) {
-        await runCancellable(task, runSignal, grace).catch((error: unknown) => {
-          if (stopped || error instanceof PipeClosed) return
-          logger.debug?.(`runtime output ended: ${String(error)}`)
-        })
-      }
-      if (stopped) {
+      const died =
+        task !== undefined &&
+        (await runCancellable(task, runSignal, grace).then(
+          () => false,
+          (error: unknown) => {
+            // The write it was refused ended it, with nothing said.
+            if (error instanceof PipeClosed) return true
+            if (!stopped) logger.debug?.(`runtime output ended: ${String(error)}`)
+            return false
+          },
+        ))
+      if (stopped || died) {
         const [said, status] = broken ?? [new Uint8Array(), SIGPIPE_STATUS]
         io.exitCode = status
-        if (said.byteLength > 0 && !refused) {
+        if (said.byteLength > 0 && (died || !refused)) {
           try {
             await (errors ?? keep)(said)
           } catch (error) {
@@ -187,13 +213,24 @@ export function runOutput(
   return [new OutputStream(withCaller(output(), caller), close, false, true), io]
 }
 
-/** A console that hands each chunk a line writes on as it comes. */
+/**
+ * A console that hands each chunk a line writes on as it comes. `outside` is
+ * the streams the line was handed from around the command, and where they go
+ * on, and `onward` is where the stdout ends up.
+ */
 export class Relay extends JobConsole {
   constructor(
     private readonly output: OutputFn,
     private readonly errors: OutputFn,
+    outside: Outside | null = null,
+    private readonly onward: JobConsole | null = null,
   ) {
     super()
+    this.outside = outside
+  }
+
+  override unread(channel: Channel): boolean {
+    return channel === Channel.STDOUT && this.onward?.unread(channel) === true
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
@@ -202,6 +239,12 @@ export class Relay extends JobConsole {
       return
     }
     await this.output(data)
+  }
+
+  override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
+    // Behind the stdout written before it, as stderr goes.
+    if (this.outside?.owners.has(stream.owner) === true) await this.errors(new Uint8Array())
+    await super.emitTo(stream, data)
   }
 }
 
@@ -223,6 +266,8 @@ export class Relay extends JobConsole {
  *   when its reader stops early.
  * @param stops a reader that stops early stops the line; false for one that
  *   answers the closed pipe itself (`runOutput`).
+ * @param outside the streams the line was handed from around the command, and
+ *   where they go on.
  */
 export function lineOutput(
   run: (sink: Relay, signal: AbortSignal) => Promise<IOResult>,
@@ -230,10 +275,12 @@ export function lineOutput(
   sink?: JobConsole,
   broken: [Uint8Array, number] | null = null,
   stops = true,
+  outside: Outside | null = null,
 ): [OutputStream, IOResult] {
+  const onward = currentCaller().enclosing
   return runOutput(
     async (output, errors, signal) => {
-      const ran = await run(new Relay(output, errors), signal)
+      const ran = await run(new Relay(output, errors, outside, onward), signal)
       if (ran.stdout !== null) for await (const chunk of chunks(ran.stdout)) await output(chunk)
       if (ran.stderr !== null) for await (const chunk of chunks(ran.stderr)) await errors(chunk)
       return { exitCode: Math.max(ran.exitCode, least) }
@@ -244,6 +291,7 @@ export function lineOutput(
     undefined,
     broken,
     stops,
+    onward,
   )
 }
 

@@ -13,12 +13,29 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { concat } from '../../utils/bytes.ts'
-import { Channel, type ConsoleChunk, type OwnedStream, type ReadResult } from './types.ts'
+import {
+  Channel,
+  type ConsoleChunk,
+  type OwnedStream,
+  type ReadResult,
+  type StreamOwner,
+} from './types.ts'
 import { END_OF_CONSOLE } from './constants.ts'
 import type { BytePipe } from '../../io/pipe.ts'
 import { RAMConsoleStore } from './ram.ts'
 import type { ConsoleStore } from './store.ts'
 import { decodeText, encodeText } from '../bytes.ts'
+
+/**
+ * What is around a pipe or a capture a child shell writes into: the
+ * streams the child was handed that are not of its making (`3>&1` on a
+ * group around the pipeline), which it writes past the pipe: who owns
+ * them, and the console where they go on. Mirrors Python's Outside.
+ */
+export interface Outside {
+  readonly console: JobConsole
+  readonly owners: ReadonlySet<StreamOwner>
+}
 
 /**
  * Everything one job has printed, readable from any position.
@@ -39,6 +56,7 @@ export class JobConsole {
   // (`joined`).
   joinsErrors = false
   execStreams: readonly [string | null, string | null] = [null, null]
+  outside: Outside | null = null
 
   /**
    * Whether a program writing here now writes its stderr where its stdout
@@ -58,6 +76,14 @@ export class JobConsole {
   /** The id of the process whose output this is, as text. */
   get process(): string | null {
     return this.boundProcess
+  }
+
+  /**
+   * Whether the reader of what a writer puts on `channel` has left, however
+   * many commands hand it on (`xargs`, `nohup`). Mirrors Python's unread.
+   */
+  unread(channel: Channel): boolean {
+    return this.pipeFor(channel)?.closedReader === true
   }
 
   /**
@@ -113,9 +139,14 @@ export class JobConsole {
     await this.backing.append(channel, data)
   }
 
-  /** Append output written to a stream a level owns; this console keeps it on its channel. */
+  /**
+   * Append output written to a stream a level owns: past this console when
+   * the stream is of the shell outside, else on its channel.
+   */
   async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
-    await this.emit(stream.channel, data)
+    if (this.outside?.owners.has(stream.owner) === true)
+      await this.outside.console.emitTo(stream, data)
+    else await this.emit(stream.channel, data)
   }
 
   /**

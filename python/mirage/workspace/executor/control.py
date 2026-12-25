@@ -168,6 +168,7 @@ async def execute_body(
                 bound,
                 call_stack,
                 job_table,
+                deps.dispatch,
                 handed,
                 decisions,
             )

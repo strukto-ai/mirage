@@ -16,6 +16,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import chunks
@@ -29,9 +30,16 @@ from mirage.io.types import (
     OpenedStat,
 )
 from mirage.shell.bytes import encode_text
-from mirage.shell.console import Channel, JobConsole, OwnedStream, Terminal
+from mirage.shell.console import (
+    Channel,
+    JobConsole,
+    OwnedStream,
+    StreamOwner,
+    Terminal,
+)
 from mirage.shell.constants import (
-    DESCRIPTOR_FOLDER,
+    DESCRIPTOR_FOLDER_LINK,
+    DESCRIPTOR_FOLDER_TARGET,
     DESCRIPTOR_PATHS,
     FD_BOTH,
     FD_CLOSE,
@@ -74,9 +82,10 @@ def unsupported_descriptor(redirects: Iterable[Redirect]) -> int | None:
 
 def descriptor_of(path: str, is_open: Callable[[int], bool]) -> int | None:
     """The descriptor a path names, None for any other path: a standard
-    one by its name (``/dev/stderr``), or ``/dev/fd/N``, always for 0 to
-    2 and past them only while the shell holds N open, so the pipe a
-    process substitution puts there stays the path it is.
+    one by its name (``/dev/stderr``), or ``/dev/fd/N`` and
+    ``/proc/self/fd/N``, always for 0 to 2 and past them only while the
+    shell holds N open, so the pipe a process substitution puts there
+    stays the path it is.
 
     Args:
         path (str): the absolute path.
@@ -85,9 +94,9 @@ def descriptor_of(path: str, is_open: Callable[[int], bool]) -> int | None:
     """
     if path in DESCRIPTOR_PATHS:
         return DESCRIPTOR_PATHS[path]
-    if not path.startswith(DESCRIPTOR_FOLDER):
+    folder, _, digits = path.rpartition("/")
+    if folder not in (DESCRIPTOR_FOLDER_LINK, DESCRIPTOR_FOLDER_TARGET):
         return None
-    digits = path[len(DESCRIPTOR_FOLDER) :]
     if not digits.isascii() or not digits.isdigit() or len(digits) > 9:
         return None
     fd = int(digits)
@@ -232,6 +241,21 @@ class FileDescription:
         return self.scope if self.landed is None else self.landed
 
 
+class OpenFiles(Protocol):
+    """The files a level's descriptors write, which an op of the line may
+    reach (``Caller.streamed``)."""
+
+    def descriptions(self) -> Iterable[FileDescription]:
+        """The open file descriptions, one of them maybe twice."""
+
+    async def hold(self, file: FileDescription) -> None:
+        """Commit what went into a file, for an op that reaches it.
+
+        Args:
+            file (FileDescription): one of ``descriptions``, or any other.
+        """
+
+
 def opened_stats(inputs: Iterable[ByteSource | None]) -> list[OpenedStat]:
     """The stats of the files among ``inputs`` a ``<`` opened: a
     file's, a device's, or a directory's, whether the input is the
@@ -265,22 +289,19 @@ def output_target(output: str | FileDescription | None) -> str | None:
     return None if output.lost else output.where.virtual
 
 
-class StreamOwner:
-    """Who a stream a level was given belongs to: a redirect level's
-    recorder, or a session, whose own line its terminal streams are."""
-
-
 @dataclass(frozen=True, eq=False)
 class Inherited:
     """The stdout or stderr a level was given rather than opened.
 
     A descriptor copied from it (``3>&1``, ``exec 3>&1``) keeps naming it
     after the level rebinds its own (``3>&1 >f``), as bash's copy keeps
-    the open file description.
+    the open file description. ``origin`` is the stream of a shell that a
+    redirect's own was as it began.
     """
 
     owner: StreamOwner
     channel: Channel
+    origin: "Inherited | None" = None
 
 
 class Recorder(JobConsole, StreamOwner):
@@ -373,19 +394,35 @@ class Recorder(JobConsole, StreamOwner):
         ]
 
 
+def beyond(
+    sink: JobConsole | None, enclosing: JobConsole | None
+) -> JobConsole | None:
+    """The console a level's writes to a stream above it go on to: its
+    sink, or the enclosing level's recorder when the level returns its
+    output as a value or writes to a terminal of its own (a line's, a
+    substitution's), which owns no stream above it.
+
+    Args:
+        sink (JobConsole | None): where the level writes.
+        enclosing (JobConsole | None): the enclosing level's recorder,
+            its caller's ``enclosing``.
+    """
+    return (
+        sink
+        if sink is not None and not isinstance(sink, Terminal)
+        else enclosing
+    )
+
+
 async def deliver(
     sink: JobConsole | None,
     stream: Inherited,
     data: ByteSource,
     enclosing: JobConsole | None,
 ) -> bool:
-    """Send bytes written to a stream another level owns toward it.
-
-    They go up through the sink, or the enclosing level's recorder when
-    the level returns its output as a value or writes to a terminal of
-    its own (a line's, a substitution's), which owns no stream above
-    it. A console that keeps no streams takes them on their channel.
-    False when there is nowhere above.
+    """Send bytes written to a stream another level owns toward it
+    (``beyond``). A console that keeps no streams takes them on their
+    channel. False when there is nowhere above.
 
     Args:
         sink (JobConsole | None): where the level writes.
@@ -394,11 +431,7 @@ async def deliver(
         enclosing (JobConsole | None): the enclosing level's recorder,
             its caller's ``enclosing``.
     """
-    target = (
-        sink
-        if sink is not None and not isinstance(sink, Terminal)
-        else enclosing
-    )
+    target = beyond(sink, enclosing)
     if target is None:
         return False
     async with aclosing(chunks(data)) as source:
@@ -414,3 +447,42 @@ class Descriptor:
     source: SharedInput | None = None
     file: FileDescription | None = None
     stream: Inherited | None = None
+
+
+@dataclass(frozen=True)
+class Shadowed:
+    """A descriptor a running redirect took over, which it puts back as it
+    ends.
+
+    Args:
+        held (Inherited | None): the stream it writes, which stays open
+            meanwhile, as bash keeps a copy; None when it writes none, or
+            the shell ends with the redirect, which keeps none.
+        moved (Descriptor | None): where an ``exec`` had moved it
+            (``SessionState.moved``).
+        given (Descriptor): what the redirect points it at.
+        kept (Descriptor | None): what it puts back; None when it was not
+            open, or the shell ends with the redirect.
+    """
+
+    held: Inherited | None
+    moved: Descriptor | None
+    given: Descriptor
+    kept: Descriptor | None = None
+
+
+@dataclass(frozen=True)
+class Level:
+    """A redirect a shell runs a command under.
+
+    Args:
+        shadowed (dict[int, Shadowed]): the descriptors it took over.
+        began (dict[int, Descriptor | None]): where an ``exec`` had stdout
+            and stderr (``SessionState.moved``) as its command began.
+        before (dict[int, Descriptor]): the shell's descriptors as it
+            found them.
+    """
+
+    shadowed: dict[int, Shadowed]
+    began: dict[int, Descriptor | None]
+    before: dict[int, Descriptor]

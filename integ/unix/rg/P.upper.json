@@ -409,11 +409,11 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "{ printf 'aa\\n' | rg --engine auto -o '(a)\\1'; printf 'a\\n' | rg --engine pcre2 a; printf 'aa\\n' | rg --engine default -o '(a)\\1'; echo rc=$?; } 2>/dev/null",
+      "command": "printf 'aa\\n' | rg --engine auto -o '(a)\\1'; printf 'a\\n' | rg --engine pcre2 a; printf 'aa\\n' | rg --engine default -o '(a)\\1'; echo rc=$?",
       "expect": {
         "exit": 0,
         "stdout": "aa\na\nrc=2\n",
-        "stderr": ""
+        "stderr": "rg: regex parse error:\n    (?:(a)\\1)\n          ^^\nerror: backreferences are not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\n"
       },
       "flags": [
         "engine"
@@ -477,11 +477,11 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "{ printf 'aa\\n' | rg -P --no-pcre2 -o '(a)\\1'; printf 'aa\\n' | rg --no-pcre2 -P -o '(a)\\1'; printf 'aa\\n' | rg -P --engine default -o '(a)\\1'; echo rc=$?; } 2>/dev/null",
+      "command": "printf 'aa\\n' | rg -P --no-pcre2 -o '(a)\\1'; printf 'aa\\n' | rg --no-pcre2 -P -o '(a)\\1'; printf 'aa\\n' | rg -P --engine default -o '(a)\\1'; echo rc=$?",
       "expect": {
         "exit": 0,
         "stdout": "aa\nrc=2\n",
-        "stderr": ""
+        "stderr": "rg: regex parse error:\n    (?:(a)\\1)\n          ^^\nerror: backreferences are not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\nrg: regex parse error:\n    (?:(a)\\1)\n          ^^\nerror: backreferences are not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\n"
       },
       "flags": [
         "pcre2",
@@ -587,11 +587,11 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "{ printf 'aa\\n' | rg -P --no-auto-hybrid-regex -o '(a)\\1'; echo rc=$?; printf 'aa\\n' | rg --no-auto-hybrid-regex -P -o '(a)\\1'; echo rc=$?; printf 'aa\\n' | rg --engine auto --no-auto-hybrid-regex -o '(a)\\1'; echo rc=$?; } 2>/dev/null",
+      "command": "printf 'aa\\n' | rg -P --no-auto-hybrid-regex -o '(a)\\1'; echo rc=$?; printf 'aa\\n' | rg --no-auto-hybrid-regex -P -o '(a)\\1'; echo rc=$?; printf 'aa\\n' | rg --engine auto --no-auto-hybrid-regex -o '(a)\\1'; echo rc=$?",
       "expect": {
         "exit": 0,
         "stdout": "rc=2\naa\nrc=0\nrc=2\n",
-        "stderr": ""
+        "stderr": "rg: regex parse error:\n    (?:(a)\\1)\n          ^^\nerror: backreferences are not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\nrg: regex parse error:\n    (?:(a)\\1)\n          ^^\nerror: backreferences are not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\n"
       },
       "flags": [
         "no_auto_hybrid_regex",
@@ -1274,6 +1274,200 @@
         "c"
       ],
       "note": "Recorded from ripgrep 14.1.1 with the PCRE2 it is built with, 10.43. Debian's runs on the 10.46 of the system, which names offset 0 for some patterns that are too large."
+    },
+    {
+      "id": "rg_P_crlf_reads_line_ends_as_pcre2_does",
+      "seq": 28160052,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( t() { printf 'ab\\r\\nb b\\n\\r\\na\\rb\\nxb'; }; for p in 'b\\n' 'b$' '^b' 'b\\z' 'b\\Z' 'a\\N' ''; do for o in -n -on -c -xn; do echo \"$o $p\"; t | rg -P --crlf $o \"$p\"; done; done; for p in '\\sb' '\\nb' '$' '^$'; do echo \"-U $p\"; t | rg -UP --crlf --count-matches \"$p\"; t | rg -UP --crlf -n \"$p\"; done ) | tr '\\r' '^'",
+      "expect": {
+        "exit": 0,
+        "stdout": "-n b\\n\n2:b b\n4:a^b\n-on b\\n\n2:b b\n4:a^b\n-c b\\n\n2^\n-xn b\\n\n4:a^b\n-n b$\n1:ab^\n2:b b\n4:a^b\n5:xb^\n-on b$\n1:b^\n2:b^\n4:b^\n5:b^\n-c b$\n4^\n-xn b$\n4:a^b\n-n ^b\n2:b b\n4:a^b\n-on ^b\n2:b^\n4:b^\n-c ^b\n2^\n-xn ^b\n4:a^b\n-n b\\z\n1:ab^\n5:xb^\n-on b\\z\n1:b^\n5:b^\n-c b\\z\n2^\n-xn b\\z\n-n b\\Z\n1:ab^\n2:b b\n4:a^b\n5:xb^\n-on b\\Z\n1:b^\n2:b^\n4:b^\n5:b^\n-c b\\Z\n4^\n-xn b\\Z\n4:a^b\n-n a\\N\n1:ab^\n-on a\\N\n1:ab^\n-c a\\N\n1^\n-xn a\\N\n1:ab^\n-n \n1:ab^\n2:b b\n3:^\n4:a^b\n5:xb^\n-on \n1:^\n1:^\n1:^\n2:^\n2:^\n2:^\n2:^\n3:^\n4:^\n4:^\n4:^\n4:^\n5:^\n5:^\n-c \n5^\n-xn \n3:^\n-U \\sb\n2^\n2:b b\n4:a^b\n-U \\nb\n1^\n1:ab^\n2:b b\n-U $\n7^\n1:ab^\n2:b b\n3:^\n4:a^b\n5:xb^\n-U ^$\n2^\n3:^\n",
+        "stderr": ""
+      },
+      "flags": [
+        "P",
+        "crlf",
+        "n",
+        "o",
+        "c",
+        "x",
+        "U",
+        "count_matches"
+      ]
+    },
+    {
+      "id": "rg_P_crlf_steps_over_a_line_end_where_pcre2_does",
+      "seq": 28160060,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( t() { printf 'a\\r\\nX\\r\\n\\r\\nb b\\r\\n'; }; for p in '(?s:.)\\K\\s' '\\s\\K\\sX' '\\s\\K\\S' '\\s[^\\n]' '\\s[^\\nx]' '^\\s*\\n' '^.*\\n' '(.*)\\n' '(.*)\\n\\1' '(?<a>.*)\\n\\k<a>' '^\\r?\\n' '^[ \\t]*\\n' '^\\n|^\\w'; do echo \"$p\"; t | rg -UP --crlf --count-matches \"$p\"; t | rg -UP --crlf -n \"$p\"; done ) | tr '\\r' '^'",
+      "expect": {
+        "exit": 0,
+        "stdout": "(?s:.)\\K\\s\n5^\n1:a^\n2:X^\n3:^\n4:b b^\n\\s\\K\\sX\n1^\n1:a^\n2:X^\n\\s\\K\\S\n1^\n4:b b^\n\\s[^\\n]\n1^\n4:b b^\n\\s[^\\nx]\n4^\n1:a^\n2:X^\n3:^\n4:b b^\n^\\s*\\n\n1^\n3:^\n^.*\\n\n(.*)\\n\n(.*)\\n\\1\n4^\n1:a^\n2:X^\n3:^\n4:b b^\n(?<a>.*)\\n\\k<a>\n4^\n1:a^\n2:X^\n3:^\n4:b b^\n^\\r?\\n\n4^\n1:a^\n2:X^\n3:^\n4:b b^\n^[ \\t]*\\n\n^\\n|^\\w\n3^\n1:a^\n2:X^\n4:b b^\n",
+        "stderr": ""
+      },
+      "flags": [
+        "P",
+        "crlf",
+        "n",
+        "U",
+        "count_matches"
+      ]
+    },
+    {
+      "id": "rg_P_repeats_match_as_they_are_written",
+      "seq": 28160062,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( t() { printf 'a\\nab\\na-b\\n$5 $42 $3.75\\naaa\\n'; }; for p in '(?<=\\$)\\d+\\.?\\d+' '(?<!\\S)\\w+-?\\w+(?!\\S)' '(?:^)*\\w(?!\\w)' 'b(?:$)?' 'a(?:$){2}' '(?:\\B)?-(?:\\b)*b' '(?:(?=(a))|(?=(aa))){2}\\1\\2' '(?:(?=(a))|(?=(aa)))+\\1\\2'; do echo \"$p\"; t | rg -onP \"$p\"; t | grep -onP \"$p\"; done; for p in '^\\w+-?\\w+$' 'a(?:$)?'; do echo \"$p\"; t | sed 's/$/\\r/' | rg -nP --crlf \"$p\"; done ) | tr '\\r' '^'",
+      "expect": {
+        "exit": 0,
+        "stdout": "(?<=\\$)\\d+\\.?\\d+\n4:42\n4:3.75\n4:42\n4:3.75\n(?<!\\S)\\w+-?\\w+(?!\\S)\n2:ab\n3:a-b\n5:aaa\n2:ab\n3:a-b\n5:aaa\n(?:^)*\\w(?!\\w)\n1:a\n2:b\n3:a\n3:b\n4:5\n4:2\n4:3\n4:5\n5:a\n1:a\n2:b\n3:a\n3:b\n4:5\n4:2\n4:3\n4:5\n5:a\nb(?:$)?\n2:b\n3:b\n2:b\n3:b\na(?:$){2}\n1:a\n5:a\n1:a\n5:a\n(?:\\B)?-(?:\\b)*b\n3:-b\n3:-b\n(?:(?=(a))|(?=(aa))){2}\\1\\2\n5:aaa\n5:aaa\n(?:(?=(a))|(?=(aa)))+\\1\\2\n^\\w+-?\\w+$\n2:ab^\n3:a-b^\n5:aaa^\na(?:$)?\n1:a^\n2:ab^\n3:a-b^\n5:aaa^\n",
+        "stderr": ""
+      },
+      "flags": [
+        "P",
+        "o",
+        "n",
+        "crlf"
+      ]
+    },
+    {
+      "id": "rg_P_null_data_searches_all_of_the_text",
+      "seq": 28160053,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( for p in '' 'x*' b '\\n*' '$'; do for o in -o -c -n '-r X' -on; do echo \"$o $p\"; printf 'ab\\0b\\nb\\0\\0a b\\0' | rg -aUP --null-data $o \"$p\"; echo \"rc=$?\"; done; done ) | tr '\\0' '@'",
+      "expect": {
+        "exit": 0,
+        "stdout": "-o \nrc=0\n-c \n12@rc=0\n-n \n1:ab@2:b\nb@3:@4:a b@rc=0\n-r X \nXaXbX@XbX\nXbX@X@XaX XbX@rc=0\n-on \nrc=0\n-o x*\nrc=0\n-c x*\n12@rc=0\n-n x*\n1:ab@2:b\nb@3:@4:a b@rc=0\n-r X x*\nXaXbX@XbX\nXbX@X@XaX XbX@rc=0\n-on x*\nrc=0\n-o b\nb@b@b@b@rc=0\n-c b\n4@rc=0\n-n b\n1:ab@2:b\nb@4:a b@rc=0\n-r X b\naX@X\nX@a X@rc=0\n-on b\n1:b@2:b@2:b@4:b@rc=0\n-o \\n*\n\n@rc=0\n-c \\n*\n11@rc=0\n-n \\n*\n1:ab@2:b\nb@3:@4:a b@rc=0\n-r X \\n*\nXaXbX@XbXbX@X@XaX XbX@rc=0\n-on \\n*\n2:\n@rc=0\n-o $\nrc=0\n-c $\n1@rc=0\n-n $\n2:b\nb@rc=0\n-r X $\nbX\nb@rc=0\n-on $\nrc=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "P",
+        "U",
+        "a",
+        "null_data",
+        "o",
+        "c",
+        "n",
+        "r"
+      ]
+    },
+    {
+      "id": "rg_P_takes_the_property_names_pcre2_knows",
+      "seq": 28160054,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( t() { printf 'aB\\316\\261\\327\\220\\342\\200\\250 1_\\n'; }; for p in Greek 'Script=Hebrew' scx:grek Latn Lu L '^L' 'l&' Alphabetic upper White_Space Emoji Xwd Zl Any ASCII Letter gc=L Assigned IsGreek Foo '' 'Script=Foo'; do echo \"$p\"; t | rg -oP \"\\p{$p}+\"; t | LC_ALL=C.UTF-8 grep -oP \"\\p{$p}+\"; done; t | rg -cP '\\p{Cs}'; echo \"rc=$?\"; t | rg -oiP '\\p{Lu}+'; rg -P 'a\\p{L'; rg -P '[\\p{Foo}]'; echo \"rc=$?\" )",
+      "expect": {
+        "exit": 0,
+        "stdout": "Greek\nα\nα\nScript=Hebrew\nא\nא\nscx:grek\nα\nα\nLatn\naB\naB\nLu\nB\nB\nL\naBαא\naBαא\n^L\n  1_\n  1_\nl&\naBα\naBα\nAlphabetic\naBαא\naBαא\nupper\nB\nB\nWhite_Space\n  \n  \nEmoji\n1\n1\nXwd\naBαא\n1_\naBαא\n1_\nZl\n \n \nAny\naBαא  1_\naBαא  1_\nASCII\naB\n 1_\naB\n 1_\nLetter\ngc=L\nAssigned\nIsGreek\nFoo\n\nScript=Foo\nrc=1\naBα\nrc=2\n",
+        "stderr": "rg: PCRE2: error compiling pattern at offset 13: unknown property after \\P or \\p\ngrep: unknown property after \\P or \\p\nrg: PCRE2: error compiling pattern at offset 11: unknown property after \\P or \\p\ngrep: unknown property after \\P or \\p\nrg: PCRE2: error compiling pattern at offset 15: unknown property after \\P or \\p\ngrep: unknown property after \\P or \\p\nrg: PCRE2: error compiling pattern at offset 14: unknown property after \\P or \\p\ngrep: unknown property after \\P or \\p\nrg: PCRE2: error compiling pattern at offset 10: unknown property after \\P or \\p\ngrep: unknown property after \\P or \\p\nrg: PCRE2: error compiling pattern at offset 7: unknown property after \\P or \\p\ngrep: unknown property after \\P or \\p\nrg: PCRE2: error compiling pattern at offset 17: unknown property after \\P or \\p\ngrep: unknown property after \\P or \\p\nrg: PCRE2: error compiling pattern at offset 9: malformed \\P or \\p sequence\nrg: PCRE2: error compiling pattern at offset 11: unknown property after \\P or \\p\n"
+      },
+      "flags": [
+        "P",
+        "o",
+        "c",
+        "i"
+      ]
     }
   ]
 }

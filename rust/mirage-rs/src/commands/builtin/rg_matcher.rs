@@ -2,6 +2,8 @@
 // src/nfa/thompson/pikevm.rs. Copyright (c) 2014 The Rust Project Developers.
 // Licensed under MIT OR Apache-2.0. The license texts are retained in the
 // repository's third-party license records.
+// The advice after a refused pattern is ripgrep 14.1.1's, licensed under MIT.
+// See licenses/third_party/ripgrep.txt.
 
 use std::ops::Deref;
 
@@ -184,6 +186,7 @@ pub(crate) struct Program {
     pcre_groups: usize,
     multiline: bool,
     cr_selects: bool,
+    lone_lf_selects: bool,
     record_context: bool,
     pub(crate) required_terms: Option<SearchHints>,
     /// None when the default matcher did not compile an expression.
@@ -208,6 +211,7 @@ impl Program {
                 outer_ignore_case: None,
                 multiline: false,
                 cr_selects: false,
+                lone_lf_selects: false,
                 record_context: false,
             });
         }
@@ -260,15 +264,18 @@ impl Program {
         } = builder.build_nfa(patterns, captures).map_err(|err| {
             let mut message = err.to_string();
             if message.contains("the literal") && message.contains("not allowed") {
-                message.push_str("\n\nUse --multiline (-U) to match newline characters.");
-            }
-            if message.contains("look-around")
-                || message.contains("backreferences are not supported")
-            {
-                message.push_str("\n\nUse --pcre2 (-P) for look-around and backreferences.");
+                message.push_str(
+                    "\n\nConsider enabling multiline mode with the --multiline flag \
+                     (or -U for short).\nWhen multiline mode is enabled, new line \
+                     characters can be matched.",
+                );
             }
             if message.contains("pattern contains \"\\0\"") {
-                message.push_str("\n\nMatching NUL requires --text (-a).");
+                message.push_str(
+                    "\n\nConsider enabling text mode with the --text flag (or -a for short). \
+                     Otherwise,\nbinary detection is enabled and matching a NUL byte is \
+                     impossible.",
+                );
             }
             StreamError::new(message)
         })?;
@@ -343,6 +350,7 @@ impl Program {
                 && options.crlf
                 && !options.null_data
                 && !non_matching.contains(b'\r'),
+            lone_lf_selects: false,
             record_context: options.multiline
                 && options.null_data
                 && non_matching.contains(terminator)
@@ -376,11 +384,11 @@ impl Program {
             unicode: options.unicode,
             bytes: !options.unicode,
             ignore_case: options.ignore_case,
-            multi_line: options.null_data || options.multiline,
+            multi_line: options.null_data || options.multiline || options.crlf,
             dotall: options.dotall,
-            crlf: options.crlf && options.multiline,
+            crlf: options.crlf,
             whole_line: false,
-            one_line: !options.null_data && !options.multiline,
+            one_line: !options.null_data && !options.multiline && !options.crlf,
         };
         let chars = pcre::pattern_chars(display.as_bytes(), mode.bytes)
             .map_err(|err| StreamError::new(err.message))?;
@@ -419,7 +427,6 @@ impl Program {
                 ignore_case: options.ignore_case,
             })
         });
-        let record_context = options.multiline && options.null_data && !compiled.matches_nul;
         let counted = Counted::new(&compiled.hir, compiled.reading()).map(Box::new);
         let mut program = Self {
             nfa: NFA::never_match(),
@@ -434,7 +441,8 @@ impl Program {
             pcre_groups,
             multiline: options.multiline,
             cr_selects: false,
-            record_context,
+            lone_lf_selects: options.crlf && !options.multiline && !options.null_data,
+            record_context: false,
             required_terms,
             outer_ignore_case: None,
         };
@@ -522,6 +530,13 @@ impl Program {
     /// printing.
     pub(crate) fn cr_selects(&self) -> bool {
         self.cr_selects
+    }
+
+    /// Whether a line that ends in a lone `\n` is selected with it in view:
+    /// under -P --crlf the line search strips only a whole CRLF, while the
+    /// printer strips either.
+    pub(crate) fn lone_lf_selects(&self) -> bool {
+        self.lone_lf_selects
     }
 
     /// Whether a matched line that ends in `\r` before its terminator is
@@ -837,6 +852,11 @@ impl Matches {
 
     pub(crate) fn pop(&mut self) -> Option<Match> {
         self.rows.pop()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.rows.clear();
+        self.captures.clear();
     }
 }
 
@@ -1350,6 +1370,10 @@ impl Search {
                         self.phase = Phase::Done;
                         break;
                     }
+                    Step::Done(Some((start, _))) if self.steps_over(pcre, start) => {
+                        self.at = start + 1;
+                        continue;
+                    }
                     Step::Done(Some((start, _))) => from = start,
                 }
             }
@@ -1375,6 +1399,10 @@ impl Search {
                     break;
                 }
             };
+            if !pcre.keeps && self.steps_over(pcre, start) {
+                self.at = start + 1;
+                continue;
+            }
             let from = self.at;
             self.at = self.resume(program, start, end);
             *budget = budget.saturating_sub(self.at.saturating_sub(from));
@@ -1391,6 +1419,12 @@ impl Search {
             }
         }
         matches!(self.phase, Phase::Done)
+    }
+
+    /// Whether a -P search begun at `self.at` steps over `at`, which is inside
+    /// a CRLF.
+    fn steps_over(&self, pcre: &Pcre, at: usize) -> bool {
+        pcre.whole_crlf && at > self.at && self.haystack[at - 1..].starts_with(b"\r\n")
     }
 
     /// Where the next match is looked for, after one from `start` to `end`.
@@ -1434,8 +1468,7 @@ impl Search {
                     .and_then(|captures| rows.checked_add(captures))
             });
         if capacity.is_some_and(|bytes| bytes <= byte_limit) {
-            matches.rows.clear();
-            matches.captures.clear();
+            matches.clear();
             self.matches.values = matches.rows;
             self.captures.values = matches.captures;
         }
@@ -3411,13 +3444,6 @@ mod tests {
                 .err()
                 .unwrap();
         assert!(error.message.contains("--multiline"));
-        let error = rg_matcher::Program::with_options(
-            &["(?=a)".to_owned()],
-            rg_matcher::Options::default(),
-        )
-        .err()
-        .unwrap();
-        assert!(error.message.contains("--pcre2"));
     }
 
     #[test]

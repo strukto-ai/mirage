@@ -15,7 +15,7 @@
 import * as z from 'zod'
 import type { util } from 'zod'
 import { YieldBudget } from '../io/yield_budget.ts'
-import { fromByteView } from '../shell/bytes.ts'
+import { byteView, fromByteView } from '../shell/bytes.ts'
 import { concat } from '../utils/bytes.ts'
 import { RegexError, SearchLimit, StreamRefusal } from './errors.ts'
 import { MovableStream } from './stream.ts'
@@ -340,6 +340,7 @@ export class LineRegex {
     word = false,
     line = false,
     git = false,
+    origins: readonly string[] = [],
   ) {
     const config = {
       mode: 'lines',
@@ -350,6 +351,7 @@ export class LineRegex {
       word,
       line,
       git,
+      origins: origins.map((origin) => byteView(origin)),
     }
     this.streams = new StreamPool(config)
     const meta = lineMeta.parse(this.streams.metadata)

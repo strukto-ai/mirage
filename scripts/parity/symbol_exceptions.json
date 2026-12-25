@@ -444,6 +444,14 @@
     "aborted": "TypeScript recognises an abort by the error's name; Python's cancellation is asyncio.CancelledError, which no voice words."
    }
   },
+  "workspace/executor/create": {
+   "python_only": {
+    "uncancelled": "Runs a level's writes to their end whatever cancels meanwhile; an asyncio task can be cancelled between two awaited steps, while a JavaScript promise runs on."
+   },
+   "typescript_only": {
+    "inTurn": "Python takes a write's turn with the description's asyncio.Lock; JavaScript has none, so each write waits on the promise of the one before it."
+   }
+  },
   "workspace/executor/redirect": {
    "typescript_only": {
     "runRedirects": "Extracted body wrapped by redirect ownership cleanup; Python uses a single try/finally body."
@@ -818,7 +826,8 @@
     "callerSignal": "TypeScript hands the current call's AbortSignal to a read or copy of a live pipe, so a reader that gives up (timeout) withdraws its claim on the pipe; Python cancels the awaiting task, which the pipe's shielded pull answers directly.",
     "lineSignal": "TypeScript must pass a line's AbortSignal into fetch to interrupt an outstanding response body read; Python task cancellation interrupts the awaited HTTP read directly.",
     "callerIterator": "A shared cold stream's pulls and close run as the caller that opened it; Python's flight pulls the stream itself, whose own contexts carry the caller, so it needs no wrapper.",
-    "closeAs": "The close withCaller and callerIterator share, deferred while a conflicting fallback caller holds the context; Python's task-local context closes directly."
+    "closeAs": "The close withCaller and callerIterator share, deferred while a conflicting fallback caller holds the context; Python's task-local context closes directly.",
+    "accessBy": "A browser's async context cannot tell one command from another, so a call's view says which streams its caller has open; Python's context variables say whose call it is."
    }
   },
   "cli/vfs": {
@@ -2257,6 +2266,11 @@
   "commands/cli/functions/types": {
    "python_only": {
     "Unstated": "The sentinel for a default that states no JSON value: Python needs one because None is JSON's null, where TypeScript has undefined."
+   }
+  },
+  "view/types": {
+   "typescript_only": {
+    "StreamAt": "The type of SessionAccess.streamAt, which only a host without task isolation sets (accessBy)."
    }
   }
  }

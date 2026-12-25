@@ -1172,8 +1172,12 @@ async def test_pending_outputs_override_indexed_bytes() -> None:
     )
     token = set_current_session(SessionState(session_id="search"))
 
-    async def flush() -> None:
-        raise AssertionError(f"unexpected flush of {paths[2].virtual}")
+    class Written:
+        def descriptions(self) -> list[FileDescription]:
+            return [FileDescription(paths[2])]
+
+        async def hold(self, file: FileDescription) -> None:
+            raise AssertionError(f"unexpected flush of {file.where.virtual}")
 
     try:
         batch = await search(ws, "/db")
@@ -1191,7 +1195,7 @@ async def test_pending_outputs_override_indexed_bytes() -> None:
             current_caller().changed(
                 {
                     "output_file": paths[1].virtual,
-                    "streamed": ((FileDescription(paths[2]), flush),),
+                    "streamed": (Written(),),
                 }
             )
         )

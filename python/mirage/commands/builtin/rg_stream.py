@@ -32,18 +32,14 @@ class RgProgram:
     stream: OpenStream
 
 
-def stream_config(
-    pattern: str,
-    never_match: bool,
-    f: RgFlags,
-) -> dict[str, JsonValue]:
-    # PCRE2 folds as -S reads the pattern here, which the default engine
+def stream_config(patterns: list[str], f: RgFlags) -> dict[str, JsonValue]:
+    # PCRE2 folds as -S reads the patterns here, which the default engine
     # works out itself; --engine auto hands it the same answer.
     pcre = f.engine != "default"
     config: dict[str, JsonValue] = {
         "engine": f.engine,
         "ignore_case": (
-            folds_case(pattern, f.fixed_string, f) if pcre else f.ignore_case
+            folds_case(patterns, f.fixed_string, f) if pcre else f.ignore_case
         ),
         "smart_case": f.smart_case and not pcre,
         "whole_word": f.whole_word,
@@ -80,8 +76,7 @@ def stream_config(
         "context_before": f.context_before,
     }
     config.update(
-        pattern=pattern,
-        never_match=never_match,
+        patterns=list(dict.fromkeys(patterns)),
         ban_nul=not (f.text or f.null_data),
         regex_size_limit=f.regex_size_limit,
         dfa_size_limit=f.dfa_size_limit,
@@ -97,19 +92,13 @@ def stream_config(
     return config
 
 
-def open_rg(
-    pattern: str,
-    never_match: bool,
-    f: RgFlags,
-) -> RgProgram:
+def open_rg(patterns: list[str], f: RgFlags) -> RgProgram:
     try:
-        pattern.encode("utf-8")
+        "\n".join(patterns).encode("utf-8")
     except UnicodeEncodeError as exc:
         raise UsageError("rg: pattern given is not valid UTF-8") from exc
     try:
-        return RgProgram(
-            open_stream("rg", stream_config(pattern, never_match, f))
-        )
+        return RgProgram(open_stream("rg", stream_config(patterns, f)))
     except StreamRefusal as exc:
         raise UsageError(f"rg: {exc.message}") from exc
 

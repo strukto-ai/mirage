@@ -15,21 +15,31 @@
 from mirage.workspace.executor.builtins.exec.constants import CLOSED
 from mirage.workspace.executor.builtins.exec.exec import (
     ForkRoute,
-    descriptor_name,
     divert_statement,
     diverted_file,
     handle_exec_command,
+    held_stream,
     install_exec_redirects,
-    route_rebound,
+    land_files,
+    land_late,
+    own_output,
+    settle_holds,
+    share_holds,
+    write_moved,
 )
 
 __all__ = [
     "CLOSED",
     "ForkRoute",
-    "descriptor_name",
+    "held_stream",
     "divert_statement",
     "diverted_file",
     "handle_exec_command",
     "install_exec_redirects",
-    "route_rebound",
+    "land_files",
+    "land_late",
+    "own_output",
+    "settle_holds",
+    "share_holds",
+    "write_moved",
 ]

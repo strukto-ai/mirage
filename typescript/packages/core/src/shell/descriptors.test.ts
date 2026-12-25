@@ -101,6 +101,9 @@ describe('descriptor paths', () => {
     ['/dev/fd/x', null],
     ['/dev/fd/', null],
     ['/dev/null', null],
+    ['/proc/self/fd/2', 2],
+    ['/proc/self/fd/9', null],
+    ['/proc/1/fd/2', null],
   ])('%s names descriptor %s', (path, fd) => {
     expect(descriptorOf(path, (n) => n === 3)).toBe(fd)
   })

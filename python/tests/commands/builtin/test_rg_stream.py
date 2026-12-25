@@ -38,7 +38,7 @@ def _flags(**flags: FlagValue) -> RgFlags:
 
 def test_compile_limits_come_from_the_parsed_flags() -> None:
     flags = _flags(regex_size_limit="2K", dfa_size_limit="4K")
-    config = stream_config("needle", False, flags)
+    config = stream_config(["needle"], flags)
     assert config["regex_size_limit"] == 2048
     assert config["dfa_size_limit"] == 4096
 
@@ -58,7 +58,7 @@ def test_compile_limits_come_from_the_parsed_flags() -> None:
 def test_compiled_terms_describe_safe_backend_candidates(
     pattern: str, flags: dict[str, FlagValue], want: SearchHints | None
 ) -> None:
-    program = open_rg(pattern, False, _flags(**flags))
+    program = open_rg([pattern], _flags(**flags))
     try:
         assert compiled_hints(program.stream).containing == want
     finally:
@@ -70,7 +70,7 @@ def test_compiled_terms_describe_safe_backend_candidates(
     ["query|", "query|ab", "query|a.*b", r"query\|other", "(?i)query"],
 )
 def test_grouped_literals_reject_incomplete_alternatives(pattern: str) -> None:
-    program = open_rg(pattern, False, _flags(ignore_case=True))
+    program = open_rg([pattern], _flags(ignore_case=True))
     try:
         assert compiled_hints(program.stream).grouped is None
     finally:
@@ -82,7 +82,7 @@ def test_grouped_literals_reject_incomplete_alternatives(pattern: str) -> None:
 )
 def test_grouped_literals_follow_smart_case(pattern: str, folds: bool) -> None:
     flags = _flags(smart_case=True, word_regexp=True)
-    program = open_rg(pattern, False, flags)
+    program = open_rg([pattern], flags)
     try:
         hints = compiled_hints(program.stream)
         assert (hints.grouped or hints.containing) == SearchHints(
@@ -94,7 +94,7 @@ def test_grouped_literals_follow_smart_case(pattern: str, folds: bool) -> None:
 
 def test_invalid_native_pattern_is_a_usage_error() -> None:
     with pytest.raises(UsageError):
-        open_rg("(", False, _flags())
+        open_rg(["("], _flags())
 
 
 @pytest.mark.asyncio
@@ -107,7 +107,7 @@ async def test_streaming_preserves_byte_offsets_and_settles_counts() -> None:
         text=True,
         stats=True,
     )
-    program = open_rg("needle", False, f)
+    program = open_rg(["needle"], f)
     tally = Tally()
 
     async def source() -> AsyncIterator[bytes]:
@@ -132,7 +132,7 @@ async def test_stopped_search_closes_source_before_the_next_chunk(
     binary: bool,
 ) -> None:
     f = _flags() if binary else _flags(quiet=True, text=True)
-    program = open_rg("needle", False, f)
+    program = open_rg(["needle"], f)
     tally = Tally()
     closed = False
     reads = 0
@@ -168,7 +168,7 @@ async def test_unused_capture_groups_do_not_block_an_ordinary_search(
     quiet: bool,
 ) -> None:
     f = _flags(line_regexp=True, quiet=quiet, text=True)
-    program = open_rg("(a)" * 10000, False, f)
+    program = open_rg(["(a)" * 10000], f)
     tally = Tally()
     data = b"a" * 10000 + b"\n"
 
@@ -187,7 +187,7 @@ async def test_unused_capture_groups_do_not_block_an_ordinary_search(
 
 def test_capture_memory_refusal_is_a_usage_error() -> None:
     with pytest.raises(UsageError, match="working memory"):
-        open_rg("(a)" * 10000, False, _flags(replace="$1"))
+        open_rg(["(a)" * 10000], _flags(replace="$1"))
 
 
 @pytest.mark.asyncio
@@ -195,7 +195,7 @@ async def test_empty_progress_settles_final_counts_without_repeated_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     f = _flags(text=True, stats=True)
-    program = open_rg("needle", False, f)
+    program = open_rg(["needle"], f)
     tally = Tally()
     calls = 0
     original_metadata = program.stream.metadata
@@ -227,7 +227,7 @@ async def test_final_count_settles_once_per_file(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     f = _flags(count=True)
-    program = open_rg("needle", False, f)
+    program = open_rg(["needle"], f)
     calls = 0
     original_metadata = program.stream.metadata
 
@@ -258,7 +258,7 @@ async def test_final_count_settles_once_per_file(
 @pytest.mark.asyncio
 async def test_closing_after_visible_output_keeps_current_tally() -> None:
     f = _flags(text=True, stats=True)
-    program = open_rg("needle", False, f)
+    program = open_rg(["needle"], f)
     tally = Tally()
     closed = False
 
@@ -288,7 +288,7 @@ async def test_a_chunks_output_is_handed_on_in_few_pieces() -> None:
     # on whole once OUTPUT_BYTES gather or the chunk is searched, so the
     # pipe takes it in a few writes; the next chunk's output is its own.
     f = _flags(text=True)
-    program = open_rg("needle", False, f)
+    program = open_rg(["needle"], f)
     tally = Tally()
     data = (b"needle " + b"x" * 92 + b"\n") * 3000
 
@@ -326,7 +326,7 @@ async def test_every_pull_of_the_input_spends_the_yield_budget(
 
     monkeypatch.setattr(YieldBudget, "run", counted)
     f = _flags()
-    program = open_rg("needle", False, f)
+    program = open_rg(["needle"], f)
     tally = Tally()
 
     async def source() -> AsyncIterator[bytes]:

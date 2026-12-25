@@ -144,15 +144,19 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "{ mkdir -p /data/rgfl/sub; printf 'alpha\\nfoo\\nbar\\nbaz\\nfoo\\nqux\\n' > /data/rgfl/a.txt; printf 'nothing\\n' > /data/rgfl/b.txt; printf 'x1\\nx2\\nx3\\nx4\\nx5\\nx6\\nx7\\nx8\\n' > /data/rgfl/c.txt; rg 'foo\\nbar' /data/rgfl/a.txt; echo rc=$?; rg -U --no-multiline 'foo\\nbar' /data/rgfl/a.txt; echo rc=$?; rm -rf /data/rgfl; } 2>/dev/null",
+      "command": "mkdir -p /data/rgfl; printf 'alpha\\nfoo\\nbar\\nbaz\\nfoo\\nqux\\n' > /data/rgfl/a.txt; for p in 'foo\\nbar' $'foo\\nbar'; do rg \"$p\" /data/rgfl/a.txt; echo rc=$?; rg -U --no-multiline \"$p\" /data/rgfl/a.txt; echo rc=$?; done; rg -F -e zz -e $'foo\\nbar' /data/rgfl/a.txt; echo rc=$?; for o in -P -FP '--engine auto'; do rg $o $'foo\\nbar' /data/rgfl/a.txt; echo rc=$?; done; rm -rf /data/rgfl",
       "expect": {
         "exit": 0,
-        "stdout": "rc=2\nrc=2\n",
-        "stderr": ""
+        "stdout": "rc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=1\nrc=1\nrc=1\n",
+        "stderr": "rg: the literal \"\\n\" is not allowed in a regex\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\nWhen multiline mode is enabled, new line characters can be matched.\nrg: the literal \"\\n\" is not allowed in a regex\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\nWhen multiline mode is enabled, new line characters can be matched.\nrg: the literal \"\\n\" is not allowed in a regex\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\nWhen multiline mode is enabled, new line characters can be matched.\nrg: the literal \"\\n\" is not allowed in a regex\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\nWhen multiline mode is enabled, new line characters can be matched.\nrg: the literal \"\\n\" is not allowed in a regex\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\nWhen multiline mode is enabled, new line characters can be matched.\n"
       },
       "flags": [
         "U",
-        "no_multiline"
+        "no_multiline",
+        "F",
+        "e",
+        "P",
+        "engine"
       ]
     },
     {
@@ -340,6 +344,49 @@
         "stdout": "foo\nbar\nbar\nbar\n4:bar\nrc=1\nrc=1\nrc=1\nrc=1\nt\nm\nrc=0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "rg_U_takes_a_newline_typed_in_a_pattern",
+      "seq": 28160048,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( mkdir -p /data/rgnl/d/e; printf 'abab\\nab b\\na b\\n' > /data/rgnl/t; printf 'b\\nab b\\n' > /data/rgnl/p; printf 'foo\\nbar\\n' > /data/rgnl/d/1; printf 'foo\\nx\\nbar\\n' > /data/rgnl/d/2; printf 'z\\nfoo\\nbar\\n' > /data/rgnl/d/e/3; cd /data/rgnl; for o in -oU -oUP -oUF -oUFP -oUw; do echo \"[$o]\"; rg $o $'b\\na' t; done; echo '[-e -e]'; rg -oU -e $'b\\na' -e 'ab b' t; echo '[-e -f]'; rg -oU -e $'b\\na' -f p t; echo '[d]'; rg -nU --sort path $'foo\\nbar' d; rg -lU --sort path $'foo\\nbar' d; cd /data; rm -r rgnl )",
+      "expect": {
+        "exit": 0,
+        "stdout": "[-oU]\nb\na\nb\na\n[-oUP]\nb\na\nb\na\n[-oUF]\nb\na\nb\na\n[-oUFP]\nb\na\nb\na\n[-oUw]\nb\na\n[-e -e]\nb\na\nb\na\n[-e -f]\nb\nb\na\nb\nb\na\nb\n[d]\nd/1:1:foo\nd/1:2:bar\nd/e/3:2:foo\nd/e/3:3:bar\nd/1\nd/e/3\n",
+        "stderr": ""
+      },
+      "flags": [
+        "U",
+        "o",
+        "P",
+        "F",
+        "w",
+        "e",
+        "f",
+        "n",
+        "l",
+        "sort"
+      ]
     }
   ]
 }

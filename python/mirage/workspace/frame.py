@@ -110,9 +110,10 @@ class ExecutionFrame:
     and in a pipeline with no process table: what the stage writes is
     about the machine that program runs on. A child shell that reads the
     same pipe keeps it (``gen | (tee log)``).
-    ``ending`` is the id of the command a job runs as a whole, whose
-    redirects its shell never puts back: it ends with the command, so
-    bash keeps no copy of what they replace.
+    ``ending`` is the id of the command a job or a pipeline stage runs as
+    a whole, or one a subshell is replaced by, whose redirects its shell
+    never puts back: it ends with the command, so bash keeps no copy of
+    what they replace.
     ``folder_holders`` are the machines holding each folder a command of
     the line stood in, by folder, asked once for the whole line and
     shared by every frame it forks (``folder_holders``).

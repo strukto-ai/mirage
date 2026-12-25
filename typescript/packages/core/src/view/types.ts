@@ -315,7 +315,15 @@ export interface SessionAccess {
   readonly mountModes: ReadonlyMap<string, MountMode> | null
   /** The session profile's command limits. */
   readonly commandLimits?: Readonly<Record<string, Limit>>
+  /**
+   * What writes the stream a descriptor's name (`/dev/stderr`) leads to for the
+   * command making a call, null for any other path. Set on a host whose async
+   * context cannot tell one command from another; elsewhere that says it.
+   */
+  readonly streamAt?: StreamAt
 }
+
+export type StreamAt = (path: string) => ((data: Uint8Array) => Promise<void>) | null
 
 /** The public file operations a consumer uses, independent of the dispatcher. */
 export interface FileView {

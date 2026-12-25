@@ -92,6 +92,7 @@ from mirage.workspace.executor.builtins.constants import (
 )
 from mirage.workspace.executor.builtins.shared import environment_bytes
 from mirage.workspace.executor.fork import fork_command
+from mirage.workspace.executor.statement import outside_of
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.lookup.constants import SHELL_ONLY_BUILTINS
@@ -493,15 +494,16 @@ async def _run_exec(
             )
         return io
 
+    outside = None if session is None else outside_of(session, sink)
     if closed:
-        pipe = PipeConsole()
+        pipe = PipeConsole(outside=outside)
         pipe.close_reader()
         io = await run(pipe)
         said = await pipe.snapshot(Channel.STDERR)
         io.stderr = said + await materialize(io.stderr) or None
         io.stdout = None
         return io
-    stdout, io = line_output(run, sink=sink, stops=False)
+    stdout, io = line_output(run, sink=sink, stops=False, outside=outside)
     io.stdout = stdout
     return io
 
@@ -902,13 +904,20 @@ async def run_listed_find(
             line, session_id=session_id, stdin=given, sink=relay
         )
 
+    session = current_caller().session
     status = 1 if refused else 0
     if refused and sink is not None:
         await sink.emit(Channel.STDERR, encode_text(refused))
         refused = ""
     # The line is find itself: one that runs commands goes on past a reader
     # that left, as the walk's own output decides (``_apply_find_actions``).
-    stdout, io = line_output(run, status, sink, stops=not expr.execs)
+    stdout, io = line_output(
+        run,
+        status,
+        sink,
+        stops=not expr.execs,
+        outside=None if session is None else outside_of(session, sink),
+    )
     io.stdout = stdout
     io.stderr = encode_text(refused) or None
     return io
@@ -1194,9 +1203,11 @@ async def _apply_find_actions(
     # Once the reader leaves, a find that runs commands goes on as GNU's
     # does (``output``): each later run writes into the closed pipe, and
     # find's own next flush ends it (``died``), before a run, as its
-    # output fills or at its end, as GNU's buffered stdout does.
+    # output fills or at its end, as GNU's buffered stdout does. So does
+    # a first flush nobody reads any more (``refused``).
     left = False
     died = False
+    refused = False
     closing: asyncio.Task[None] | None = None
 
     def route(file: str | None) -> Channel | list[bytes]:
@@ -1229,7 +1240,7 @@ async def _apply_find_actions(
         errors.clear()
 
     async def flushed() -> AsyncGenerator[bytes, None]:
-        nonlocal size
+        nonlocal size, refused
         size = 0
         # An entry leaves ``held`` only once delivered, so the stderr
         # queued behind a write find dies of still reaches it
@@ -1237,7 +1248,11 @@ async def _apply_find_actions(
         while held:
             channel, parts = held.pop(0)
             if channel is not Channel.STDERR:
+                refused = caller.enclosing is not None and (
+                    caller.enclosing.unread(Channel.STDOUT)
+                )
                 yield b"".join(parts)
+                refused = False
             elif sink is not None and expr.execs:
                 await sink.emit(Channel.STDERR, b"".join(parts))
             else:
@@ -1544,6 +1559,9 @@ async def _apply_find_actions(
                         if not expr.execs:
                             raise
                         left = True
+                        if refused:
+                            died = True
+                            break
         finally:
             await close()
 

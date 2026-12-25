@@ -17,8 +17,8 @@ import type { BytePipe } from '../../io/pipe.ts'
 import { concat } from '../../utils/bytes.ts'
 import { keptOutputBytes } from '../../observe/observer.ts'
 import { checkMemory } from '../../io/memory.ts'
-import { JobConsole } from './job_console.ts'
-import { Channel, type OwnedStream } from './types.ts'
+import { JobConsole, type Outside } from './job_console.ts'
+import { Channel, type OwnedStream, type StreamOwner } from './types.ts'
 
 /**
  * A shell's screen: what its lines and its background jobs wrote, in the
@@ -30,13 +30,13 @@ import { Channel, type OwnedStream } from './types.ts'
  * terminal whenever it likes. With a reader attached (a caller streaming
  * the line), every chunk goes straight on to it; what it keeps must fit in
  * what the workspace's `max_memory` has left. A session has one (`tty`),
- * shared by every fork of it.
+ * shared by every fork of it. `outside` is for a capture (`Capture`).
  */
 export class Terminal extends JobConsole {
   chunks: [Channel, Uint8Array, boolean][] = []
   held = 0
   reader: JobConsole | null = null
-  readonly jobs: JobOutput = new JobOutput(new JobSide(this))
+  readonly jobs: JobOutput
   ended = 0
   attaching: Promise<void> | null = null
   private attached: () => void = () => undefined
@@ -51,6 +51,12 @@ export class Terminal extends JobConsole {
   // and the bytes of each channel they took in all.
   private taken = 0
   private marked: [number, number] = [0, 0]
+
+  constructor(outside: Outside | null = null) {
+    super()
+    this.outside = outside
+    this.jobs = new JobOutput(new JobSide(this))
+  }
 
   /** A bounded prefix of stdout handed to the current line's reader. */
   get stdoutPrefix(): Uint8Array {
@@ -89,6 +95,10 @@ export class Terminal extends JobConsole {
 
   override pipeFor(channel: Channel): BytePipe | null {
     return this.reader?.pipeFor(channel) ?? null
+  }
+
+  override unread(channel: Channel): boolean {
+    return this.reader?.unread(channel) === true
   }
 
   /** Take what the line wrote. */
@@ -286,7 +296,8 @@ export class Terminal extends JobConsole {
  * A value that goes whole into a variable may hold `limit` bytes, null for no
  * limit. Past them the variable would refuse it, so nothing more is kept: `full`
  * ends the substitution, as bash's ends once bash fails to allocate its value,
- * and what writes on finds its reader gone.
+ * and what writes on finds its reader gone. `outside` is the streams the
+ * substitution's shell was handed from around it, and where they go on.
  */
 export class Capture extends Terminal {
   /** Whether the value passed `limit`. */
@@ -299,8 +310,9 @@ export class Capture extends Terminal {
   constructor(
     readonly limit: number | null = null,
     private readonly full: () => void = () => undefined,
+    outside: Outside | null = null,
   ) {
-    super()
+    super(outside)
   }
 
   override async put(channel: Channel, data: Uint8Array, job: boolean): Promise<void> {
@@ -362,6 +374,7 @@ class Aside extends Terminal {
 export class JobSide extends JobConsole {
   constructor(readonly terminal: Terminal) {
     super()
+    this.outside = terminal.outside
   }
 
   /** Take what a job wrote. */
@@ -386,7 +399,15 @@ export class JobOutput extends JobConsole {
   private tail: Promise<void> | null = null
   private turns = 0
 
-  constructor(public target: JobConsole) {
+  /**
+   * `own` is the terminal of a forked shell. Its streams (`exec 3>&1`) are the
+   * ones the shell was given, so past the shell they are its stdout and
+   * stderr.
+   */
+  constructor(
+    public target: JobConsole,
+    public own: StreamOwner | null = null,
+  ) {
     super()
   }
 
@@ -445,17 +466,28 @@ export class JobOutput extends JobConsole {
 
   /** Write what a job wrote to a stream a level owns, keeping the stream. */
   override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
-    if (this.tail === null) await (this.recorder ?? this.target).emitTo(stream, data)
-    else await this.turn(() => (this.recorder ?? this.target).emitTo(stream, data))
+    if (this.tail === null) await this.send(stream, data)
+    else await this.turn(() => this.send(stream, data))
+  }
+
+  private async send(stream: OwnedStream, data: Uint8Array): Promise<void> {
+    if (this.recorder === null && stream.owner === this.own)
+      await this.target.emit(stream.channel, data)
+    else await (this.recorder ?? this.target).emitTo(stream, data)
   }
 
   /**
    * Which of the writes of the shell this leads to (`target`), or the
-   * streams above it, a job's streams reach: a shell passes them on as
-   * they are, a redirect (`JobRoute`) through its descriptors.
+   * streams above it, a job's streams reach: a shell passes them on, its
+   * own (`own`) on their channel, a redirect (`JobRoute`) through its
+   * descriptors.
    */
   passes(streams: ReadonlySet<Channel | OwnedStream>): Set<Channel | OwnedStream> {
-    return new Set(streams)
+    return new Set(
+      [...streams].map((stream) =>
+        typeof stream !== 'string' && stream.owner === this.own ? stream.channel : stream,
+      ),
+    )
   }
 }
 

@@ -27,6 +27,7 @@ import { activePipe } from '../../core/dev/device.ts'
 import { keyStat } from '../../core/dev/fs/stat.ts'
 import { childKeys } from '../../core/ram/fs/readdir.ts'
 import { gnuBasename, norm } from '../../utils/path.ts'
+import type { StreamAt } from '../../view/types.ts'
 import { type DevFiles, DevStore } from './store.ts'
 
 /**
@@ -84,8 +85,8 @@ export class DevVFS extends RAMVFS {
     return (this.store.files as DevFiles).state.files.held
   }
 
-  forSession(owner: string): DevVFS {
-    return new DevVFS(this.devices.forSession(owner))
+  forSession(owner: string, streamAt?: StreamAt): DevVFS {
+    return new DevVFS(this.devices.forSession(owner, streamAt))
   }
 
   allocateInput(pipe: DevicePipe): readonly [string, number] {

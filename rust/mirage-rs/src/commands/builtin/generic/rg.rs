@@ -33,8 +33,9 @@ enum Engine {
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
-    pattern: String,
-    never_match: bool,
+    /// Each entry is one whole pattern, its newlines included. An empty list
+    /// matches nothing.
+    patterns: Vec<String>,
     engine: Engine,
     ignore_case: bool,
     smart_case: bool,
@@ -102,8 +103,7 @@ struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            pattern: String::new(),
-            never_match: false,
+            patterns: Vec::new(),
             engine: Engine::Default,
             ignore_case: false,
             smart_case: false,
@@ -1103,6 +1103,7 @@ impl Printed {
                 while self.trim_at < self.range.end
                     && *budget > 0
                     && matches!(self.data[self.trim_at], b'\t'..=b'\r' | b' ')
+                    && !config.end().contains(&self.data[self.trim_at])
                 {
                     self.trim_at += 1;
                     *budget -= 1;
@@ -2807,6 +2808,11 @@ impl Input {
         }
         Some(matches)
     }
+    /// Whether the line being searched ends in a lone LF that the program
+    /// selects lines with.
+    fn searching_lone_lf(&self, program: &Program) -> bool {
+        program.lone_lf_selects() && self.searching_terminated && !self.searching_cr
+    }
     /// A search of `data` on the last finished search's automata and
     /// tables, when one is held, so a tree of small files builds them once.
     fn search_of(&mut self, program: &Program, data: Vec<u8>, all: bool) -> Box<Search> {
@@ -3418,11 +3424,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
 impl Rg {
     fn new(config: &[u8]) -> Result<Self, StreamError> {
         let mut config: Config = parse_config(config)?;
-        let patterns = if config.never_match {
-            Vec::new()
-        } else {
-            config.pattern.split('\n').map(str::to_owned).collect()
-        };
+        let patterns = config.patterns.as_slice();
         let options = Options {
             capture_requirement: if !config.summary()
                 && !config.json
@@ -3450,13 +3452,13 @@ impl Rg {
             dfa_size_limit: config.dfa_size_limit,
         };
         let program = match config.engine {
-            _ if patterns.is_empty() => Program::with_options(&patterns, options)?,
-            Engine::Default => Program::with_options(&patterns, options)?,
-            Engine::Pcre2 => Program::pcre(&pcre_patterns(&patterns, options.fixed), options)?,
-            Engine::Auto => match Program::with_options(&patterns, options) {
+            _ if patterns.is_empty() => Program::with_options(patterns, options)?,
+            Engine::Default => Program::with_options(patterns, options).map_err(suggest_pcre2)?,
+            Engine::Pcre2 => Program::pcre(&pcre_patterns(patterns, options.fixed), options)?,
+            Engine::Auto => match Program::with_options(patterns, options) {
                 Ok(program) => program,
-                Err(refused) => Program::pcre(&pcre_patterns(&patterns, options.fixed), options)
-                    .map_err(|_| refused)?,
+                Err(refused) => Program::pcre(&pcre_patterns(patterns, options.fixed), options)
+                    .map_err(|pcre| both_refused(&refused, &pcre))?,
             },
         };
         config.multiline = program.is_multiline();
@@ -3488,6 +3490,28 @@ impl Rg {
     }
 }
 
+/// The default engine's refusal, naming the engine that takes what it lacks.
+fn suggest_pcre2(mut refused: StreamError) -> StreamError {
+    if refused.message.contains("look-around") || refused.message.contains("backreferences") {
+        refused.message.push_str(
+            "\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle \
+             backreferences\nand look-around.",
+        );
+    }
+    refused
+}
+
+/// --engine auto's refusal of a pattern that neither engine takes.
+fn both_refused(default: &StreamError, pcre: &StreamError) -> StreamError {
+    let rule = "~".repeat(79);
+    StreamError::new(format!(
+        "regex could not be compiled with either the default regex engine or with PCRE2.\n\n\
+         default regex engine error:\n{rule}\n{}\n{rule}\n\n\
+         PCRE2 regex engine error:\n{}",
+        default.message, pcre.message
+    ))
+}
+
 /// The patterns PCRE2 is handed: under -F each literal escaped, every
 /// ASCII character but a letter or digit behind a backslash.
 fn pcre_patterns(patterns: &[String], fixed: bool) -> Vec<String> {
@@ -3512,14 +3536,17 @@ fn pcre_patterns(patterns: &[String], fixed: bool) -> Vec<String> {
 impl Rg {
     fn search_metadata(&self) -> SearchMetadata {
         let config = &self.config;
-        if config.never_match {
+        if config.patterns.is_empty() {
             return SearchMetadata::default();
         }
+        let patterns = || config.patterns.iter().map(String::as_str);
         let word = config.whole_word || config.line_regexp;
         let unicode_word = config.unicode || config.line_regexp;
         let pcre = self.program.runs_pcre();
         let ignore_case = config.ignore_case
-            || (!pcre && config.smart_case && !config.pattern.chars().any(char::is_uppercase));
+            || (!pcre
+                && config.smart_case
+                && !patterns().any(|pattern| pattern.chars().any(char::is_uppercase)));
         // A line index cannot rule out a match spanning a line boundary.
         let mut containing = self
             .program
@@ -3529,7 +3556,7 @@ impl Rg {
             .cloned();
         if pcre {
             containing = SearchHints::containing_words(
-                config.pattern.split('\n'),
+                patterns(),
                 config.fixed_string,
                 word,
                 ignore_case,
@@ -3538,9 +3565,9 @@ impl Rg {
             .or(containing);
         }
         let grouped = if config.fixed_string {
-            SearchHints::literals(config.pattern.split('\n'), word, ignore_case)
-        } else if config.pattern.split(['\n', '|']).all(verbatim_regex) {
-            SearchHints::literals(config.pattern.split(['\n', '|']), word, ignore_case)
+            SearchHints::literals(patterns(), word, ignore_case)
+        } else if patterns().flat_map(|p| p.split('|')).all(verbatim_regex) {
+            SearchHints::literals(patterns().flat_map(|p| p.split('|')), word, ignore_case)
         } else {
             None
         };
@@ -3685,8 +3712,23 @@ impl Rg {
                 }
                 let mut matches = search.take_matches();
                 let mut data = search.take_haystack();
-                let mut cr_selected = false;
-                if let Some((content, rendered)) = input.selecting.take() {
+                let mut selected = false;
+                if input.searching_lone_lf(program) {
+                    // The line without its LF is searched only once the line
+                    // is selected, for the matches it prints.
+                    let selecting = data.last() == Some(&b'\n');
+                    selected = !selecting || !matches.is_empty();
+                    if selecting {
+                        data.pop();
+                        matches.clear();
+                        if selected && config.needs_every_match() {
+                            search.recycle_matches(matches, INPUT_LIMIT);
+                            search.reset(data, true);
+                            input.search = Some(search);
+                            continue;
+                        }
+                    }
+                } else if let Some((content, rendered)) = input.selecting.take() {
                     if input.selecting_with_terminator {
                         let selected = matches.first().is_some_and(|mat| mat.start <= content);
                         search.recycle_matches(matches, INPUT_LIMIT);
@@ -3696,7 +3738,7 @@ impl Rg {
                             program.no_matches()
                         };
                     } else {
-                        cr_selected = !matches.is_empty();
+                        selected = !matches.is_empty();
                         matches = rendered;
                     }
                     data.truncate(content);
@@ -3730,7 +3772,7 @@ impl Rg {
                 if config.multiline {
                     input.multi = Some(Multi::new(data, matches, std::mem::take(&mut input.lines)));
                 } else {
-                    let matched = cr_selected || !matches.is_empty();
+                    let matched = selected || !matches.is_empty();
                     if let Some(matches) =
                         input.take_line(data, matches, matched, config, out, &mut budget)
                     {
@@ -4006,7 +4048,11 @@ impl Rg {
                 input.take_line(data, program.no_matches(), known, config, out, &mut budget);
                 continue;
             }
-            let all = config.needs_every_match();
+            let lone_lf = input.searching_lone_lf(program);
+            if lone_lf {
+                data.push(b'\n');
+            }
+            let all = config.needs_every_match() && !lone_lf;
             input.search = Some(input.search_of(program, data, all));
         }
         Ok(())
@@ -4128,7 +4174,7 @@ mod tests {
 
     #[test]
     fn rg_hints_keep_caseless_literals_and_safe_containing_alternatives() {
-        let mut config = json!({"pattern": "kit|signed|kit", "smart_case": true});
+        let mut config = json!({"patterns": ["kit|signed|kit"], "smart_case": true});
         let hints = metadata(config.clone());
         assert_eq!(
             hints["grouped"],
@@ -4138,7 +4184,7 @@ mod tests {
             hints["containing"],
             json!({"texts": ["it", "igned"], "whole_word": false, "ignore_case": true})
         );
-        config["pattern"] = json!("Needles");
+        config["patterns"] = json!(["Needles"]);
         assert_eq!(
             metadata(config.clone()),
             json!({
@@ -4146,7 +4192,7 @@ mod tests {
                 "containing": {"texts": ["Needles"], "whole_word": false, "ignore_case": false}
             })
         );
-        config["pattern"] = json!("kit|signed\nkit|signed");
+        config["patterns"] = json!(["kit|signed", "kit|signed"]);
         config["fixed_string"] = json!(true);
         assert_eq!(
             metadata(config)["grouped"],
@@ -4156,11 +4202,22 @@ mod tests {
 
     #[test]
     fn rg_does_not_send_multiline_literals_to_a_line_index() {
-        let hints = metadata(json!({"pattern": r"ada here\nnothing", "multiline": true}));
-        assert_eq!(hints, json!({"grouped": null, "containing": null}));
+        for (pattern, fixed) in [
+            (r"ada here\nnothing", false),
+            ("ada here\nnothing", false),
+            ("ada here\nnothing", true),
+        ] {
+            let hints =
+                metadata(json!({"patterns": [pattern], "fixed_string": fixed, "multiline": true}));
+            assert_eq!(
+                hints,
+                json!({"grouped": null, "containing": null}),
+                "{pattern:?}"
+            );
+        }
 
         let hints = metadata(json!({
-            "pattern": r"alpha.*water\nfall|bravo.*water\nfall",
+            "patterns": [r"alpha.*water\nfall|bravo.*water\nfall"],
             "multiline": true
         }));
         assert_eq!(hints["containing"]["texts"], json!(["alpha", "bravo"]));
@@ -4169,13 +4226,13 @@ mod tests {
     #[test]
     fn rg_keeps_word_lookups_safe_for_both_indexes() {
         for engine in ["default", "pcre2"] {
-            let hints = metadata(json!({"pattern":"foo-", "whole_word":true, "engine":engine}));
+            let hints = metadata(json!({"patterns":["foo-"], "whole_word":true, "engine":engine}));
             for query in ["grouped", "containing"] {
                 assert_ne!(hints[query]["whole_word"], true);
             }
             assert_eq!(
                 metadata(
-                    json!({"pattern":"Go", "whole_word":true, "unicode":false, "engine":engine})
+                    json!({"patterns":["Go"], "whole_word":true, "unicode":false, "engine":engine})
                 ),
                 json!({"grouped":null, "containing":null})
             );
@@ -4191,32 +4248,32 @@ mod tests {
             r"query\|other",
             "(?i)query",
         ] {
-            let hints = metadata(json!({"pattern": pattern, "ignore_case": true}));
+            let hints = metadata(json!({"patterns": [pattern], "ignore_case": true}));
             assert_eq!(hints["grouped"], Value::Null, "{pattern}");
         }
         assert_eq!(
-            metadata(json!({"pattern": "NEEDLE", "whole_word": true, "unicode": false})),
+            metadata(json!({"patterns": ["NEEDLE"], "whole_word": true, "unicode": false})),
             json!({
                 "grouped": null,
                 "containing": {"texts": ["NEEDLE"], "whole_word": false, "ignore_case": false}
             })
         );
         assert_eq!(
-            metadata(json!({"pattern": "Go", "engine": "pcre2", "whole_word": true})),
+            metadata(json!({"patterns": ["Go"], "engine": "pcre2", "whole_word": true})),
             json!({
                 "grouped": null,
                 "containing": {"texts": ["Go"], "whole_word": true, "ignore_case": false}
             })
         );
         assert_eq!(
-            metadata(json!({"pattern": "kit", "engine": "pcre2", "ignore_case": true})),
+            metadata(json!({"patterns": ["kit"], "engine": "pcre2", "ignore_case": true})),
             json!({
                 "grouped": {"texts": ["kit"], "whole_word": false, "ignore_case": true},
                 "containing": null
             })
         );
         assert_eq!(
-            metadata(json!({"pattern": "NEEDLE", "never_match": true})),
+            metadata(json!({"patterns": []})),
             json!({"grouped": null, "containing": null})
         );
     }
@@ -4231,7 +4288,7 @@ mod tests {
             ("x.reconciliation.y.zed", vec!["reconciliation"]),
             ("no.東京", vec!["東京"]),
         ] {
-            let hints = metadata(json!({"pattern": pattern}));
+            let hints = metadata(json!({"patterns": [pattern]}));
             assert_eq!(
                 hints,
                 json!({
@@ -4242,21 +4299,21 @@ mod tests {
             );
         }
         assert_eq!(
-            metadata(json!({"pattern": "no.show|needle", "whole_word": true})),
+            metadata(json!({"patterns": ["no.show|needle"], "whole_word": true})),
             json!({
                 "grouped": null,
                 "containing": {"texts": ["show", "needle"], "ignore_case": false, "whole_word": false}
             })
         );
         assert_eq!(
-            metadata(json!({"pattern": "no.show|needle", "ignore_case": true})),
+            metadata(json!({"patterns": ["no.show|needle"], "ignore_case": true})),
             json!({
                 "grouped": null,
                 "containing": {"texts": ["how", "needle"], "ignore_case": true, "whole_word": false}
             })
         );
         assert_eq!(
-            metadata(json!({"pattern": "prefix.muchlongersuffix"})),
+            metadata(json!({"patterns": ["prefix.muchlongersuffix"]})),
             json!({
                 "grouped": null,
                 "containing": {"texts": ["prefix"], "ignore_case": false, "whole_word": false}
@@ -4267,13 +4324,13 @@ mod tests {
     #[test]
     fn rg_hints_decline_incomplete_or_unusable_fragment_sets() {
         for config in [
-            json!({"pattern": "a*|needle"}),
-            json!({"pattern": "no.show|"}),
-            json!({"pattern": "needle|no"}),
-            json!({"pattern": "no.show|.*"}),
-            json!({"pattern": r"no.show|ab.(?-u:\xFF)xyz"}),
-            json!({"pattern": "no.show|needle.xy", "multiline": true}),
-            json!({"pattern": "no.show|needle.xy", "null_data": true}),
+            json!({"patterns": ["a*|needle"]}),
+            json!({"patterns": ["no.show|"]}),
+            json!({"patterns": ["needle|no"]}),
+            json!({"patterns": ["no.show|.*"]}),
+            json!({"patterns": [r"no.show|ab.(?-u:\xFF)xyz"]}),
+            json!({"patterns": ["no.show|needle.xy"], "multiline": true}),
+            json!({"patterns": ["no.show|needle.xy"], "null_data": true}),
         ] {
             assert_eq!(
                 metadata(config.clone()),
@@ -4282,11 +4339,11 @@ mod tests {
             );
         }
         assert_eq!(
-            metadata(json!({"pattern": "no.show|needle", "multiline": true}))["containing"],
+            metadata(json!({"patterns": ["no.show|needle"], "multiline": true}))["containing"],
             json!({"texts": ["show", "needle"], "ignore_case": false, "whole_word": false})
         );
         assert_eq!(
-            metadata(json!({"pattern": "no.show|needle", "engine": "pcre2"}))["grouped"],
+            metadata(json!({"patterns": ["no.show|needle"], "engine": "pcre2"}))["grouped"],
             Value::Null
         );
     }
@@ -4337,7 +4394,7 @@ mod tests {
         for pattern in ["hit", "hit|miss", "^$", "$", "h.+t", "absent"] {
             for invert in [false, true] {
                 let config = json!({
-                    "pattern": pattern, "count_only": true, "invert": invert,
+                    "patterns": [pattern], "count_only": true, "invert": invert,
                     "include_zero": true,
                 });
                 let expected = run_lines(&data, &config, 997, false);
@@ -4377,7 +4434,7 @@ mod tests {
             for pattern in ["hit", "hit|miss", "^$", "$", "h.+t", "^h", "absent"] {
                 for numbered in [false, true] {
                     let mut config = json!({
-                        "pattern": pattern, "line_numbers": numbered, "byte_offsets": numbered,
+                        "patterns": [pattern], "line_numbers": numbered, "byte_offsets": numbered,
                     });
                     for (key, value) in more.as_object().unwrap() {
                         config[key] = value.clone();
@@ -4421,7 +4478,7 @@ mod tests {
                         "name": "f", "label": "f", "binary_mode": mode, "origin": origin,
                     });
                     for pattern in ["hit", "hit [0-9]", "4$"] {
-                        let config = json!({"pattern": pattern, "line_numbers": true});
+                        let config = json!({"patterns": [pattern], "line_numbers": true});
                         let expected = run_input(&data, &begin, &config, 997, false);
                         for width in [997, super::WORK, 65536] {
                             assert!(
@@ -4438,7 +4495,7 @@ mod tests {
     #[test]
     fn leading_context_reuses_confirmed_misses_across_groups() {
         let mut stream =
-            super::Rg::new(br#"{"pattern":"needle","context_before":2,"line_numbers":true}"#)
+            super::Rg::new(br#"{"patterns":["needle"],"context_before":2,"line_numbers":true}"#)
                 .unwrap();
         stream.begin(br#"{"binary_mode":"text"}"#).unwrap();
         let mut out = Vec::new();
@@ -4468,7 +4525,7 @@ mod tests {
             ("a\\w*z", json!({"only_matching": true}), "f:az\n"),
         ] {
             let mut config = config;
-            config["pattern"] = json!(pattern);
+            config["patterns"] = json!([pattern]);
             let mut stream = super::Rg::new(&serde_json::to_vec(&config).unwrap()).unwrap();
             stream
                 .begin(br#"{"name":"f","label":"f","binary_mode":"text"}"#)
@@ -4515,14 +4572,14 @@ mod tests {
         let empty = super::Template::new(std::sync::Arc::new(Vec::new()), &program, 0);
         assert_eq!(empty.work(100_000), Some(100_000));
         let data = [b"a".repeat(3000), b"\n".to_vec()].concat();
-        let config = json!({"pattern": "a", "replace": format!("b{absent}")});
+        let config = json!({"patterns": ["a"], "replace": format!("b{absent}")});
         let printed = [b"f:".to_vec(), b"b".repeat(3000), b"\n".to_vec()].concat();
         assert!(run_lines(&data, &config, 4096, true).0 == printed);
         let mut jobs = config.clone();
         jobs["max_columns"] = json!(1u64 << 40);
         assert!(run_lines(&data, &jobs, 4096, true).0 == printed);
         let data = [b"a".repeat(100_000), b"\n".to_vec()].concat();
-        let config = json!({"pattern": "a", "replace": ""});
+        let config = json!({"patterns": ["a"], "replace": ""});
         assert_eq!(run_lines(&data, &config, 4096, true).0, b"f:\n");
     }
 
@@ -4624,7 +4681,7 @@ mod tests {
             ),
         ];
         for (pattern, mut config, printed) in cases {
-            config["pattern"] = json!(pattern);
+            config["patterns"] = json!([pattern]);
             for width in [1, 5, 4096] {
                 for many in [true, false] {
                     let (out, _) = run_lines(data, &config, width, many);
@@ -4721,7 +4778,7 @@ mod tests {
         for pattern in patterns {
             for config in &configs {
                 let mut config = config.clone();
-                config["pattern"] = json!(pattern);
+                config["patterns"] = json!([pattern]);
                 for (haystack, width) in [(&data, 16 * 1024), (&unterminated, 333)] {
                     let alone = run_lines(haystack, &config, width, false);
                     let many = run_lines(haystack, &config, width, true);
@@ -4749,7 +4806,7 @@ mod tests {
 
     #[test]
     fn a_json_piece_whose_opening_outgrows_a_steps_last_units_waits_for_the_next_step() {
-        let mut stream = super::Rg::new(br#"{"pattern":"x","json":true}"#).unwrap();
+        let mut stream = super::Rg::new(br#"{"patterns":["x"],"json":true}"#).unwrap();
         stream
             .begin(br#"{"name":"f","label":null,"binary_mode":"text"}"#)
             .unwrap();
@@ -4791,7 +4848,7 @@ mod tests {
             ("a", json!({"engine": "pcre2"}), false),
         ] {
             let mut config = config;
-            config["pattern"] = json!(pattern);
+            config["patterns"] = json!([pattern]);
             let stream = super::Rg::new(&serde_json::to_vec(&config).unwrap()).unwrap();
             assert_eq!(stream.finder.is_some(), many, "{config}");
         }
@@ -4837,7 +4894,7 @@ mod tests {
         let separator = ":".repeat(3 * WORK);
         let (out, _, _) = run(
             b"hit\n",
-            json!({"pattern":"hit", "line_numbers":true, "field_match_separator":separator}),
+            json!({"patterns":["hit"], "line_numbers":true, "field_match_separator":separator}),
         );
         let mut expected = b"1".to_vec();
         expected.extend_from_slice(separator.as_bytes());
@@ -4849,7 +4906,7 @@ mod tests {
     fn pcre2_prints_keep_trimmed_matches_and_groups() {
         let (out, metadata, _) = run(
             b"id=42 id=7\nnone\n",
-            json!({"pattern":"id=\\K(?<n>\\d)(\\d)?","engine":"pcre2","only_matching":true,
+            json!({"patterns":["id=\\K(?<n>\\d)(\\d)?"],"engine":"pcre2","only_matching":true,
                    "replace":"[$n|$2]"}),
         );
         assert_eq!(out, b"[4|2]\n[7|]\n");
@@ -4858,22 +4915,24 @@ mod tests {
 
     #[test]
     fn pcre2_wraps_the_list_for_word_and_line() {
-        let word = json!({"pattern":"ab\nx","engine":"pcre2","whole_word":true});
+        let word = json!({"patterns":["ab","x"],"engine":"pcre2","whole_word":true});
         assert_eq!(run(b"ab\nabc\nx y\n", word).0, b"ab\nx y\n");
-        let line = json!({"pattern":"a|ab","engine":"pcre2","line_regexp":true});
+        let line = json!({"patterns":["a|ab"],"engine":"pcre2","line_regexp":true});
         assert_eq!(run(b"ab\nabc\n", line).0, b"ab\n");
-        let fixed = json!({"pattern":"a.b","engine":"pcre2","fixed_string":true});
+        let fixed = json!({"patterns":["a.b"],"engine":"pcre2","fixed_string":true});
         assert_eq!(run(b"axb\na.b\n", fixed).0, b"a.b\n");
     }
 
     #[test]
     fn pcre2_refusals_count_into_the_joined_pattern() {
-        let err = open(br#"{"pattern":"a(","engine":"pcre2"}"#).err().unwrap();
+        let err = open(br#"{"patterns":["a("],"engine":"pcre2"}"#)
+            .err()
+            .unwrap();
         assert_eq!(
             err.to_string(),
             "PCRE2: error compiling pattern at offset 6: missing closing parenthesis"
         );
-        let err = open("{\"pattern\":\"Ā(\",\"engine\":\"pcre2\"}".as_bytes())
+        let err = open("{\"patterns\":[\"Ā(\"],\"engine\":\"pcre2\"}".as_bytes())
             .err()
             .unwrap();
         assert_eq!(
@@ -4884,24 +4943,27 @@ mod tests {
 
     #[test]
     fn pcre2_without_unicode_reads_the_pattern_as_bytes() {
-        let config = json!({"pattern":"[Ā]","engine":"pcre2","unicode":false});
+        let config = json!({"patterns":["[Ā]"],"engine":"pcre2","unicode":false});
         assert_eq!(run(b"\xc4\x80\nx\n\xc4z\n", config).0, b"\xc4\x80\n\xc4z\n");
     }
 
     #[test]
     fn auto_takes_pcre2_only_for_what_the_default_engine_refuses() {
-        let behind = json!({"pattern":"(?<=a)b","engine":"auto","only_matching":true});
+        let behind = json!({"patterns":["(?<=a)b"],"engine":"auto","only_matching":true});
         assert_eq!(run(b"ab cb\n", behind).0, b"b\n");
-        let plain = json!({"pattern":"a+","engine":"auto","only_matching":true});
+        let plain = json!({"patterns":["a+"],"engine":"auto","only_matching":true});
         assert_eq!(run(b"caab\n", plain).0, b"aa\n");
-        assert!(open(br#"{"pattern":"(","engine":"auto"}"#).is_err());
+        assert!(open(br#"{"patterns":["("],"engine":"auto"}"#).is_err());
     }
 
     #[test]
     fn pcre2_ends_the_input_where_a_search_gives_up() {
         let mut data = vec![b'a'; 40];
         data.extend_from_slice(b"xc\nok\n");
-        let (out, metadata, _) = run(&data, json!({"pattern":"^(a|a)+\\1c|^ok","engine":"pcre2"}));
+        let (out, metadata, _) = run(
+            &data,
+            json!({"patterns":["^(a|a)+\\1c|^ok"],"engine":"pcre2"}),
+        );
         assert_eq!(out, b"");
         assert_eq!(
             metadata["error"],
@@ -4917,7 +4979,7 @@ mod tests {
         let pattern = "^ok|(a|a)+\\1c";
         let (out, metadata, _) = run(
             &data,
-            json!({"pattern":pattern,"engine":"pcre2","count_only":true}),
+            json!({"patterns":[pattern],"engine":"pcre2","count_only":true}),
         );
         assert_eq!(
             (out.as_slice(), &metadata["error"]),
@@ -4925,7 +4987,7 @@ mod tests {
         );
         let (out, metadata, _) = run(
             &data,
-            json!({"pattern":pattern,"engine":"pcre2","only_matching":true}),
+            json!({"patterns":[pattern],"engine":"pcre2","only_matching":true}),
         );
         assert_eq!(out, b"");
         assert_eq!(
@@ -4941,7 +5003,8 @@ mod tests {
         data.extend_from_slice(b"xc\nok2\n");
         let pattern = "^ok|(a|a)+\\1c";
         for flag in ["quiet", "files_only"] {
-            let config = json!({"pattern":pattern,"engine":"pcre2","only_matching":true,flag:true});
+            let config =
+                json!({"patterns":[pattern],"engine":"pcre2","only_matching":true,flag:true});
             let (_, metadata, _) = run(&data, config);
             assert_eq!(metadata["selected"], true, "{flag}");
             assert_eq!(metadata["error"], Value::Null, "{flag}");
@@ -4949,7 +5012,7 @@ mod tests {
         let mut later = b"ok\n".to_vec();
         later.extend_from_slice(&[b'a'; 40]);
         later.extend_from_slice(b"xc\n");
-        let quiet = json!({"pattern":"^ok|^(a|a)+\\1c","engine":"pcre2","quiet":true,
+        let quiet = json!({"patterns":["^ok|^(a|a)+\\1c"],"engine":"pcre2","quiet":true,
                            "files_without_match":true});
         let (_, metadata, _) = run(&later, quiet);
         assert_eq!(metadata["selected"], true);
@@ -4963,7 +5026,8 @@ mod tests {
         data.extend_from_slice(b"xc\nok2\n");
         let pattern = "^ok|^(a|a)+\\1c";
         for flag in ["count_only", "count_matches", "files_without_match"] {
-            let config = json!({"pattern":pattern,"engine":"pcre2",flag:true,"include_zero":true});
+            let config =
+                json!({"patterns":[pattern],"engine":"pcre2",flag:true,"include_zero":true});
             let (out, metadata, _) = run(&data, config);
             assert_eq!(out, b"", "{flag}");
             assert_eq!(
@@ -4976,7 +5040,7 @@ mod tests {
     #[test]
     fn pcre2_searches_charge_their_backtracking_between_steps() {
         let data = format!("{}x\n", "a".repeat(16)).repeat(64);
-        let config = json!({"pattern":"^(a|a)+\\1c|x$","engine":"pcre2","count_only":true});
+        let config = json!({"patterns":["^(a|a)+\\1c|x$"],"engine":"pcre2","count_only":true});
         let (out, _, calls) = run(data.as_bytes(), config);
         assert_eq!(out, b"64\n");
         assert!(calls > 8, "64 costly lines took {calls} calls");
@@ -4984,18 +5048,237 @@ mod tests {
 
     #[test]
     fn pcre2_null_data_matches_across_records_as_one() {
-        let replace = json!({"pattern":"a\\x00b","engine":"pcre2","multiline":true,
+        let replace = json!({"patterns":["a\\x00b"],"engine":"pcre2","multiline":true,
                              "null_data":true,"replace":"X"});
         assert_eq!(run(b"a\0b\0", replace).0, b"X\0");
-        let only = json!({"pattern":"a\\x00b","engine":"pcre2","multiline":true,
+        let only = json!({"patterns":["a\\x00b"],"engine":"pcre2","multiline":true,
                           "null_data":true,"only_matching":true});
         assert_eq!(run(b"a\0b\0", only).0, b"a\0b\0");
+    }
+
+    /// Each case is a pattern, its options and what ripgrep 14.1.1 prints.
+    fn check_pcre2<const N: usize>(data: &[u8], base: &Value, cases: [(&str, Value, &[u8]); N]) {
+        for (pattern, options, expected) in cases {
+            let mut config = base.clone();
+            config["patterns"] = json!([pattern]);
+            config["engine"] = json!("pcre2");
+            for (key, value) in options.as_object().unwrap() {
+                config[key] = value.clone();
+            }
+            assert_eq!(run(data, config).0, expected, "{pattern} {options}");
+        }
+    }
+
+    /// Under --crlf PCRE2 ends a line at a CR, at an LF or at both, and a line
+    /// that a lone LF ends keeps it while the line is selected.
+    #[test]
+    fn pcre2_reads_line_ends_under_crlf_as_ripgrep_does() {
+        let lines = b"ab\r\nb b\n\r\na\rb\nxb";
+        let cases = [
+            (
+                r"b\n",
+                json!({"line_numbers":true}),
+                b"2:b b\n4:a\rb\n".as_slice(),
+            ),
+            (
+                r"\n",
+                json!({"only_matching":true,"line_numbers":true}),
+                b"2:b b\n4:a\rb\n".as_slice(),
+            ),
+            (
+                r"b\z",
+                json!({"line_numbers":true}),
+                b"1:ab\r\n5:xb\r\n".as_slice(),
+            ),
+            (r"b\Z", json!({"count_only":true}), b"4\r\n".as_slice()),
+            (
+                r"b$",
+                json!({"only_matching":true,"line_numbers":true}),
+                b"1:b\r\n2:b\r\n4:b\r\n5:b\r\n".as_slice(),
+            ),
+            (
+                r"^b",
+                json!({"only_matching":true,"line_numbers":true}),
+                b"2:b\r\n4:b\r\n".as_slice(),
+            ),
+            (r"a\N", json!({"line_numbers":true}), b"1:ab\r\n".as_slice()),
+            (
+                r"",
+                json!({"line_regexp":true,"line_numbers":true}),
+                b"3:\r\n".as_slice(),
+            ),
+            (
+                r"\s",
+                json!({"only_matching":true,"line_numbers":true,"trim":true}),
+                b"2:\r\n4:\r\r\n".as_slice(),
+            ),
+            // Across lines a search that moves on steps over a CRLF whole,
+            // unless the pattern names a CR or an LF.
+            (
+                r"\sb",
+                json!({"multiline":true,"count_only":true}),
+                b"2\r\n".as_slice(),
+            ),
+            (
+                r"\nb",
+                json!({"multiline":true,"count_only":true}),
+                b"1\r\n".as_slice(),
+            ),
+            (
+                r"$",
+                json!({"multiline":true,"count_matches":true}),
+                b"7\r\n".as_slice(),
+            ),
+            (
+                r"",
+                json!({"multiline":true,"line_regexp":true,"line_numbers":true}),
+                b"3:\r\n".as_slice(),
+            ),
+        ];
+        check_pcre2(lines, &json!({"crlf":true}), cases);
+    }
+
+    /// The matches ripgrep 14.1.1 counts under -U --crlf, the same when the
+    /// first line is long enough for a search to look ahead.
+    #[test]
+    fn pcre2_steps_over_a_crlf_where_ripgrep_does() {
+        let counts = [
+            // An attempt counts from where it began, whatever `\K` lets go of.
+            (r"(?s:.)\K\s", 5),
+            (r"\s\K\sX", 1),
+            (r"\s\K\S", 1),
+            (r"\s\K\s", 4),
+            (r"\s\K\w b", 0),
+            (r"(?:\s\K|b)\s", 5),
+            (r"\r\K\n", 4),
+            // A set of all but one letter names none.
+            (r"\s\w", 1),
+            (r"\s[^\n]", 1),
+            (r"\s(?i)[^\n]", 1),
+            (r"\s(?=[^\n])", 1),
+            (r"\s[^\n\r]", 3),
+            (r"\s[^\nx]", 4),
+            (r"\s[\n]", 4),
+            // `^` and `.*` go from one line's start to the next.
+            (r"^\s*\n", 1),
+            (r"^.*\n", 0),
+            (r".*\n", 0),
+            (r".*?\n", 0),
+            (r".{0,}\n", 0),
+            (r"\N*\n", 0),
+            (r"(.*)\n", 0),
+            (r"(?=^)\s*\n", 1),
+            (r"(?:^\n|^\s)\w", 0),
+            (r"(?:^\s)+\n", 1),
+            (r"(?:^\s)?\n", 4),
+            (r"(|^)\s*\n", 3),
+            (r"(?!x)\s*\n", 3),
+            (r"(.*)\n\1", 4),
+            (r"(?<a>.*)\n\k<a>", 4),
+            (r"(?<a>.*)\n(?!(?P=a)x)", 4),
+            (r"(?<a>.*)(?<b>x)?\n(?!\k<b>)", 0),
+            (r"(?>.*)\n", 4),
+            (r"(?=.*)\n", 4),
+            (r".{0,5}\n", 4),
+            (r"(?s).*\n", 1),
+            // Unless one of two letters starts every match.
+            (r"^\n", 4),
+            (r"^\r?\n", 4),
+            (r"^\r*\n", 1),
+            (r"^[ \t]*\n", 0),
+            (r"^(?:\n|X)", 5),
+            (r"^(?:\n|X|b)", 2),
+            (r"(?i)^(?:\n|X)", 1),
+            (r"(?i:^\n|^X)", 1),
+            (r"^\n|^\w", 3),
+        ];
+        for first in [1, 5000] {
+            let text = format!("{}\r\nX\r\n\r\nb b\r\n", "a".repeat(first));
+            for (pattern, count) in counts {
+                let config = json!({"patterns":[pattern],"engine":"pcre2","crlf":true,
+                                    "multiline":true,"count_matches":true});
+                let printed = if count == 0 {
+                    String::new()
+                } else {
+                    format!("{count}\r\n")
+                };
+                let (out, _, _) = run(text.as_bytes(), config);
+                assert_eq!(out, printed.as_bytes(), "{pattern} after {first}");
+            }
+        }
+    }
+
+    #[test]
+    fn pcre2_searches_across_nul_records_and_ends_no_line_at_the_end() {
+        let cases = [
+            (
+                r"",
+                json!({"multiline":true,"null_data":true,"only_matching":true}),
+                b"".as_slice(),
+            ),
+            (
+                r"",
+                json!({"multiline":true,"null_data":true,"count_only":true}),
+                b"8\0".as_slice(),
+            ),
+            (
+                r"b",
+                json!({"multiline":true,"null_data":true,"only_matching":true}),
+                b"b\0b\0b\0".as_slice(),
+            ),
+            (
+                r"\n^",
+                json!({"multiline":true,"null_data":true,"count_matches":true}),
+                b"1\0".as_slice(),
+            ),
+        ];
+        check_pcre2(b"ab\0b\n\0\0b", &json!({}), cases);
+        let cases = [
+            (
+                r"\n^",
+                json!({"multiline":true,"count_only":true}),
+                b"2\n".as_slice(),
+            ),
+            (
+                r"^$",
+                json!({"multiline":true,"count_only":true}),
+                b"1\n".as_slice(),
+            ),
+        ];
+        check_pcre2(b"a\n\nb\n", &json!({}), cases);
+    }
+
+    #[test]
+    fn a_pattern_is_refused_in_ripgreps_words() {
+        let refused = |config: Value| {
+            let config = serde_json::to_vec(&config).unwrap();
+            open(&config).err().expect("a refusal").message
+        };
+        let look = "regex parse error:\n    (?:(?=a)\n       ^^^\n\
+                    error: look-around, including look-ahead and look-behind, is not supported";
+        assert_eq!(
+            refused(json!({"patterns":["(?=a"]})),
+            format!(
+                "{look}\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle \
+                 backreferences\nand look-around."
+            )
+        );
+        let rule = "~".repeat(79);
+        assert_eq!(
+            refused(json!({"patterns":["(?=a"],"engine":"auto"})),
+            format!(
+                "regex could not be compiled with either the default regex engine or with \
+                 PCRE2.\n\ndefault regex engine error:\n{rule}\n{look}\n{rule}\n\n\
+                 PCRE2 regex engine error:\n\
+                 PCRE2: error compiling pattern at offset 8: missing closing parenthesis"
+            )
+        );
     }
 
     #[test]
     fn pcre2_multiline_spans_lines() {
         let config =
-            json!({"pattern":"a\\nb","engine":"pcre2","multiline":true,"only_matching":true});
+            json!({"patterns":["a\\nb"],"engine":"pcre2","multiline":true,"only_matching":true});
         assert_eq!(run(b"xa\nb\n", config).0, b"a\nb\n");
     }
 
@@ -5107,7 +5390,7 @@ mod tests {
             data.extend_from_slice(format!("line {n} {word}\r\n").as_bytes());
         }
         data.extend_from_slice(b"last ERROR");
-        let config = json!({"pattern": r"ERROR\r\nline", "multiline": true, "crlf": true,
+        let config = json!({"patterns": [r"ERROR\r\nline"], "multiline": true, "crlf": true,
                             "line_numbers": true});
         let search = |size: Option<u64>| {
             let mut stream = super::Rg::new(&serde_json::to_vec(&config).unwrap()).unwrap();
@@ -5182,7 +5465,7 @@ mod tests {
         ]
         .concat();
         let config = serde_json::to_vec(&json!({
-            "pattern":"(needle)", "replace":"<$1>", "only_matching":true,
+            "patterns":["(needle)"], "replace":"<$1>", "only_matching":true,
             "crlf":true, "line_numbers":true, "byte_offsets":true, "column":true, "stats":true,
         }))
         .unwrap();
@@ -5227,7 +5510,7 @@ mod tests {
         let data = [b"a\r\n".repeat(32_768), b"needle\r\n".to_vec()].concat();
         let (out, tally, _) = run(
             &data,
-            json!({"pattern":"needle", "crlf":true, "line_numbers":true, "byte_offsets":true, "stats":true}),
+            json!({"patterns":["needle"], "crlf":true, "line_numbers":true, "byte_offsets":true, "stats":true}),
         );
         assert_eq!(out, b"32769:98304:needle\r\n");
         assert_eq!(tally["searched"], data.len());
@@ -5256,7 +5539,7 @@ mod tests {
                 let (out, tally, _) = run(
                     &data,
                     json!({
-                        "pattern":"needle", "fixed_string":true, "line_numbers":true,
+                        "patterns":["needle"], "fixed_string":true, "line_numbers":true,
                         "byte_offsets":true, "stats":true, "null_data":terminator == 0,
                         "ban_nul":false,
                     }),
@@ -5327,7 +5610,7 @@ mod tests {
                 0,
             ),
         ] {
-            config["pattern"] = json!("a");
+            config["patterns"] = json!(["a"]);
             config["stats"] = json!(true);
             let (out, tally, _) = run(data, config.clone());
             assert_eq!(out, expected, "{config}");
@@ -5342,7 +5625,7 @@ mod tests {
         let data = b"before\na1\nunused\nunused\nunused\na2\ntail\n".repeat(100);
         let (out, tally, _) = run(
             &data,
-            json!({"pattern":"a([12])$","replace":"<$1>","context_before":1,"context_after":1,"stats":true}),
+            json!({"patterns":["a([12])$"],"replace":"<$1>","context_before":1,"context_after":1,"stats":true}),
         );
         let group = b"before\n<1>\nunused\n--\nunused\n<2>\ntail\n";
         let expected = (0..100)
@@ -5359,7 +5642,7 @@ mod tests {
         let data = b"event=42 status=ok\n".repeat(10_000);
         let (out, tally, calls) = run(
             &data,
-            json!({"pattern":"event=[0-9]+.*status=fail", "count_only":true, "stats":true}),
+            json!({"patterns":["event=[0-9]+.*status=fail"], "count_only":true, "stats":true}),
         );
         assert!(out.is_empty());
         assert_eq!(tally["searched"], data.len());
@@ -5373,7 +5656,7 @@ mod tests {
         for pattern in ["a", "abcdef|a"] {
             let (out, tally, calls) = run(
                 &data,
-                json!({"pattern":pattern,"count_matches":true,"stats":true}),
+                json!({"patterns":[pattern],"count_matches":true,"stats":true}),
             );
             assert_eq!(out, b"65536\n", "{pattern}");
             assert_eq!(tally["matched_lines"], 1, "{pattern}");
@@ -5508,7 +5791,7 @@ mod tests {
             .flat_map(|n| [lines[n % 5], b"\n"].concat())
             .collect();
         let config = json!({
-            "pattern": ".*ERROR.*user=alice.*",
+            "patterns": [".*ERROR.*user=alice.*"],
             "line_regexp": true,
             "line_numbers": true,
         });
@@ -5567,7 +5850,8 @@ mod tests {
 
     #[test]
     fn multiline_stream_keeps_every_feed_while_busy() {
-        let mut stream = open(br#"{"pattern":"a\\n","multiline":true,"count_only":true}"#).unwrap();
+        let mut stream =
+            open(br#"{"patterns":["a\\n"],"multiline":true,"count_only":true}"#).unwrap();
         stream.begin(b"{}").unwrap();
         let data = b"a\nx\n".repeat(32768);
         let mut out = Vec::new();
@@ -5594,7 +5878,7 @@ mod tests {
         assert!(!std::mem::needs_drop::<super::Line>());
         assert!(!std::mem::needs_drop::<super::Region>());
         drop(input);
-        let (out, _, _) = run(b"fresh\n", json!({"pattern":"fresh"}));
+        let (out, _, _) = run(b"fresh\n", json!({"patterns":["fresh"]}));
         assert_eq!(out, b"fresh\n");
     }
 
@@ -5606,7 +5890,7 @@ mod tests {
         ] {
             let (out, _, _) = run(
                 b"abc\r",
-                json!({"pattern":"a","crlf":true,"max_columns":3,"max_columns_preview":preview}),
+                json!({"patterns":["a"],"crlf":true,"max_columns":3,"max_columns_preview":preview}),
             );
             assert_eq!(out, expected);
         }
@@ -5616,27 +5900,27 @@ mod tests {
     fn crlf_terminator_cr_selects_a_line_it_does_not_render() {
         for (config, expected) in [
             (
-                json!({"pattern":"\\r","crlf":true,"multiline":true,"line_numbers":true,"column":true}),
+                json!({"patterns":["\\r"],"crlf":true,"multiline":true,"line_numbers":true,"column":true}),
                 b"1:a\r\n2:b\r\n4:1:\rd\r\n".as_slice(),
             ),
             (
-                json!({"pattern":"\\r","crlf":true,"multiline":true,"only_matching":true}),
+                json!({"patterns":["\\r"],"crlf":true,"multiline":true,"only_matching":true}),
                 b"a\r\nb\r\n\r\r\n".as_slice(),
             ),
             (
-                json!({"pattern":"\\r","crlf":true,"multiline":true,"line_numbers":true,"replace":"X"}),
+                json!({"patterns":["\\r"],"crlf":true,"multiline":true,"line_numbers":true,"replace":"X"}),
                 b"1:a\r\n2:b\r\n4:Xd\r\n".as_slice(),
             ),
             (
-                json!({"pattern":"\\r","crlf":true,"multiline":true,"count_only":true}),
+                json!({"patterns":["\\r"],"crlf":true,"multiline":true,"count_only":true}),
                 b"3\r\n".as_slice(),
             ),
             (
-                json!({"pattern":"\\r","crlf":true,"multiline":true,"invert":true,"line_numbers":true}),
+                json!({"patterns":["\\r"],"crlf":true,"multiline":true,"invert":true,"line_numbers":true}),
                 b"3:c\n".as_slice(),
             ),
             (
-                json!({"pattern":"\\r","crlf":true,"multiline":true,"invert":true,"passthru":true,"line_numbers":true}),
+                json!({"patterns":["\\r"],"crlf":true,"multiline":true,"invert":true,"passthru":true,"line_numbers":true}),
                 b"1:a\r\n2:b\r\n3:c\n4-\rd\r\n".as_slice(),
             ),
         ] {
@@ -5648,19 +5932,19 @@ mod tests {
     fn crlf_keeps_an_unterminated_final_cr_as_content() {
         for (config, expected) in [
             (
-                json!({"pattern":"a","crlf":true,"line_numbers":true}),
+                json!({"patterns":["a"],"crlf":true,"line_numbers":true}),
                 b"2:a\r\r\n".as_slice(),
             ),
             (
-                json!({"pattern":"a$","crlf":true,"multiline":true,"line_numbers":true}),
+                json!({"patterns":["a$"],"crlf":true,"multiline":true,"line_numbers":true}),
                 b"2:a\r\r\n".as_slice(),
             ),
             (
-                json!({"pattern":"\\r","crlf":true,"multiline":true,"only_matching":true}),
+                json!({"patterns":["\\r"],"crlf":true,"multiline":true,"only_matching":true}),
                 b"x\r\n\r\r\n".as_slice(),
             ),
             (
-                json!({"pattern":"\\r","crlf":true,"multiline":true,"line_numbers":true,"column":true}),
+                json!({"patterns":["\\r"],"crlf":true,"multiline":true,"line_numbers":true,"column":true}),
                 b"1:x\r\n2:2:a\r\r\n".as_slice(),
             ),
         ] {
@@ -5672,7 +5956,7 @@ mod tests {
     fn adjacent_selected_lines_keep_one_context_group() {
         let (out, _, _) = run(
             b"x\na\na\n",
-            json!({"pattern":"a","line_numbers":true,"context_before":1,"context_after":1}),
+            json!({"patterns":["a"],"line_numbers":true,"context_before":1,"context_after":1}),
         );
         assert_eq!(out, b"1-x\n2:a\n3:a\n");
     }
@@ -5681,7 +5965,7 @@ mod tests {
     fn multiline_before_context_keeps_adjacent_regions_in_one_group() {
         let (out, _, _) = run(
             b"x\na\nb\na\nb\n",
-            json!({"pattern":"a\\nb","multiline":true,"line_numbers":true,"context_before":1,"context_after":1}),
+            json!({"patterns":["a\\nb"],"multiline":true,"line_numbers":true,"context_before":1,"context_after":1}),
         );
         assert_eq!(out, b"1-x\n2:a\n3:b\n4:a\n5:b\n");
     }
@@ -5690,7 +5974,7 @@ mod tests {
     fn multiline_inverted_selected_lines_keep_one_context_group() {
         let (out, _, _) = run(
             b"x\na\na\n",
-            json!({"pattern":"x\\n","multiline":true,"invert":true,"line_numbers":true,"context_before":1,"context_after":1}),
+            json!({"patterns":["x\\n"],"multiline":true,"invert":true,"line_numbers":true,"context_before":1,"context_after":1}),
         );
         assert_eq!(out, b"1-x\n2:a\n3:a\n");
     }
@@ -5699,7 +5983,7 @@ mod tests {
     fn multiline_match_limit_prints_final_after_context_once() {
         let (out, _, _) = run(
             b"a\na\nb\nb\n",
-            json!({"pattern":"a\\nb","multiline":true,"line_numbers":true,"max_count":1,"context_before":1,"context_after":1}),
+            json!({"patterns":["a\\nb"],"multiline":true,"line_numbers":true,"max_count":1,"context_before":1,"context_after":1}),
         );
         assert_eq!(out, b"1-a\n2:a\n3:b\n4-b\n");
     }
@@ -5708,7 +5992,7 @@ mod tests {
     fn inverted_multiline_match_limit_stops_before_passthru_context() {
         let (out, _, _) = run(
             b"x\na\nb\n",
-            json!({"pattern":"a\\nb","multiline":true,"invert":true,"passthru":true,"max_count":1}),
+            json!({"patterns":["a\\nb"],"multiline":true,"invert":true,"passthru":true,"max_count":1}),
         );
         assert_eq!(out, b"x\n");
     }
@@ -5717,7 +6001,7 @@ mod tests {
     fn inverted_multiline_match_limit_counts_all_selected_lines() {
         let (out, _, _) = run(
             b"x\ny\nz\na\nb\n",
-            json!({"pattern":"a\\nb","multiline":true,"invert":true,"passthru":true,"max_count":2}),
+            json!({"patterns":["a\\nb"],"multiline":true,"invert":true,"passthru":true,"max_count":2}),
         );
         assert_eq!(out, b"x\ny\n");
     }
@@ -5726,7 +6010,7 @@ mod tests {
     fn inverted_multiline_context_searches_each_line_for_submatches() {
         let (out, _, _) = run(
             b"a\nb\nx\na\nb\n",
-            json!({"pattern":"(?:a\\nb)|","multiline":true,"invert":true,"only_matching":true,"passthru":true}),
+            json!({"patterns":["(?:a\\nb)|"],"multiline":true,"invert":true,"only_matching":true,"passthru":true}),
         );
         assert_eq!(out, b"\n\n\n\n\n\n\n\n\n\n");
     }
@@ -5735,7 +6019,7 @@ mod tests {
     fn inverted_multiline_context_does_not_print_a_matched_terminator_twice() {
         let (out, _, _) = run(
             b"aa\nx\n",
-            json!({"pattern":"a\\n?","multiline":true,"invert":true,"only_matching":true,"passthru":true,"line_numbers":true}),
+            json!({"patterns":["a\\n?"],"multiline":true,"invert":true,"only_matching":true,"passthru":true,"line_numbers":true}),
         );
         assert_eq!(out, b"1-a\n1-a\n2:x\n");
     }
@@ -5744,12 +6028,12 @@ mod tests {
     fn multiline_match_limit_preserves_final_pending_region_context_replay() {
         let (out, _, _) = run(
             b"a\nb\nx\na\nb\n",
-            json!({"pattern":"a\\nb","multiline":true,"line_numbers":true,"max_count":1,"context_after":1}),
+            json!({"patterns":["a\\nb"],"multiline":true,"line_numbers":true,"max_count":1,"context_after":1}),
         );
         assert_eq!(out, b"1:a\n2:b\n3-x\n3-x\n");
         let (out, _, _) = run(
             b"a\nb\nx\na\nb\nx\na\nb\n",
-            json!({"pattern":"a\\nb","multiline":true,"line_numbers":true,"max_count":1,"context_after":1}),
+            json!({"patterns":["a\\nb"],"multiline":true,"line_numbers":true,"max_count":1,"context_after":1}),
         );
         assert_eq!(out, b"1:a\n2:b\n3-x\n");
     }
@@ -5758,7 +6042,7 @@ mod tests {
     fn multiline_after_context_keeps_later_selected_regions_whole() {
         let (out, metadata, _) = run(
             b"a\nb\nx\na\nb\n",
-            json!({"pattern":"a\\nb","multiline":true,"line_numbers":true,"max_count":1,"context_after":2,"stats":true}),
+            json!({"patterns":["a\\nb"],"multiline":true,"line_numbers":true,"max_count":1,"context_after":2,"stats":true}),
         );
         assert_eq!(out, b"1:a\n2:b\n3-x\n4:a\n5:b\n4-a\n");
         assert_eq!(metadata["matches"], 2);
@@ -5779,17 +6063,17 @@ mod tests {
         };
         for (config, expected) in [
             (
-                json!({"pattern":"open\\nshut","context_before":2}),
+                json!({"patterns":["open\\nshut"],"context_before":2}),
                 "10-line 10\n11-line 11\n12:open\n13:shut\n--\n\
                  28-line 28\n29-line 29\n30:open\n31:shut\n"
                     .to_owned(),
             ),
             (
-                json!({"pattern":"open(?s:.*)shut","invert":true,"context_before":2}),
+                json!({"patterns":["open(?s:.*)shut"],"invert":true,"context_before":2}),
                 lines(1, 11) + "--\n30-open\n31-shut\n" + &lines(32, 40),
             ),
             (
-                json!({"pattern":"open(?s:.*)shut","invert":true,"context_before":3,
+                json!({"patterns":["open(?s:.*)shut"],"invert":true,"context_before":3,
                        "context_after":1}),
                 lines(1, 11) + "12-open\n--\n29-line 29\n30-open\n31-shut\n" + &lines(32, 40),
             ),
@@ -5806,7 +6090,7 @@ mod tests {
     fn multiline_passthru_searches_to_the_end_when_limit_exceeds_matches() {
         let (out, _, _) = run(
             b"a\nb\nx\n",
-            json!({"pattern":"a\\nb","multiline":true,"passthru":true,"line_numbers":true,"max_count":2}),
+            json!({"patterns":["a\\nb"],"multiline":true,"passthru":true,"line_numbers":true,"max_count":2}),
         );
         assert_eq!(out, b"1:a\n2:b\n3-x\n");
     }
@@ -5816,7 +6100,7 @@ mod tests {
         let data = [b"a".repeat(100_000), b"\nx\n".to_vec()].concat();
         let (out, _, calls) = run(
             &data,
-            json!({"pattern":"a+\\n","multiline":true,"invert":true,"only_matching":true,"passthru":true}),
+            json!({"patterns":["a+\\n"],"multiline":true,"invert":true,"only_matching":true,"passthru":true}),
         );
         assert_eq!(out, data);
         assert!(calls > 10);
@@ -5826,7 +6110,7 @@ mod tests {
     fn replacement_locations_are_positions_in_the_replaced_bytes() {
         let (out, _, _) = run(
             "éx xx\n".as_bytes(),
-            json!({"pattern":"(?<letter>x)","replace":"<${letter}>","only_matching":true,"byte_offsets":true,"column":true,"line_numbers":true}),
+            json!({"patterns":["(?<letter>x)"],"replace":"<${letter}>","only_matching":true,"byte_offsets":true,"column":true,"line_numbers":true}),
         );
         assert_eq!(out, b"1:3:2:<x>\n1:7:6:<x>\n1:10:9:<x>\n");
     }
@@ -5838,14 +6122,14 @@ mod tests {
         for quiet in [false, true] {
             let (out, tally, _) = run(
                 &data,
-                json!({"pattern":pattern, "quiet":quiet, "line_regexp":true}),
+                json!({"patterns":[pattern], "quiet":quiet, "line_regexp":true}),
             );
             assert_eq!(out, if quiet { Vec::new() } else { data.clone() });
             assert_eq!(tally["selected"], true);
         }
         let (out, _, _) = run(
             &data,
-            json!({"pattern":pattern, "replace":"literal", "line_regexp":true}),
+            json!({"patterns":[pattern], "replace":"literal", "line_regexp":true}),
         );
         assert_eq!(out, b"literal\n");
         for mode in [
@@ -5856,7 +6140,7 @@ mod tests {
             "count_matches",
             "json",
         ] {
-            let mut config = json!({"pattern":pattern, "replace":"$1"});
+            let mut config = json!({"patterns":[pattern], "replace":"$1"});
             config[mode] = json!(true);
             assert!(
                 open(&serde_json::to_vec(&config).unwrap()).is_ok(),
@@ -5868,7 +6152,7 @@ mod tests {
     #[test]
     fn capture_replacement_reports_scratch_refusal_before_searching() {
         let config = serde_json::to_vec(&json!({
-            "pattern":"(a)".repeat(10_000), "replace":"$1",
+            "patterns":["(a)".repeat(10_000)], "replace":"$1",
         }))
         .unwrap();
         let error = open(&config).err().unwrap();
@@ -5883,7 +6167,7 @@ mod tests {
         let (out, _, _) = run(
             b"a ab\n",
             json!({
-                "pattern":"(?<first>a|ab)(?<optional>b)?",
+                "patterns":["(?<first>a|ab)(?<optional>b)?"],
                 "replace":"<$0|${first}|$2|${optional}>",
                 "only_matching":true,
             }),
@@ -5893,7 +6177,7 @@ mod tests {
 
     #[test]
     fn unterminated_final_empty_matches_select_without_a_submatch() {
-        let (out, metadata, _) = run(b"x", json!({"pattern":"$","only_matching":true}));
+        let (out, metadata, _) = run(b"x", json!({"patterns":["$"],"only_matching":true}));
         assert_eq!(out, b"x\n");
         assert_eq!(metadata["selected"], true);
     }
@@ -5902,7 +6186,7 @@ mod tests {
     fn empty_matches_use_byte_positions_and_skip_a_nonempty_matches_end() {
         let (out, _, _) = run(
             "ébx\n".as_bytes(),
-            json!({"pattern":"b*","only_matching":true,"byte_offsets":true}),
+            json!({"patterns":["b*"],"only_matching":true,"byte_offsets":true}),
         );
         assert_eq!(out, b"0:\n1:\n2:b\n4:\n");
     }
@@ -5911,7 +6195,7 @@ mod tests {
     fn multiline_adjacent_matches_share_a_json_region() {
         let (out, _, _) = run(
             b"a\na\nb\na\n",
-            json!({"pattern":"a\\n?","multiline":true,"json":true,"line_numbers":true}),
+            json!({"patterns":["a\\n?"],"multiline":true,"json":true,"line_numbers":true}),
         );
         let records: Vec<Value> = out
             .split(|&byte| byte == b'\n')
@@ -5930,7 +6214,7 @@ mod tests {
     fn multiline_counts_matches_inside_merged_regions() {
         let (out, _, _) = run(
             b"a\na\nb\na\n",
-            json!({"pattern":"a\\n?","multiline":true,"count_only":true}),
+            json!({"patterns":["a\\n?"],"multiline":true,"count_only":true}),
         );
         assert_eq!(out, b"3\n");
     }
@@ -5939,7 +6223,7 @@ mod tests {
     fn inverted_json_context_reports_real_regex_submatches() {
         let (out, _, _) = run(
             b"x\ny\n",
-            json!({"pattern":"x","json":true,"invert":true,"context_before":1,"line_numbers":true}),
+            json!({"patterns":["x"],"json":true,"invert":true,"context_before":1,"line_numbers":true}),
         );
         let first: Value =
             serde_json::from_slice(out.split(|&b| b == b'\n').next().unwrap()).unwrap();
@@ -5951,7 +6235,7 @@ mod tests {
     fn json_preserves_malformed_bytes() {
         let (out, _, _) = run(
             b"\xffx\n",
-            json!({"pattern":"x","json":true,"line_numbers":true,"ban_nul":false}),
+            json!({"patterns":["x"],"json":true,"line_numbers":true,"ban_nul":false}),
         );
         let record: Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(record["data"]["lines"]["bytes"], "/3gK");
@@ -6027,7 +6311,7 @@ mod tests {
         ] {
             for multiline in [false, true] {
                 let mut config = context.clone();
-                config["pattern"] = json!(if multiline { r"foo.*\n" } else { "foo" });
+                config["patterns"] = json!([if multiline { r"foo.*\n" } else { "foo" }]);
                 config["multiline"] = json!(multiline);
                 // Across lines the whole file is searched as one, read or not.
                 let read = if multiline { &mapped } else { &read };
@@ -6043,22 +6327,22 @@ mod tests {
     fn a_nul_ends_a_line_of_a_file_that_is_read_but_not_mapped() {
         for (config, mapped, read) in [
             (
-                json!({"pattern": "foo", "invert": true}),
+                json!({"patterns": ["foo"], "invert": true}),
                 String::new(),
                 found(2),
             ),
             (
-                json!({"pattern": "foo", "invert": true, "files_only": true}),
+                json!({"patterns": ["foo"], "invert": true, "files_only": true}),
                 String::new(),
                 "f\n".to_owned(),
             ),
             (
-                json!({"pattern": "bar", "invert": true, "count_only": true}),
+                json!({"patterns": ["bar"], "invert": true, "count_only": true}),
                 "1\n".to_owned(),
                 "2\n".to_owned(),
             ),
             (
-                json!({"pattern": "a . foo", "line_regexp": true, "count_only": true}),
+                json!({"patterns": ["a . foo"], "line_regexp": true, "count_only": true}),
                 "1\n".to_owned(),
                 String::new(),
             ),
@@ -6076,9 +6360,9 @@ mod tests {
 
     #[test]
     fn a_nul_past_the_first_read_hides_what_that_read_brings() {
-        let plain = json!({"pattern": "foo"});
-        let after = json!({"pattern": "foo", "context_after": 1});
-        let before = json!({"pattern": "foo", "context_before": 2});
+        let plain = json!({"patterns": ["foo"]});
+        let after = json!({"patterns": ["foo"], "context_after": 1});
+        let before = json!({"patterns": ["foo"], "context_before": 2});
         let ending = |tail: &[u8]| [&b"foo\n"[..], &filler(), tail].concat();
         let lone = [filler(), b"x\nbar\0\nfoo\n".to_vec()].concat();
         let own = [filler(), b"foo \0\n".to_vec()].concat();
@@ -6140,27 +6424,31 @@ mod tests {
         let warning = "WARNING: stopped searching binary file after match \
                        (found \"\\0\" byte around offset 72007)\n";
         for (config, out, matched) in [
-            (json!({"pattern": "foo"}), format!("foo\n{warning}"), true),
-            (json!({"pattern": "bar"}), String::new(), false),
             (
-                json!({"pattern": "foo", "count_only": true}),
+                json!({"patterns": ["foo"]}),
+                format!("foo\n{warning}"),
+                true,
+            ),
+            (json!({"patterns": ["bar"]}), String::new(), false),
+            (
+                json!({"patterns": ["foo"], "count_only": true}),
                 String::new(),
                 false,
             ),
             (
-                json!({"pattern": "foo", "files_only": true}),
+                json!({"patterns": ["foo"], "files_only": true}),
                 "f\n".to_owned(),
                 true,
             ),
             // Every match is counted for --stats, so the NUL is met; --json
             // counts none where the listing takes its place.
             (
-                json!({"pattern": "foo", "files_only": true, "stats": true}),
+                json!({"patterns": ["foo"], "files_only": true, "stats": true}),
                 String::new(),
                 false,
             ),
             (
-                json!({"pattern": "foo", "files_only": true, "json": true}),
+                json!({"patterns": ["foo"], "files_only": true, "json": true}),
                 "f\n".to_owned(),
                 true,
             ),
@@ -6185,7 +6473,7 @@ mod tests {
             (json!({"count_only": true, "invert": true}), "900\n"),
         ] {
             let mut config = config;
-            config["pattern"] = json!("foo");
+            config["patterns"] = json!(["foo"]);
             assert_eq!(
                 print_binary(&data, &config, "quit", "mapped"),
                 (out.to_owned(), !out.is_empty()),
@@ -6208,7 +6496,7 @@ mod tests {
         ] {
             for engine in ["default", "pcre2"] {
                 let config = json!({
-                    "pattern": pattern, "engine": engine, "multiline": true, "invert": true,
+                    "patterns": [pattern], "engine": engine, "multiline": true, "invert": true,
                 });
                 assert_eq!(
                     print_binary(data, &config, "convert", "mapped"),
@@ -6225,7 +6513,7 @@ mod tests {
             ("files_without_match", "f\n"),
         ] {
             let config =
-                json!({"pattern": r"foo\n", "multiline": true, "invert": true, option: true});
+                json!({"patterns": [r"foo\n"], "multiline": true, "invert": true, option: true});
             assert_eq!(
                 print_binary(data, &config, "convert", "mapped"),
                 (out.to_owned(), false),
@@ -6244,7 +6532,7 @@ mod tests {
             // The first match ends the search, the NUL behind it or in it.
             ("files_only", "f\n", ""),
         ] {
-            let config = json!({"pattern": r"foo.*\n", "multiline": true, option: true});
+            let config = json!({"patterns": [r"foo.*\n"], "multiline": true, option: true});
             for (data, out) in [(&ahead, first), (&lone, second)] {
                 assert_eq!(
                     print_binary(data, &config, "quit", "file"),
@@ -6281,14 +6569,14 @@ mod tests {
             // Across lines the whole file is one slice, read or not.
             (
                 plain,
-                json!({"pattern": r"foo 1\nx", "multiline": true}),
+                json!({"patterns": [r"foo 1\nx"], "multiline": true}),
                 19,
                 19,
             ),
         ] {
             let mut config = config;
-            if config["pattern"].is_null() {
-                config["pattern"] = json!("foo");
+            if config["patterns"].is_null() {
+                config["patterns"] = json!(["foo"]);
             }
             config["stats"] = json!(true);
             for (origin, want) in [("mapped", mapped), ("file", read)] {
@@ -6305,7 +6593,7 @@ mod tests {
                 for maximum in [0, 1, 2] {
                     let (out, _, _) = run(
                         data,
-                        json!({"pattern":"a","replace":"X","crlf":true,"max_columns":maximum,"max_columns_preview":preview}),
+                        json!({"patterns":["a"],"replace":"X","crlf":true,"max_columns":maximum,"max_columns_preview":preview}),
                     );
                     let expected = if data == b"a\r" {
                         if maximum == 1 {
@@ -6330,7 +6618,7 @@ mod tests {
     fn crlf_anchors_and_replacements_use_original_line_offsets() {
         let (out, _, _) = run(
             b"ax\r\nbx\n",
-            json!({"pattern":"x$","replace":"long","crlf":true,"line_numbers":true,"byte_offsets":true,"column":true}),
+            json!({"patterns":["x$"],"replace":"long","crlf":true,"line_numbers":true,"byte_offsets":true,"column":true}),
         );
         assert_eq!(out, b"1:2:0:along\r\n2:2:4:blong\r\n");
     }
@@ -6341,7 +6629,7 @@ mod tests {
             for vimgrep in [false, true] {
                 let (out, _, _) = run(
                     b"a\r\nb\r\n",
-                    json!({"pattern":"a\\r?\\nb","crlf":true,"multiline":true,"only_matching":true,"vimgrep":vimgrep,"max_columns":1,"max_columns_preview":preview}),
+                    json!({"patterns":["a\\r?\\nb"],"crlf":true,"multiline":true,"only_matching":true,"vimgrep":vimgrep,"max_columns":1,"max_columns_preview":preview}),
                 );
                 assert_eq!(out, b"a\r\nb\r\n", "preview={preview}, vimgrep={vimgrep}");
             }
@@ -6352,17 +6640,17 @@ mod tests {
     fn multiline_crlf_match_slices_preserve_offsets_and_record_content() {
         let (out, _, _) = run(
             b"xxa\r\nbb\r\n",
-            json!({"pattern":"a\\r?\\nb","crlf":true,"multiline":true,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true,"max_columns":1}),
+            json!({"patterns":["a\\r?\\nb"],"crlf":true,"multiline":true,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true,"max_columns":1}),
         );
         assert_eq!(out, b"1:3:2:a\r\n2:3:2:b\r\n");
         let (out, _, _) = run(
             b"a\r\nb\rc\r\n",
-            json!({"pattern":"a\\r?\\nb\\r","crlf":true,"multiline":true,"only_matching":true}),
+            json!({"patterns":["a\\r?\\nb\\r"],"crlf":true,"multiline":true,"only_matching":true}),
         );
         assert_eq!(out, b"a\r\nb\r\r\n");
         let (out, _, _) = run(
             b"a\r\nb\r\0",
-            json!({"pattern":"a\\r?\\nb\\r","crlf":true,"multiline":true,"only_matching":true,"null_data":true,"ban_nul":false}),
+            json!({"patterns":["a\\r?\\nb\\r"],"crlf":true,"multiline":true,"only_matching":true,"null_data":true,"ban_nul":false}),
         );
         assert_eq!(out, b"a\r\nb\r\0");
     }
@@ -6372,14 +6660,14 @@ mod tests {
         let data = b"\x0bbefore\n\t\x0balpha\n\x0c\x0bafter\n";
         let (out, _, _) = run(
             data,
-            json!({"pattern":"alpha","trim":true,"line_numbers":true,"column":true,"byte_offsets":true,"context_before":1,"context_after":1}),
+            json!({"patterns":["alpha"],"trim":true,"line_numbers":true,"column":true,"byte_offsets":true,"context_before":1,"context_after":1}),
         );
         assert_eq!(out, b"1-0-before\n2:3:8:alpha\n3-16-after\n");
-        let (out, _, _) = run(b"\x0balpha\n", json!({"pattern":"alpha"}));
+        let (out, _, _) = run(b"\x0balpha\n", json!({"patterns":["alpha"]}));
         assert_eq!(out, b"\x0balpha\n");
         let (out, _, _) = run(
             b"\x0balpha\0",
-            json!({"pattern":"alpha","trim":true,"null_data":true,"ban_nul":false}),
+            json!({"patterns":["alpha"],"trim":true,"null_data":true,"ban_nul":false}),
         );
         assert_eq!(out, b"alpha\0");
     }
@@ -6389,7 +6677,7 @@ mod tests {
         for replace in [None, Some("$1")] {
             let (out, _, _) = run(
                 b"\x0balpha\n",
-                json!({"pattern":"(\\valpha)","replace":replace,"trim":true,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}),
+                json!({"patterns":["(\\valpha)"],"replace":replace,"trim":true,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}),
             );
             assert_eq!(out, b"1:1:0:alpha\n", "replace={replace:?}");
         }
@@ -6407,7 +6695,7 @@ mod tests {
         ] {
             let (out, _, _) = run(
                 data,
-                json!({"pattern":"a\\r?\\nb","replace":replacement,"crlf":true,"multiline":true}),
+                json!({"patterns":["a\\r?\\nb"],"replace":replacement,"crlf":true,"multiline":true}),
             );
             assert_eq!(out, expected, "{data:?}, replace={replacement:?}");
         }
@@ -6424,7 +6712,7 @@ mod tests {
             ] {
                 let (out, _, _) = run(
                     data,
-                    json!({"pattern":"a\\r?\\nb","replace":replacement,"crlf":true,"multiline":true,"only_matching":true,"vimgrep":vimgrep}),
+                    json!({"patterns":["a\\r?\\nb"],"replace":replacement,"crlf":true,"multiline":true,"only_matching":true,"vimgrep":vimgrep}),
                 );
                 assert_eq!(
                     out, expected,
@@ -6439,7 +6727,7 @@ mod tests {
         ] {
             let (out, _, _) = run(
                 data,
-                json!({"pattern":"a\\r?\\nb","replace":replacement,"crlf":true,"multiline":true,"vimgrep":true}),
+                json!({"patterns":["a\\r?\\nb"],"replace":replacement,"crlf":true,"multiline":true,"vimgrep":true}),
             );
             assert_eq!(out, expected, "{data:?}, replace={replacement:?}");
         }
@@ -6449,7 +6737,7 @@ mod tests {
     fn multiline_crlf_replacement_limits_measure_rendered_records() {
         for preview in [false, true] {
             for (data, maximum) in [(b"a\r\nb\r\n".as_slice(), 3), (b"a\nb\n".as_slice(), 2)] {
-                let config = json!({"pattern":"a\\r?\\nb","replace":"X","crlf":true,"multiline":true,"max_columns":maximum,"max_columns_preview":preview});
+                let config = json!({"patterns":["a\\r?\\nb"],"replace":"X","crlf":true,"multiline":true,"max_columns":maximum,"max_columns_preview":preview});
                 let (out, _, _) = run(data, config.clone());
                 assert_eq!(out, b"X\r\n", "{data:?}, M={maximum}, preview={preview}");
                 let mut limited = config;
@@ -6471,7 +6759,7 @@ mod tests {
         for (maximum, preview, expected) in [(3, false, b"2"), (1, true, b"1")] {
             let (out, _, _) = run(
                 b"a\r\nba\r\nb\r\n",
-                json!({"pattern":"a\\r?\\nb","replace":"X","crlf":true,"multiline":true,"max_columns":maximum,"max_columns_preview":preview}),
+                json!({"patterns":["a\\r?\\nb"],"replace":"X","crlf":true,"multiline":true,"max_columns":maximum,"max_columns_preview":preview}),
             );
             let counts = out
                 .iter()
@@ -6489,7 +6777,7 @@ mod tests {
             for replacement in ["X\r", "X\r\nY"] {
                 let (out, _, _) = run(
                     b"a\r\nb\0",
-                    json!({"pattern":"a\\r?\\nb","replace":replacement,"crlf":true,"multiline":true,"null_data":true,"ban_nul":false,"only_matching":only_matching}),
+                    json!({"patterns":["a\\r?\\nb"],"replace":replacement,"crlf":true,"multiline":true,"null_data":true,"ban_nul":false,"only_matching":only_matching}),
                 );
                 assert_eq!(out, [replacement.as_bytes(), b"\0"].concat());
             }
@@ -6501,7 +6789,7 @@ mod tests {
                     let data = b"a\r\nb\r\0";
                     let (out, _, _) = run(
                         data,
-                        json!({"pattern":pattern,"replace":replace,"crlf":true,"multiline":multiline,"null_data":true,"ban_nul":false,"vimgrep":vimgrep}),
+                        json!({"patterns":[pattern],"replace":replace,"crlf":true,"multiline":multiline,"null_data":true,"ban_nul":false,"vimgrep":vimgrep}),
                     );
                     let expected = if replace.is_none() {
                         data.as_slice()
@@ -6523,7 +6811,7 @@ mod tests {
     fn capture_references_follow_the_upstream_ascii_grammar() {
         let (out, _, _) = run(
             b"a\n",
-            json!({"pattern":"(?<x>a)","replace":"${x}-$x-$1x-${x-y}-${4294967296}-$$"}),
+            json!({"patterns":["(?<x>a)"],"replace":"${x}-$x-$1x-${x-y}-${4294967296}-$$"}),
         );
         assert_eq!(out, b"a-a--${x-y}--$\n");
     }
@@ -6532,7 +6820,7 @@ mod tests {
     fn preview_counts_graphemes_and_preserves_original_bytes() {
         let (out, _, _) = run(
             "e\u{301}xyz\n".as_bytes(),
-            json!({"pattern":".","max_columns":1,"max_columns_preview":true}),
+            json!({"patterns":["."],"max_columns":1,"max_columns_preview":true}),
         );
         assert_eq!(out, "e\u{301} [... omitted end of long line]\n".as_bytes());
     }
@@ -6540,10 +6828,10 @@ mod tests {
     #[test]
     fn long_capture_expansion_and_json_each_need_several_drains() {
         let data = [b"a".repeat(100_000), b"\n".to_vec()].concat();
-        let (out, _, calls) = run(&data, json!({"pattern":"(a+)","replace":"$1$1"}));
+        let (out, _, calls) = run(&data, json!({"patterns":["(a+)"],"replace":"$1$1"}));
         assert_eq!(out.len(), 200_001);
         assert!(calls > 10);
-        let (out, _, calls) = run(&data, json!({"pattern":"a+","json":true}));
+        let (out, _, calls) = run(&data, json!({"patterns":["a+"],"json":true}));
         let record: Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(
             record["data"]["lines"]["text"].as_str().unwrap().len(),
@@ -6556,7 +6844,7 @@ mod tests {
     fn multiline_replacement_line_numbers_follow_the_rendered_prefix() {
         let (out, _, _) = run(
             b"a\na\n",
-            json!({"pattern":"a\\n?","replace":"Q\nR\nS","multiline":true,"only_matching":true,"column":true,"line_numbers":true,"byte_offsets":true}),
+            json!({"patterns":["a\\n?"],"replace":"Q\nR\nS","multiline":true,"only_matching":true,"column":true,"line_numbers":true,"byte_offsets":true}),
         );
         assert_eq!(
             out,
@@ -6588,7 +6876,7 @@ mod tests {
             ),
             (b"axb\naxb\n", "xb\\n", json!({"replace":"\n"}), b""),
         ] {
-            let mut config = json!({"pattern":pattern,"multiline":true,"only_matching":true});
+            let mut config = json!({"patterns":[pattern],"multiline":true,"only_matching":true});
             let more = extra.as_object().unwrap().clone();
             config.as_object_mut().unwrap().extend(more);
             let (out, metadata, _) = run(data, config);
@@ -6646,7 +6934,7 @@ mod tests {
             (" +", numbered, b"1:\n1:\n2:\n2:\n"),
         ] {
             let mut config = json!({
-                "pattern":pattern,"multiline":true,"only_matching":true,"trim":true
+                "patterns":[pattern],"multiline":true,"only_matching":true,"trim":true
             });
             let more = extra.as_object().unwrap().clone();
             config.as_object_mut().unwrap().extend(more);
@@ -6660,7 +6948,7 @@ mod tests {
         }
         let (out, _, _) = run(
             lines,
-            json!({"pattern":"\\s+","only_matching":true,"trim":true}),
+            json!({"patterns":["\\s+"],"only_matching":true,"trim":true}),
         );
         assert_eq!(out, b"\n\n\n\n\n");
     }
@@ -6676,7 +6964,7 @@ mod tests {
             (json!({"replace":" "}), b" \n \n \n \n \n \n \n"),
         ] {
             let mut config = json!({
-                "pattern":"\\s","multiline":true,"only_matching":true,"trim":true
+                "patterns":["\\s"],"multiline":true,"only_matching":true,"trim":true
             });
             let more = extra.as_object().unwrap().clone();
             config.as_object_mut().unwrap().extend(more);
@@ -6688,7 +6976,7 @@ mod tests {
 
     #[test]
     fn a_multiline_search_kept_across_inputs_finds_each_ones_own_matches() {
-        let config = json!({"pattern":"a\\nb","multiline":true,"line_numbers":true});
+        let config = json!({"patterns":["a\\nb"],"multiline":true,"line_numbers":true});
         let mut stream = open(&serde_json::to_vec(&config).unwrap()).unwrap();
         let mut out = Vec::new();
         for data in [
@@ -6719,7 +7007,7 @@ mod tests {
         ] {
             let (out, tally, _) = run(
                 data,
-                json!({"pattern":pattern,"multiline":true,"null_data":true,"ban_nul":false}),
+                json!({"patterns":[pattern],"multiline":true,"null_data":true,"ban_nul":false}),
             );
             assert_eq!(out, expected, "{pattern:?} on {data:?}");
             assert_eq!(tally["selected"], selected, "{pattern:?} on {data:?}");
@@ -6763,7 +7051,7 @@ mod tests {
             for (counts_matches, expected) in [(false, count), (true, matches)] {
                 let (out, tally, _) = run(
                     data,
-                    json!({"pattern":pattern,"multiline":true,"null_data":true,"ban_nul":false,
+                    json!({"patterns":[pattern],"multiline":true,"null_data":true,"ban_nul":false,
                         "count_only":!counts_matches,"count_matches":counts_matches}),
                 );
                 assert_eq!(
@@ -6780,7 +7068,7 @@ mod tests {
         for counts_matches in [false, true] {
             let (out, tally, _) = run(
                 b"b\0x\0",
-                json!({"pattern":"a$","multiline":true,"null_data":true,"ban_nul":false,
+                json!({"patterns":["a$"],"multiline":true,"null_data":true,"ban_nul":false,
                     "invert":true,"count_only":!counts_matches,"count_matches":counts_matches}),
             );
             assert_eq!(out, b"2\0");
@@ -6791,27 +7079,27 @@ mod tests {
     #[test]
     fn null_record_empty_matches_use_ordinary_rendering_and_selection() {
         for (data, config, expected, selected) in [
-            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true}"#).unwrap(), vec![0, 0], true),
-            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}"#).unwrap(), vec![49, 58, 49, 58, 48, 58, 0, 49, 58, 50, 58, 49, 58, 0], true),
-            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"vimgrep":true,"line_numbers":true,"column":true}"#).unwrap(), vec![49, 58, 49, 58, 97, 10, 0, 49, 58, 50, 58, 97, 10, 0], true),
-            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"count_only":true}"#).unwrap(), vec![49, 0], true),
-            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"count_matches":true}"#).unwrap(), vec![50, 0], true),
-            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false}"#).unwrap(), vec![97, 10, 0], true),
-            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"quiet":true}"#).unwrap(), vec![], true),
-            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true}"#).unwrap(), vec![0, 0, 0], true),
-            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}"#).unwrap(), vec![49, 58, 49, 58, 48, 58, 0, 49, 58, 50, 58, 49, 58, 0, 49, 58, 51, 58, 50, 58, 0], true),
-            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"vimgrep":true,"line_numbers":true,"column":true}"#).unwrap(), vec![49, 58, 49, 58, 97, 10, 0, 49, 58, 50, 58, 97, 10, 0, 49, 58, 51, 58, 97, 10, 0], true),
-            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"count_only":true}"#).unwrap(), vec![49, 0], true),
-            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"count_matches":true}"#).unwrap(), vec![51, 0], true),
-            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false}"#).unwrap(), vec![97, 10, 0], true),
-            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"quiet":true}"#).unwrap(), vec![], true),
-            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true}"#).unwrap(), vec![97, 0], true),
-            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}"#).unwrap(), vec![49, 58, 48, 58, 97, 0], true),
-            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"vimgrep":true,"line_numbers":true,"column":true}"#).unwrap(), vec![49, 58, 97, 0], true),
-            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"count_only":true}"#).unwrap(), vec![49, 0], true),
-            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"count_matches":true}"#).unwrap(), vec![48, 0], true),
-            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false}"#).unwrap(), vec![97, 0], true),
-            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"quiet":true}"#).unwrap(), vec![], true),
+            (vec![97, 10], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"only_matching":true}"#).unwrap(), vec![0, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}"#).unwrap(), vec![49, 58, 49, 58, 48, 58, 0, 49, 58, 50, 58, 49, 58, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"vimgrep":true,"line_numbers":true,"column":true}"#).unwrap(), vec![49, 58, 49, 58, 97, 10, 0, 49, 58, 50, 58, 97, 10, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"count_only":true}"#).unwrap(), vec![49, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"count_matches":true}"#).unwrap(), vec![50, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false}"#).unwrap(), vec![97, 10, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"quiet":true}"#).unwrap(), vec![], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"only_matching":true}"#).unwrap(), vec![0, 0, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}"#).unwrap(), vec![49, 58, 49, 58, 48, 58, 0, 49, 58, 50, 58, 49, 58, 0, 49, 58, 51, 58, 50, 58, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"vimgrep":true,"line_numbers":true,"column":true}"#).unwrap(), vec![49, 58, 49, 58, 97, 10, 0, 49, 58, 50, 58, 97, 10, 0, 49, 58, 51, 58, 97, 10, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"count_only":true}"#).unwrap(), vec![49, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"count_matches":true}"#).unwrap(), vec![51, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false}"#).unwrap(), vec![97, 10, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"patterns":["^|$"],"multiline":true,"null_data":true,"ban_nul":false,"quiet":true}"#).unwrap(), vec![], true),
+            (vec![97], serde_json::from_str(r#"{"patterns":["$"],"multiline":true,"null_data":true,"ban_nul":false,"only_matching":true}"#).unwrap(), vec![97, 0], true),
+            (vec![97], serde_json::from_str(r#"{"patterns":["$"],"multiline":true,"null_data":true,"ban_nul":false,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}"#).unwrap(), vec![49, 58, 48, 58, 97, 0], true),
+            (vec![97], serde_json::from_str(r#"{"patterns":["$"],"multiline":true,"null_data":true,"ban_nul":false,"vimgrep":true,"line_numbers":true,"column":true}"#).unwrap(), vec![49, 58, 97, 0], true),
+            (vec![97], serde_json::from_str(r#"{"patterns":["$"],"multiline":true,"null_data":true,"ban_nul":false,"count_only":true}"#).unwrap(), vec![49, 0], true),
+            (vec![97], serde_json::from_str(r#"{"patterns":["$"],"multiline":true,"null_data":true,"ban_nul":false,"count_matches":true}"#).unwrap(), vec![48, 0], true),
+            (vec![97], serde_json::from_str(r#"{"patterns":["$"],"multiline":true,"null_data":true,"ban_nul":false}"#).unwrap(), vec![97, 0], true),
+            (vec![97], serde_json::from_str(r#"{"patterns":["$"],"multiline":true,"null_data":true,"ban_nul":false,"quiet":true}"#).unwrap(), vec![], true),
         ] {
             let (out, tally, _) = run(&data, config);
             assert_eq!(out, expected);

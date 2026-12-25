@@ -82,3 +82,14 @@ async def test_early_reader_exit_releases_a_blocked_writer():
     await source.aclose()
     with pytest.raises(PipeClosed):
         await asyncio.wait_for(writing, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_relay_refuses_a_write_nobody_reads_any_more():
+    pipe, onward = BytePipe(), BytePipe()
+    pipe.unread = lambda: onward.closed_reader
+    await pipe.write(b"read")
+    onward.close_reader()
+    with pytest.raises(PipeClosed):
+        await pipe.write(b"refused")
+    assert pipe.closed_reader

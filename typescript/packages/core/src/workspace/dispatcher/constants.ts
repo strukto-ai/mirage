@@ -165,6 +165,17 @@ export const COPY_OPS = callNames(VFS_CALLS, { effects: [Effect.COPY] })
 // write, and on the mount that serves the path.
 export const DESTINATION_OPS: ReadonlySet<string> = new Set(['rename', ...COPY_OPS])
 
+// Ops that open what a name leads to, through a descriptor's own name
+// (`/dev/stderr`) to what the descriptor has open.
+export const OPENING_OPS: ReadonlySet<string> = new Set([
+  'read',
+  'write',
+  'append',
+  'pwrite',
+  'truncate',
+  'stat',
+])
+
 // Ops that take a name, and every name below it, from the file there: a
 // redirect writing that file follows a rename and loses it to a removal.
 export const UNLINKING_OPS = callNames(VFS_CALLS, { effects: [Effect.REMOVE, Effect.RENAME] })

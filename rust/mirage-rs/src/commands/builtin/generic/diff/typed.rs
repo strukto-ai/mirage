@@ -60,7 +60,7 @@ pub(super) fn patterns(typed: &[String], utf8: bool) -> Result<Vec<Regex>, Strea
             };
             Regex::compile(std::slice::from_ref(&raw), &options)
                 .map(|compiled| compiled.regex)
-                .map_err(|why| refusal(&[b"diff: ", &raw, b": ", why.as_bytes()]))
+                .map_err(|why| refusal(&[b"diff: ", &raw, b": ", &why.words(&[])]))
         })
         .collect()
 }

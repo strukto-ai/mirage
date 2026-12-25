@@ -8,12 +8,14 @@
 // Compile error texts from PCRE2 10.43 and 10.46 (BSD-3-Clause WITH
 // PCRE2-exception; see licenses/third_party/pcre2.txt).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 
-use regex_syntax::hir::{Hir, HirKind, Look, Repetition};
+use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 
 use super::charset::{
-    self, ASCII_DIGIT, ASCII_SPACE, ASCII_WORD, CharSet, NEWLINE_SEQUENCE, PCRE_HSPACE, PCRE_VSPACE,
+    self, ASCII_DIGIT, ASCII_SPACE, ASCII_WORD, CharSet, NEWLINE_SEQUENCE, PCRE_HSPACE,
+    PCRE_VSPACE, Property,
 };
 
 const MISSING_PAREN: &str = "missing closing parenthesis";
@@ -126,8 +128,13 @@ pub(crate) struct Translated {
     /// `\G` ties a match to where the search began, so it cannot begin at a
     /// match of `hir`.
     pub(crate) tied: bool,
-    /// Whether a match can hold a NUL.
-    pub(crate) nul: bool,
+    /// A match could start inside a CRLF, which a search that moves on steps
+    /// over whole. PCRE2 does so in CRLF mode, except for a pattern that names
+    /// a CR or an LF and is tried elsewhere than where lines start.
+    pub(crate) whole_crlf: bool,
+    /// A `\K` is in the pattern, so a match can start past where its attempt
+    /// began.
+    pub(crate) keeps: bool,
     /// The groups the pattern numbers, and the number of each named one.
     pub(crate) groups: usize,
     pub(crate) names: Vec<(String, usize)>,
@@ -241,6 +248,31 @@ impl Frame {
     }
 }
 
+/// What every way through a piece starts with.
+#[derive(Clone, PartialEq, Eq)]
+enum First {
+    /// Nothing yet: the piece opens or closes a group.
+    Nothing,
+    /// A `.`, which a `*` makes a line's start.
+    Dot,
+    /// Where a line starts: at `^`, or at `.*`, with the groups around those.
+    Line(Vec<usize>),
+    Other,
+}
+
+impl First {
+    /// What either of two branches starts with.
+    fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Line(mut groups), Self::Line(more)) => {
+                groups.extend(more);
+                Self::Line(groups)
+            }
+            _ => Self::Other,
+        }
+    }
+}
+
 /// One emitted item: its fancy-regex text, its regular approximation, and
 /// what it adds to `Translated::hir`.
 #[derive(Clone)]
@@ -248,6 +280,7 @@ struct Piece {
     text: String,
     regular: String,
     hir: Hir,
+    first: First,
 }
 
 impl Piece {
@@ -256,12 +289,17 @@ impl Piece {
             text: text.into(),
             regular: regular.into(),
             hir,
+            first: First::Other,
         }
     }
 
     /// A group's opener or closer, or the bar between two alternatives.
     fn mark(text: impl Into<String>, regular: impl Into<String>) -> Self {
-        Self::new(text, regular, Hir::empty())
+        Self::new(text, regular, Hir::empty()).starting(First::Nothing)
+    }
+
+    fn starting(self, first: First) -> Self {
+        Self { first, ..self }
     }
 
     fn assertion(text: impl Into<String>, hir: Hir) -> Self {
@@ -270,20 +308,50 @@ impl Piece {
 }
 
 const BAR: &str = "|";
+/// What matches nowhere.
+const NEVER: &str = "(*FAIL)";
+
+/// An empty choice, which keeps fancy-regex 0.20.0 from rewriting a pattern it
+/// `misreads`.
+const APART: &str = "(?:|)";
+
+/// Whether fancy-regex 0.20.0 takes `X+Y?X+` for `X+(?:YX+)?`, which a single
+/// X matches: `next` is the second `X+`.
+fn misreads(branch: &[Hir], next: &Hir) -> bool {
+    let [.., first, optional] = branch else {
+        return false;
+    };
+    let repeats = |hir: &Hir, least: u32| match hir.kind() {
+        HirKind::Repetition(each) => each.min == least,
+        _ => false,
+    };
+    repeats(next, 1) && repeats(optional, 0) && first == next
+}
 
 fn join(pieces: impl IntoIterator<Item = Piece>) -> Piece {
     let mut out = Piece::mark("", "");
     let mut branches = vec![Vec::new()];
+    let mut firsts = vec![First::Nothing];
     for piece in pieces {
+        let branch = branches.last_mut().expect("a branch");
+        if misreads(branch, &piece.hir) {
+            out.text.push_str(APART);
+        }
         out.text.push_str(&piece.text);
         out.regular.push_str(&piece.regular);
         if piece.text == BAR {
             branches.push(Vec::new());
-        } else {
-            branches.last_mut().expect("a branch").push(piece.hir);
+            firsts.push(First::Nothing);
+            continue;
+        }
+        branch.push(piece.hir);
+        let first = firsts.last_mut().expect("a branch");
+        if *first == First::Nothing {
+            *first = piece.first;
         }
     }
     out.hir = Hir::alternation(branches.into_iter().map(Hir::concat).collect());
+    out.first = firsts.into_iter().reduce(First::or).expect("a branch");
     out
 }
 
@@ -354,11 +422,12 @@ struct Translator {
     bodies: Vec<(usize, Hir)>,
     exact: bool,
     tied: bool,
+    keeps: bool,
     /// The whole pattern folds outside the translation: sets still fold
     /// before they are negated, literals stay as written.
     folded: bool,
-    /// An emitted atom can match a NUL.
-    nul: Cell<bool>,
+    /// The pattern names a CR or an LF, by itself or in a set.
+    names_newline: bool,
     /// The wide sets spelled out so far, which a list of patterns repeats.
     wide: RefCell<Vec<(CharSet, Piece)>>,
 }
@@ -393,6 +462,15 @@ const HEX: &str = "0123456789abcdefABCDEF";
 
 /// `$` without `m`, and `\Z`.
 const LAST_END: &str = "(?=\\n?\\z)";
+const LAST_END_CRLF: &str = "(?=(?:\\r\\n?|\\n)?\\z)";
+/// `^` and `$` under `m`: no line starts where the subject ends. In CRLF mode
+/// a `\r` and a `\n` each end a line, so both hold between the two of a CRLF.
+const LINE_START: &str = "(?:^|(?<=\\n)(?!\\z))";
+const LINE_START_CRLF: &str = "(?:^|(?<=[\\r\\n])(?!\\z))";
+const LINE_END: &str = "(?=\\n|\\z)";
+const LINE_END_CRLF: &str = "(?=[\\r\\n]|\\z)";
+/// Not inside a CRLF, unless the search began there.
+const OUTSIDE_CRLF: &str = "(?!(?<=\\r)(?!\\G)\\n)";
 
 fn parse_number(digits: &[char], radix: u32) -> u64 {
     digits.iter().fold(0u64, |acc, ch| {
@@ -429,8 +507,9 @@ impl Translator {
             bodies: Vec::new(),
             exact: true,
             tied: false,
+            keeps: false,
             folded: false,
-            nul: Cell::new(false),
+            names_newline: false,
             wide: RefCell::default(),
         }
     }
@@ -486,18 +565,39 @@ impl Translator {
         if self.size >= LARGEST {
             return Err(self.fail(TOO_LARGE, Some(self.src.len())));
         }
-        let joined = join(self.out);
+        let joined = join(std::mem::take(&mut self.out));
+        let whole_crlf = self.mode.crlf
+            && starts_at_newline(&joined.hir)
+            && (!self.names_newline || self.goes_by_line(&joined));
+        // `Look::StartLF` holds after a `\n` that ends the subject too.
+        let exact = self.exact
+            && !whole_crlf
+            && !at_edge(&joined.hir, true, |part| {
+                matches!(part.kind(), HirKind::Look(Look::StartLF))
+            });
         Ok(Translated {
             source: joined.text,
             fold: false,
             regular: joined.regular,
+            exact,
             hir: joined.hir,
-            exact: self.exact,
             tied: self.tied,
-            nul: self.nul.get(),
+            whole_crlf,
+            keeps: self.keeps,
             groups: self.groups,
             names: self.names,
         })
+    }
+
+    /// Whether PCRE2 tries the pattern only where lines start: every way
+    /// through it starts with `^`, or with a `.*` that no back-reference
+    /// repeats, and it cannot look for one of two letters instead.
+    fn goes_by_line(&self, whole: &Piece) -> bool {
+        let First::Line(groups) = &whole.first else {
+            return false;
+        };
+        let repeated = |(number, _): &(usize, usize)| groups.contains(number);
+        !self.backrefs.iter().any(repeated) && !few_starts(&whole.hir, self.folded)
     }
 
     fn skip_space(&mut self) {
@@ -553,37 +653,33 @@ impl Translator {
             '\\' => self.escape(),
             '.' => {
                 self.pos += 1;
-                let ends = if self.mode.crlf {
-                    CharSet::chars(&[0x0A, 0x0D])
+                let (cs, first) = if self.flags.s {
+                    (charset::all(), First::Other)
                 } else {
-                    CharSet::chars(&[0x0A])
+                    (self.within_line(), First::Dot)
                 };
-                let cs = if self.flags.s {
-                    charset::all()
-                } else {
-                    charset::all().minus(&ends)
-                };
-                let piece = self.class_piece(&cs);
+                let piece = self.class_piece(&cs).starting(first);
                 self.atom(piece, (1, Some(1)), Item::Type, 1);
                 Ok(())
             }
             '^' => {
                 self.pos += 1;
                 let (text, look) = match (self.flags.m, self.mode.crlf) {
-                    (false, _) => ("^".to_string(), Look::Start),
-                    (true, true) => (line_start(true, true), Look::StartCRLF),
-                    (true, false) => (line_start(true, false), Look::StartLF),
+                    (false, _) => ("^", Some(Look::Start)),
+                    (true, true) => (LINE_START_CRLF, None),
+                    (true, false) => (LINE_START, Some(Look::StartLF)),
                 };
-                self.assertion(text, Some(look));
+                self.assertion(text, look);
+                let piece = self.out.last_mut().expect("the assertion");
+                piece.first = First::Line(Vec::new());
                 Ok(())
             }
             '$' => {
                 self.pos += 1;
                 let (text, look) = match (self.flags.m, self.mode.crlf) {
-                    (true, true) => (line_end(true, true), Some(Look::EndCRLF)),
-                    (true, false) => (line_end(true, false), Some(Look::EndLF)),
-                    (false, true) => ("(?=(?:\\r\\n?|\\n)?\\z)".to_string(), None),
-                    (false, false) => (LAST_END.to_string(), self.last_end()),
+                    (true, true) => (LINE_END_CRLF, None),
+                    (true, false) => (LINE_END, Some(Look::EndLF)),
+                    (false, _) => self.last_end(),
                 };
                 self.assertion(text, look);
                 Ok(())
@@ -615,13 +711,13 @@ impl Translator {
     }
 
     fn literals(&mut self, run: usize) {
-        let mut piece = Piece::mark("", "");
+        let mut piece = Piece::new("", "", Hir::empty());
         let mut bytes = Vec::new();
         let mut size = 0;
         for at in self.pos..self.pos + run {
             let ch = self.src[at];
             let cp = u32::from(ch);
-            self.nul.set(self.nul.get() || cp == 0);
+            self.name(cp);
             size += self.char_size(cp);
             piece.text.push_str(&self.char_text(cp));
             piece.regular.push_str(&ere_char(cp));
@@ -663,14 +759,30 @@ impl Translator {
 
     /// `$` and `\Z`, which also hold before a newline that ends the
     /// subject, are its end where it has no newline.
-    fn last_end(&self) -> Option<Look> {
-        self.mode.one_line.then_some(Look::End)
+    fn last_end(&self) -> (&'static str, Option<Look>) {
+        let text = if self.mode.crlf {
+            LAST_END_CRLF
+        } else {
+            LAST_END
+        };
+        (text, self.mode.one_line.then_some(Look::End))
+    }
+
+    /// Every character but those that end a line: what `.` and `\N` match.
+    fn within_line(&self) -> CharSet {
+        let ends: &[u32] = if self.mode.crlf {
+            &[0x0A, 0x0D]
+        } else {
+            &[0x0A]
+        };
+        charset::all().minus(&CharSet::chars(ends))
     }
 
     /// One literal code point outside a class. Folded under `i`, it still
     /// reads as itself in the regular approximation when the whole line is
     /// caseless, since its needles then fold too.
     fn literal(&mut self, cp: u32) {
+        self.name(cp);
         let cases = self.caseless(&CharSet::chars(&[cp]));
         if !self.folded && cases.single().is_none() {
             let mut piece = self.class_piece(&cases);
@@ -680,9 +792,12 @@ impl Translator {
             self.atom(piece, (1, Some(1)), Item::Char, self.char_size(cp));
             return;
         }
-        self.nul.set(self.nul.get() || cp == 0);
         let piece = Piece::new(self.char_text(cp), ere_char(cp), cases.hir(self.mode.bytes));
         self.atom(piece, (1, Some(1)), Item::Char, self.char_size(cp));
+    }
+
+    fn name(&mut self, cp: u32) {
+        self.names_newline |= matches!(cp, 0x0A | 0x0D);
     }
 
     fn char_size(&self, cp: u32) -> usize {
@@ -999,6 +1114,9 @@ impl Translator {
         let edge = frame.kind == Kind::Ahead && self.edge(&frame);
         self.out.push(closer);
         let mut whole = join(self.out.drain(frame.out_start..));
+        if frame.negative || !matches!(whole.first, First::Line(_)) {
+            whole.first = First::Other;
+        }
         self.exact &= frame.kind != Kind::Atomic;
         if let Some(group) = frame.group {
             self.bodies.push((group, whole.hir.clone()));
@@ -1151,6 +1269,15 @@ impl Translator {
         }
         (frame.low, frame.high) = add_width((frame.low, frame.high), (least, most));
         let regular = format!("{}{token}", body.regular);
+        // fancy-regex repeats no look-around by itself, but a choice with one,
+        // and PCRE2 leaves a loop at a turn that takes no text.
+        let mut token = token;
+        if width.1 == Some(0) {
+            body.text = format!("(?:{}|{NEVER})", body.text);
+            if high.is_none() {
+                token = format!("{{{low},{}}}", low.max(1));
+            }
+        }
         let text = match suffix {
             Some('+') => format!("(?>{}{token})", body.text),
             Some('?') => format!("{}{token}?", body.text),
@@ -1166,7 +1293,16 @@ impl Translator {
             greedy: suffix != Some('?'),
             sub: Box::new(body.hir),
         });
-        self.out.push(Piece::new(text, regular, hir));
+        let plain = self.stack.iter().all(|frame| frame.kind == Kind::Group);
+        let first = match body.first {
+            First::Line(groups) if low > 0 => First::Line(groups),
+            First::Dot if plain && low == 0 && high.is_none() => {
+                First::Line(self.stack.iter().filter_map(|frame| frame.group).collect())
+            }
+            _ => First::Other,
+        };
+        self.out
+            .push(Piece::new(text, regular, hir).starting(first));
         self.quantified = true;
         self.atom_width = (least, most);
         Ok(())
@@ -1282,7 +1418,8 @@ impl Translator {
                 return Ok(());
             }
             'Z' => {
-                self.assertion(LAST_END, self.last_end());
+                let (text, look) = self.last_end();
+                self.assertion(text, look);
                 return Ok(());
             }
             'N' if self.peek(0) == Some('{') => return self.named_char(),
@@ -1292,7 +1429,8 @@ impl Translator {
             return Ok(());
         }
         if let Some(cs) = self.class_escape(ch)? {
-            let piece = self.class_piece(&cs);
+            let first = if ch == 'N' { First::Dot } else { First::Other };
+            let piece = self.class_piece(&cs).starting(first);
             let property = "pP".contains(ch) || self.mode.unicode && "dDsSwW".contains(ch);
             let every = "pP".contains(ch) && charset::all().minus(&cs).is_empty();
             let size = if property && !every { 3 } else { 1 };
@@ -1335,6 +1473,7 @@ impl Translator {
         {
             return Err(self.fail(KEEP_IN_LOOKAROUND, Some(self.src.len())));
         }
+        self.keeps = true;
         self.assertion("\\K", None);
         Ok(())
     }
@@ -1496,8 +1635,8 @@ impl Translator {
         let known = self.names.iter().find(|(each, _)| each == name);
         // No group has the number 0, so a name not met yet copies none.
         let number = known.map_or(0, |(_, number)| *number);
-        if known.is_none() && !self.all_names.iter().any(|n| n == name) {
-            self.refer(0, at);
+        if number > 0 || !self.all_names.iter().any(|n| n == name) {
+            self.refer(number, at);
         }
         let text = if self.flags.i {
             format!("(?i:\\k<{name}>)")
@@ -1521,7 +1660,7 @@ impl Translator {
 
     fn class_escape(&mut self, ch: char) -> Result<Option<CharSet>, PcreError> {
         if ch == 'N' {
-            return Ok(Some(charset::all().minus(&CharSet::chars(&[0x0A]))));
+            return Ok(Some(self.within_line()));
         }
         let unicode = self.mode.unicode;
         let base = match ch.to_ascii_lowercase() {
@@ -1552,7 +1691,7 @@ impl Translator {
     fn property(&mut self) -> Result<CharSet, PcreError> {
         let name = if self.peek(0) == Some('{') {
             let Some(close) = self.find(self.pos, "}") else {
-                return Err(self.fail(UNKNOWN_PROPERTY, Some(self.src.len())));
+                return Err(self.fail(MALFORMED_PROPERTY, Some(self.src.len())));
             };
             let name = self.slice(self.pos + 1, close);
             self.pos = close + 1;
@@ -1566,12 +1705,16 @@ impl Translator {
         } else {
             return Err(self.fail(MALFORMED_PROPERTY, Some(self.src.len())));
         };
-        let (negated, bare) = match name.strip_prefix('^') {
+        let (negated, bare) = match name.trim_start().strip_prefix('^') {
             Some(rest) => (true, rest),
             None => (false, name.as_str()),
         };
-        let Some(cs) = charset::pcre_property(bare) else {
-            return Err(self.fail(unsupported(&format!("\\p{{{name}}}")), None));
+        let cs = match charset::pcre_property(bare) {
+            Property::Set(cs) => cs,
+            Property::Unsupported => {
+                return Err(self.fail(unsupported(&format!("\\p{{{name}}}")), None));
+            }
+            Property::Unknown => return Err(self.fail(UNKNOWN_PROPERTY, None)),
         };
         let cased = ["Lu", "Ll", "Lt"]
             .iter()
@@ -1705,6 +1848,7 @@ impl Translator {
         }
         let mut cs = CharSet::default();
         let mut fixed = CharSet::default();
+        let mut named = Vec::new();
         let mut first = true;
         loop {
             if self.flags.xx {
@@ -1729,6 +1873,7 @@ impl Translator {
                     .collect();
                 self.pos = end.map_or(self.src.len(), |end| end + 2);
                 cs = cs.union(&CharSet::chars(&text));
+                named.extend(text);
                 continue;
             }
             if self.starts_with(self.pos, "\\E") {
@@ -1751,6 +1896,7 @@ impl Translator {
                 }
                 Member::Char(low) => low,
             };
+            named.push(low);
             if !ranged {
                 cs = cs.union(&CharSet::chars(&[low]));
                 continue;
@@ -1766,7 +1912,12 @@ impl Translator {
             if high < low {
                 return Err(self.fail(RANGE_ORDER, Some(self.pos - 1)));
             }
+            named.push(high);
             cs = cs.union(&CharSet::of(&[(low, high)]));
+        }
+        // PCRE2 has no set for all but one letter, and does not look at which.
+        if !(negated && named.len() == 1 && fixed.is_empty()) {
+            named.into_iter().for_each(|cp| self.name(cp));
         }
         let cs = self.caseless(&cs).union(&fixed);
         Ok(if negated { cs.negate() } else { cs })
@@ -1907,13 +2058,12 @@ impl Translator {
         } else {
             cs.intersect(&charset::all())
         };
-        self.nul.set(self.nul.get() || cs.contains(0));
         let hir = cs.hir(self.mode.bytes);
         if let Some(single) = cs.single() {
             return Piece::new(self.char_text(single), ere_char(single), hir);
         }
         if cs.is_empty() {
-            return Piece::new("(*FAIL)", "", hir);
+            return Piece::new(NEVER, "", hir);
         }
         let mut text = String::from("[");
         for &(low, high) in cs.ranges() {
@@ -1956,29 +2106,98 @@ enum Reference {
     Name(String, usize),
 }
 
-/// `^` under `m`: also just after a `\n` (or a lone `\r` in CRLF mode).
-fn line_start(multi_line: bool, crlf: bool) -> String {
-    if !multi_line {
-        return "^".to_string();
-    }
-    if crlf {
-        "(?:^|(?<=\\n)|(?<=\\r)(?!\\n))".to_string()
-    } else {
-        "(?:^|(?<=\\n))".to_string()
+/// Whether a match of `hir` can start at a `\n`: on it, or empty before it.
+fn starts_at_newline(hir: &Hir) -> bool {
+    let newline = |part: &Hir| match part.kind() {
+        HirKind::Literal(literal) => literal.0.first() == Some(&b'\n'),
+        HirKind::Class(Class::Unicode(class)) => {
+            class.iter().any(|r| (r.start()..=r.end()).contains(&'\n'))
+        }
+        HirKind::Class(Class::Bytes(class)) => {
+            class.iter().any(|r| (r.start()..=r.end()).contains(&b'\n'))
+        }
+        _ => false,
+    };
+    is_nullable(hir) || at_edge(hir, false, newline)
+}
+
+/// Whether a part that `wanted` picks can stand where a match of `hir` starts,
+/// or where it ends, with only empty parts beyond it.
+fn at_edge(hir: &Hir, end: bool, wanted: fn(&Hir) -> bool) -> bool {
+    let edge = |part: &Hir| at_edge(part, end, wanted);
+    match hir.kind() {
+        HirKind::Repetition(repetition) => edge(&repetition.sub),
+        HirKind::Capture(capture) => edge(&capture.sub),
+        HirKind::Alternation(each) => each.iter().any(edge),
+        HirKind::Concat(each) => {
+            let mut parts: Vec<&Hir> = each.iter().collect();
+            if end {
+                parts.reverse();
+            }
+            let empty = parts.iter().take_while(|part| is_nullable(part)).count();
+            parts.into_iter().take(empty + 1).any(edge)
+        }
+        _ => wanted(hir),
     }
 }
 
-/// `$` under `m`: also just before a `\n` (or a `\r` in CRLF mode, never
-/// between `\r` and `\n`).
-fn line_end(multi_line: bool, crlf: bool) -> String {
-    if !multi_line {
-        return "\\z".to_string();
-    }
-    if crlf {
-        "(?:(?=\\r)|(?<!\\r)(?=\\n)|\\z)".to_string()
-    } else {
-        "(?=\\n|\\z)".to_string()
-    }
+/// Whether every match of `hir` starts with one of two letters, a letter that
+/// `folds` being two.
+fn few_starts(hir: &Hir, folds: bool) -> bool {
+    let mut starts = BTreeSet::new();
+    let cased = |c: &&char| folds && (c.is_lowercase() || c.is_uppercase());
+    find_starts(hir, &mut starts) == Some(true)
+        && starts.len() + starts.iter().filter(cased).count() <= 2
+}
+
+/// Add the letters a match of `hir` starts with, and tell whether one always
+/// does. None past two, and for what PCRE2 looks no further into: a letter
+/// under `*`, or a group that can match nothing.
+fn find_starts(hir: &Hir, starts: &mut BTreeSet<char>) -> Option<bool> {
+    let always = match hir.kind() {
+        HirKind::Empty | HirKind::Look(_) => false,
+        HirKind::Literal(literal) => {
+            starts.insert(char::from(literal.0[0]));
+            true
+        }
+        HirKind::Class(Class::Unicode(class)) => {
+            starts.extend(class.iter().flat_map(|r| r.start()..=r.end()).take(3));
+            true
+        }
+        HirKind::Class(Class::Bytes(class)) => {
+            let bytes = class.iter().flat_map(|r| r.start()..=r.end());
+            starts.extend(bytes.take(3).map(char::from));
+            true
+        }
+        HirKind::Capture(capture) => find_starts(&capture.sub, starts)?,
+        HirKind::Repetition(repetition) => {
+            let sub = &repetition.sub;
+            let skipped = repetition.max == Some(1) || matches!(sub.kind(), HirKind::Class(_));
+            if !find_starts(sub, starts)? || repetition.min == 0 && !skipped {
+                return None;
+            }
+            repetition.min > 0
+        }
+        HirKind::Concat(each) => {
+            let mut always = false;
+            for part in each {
+                always = always || find_starts(part, starts)?;
+            }
+            always
+        }
+        HirKind::Alternation(each) => {
+            let mut always = true;
+            for part in each {
+                always &= find_starts(part, starts)?;
+            }
+            always
+        }
+    };
+    (starts.len() <= 2).then_some(always)
+}
+
+fn is_nullable(hir: &Hir) -> bool {
+    hir.properties().minimum_len() == Some(0)
 }
 
 /// How many capturing groups a PCRE2 pattern has, for `\10`.
@@ -2169,11 +2388,14 @@ pub(crate) fn translate(pattern: &[char], mode: Mode) -> Result<Translated, Pcre
 }
 
 /// The source fancy-regex compiles: the translation, folded throughout
-/// when it asks.
+/// when it asks. Where a match cannot say that its attempt began inside a
+/// CRLF, the pattern refuses to begin there.
 pub(crate) fn source(translated: &Translated, whole_line: bool) -> String {
     let fold = if translated.fold { "(?i)" } else { "" };
     if whole_line {
         format!("{fold}^(?:{})\\z", translated.source)
+    } else if translated.whole_crlf && translated.keeps {
+        format!("{fold}{OUTSIDE_CRLF}(?:{})", translated.source)
     } else {
         format!("{fold}{}", translated.source)
     }

@@ -236,10 +236,9 @@
       "command": "g() { head -c 200000 /dev/zero; echo g-after >&2; }; f() { (exec >\"$1\"; g; echo st:$? >&2); echo sub:$?; }; f >(head -c 1 >/dev/null); echo after",
       "expect": {
         "exit": 0,
-        "stdout": "sub:141\nafter\n",
-        "stderr": ""
-      },
-      "note": "Divergence: GNU bash 5.2.37 prints \"sub:0\\nafter\" with \"g-after\\nst:0\" on stderr, because only head dies of SIGPIPE. Mirage delivers what an exec redirect sends into a pipe as each of the subshell's statements ends, so the closed reader is met by the function call g, a write of the shell's own, and the subshell ends with 141."
+        "stdout": "sub:0\nafter\n",
+        "stderr": "g-after\nst:0\n"
+      }
     },
     {
       "id": "procsub_closed_output_ends_the_shell_for_an_expanded_builtin",
@@ -1615,6 +1614,21 @@
       "expect": {
         "exit": 0,
         "stdout": "jobdone\nwaited\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_job_lets_go_of_a_pipe_its_own_redirect_closes",
+      "seq": 1346165,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "command": "timeout 5 bash -c 'exec 3> >(cat; touch \"$1\"); { { :; } > /dev/null; until [ -e \"$1\" ]; do sleep .1; done; echo job; } 3>&- & exec 3>&-; wait $!' _ {mount}/procsub-job; echo rc=$?; rm -f {mount}/procsub-job",
+      "expect": {
+        "exit": 0,
+        "stdout": "job\nrc=0\n",
         "stderr": ""
       }
     },

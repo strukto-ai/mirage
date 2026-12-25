@@ -12,6 +12,7 @@ mod search;
 mod step;
 pub(crate) mod stream;
 
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use regex_automata::nfa::thompson::{self, WhichCaptures};
@@ -54,7 +55,7 @@ pub(crate) enum Syntax {
     Perl,
 }
 
-/// What grep says of a -P pattern list longer than one.
+/// What grep says of a -P list of more than one pattern.
 const PERL_SINGLE: &str = "the -P option only supports a single pattern";
 
 pub(crate) struct Options {
@@ -147,6 +148,39 @@ pub(crate) struct Compiled {
     pub(crate) warnings: Vec<&'static str>,
     pub(crate) needles: Option<Vec<Vec<u8>>>,
     pub(crate) grouped: Option<SearchHints>,
+}
+
+/// What grep says of a list it refuses, a message for each pattern it cannot
+/// take, with the pattern's place in the list where it has one.
+#[derive(Debug)]
+pub(crate) struct Refused(Vec<(Option<usize>, String)>);
+
+impl Refused {
+    /// The lines grep writes, less the first one's `grep: `. A pattern read
+    /// from a file goes by its `origins` entry, `FILE:LINE`.
+    pub(crate) fn words(&self, origins: &[Vec<u8>]) -> Vec<u8> {
+        let line = |(place, message): &(Option<usize>, String)| {
+            let origin = place.and_then(|place| origins.get(place));
+            match origin.filter(|origin| !origin.is_empty()) {
+                Some(origin) => [origin, b": ".as_slice(), message.as_bytes()].concat(),
+                None => message.as_bytes().to_vec(),
+            }
+        };
+        let lines: Vec<_> = self.0.iter().map(line).collect();
+        lines.join(b"\ngrep: ".as_slice())
+    }
+}
+
+impl From<String> for Refused {
+    fn from(message: String) -> Self {
+        Self(vec![(None, message)])
+    }
+}
+
+impl From<&'static str> for Refused {
+    fn from(message: &'static str) -> Self {
+        message.to_string().into()
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
@@ -496,7 +530,7 @@ impl Engine {
 }
 
 impl Regex {
-    pub(crate) fn compile(patterns: &[Vec<u8>], options: &Options) -> Result<Compiled, String> {
+    pub(crate) fn compile(patterns: &[Vec<u8>], options: &Options) -> Result<Compiled, Refused> {
         Self::compile_lines(patterns, options, Dialect::Grep, Lookup::None)
     }
 
@@ -504,7 +538,7 @@ impl Regex {
         patterns: &[Vec<u8>],
         options: &Options,
         lookup: Lookup,
-    ) -> Result<Compiled, String> {
+    ) -> Result<Compiled, Refused> {
         Self::compile_lines(patterns, options, Dialect::Grep, lookup)
     }
 
@@ -513,27 +547,46 @@ impl Regex {
         options: &Options,
         dialect: Dialect,
         lookup: Lookup,
-    ) -> Result<Compiled, String> {
+    ) -> Result<Compiled, Refused> {
         if options.syntax == Syntax::Perl && !patterns.is_empty() {
-            return Self::perl(patterns, options, lookup);
+            return Ok(Self::perl(patterns, options, lookup)?);
         }
         let mut selects = Vec::new();
         let mut extents = Vec::new();
         let mut warnings = Vec::new();
-        for pattern in patterns {
+        let mut refused = Vec::new();
+        let mut seen = HashSet::new();
+        let mut colon_class = false;
+        for (place, pattern) in patterns.iter().enumerate() {
             match options.syntax {
                 Syntax::Fixed => {
                     selects.push(parse::literal(pattern, options.utf8));
                     extents.push(None);
                 }
                 syntax => {
-                    let parsed =
-                        parse::parse(pattern, syntax == Syntax::Extended, options.utf8, dialect)?;
-                    warnings.extend(parsed.warnings);
-                    selects.push(parsed.ast);
-                    extents.push(parsed.extents);
+                    match parse::parse(pattern, syntax == Syntax::Extended, options.utf8, dialect) {
+                        Ok(parsed) => {
+                            warnings.extend(parsed.warnings);
+                            selects.push(parsed.ast);
+                            extents.push(parsed.extents);
+                        }
+                        Err(message) if dialect != Dialect::Grep => return Err(message.into()),
+                        // grep comes to this complaint only in a list with
+                        // nothing else wrong, and names no pattern in it.
+                        Err(parse::COLON_CLASS) => colon_class = true,
+                        Err(message) if seen.insert(pattern) => {
+                            refused.push((Some(place), message.to_string()));
+                        }
+                        Err(_) => {}
+                    }
                 }
             }
+        }
+        if !refused.is_empty() {
+            return Err(Refused(refused));
+        }
+        if colon_class {
+            return Err(parse::COLON_CLASS.into());
         }
         let differs = options.extents && extents.iter().any(Option::is_some);
         let select_asts: Vec<&Ast> = selects.iter().collect();
@@ -576,9 +629,10 @@ impl Regex {
     /// grep -P's one pattern, wrapped for -w as GNU grep wraps it (so a
     /// refusal's offset counts the wrapper), and spanning the record for -x.
     fn perl(patterns: &[Vec<u8>], options: &Options, lookup: Lookup) -> Result<Compiled, String> {
-        let [pattern] = patterns else {
+        let pattern = &patterns[0];
+        if patterns.iter().any(|other| other != pattern) {
             return Err(PERL_SINGLE.to_string());
-        };
+        }
         let bytes = !options.utf8;
         let mut chars = pcre::pattern_chars(pattern, bytes).map_err(|err| err.message)?;
         if options.word && !options.line {
@@ -1081,7 +1135,10 @@ mod tests {
             };
             for pattern in ["(?:ab|cd){0,60000}", r"(?=(?:ab|cd){0,60000}x)(a)\1"] {
                 let refused = Regex::compile(&[pattern.into()], &options).err();
-                assert_eq!(refused.unwrap(), "regular expression is too large");
+                assert_eq!(
+                    refused.unwrap().words(&[]),
+                    b"regular expression is too large"
+                );
             }
             let pattern = r"(\w)\1".into();
             let mut regex = Regex::compile(&[pattern], &options).unwrap().regex;
@@ -1275,13 +1332,16 @@ mod tests {
         let deep = |n: usize| format!("{}a{}", "(".repeat(n), ")".repeat(n)).into_bytes();
         assert!(Regex::compile(&[deep(100)], &options).is_ok());
         assert_eq!(
-            Regex::compile(&[deep(20000)], &options).err(),
-            Some(parse::STACK_OVERFLOW.to_string())
+            Regex::compile(&[deep(20000)], &options)
+                .err()
+                .unwrap()
+                .words(&[]),
+            parse::STACK_OVERFLOW.as_bytes()
         );
         let stars = format!("a{}", "*".repeat(100_000)).into_bytes();
         assert_eq!(
-            Regex::compile(&[stars], &options).err(),
-            Some(parse::STACK_OVERFLOW.to_string())
+            Regex::compile(&[stars], &options).err().unwrap().words(&[]),
+            parse::STACK_OVERFLOW.as_bytes()
         );
     }
 }

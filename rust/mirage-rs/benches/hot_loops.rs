@@ -72,23 +72,27 @@ fn main() {
             "grep",
             json!({"patterns":["theta"],"syntax":"basic","utf8":true,"count":true}),
         ),
-        ("rg-c", "rg", json!({"pattern":"theta","count_only":true})),
-        ("rg-print", "rg", json!({"pattern":"theta"})),
-        ("rg-print-mapped", "rg", json!({"pattern":"theta"})),
+        (
+            "rg-c",
+            "rg",
+            json!({"patterns":["theta"],"count_only":true}),
+        ),
+        ("rg-print", "rg", json!({"patterns":["theta"]})),
+        ("rg-print-mapped", "rg", json!({"patterns":["theta"]})),
         (
             "rg-print-numbered",
             "rg",
-            json!({"pattern":"theta","line_numbers":true}),
+            json!({"patterns":["theta"],"line_numbers":true}),
         ),
         (
             "rg-regex-c",
             "rg",
-            json!({"pattern":"[0-9]+,theta,.* in row","count_only":true}),
+            json!({"patterns":["[0-9]+,theta,.* in row"],"count_only":true}),
         ),
         (
             "rg-regex",
             "rg",
-            json!({"pattern":"[0-9]+,theta,.* in row"}),
+            json!({"patterns":["[0-9]+,theta,.* in row"]}),
         ),
         (
             "uniq",

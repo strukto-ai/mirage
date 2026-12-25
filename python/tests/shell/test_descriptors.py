@@ -106,6 +106,9 @@ def test_descriptors_are_supported(line):
         ("/dev/fd/x", None),
         ("/dev/fd/", None),
         ("/dev/null", None),
+        ("/proc/self/fd/2", 2),
+        ("/proc/self/fd/9", None),
+        ("/proc/1/fd/2", None),
     ],
 )
 def test_a_path_names_a_descriptor_past_two_only_while_it_is_open(path, fd):

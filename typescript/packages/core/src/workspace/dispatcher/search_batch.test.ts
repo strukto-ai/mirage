@@ -1119,7 +1119,12 @@ it('gives pending outputs precedence over indexed bytes', async () => {
         {
           ...currentCaller(),
           outputFile: b.virtual,
-          streamed: [[new FileDescription(c), () => Promise.reject(new Error('unexpected flush'))]],
+          streamed: [
+            {
+              descriptions: () => [new FileDescription(c)],
+              hold: () => Promise.reject(new Error('unexpected flush')),
+            },
+          ],
         },
         async () => {
           expect(batch.coversTree).toBe(false)

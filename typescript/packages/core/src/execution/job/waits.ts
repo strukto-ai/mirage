@@ -12,36 +12,49 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Channel, type JobConsole, JobOutput, type OwnedStream } from '../../shell/console/index.ts'
+import {
+  Channel,
+  type JobConsole,
+  JobOutput,
+  type OwnedStream,
+  type StreamOwner,
+} from '../../shell/console/index.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.execution.job.waits')
 
 /**
- * What a child holds open of a capture: what its descriptors that lead into
- * the capture named as it started (`&1`, `&2`, a copy), until its shell
- * points every descriptor elsewhere (`exec 2>/dev/null`), as bash's capture
- * ends once each writer has closed the pipe. Mirrors Python's Hold.
+ * A stream a child's descriptor writes: whose it is, null for its own stdout
+ * or stderr as it was given them, and which. Mirrors Python's Held.
+ */
+export type Held = readonly [StreamOwner | null, Channel]
+
+/**
+ * What a child holds open of a capture: the streams its descriptors wrote
+ * into the capture as it started, until its shell points every descriptor
+ * elsewhere (`exec 2>/dev/null`), as bash's capture ends once each writer has
+ * closed the pipe. Mirrors Python's Hold.
  */
 export class Hold {
   readonly released: Promise<void>
   private release: () => void = () => undefined
 
-  /** @param named what those descriptors named. */
-  constructor(readonly named: ReadonlySet<string>) {
+  /** @param streams those streams. */
+  constructor(readonly streams: readonly Held[]) {
     this.released = new Promise((resolve) => {
       this.release = resolve
     })
   }
 
   /**
-   * Let go of the capture once none of the shell's descriptors names what
-   * led into it.
+   * Let go of the capture once none of the shell's descriptors writes a
+   * stream that led into it.
    *
-   * @param named what the shell's descriptors name now.
+   * @param held the streams the shell's descriptors write now.
    */
-  settle(named: ReadonlySet<string>): void {
-    for (const name of this.named) if (named.has(name)) return
+  settle(held: readonly Held[]): void {
+    for (const [owner, channel] of this.streams)
+      if (held.some((stream) => stream[0] === owner && stream[1] === channel)) return
     this.release()
   }
 }
@@ -57,6 +70,8 @@ export class JobWaits {
 
   /**
    * @param output where the capture's jobs write, at its edge.
+   * @param rest where the jobs of the shell the capture was made for write.
+   * @param outer the capture that shell runs in.
    * @param channels what the capture reads there: stdout, and stderr too
    *   for a stage piped with `|&`.
    * @param gone resolves once the capture's reader has gone, as a pipe
@@ -65,27 +80,44 @@ export class JobWaits {
    */
   constructor(
     readonly output: JobOutput,
-    readonly channels: ReadonlySet<Channel> = new Set([Channel.STDOUT]),
+    private readonly rest: JobConsole,
+    private readonly outer: JobWaits | null = null,
+    private readonly channels: ReadonlySet<Channel> = new Set([Channel.STDOUT]),
     private readonly gone: (() => Promise<void>) | null = null,
   ) {}
 
   /**
-   * Whether a job writing `streams` where `from` leads writes into the
-   * capture. A redirect on the way (`JobRoute`) may send them elsewhere;
-   * a stream that no level on the way owns is counted, as it may be the
+   * The capture a job writing `stream` where `from` leads writes into: this
+   * one, or one it runs in (`outer`) for a stream this one does not read,
+   * stderr or a stream of the shell outside (`Outside`); null when it is
+   * neither. A redirect on the way (`JobRoute`) may send it elsewhere; a
+   * stream that no level on the way owns is counted, as it may be the
    * capture's.
    */
-  reaches(from: JobConsole, streams: ReadonlySet<Channel | OwnedStream>): boolean {
+  reached(from: JobConsole, stream: Channel | OwnedStream): JobWaits | null {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    let waits: JobWaits | null = this
     let at = from
-    let left = new Set(streams)
-    while (at !== this.output) {
-      if (!(at instanceof JobOutput)) return true
-      left = at.passes(left)
-      at = at.target
+    let left = new Set([stream])
+    while (waits !== null && left.size > 0) {
+      while (at !== waits.output) {
+        if (!(at instanceof JobOutput)) return waits
+        left = at.passes(left)
+        at = at.target
+      }
+      left = waits.output.passes(left)
+      const { outside } = waits.output.target
+      for (const reaching of left)
+        if (
+          typeof reaching === 'string'
+            ? waits.channels.has(reaching)
+            : outside?.owners.has(reaching.owner) !== true
+        )
+          return waits
+      at = waits.rest
+      waits = waits.outer
     }
-    for (const stream of left)
-      if (typeof stream !== 'string' || this.channels.has(stream)) return true
-    return false
+    return null
   }
 
   /**
@@ -93,11 +125,11 @@ export class JobWaits {
    * the capture (`Hold`).
    *
    * @param ended resolves once the child has ended.
-   * @param named what the child's descriptors that lead into the capture
-   *   named as it started.
+   * @param streams the streams the child's descriptors write into the
+   *   capture as it starts.
    */
-  add(ended: () => Promise<void>, named: ReadonlySet<string>): Hold {
-    const hold = new Hold(named)
+  add(ended: () => Promise<void>, streams: readonly Held[]): Hold {
+    const hold = new Hold(streams)
     this.ends.push(() => {
       const finished = ended()
       // A wait that fails before the child lets go fails the join; one that
@@ -114,13 +146,13 @@ export class JobWaits {
 
   /**
    * Return once every child writing into the capture has ended; what the
-   * capture's other children write from then on goes to `rest`, where the
-   * capture's caller writes. Once its reader has gone nobody waits for
-   * the end of what it reads, as bash's pipeline does not wait for a job
-   * a stage left behind, so this returns then and leaves the children
-   * writing where they did: a write past a reader gone fails.
+   * capture's other children write from then on goes to `rest`. Once its
+   * reader has gone nobody waits for the end of what it reads, as bash's
+   * pipeline does not wait for a job a stage left behind, so this returns
+   * then and leaves the children writing where they did: a write past a
+   * reader gone fails.
    */
-  async join(rest: JobConsole): Promise<void> {
+  async join(): Promise<void> {
     const gone = this.gone === null ? null : this.gone().then(() => true)
     // A child added while this waits is still reached: the loop reads the
     // list as it grows.
@@ -128,6 +160,6 @@ export class JobWaits {
       if (gone === null) await ended()
       else if (await Promise.race([ended().then(() => false), gone])) return
     }
-    this.output.target = rest
+    this.output.target = this.rest
   }
 }

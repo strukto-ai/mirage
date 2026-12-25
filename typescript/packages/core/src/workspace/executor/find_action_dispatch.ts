@@ -78,6 +78,7 @@ import { executable, onPath } from '../lookup/search.ts'
 import { Consumer, OffPath } from '../lookup/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
+import { outsideOf } from './statement.ts'
 import { envSnapshot } from '../session/state.ts'
 import { zoneFromEnv, type Zone } from '../../utils/timezone.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -384,8 +385,9 @@ async function runExec(
     }
     return ran
   }
+  const outside = session === null ? null : outsideOf(session, sink ?? null)
   if (closed) {
-    const pipe = new PipeConsole()
+    const pipe = new PipeConsole(false, undefined, null, undefined, false, outside)
     pipe.closeReader()
     const ran = await runIn(pipe)
     const said = concat([await pipe.snapshot(Channel.STDERR), await materialize(ran.stderr)])
@@ -393,7 +395,7 @@ async function runExec(
     ran.stdout = null
     return ran
   }
-  const [stdout, io] = lineOutput(runIn, 0, sink, null, false)
+  const [stdout, io] = lineOutput(runIn, 0, sink, null, false, outside)
   io.stdout = stdout
   return io
 }
@@ -704,12 +706,14 @@ export async function runListedFind(
   }
   // The line is find itself: one that runs commands goes on past a reader
   // that left, as the walk's own output decides (`applyFindActions`).
+  const { session } = currentCaller()
   const [stdout, io] = lineOutput(
     (relay, signal) => execute(line, { sessionId, stdin: given, sink: relay, signal }),
     status,
     sink,
     null,
     !expr.actions.some((a) => a.kind === 'exec'),
+    session === null ? null : outsideOf(session, sink ?? null),
   )
   io.stdout = stdout
   if (said !== '') io.stderr = encodeText(said)
@@ -944,9 +948,11 @@ export async function applyFindActions(
   // Once the reader leaves, a find that runs commands goes on as GNU's does
   // (`output`): each later run writes into the closed pipe, and find's own
   // next flush ends it (`died`), before a run, as its output fills or at its
-  // end, as GNU's buffered stdout does.
+  // end, as GNU's buffered stdout does. So does a first flush nobody reads any
+  // more (`refused`).
   let left = false
   let died = false
+  let refused = false
   let closing: Promise<void> | undefined
   const route = (file: string | null | undefined): Channel | Uint8Array[] => {
     if (file === null || file === undefined) return Channel.STDOUT
@@ -978,8 +984,11 @@ export async function applyFindActions(
     // -fprintf files first.
     for (let entry = held.shift(); entry !== undefined; entry = held.shift()) {
       const [channel, parts] = entry
-      if (channel !== Channel.STDERR) yield concat(parts)
-      else if (options.sink !== undefined && hasExec)
+      if (channel !== Channel.STDERR) {
+        refused = caller.enclosing?.unread(Channel.STDOUT) === true
+        yield concat(parts)
+        refused = false
+      } else if (options.sink !== undefined && hasExec)
         await options.sink.emit(Channel.STDERR, concat(parts))
       else io.addStderr(concat(parts))
     }
@@ -1259,8 +1268,7 @@ export async function applyFindActions(
           // The reader left: the walk goes on, and find's own next flush
           // meets the pipe it left.
           left = true
-          const next = await rows.next()
-          died = next.done !== true
+          died = refused || (await rows.next()).done !== true
         }
       } finally {
         // The result settles even when the walk the reader left fails.

@@ -1460,4 +1460,377 @@ async def test_a_statement_ending_in_ampersand_without_a_job_table_fails_loud():
             (None, False),
             None,
             None,
+            execute,
         )
+
+
+JOB_STREAMS = [
+    (
+        "exec > f; echo a & wait; echo b; cat f >&2",
+        "",
+        "a\nb\n",
+        0,
+    ),
+    (
+        "{ until [ -e go ]; do sleep .01; done; echo a; } & exec "
+        "3>&1 > f; touch go; wait; echo b; exec >&3; cat f",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "{ exec > g; echo a & wait; } > f; cat f; echo -; cat g",
+        "-\na\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a & exec > g; wait; echo b; } > f; cat f; echo -; cat g",
+        "a\n-\nb\n",
+        "",
+        0,
+    ),
+    (
+        "exec 5>&1 > f; { exec >&5; echo a & wait; } 2> g; echo b; "
+        "exec >&5; cat f",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "exec 5>&1 > f; { { echo a & wait; } 2> g; exec >&5; echo b "
+        "& wait; } 2> h; echo c; cat f",
+        "b\nc\na\n",
+        "",
+        0,
+    ),
+    (
+        "{ exec > f; { echo a >&2 & wait; } 2>&1; echo b & wait; } "
+        "| sed 's/^/P:/'; cat f",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "{ { until [ -e go ]; do sleep .01; done; echo a >&2; } & } "
+        "2>&1; exec 3>&1 > f; touch go; wait; exec >&3; cat f",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; echo a > >(sed 's/^/S:/'; touch done); "
+        "until [ -e done ]; do sleep .01; done; exec >&3; cat f",
+        "S:a\n",
+        "",
+        0,
+    ),
+    (
+        "exec 5>&1 > f; { exec >&5; echo a > >(sed 's/^/S:/'; touch "
+        "done); until [ -e done ]; do sleep .01; done; } 2> g; cat "
+        "f",
+        "S:a\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&2; x=$( { until [ -e go ]; do sleep .01; done; "
+        'echo a >&3; touch done; } > /dev/null & ); echo "x=$x"; '
+        "touch go; until [ -e done ]; do sleep .01; done",
+        "x=\n",
+        "a\n",
+        0,
+    ),
+    (
+        "{ x=$( { { until [ -e go ]; do sleep .01; done; echo a "
+        ">&3; touch done; } > /dev/null & } | cat ); } 3>&2; echo "
+        '"x=$x"; touch go; until [ -e done ]; do sleep .01; done',
+        "x=\n",
+        "a\n",
+        0,
+    ),
+    (
+        "x=$( { { { until [ -e go ]; do sleep .01; done; echo a >&3; } "
+        '> /dev/null & } | cat; touch go; } 3>&1 ); echo "x=$x"',
+        "x=a\n",
+        "",
+        0,
+    ),
+    (
+        "x=$( { { { until [ -e go ]; do sleep .01; done; echo a >&2; } "
+        '> /dev/null & } | cat; touch go; } 2>&1 ); echo "x=$x"',
+        "x=a\n",
+        "",
+        0,
+    ),
+    (
+        "x=$( { { { exec 3>&-; until [ -e go ]; do sleep .01; done; "
+        "} > /dev/null & } | cat; } 3>&1 ); echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&2; { { exec > /dev/null; until [ -e go ]; do sleep "
+        ".01; done; } & } | cat; echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "x=$( { : <(exec 2> /dev/null; until [ -e go ]; do sleep "
+        '.01; done); } 2>&1 ); echo "x=$x"; touch go',
+        "x=\n",
+        "",
+        0,
+    ),
+    (
+        "x=$( { : <(exec 2> /dev/null 3>&-; until [ -e go ]; do "
+        'sleep .01; done); } 3>&1 ); echo "x=$x"; touch go',
+        "x=\n",
+        "",
+        0,
+    ),
+    (
+        "v=$(exec 2>&1 > /dev/null; { exec 3>&2 2> /dev/null; until [ -e "
+        'go ]; do sleep .01; done; echo late >&3; } & touch go); echo "[$v]"',
+        "[late]\n",
+        "",
+        0,
+    ),
+    (
+        "v=$(exec 1>&2; { until [ -e go ]; do sleep .01; done; } &); echo "
+        "returned; touch go",
+        "returned\n",
+        "",
+        0,
+    ),
+    (
+        "v=$( w=$(exec 1>&2; { until [ -e go ]; do sleep .01; done; } &) "
+        '2>&1; echo in ); echo "$v"; touch go',
+        "in\n",
+        "",
+        0,
+    ),
+    (
+        "v=$( w=$({ until [ -e go ]; do sleep .01; done; } > /dev/null &) "
+        '2>&1; echo in ); echo "$v"; touch go',
+        "in\n",
+        "",
+        0,
+    ),
+    (
+        "{ ( exec 1>&2; { { until [ -e go ]; do sleep .01; done; exec "
+        "2>&1; echo t >&3; touch done; } > /dev/null & } 3>&1 1>&2 2>&3 ); "
+        "} 2>&1; touch go; until [ -e done ]; do sleep .01; done",
+        "t\n",
+        "",
+        0,
+    ),
+    (
+        "{ { { until [ -e go ]; do sleep .01; done; touch done; } & } > "
+        "/dev/null; } | { touch go; cat; [ -e done ] && echo after; }",
+        "after\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( :; bash -c 'until [ -e go ]; do sleep .01; done' # tail\n"
+        ") & } > /dev/null; } | cat; echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( :; bash -c 'until [ -e go ]; do sleep .01; done' ) & } > "
+        "/dev/null; } | cat; echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "{ { { exec bash -c 'until [ -e go ]; do sleep .01; done'; } & } > "
+        "/dev/null; } | cat; echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "x=$( ( { until [ -e go ]; do sleep .01; done; } & ) > /dev/null "
+        "); echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "p=/dev/null; v=$({ until [ -e go ]; do sleep .01; done; echo x; } "
+        '> $p &); echo "[$v]"; touch go',
+        "[]\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( trap ':' EXIT; trap - EXIT; bash -c 'until [ -e go ]; do "
+        "sleep .01; done' ) & } > /dev/null; } | cat; echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( bash -c 'until [ -e go ]; do sleep .01; done' < /dev/null ) "
+        "& } > /dev/null; } | cat; echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( ( :; bash -c 'until [ -e go ]; do sleep .01; done' ) ) & } "
+        "> /dev/null; } | cat; echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "{ { until [ -e go ]; do sleep .01; done; } & } > /dev/null | cat; "
+        "echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "f() { { until [ -e go ]; do sleep .01; done; } & }; f > /dev/null "
+        "| cat; echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "v=$( { ( bash -c 'until [ -e go ]; do sleep .01; done' > "
+        '/dev/null ) >> /dev/stdout & } 2> /dev/null ); echo "[$v]"; touch go',
+        "[]\n",
+        "",
+        0,
+    ),
+    (
+        "v=$( { ( bash -c 'until [ -e go ]; do sleep .01; done' 2> "
+        '/dev/null ) > /dev/null & } 2>&1 ); echo "[$v]"; touch go',
+        "[]\n",
+        "",
+        0,
+    ),
+    (
+        "v=$( ( ( exec 2> /dev/null; until [ -e go ]; do sleep .01; done "
+        ') 2>&1 > /dev/null & ) ); echo "[$v]"; touch go',
+        "[]\n",
+        "",
+        0,
+    ),
+    (
+        "x=$( ( until [ -e go ]; do sleep .01; done; echo j >&3 ) 3>&1 > "
+        '/dev/null & echo r; touch go ); echo "$x"',
+        "r\nj\n",
+        "",
+        0,
+    ),
+    (
+        "v=$({ until [ -e go ]; do sleep .01; done; echo x; } > "
+        '/proc/self/fd/1 & touch go); echo "[$v]"',
+        "[x]\n",
+        "",
+        0,
+    ),
+    (
+        "v=$({ until [ -e go ]; do sleep .01; done; echo x >&2; } &> "
+        '/dev/stdout & touch go); echo "[$v]"',
+        "[x]\n",
+        "",
+        0,
+    ),
+    (
+        "v=$(true | { until [ -e go ]; do sleep .01; done; echo x; } > "
+        '/dev/stdout & touch go); echo "[$v]"',
+        "[x]\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( trap ':' EXIT; bash -c 'until [ -e go ]; do sleep .1; done; "
+        "touch done' ) & } > /dev/null; touch go; } | cat; ls",
+        "done\ngo\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( f() { trap ':' INT; }; f; bash -c 'until [ -e go ]; do "
+        "sleep .1; done; touch done' ) & } > /dev/null; touch go; } | cat; ls",
+        "done\ngo\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( until [ -e go ]; do sleep .1; done; touch one; bash -c "
+        "'until [ -e end ]; do sleep .01; done' ) & } > /dev/null; touch "
+        "go; } | cat; ls; touch end",
+        "go\none\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( until [ -e go ]; do sleep .1; done && touch one && bash -c "
+        "'until [ -e end ]; do sleep .01; done' ) & } > /dev/null; touch "
+        "go; } | cat; ls; touch end",
+        "go\none\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( :; bash -c 'until [ -e go ]; do sleep .1; done; touch done' "
+        "> /dev/null ) & } > /dev/null; touch go; } | cat; ls",
+        "done\ngo\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( ( trap ':' EXIT; bash -c 'until [ -e go ]; do sleep .1; "
+        "done; touch done' ) ) & } > /dev/null; touch go; } | cat; ls",
+        "done\ngo\n",
+        "",
+        0,
+    ),
+    (
+        "exec 2>&1; v=$( ( ( exec > /dev/null; until [ -e go ]; do sleep "
+        ".01; done; touch done ) 3>&1 1>&2 2>&3 & ); touch go ); ls",
+        "done\ngo\n",
+        "",
+        0,
+    ),
+    (
+        "( ( echo j >&3; until [ -e go ]; do sleep .1; done; echo k >&3 ) "
+        "3>&1 > /dev/null & touch go ) | cat; echo end",
+        "j\nk\nend\n",
+        "",
+        0,
+    ),
+]
+
+
+# A job, or a process substitution, writes where its shell had each stream
+# as it started, and holds only the captures those lead into.
+# Outputs from bash 5.2 (debian:stable-slim).
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), JOB_STREAMS)
+async def test_a_job_writes_and_holds_the_streams_it_was_given(
+    line, stdout, stderr, status
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        async with asyncio.timeout(10):
+            io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

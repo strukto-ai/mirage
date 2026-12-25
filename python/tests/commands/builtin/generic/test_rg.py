@@ -825,6 +825,13 @@ async def test_rg_stops_at_the_write_a_closed_pipe_refuses():
     ]
 
 
+NEWLINE_REFUSED = (
+    'rg: the literal "\\n" is not allowed in a regex\n\n'
+    "Consider enabling multiline mode with the --multiline flag (or -U for "
+    "short).\nWhen multiline mode is enabled, new line characters can be "
+    "matched.\n"
+)
+
 GNU_RG = [
     (
         "mkdir -p d/s; "
@@ -1467,6 +1474,26 @@ GNU_RG = [
         0,
     ),
     (
+        "printf 'abab\\nab b\\na b\\n' > f; "
+        "for o in -oU -oUP -oUF -oUw; do rg $o $'b\\na' f; echo; done; "
+        "rg -oU -e $'b\\na' -e 'ab b' f",
+        "b\na\nb\na\n\n" * 3 + "b\na\n\nb\na\nb\na\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'ab\\n' > f; "
+        "rg $'a\\nb' f; echo rc=$?; "
+        "rg -F -e b -e $'a\\nb' f; echo rc=$?; "
+        "rg -P $'a\\nb' f; echo rc=$?; "
+        "rg -FP $'a\\nb' f; echo rc=$?; "
+        "rg $'(?x)a\\nb' f; "
+        "rg -P $'(?x)a # note\\nb' f",
+        "rc=2\nrc=2\nrc=1\nrc=1\nab\nab\n",
+        NEWLINE_REFUSED * 2,
+        0,
+    ),
+    (
         "printf 'foo\\n' > f; rg; echo rc=$?",
         "rc=2\n",
         "rg: ripgrep requires at least one pattern to execute a search\n",
@@ -1479,9 +1506,29 @@ GNU_RG = [
         0,
     ),
     (
-        "printf 'foo\\n' > f; printf '' > pats; rg -f pats f; echo rc=$?",
-        "rc=1\n",
+        "printf 'abab\\nab b\\n' > f; printf 'ab\\n' > p; "
+        "rg -o -f p -e abab f; echo; rg -o -e abab -f p f; "
+        "rg -f p -f p -e '(' f",
+        "ab\nab\nab\n\nabab\nab\n",
+        "rg: regex parse error:\n    (?:ab)|(?:()\n           ^\n"
+        "error: unclosed group\n",
+        2,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; printf 'a\\r\\nb\\r\\n' > p; rg -f p f; "
+        "grep -c -f p f",
+        "a\nb\n0\n",
         "",
+        1,
+    ),
+    (
+        "printf 'a\\n' > f; : > p; "
+        "for o in '' -v --files-without-match --stats '-c --include-zero'; "
+        "do rg $o -f p f nope; echo rc=$?; done; "
+        "rg -v -f p -t nosuch f; echo rc=$?; rg -v -f p -e b f; "
+        "rg --files -f nope f",
+        "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=2\na\nf\n",
+        "rg: unrecognized file type: nosuch\n",
         0,
     ),
     (
@@ -1870,6 +1917,54 @@ GNU_RG = [
         0,
     ),
     (
+        "printf 'ab\\r\\nb b\\n\\r\\na\\rb\\n' > f; (rg -nP --crlf 'b\\n' f; "
+        "rg -nP --crlf -x '' f; rg -onP --crlf 'b$' f; "
+        "rg -cUP --crlf '\\sb' f; "
+        "rg -cUP --crlf '\\nb' f) | tr '\\r' '^'",
+        "2:b b\n4:a^b\n3:^\n1:b^\n2:b^\n4:b^\n2^\n1^\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'ab\\0b\\0' > f; rg -aUP --null-data -o '' f; "
+        "echo rc=$?; rg -aUP --null-data -c '' f | tr '\\0' '@'; "
+        "rg -aP --null-data -o 'b' f | tr '\\0' '@'",
+        "rc=0\n5@b@b@",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\316\\261 1\\n' > f; rg -oP '\\p{Greek}|\\p{Nd}' f; "
+        "rg -cP '\\p{Cs}' f; echo rc=$?; "
+        "rg -oP '\\p{ ^Alphabetic }' f; rg -P '\\p{Letter}' f; "
+        "rg -P '[\\p{Foo}]' f; rg '(?=a)' f; "
+        "rg --engine auto '(?=a' f; echo rc=$?",
+        "α\n1\nrc=1\n \n1\nrc=2\n",
+        "rg: PCRE2: error compiling pattern at offset 13: unknown property "
+        "after \\P or \\p\n"
+        "rg: PCRE2: error compiling pattern at offset 11: unknown property "
+        "after \\P or \\p\n"
+        "rg: regex parse error:\n    (?:(?=a))\n       ^^^\n"
+        "error: look-around, including look-ahead and look-behind, is not "
+        "supported\n"
+        "\n"
+        "Consider enabling PCRE2 with the --pcre2 flag, which can handle "
+        "backreferences\n"
+        "and look-around.\n"
+        "rg: regex could not be compiled with either the default regex "
+        "engine or with PCRE2.\n"
+        "\ndefault regex engine error:\n"
+        "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n"
+        "regex parse error:\n    (?:(?=a)\n       ^^^\n"
+        "error: look-around, including look-ahead and look-behind, is not "
+        "supported\n"
+        "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n"
+        "\nPCRE2 regex engine error:\n"
+        "PCRE2: error compiling pattern at offset 8: missing closing "
+        "parenthesis\n",
+        0,
+    ),
+    (
         "printf 'a\\n' > p; rg -e '' p; echo rc=$?",
         "a\nrc=0\n",
         "",
@@ -2176,6 +2271,23 @@ GNU_RG_ACROSS = [
         "rg --sort path foo .",
         "./a:foo\n./m/b:foo\n",
         "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; printf 'a\\n' > m/b; : > p; "
+        "rg -v --stats -f p a m nope; echo rc=$?; "
+        "rg -v -f p -t nosuch a m; echo rc=$?",
+        "rc=1\nrc=2\n",
+        "rg: unrecognized file type: nosuch\n",
+        0,
+    ),
+    (
+        "printf 'foo\\nbar\\n' > a; "
+        "printf 'bar\\nfoo\\n' > m/b; "
+        "rg -j1 -nU $'foo\\nbar' a m; "
+        "rg $'foo\\nbar' a m; echo rc=$?",
+        "a:1:foo\na:2:bar\nrc=2\n",
+        NEWLINE_REFUSED,
         0,
     ),
     (

@@ -42,6 +42,9 @@ enum Config {
         line: bool,
         #[serde(default)]
         git: bool,
+        /// As grep's own config has them.
+        #[serde(default, deserialize_with = "crate::latin1_list")]
+        origins: Vec<Vec<u8>>,
     },
 }
 
@@ -146,6 +149,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             word,
             line,
             git,
+            origins,
         } => {
             let options = GrepOptions {
                 syntax,
@@ -158,7 +162,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             };
             let dialect = if git { Dialect::Posix } else { Dialect::Grep };
             let compiled = Regex::compile_lines(&patterns, &options, dialect, Lookup::Containing)
-                .map_err(StreamError::new)?;
+                .map_err(|refused| StreamError::refusal(&refused.words(&origins), 1))?;
             Matcher::Lines {
                 regex: Box::new(compiled.regex),
                 git,

@@ -153,3 +153,13 @@ it('cancels a blocked write without discarding accepted output', async () => {
   for await (const chunk of pipe.stream()) got.push(chunk)
   expect(concat(got)).toEqual(new Uint8Array(CHUNK_SIZE).fill(65))
 })
+
+it('refuses a write nobody reads any more in a relay', async () => {
+  const pipe = new BytePipe()
+  const onward = new BytePipe()
+  pipe.unread = () => onward.closedReader
+  await pipe.write(new Uint8Array([65]))
+  onward.closeReader()
+  await expect(pipe.write(new Uint8Array([66]))).rejects.toThrow(PipeClosed)
+  expect(pipe.closedReader).toBe(true)
+})

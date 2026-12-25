@@ -158,6 +158,7 @@ export async function executeBody(
             bound,
             callStack,
             jobTable,
+            deps.dispatch,
             handed,
             decisions,
           )

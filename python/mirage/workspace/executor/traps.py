@@ -114,6 +114,25 @@ def own_action(session: SessionState, signal: int) -> bool:
     )
 
 
+def traps_its_end(session: SessionState) -> bool:
+    """Whether a shell has set a trap that its end, a failure or a signal
+    runs, so bash keeps the shell for its last command rather than have
+    that command take its place; an EXIT or an ERR it ignores counts, a
+    signal it ignores does not, nor do its parent's.
+
+    Args:
+        session (SessionState): the shell.
+    """
+    return (
+        (session.exit_trap is not None and not session.exit_trap_inherited)
+        or (session.err_trap is not None and not session.err_trap_hidden)
+        or (
+            any(session.signal_traps.values())
+            and not session.signal_traps_inherited
+        )
+    )
+
+
 def start_job_traps(session: SessionState, lists: bool) -> None:
     """Start a background job's shell, or a stage of a background
     pipeline: with job control off, one that runs commands of its own

@@ -236,6 +236,16 @@ GNU_ZGREP = [
         0,
     ),
     (
+        "printf 'ab\\n' > f; printf 'ok\\n(\\n[a\\n' > p; : > none; "
+        "zgrep -E -e '[' -f p f; zgrep -c -f none f; echo rc=$?; "
+        "zgrep -vc '' f; echo rc=$?; zgrep -c -m0 ab f; echo rc=$?; "
+        "zgrep -P -e ab -e ab f",
+        "rc=1\nrc=1\nrc=1\nab\n",
+        "grep: Invalid regular expression\ngrep: p:2: Unmatched ( or \\(\n"
+        "grep: p:3: Unmatched [, [^, [:, [., or [=\n",
+        0,
+    ),
+    (
         "zgrep a nope.gz; echo rc=$?",
         "rc=2\n",
         "gzip: nope.gz: No such file or directory\n",

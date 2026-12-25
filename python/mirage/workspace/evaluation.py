@@ -25,7 +25,9 @@ class EvaluationContext:
         Args:
             None
         """
-        return EvaluationContext(self.session.fork(), self.frame.fork(), self)
+        session = self.session.fork()
+        self.session.lend(session)
+        return EvaluationContext(session, self.frame.fork(), self)
 
     def substitution_pipes(self) -> list[BytePipe]:
         """The pipes of the ``<( )`` open where this evaluation runs, which

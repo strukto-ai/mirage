@@ -23,7 +23,7 @@ from mirage.bridge.sync import soon
 from mirage.cache.versions import VersionHistory
 from mirage.core.dev.pipe import DevicePipe
 from mirage.execution.job.table import JobTable
-from mirage.execution.job.waits import Hold, JobWaits
+from mirage.execution.job.waits import Held, Hold, JobWaits
 from mirage.execution.process.config import (
     DEFAULT_PROCESS_PERMISSIONS,
     ProcessPermissions,
@@ -44,10 +44,18 @@ from mirage.shell.array import ShellArray
 from mirage.shell.console import JobOutput, Terminal
 from mirage.shell.constants import (
     DEFAULT_PATH,
+    FD_STDERR,
+    FD_STDOUT,
     IFS_DEFAULT,
     SHELL_ARGV0,
 )
-from mirage.shell.descriptors import Descriptor, StreamOwner
+from mirage.shell.descriptors import (
+    Descriptor,
+    FileDescription,
+    Inherited,
+    Level,
+    StreamOwner,
+)
 from mirage.shell.helpers import line_row, source_row
 from mirage.shell.types import AliasExpansion, TSNodeLike
 from mirage.shell.variable import (
@@ -596,15 +604,14 @@ class SessionState:
     job_output: JobOutput | None = field(default=None, repr=False)
     job_waits: JobWaits | None = field(default=None, repr=False)
     # The captures this shell holds open as a child of the shell that
-    # started it, which its `exec` lets go of; a fork starts with none.
+    # started it, which its redirects and its `exec` let go of; a fork
+    # starts with none. `held_as` is how they name its streams when it
+    # shares them with the shell it took the place of, None for a file.
     holds: list[Hold] = field(default_factory=list, repr=False)
-    # What the descriptors a running redirect of this shell shadows point
-    # at, which it puts back when it ends: they stay open meanwhile, as
-    # bash keeps a copy of each, so a capture or a kept process
-    # substitution they lead into stays held.
-    shadowed: list[tuple[str, Descriptor | None]] = field(
-        default_factory=list, repr=False
-    )
+    held_as: dict[Held, Held | None] = field(default_factory=dict, repr=False)
+    # The redirects this shell is running a command under, the outermost
+    # first.
+    levels: list[Level] = field(default_factory=list, repr=False)
     # A per-call line's jobs, which a callback in it reaches; None otherwise.
     job_table: JobTable | None = field(default=None, repr=False)
     # Transient `set -e` marker: True when the failure just returned
@@ -671,11 +678,19 @@ class SessionState:
     # the offset of.
     descriptors: dict[int, Descriptor] = field(default_factory=dict)
     exec_stdout: str | None = None
-    exec_stdout_append: bool = False
     exec_stdout_input: SharedInput | None = None
     exec_stderr: str | None = None
-    exec_stderr_append: bool = False
     exec_stderr_input: SharedInput | None = None
+    # Where the `exec` of the shell that forked this one had moved the
+    # stdout and stderr it was handed: that shell sends on what comes up to
+    # it there, so this one passes it up like any stream it was given
+    # (`moved`).
+    lent: dict[int, Descriptor] = field(default_factory=dict, repr=False)
+    # The streams the shells around this one had set aside for the
+    # redirects it was forked under, which it holds open while it stays a
+    # shell, as bash's forked shell has a copy of each descriptor its
+    # parent saved (`{ { sleep 1; } & } >/dev/null | cat` takes a second).
+    kept: tuple[Inherited, ...] = field(default=(), repr=False)
     exec_stdin: SharedInput | None = None
     exec_stdin_unreadable: UnreadableInput | None = None
     # What fd 0 holds when it is not its own read end: `CLOSED` after
@@ -766,6 +781,81 @@ class SessionState:
     _started: ClassVar[dict[str, Any]]
     _made: ClassVar[tuple[tuple[str, Callable[[], Any]], ...]]
 
+    def moved(self, fd: int, depth: int | None = None) -> Descriptor | None:
+        """Where an ``exec`` of this shell moved its stdout or stderr;
+        None while it still is what the shell, or the redirect running it,
+        was given there.
+
+        Args:
+            fd (int): the descriptor, 1 or 2.
+            depth (int | None): how many running redirects (``levels``)
+                the asker runs under, the ones past it being looked
+                beneath; None for all of them.
+        """
+        if depth is not None:
+            for level in self.levels[depth:]:
+                if fd in level.shadowed:
+                    return level.shadowed[fd].moved
+        bound = self.exec_stdout if fd == FD_STDOUT else self.exec_stderr
+        if bound is None:
+            return None
+        descriptor = self.descriptors.get(fd)
+        return None if descriptor is self.lent.get(fd) else descriptor
+
+    def rebound(self, fd: int) -> Descriptor | None:
+        """What an ``exec`` pointed stdout or stderr at since the innermost
+        running redirect began, or the shell did; None while it stands as
+        it did then.
+
+        Args:
+            fd (int): the descriptor, 1 or 2.
+        """
+        began = self.levels[-1].began[fd] if self.levels else None
+        return None if self.moved(fd) is began else self.descriptors[fd]
+
+    def lend(self, child: "SessionState") -> None:
+        """Hand ``child``, which this shell forks, its stdout and stderr
+        as they are (``lent``), and what its redirects set aside
+        (``kept``). One that takes no write (``exec 1<f``) refuses the
+        child's own, so the child has it like one it moved.
+
+        Args:
+            child (SessionState): the forked shell.
+        """
+        for fd, bound in (
+            (FD_STDOUT, self.exec_stdout),
+            (FD_STDERR, self.exec_stderr),
+        ):
+            held = None if bound is None else self.descriptors.get(fd)
+            if held is not None and (held.file or held.stream):
+                child.lent[fd] = held
+        child.kept = self.set_aside()
+
+    def set_aside(self) -> tuple[Inherited, ...]:
+        """The streams this shell holds open under no descriptor of its
+        own: what the redirects it runs a command under took over, and
+        what the shells around it had set aside (``kept``)."""
+        return (
+            *self.kept,
+            *(
+                shadow.held
+                for level in self.levels
+                for shadow in level.shadowed.values()
+                if shadow.held is not None
+            ),
+        )
+
+    def open_files(self) -> Iterator[FileDescription]:
+        """The files the shell's descriptors hold open to write, those a
+        running redirect took over among them."""
+        for table in (
+            self.descriptors,
+            *(level.before for level in self.levels),
+        ):
+            for descriptor in table.values():
+                if descriptor.file is not None:
+                    yield descriptor.file
+
     def open_inputs(self) -> list[SharedInput]:
         return [
             source
@@ -804,9 +894,9 @@ class SessionState:
     async def close_inputs(self) -> None:
         """Close the readers this child shell opened, as it ends; the
         ones it inherited stay with the shell that opened them. The
-        process substitutions it kept end with it, each run out first
-        (`exec > >(tee log)` writes all it was given) unless the shell
-        was killed."""
+        process substitutions it kept end with it, each ``>( )`` run out
+        first (`exec > >(tee log)` writes all it was given) unless the
+        shell was killed."""
         await release_inputs(self.open_inputs(), self._borrowed)
         task = asyncio.current_task()
         await self.end_substitutions(
@@ -927,11 +1017,16 @@ class SessionState:
         )
 
     def _kept_descriptors(self) -> list[Descriptor]:
-        """This shell's descriptors, and the ones a running redirect
-        shadows and puts back."""
+        """This shell's descriptors, and the ones a running redirect took
+        over and puts back."""
         return [
             *self.descriptors.values(),
-            *(kept for _, kept in self.shadowed if kept is not None),
+            *(
+                shadow.kept
+                for level in self.levels
+                for shadow in level.shadowed.values()
+                if shadow.kept is not None
+            ),
         ]
 
     def named_pipes(self) -> set[str]:
@@ -1652,6 +1747,7 @@ class SessionState:
         child._line_node = self._line_node
         child._alias_expansion = self._alias_expansion
         child.signal_traps_inherited = any(child.signal_traps.values())
+        self.lend(child)
         return child
 
     def new_shell(self) -> "SessionState":
@@ -1723,6 +1819,8 @@ class SessionState:
             _getopts_optind=None,
             errexit_ignored=False,
         )
+        self.lend(child)
+        child.kept = ()
         return child
 
     def function_site(self, name: str, body: str) -> FunctionSite | None:
