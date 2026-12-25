@@ -18,8 +18,19 @@ import type { Policy } from '../../policy/base.ts'
 import { Policies } from '../../policy/policies.ts'
 import type { NetworkContext, NetworkResultContext } from '../../policy/types.ts'
 import { Limit } from '../../types.ts'
+import type * as AsyncContext from '../../utils/async_context.ts'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { watch } from './gateway.ts'
+
+// A page cannot tell one task's binding from another's.
+vi.mock('../../utils/async_context.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof AsyncContext>()
+  return {
+    ...actual,
+    asyncContextIsolatesTasks: false,
+    createAsyncContext: () => new actual.FallbackStorage(),
+  }
+})
 
 // What the page's fetch was handed, and answers as the test sets.
 const sent: { url: string; init: RequestInit | undefined }[] = []
@@ -116,6 +127,33 @@ describe('the page gateway', () => {
     expect([sent, policy.asked, policy.ended]).toEqual([[], [], []])
     await line('https://api.test/')
     expect(policy.asked.map(({ host }) => host)).toEqual(['api.test'])
+  })
+
+  it('sends a request where the policy was asked about', async () => {
+    const policy = new Watch()
+    const rule = networkRule({ routes: { 'api.test:80': 'near.test:8080' } })
+    const other = networkRule({ routes: { 'near.test:8080': 'far.test:8080' } })
+    let release = (): void => undefined
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const lines: Promise<void>[] = []
+    // While the policy decides, a line of another workspace starts whose rule
+    // would send the request on.
+    policy.preNetwork = (ctx) => {
+      policy.asked.push(ctx)
+      lines.push(runWithEgress(other, null, () => held))
+      return null
+    }
+    sent.length = 0
+    try {
+      await runWithEgress(rule, new Policies([policy]), () => fetch('http://api.test/'))
+    } finally {
+      release()
+      await Promise.all(lines)
+    }
+    expect(policy.asked.map(({ host, port }) => [host, port])).toEqual([['near.test', 8080]])
+    expect(sent.map(({ url }) => url)).toEqual(['http://near.test:8080/'])
   })
 
   it('opens no connection ahead of a request while a policy listens', async () => {
