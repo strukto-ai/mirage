@@ -93,6 +93,17 @@ function slot(operand: Argument): string {
   return operand.type === 'path' ? '<path>' : '<text>'
 }
 
+function clapRows(spec: CommandSpec): [string, string][] {
+  return compileSpec(spec).options.map((opt) => {
+    let label = opt.names.join(', ')
+    if (label.startsWith('--')) label = '    ' + label
+    if (opt.action !== 'store_true' && opt.action !== 'count') label += ` <${optionMetavar(opt)}>`
+    let text = opt.help ?? ''
+    if (opt.choices.length > 0) text += ` [possible values: ${opt.choices.join(', ')}]`
+    return [label, text.trim()]
+  })
+}
+
 /**
  * Render one command's help; a CLI group is the same shape plus a Commands
  * section. `subcommands` carries (name, one-line help) rows for a CLI
@@ -124,7 +135,7 @@ export function usageLine(
   }
   if (cs.rest !== null) {
     if (clap && cs.rest.nargs === 'REMAINDER') bits.push(`[-- <${cs.rest.names[0] ?? ''}>...]`)
-    else if (clap) bits.push(operandSlot(cs.rest, !positionalRequired(cs.rest)))
+    else if (clap) bits.push(operandSlot(cs.rest, true))
     else bits.push(`[${slot(cs.rest)}...]`)
   }
   return `Usage: ${bits.join(' ')}`
@@ -166,10 +177,25 @@ export function renderHelp(
     }
   }
 
+  if (clap) {
+    const args = spec.arguments
+      .filter((arg) => !arg.names[0]?.startsWith('-') && positionalName(arg))
+      .map(
+        (arg) =>
+          [operandSlot(arg, arg.nargs === '+' || arg.nargs === '*'), arg.help ?? ''] as const,
+      )
+    if (args.length > 0) {
+      lines.push('', 'Arguments:')
+      const width = Math.max(...args.map(([label]) => label.length))
+      lines.push(
+        ...args.map(([label, text]) => ('  ' + label.padEnd(width) + '  ' + text).trimEnd()),
+      )
+    }
+  }
   if (compileSpec(spec).options.length > 0) {
     lines.push('')
     lines.push(clap ? 'Options:' : 'Flags:')
-    const rows = flagRows(spec)
+    const rows = clap ? clapRows(spec) : flagRows(spec)
     const width = Math.max(...rows.map(([flag]) => flag.length))
     for (const [flag, desc] of rows) {
       lines.push(desc === '' ? `  ${flag}` : `  ${flag.padEnd(width, ' ')}  ${desc}`)
@@ -179,7 +205,7 @@ export function renderHelp(
   const operands = spec.arguments.filter(
     (argument) => !argument.names[0]?.startsWith('-') && argument.help,
   )
-  if (operands.length > 0) {
+  if (operands.length > 0 && !clap) {
     lines.push('', 'Arguments:')
     const width = Math.max(...operands.map((operand) => slot(operand).length))
     for (const operand of operands)
@@ -273,5 +299,19 @@ export function argparseHelp(
       lines.push(`  ${label.padEnd(width)}  ${description}`.trimEnd())
   }
   if (spec.epilog) lines.push('', rstripNewlines(spec.epilog))
+  return lines.join('\n') + '\n'
+}
+
+export function popplerHelp(name: string, spec: CommandSpec): string {
+  const compiled = compileSpec(spec)
+  const [pdf = 'PDF-file', ...output] = (compiled.rest?.metavar ?? 'PDF-file').split(' ')
+  const lines = [`Usage: ${name} [options] <${pdf}> ${output.join(' ')}`.trimEnd()]
+  const rows: [string, string][] = []
+  for (const option of compiled.options) {
+    const value = option.metavar ? ` <${option.metavar}>` : ''
+    for (const flag of option.names) rows.push([flag + value, option.help ?? ''])
+  }
+  const width = Math.max(0, ...rows.map(([label]) => label.length))
+  lines.push(...rows.map(([label, text]) => `  ${label.padEnd(width)} : ${text}`))
   return lines.join('\n') + '\n'
 }

@@ -13,8 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.google_api import GoogleApiAccessor
-from mirage.commands.cli.builtin.gws.api import api_groups, api_handlers
+from mirage.commands.cli.builtin.gws.api import (
+    DRY_RUN,
+    api_groups,
+    api_handlers,
+)
 from mirage.commands.cli.builtin.gws.docs.write import write as docs_write
+from mirage.commands.cli.builtin.gws.format import GwsCommandRoot
 from mirage.commands.cli.builtin.gws.gmail.forward import forward
 from mirage.commands.cli.builtin.gws.gmail.read import read
 from mirage.commands.cli.builtin.gws.gmail.reply import reply
@@ -25,9 +30,9 @@ from mirage.commands.cli.builtin.gws.sheets.append import (
     append as sheets_append,
 )
 from mirage.commands.cli.builtin.gws.sheets.read import read as sheets_read
-from mirage.commands.cli.builtin.gws.sheets.write import write as sheets_write
+from mirage.commands.cli.constants import VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.core.google.client import TokenManager
 from mirage.core.google.config import GoogleConfig
 
@@ -44,179 +49,209 @@ def google_api_accessor(config: GoogleConfig) -> GoogleApiAccessor:
 # What every Gmail sending verb takes besides its message, as upstream
 # spells it.
 EXTRAS = (
-    Argument("--cc", help="CC addresses, comma-separated"),
-    Argument("--bcc", help="BCC addresses, comma-separated"),
+    Argument("--cc", metavar="EMAILS", help="CC addresses, comma-separated"),
+    Argument("--bcc", metavar="EMAILS", help="BCC addresses, comma-separated"),
     Argument(
         "-a",
         "--attach",
         type="path",
         action="append",
-        help="Attach a file, repeatable",
+        help="Attach a file",
+        metavar="PATH",
     ),
 )
-MORE_TO = Argument("--to", help="More To addresses, comma-separated")
+MORE_TO = Argument(
+    "--to", metavar="EMAILS", help="More To addresses, comma-separated"
+)
 
-# The gws program tree, mirroring the official Google Workspace CLI:
-# one passthrough leaf per Discovery method (`gws drive files list`,
-# speaking --params/--json like the raw API) plus hand-written helper
-# verbs directly under their service (`gws gmail send`), each also answering
-# to upstream's own `+send` spelling. Install with a GoogleConfig; two
-# installs are two accounts.
 GWS = CLI(
-    spec=CommandSpec(
+    spec=GwsCommandRoot(
         name="gws",
-        description="Google Workspace API commands",
+        arguments=(VERSION_OPTION,),
+        description="gws — Google Workspace CLI",
+        usage_style=UsageStyle.CLAP,
         subcommands=(
             CommandSpec(
                 name="drive",
-                description="Google drive API commands",
+                description="Google Drive API commands",
                 subcommands=api_groups("drive"),
             ),
             CommandSpec(
                 name="sheets",
-                description="Google sheets API commands",
+                description="Google Sheets API commands",
                 subcommands=api_groups("sheets")
                 + (
                     CommandSpec(
-                        name="read",
-                        aliases=("+read",),
+                        name="+read",
+                        allow_abbrev=False,
                         description="Read a cell range",
                         arguments=(
-                            Argument("--spreadsheet", required=True),
+                            DRY_RUN,
+                            Argument(
+                                "--spreadsheet", metavar="ID", required=True
+                            ),
                             Argument("--range", required=True),
                         ),
                     ),
                     CommandSpec(
-                        name="write",
-                        description="Overwrite a range with 2D values",
+                        name="+append",
+                        allow_abbrev=False,
+                        description="Append rows to a spreadsheet",
                         arguments=(
-                            Argument("--spreadsheet", required=True),
-                            Argument("--range", required=True),
-                            Argument("--values"),
-                            Argument("--json-values"),
-                        ),
-                    ),
-                    CommandSpec(
-                        name="append",
-                        aliases=("+append",),
-                        description="Append rows after a range",
-                        arguments=(
-                            Argument("--spreadsheet", required=True),
-                            Argument("--range"),
-                            Argument("--values"),
-                            Argument("--json-values"),
+                            DRY_RUN,
+                            Argument(
+                                "--spreadsheet", metavar="ID", required=True
+                            ),
+                            Argument(
+                                "--values", help="Append a comma-separated row"
+                            ),
+                            Argument(
+                                "--json-values",
+                                metavar="JSON",
+                                help="Append rows as a JSON array",
+                            ),
                         ),
                     ),
                 ),
             ),
             CommandSpec(
                 name="docs",
-                description="Google docs API commands",
+                description="Google Docs API commands",
                 subcommands=api_groups("docs")
                 + (
                     CommandSpec(
-                        name="write",
-                        aliases=("+write",),
+                        name="+write",
+                        allow_abbrev=False,
                         description="Append text to a document",
                         arguments=(
-                            Argument("--document", required=True),
-                            Argument("--text", required=True),
+                            DRY_RUN,
                             Argument(
-                                "--tab",
-                                help="Tab to append to, from "
-                                "tabs[].tabProperties.tabId; "
-                                "the first tab when omitted",
+                                "--document", metavar="ID", required=True
                             ),
+                            Argument("--text", required=True),
                         ),
                     ),
                 ),
             ),
             CommandSpec(
                 name="slides",
-                description="Google slides API commands",
+                description="Google Slides API commands",
                 subcommands=api_groups("slides"),
             ),
             CommandSpec(
                 name="calendar",
-                description="Google calendar API commands",
+                description="Google Calendar API commands",
                 subcommands=api_groups("calendar"),
             ),
             CommandSpec(
                 name="forms",
-                description="Google forms API commands",
+                description="Google Forms API commands",
                 subcommands=api_groups("forms"),
             ),
             CommandSpec(
                 name="people",
-                description="Google people API commands",
+                description="Google People API commands",
                 subcommands=api_groups("people"),
             ),
             CommandSpec(
                 name="gmail",
-                description="Google gmail API commands",
+                description="Google Gmail API commands",
                 subcommands=api_groups("gmail")
                 + (
                     CommandSpec(
-                        name="send",
-                        aliases=("+send",),
+                        name="+send",
+                        allow_abbrev=False,
                         description="Send a new email via Gmail",
                         arguments=(
-                            Argument("--to", required=True),
+                            DRY_RUN,
+                            Argument("--to", metavar="EMAILS", required=True),
                             Argument("--subject", required=True),
-                            Argument("--body", required=True),
+                            Argument("--body", metavar="TEXT", required=True),
                             *EXTRAS,
                         ),
                     ),
                     CommandSpec(
-                        name="read",
-                        aliases=("+read",),
-                        description="Fetch one Gmail message as processed JSON "
-                        "(same shape as cat <path>.gmail.json)",
-                        arguments=(Argument("--id", required=True),),
+                        name="+read",
+                        allow_abbrev=False,
+                        description="Read a message body or include its headers",
+                        arguments=(
+                            Argument(
+                                "--id",
+                                required=True,
+                                help="The Gmail message ID to read",
+                            ),
+                            Argument(
+                                "--headers",
+                                action="store_true",
+                                help="Include From, To, Subject and Date",
+                            ),
+                            Argument(
+                                "--format",
+                                metavar="format",
+                                choices=("text", "json"),
+                                help="Output format (default: text)",
+                            ),
+                            Argument(
+                                "--html",
+                                action="store_true",
+                                help="Return the HTML body",
+                            ),
+                            DRY_RUN,
+                        ),
                     ),
                     CommandSpec(
-                        name="reply",
-                        aliases=("+reply",),
+                        name="+reply",
+                        allow_abbrev=False,
                         description=(
                             "Reply to the sender of a Gmail message "
                             "(excludes CC)"
                         ),
                         arguments=(
-                            Argument("--message-id", required=True),
-                            Argument("--body", required=True),
+                            DRY_RUN,
+                            Argument(
+                                "--message-id", metavar="ID", required=True
+                            ),
+                            Argument("--body", metavar="TEXT", required=True),
                             MORE_TO,
                             *EXTRAS,
                         ),
                     ),
                     CommandSpec(
-                        name="reply-all",
-                        aliases=("+reply-all",),
+                        name="+reply-all",
+                        allow_abbrev=False,
                         description="Reply to a Gmail message including all "
                         "recipients (To+CC)",
                         arguments=(
-                            Argument("--message-id", required=True),
-                            Argument("--body", required=True),
+                            DRY_RUN,
+                            Argument(
+                                "--message-id", metavar="ID", required=True
+                            ),
+                            Argument("--body", metavar="TEXT", required=True),
                             MORE_TO,
                             *EXTRAS,
                         ),
                     ),
                     CommandSpec(
-                        name="forward",
-                        aliases=("+forward",),
+                        name="+forward",
+                        allow_abbrev=False,
                         description="Forward a Gmail message to a new recipient",
                         arguments=(
-                            Argument("--message-id", required=True),
-                            Argument("--to", required=True),
+                            DRY_RUN,
+                            Argument(
+                                "--message-id", metavar="ID", required=True
+                            ),
+                            Argument("--to", metavar="EMAILS", required=True),
                             Argument(
                                 "--body",
+                                metavar="TEXT",
                                 help="Note above the forwarded message",
                             ),
                             *EXTRAS,
                         ),
                     ),
                     CommandSpec(
-                        name="triage",
-                        aliases=("+triage",),
+                        name="+triage",
+                        allow_abbrev=False,
                         description="List message summaries (id, from, subject, "
                         "date, snippet) for a Gmail search query",
                         arguments=(
@@ -227,6 +262,7 @@ GWS = CLI(
                             Argument(
                                 "--max",
                                 type="int",
+                                metavar="N",
                                 help="Max results (default: 20)",
                             ),
                         ),
@@ -237,16 +273,15 @@ GWS = CLI(
     ),
     handlers={
         **api_handlers(),
-        "sheets read": CLIHandler(fn=sheets_read),
-        "sheets write": CLIHandler(fn=sheets_write, write=True),
-        "sheets append": CLIHandler(fn=sheets_append, write=True),
-        "docs write": CLIHandler(fn=docs_write, write=True),
-        "gmail send": CLIHandler(fn=send, write=True),
-        "gmail read": CLIHandler(fn=read),
-        "gmail reply": CLIHandler(fn=reply, write=True),
-        "gmail reply-all": CLIHandler(fn=reply_all, write=True),
-        "gmail forward": CLIHandler(fn=forward, write=True),
-        "gmail triage": CLIHandler(fn=triage),
+        "sheets +read": CLIHandler(fn=sheets_read),
+        "sheets +append": CLIHandler(fn=sheets_append, write=True),
+        "docs +write": CLIHandler(fn=docs_write, write=True),
+        "gmail +send": CLIHandler(fn=send, write=True),
+        "gmail +read": CLIHandler(fn=read),
+        "gmail +reply": CLIHandler(fn=reply, write=True),
+        "gmail +reply-all": CLIHandler(fn=reply_all, write=True),
+        "gmail +forward": CLIHandler(fn=forward, write=True),
+        "gmail +triage": CLIHandler(fn=triage),
     },
     config_model=GoogleConfig,
     accessor=google_api_accessor,

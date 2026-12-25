@@ -77,7 +77,7 @@
         "gapps"
       ],
       "clear_cache": true,
-      "command": "S=$(cat /drive/*.gsheet.json | jq -r .spreadsheetId) && gws sheets read --spreadsheet $S --range 'Sheet1!A1:B2'",
+      "command": "S=$(cat /drive/*.gsheet.json | jq -r .spreadsheetId) && gws sheets +read --spreadsheet $S --range 'Sheet1!A1:B2'",
       "expect": {
         "exit": 0,
         "stdout": "{\"range\":\"Sheet1!A1:B2\",\"majorDimension\":\"ROWS\",\"values\":[[\"region\",\"revenue\"],[\"emea\",\"120\"]]}",
@@ -91,7 +91,7 @@
         "gapps"
       ],
       "clear_cache": true,
-      "command": "S=$(cat /drive/*.gsheet.json | jq -r .spreadsheetId) && gws sheets append --spreadsheet $S --range Sheet1 --values 'apac,90' > /dev/null && gws sheets read --spreadsheet $S --range 'Sheet1!A3:B3'",
+      "command": "S=$(cat /drive/*.gsheet.json | jq -r .spreadsheetId) && gws sheets +append --spreadsheet $S --values 'apac,90' > /dev/null && gws sheets +read --spreadsheet $S --range 'Sheet1!A3:B3'",
       "expect": {
         "exit": 0,
         "stdout": "{\"range\":\"Sheet1!A3:B3\",\"majorDimension\":\"ROWS\",\"values\":[[\"apac\",\"90\"]]}",
@@ -251,7 +251,7 @@
       "targets": [
         "gapps"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Formula Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1:D1' --json-values '[[\"1\",\"2\",\"=SUM(A1:B1)\",\"=A1*10\"]]' > /dev/null; gws sheets read --spreadsheet $SID --range 'Sheet1!A1:D1' | jq -c .values",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Formula Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1:D1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"1\",\"2\",\"=SUM(A1:B1)\",\"=A1*10\"]]}' > /dev/null; gws sheets +read --spreadsheet $SID --range 'Sheet1!A1:D1' | jq -c .values",
       "expect": {
         "exit": 0,
         "stdout": "[[\"1\",\"2\",\"3\",\"10\"]]\n",

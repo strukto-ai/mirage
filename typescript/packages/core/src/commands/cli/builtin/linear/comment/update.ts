@@ -12,32 +12,27 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { jsonBytes } from '../../../../../core/render/json.ts'
+import { stringOf } from '../../../../../utils/records.ts'
 import type { LinearAccessor } from '../../../../../accessor/linear.ts'
-import { commentUpdate } from '../../../../../core/linear/client.ts'
-import { normalizeComment } from '../../../../../core/linear/normalize.ts'
+import { commentUpdate, checkIssueScope } from '../../../../../core/linear/client.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import { pickString } from '../../../../../utils/records.ts'
-import { textOrStdin } from '../util.ts'
+import { firstText } from '../../../operand.ts'
+import { confirmation, markdownInput } from '../util.ts'
 
 export async function update(
   accessor: LinearAccessor,
   _paths: PathSpec[],
-  _texts: string[],
+  texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const body = await textOrStdin(fl.asStr('body'), ctx.stdin, 'comment body is required')
-  const comment = await commentUpdate(accessor.transport, fl.asStr('comment', ''), body)
-  const issue = comment.issue
-  const issueObj =
-    issue !== null && typeof issue === 'object' ? (issue as Record<string, unknown>) : null
-  if (issueObj !== null && typeof issueObj.id === 'string') {
-    const issueKey = pickString(issueObj, 'identifier')
-    return [jsonBytes(normalizeComment(comment, issueObj.id, issueKey)), new IOResult()]
-  }
-  return [jsonBytes(comment), new IOResult()]
+  const body = await markdownInput(fl, ctx, 'body')
+  if (!body) throw new Error('comment body is required')
+  const id = firstText(texts, 'comment ID')
+  await checkIssueScope(accessor, id, true)
+  const comment = await commentUpdate(accessor.transport, id, body)
+  return [confirmation(`Updated comment ${stringOf(comment, 'id')}`, comment), new IOResult()]
 }

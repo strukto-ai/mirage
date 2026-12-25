@@ -72,6 +72,24 @@ describe('tvly tree', () => {
     expect(err.startsWith("error: unknown option '--max-res'\n")).toBe(true)
   })
 
+  it('shows help and man for the selected research topic', async () => {
+    for (const verb of ['run', 'status', 'poll']) {
+      const [code, page, err] = await run(`tvly research ${verb} --help`, {})
+      expect([code, err]).toEqual([0, ''])
+      expect(page.includes('--model')).toBe(verb === 'run')
+      expect(page.includes('--output [file]')).toBe(verb !== 'status')
+      expect(page.includes('--poll-interval')).toBe(verb !== 'status')
+    }
+    const [code, page, err] = await run('man tvly research status', {})
+    expect([code, err]).toEqual([0, ''])
+    expect(page).toContain('tvly-research-status')
+    expect(page).toContain('request_id')
+    expect(page).not.toContain('--model')
+    expect(await run('tvly research topic -h', {})).toEqual(
+      await run('tvly research run --help', {}),
+    )
+  })
+
   it('lists every verb in its help', async () => {
     const [code, out] = await run('tvly --help', { api_key: 'tvly-k' })
     expect(code).toBe(0)

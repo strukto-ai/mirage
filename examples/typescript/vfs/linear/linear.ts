@@ -77,8 +77,8 @@ async function main(): Promise<void> {
     console.log('\n=== linear team list ===')
     await run(ws, 'linear team list')
 
-    console.log(`\n=== linear team get ${teamKey} ===`)
-    await run(ws, `linear team get ${shellQuote(teamKey)}`)
+    console.log(`\n=== linear team states ${teamKey} ===`)
+    await run(ws, `linear team states ${shellQuote(teamKey)}`)
 
     console.log(`\n=== tree -L 2 ${teamBase} ===`)
     await run(ws, `tree -L 2 ${shellQuote(teamBase)}`)
@@ -95,8 +95,8 @@ async function main(): Promise<void> {
     console.log(`\n=== linear issue list --team ${teamKey} ===`)
     await run(ws, `linear issue list --team ${shellQuote(teamKey)}`)
 
-    console.log(`\n=== linear issue get ${issueKey} ===`)
-    await run(ws, `linear issue get ${shellQuote(issueKey)}`)
+    console.log(`\n=== linear issue view ${issueKey} ===`)
+    await run(ws, `linear issue view ${shellQuote(issueKey)}`)
 
     console.log(`\n=== cat ${i0}/issue.json ===`)
     await run(ws, `cat ${shellQuote(`${issuePath}/issue.json`)}`)

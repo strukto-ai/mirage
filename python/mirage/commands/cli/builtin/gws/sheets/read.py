@@ -13,8 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.google_api import GoogleApiAccessor
+from mirage.commands.cli.builtin.gws.api import fill_path, preview
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.google.client import sheets_base
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -26,6 +28,16 @@ async def read(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
+    if fl.as_bool("dry_run"):
+        path, _ = fill_path(
+            "/spreadsheets/{spreadsheet}/values/{range}",
+            {
+                "spreadsheet": fl.as_str("spreadsheet", ""),
+                "range": fl.as_str("range", ""),
+            },
+            preview=True,
+        )
+        return preview("GET", sheets_base(accessor.token_manager) + path)
     result = await accessor.sheets.read_values(
         fl.as_str("spreadsheet", ""),
         fl.as_str("range", ""),

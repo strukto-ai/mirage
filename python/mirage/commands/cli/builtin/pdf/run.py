@@ -30,6 +30,7 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import byte_view
 from mirage.types import JsonValue, PathSpec
+from mirage.version import __version__
 
 # A page number as the reader takes one: a sign, then digits.
 PAGE = re.compile(r"[+-]?[0-9]*")
@@ -74,7 +75,7 @@ def usage(spec: CommandSpec, status: int) -> tuple[None, IOResult]:
         spec (CommandSpec): the command's grammar.
         status (int): the exit status.
     """
-    text = node_help(spec.name, spec)
+    text = node_help(spec.name, spec, spec.usage_style)
     return None, IOResult(exit_code=status, stderr=text.encode())
 
 
@@ -128,6 +129,10 @@ async def run_pdftotext(
     """
     spec = ctx.spec or CommandSpec(name="pdftotext")
     flags = FlagView(ctx.flags, spec=spec)
+    if flags.as_bool("v"):
+        return None, IOResult(
+            stderr=f"{spec.name} version {__version__} (Mirage)\n".encode()
+        )
     if flags.as_bool("help"):
         return usage(spec, 0)
     try:
@@ -173,6 +178,10 @@ async def run_pdfinfo(
     """
     spec = ctx.spec or CommandSpec(name="pdfinfo")
     flags = FlagView(ctx.flags, spec=spec)
+    if flags.as_bool("v"):
+        return None, IOResult(
+            stderr=f"{spec.name} version {__version__} (Mirage)\n".encode()
+        )
     if flags.as_bool("help"):
         return usage(spec, 0)
     try:

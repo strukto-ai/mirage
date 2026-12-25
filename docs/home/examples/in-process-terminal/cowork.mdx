@@ -18,9 +18,9 @@ import { UseCaseTerminal } from "/snippets/use-case-terminal.jsx"
     { cmd: "grep -h \"Deal won\" /slack/channels/deals-won__*/…", cli: "/slack", out: "Northwind Health, 120 seats" },
     { cmd: "jq … \"/gdrive/Onboarding/Onboarding tracker.gsheet.json\" | sort -n", cli: "/gdrive", out: "Mei Chen has the fewest" },
     { cmd: "gws docs documents batchUpdate …", cli: "gws", out: "the plan, filled in" },
-    { cmd: "gws sheets append --spreadsheet \"$tracker\" …", cli: "gws", out: "a row in the tracker" },
+    { cmd: "gws sheets +append --spreadsheet \"$tracker\" …", cli: "gws", out: "a row in the tracker" },
     { cmd: "ntn api v1/pages -d \"$(cat /workspace/page.json)\"", cli: "ntn", out: "a project page" },
-    { cmd: "slack send-message --thread-ts …", cli: "slack", out: "the team has the links" },
+    { cmd: "slack api chat.postMessage thread_ts=…", cli: "slack", out: "the team has the links" },
   ]}
 />
 
@@ -205,7 +205,7 @@ agent sends each one with `mirage shell`, or through [MCP](/home/access/mcp), th
   </Step>
   <Step title="Add the customer to the tracker">
     ```bash
-    gws sheets append …
+    gws sheets +append …
     ```
     A new row with the customer, seats, start date, manager and plan link.
   </Step>
@@ -221,7 +221,7 @@ agent sends each one with `mirage shell`, or through [MCP](/home/access/mcp), th
     `slack` replies in the thread of the CRM's message.
 
     ```bash
-    slack send-message --thread-ts … --text "Onboarding started …"
+    slack api chat.postMessage channel=… thread_ts=… text="Onboarding started …"
     ```
     The team has the owner, the plan and the project in one reply.
   </Step>
@@ -257,7 +257,7 @@ agent sends each one with `mirage shell`, or through [MCP](/home/access/mcp), th
   mirage shell -c 'jq -j ".tabs[0].documentTab.body.content[]?.paragraph?.elements[]?.textRun?.content // empty" "/gdrive/Onboarding/Onboarding plan: Northwind Health.gdoc.json"'
   mirage shell -c '
   tracker=$(jq -r .spreadsheetId "/gdrive/Onboarding/Onboarding tracker.gsheet.json")
-  gws sheets append --spreadsheet "$tracker" \
+  gws sheets +append --spreadsheet "$tracker" \
     --json-values "[[\"Northwind Health\", \"120\", \"2026-12-01\", \"Mei Chen\", \"https://docs.google.com/document/d/$plan\"]]" |
     jq -r .updates.updatedRange'
   mirage shell -c 'cat > /workspace/page.json' <<'JSON'
@@ -276,8 +276,8 @@ agent sends each one with `mirage shell`, or through [MCP](/home/access/mcp), th
   }
   JSON
   mirage shell -c 'project=$(ntn api v1/pages -d "$(sed "s|PLAN_URL|https://docs.google.com/document/d/$plan|" /workspace/page.json)" | jq -r .url) && echo "$project"'
-  mirage shell -c 'slack send-message --channel "$channel" --thread-ts "$deal" \
-    --text "Onboarding started. Account manager: Mei Chen. Kickoff by 2026-12-08. Plan: https://docs.google.com/document/d/$plan · Project: $project" |
+  mirage shell -c 'slack api chat.postMessage channel="$channel" thread_ts="$deal" \
+    text="Onboarding started. Account manager: Mei Chen. Kickoff by 2026-12-08. Plan: https://docs.google.com/document/d/$plan · Project: $project" |
     jq -c "{ok, thread_ts: .message.thread_ts}"'
   ```
 </Accordion>

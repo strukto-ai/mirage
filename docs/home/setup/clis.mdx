@@ -113,13 +113,13 @@ environment of the process running Mirage.
 | <Icon icon="code" size={14} /> [ast-grep](/home/setup/cli/ast-grep) | Search and rewrite code, scan YAML rules and outline symbols | 3 | ✓ | ✓ | ✓ | ✓ |
 | <Icon icon="github" size={14} /> [gh](/home/setup/cli/gh) | Manage repositories, issues, pull requests, releases and Actions; call GitHub APIs | 109 | ✓ | ✓ | ✓ | ✓ |
 | <Icon icon="git-alt" size={14} /> [git](/home/setup/cli/git) | Inspect history, stage and commit files, manage branches and tags, clone and fetch | 44 | ✓ | ✓ | ✓ | ✓ |
-| <img noZoom src="/images/huggingface-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[hf](/home/setup/cli/hf) | Download and upload Hub files; create repositories; manage tags and delete files | 11 | ✓ | ✓ |  | ✓ |
+| <img noZoom src="/images/huggingface-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[hf](/home/setup/cli/hf) | Download and upload Hub files; create repositories; manage tags and delete files | 12 | ✓ | ✓ |  | ✓ |
 
 ### Chat
 
 | CLI | Supported operations | Commands | Python | Node.js | Browser | Cloudflare |
 | --- | --- | :-: | :-: | :-: | :-: | :-: |
-| <img noZoom src="/images/slack-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[slack](/home/setup/cli/slack) | Read and send messages; manage reactions and pins; find members and search | 20 | ✓ | ✓ | ✓ | ✓ |
+| <img noZoom src="/images/slack-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[slack](/home/setup/cli/slack) | Read and send messages; manage reactions and pins; find members and search | 29 | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/discord-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[discord](/home/setup/cli/discord) | Read and send messages; edit, react, create threads and polls; inspect guilds | 14 | ✓ | ✓ | ✓ | ✓ |
 | <Icon icon="envelope" size={14} /> [himalaya](/home/setup/cli/himalaya) | List and search mail; read, compose, reply, forward and send messages | 17 | ✓ | ✓ |  | ✓ |
 
@@ -127,9 +127,9 @@ environment of the process running Mirage.
 
 | CLI | Supported operations | Commands | Python | Node.js | Browser | Cloudflare |
 | --- | --- | :-: | :-: | :-: | :-: | :-: |
-| <img noZoom src="/images/google-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[gws](/home/setup/cli/gws) | Call Drive, Sheets, Docs, Slides, Calendar, Forms, People and Gmail APIs | 95 | ✓ | ✓ | ✓ | ✓ |
+| <img noZoom src="/images/google-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[gws](/home/setup/cli/gws) | Call Drive, Sheets, Docs, Slides, Calendar, Forms, People and Gmail APIs | 94 | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/notion-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[ntn](/home/setup/cli/ntn) | Read and edit Markdown pages, query data sources and call Notion APIs | 12 | ✓ | ✓ | ✓ | ✓ |
-| <img noZoom src="/images/linear-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[linear](/home/setup/cli/linear) | Query teams, issues, projects and documents; update issues and comments | 30 | ✓ | ✓ | ✓ | ✓ |
+| <img noZoom src="/images/linear-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[linear](/home/setup/cli/linear) | Query teams, issues, projects and documents; update issues and comments | 22 | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/trello-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[trello](/home/setup/cli/trello) | Read boards, lists, labels and cards; create, update, move, assign, label and comment on cards | 16 | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/airtable-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[airtable](/home/setup/cli/airtable) | Query bases and tables; read, create, update and delete records; add comments | 10 | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/hubspot-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[hubspot](/home/setup/cli/hubspot) | Find, create, update and link HubSpot CRM records; list activities | 17 | ✓ | ✓ | ✓ | ✓ |
@@ -147,6 +147,14 @@ Every command of every CLI is listed in the [Python](/python/cli/index) and
 [Custom tools](/home/tools/custom) adds a command written for one workspace.
 
 ## Compatibility and licenses
+
+Run `--help` on a command to see which options the installed CLI supports.
+The version switches identify the Mirage implementation. Use `--version`
+for the upstream-style CLIs and `-v` for `pdfinfo` and `pdftotext`.
+
+Mirage defines its own syntax for `airtable`, `discord`, `trello` and
+`search`. Their help pages include examples you can adapt to the installed
+account or mount.
 
 Each CLI reference links the original project or service API and defines the
 implemented subset. Compatibility covers the documented commands, flags,

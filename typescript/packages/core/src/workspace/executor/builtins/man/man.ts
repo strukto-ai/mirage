@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { clickParts } from '../../../../commands/cli/refusal.ts'
 import {
   clapNodeUsage,
   findChild,
@@ -141,7 +142,12 @@ export function cliPage(
   let synopsis: string
   let operands: [string, string][]
   let options: [string, string][]
-  if (
+  if (style === UsageStyle.CLICK) {
+    const [usage, parsedOperands, parsedOptions] = clickParts(words, listed)
+    synopsis = usage.replace(/^Usage: /, '')
+    operands = parsedOperands
+    options = parsedOptions
+  } else if (
     style === UsageStyle.ARGPARSE ||
     style === UsageStyle.COBRA ||
     style === UsageStyle.POPPLER ||

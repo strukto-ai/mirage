@@ -16,17 +16,7 @@ from mirage.commands.cli.builtin.linear import LINEAR
 from mirage.commands.spec.compile import compile_spec
 from mirage.core.linear.config import LinearConfig
 
-NOUNS = [
-    "team",
-    "issue",
-    "project",
-    "cycle",
-    "label",
-    "comment",
-    "user",
-    "document",
-    "search",
-]
+NOUNS = ["issue", "project", "cycle", "document", "label", "team", "user"]
 
 
 def leaf(*path: str):
@@ -36,24 +26,20 @@ def leaf(*path: str):
     return node
 
 
-def test_tree_shape_keeps_the_mount_grammar():
+def test_tree_uses_linear_cli_commands():
     assert LINEAR.spec.name == "linear"
     assert LINEAR.config_model is LinearConfig
     assert [g.name for g in LINEAR.spec.subcommands] == NOUNS
     assert [v.name for v in leaf("issue").subcommands] == [
         "list",
-        "get",
+        "query",
+        "view",
         "create",
         "update",
-        "assign",
-        "transition",
-        "set-priority",
-        "set-project",
+        "comment",
         "relation",
-        "add-label",
-        "remove-label",
     ]
-    assert [v.name for v in leaf("comment").subcommands] == [
+    assert [v.name for v in leaf("issue", "comment").subcommands] == [
         "list",
         "add",
         "update",
@@ -61,43 +47,19 @@ def test_tree_shape_keeps_the_mount_grammar():
 
 
 def test_write_classification():
-    for noun, verb in (
-        ("issue", "create"),
-        ("issue", "update"),
-        ("issue", "assign"),
-        ("issue", "transition"),
-        ("issue", "set-priority"),
-        ("issue", "set-project"),
-        ("issue", "add-label"),
-        ("issue", "remove-label"),
-        ("comment", "add"),
-        ("comment", "update"),
-    ):
-        assert LINEAR.handlers[
-            " ".join(
-                (
-                    noun,
-                    verb,
-                )
-            )
-        ].write
-    for noun, verb in (
-        ("team", "list"),
-        ("issue", "list"),
-        ("issue", "get"),
-        ("comment", "list"),
-    ):
-        assert not LINEAR.handlers[
-            " ".join(
-                (
-                    noun,
-                    verb,
-                )
-            )
-        ].write
+    assert {
+        name for name, handler in LINEAR.handlers.items() if handler.write
+    } == {
+        "issue create",
+        "issue update",
+        "issue comment add",
+        "issue comment update",
+        "issue relation add",
+        "issue relation delete",
+    }
 
 
 def test_issue_operand_is_positional():
-    assert compile_spec(leaf("issue", "get")).rest is not None
-    assert compile_spec(leaf("issue", "update")).rest is not None
+    assert leaf("issue", "view").arguments[0].names == ("issue",)
+    assert leaf("issue", "update").arguments[0].names == ("issue",)
     assert compile_spec(leaf("issue", "list")).rest is None

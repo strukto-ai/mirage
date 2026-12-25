@@ -12,274 +12,150 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { slackAccessor } from '../../../../accessor/slack.ts'
+import { VERSION_OPTION } from '../../constants.ts'
+import { type SlackAccessor, slackAccessor } from '../../../../accessor/slack.ts'
 import { SlackConfig } from '../../../../core/slack/config.ts'
-import { Argument, CommandSpec } from '../../../spec/types.ts'
+import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
-// The slack program, spelled with the OpenClaw Slack action vocabulary
-// (kebab verbs: send-message, edit-message, delete-message, upload-file,
-// read-messages, open-conversation, pin-message, list-pins, member-info,
-// emoji-list). search, list-members, list-channels, list-files and the
-// scheduled-message verbs are mirage extensions.
-// Install with a SlackConfig; two installs are two workspaces.
+// A method is a leaf so policy can refuse a write before any request.
+// The installed account supplies authentication for every method.
+const METHODS: Readonly<Record<string, readonly [string, boolean, string]>> = {
+  'api.test': ['Test the Slack API connection', false, 'hello=world'],
+  'auth.test': ['Check the installed account', false, ''],
+  'chat.delete': ['Delete a message', true, 'channel=C0123 ts=1712345678.123456'],
+  'chat.deleteScheduledMessage': [
+    'Cancel a scheduled message',
+    true,
+    'channel=C0123 scheduled_message_id=Q0123',
+  ],
+  'chat.postMessage': [
+    'Post a message to a channel or thread',
+    true,
+    'channel=C0123 text="Hello team"',
+  ],
+  'chat.scheduleMessage': [
+    'Schedule a message',
+    true,
+    'channel=C0123 text="Reminder" post_at=$(( $(date +%s) + 3600 ))',
+  ],
+  'chat.scheduledMessages.list': ['List scheduled messages', false, 'channel=C0123 limit=10'],
+  'chat.update': [
+    'Edit a message',
+    true,
+    'channel=C0123 ts=1712345678.123456 text="Updated message"',
+  ],
+  'conversations.history': ['Read messages in a conversation', false, 'channel=C0123 limit=10'],
+  'conversations.info': ['Get a conversation', false, 'channel=C0123'],
+  'conversations.list': [
+    'List conversations',
+    false,
+    'types=public_channel,private_channel limit=50',
+  ],
+  'conversations.members': ['List the members of a conversation', false, 'channel=C0123 limit=50'],
+  'conversations.open': ['Open a direct message', true, 'users=U0123'],
+  'conversations.replies': ['Read a thread', false, 'channel=C0123 ts=1712345678.123456'],
+  'emoji.list': ['List custom emoji', false, ''],
+  'files.completeUploadExternal': [
+    'Complete a file upload',
+    true,
+    'channel_id=C0123 files=\'[{"id":"F0123"}]\'',
+  ],
+  'files.getUploadURLExternal': [
+    'Request a file upload URL',
+    true,
+    'filename=report.csv length=1024',
+  ],
+  'files.list': ['List shared files', false, 'channel=C0123 count=20'],
+  'pins.add': ['Pin an item', true, 'channel=C0123 timestamp=1712345678.123456'],
+  'pins.list': ['List pinned items', false, 'channel=C0123'],
+  'pins.remove': ['Unpin an item', true, 'channel=C0123 timestamp=1712345678.123456'],
+  'reactions.add': [
+    'Add a reaction',
+    true,
+    'channel=C0123 timestamp=1712345678.123456 name=thumbsup',
+  ],
+  'reactions.get': [
+    'Get reactions for an item',
+    false,
+    'channel=C0123 timestamp=1712345678.123456',
+  ],
+  'reactions.remove': [
+    'Remove a reaction',
+    true,
+    'channel=C0123 timestamp=1712345678.123456 name=thumbsup',
+  ],
+  'search.all': ['Search messages and files', false, 'query="release plan" count=10'],
+  'search.files': ['Search files', false, 'query="quarterly report" count=10'],
+  'search.messages': ['Search messages', false, 'query="in:general release" count=10'],
+  'users.info': ['Get a user', false, 'user=U0123'],
+  'users.list': ['List users', false, 'limit=20'],
+}
+
+const GLOBAL_OPTIONS = [
+  new Argument('--no-color', { action: 'store_true', help: 'Use plain text output' }),
+  new Argument(['-s', '--skip-update'], {
+    action: 'store_true',
+    help: 'Skip checking for updates',
+  }),
+]
+const API_OPTIONS = [
+  new Argument(['-X', '--method'], { help: 'HTTP method (POST or GET, default POST)' }),
+  new Argument('--json', { help: 'JSON request body' }),
+  new Argument('--data', { help: 'Form-encoded request body' }),
+  ...GLOBAL_OPTIONS,
+]
+
 export const SLACK = new CLI({
   spec: new CommandSpec({
     name: 'slack',
-    description: 'Slack Web API client',
+    description: 'Slack CLI',
+    usageStyle: UsageStyle.COBRA,
+    allowAbbrev: false,
+    arguments: [...GLOBAL_OPTIONS, VERSION_OPTION],
+    epilog: 'Run slack help api to list methods and examples.',
     subcommands: [
       new CommandSpec({
-        name: 'send-message',
-        description: 'Post a message to a channel or thread',
-        arguments: [
-          new Argument('--channel', { required: true }),
-          new Argument('--text', { required: true }),
-          new Argument('--thread-ts', { help: 'Reply in this thread' }),
-          new Argument('--reply-broadcast', {
-            action: 'store_true',
-            help: 'Also show the thread reply in the channel',
-          }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'edit-message',
-        description: 'Replace the text of a message',
-        arguments: [
-          new Argument('--channel', { required: true }),
-          new Argument('--ts', { required: true }),
-          new Argument('--text', { required: true }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'delete-message',
-        description: 'Delete a message',
-        arguments: [
-          new Argument('--channel', { required: true }),
-          new Argument('--ts', { required: true }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'upload-file',
-        description: 'Share a workspace file in a channel or thread',
-        arguments: [
-          new Argument('--channel', { required: true }),
-          new Argument('--file', {
-            type: 'path',
-            required: true,
-            help: 'Workspace file to upload',
-          }),
-          new Argument('--initial-comment', { help: 'Message posted with the file' }),
-          new Argument('--thread-ts', { help: 'Share in this thread' }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'read-messages',
-        description: 'Read the most recent messages of a channel, DM or thread',
-        arguments: [
-          new Argument('--channel', {
-            required: true,
-            help: 'Channel or DM ID, or a user ID for their DM',
-          }),
-          new Argument('--thread-ts', { help: 'Read this thread' }),
-          new Argument('--after', { help: 'Only messages after this ts' }),
-          new Argument('--before', { help: 'Only messages before this ts' }),
-          new Argument('--limit', { type: 'int', help: 'Max messages (default: 20)' }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'open-conversation',
-        description: 'Open a DM or group DM',
-        arguments: [new Argument('--users', { required: true, help: 'User IDs, comma-separated' })],
-      }),
-      new CommandSpec({
-        name: 'list-channels',
-        description: 'List channels, optionally filtered',
-        arguments: [
-          new Argument('--query', { help: 'Name filter' }),
-          new Argument('--types', {
-            help: 'Slack conversation types (default: public_channel,private_channel)',
-          }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'schedule-message',
-        description: 'Post a message later',
-        arguments: [
-          new Argument('--channel', { required: true }),
-          new Argument('--text', { required: true }),
-          new Argument('--post-at', {
-            type: 'int',
-            required: true,
-            help: 'When to post, in Unix seconds',
-          }),
-          new Argument('--thread-ts', { help: 'Reply in this thread' }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'list-scheduled-messages',
-        description: 'List messages waiting to be posted',
-        arguments: [new Argument('--channel', { help: 'Only in this channel' })],
-      }),
-      new CommandSpec({
-        name: 'delete-scheduled-message',
-        description: 'Cancel a message waiting to be posted',
-        arguments: [
-          new Argument('--channel', { required: true }),
-          new Argument('--id', { required: true, help: 'Scheduled message ID' }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'react',
-        description: 'Add an emoji reaction to a message',
-        arguments: [
-          new Argument('--channel', { required: true }),
-          new Argument('--ts', { required: true }),
-          new Argument('--emoji', { required: true, help: 'Emoji name without colons' }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'reactions',
-        description: 'List the reactions on a message',
-        arguments: [
-          new Argument('--channel', { required: true }),
-          new Argument('--ts', { required: true }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'pin-message',
-        description: 'Pin a message to its channel',
-        arguments: [
-          new Argument('--channel', { required: true }),
-          new Argument('--ts', { required: true }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'unpin-message',
-        description: 'Remove a pin from a message',
-        arguments: [
-          new Argument('--channel', { required: true }),
-          new Argument('--ts', { required: true }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'list-pins',
-        description: 'List the pinned items of a channel',
-        arguments: [new Argument('--channel', { required: true })],
-      }),
-      new CommandSpec({
-        name: 'member-info',
-        description: "Fetch one user's profile",
-        arguments: [new Argument('--user', { help: 'User ID (default: your own)' })],
-      }),
-      new CommandSpec({
-        name: 'list-members',
-        description: 'List workspace members, optionally filtered',
-        arguments: [
-          new Argument('--query', { help: 'Name or email filter' }),
-          new Argument('--channel', { help: "Only this channel's members" }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'list-files',
-        description: 'List shared files, newest first',
-        arguments: [
-          new Argument('--channel', { help: 'Only files shared here' }),
-          new Argument('--user', { help: 'Only files this user shared' }),
-          new Argument('--count', { type: 'int', help: 'Results per page (default 100)' }),
-          new Argument('--page', { type: 'int', help: '1-based page number (default 1)' }),
-        ],
-      }),
-      new CommandSpec({ name: 'emoji-list', description: "List the workspace's custom emoji" }),
-      new CommandSpec({
-        name: 'search',
-        description: 'Search messages with Slack query operators',
-        arguments: [
-          new Argument('--query', {
-            required: true,
-            help: "Slack search query (supports operators like 'from:@user', 'in:#channel')",
-          }),
-          new Argument('--count', { type: 'int', help: 'Results per page (1-100, default 20)' }),
-          new Argument('--page', { type: 'int', help: '1-based page number (default 1)' }),
-        ],
+        name: 'api',
+        description: 'Call a Slack Web API method',
+        allowAbbrev: false,
+        arguments: API_OPTIONS,
+        epilog: `Examples
+  slack api conversations.list limit=10
+  slack api -X GET conversations.history channel=C0123 limit=5
+  slack api chat.postMessage --json '{"channel":"C0123","text":"Hello"}'`,
+        subcommands: Object.entries(METHODS).map(
+          ([name, [description, , example]]) =>
+            new CommandSpec({
+              name,
+              description,
+              allowAbbrev: false,
+              epilog: `Example\n  slack api ${name} ${example}`.trimEnd(),
+              arguments: [
+                ...API_OPTIONS,
+                new Argument('parameters', {
+                  nargs: '*',
+                  metavar: 'key=value',
+                  help: 'Form fields or a single JSON object',
+                }),
+              ],
+            }),
+        ),
       }),
     ],
   }),
-  handlers: {
-    'send-message': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./send_message.ts')).sendMessage),
-      write: true,
-    }),
-    'edit-message': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./edit_message.ts')).editMessage),
-      write: true,
-    }),
-    'delete-message': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./delete_message.ts')).deleteMessage),
-      write: true,
-    }),
-    'upload-file': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./upload_file.ts')).uploadFile),
-      write: true,
-    }),
-    'read-messages': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./read_messages.ts')).readMessages),
-    }),
-    'open-conversation': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./open_conversation.ts')).openConversation),
-      write: true,
-    }),
-    'list-channels': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./list_channels.ts')).listChannels),
-    }),
-    'schedule-message': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./schedule_message.ts')).scheduleMessage),
-      write: true,
-    }),
-    'list-scheduled-messages': new CLIHandler({
-      fn: lazyVerb(
-        async () => (await import('./list_scheduled_messages.ts')).listScheduledMessages,
-      ),
-    }),
-    'delete-scheduled-message': new CLIHandler({
-      fn: lazyVerb(
-        async () => (await import('./delete_scheduled_message.ts')).deleteScheduledMessage,
-      ),
-      write: true,
-    }),
-    react: new CLIHandler({
-      fn: lazyVerb(async () => (await import('./react.ts')).react),
-      write: true,
-    }),
-    reactions: new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reactions.ts')).reactions),
-    }),
-    'pin-message': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./pin_message.ts')).pinMessage),
-      write: true,
-    }),
-    'unpin-message': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./unpin_message.ts')).unpinMessage),
-      write: true,
-    }),
-    'list-pins': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./list_pins.ts')).listPins),
-    }),
-    'member-info': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./member_info.ts')).memberInfo),
-    }),
-    'list-members': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./list_members.ts')).listMembers),
-    }),
-    'list-files': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./list_files.ts')).listFiles),
-    }),
-    'emoji-list': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./emoji_list.ts')).emojiList),
-    }),
-    search: new CLIHandler({
-      fn: lazyVerb(async () => (await import('./search.ts')).search),
-    }),
-  },
+  handlers: Object.fromEntries(
+    Object.entries(METHODS).map(([method, [, write]]) => [
+      `api ${method}`,
+      new CLIHandler({
+        write,
+        fn: lazyVerb<SlackAccessor>(async () => {
+          const { api } = await import('./api.ts')
+          return (accessor, _paths, texts, ctx) => api(method, accessor, texts, ctx)
+        }),
+      }),
+    ]),
+  ),
   configModel: SlackConfig,
   accessor: slackAccessor,
 })

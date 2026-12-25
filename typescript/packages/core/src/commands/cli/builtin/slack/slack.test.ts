@@ -14,425 +14,368 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { slackAccessor } from '../../../../accessor/slack.ts'
-import { cliSpecFor } from '../../specs.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
-import type { CommandSpec } from '../../../spec/types.ts'
-import type { ByteSource, IOResult } from '../../../../io/types.ts'
-import { SLACK } from './index.ts'
 import '../../../../clis/slack.ts'
-import { MountMode, PathSpec } from '../../../../types.ts'
-import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import type { SlackResponse } from '../../../../core/slack/client.ts'
+import { SessionProfile } from '../../../../policy/profile.ts'
+import type { Action, CommandContext } from '../../../../policy/types.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
-import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
+import { cliSpecFor } from '../../specs.ts'
 import {
+  AUTH,
   COMPLETE,
   HISTORY,
   POST,
   SEARCH_MESSAGES,
   SEARCHER,
   SlackWorkspace,
+  TOKEN,
+  UPLOAD_URL,
 } from '../../../../../tests/core/slack/workspace.ts'
-import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
+import { SLACK } from './index.ts'
 
-const deleteMessage = leafVerb(SLACK, 'delete-message')
-const deleteScheduledMessage = leafVerb(SLACK, 'delete-scheduled-message')
-const editMessage = leafVerb(SLACK, 'edit-message')
-const emojiList = leafVerb(SLACK, 'emoji-list')
-const listChannels = leafVerb(SLACK, 'list-channels')
-const listFiles = leafVerb(SLACK, 'list-files')
-const listMembers = leafVerb(SLACK, 'list-members')
-const listPins = leafVerb(SLACK, 'list-pins')
-const listScheduledMessages = leafVerb(SLACK, 'list-scheduled-messages')
-const memberInfo = leafVerb(SLACK, 'member-info')
-const openConversation = leafVerb(SLACK, 'open-conversation')
-const pinMessage = leafVerb(SLACK, 'pin-message')
-const react = leafVerb(SLACK, 'react')
-const reactions = leafVerb(SLACK, 'reactions')
-const readMessages = leafVerb(SLACK, 'read-messages')
-const scheduleMessage = leafVerb(SLACK, 'schedule-message')
-const search = leafVerb(SLACK, 'search')
-const sendMessage = leafVerb(SLACK, 'send-message')
-const unpinMessage = leafVerb(SLACK, 'unpin-message')
-const uploadFile = leafVerb(SLACK, 'upload-file')
-
-function leafSpec(leaf: string): CommandSpec {
-  const spec = SLACK.spec.subcommands.find((s) => s.name === leaf)
-  if (spec === undefined) throw new Error(`no slack leaf ${leaf}`)
-  return spec
-}
-
-function leafContext(leaf: string, flags: Record<string, string | number> = {}): Context {
-  return context({ flags, spec: leafSpec(leaf) })
-}
-
-const DEC = new TextDecoder()
-// "lunch at noon" in general.
 const LUNCH = '1762214460.000001'
 
 let origin = ''
-let workspace: SlackWorkspace
+let slack: SlackWorkspace
+let ws: Workspace
 
 beforeAll(async () => {
   origin = await serve('slack')
 })
 
 beforeEach(async () => {
-  workspace = new SlackWorkspace(origin)
-  await workspace.reset()
+  slack = new SlackWorkspace(origin)
+  await slack.reset()
+  ws = new Workspace({})
+  ws.registerCli('slack', SLACK, { ...slack.config({ token: TOKEN, searchToken: SEARCHER }) })
 })
 
 afterEach(async () => {
-  await workspace.close()
+  await ws.close()
+  await slack.close()
 })
 
-function unwrap(result: CommandFnResult): [ByteSource | null, IOResult] {
-  if (result === null) throw new Error('expected a result tuple')
-  return result
+async function call(args: string): Promise<SlackResponse> {
+  const result = await ws.shell(`slack api ${args}`)
+  expect(result.exitCode, result.stderrText).toBe(0)
+  expect(result.stderrText).toBe('')
+  const answer = JSON.parse(result.stdoutText) as SlackResponse
+  expect(answer.ok).toBe(true)
+  return answer
 }
 
-const VERBS = [
-  'send-message',
-  'edit-message',
-  'delete-message',
-  'upload-file',
-  'read-messages',
-  'open-conversation',
-  'list-channels',
-  'schedule-message',
-  'list-scheduled-messages',
-  'delete-scheduled-message',
-  'react',
-  'reactions',
-  'pin-message',
-  'unpin-message',
-  'list-pins',
-  'member-info',
-  'list-members',
-  'list-files',
-  'emoji-list',
-  'search',
-]
-
-describe('slack tree', () => {
-  it('matches the OpenClaw vocabulary and registers itself', () => {
-    expect(SLACK.spec.subcommands.map((v) => v.name)).toEqual(VERBS)
+describe('slack api', () => {
+  it('registers the supported methods and classifies writers individually', () => {
     expect(cliSpecFor('slack')).toBe(SLACK)
     expect(SLACK.accessor).toBe(slackAccessor)
-  })
-
-  it('classifies writers', () => {
-    const writers = new Set(
-      SLACK.spec.subcommands.filter((v) => SLACK.handlers[v.name]?.write).map((v) => v.name),
-    )
-    expect(writers).toEqual(
-      new Set([
-        'send-message',
-        'edit-message',
-        'delete-message',
-        'upload-file',
-        'open-conversation',
-        'schedule-message',
-        'delete-scheduled-message',
-        'react',
-        'pin-message',
-        'unpin-message',
-      ]),
-    )
-  })
-})
-
-describe('slack verbs', () => {
-  it('send-message posts, and threads when --thread-ts is given', async () => {
-    const accessor = workspace.accessor()
-    await sendMessage(accessor, [], [], leafContext('send-message', { channel: 'C1', text: 'hi' }))
-    await sendMessage(
-      accessor,
-      [],
-      [],
-      leafContext('send-message', { channel: 'C1', text: 'hi', thread_ts: LUNCH }),
-    )
-    expect(await workspace.run.bodies('POST', POST)).toEqual([
-      { channel: 'C1', text: 'hi' },
-      { channel: 'C1', thread_ts: LUNCH, text: 'hi' },
+    expect(SLACK.spec.subcommands.map((node) => node.name)).toEqual(['api'])
+    const writers = Object.entries(SLACK.handlers)
+      .filter(([, handler]) => handler.write)
+      .map(([path]) => path)
+    expect(writers).toEqual([
+      'api chat.delete',
+      'api chat.deleteScheduledMessage',
+      'api chat.postMessage',
+      'api chat.scheduleMessage',
+      'api chat.update',
+      'api conversations.open',
+      'api files.completeUploadExternal',
+      'api files.getUploadURLExternal',
+      'api pins.add',
+      'api pins.remove',
+      'api reactions.add',
+      'api reactions.remove',
     ])
-    const [post] = await workspace.history('C1')
-    expect([post?.text, post?.thread_ts]).toEqual(['hi', undefined])
-    const read = leafContext('read-messages', { channel: 'C1', thread_ts: LUNCH })
-    const [out] = unwrap(await readMessages(accessor, [], [], read))
-    const thread = JSON.parse(DEC.decode(out as Uint8Array)) as Record<string, string>[]
-    expect(thread.map((m) => m.text)).toEqual(['lunch at noon', 'hi'])
   })
 
-  it('read-messages defaults the limit to 20', async () => {
-    const [out] = unwrap(
-      await readMessages(
-        workspace.accessor(),
-        [],
-        [],
-        leafContext('read-messages', { channel: 'C1' }),
-      ),
+  it('blocks writes before contacting Slack even when the HTTP request would be a GET', async () => {
+    const restricted = new Workspace(
+      {},
+      {
+        policies: [
+          {
+            preCommand: (ctx: CommandContext): Action | null =>
+              ctx.write === true ? { kind: 'deny', reason: 'read only' } : null,
+          },
+        ],
+      },
     )
-    expect(await workspace.run.params('GET', HISTORY)).toEqual([{ channel: 'C1', limit: '20' }])
-    const texts = (JSON.parse(DEC.decode(out as Uint8Array)) as { text: string }[]).map(
-      (m) => m.text,
-    )
-    expect(texts.slice(0, 2)).toEqual(['the deploy is done at acme', 'coffee is ready'])
+    try {
+      restricted.registerCli('work', SLACK, { ...slack.config() })
+      for (const command of [
+        'chat.postMessage channel=C1 text=hi',
+        `--json '{"channel":"C1","text":"hi"}' chat.postMessage`,
+        '-XGET files.getUploadURLExternal filename=test length=1',
+        `chat.postMessage --json '{"channel":"C1","text":"hi"}'`,
+        'files.getUploadURLExternal -X GET filename=test length=1',
+      ]) {
+        expect((await restricted.shell(`work api ${command}`)).exitCode).toBe(126)
+      }
+      expect(await slack.count(POST)).toBe(0)
+      expect(await slack.count(UPLOAD_URL)).toBe(0)
+      expect((await restricted.shell('work api chat.scheduledMessages.list')).exitCode).toBe(0)
+    } finally {
+      await restricted.close()
+    }
   })
 
-  it('read-messages and search keep an explicit zero', async () => {
-    const accessor = workspace.accessor()
-    await readMessages(accessor, [], [], context({ flags: { channel: 'C1', limit: 0 } }))
-    await search(accessor, [], [], context({ flags: { query: 'q', count: 0, page: 0 } }))
-    expect(await workspace.run.params('GET', HISTORY)).toEqual([{ channel: 'C1', limit: '0' }])
-    expect((await workspace.run.params('GET', SEARCH_MESSAGES))[0]).toMatchObject({
-      query: 'q',
-      count: '0',
-      page: '0',
+  it('allows a session profile to deny one dotted method', async () => {
+    const commands = { slack: { api: { 'chat.postMessage': 'deny' } } } as const
+    ws.createSession('s', { profile: SessionProfile({ commands }) })
+    const denied = await ws.shell('slack api chat.postMessage channel=C1 text=hi', {
+      sessionId: 's',
+    })
+    expect(denied.exitCode).toBe(126)
+    expect(await slack.count(POST)).toBe(0)
+    expect((await ws.shell('slack api auth.test', { sessionId: 's' })).exitCode).toBe(0)
+  })
+
+  it('posts form fields by default and preserves JSON types with --json', async () => {
+    await slack.run.recordRequests('authorization', 'content-type')
+    expect((await call(`api.test --data 'a=b&a=c&empty=&space=a+b&percent=%2B'`)).args).toEqual({
+      a: 'c',
+      empty: '',
+      space: 'a b',
+      percent: '+',
+    })
+    expect((await call(`api.test --json '{"nested":[1,true],"value":null}'`)).args).toEqual({
+      nested: [1, true],
+      value: null,
+    })
+    expect(await slack.run.headers('POST', '/api/api.test')).toEqual([
+      { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/x-www-form-urlencoded' },
+      { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json; charset=utf-8' },
+    ])
+    expect(await slack.run.params('POST', '/api/api.test')).toEqual([{}, {}])
+  })
+
+  it('returns a single raw page, including the cursor, on a form POST', async () => {
+    const page = await call('conversations.history channel=C1 limit=1')
+    expect(page).toMatchObject({
+      has_more: true,
+      messages: [{ text: 'the files for review' }],
+    })
+    expect(page).toHaveProperty('response_metadata.next_cursor')
+    expect(page).not.toHaveProperty('response_metadata.next_cursor', '')
+    expect(await slack.run.params('POST', HISTORY)).toEqual([{}])
+    await call(`conversations.history --json '{"channel":"C1","limit":0,"inclusive":true}'`)
+    expect((await slack.run.bodies('POST', HISTORY))[1]).toEqual({
+      channel: 'C1',
+      limit: 0,
+      inclusive: true,
     })
   })
 
-  it('list-pins renders the items array', async () => {
-    await workspace.pin('C1', LUNCH)
-    const [out] = unwrap(
-      await listPins(workspace.accessor(), [], [], leafContext('list-pins', { channel: 'C1' })),
+  it('merges API flags before and after a method and protects credentials', async () => {
+    const result = await ws.shell(
+      "slack --skip-update api -X GET --data 'text=hello+there' api.test --no-color",
     )
-    const items = JSON.parse(DEC.decode(out as Uint8Array)) as {
-      type: string
-      message: { ts: string }
-    }[]
-    expect(items.map((i) => [i.type, i.message.ts])).toEqual([['message', LUNCH]])
+    expect(result.exitCode).toBe(0)
+    expect(JSON.parse(result.stdoutText)).toMatchObject({ args: { text: 'hello there' } })
+    expect((await call(`--json '{"n":3}' api.test`)).args).toEqual({ n: 3 })
+    const token = await ws.shell('slack api --data token=other api.test')
+    expect(token.exitCode).toBe(1)
+    expect(token.stderrText).toBe('token is managed by the workspace\n')
+    const conflict = await ws.shell("slack api --data a=b api.test --json '{}'")
+    expect(conflict.exitCode).toBe(1)
+    expect(conflict.stderrText).toContain('[data json]')
   })
 
-  function json(result: CommandFnResult): Promise<unknown> {
-    const [out] = unwrap(result)
-    return Promise.resolve(JSON.parse(DEC.decode(out as Uint8Array)) as unknown)
-  }
-
-  it('react adds a reaction and reactions lists them', async () => {
-    const accessor = workspace.accessor()
-    const added = (await json(
-      await react(
-        accessor,
-        [],
-        [],
-        leafContext('react', { channel: 'C1', ts: LUNCH, emoji: 'tada' }),
-      ),
-    )) as { ok: boolean }
-    expect(added.ok).toBe(true)
-    const message = (await json(
-      await reactions(accessor, [], [], leafContext('reactions', { channel: 'C1', ts: LUNCH })),
-    )) as { ts: string; reactions: { name: string }[] }
-    expect(message.ts).toBe(LUNCH)
-    expect(message.reactions.map((r) => r.name)).toEqual(['rocket', 'tada'])
-  })
-
-  it('pins, lists and unpins', async () => {
-    const accessor = workspace.accessor()
-    const pins = async (): Promise<string[]> =>
-      (
-        (await json(
-          await listPins(accessor, [], [], leafContext('list-pins', { channel: 'C1' })),
-        )) as { message: { ts: string } }[]
-      ).map((item) => item.message.ts)
-    expect(
-      (
-        (await json(
-          await pinMessage(
-            accessor,
-            [],
-            [],
-            leafContext('pin-message', { channel: 'C1', ts: LUNCH }),
-          ),
-        )) as { ok: boolean }
-      ).ok,
-    ).toBe(true)
-    expect(await pins()).toEqual([LUNCH])
-    expect(
-      (
-        (await json(
-          await unpinMessage(
-            accessor,
-            [],
-            [],
-            leafContext('unpin-message', { channel: 'C1', ts: LUNCH }),
-          ),
-        )) as { ok: boolean }
-      ).ok,
-    ).toBe(true)
-    expect(await pins()).toEqual([])
-  })
-
-  it('member-info and list-members name the users', async () => {
-    const accessor = workspace.accessor()
-    const info = (await json(
-      await memberInfo(accessor, [], [], leafContext('member-info', { user: 'U1' })),
-    )) as { name: string }
-    expect(info.name).toBe('ana')
-    const named = (await json(
-      await listMembers(accessor, [], [], leafContext('list-members', { query: 'ana' })),
-    )) as { name: string }[]
-    expect(named.map((u) => u.name)).toEqual(['ana'])
-    const everyone = (await json(
-      await listMembers(accessor, [], [], leafContext('list-members')),
-    )) as { name: string }[]
-    expect(everyone.map((u) => u.name)).toEqual(['ana', 'ben'])
-    const inRandom = (await json(
-      await listMembers(accessor, [], [], leafContext('list-members', { channel: 'C2' })),
-    )) as { name: string }[]
-    expect(inRandom.map((u) => u.name)).toEqual(['ana'])
-  })
-
-  it.each<[string, string[]]>([
-    ['ANA', ['ana']],
-    ['ito', ['ben']],
-    ['ben@example.com', ['ben']],
-    ['bot', []],
-    ['', ['ana', 'ben']],
-  ])('list-members matches people by %j', async (query, names) => {
-    const members = (await json(
-      await listMembers(workspace.accessor(), [], [], leafContext('list-members', { query })),
-    )) as { name: string }[]
-    expect(members.map((user) => user.name)).toEqual(names)
-  })
-
-  it('member-info without a user is your own', async () => {
-    const ben = workspace.accessor({ token: SEARCHER })
-    const own = (await json(await memberInfo(ben, [], [], leafContext('member-info')))) as {
-      name: string
+  it('lists method names and flags through either help spelling', async () => {
+    const direct = await ws.shell('slack api --help')
+    const topic = await ws.shell('slack help api')
+    expect(direct.exitCode).toBe(0)
+    expect(topic.exitCode).toBe(0)
+    expect(topic.stdoutText).toBe(direct.stdoutText)
+    for (const name of ['--json', '--data', '--method', 'conversations.history']) {
+      expect(topic.stdoutText).toContain(name)
     }
-    expect(own.name).toBe('ben')
+    const missing = await ws.shell('slack api -X GET')
+    expect(missing.exitCode).toBe(1)
+    expect(missing.stderrText).toBe('requires at least 1 arg(s), only received 0\n')
+  })
+
+  it('sends form fields as query parameters on GET and leaves the body empty', async () => {
+    await call('conversations.history -X get channel=C1 limit=1')
+    await call(`conversations.history --method=GET --data 'channel=C1&limit=2'`)
+    expect(await slack.run.params('GET', HISTORY)).toEqual([
+      { channel: 'C1', limit: '1' },
+      { channel: 'C1', limit: '2' },
+    ])
+    const { requests } = await slack.run.requestReport()
+    expect(requests.map((request) => request.request_body_bytes)).toEqual([0, 0])
+    expect(await slack.count(HISTORY, TOKEN)).toBe(2)
+  })
+
+  it('splits once, keeps the last value and preserves the full thread response', async () => {
+    await call(`chat.postMessage channel=C2 channel=C1 text="x = y" thread_ts=${LUNCH}`)
+    expect(await slack.run.params('POST', POST)).toEqual([{}])
+    const page = await call(`conversations.replies channel=C1 ts=${LUNCH}`)
+    expect(page.messages).toMatchObject([{ text: 'lunch at noon' }, { text: 'x = y' }])
+  })
+
+  it('keeps nested values for explicit and positional JSON and honors flag precedence', async () => {
+    const input = {
+      channel: 'C1',
+      text: 'hello',
+      blocks: [{ type: 'divider' }],
+      unfurl_links: false,
+    }
+    const json = JSON.stringify(input)
+    await call(`chat.postMessage '${json}'`)
+    await call(`chat.postMessage channel=C2 --json '${json}'`)
+    expect(await slack.run.bodies('POST', POST)).toEqual([input, input])
+    const form = await call(`chat.postMessage text=ignored --data 'channel=C1&text=a+b%3Dc'`)
+    expect(form.message).toMatchObject({ text: 'a b=c' })
+  })
+
+  it('edits and deletes a message by timestamp', async () => {
+    const ts = String((await call('chat.postMessage channel=C1 text=old')).ts)
+    await call(`chat.update channel=C1 ts=${ts} text=new`)
+    expect((await slack.history('C1')).find((m) => m.ts === ts)?.text).toBe('new')
+    await call(`chat.delete channel=C1 ts=${ts}`)
+    expect((await slack.history('C1')).map((m) => m.ts)).not.toContain(ts)
+  })
+
+  it('schedules and cancels by scheduled_message_id', async () => {
+    const when = String(Math.floor(Date.now() / 1000) + 3600)
+    const held = await call(`chat.scheduleMessage channel=C1 text=later post_at=${when}`)
+    const id = String(held.scheduled_message_id)
+    expect((await call('chat.scheduledMessages.list channel=C1')).scheduled_messages).toMatchObject(
+      [{ id, text: 'later' }],
+    )
+    await call(`chat.deleteScheduledMessage channel=C1 scheduled_message_id=${id}`)
+    expect((await call('chat.scheduledMessages.list')).scheduled_messages).toEqual([])
+  })
+
+  it('lists, opens and inspects conversations and users without filtering responses', async () => {
+    expect((await call('conversations.list')).channels).toContainEqual(
+      expect.objectContaining({ name: 'general' }),
+    )
+    expect((await call('conversations.info channel=C1')).channel).toMatchObject({ id: 'C1' })
+    expect((await call('conversations.members channel=C2')).members).toContain('U1')
+    expect((await call('conversations.open users=U1')).channel).toMatchObject({ id: 'D1' })
+    expect((await call('users.info user=U1')).user).toMatchObject({ name: 'ana' })
+    expect((await call('users.list')).members).toContainEqual(
+      expect.objectContaining({ is_bot: true }),
+    )
+    expect((await call('emoji.list')).emoji).toMatchObject({ partyparrot: 'alias:parrot' })
+    expect((await call('files.list channel=C2')).files).toMatchObject([{ name: 'plan.txt' }])
+  })
+
+  it('pins and reacts using Slack timestamp and name parameters', async () => {
+    const message = `channel=C1 timestamp=${LUNCH}`
+    await call(`pins.add ${message}`)
+    expect((await call('pins.list channel=C1')).items).toMatchObject([{ message: { ts: LUNCH } }])
+    await call(`pins.remove ${message}`)
+    expect((await call('pins.list channel=C1')).items).toEqual([])
+    await call(`reactions.add ${message} name=tada`)
+    expect((await call(`reactions.get ${message}`)).message).toMatchObject({
+      reactions: [{ name: 'rocket' }, { name: 'tada' }],
+    })
+    await call(`reactions.remove ${message} name=tada`)
+    expect((await call(`reactions.get ${message}`)).message).toMatchObject({
+      reactions: [{ name: 'rocket' }],
+    })
+  })
+
+  it('uses a separate search token and sends exactly the requested search parameters', async () => {
+    await call('auth.test')
+    await call('search.messages -X GET query=lunch count=1')
+    await call('search.files query=plan')
+    await call('search.all query=lunch')
+    expect(await slack.count(AUTH, TOKEN)).toBe(1)
+    expect(await slack.count(SEARCH_MESSAGES, SEARCHER)).toBe(1)
+    expect(await slack.run.params('GET', SEARCH_MESSAGES)).toEqual([{ query: 'lunch', count: '1' }])
+  })
+
+  it('reserves an upload URL and completes the upload after the bytes arrive', async () => {
+    const ticket = await call('files.getUploadURLExternal filename=reply.wav length=4')
+    const transport = slack.accessor().transport
+    if (transport.uploadBytes === undefined) throw new Error('missing upload transport')
+    await transport.uploadBytes(String(ticket.upload_url), new TextEncoder().encode('RIFF'))
+    const finish = {
+      files: [{ id: ticket.file_id, title: 'reply.wav' }],
+      channel_id: 'C1',
+      thread_ts: LUNCH,
+    }
+    const answer = await call(`files.completeUploadExternal --json '${JSON.stringify(finish)}'`)
+    expect(answer.files).toMatchObject(finish.files)
+    expect(await slack.run.bodies('POST', COMPLETE)).toEqual([finish])
   })
 
   it.each([
-    [{ count: 3 }, ['data.bin', 'notes.txt', 'report.pdf']],
-    [{ count: 3, page: 2 }, ['plan.txt']],
-    [{ channel: 'C2' }, ['plan.txt']],
-    [{ user: 'U2' }, []],
-  ])('list-files lists the shared files for %j', async (flags, names) => {
-    const listed = (await json(
-      await listFiles(workspace.accessor(), [], [], leafContext('list-files', flags)),
-    )) as { files: { name: string }[] }
-    expect(listed.files.map((f) => f.name).sort()).toEqual(names)
+    ['foo', 'invalid parameter "foo": must be in key=value format (invalid_arguments)'],
+    [
+      `--data a=b --json '{}'`,
+      'if any flags in the group [json data] are set none of the others can be; [data json] were all set',
+    ],
+    ['--json bad', 'expected a JSON object'],
+    ['-X PUT', 'expected GET or POST for --method'],
+    [`--method get --json '{}'`, 'GET does not accept a JSON body'],
+    [`-X GET '{"channel":"C1"}'`, 'GET does not accept a JSON body'],
+    [`--json '{"n":NaN}'`, 'expected a JSON object'],
+    [`'[]'`, 'expected a JSON object'],
+    ['token=override', 'token is managed by the workspace'],
+    [`--json '{"token":"override"}'`, 'token is managed by the workspace'],
+    [`--data '%74oken=override'`, 'token is managed by the workspace'],
+  ])('refuses invalid input %s before dispatch', async (input, message) => {
+    const result = await ws.shell(`slack api chat.postMessage ${input}`)
+    expect(result.exitCode).toBe(1)
+    expect(result.stdoutText).toBe('')
+    expect(result.stderrText).toBe(`${message}\n`)
+    expect(await slack.count(POST)).toBe(0)
   })
 
-  it('edits and deletes what the bot posted', async () => {
-    // A bot token may change only what the bot posted.
-    const accessor = workspace.accessor()
-    const ts = await workspace.post('C1', 'old')
-    const edited = (await json(
-      await editMessage(
-        accessor,
-        [],
-        [],
-        leafContext('edit-message', { channel: 'C1', ts, text: 'new' }),
-      ),
-    )) as { ok: boolean; ts: string }
-    expect([edited.ok, edited.ts]).toEqual([true, ts])
-    expect((await workspace.history('C1')).find((m) => m.ts === ts)?.text).toBe('new')
-    const deleted = (await json(
-      await deleteMessage(accessor, [], [], leafContext('delete-message', { channel: 'C1', ts })),
-    )) as { ok: boolean }
-    expect(deleted.ok).toBe(true)
-    expect((await workspace.history('C1')).map((m) => m.ts)).not.toContain(ts)
-  })
-
-  it('upload-file shares the workspace file in a thread', async () => {
-    const ws = new Workspace({ '/tmp': new RAMVFS() }, { mode: MountMode.WRITE })
-    try {
-      const path = PathSpec.fromStrPath('/tmp/reply.wav')
-      await ws.vfs.write(path, new TextEncoder().encode('RIFF'))
-      const answer = (await json(
-        await uploadFile(
-          workspace.accessor(),
-          [],
-          [],
-          context({
-            flags: { channel: 'C1', file: path, initial_comment: 'here', thread_ts: LUNCH },
-            spec: leafSpec('upload-file'),
-            vfs: ws.vfs,
-          }),
-        ),
-      )) as { files: { id: string }[] }
-      const shared = answer.files[0]
-      expect(await workspace.run.bodies('POST', COMPLETE)).toEqual([
-        {
-          files: [{ id: shared?.id, title: 'reply.wav' }],
-          channel_id: 'C1',
-          initial_comment: 'here',
-          thread_ts: LUNCH,
-        },
-      ])
-      expect(DEC.decode(await workspace.run.read(`/files/download/${shared?.id ?? ''}`))).toBe(
-        'RIFF',
-      )
-      await expect(
-        uploadFile(
-          workspace.accessor(),
-          [],
-          [],
-          context({
-            flags: { channel: 'C1', file: PathSpec.fromStrPath('/tmp/nope.wav') },
-            spec: leafSpec('upload-file'),
-            vfs: ws.vfs,
-          }),
-        ),
-      ).rejects.toThrow('read /tmp/nope.wav: No such file')
-    } finally {
-      await ws.close()
+  it('rejects unknown methods and transport flags', async () => {
+    for (const line of [
+      'slack api unknown.method',
+      'slack api auth.test --token override',
+      'slack read-messages --channel C1',
+    ]) {
+      expect((await ws.shell(line)).exitCode).not.toBe(0)
     }
+    expect(await slack.count(AUTH)).toBe(0)
   })
 
-  it('list-channels filters by name, and open-conversation opens a DM', async () => {
-    const accessor = workspace.accessor()
-    const names = async (flags: Record<string, string>): Promise<string[]> =>
-      (
-        (await json(await listChannels(accessor, [], [], leafContext('list-channels', flags)))) as {
-          name: string
-        }[]
-      ).map((c) => c.name)
-    expect(await names({})).toContain('general')
-    expect(await names({ query: 'GENER' })).toEqual(['general'])
-    const opened = (await json(
-      await openConversation(accessor, [], [], leafContext('open-conversation', { users: 'U1' })),
-    )) as { channel: { id: string } }
-    expect(opened.channel.id).toBe('D1')
-  })
-
-  it('schedules, lists and cancels a message', async () => {
-    const accessor = workspace.accessor()
-    const waiting = async (): Promise<string[]> =>
-      (
-        (await json(
-          await listScheduledMessages(
-            accessor,
-            [],
-            [],
-            leafContext('list-scheduled-messages', { channel: 'C1' }),
-          ),
-        )) as { text: string }[]
-      ).map((m) => m.text)
-    const later = String(Math.floor(Date.now() / 1000) + 3600)
-    const flags = { channel: 'C1', text: 'call Ana', post_at: later }
-    const held = (await json(
-      await scheduleMessage(accessor, [], [], leafContext('schedule-message', flags)),
-    )) as { scheduled_message_id: string }
-    expect(await waiting()).toEqual(['call Ana'])
-    const id = held.scheduled_message_id
-    await deleteScheduledMessage(
-      accessor,
-      [],
-      [],
-      leafContext('delete-scheduled-message', { channel: 'C1', id }),
+  it.each([200, 403])('preserves Slack error JSON and exits 1 on HTTP %i', async (status) => {
+    const refusal = {
+      ok: false,
+      error: 'missing_scope',
+      needed: 'channels:history',
+      provided: 'channels:read',
+    }
+    await slack.run.answerNext('POST', HISTORY, status, refusal)
+    const result = await ws.shell('slack api conversations.history channel=C1')
+    expect(result.exitCode).toBe(1)
+    expect(result.stdoutText).toBe(JSON.stringify(refusal))
+    expect(result.stderrText).toBe(
+      'The following error was returned by the conversations.history Slack API method\n\nmissing_scope\n',
     )
-    expect(await waiting()).toEqual([])
   })
 
-  it('emoji-list renders the emoji mapping', async () => {
-    const [out] = unwrap(await emojiList(workspace.accessor(), [], [], leafContext('emoji-list')))
-    expect(JSON.parse(DEC.decode(out as Uint8Array))).toEqual({
-      shipit: 'https://emoji.example/shipit.png',
-      partyparrot: 'alias:parrot',
-    })
+  it('reports the HTTP status when a failure carries no Slack response', async () => {
+    await slack.run.answerNext('POST', AUTH, 403, { message: 'forbidden' })
+    const result = await ws.shell('slack api auth.test')
+    expect(result.exitCode).toBe(1)
+    expect(result.stdoutText).toBe('')
+    expect(result.stderrText).toBe(
+      'The following error was returned by the auth.test Slack API method\n\nHTTP 403\n',
+    )
+  })
+
+  it('masks the account and search credentials on both output streams', async () => {
+    const echo = `${TOKEN}/${SEARCHER}`
+    await slack.run.answerNext('POST', AUTH, 200, { ok: true, echoed: echo })
+    expect((await call('auth.test')).echoed).toBe('***/***')
+    await slack.run.answerNext('POST', AUTH, 200, { ok: false, error: echo })
+    const result = await ws.shell('slack api auth.test')
+    expect(result.exitCode).toBe(1)
+    for (const output of [result.stdoutText, result.stderrText]) {
+      expect(output).not.toContain(TOKEN)
+      expect(output).not.toContain(SEARCHER)
+      expect(output).toContain('***/***')
+    }
   })
 })

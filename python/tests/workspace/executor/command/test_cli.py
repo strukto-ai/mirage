@@ -1369,6 +1369,7 @@ async def test_invocation_shell_is_revoked_after_cancellation():
         (2, "ID ID", UsageStyle.ARGPARSE),
         ("?", None, UsageStyle.ARGPARSE),
         (None, "ID", UsageStyle.COBRA),
+        (None, "ID", UsageStyle.CLICK),
     ],
 )
 async def test_argparse_required_positionals_refuse_before_the_handler(
@@ -1403,7 +1404,7 @@ async def test_argparse_required_positionals_refuse_before_the_handler(
         )
         assert io.exit_code == 0
         assert (await materialize(stdout)).startswith(
-            b"usage: renamed [-h] ID\n"
+            b"renamed\n\nUSAGE\n  renamed ID [flags]\n"
         )
         assert calls == [[]]
     elif usage is None:
@@ -1413,13 +1414,18 @@ async def test_argparse_required_positionals_refuse_before_the_handler(
     else:
         assert stdout is None
         assert io.exit_code == 2
-        assert (
-            await materialize(io.stderr)
-            == (
+        if style is UsageStyle.CLICK:
+            expected = (
+                f"Usage: renamed [OPTIONS] {usage}\n"
+                "Try 'renamed --help' for help.\n\n"
+                "Error: Missing argument 'ID'.\n"
+            )
+        else:
+            expected = (
                 f"usage: renamed [-h] {usage}\n"
                 "renamed: error: the following arguments are required: ID\n"
-            ).encode()
-        )
+            )
+        assert await materialize(io.stderr) == expected.encode()
         assert calls == []
         stdout, io, _ = await handle_cli(
             install, ["renamed", "--help"], SessionState("t")

@@ -42,10 +42,7 @@ async def test_create_prints_the_url_the_hub_answered(mock_create):
 
 @pytest.mark.asyncio
 async def test_create_refuses_a_space_without_an_sdk():
-    """Upstream spells the flag --space_sdk, with an underscore, alone
-    among hf's options; the refusal has to name it the way the line
-    would."""
-    with pytest.raises(UsageError, match="--space_sdk"):
+    with pytest.raises(UsageError, match="--space-sdk"):
         await create_cmd(
             *leaf_args(texts=("acme/demo",), flags={"repo_type": "space"})
         )
@@ -195,7 +192,7 @@ async def test_tag_create_names_every_empty_slot(mock_tag):
 
 @pytest.mark.asyncio
 async def test_create_refuses_a_space_with_an_empty_sdk():
-    with pytest.raises(UsageError, match="--space_sdk"):
+    with pytest.raises(UsageError, match="--space-sdk"):
         await create_cmd(
             *leaf_args(
                 texts=("acme/demo",),

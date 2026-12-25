@@ -63,8 +63,13 @@ def test_renders_name_description_usage_and_flags():
         help_text = render_help("gws thing send", spec, style=style)
         assert "Arguments:\n" in help_text
         assert "  <RECIPIENT>  Who receives the message\n" in help_text
-        assert "  <FILE>       Message to send\n" in help_text
-        assert "  <WORDS>      Additional words\n" in help_text
+        if style is UsageStyle.CLAP:
+            assert "  [FILE]       Message to send\n" in help_text
+            assert "  [WORDS]...   Additional words\n" in help_text
+            assert help_text.index("Arguments:") < help_text.index("Options:")
+        else:
+            assert "  <FILE>       Message to send\n" in help_text
+            assert "  <WORDS>      Additional words\n" in help_text
     for flag, generic, named in (
         ("--files", "<path> <path>", "FILES FILES"),
         ("--inputs", "<FILE> <FILE>", "FILE FILE"),

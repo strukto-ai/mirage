@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { CommandOutput } from '../../io/types.ts'
 import type { ZodObject, ZodRawShape } from 'zod'
 import { type Accessor, NOOPAccessor } from '../../accessor/base.ts'
 import type { FlagFact } from '../../policy/types.ts'
@@ -56,13 +57,17 @@ export function lazyVerb<A extends Accessor = Accessor>(
 /** The accessor a CLI that reaches no service keeps, one `NOOPAccessor` per install. */
 export const noopAccessor = (config: unknown): Accessor => new NOOPAccessor(config)
 
-/** A CLI where leading help flags dispatch to the help command with its topics. */
-export class HelpCommandRoot extends CommandSpec {
+/** A CLI that wraps parser errors in its service's response format. */
+export abstract class FormattedCommandRoot extends CommandSpec {
+  abstract formatError(name: string, argv: readonly string[], message: string): CommandOutput
   constructor(init: CommandSpecInit = {}) {
     super(init)
     Object.freeze(this)
   }
 }
+
+/** A CLI where leading help flags dispatch to the help command with its topics. */
+export abstract class HelpCommandRoot extends FormattedCommandRoot {}
 
 /**
  * A CLI whose first subcommand handles options supplied at the root.

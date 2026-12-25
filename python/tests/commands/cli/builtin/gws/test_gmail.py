@@ -66,9 +66,34 @@ async def test_read_fetches_processed_message(monkeypatch):
         return {"id": message_id, "subject": "S"}
 
     monkeypatch.setitem(read.__globals__, "get_message_processed", fake_get)
-    out, io = await read(GMAIL, [], [], Context(flags={"id": "m1"}))
+    out, io = await read(
+        GMAIL, [], [], Context(flags={"id": "m1", "format": "json"})
+    )
     assert io.exit_code == 0
     assert json.loads(await materialize(out)) == {"id": "m1", "subject": "S"}
+
+
+@pytest.mark.asyncio
+async def test_read_selects_text_or_html_from_message_parts(monkeypatch):
+    raw = {
+        "payload": {
+            "parts": [
+                {"mimeType": "text/plain", "body": {"data": "SGk="}},
+                {"mimeType": "text/html", "body": {"data": "PHA+SGk8L3A+"}},
+            ]
+        }
+    }
+
+    async def fake_raw(tm, message_id):
+        return raw
+
+    monkeypatch.setitem(read.__globals__, "get_message_raw", fake_raw)
+    for html, expected in ((False, b"Hi\n"), (True, b"<p>Hi</p>\n")):
+        out, io = await read(
+            GMAIL, [], [], Context(flags={"id": "m1", "html": html})
+        )
+        assert io.exit_code == 0
+        assert await materialize(out) == expected
 
 
 @pytest.mark.asyncio

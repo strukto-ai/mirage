@@ -12,13 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { VERSION_OPTION } from '../../constants.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { CLI, CLIHandler, HelpCommandRoot, lazyVerb } from '../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
-import { IOResult } from '../../../../io/types.ts'
+import { type CommandOutput, IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { findChild, nodeHelp } from '../../walk.ts'
+import { findChild } from '../../walk.ts'
 
 // Descriptions and argument help as OfficeCLI 1.0.161 (iOfficeAI,
 // Apache-2.0) prints them; mirage serves its .xlsx commands and reads
@@ -34,9 +35,59 @@ export const JSON_FLAG = new Argument('--json', {
   help: 'Output as JSON (AI-friendly)',
 })
 
+class OfficeCommandRoot extends HelpCommandRoot {
+  override formatError(name: string, argv: readonly string[], message: string): CommandOutput {
+    const child = argv[0] === undefined ? undefined : findChild(this, argv[0])
+    const enc = new TextEncoder()
+    let lines: string[]
+    let page: string
+    if (!child) {
+      lines = [
+        'Required command was not provided.',
+        ...argv.map((word) => `Unrecognized command or argument '${word}'.`),
+      ]
+      page = (argv.length > 0 ? '\n' : '') + commandHelp(name, this)
+    } else {
+      const missing = message.split('the following arguments are required: ')[1]
+      let count = missing ? missing.trim().split(', ').length : 0
+      const unknown =
+        message.includes("unrecognized option '") || message.includes("invalid option -- '")
+      if (unknown && argv.length === 2) {
+        // Count the filename slot for diagnostics without running a writer.
+        count =
+          child.arguments.filter((arg) => !arg.names[0]?.startsWith('-') && arg.nargs !== '?')
+            .length - 1
+      }
+      page = commandHelp(name, child)
+      const line = message.split('\n')[0] ?? ''
+      if (count > 0) {
+        lines = Array<string>(count).fill(`Required argument missing for command: '${child.name}'.`)
+      } else if (unknown) {
+        const option = line.split("unrecognized option '")[1]
+        const word = option?.replace(/'$/, '') ?? argv.at(-1) ?? ''
+        if (['add', 'set'].includes(child.name) || argv.length === 2) {
+          const error = `Error: Unrecognized option '${word}'.\n`
+          return [null, new IOResult({ exitCode: 1, stderr: enc.encode(error) })]
+        }
+        lines = [`Unrecognized command or argument '${word}'.`]
+        page = '\n' + page
+      } else {
+        const prefix = `${name} ${child.name}: `
+        lines = [line.startsWith(prefix) ? line.slice(prefix.length) : line]
+      }
+    }
+    return [
+      enc.encode(page),
+      new IOResult({ exitCode: 1, stderr: enc.encode(lines.join('\n') + '\n\n') }),
+    ]
+  }
+}
+
 export const OFFICECLI = new CLI({
-  spec: new HelpCommandRoot({
+  spec: new OfficeCommandRoot({
     name: 'officecli',
+    allowAbbrev: false,
+    arguments: [VERSION_OPTION],
     description: 'officecli: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)',
     epilog: 'Schema reference: officecli help <format> [verb] [element] [--json]',
     subcommands: [
@@ -70,6 +121,7 @@ export const OFFICECLI = new CLI({
       }),
       new CommandSpec({
         name: 'create',
+        allowAbbrev: false,
         description: 'Create a blank Office document',
         arguments: [
           new Argument('FILE', {
@@ -83,6 +135,8 @@ export const OFFICECLI = new CLI({
       }),
       new CommandSpec({
         name: 'raw',
+        allowAbbrev: false,
+        allowDashedOperands: true,
         description: 'View raw XML of a document part',
         arguments: [
           FILE,
@@ -99,6 +153,8 @@ export const OFFICECLI = new CLI({
       }),
       new CommandSpec({
         name: 'get',
+        allowAbbrev: false,
+        allowDashedOperands: true,
         description: 'Get a document node by path',
         arguments: [
           FILE,
@@ -113,6 +169,7 @@ export const OFFICECLI = new CLI({
       }),
       new CommandSpec({
         name: 'query',
+        allowAbbrev: false,
         description: 'Query document elements with CSS-like selectors',
         arguments: [
           FILE,
@@ -129,6 +186,7 @@ export const OFFICECLI = new CLI({
       }),
       new CommandSpec({
         name: 'set',
+        allowAbbrev: false,
         description: "Modify a document node's properties",
         arguments: [
           FILE,
@@ -143,6 +201,7 @@ export const OFFICECLI = new CLI({
       }),
       new CommandSpec({
         name: 'add',
+        allowAbbrev: false,
         description: 'Add a new element to the document',
         arguments: [
           FILE,
@@ -185,6 +244,7 @@ export const OFFICECLI = new CLI({
       }),
       new CommandSpec({
         name: 'remove',
+        allowAbbrev: false,
         description: 'Remove an element from the document',
         arguments: [
           FILE,
@@ -194,6 +254,7 @@ export const OFFICECLI = new CLI({
       }),
       new CommandSpec({
         name: 'move',
+        allowAbbrev: false,
         description: 'Move an element to a new position or parent',
         arguments: [
           FILE,
@@ -225,6 +286,7 @@ export const OFFICECLI = new CLI({
       }),
       new CommandSpec({
         name: 'swap',
+        allowAbbrev: false,
         description: 'Swap two elements in the document',
         arguments: [
           new Argument('FILE', { type: 'path', metavar: 'file', help: 'Office document path' }),
@@ -235,6 +297,7 @@ export const OFFICECLI = new CLI({
       }),
       new CommandSpec({
         name: 'batch',
+        allowAbbrev: false,
         description: 'Execute multiple commands from a JSON array in a single pass',
         arguments: [
           new Argument('FILE', { type: 'path', metavar: 'file', help: 'Office document path' }),
@@ -300,6 +363,57 @@ export const OFFICECLI = new CLI({
   },
 })
 
+function helpRows(title: string, rows: [string, string][]): string {
+  const width = Math.max(...rows.map(([label]) => label.length))
+  return (
+    `${title}:\n` +
+    rows.map(([label, description]) => `  ${label.padEnd(width)}  ${description}\n`).join('') +
+    '\n'
+  )
+}
+
+function commandHelp(name: string, node: CommandSpec): string {
+  const root = node.subcommands.length > 0
+  let description = node.description ?? ''
+  const usage = [name]
+  if (root) {
+    description = description.replaceAll(node.name, () => name)
+    if (node.epilog) description += '\n\n  ' + node.epilog.replaceAll(node.name, () => name)
+    usage.push('[command]')
+  } else {
+    usage.push(node.name)
+  }
+  const operands: [string, string][] = []
+  const options: [string, string][] = []
+  for (const arg of node.arguments) {
+    let label = arg.names[0] ?? ''
+    if (!label.startsWith('-')) {
+      const slot = `<${arg.metavar ?? label.toLowerCase()}>`
+      usage.push(arg.nargs === '?' ? `[${slot}]` : slot)
+      operands.push([slot, arg.help ?? ''])
+    } else if (label !== '--version') {
+      if (arg.action !== 'store_true') label += ` <${arg.metavar ?? label.replace(/^-+/, '')}>`
+      options.push([label, arg.help ?? ''])
+    }
+  }
+  options.push(['-?, -h, --help', 'Show help and usage information'])
+  if (root) options.push(['--version', 'Show version information'])
+  let page = `Description:\n  ${description}\n\nUsage:\n  ${usage.join(' ')} [options]\n\n`
+  if (operands.length > 0) page += helpRows('Arguments', operands)
+  page += helpRows('Options', options)
+  if (root) {
+    const commands: [string, string][] = []
+    for (const child of node.subcommands) {
+      const slots = child.arguments
+        .filter((arg) => !arg.names[0]?.startsWith('-'))
+        .map((arg) => `<${arg.metavar ?? (arg.names[0] ?? '').toLowerCase()}>`)
+      commands.push([[child.name, ...slots].join(' '), child.description ?? ''])
+    }
+    page += helpRows('Commands', commands)
+  }
+  return page
+}
+
 /** Resolve command usage from the installed grammar and schemas from OfficeCLI. */
 async function runHelp(
   _accessor: unknown,
@@ -313,14 +427,13 @@ async function runHelp(
   const root = OFFICECLI.spec
   const name = ctx.cliName ?? root.name
   if (texts.length === 0 && !(json && jsonl)) {
-    const usage = nodeHelp(root.name, root).replaceAll(root.name, () => name)
+    const usage = commandHelp(name, root)
     return [new TextEncoder().encode(usage), new IOResult()]
   }
   const commands: Record<string, string> = {}
   for (const word of texts.slice(0, 2)) {
     const child = findChild(root, word.toLowerCase())
-    if (child && child.name !== 'help')
-      commands[child.name] = nodeHelp(`${name} ${child.name}`, child)
+    if (child && child.name !== 'help') commands[child.name] = commandHelp(name, child)
   }
   const { officeCatalog, officeStream } = await import('./run.ts')
   const config = { name, topics: texts, json, jsonl, commands, catalog_input: true }

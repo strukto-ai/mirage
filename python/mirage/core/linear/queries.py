@@ -85,6 +85,21 @@ creator { id name email }
 labels { nodes { id name } }
 """
 
+FILTERED_ISSUES_QUERY = (
+    """
+query GetIssuesForState(
+  $filter: IssueFilter!, $sort: [IssueSortInput!]!, $first: Int!, $after: String
+) {
+  issues(filter: $filter, sort: $sort, first: $first, after: $after) {
+    nodes {"""
+    + ISSUE_FIELDS
+    + """}
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+)
+
 TEAM_ISSUES_QUERY = (
     """
 query TeamIssues(
@@ -152,6 +167,7 @@ query TeamCycles($teamId: String!, $first: Int!, $after: String) {
         id
         name
         number
+        isActive
         startsAt
         endsAt
         updatedAt
@@ -348,8 +364,10 @@ mutation CommentUpdate($id: String!, $input: CommentUpdateInput!) {
 """
 
 ISSUE_SEARCH_QUERY = """
-query IssueSearch($term: String!, $first: Int) {
-  searchIssues(term: $term, first: $first) {
+query IssueSearch($term: String!, $first: Int,
+                  $includeComments: Boolean, $filter: IssueFilter) {
+  searchIssues(term: $term, first: $first,
+               includeComments: $includeComments, filter: $filter) {
     nodes {
       id
       identifier
@@ -404,4 +422,48 @@ mutation CreateIssueRelation($input: IssueRelationCreateInput!) {
 
 RELATION_DELETE_MUTATION = """
 mutation DeleteIssueRelation($id: String!) { issueRelationDelete(id: $id) { success } }
+"""
+
+ISSUE_DETAIL_FIELDS = """
+identifier title description url branchName
+state { name color }
+assignee { name displayName }
+delegate { name displayName }
+priority project { name } projectMilestone { name }
+cycle { id number name isActive isNext isPrevious isFuture isPast }
+team { activeCycle { number } }
+"""
+
+COMMENT_LIST_QUERY = """
+query GetIssueComments($id: String!, $first: Int!, $after: String) {
+  issue(id: $id) {
+    comments(first: $first, after: $after, orderBy: createdAt) {
+      nodes {
+        id body quotedText createdAt updatedAt editedAt url
+        resolvedAt resolvingCommentId resolvingUser { id name displayName }
+        user { id name displayName } externalUser { id name displayName }
+        botActor { id name type subType } parent { id resolvedAt }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}"""
+
+ISSUE_CONNECTIONS = {
+    "labels": "id name color",
+    "children": "identifier title state { name color }",
+    "comments": "id body quotedText createdAt url resolvedAt "
+    "resolvingCommentId resolvingUser { name displayName } "
+    "user { name displayName } externalUser { name displayName } "
+    "parent { id }",
+    "attachments": "id title url subtitle sourceType metadata createdAt",
+    "documents": "id title slugId url createdAt updatedAt",
+}
+
+ISSUE_TEAM_QUERY = """
+query IssueTeam($id: String!) { issue(id: $id) { team { id } } }
+"""
+
+COMMENT_TEAM_QUERY = """
+query CommentTeam($id: String!) { comment(id: $id) { issue { team { id } } } }
 """

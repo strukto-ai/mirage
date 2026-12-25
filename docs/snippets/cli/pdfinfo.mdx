@@ -24,14 +24,14 @@ The block lists `Title`, `Subject`, `Keywords`, `Author`, `Creator`,
 `File size`, `Optimized` and `PDF version`. Dates print in the session's
 `TZ`, UTC when it is unset. `-l` lists the size and rotation of pages `-f`
 to `-l` instead of the first page's; `-opw`, `-upw` and `-q` work as in
-[pdftotext](./pdftotext).
+[pdftotext](./pdftotext). Use `-v` to print the Mirage version on stderr.
 
 ## Behavior
 
 ### Differences from poppler
 
 - `-box`, `-meta`, `-custom`, `-js`, `-struct`, `-struct-text`, `-isodates`,
-  `-rawdates`, `-dests`, `-url`, `-enc`, `-listenc` and `-v` are not
+  `-rawdates`, `-dests`, `-url`, `-enc` and `-listenc` are not
   supported.
 - A PDF read from standard input reports a file size of 0 bytes, as poppler
   does.

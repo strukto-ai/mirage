@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SQLInputValue } from 'node:sqlite'
+import { obj } from '../../engine/json.ts'
 import { all, exec, one, update } from '../../engine/sql.ts'
 import { stem } from '../../engine/words.ts'
 import type { Ctx } from '../../engine/route.ts'
@@ -143,8 +144,24 @@ function teamIdOf(vars: JsonValue | undefined): string {
   return idOf(pyDictOr(vars).teamId) ?? ''
 }
 
+function matchesTeam(team: Team, filter: Record<string, JsonValue>): boolean {
+  const ids = idFilterValues(pyDictOr(filter.id))
+  if (ids !== null && !ids.includes(team.id)) return false
+  for (const field of ['key', 'name'] as const) {
+    const comparator = pyDictOr(filter[field])
+    if (typeof comparator.eq === 'string' && team[field] !== comparator.eq) return false
+    if (
+      typeof comparator.eqIgnoreCase === 'string' &&
+      team[field]?.toLowerCase() !== comparator.eqIgnoreCase.toLowerCase()
+    )
+      return false
+  }
+  return !Array.isArray(filter.or) || filter.or.some((part) => matchesTeam(team, pyDictOr(part)))
+}
+
 export const teams: Op = async (ctx, vars) => {
-  const rows = await loadTeams(ctx.sql, ctx.tenant)
+  const filter = obj(obj(vars).filter)
+  const rows = (await loadTeams(ctx.sql, ctx.tenant)).filter((team) => matchesTeam(team, filter))
   const states = all<WorkflowState>(
     ctx.sql,
     `${STATE} WHERE tenant = ? ORDER BY seq ASC`,
@@ -212,6 +229,71 @@ function idFilterValues(comparator: Record<string, JsonValue>): string[] | null 
   return null
 }
 
+async function issueConnection(
+  ctx: Parameters<Op>[0],
+  rows: Issue[],
+  vars: JsonValue | undefined,
+): Promise<JsonValue> {
+  const refs = await loadRefs(ctx.sql, ctx.tenant)
+  const links = await loadLabelLinks(ctx.sql, ctx.tenant)
+  const filter = obj(obj(vars).filter)
+  const states = obj(filter.state)
+  const stateIds = idFilterValues(obj(states.id))
+  const stateTypes = obj(states.type).in
+  const cycles = idFilterValues(obj(obj(filter.cycle).id))
+  const assignee = obj(filter.assignee)
+  const users = idFilterValues(obj(assignee.id))
+  const viewerId = assignee.isMe ? ((await holderOf(ctx)) ?? (await everyone(ctx))[0])?.id : null
+  const labels = obj(filter.labels)
+  const terms = Array.isArray(labels.and) ? labels.and : [labels]
+  const names = terms.map((term) => obj(obj(obj(term).some).name).eqIgnoreCase)
+  const created = obj(filter.createdAt).gte
+  const updated = obj(filter.updatedAt).gte
+  const selected = rows.filter((row) => {
+    if (stateIds && !stateIds.includes(row.stateId ?? '')) return false
+    if (
+      Array.isArray(stateTypes) &&
+      !stateTypes.includes(refs.states.get(row.stateId ?? '')?.type ?? null)
+    )
+      return false
+    if (cycles && !cycles.includes(row.cycleId ?? '')) return false
+    if (users && !users.includes(row.assigneeId ?? '')) return false
+    if (assignee.isMe && row.assigneeId !== viewerId) return false
+    if (typeof assignee.null === 'boolean' && (row.assigneeId === null) !== assignee.null)
+      return false
+    if (typeof created === 'string' && !(Date.parse(row.createdAt ?? '') >= Date.parse(created)))
+      return false
+    if (typeof updated === 'string' && !(Date.parse(row.updatedAt ?? '') >= Date.parse(updated)))
+      return false
+    return names.every(
+      (name) =>
+        typeof name !== 'string' ||
+        labelsOf(links, row.id).some(
+          (id) => refs.labels.get(id)?.name?.toLowerCase() === name.toLowerCase(),
+        ),
+    )
+  })
+  const sort = obj(vars).sort
+  if (Array.isArray(sort)) {
+    const order = ['triage', 'started', 'unstarted', 'backlog', 'completed', 'canceled']
+    const rank = (row: Issue): number => {
+      const index = order.indexOf(refs.states.get(row.stateId ?? '')?.type ?? '')
+      return index < 0 ? order.length : index
+    }
+    const priority = sort.some((value) => obj(value).priority)
+    selected.sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        (priority ? (a.priority || 5) - (b.priority || 5) : 0) ||
+        a.seq - b.seq,
+    )
+  }
+  return connection(
+    selected.map((row) => issueNode(refs, row, labelsOf(links, row.id))),
+    vars,
+  )
+}
+
 export const teamIssues: Op = async (ctx, vars) => {
   const tid = teamIdOf(vars)
   const filter = pyDictOr(pyDictOr(vars).filter)
@@ -241,16 +323,7 @@ export const teamIssues: Op = async (ctx, vars) => {
     }
     rows = issuesWhere(ctx, `${clauses.join(' AND ')} ORDER BY seq ASC`, ...params)
   }
-  const refs = await loadRefs(ctx.sql, ctx.tenant)
-  const links = await loadLabelLinks(ctx.sql, ctx.tenant)
-  return dataReply({
-    team: {
-      issues: connection(
-        rows.map((i) => issueNode(refs, i, labelsOf(links, i.id))),
-        vars,
-      ),
-    },
-  })
+  return dataReply({ team: { issues: await issueConnection(ctx, rows, vars) } })
 }
 
 export const teamProjects: Op = async (ctx, vars) => {
@@ -271,6 +344,34 @@ export const teamCycles: Op = async (ctx, vars) => {
     teamIdOf(vars),
   )
   return dataReply({ team: { cycles: connection(rows.map(cycleNode), vars) } })
+}
+
+export function activeCycle(ctx: Ctx, teamId: string): Cycle | null {
+  const now = stampOf(ctx)
+  return one<Cycle>(
+    ctx.sql,
+    `${CYCLE} WHERE tenant = ? AND teamId = ? AND julianday(startsAt) <= julianday(?) ` +
+      'AND julianday(endsAt) > julianday(?) ORDER BY seq LIMIT 1',
+    ctx.tenant,
+    teamId,
+    now,
+    now,
+  )
+}
+
+export function cycleStatus(ctx: Ctx, id: string): Record<string, boolean> {
+  const cycle = one<Cycle>(ctx.sql, `${CYCLE} WHERE tenant = ? AND id = ?`, ctx.tenant, id)
+  if (cycle === null) return {}
+  const number = activeCycle(ctx, cycle.teamId)?.number
+  const offset = number == null || cycle.number === null ? null : cycle.number - number
+  const now = Date.parse(stampOf(ctx))
+  return {
+    isActive: offset === 0,
+    isNext: offset === 1,
+    isPrevious: offset === -1,
+    isFuture: cycle.startsAt !== null && Date.parse(cycle.startsAt) > now,
+    isPast: cycle.endsAt !== null && Date.parse(cycle.endsAt) <= now,
+  }
 }
 
 // Linear's team.labels: the team's own labels, then the workspace's.
@@ -337,6 +438,16 @@ export const issue: Op = async (ctx, vars) => {
   const refs = await loadRefs(ctx.sql, ctx.tenant)
   const links = await loadLabelLinks(ctx.sql, ctx.tenant)
   return dataReply({ issue: issueNode(refs, row, labelsOf(links, row.id)) })
+}
+
+export const issueChildren: Op = async (ctx, vars) => {
+  const rows = issuesWhere(ctx, 'parentId = ? ORDER BY seq ASC', idOf(pyDictOr(vars).issueId))
+  const children = rows.map((row) => ({
+    id: row.id,
+    identifier: row.identifier,
+    title: issueTitle(row),
+  }))
+  return dataReply({ issue: { children: connection(children, vars) } })
 }
 
 // One comment by its id, with its issue, as Linear's comment(id:) answers.
@@ -443,12 +554,7 @@ export const issueLookup: Op = async (ctx, vars) => {
         ? all<Issue>(ctx.sql, `${ISSUE} WHERE tenant = ? ORDER BY seq ASC`, ctx.tenant)
         : issuesWhere(ctx, `${clauses.join(' AND ')} ORDER BY seq ASC`, ...params)
   }
-  const nodes: JsonValue[] = rows.map((row) => ({
-    id: row.id,
-    identifier: row.identifier,
-    title: issueTitle(row),
-  }))
-  return dataReply({ issues: connection(nodes, vars) })
+  return dataReply({ issues: await issueConnection(ctx, rows, vars) })
 }
 
 async function everyone(ctx: Parameters<Op>[0]): Promise<User[]> {
@@ -620,12 +726,29 @@ export const issueSearch: Op = async (ctx, vars) => {
   const v = pyDictOr(vars)
   const term = pyStrOr(v.term).trim().toLowerCase()
   const limit = pyTruthy(v.first) ? (v.first as JsonValue) : 50
-  const rows = all<Issue>(ctx.sql, `${ISSUE} WHERE tenant = ? ORDER BY seq ASC`, ctx.tenant)
+  const filter = pyDictOr(v.filter).team
   const refs = await loadRefs(ctx.sql, ctx.tenant)
+  const teams =
+    filter == null
+      ? null
+      : new Set(
+          Array.from(refs.teams.values())
+            .filter((team) => matchesTeam(team, pyDictOr(filter)))
+            .map((team) => team.id),
+        )
+  const rows = all<Issue>(ctx.sql, `${ISSUE} WHERE tenant = ? ORDER BY seq ASC`, ctx.tenant).filter(
+    (row) => teams === null || teams.has(row.teamId),
+  )
   const named = rows.filter((row) => row.identifier?.toLowerCase() === term)
   const said = new Map<string, string>()
-  for (const { issueId, body } of all<Comment>(ctx.sql, `${COMMENT} WHERE tenant = ?`, ctx.tenant))
-    said.set(issueId, `${said.get(issueId) ?? ''} ${body ?? ''}`)
+  if (v.includeComments === true) {
+    for (const { issueId, body } of all<Comment>(
+      ctx.sql,
+      `${COMMENT} WHERE tenant = ?`,
+      ctx.tenant,
+    ))
+      said.set(issueId, `${said.get(issueId) ?? ''} ${body ?? ''}`)
+  }
   const nodes: JsonValue[] = []
   for (const row of named.length > 0 ? named : rows) {
     const number = row.identifier?.split('-')[1] ?? ''

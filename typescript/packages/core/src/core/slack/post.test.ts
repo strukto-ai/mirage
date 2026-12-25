@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { COMPLETE, POST, SlackWorkspace, UPLOAD_URL } from '../../../tests/core/slack/workspace.ts'
-import { postMessage, replyToThread, uploadFile } from './post.ts'
+import { replyToThread, uploadFile } from './post.ts'
 
 let origin = ''
 let workspace: SlackWorkspace
@@ -35,17 +35,6 @@ afterEach(async () => {
 
 // "lunch at noon" in general, which ana reacted to with a rocket.
 const LUNCH = '1762214460.000001'
-
-describe('postMessage', () => {
-  it('POSTs to chat.postMessage with channel and text', async () => {
-    const out = await postMessage(workspace.accessor(), 'C1', 'hello')
-    expect(await workspace.run.bodies('POST', POST)).toEqual([{ channel: 'C1', text: 'hello' }])
-    expect(await workspace.run.params('POST', POST)).toEqual([{}])
-    const ts = String(out.ts)
-    expect(out).toMatchObject({ ok: true })
-    expect((await workspace.history('C1'))[0]).toMatchObject({ ts, text: 'hello' })
-  })
-})
 
 describe('replyToThread', () => {
   it('POSTs with thread_ts to chat.postMessage', async () => {

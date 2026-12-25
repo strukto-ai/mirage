@@ -66,11 +66,6 @@ export async function getUserProfile(
   return (data.user as SlackUser | undefined) ?? {}
 }
 
-/** The user the installed token acts as. */
-export async function ownUserId(accessor: SlackAccessor): Promise<string> {
-  return (await accessor.transport.call('auth.test', {})).user_id as string
-}
-
 /** List the people in a channel. */
 export async function listChannelMembers(
   accessor: SlackAccessor,

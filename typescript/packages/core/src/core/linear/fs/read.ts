@@ -19,6 +19,7 @@ import { makeRead } from '../../hierarchy/fs/read.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { jsonBytes, jsonlBytesByCreatedAt } from '../../render/json.ts'
 import {
+  filteredTeams,
   getIssue,
   listIssueComments,
   listTeamCycles,
@@ -35,7 +36,6 @@ import {
   normalizeUser,
 } from '../normalize.ts'
 import { projectSummaries } from '../projects.ts'
-import { filteredTeams } from './readdir.ts'
 import { detectScope } from '../scope.ts'
 
 async function readTeamJson(

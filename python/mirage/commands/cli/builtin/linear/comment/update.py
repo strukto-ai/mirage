@@ -13,12 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.linear import LinearAccessor
-from mirage.commands.cli.builtin.linear.util import text_or_stdin
+from mirage.commands.cli.builtin.linear.util import (
+    confirmation,
+    markdown_input,
+)
+from mirage.commands.cli.operand import first_text
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.linear.client import comment_update
-from mirage.core.linear.normalize import normalize_comment
-from mirage.core.render.json import json_bytes
+from mirage.core.linear.client import check_issue_scope, comment_update
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -30,17 +32,12 @@ async def update(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    body = await text_or_stdin(
-        fl.as_str("body"), ctx.stdin, "comment body is required"
-    )
-    comment = await comment_update(
-        accessor, comment_id=fl.as_str("comment", ""), body=body
-    )
-    issue = comment.get("issue") if isinstance(comment, dict) else None
-    if isinstance(issue, dict) and issue.get("id"):
-        payload = normalize_comment(
-            comment, issue_id=issue["id"], issue_key=issue.get("identifier")
-        )
-    else:
-        payload = comment
-    return json_bytes(payload), IOResult()
+    body = await markdown_input(fl, ctx, "body")
+    if not body:
+        raise ValueError("comment body is required")
+    comment_id = first_text(texts, "comment ID")
+    await check_issue_scope(accessor, comment_id, comment=True)
+    comment = await comment_update(accessor, comment_id=comment_id, body=body)
+    return confirmation(
+        f"Updated comment {comment['id']}", comment
+    ), IOResult()

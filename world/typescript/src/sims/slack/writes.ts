@@ -65,7 +65,7 @@ const MAX_NAME = 80
 
 export async function postMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
-  const payload = obj(ctx.json())
+  const payload = fieldsOf(ctx)
   const channel = str(payload.channel)
   const text = str(payload.text)
   if (channel === '') return fail('invalid_arguments')
@@ -78,7 +78,8 @@ export async function postMessage(ctx: Ctx): Promise<Reply> {
   if (row.isArchived) return fail('is_archived')
   if (text === '') return fail('no_text')
   const threadTs = str(payload.thread_ts) === '' ? null : str(payload.thread_ts)
-  const shown = threadTs !== null && payload.reply_broadcast === true
+  const shown =
+    threadTs !== null && (payload.reply_broadcast === true || payload.reply_broadcast === 'true')
   const user = writer ?? BOT_USER_ID
   const ts = await post(ctx, user, row.id, text, threadTs, shown ? 'thread_broadcast' : null)
   const message: Record<string, JsonValue> = { type: 'message', user, text, ts }
@@ -90,7 +91,7 @@ export async function postMessage(ctx: Ctx): Promise<Reply> {
 // names.
 export async function chatUpdate(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
-  const payload = obj(ctx.json())
+  const payload = fieldsOf(ctx)
   const channel = str(payload.channel)
   const ts = str(payload.ts)
   const text = str(payload.text)
@@ -109,7 +110,7 @@ export async function chatUpdate(ctx: Ctx): Promise<Reply> {
 // An admin also deletes others' messages in a channel or group DM they are in.
 export async function chatDelete(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
-  const payload = obj(ctx.json())
+  const payload = fieldsOf(ctx)
   const channel = str(payload.channel)
   const ts = str(payload.ts)
   const writer = await holderRow(ctx)
@@ -164,7 +165,7 @@ function joinMessage(ctx: Ctx, user: string, channel: string): NewMessage {
 // then says so. Joining one they are in changes nothing and answers a warning.
 export async function conversationsJoin(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
-  const channel = str(obj(ctx.json()).channel)
+  const channel = str(fieldsOf(ctx).channel)
   if (channel === '') return fail('invalid_arguments')
   const person = await personOf(ctx)
   const row = await channelById(ctx.sql, ctx.tenant, channel)
@@ -294,7 +295,7 @@ export async function reactionsRemove(ctx: Ctx): Promise<Reply> {
 export function pins(add: boolean) {
   return async (ctx: Ctx): Promise<Reply> => {
     if (!authed(ctx)) return fail('not_authed')
-    const payload = obj(ctx.json())
+    const payload = fieldsOf(ctx)
     const channel = str(payload.channel)
     const timestamp = str(payload.timestamp)
     const writer = await personOf(ctx)

@@ -400,6 +400,58 @@
         "stdout": "Renamed|still here\nrc=1\n",
         "stderr": "trello card comment: comment text is required\n"
       }
+    },
+    {
+      "id": "tr_card_show_unknown_option",
+      "seq": 19128341,
+      "targets": [
+        "cli-trello"
+      ],
+      "command": "trello card show --zz-mirage-invalid",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "trello card show: unrecognized option '--zz-mirage-invalid'\nTry 'trello card show --help' for more information.\n"
+      }
+    },
+    {
+      "id": "tr_board_members_unknown_option",
+      "seq": 19128342,
+      "targets": [
+        "cli-trello"
+      ],
+      "command": "trello board members brd_roadmap --zz-mirage-invalid",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "trello board members: unrecognized option '--zz-mirage-invalid'\nTry 'trello board members --help' for more information.\n"
+      }
+    },
+    {
+      "id": "tr_card_list_requires_list_id",
+      "seq": 19128343,
+      "targets": [
+        "cli-trello"
+      ],
+      "command": "trello card list",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "usage: trello card list [-h] LIST_ID\ntrello card list: error: the following arguments are required: LIST_ID\n"
+      }
+    },
+    {
+      "id": "tr_card_show_extra_operand",
+      "seq": 19128344,
+      "targets": [
+        "cli-trello"
+      ],
+      "command": "trello card show crd_search extra",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "expected one card id\n"
+      }
     }
   ]
 }

@@ -76,8 +76,8 @@ async def explore(ws: Workspace) -> None:
     result = await ws.shell("linear team list")
     print(await result.stdout_str())
 
-    print(f"=== linear team get {team_key} ===")
-    result = await ws.shell(f"linear team get {shlex.quote(team_key)}")
+    print(f"=== linear team states {team_key} ===")
+    result = await ws.shell(f"linear team states {shlex.quote(team_key)}")
     print(await result.stdout_str())
 
     print(f"=== cat /linear/teams/{first_team}/team.json ===")
@@ -144,8 +144,8 @@ async def explore(ws: Workspace) -> None:
     )
     print(await result.stdout_str())
 
-    print(f"=== linear issue get {issue_key} ===")
-    result = await ws.shell(f"linear issue get {shlex.quote(issue_key)}")
+    print(f"=== linear issue view {issue_key} ===")
+    result = await ws.shell(f"linear issue view {shlex.quote(issue_key)}")
     print(await result.stdout_str())
 
     print("=== cat issue.json ===")

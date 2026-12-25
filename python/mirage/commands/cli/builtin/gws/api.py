@@ -22,9 +22,8 @@ from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.commands.cli.builtin.gws.download import (
     download,
     output_path,
-    validation_error,
 )
-from mirage.commands.cli.builtin.gws.format import render
+from mirage.commands.cli.builtin.gws.format import render, validation_error
 from mirage.commands.cli.builtin.gws.methods import (
     GWS_METHODS,
     SERVICE_BASES,
@@ -48,6 +47,7 @@ from mirage.core.google.config import GoogleConfig
 from mirage.io.memory import check_memory
 from mirage.io.types import ByteSource, IOResult
 from mirage.policy.types import FlagFact
+from mirage.rs.stream import open_stream
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
@@ -59,35 +59,53 @@ _PAGE_ALL_HELP = "Follow nextPageToken, printing one JSON line per page"
 _PAGE_LIMIT_HELP = "Maximum pages to fetch with --page-all (default: 10)"
 _PAGE_DELAY_HELP = "Delay between pages in milliseconds (default: 100)"
 
+DRY_RUN = Argument(
+    "--dry-run",
+    action="store_true",
+    help="Preview the request without sending it",
+)
 API_OPTIONS: tuple[Argument, ...] = (
-    Argument("--params", help=_PARAMS_HELP),
+    Argument("--params", metavar="JSON", help=_PARAMS_HELP),
     Argument("--json", help=_JSON_HELP),
     Argument("--page-all", action="store_true", help=_PAGE_ALL_HELP),
-    Argument("--page-limit", help=_PAGE_LIMIT_HELP),
-    Argument("--page-delay", help=_PAGE_DELAY_HELP),
+    Argument("--page-limit", metavar="N", help=_PAGE_LIMIT_HELP),
+    Argument("--page-delay", metavar="MS", help=_PAGE_DELAY_HELP),
+    DRY_RUN,
     Argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview the request without sending it",
+        "-o",
+        "--output",
+        metavar="PATH",
+        help="Output file path for binary responses",
     ),
-    Argument("-o", "--output", help="Output file path for binary responses"),
     Argument("--format", help="Response format (json, table, yaml, csv)"),
 )
 
 
+def _takes_body(method: GwsMethod) -> bool:
+    return method.http not in ("GET", "DELETE") and method.method not in (
+        "trash",
+        "untrash",
+    )
+
+
 def _parse_json_flag(value: FlagValue | None, flag: str) -> dict[str, Any]:
-    if not value:
+    if value is None:
         return {}
     if not isinstance(value, str):
         raise UsageError(f"{flag} must be a JSON string")
-    try:
-        parsed = json_lib.loads(value)
-    except json_lib.JSONDecodeError as exc:
-        # One wording in both languages: the engines' own parse messages
-        # ("Expecting value" vs "Unexpected token") can never agree.
-        raise UsageError(f"{flag} must be valid JSON") from exc
+    stream = open_stream("json_validate", {})
+    stream.feed(value.encode())
+    message = stream.finish().decode()
+    if message:
+        label = "--params JSON" if flag == "--params" else "--json body"
+        raise UsageError(f"Invalid {label}: {message}")
+    parsed = json_lib.loads(value)
     if not isinstance(parsed, dict):
-        raise UsageError(f"{flag} must be a JSON object")
+        if flag == "--json":
+            raise UsageError(
+                "Request body failed schema validation:\n- $: Expected object"
+            )
+        raise UsageError("Invalid --params JSON: expected a map")
     return parsed
 
 
@@ -243,6 +261,28 @@ async def place_in_scope(
     )
 
 
+def preview(
+    method: str,
+    url: str,
+    body: dict[str, Any] | None = None,
+    query: list[tuple[str, str]] | None = None,
+    fmt: str = "json",
+    *,
+    multipart: bool = False,
+) -> tuple[bytes, IOResult]:
+    return render(
+        {
+            "body": body,
+            "dry_run": True,
+            "is_multipart_upload": multipart,
+            "method": method,
+            "query_params": sorted(query or [], key=lambda item: item[0]),
+            "url": url,
+        },
+        fmt,
+    ), IOResult()
+
+
 async def run_gws_method(
     method: GwsMethod,
     accessor: GoogleApiAccessor,
@@ -263,10 +303,14 @@ async def _execute_method(
     method: GwsMethod, accessor: GoogleApiAccessor, ctx: Context
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    params = _parse_json_flag(fl.as_str("params", ""), "--params")
-    body = _parse_json_flag(fl.as_str("json", ""), "--json")
+    json_arg = fl.as_str("json") if _takes_body(method) else None
+    try:
+        params = _parse_json_flag(fl.as_str("params"), "--params")
+        body = _parse_json_flag(json_arg, "--json")
+    except UsageError as exc:
+        return validation_error(str(exc))
     dry_run = fl.as_bool("dry_run")
-    if method.needs_body and not body and not dry_run:
+    if method.needs_body and json_arg is None and not dry_run:
         raise UsageError("--json is required")
     body, params = scope_request(method, accessor.config, body, params)
     token_manager = accessor.token_manager
@@ -289,20 +333,13 @@ async def _execute_method(
     url = _with_query(base + path, _repeated(query))
     query_params = _query_str(query)
     if dry_run:
-        return render(
-            {
-                "body": body if body or fl.as_str("json") else None,
-                "dry_run": True,
-                "is_multipart_upload": False,
-                "method": method.http,
-                "query_params": sorted(
-                    _repeated(query) + list(query_params.items()),
-                    key=lambda item: item[0],
-                ),
-                "url": base + path,
-            },
+        return preview(
+            method.http,
+            base + path,
+            body if body or json_arg is not None else None,
+            _repeated(query) + list(query_params.items()),
             fmt,
-        ), IOResult()
+        )
     if transfer:
         return await download(
             ctx,
@@ -420,7 +457,12 @@ def method_leaf(method: GwsMethod) -> CommandSpec:
     return CommandSpec(
         name=method.method,
         description=gws_method_description(method),
-        arguments=API_OPTIONS,
+        arguments=tuple(
+            option
+            for option in API_OPTIONS
+            if _takes_body(method) or "--json" not in option.names
+        ),
+        allow_abbrev=False,
     )
 
 

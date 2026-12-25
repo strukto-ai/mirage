@@ -19,15 +19,16 @@ from typing import Any
 
 from mirage.commands.builtin.general.interpreter import run_output
 from mirage.commands.cli.cobra import COBRA_EXIT, cobra_refusal, leaf_message
-from mirage.commands.cli.constants import CLAP_EXIT, CLI_CONFIG_ENV
+from mirage.commands.cli.constants import CLAP_EXIT, CLI_CONFIG_ENV, CLICK_EXIT
 from mirage.commands.cli.refusal import (
     ARGPARSE_EXIT,
     clap_missing_operands,
     clap_stray_operand,
+    click_error,
     directory_refusal,
     leaf_refusal,
 )
-from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.cli.types import CLI, CLIHandler, FormattedCommandRoot
 from mirage.commands.cli.walk import leaf_parse, node_help, owns_argv, walk
 from mirage.commands.config import CommandFnResult, Context
 from mirage.commands.spec import flag_kwarg_name
@@ -48,7 +49,7 @@ from mirage.runtime.machine.runtime import RemoteRuntime
 from mirage.runtime.routing import runtime_for_script
 from mirage.runtime.types import OutputFn, RunResult, ScriptSource, ShellFn
 from mirage.runtime.workspace import WorkspaceRuntime
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.constants import NOT_FOUND_STATUS
 from mirage.types import FileType, PathSpec, Producer, word_text
 from mirage.utils.ids import IdSource, SystemIdSource
@@ -347,6 +348,22 @@ class LeafCall:
     options: tuple[str | FlagFact, ...] = ()
 
 
+async def _formatted_refusal(
+    spec: FormattedCommandRoot,
+    name: str,
+    argv: list[str],
+    cmd_str: str,
+    message: bytes,
+) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
+    stdout, io = spec.format_error(name, argv, decode_text(message))
+    stderr = await io.materialize_stderr()
+    return (
+        stdout,
+        io,
+        ExecutionNode(command=cmd_str, exit_code=io.exit_code, stderr=stderr),
+    )
+
+
 async def walk_leaf(
     name: str,
     cli: CLI,
@@ -390,6 +407,10 @@ async def walk_leaf(
         env_snapshot(session),
     )
     if result.leaf is None:
+        if result.exit_code and isinstance(cli.spec, FormattedCommandRoot):
+            return await _formatted_refusal(
+                cli.spec, name, argv, cmd_str, result.output
+            )
         stderr = result.output if result.stream == "stderr" else b""
         stdout = result.output if result.stream == "stdout" else None
         io = IOResult(exit_code=result.exit_code, stderr=stderr)
@@ -491,6 +512,12 @@ async def walk_leaf(
             session.env,
         )
         code = CLAP_EXIT
+    elif parsed.missing_required_operands and style is UsageStyle.CLICK:
+        missing = parsed.missing_required_operands[0]
+        msg = encode_text(
+            click_error(prog, parse_spec, f"Missing argument '{missing}'.")
+        )
+        code = CLICK_EXIT
     elif parsed.missing_required_operands and style is UsageStyle.ARGPARSE:
         usage = node_help(prog, parse_spec, style=style).split("\n", 1)[0]
         names = ", ".join(dict.fromkeys(parsed.missing_required_operands))
@@ -500,6 +527,8 @@ async def walk_leaf(
         )
         code = ARGPARSE_EXIT
     if msg is not None:
+        if isinstance(cli.spec, FormattedCommandRoot):
+            return await _formatted_refusal(cli.spec, name, argv, cmd_str, msg)
         refusal_io = IOResult(exit_code=code, stderr=msg or None)
         refusal_node = ExecutionNode(
             command=cmd_str, exit_code=code, stderr=msg

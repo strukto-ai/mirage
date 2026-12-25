@@ -82,6 +82,7 @@ export async function search(
 export const SEARCH = new CLI({
   spec: new CommandSpec({
     name: 'search',
+    epilog: 'Mirage command. Example\n  search --top-k 5 "budget" /knowledge',
     description: 'Rank the records of a search mount for a query',
     arguments: [
       new Argument('--method', {

@@ -273,7 +273,7 @@ describe('tvly research', () => {
     const bare = await run('tvly research')
     expect(bare).toEqual(await run('tvly research --help'))
     expect(bare[0]).toBe(0)
-    expect(bare[1].startsWith('usage: tvly research ')).toBe(true)
+    expect(bare[1].startsWith('Usage: tvly research ')).toBe(true)
   })
 
   async function runIn(

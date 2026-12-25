@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { CLAP_VERSION_OPTION } from '../../constants.ts'
 import { NotionConfig } from '../../../../core/notion/config.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, GroupedCommand, lazyVerb } from '../../types.ts'
@@ -63,6 +64,7 @@ const OUTPUT_GROUP = ['--json', '--plain', '--notion-version']
 export const NTN = new CLI({
   spec: new CommandSpec({
     name: 'ntn',
+    arguments: [CLAP_VERSION_OPTION],
     description: 'Notion CLI (Beta)',
     usageStyle: UsageStyle.CLAP,
     subcommands: [

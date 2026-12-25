@@ -47,6 +47,15 @@ creator { id name email }
 labels { nodes { id name } }
 `
 
+export const FILTERED_ISSUES_QUERY = `query GetIssuesForState(
+  $filter: IssueFilter!, $sort: [IssueSortInput!]!, $first: Int!, $after: String
+) {
+  issues(filter: $filter, sort: $sort, first: $first, after: $after) {
+    nodes {${ISSUE_FIELDS}}
+    pageInfo { hasNextPage endCursor }
+  }
+}`
+
 export const TEAM_ISSUES_QUERY = `query TeamIssues(
   $teamId: String!, $first: Int!, $after: String
 ) {
@@ -81,7 +90,7 @@ export const TEAM_PROJECTS_QUERY = `query TeamProjects($teamId: String!, $first:
 export const TEAM_CYCLES_QUERY = `query TeamCycles($teamId: String!, $first: Int!, $after: String) {
   team(id: $teamId) {
     cycles(first: $first, after: $after) {
-      nodes { id name number startsAt endsAt updatedAt }
+      nodes { id name number isActive startsAt endsAt updatedAt }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -166,8 +175,8 @@ export const COMMENT_UPDATE_MUTATION = `mutation CommentUpdate($id: String!, $in
   commentUpdate(id: $id, input: $input) { success comment { id issue { id identifier } } }
 }`
 
-export const ISSUE_SEARCH_QUERY = `query IssueSearch($term: String!, $first: Int) {
-  searchIssues(term: $term, first: $first) {
+export const ISSUE_SEARCH_QUERY = `query IssueSearch($term: String!, $first: Int, $includeComments: Boolean, $filter: IssueFilter) {
+  searchIssues(term: $term, first: $first, includeComments: $includeComments, filter: $filter) {
     nodes {
       id identifier title url
       state { id name }
@@ -214,3 +223,39 @@ mutation CreateIssueRelation($input: IssueRelationCreateInput!) {
 export const RELATION_DELETE_MUTATION = `
 mutation DeleteIssueRelation($id: String!) { issueRelationDelete(id: $id) { success } }
 `
+
+export const ISSUE_DETAIL_FIELDS = `identifier title description url branchName
+state { name color }
+assignee { name displayName }
+delegate { name displayName }
+priority project { name } projectMilestone { name }
+cycle { id number name isActive isNext isPrevious isFuture isPast }
+team { activeCycle { number } }
+`
+
+export const COMMENT_LIST_QUERY = `query GetIssueComments($id: String!, $first: Int!, $after: String) {
+  issue(id: $id) {
+    comments(first: $first, after: $after, orderBy: createdAt) {
+      nodes {
+        id body quotedText createdAt updatedAt editedAt url
+        resolvedAt resolvingCommentId resolvingUser { id name displayName }
+        user { id name displayName } externalUser { id name displayName }
+        botActor { id name type subType } parent { id resolvedAt }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`
+
+export const ISSUE_CONNECTIONS: Record<string, string> = {
+  labels: 'id name color',
+  children: 'identifier title state { name color }',
+  comments:
+    'id body quotedText createdAt url resolvedAt resolvingCommentId resolvingUser { name displayName } user { name displayName } externalUser { name displayName } parent { id }',
+  attachments: 'id title url subtitle sourceType metadata createdAt',
+  documents: 'id title slugId url createdAt updatedAt',
+}
+
+export const ISSUE_TEAM_QUERY = `query IssueTeam($id: String!) { issue(id: $id) { team { id } } }`
+
+export const COMMENT_TEAM_QUERY = `query CommentTeam($id: String!) { comment(id: $id) { issue { team { id } } } }`

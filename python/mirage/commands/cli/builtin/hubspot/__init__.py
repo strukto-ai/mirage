@@ -34,8 +34,9 @@ from mirage.commands.cli.builtin.hubspot.writes import (
     objects_create,
     objects_update,
 )
+from mirage.commands.cli.constants import CLAP_VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.core.hubspot.config import HubSpotConfig
 from mirage.core.hubspot.constants import ACTIVITIES
 
@@ -73,6 +74,8 @@ DRY_RUN = Argument(
 HUBSPOT = CLI(
     spec=CommandSpec(
         name="hubspot",
+        usage_style=UsageStyle.CLAP,
+        arguments=(CLAP_VERSION_OPTION,),
         description="Read and change HubSpot CRM records",
         subcommands=(
             CommandSpec(
@@ -248,7 +251,10 @@ HUBSPOT = CLI(
                     CommandSpec(
                         name="list",
                         description="List owners",
-                        arguments=(FORMAT,),
+                        arguments=(
+                            *PAGE,
+                            FORMAT,
+                        ),
                     ),
                 ),
             ),

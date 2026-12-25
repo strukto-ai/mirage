@@ -14,6 +14,7 @@
 
 import {
   compileSpec,
+  expandLong,
   argumentDest,
   optionSpellings,
   positionalName,
@@ -22,6 +23,7 @@ import {
 import { COMMANDER_EXIT, missingValue, unknownOption } from './commander.ts'
 import {
   CLAP_EXIT,
+  CLICK_EXIT,
   GIT_LONG_OPTIONS,
   GIT_SYNOPSES,
   GIT_USAGE_GAP,
@@ -31,7 +33,7 @@ import {
   USAGE_EXIT,
 } from './constants.ts'
 import {
-  argparseHelp,
+  popplerHelp,
   clapUnexpectedArgument,
   operandSlot,
   optionMetavar,
@@ -40,7 +42,8 @@ import {
 import { type ParsedArgs, parseCommand } from '../spec/parser.ts'
 import { type Argument, type CommandSpec, UsageStyle, WordKind } from '../spec/types.ts'
 import type { ParsedCommand } from '../../workspace/executor/command/types.ts'
-import { GroupedCommand } from './types.ts'
+import { GroupedCommand, OptionalCommandRoot } from './types.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import type { FsCondition } from '../../errors/types.ts'
@@ -52,6 +55,126 @@ const END_OF_OPTIONS = '--'
 export const HELP_SWITCH = '-h'
 
 const ENC = new TextEncoder()
+
+/** Click usage and rows shared by help and man, as in hf 1.16.4. */
+export function clickParts(
+  name: string,
+  spec: CommandSpec,
+): [string, [string, string][], [string, string][]] {
+  const compiled = compileSpec(spec)
+  const usage = [name]
+  if (compiled.options.length > 0 || spec.addHelp) usage.push('[OPTIONS]')
+  const operands: [string, string][] = []
+  for (const arg of spec.arguments) {
+    if (arg.names[0]?.startsWith('-')) continue
+    let slot = positionalName(arg)
+    const required = positionalRequired(arg)
+    if (!required) slot = `[${slot}]`
+    if (arg.nargs === '+' || arg.nargs === '*' || arg.nargs === 'REMAINDER') slot += '...'
+    usage.push(slot)
+    let text = arg.help ?? ''
+    if (required) text = `${text}  [required]`.trimStart()
+    operands.push([slot, text])
+  }
+  if (spec.subcommands.length > 0) {
+    usage.push(spec instanceof OptionalCommandRoot ? '[COMMAND]' : 'COMMAND', '[ARGS]...')
+  }
+  const options: [string, string][] = []
+  for (const opt of compiled.options) {
+    let label = opt.names.join(', ')
+    if (opt.action !== 'store_true' && opt.action !== 'count') {
+      if (opt.choices.length > 0) label += ` [${opt.choices.join('|')}]`
+      else label += opt.type === 'int' ? ' INTEGER' : ' TEXT'
+    }
+    let text = opt.help ?? ''
+    if (opt.names.includes('--help')) text = 'Show this message and exit.'
+    if (opt.default !== null) text = `${text}  [default: ${opt.default}]`.trimStart()
+    options.push([label, text])
+  }
+  if (spec.addHelp && !compiled.dest.has('--help'))
+    options.push(['-h, --help', 'Show this message and exit.'])
+  return ['Usage: ' + usage.join(' '), operands, options]
+}
+
+/** Click's usage and diagnostic for the invoked command. */
+export function clickError(name: string, spec: CommandSpec, message: string): string {
+  const [usage] = clickParts(name, spec)
+  return `${usage}\nTry '${name} --help' for help.\n\nError: ${message}\n`
+}
+
+/** Show hf's available commands or options from the installed tree. */
+export function clickUnknown(
+  name: string,
+  spec: CommandSpec,
+  token: string,
+  command = false,
+): string {
+  const [usage, , options] = clickParts(name, spec)
+  let rows = options
+  let kind = command ? 'command' : 'option'
+  if (!command) token = token.split('=', 1)[0] ?? token
+  const lines = [usage, `Try '${name} --help' for help.`, '', `Error: No such ${kind} '${token}'.`]
+  if (!command && spec.subcommands.length > 0 && !name.includes(' ')) return lines.join('\n') + '\n'
+  if (spec.subcommands.length > 0) {
+    kind = 'command'
+    rows = [...spec.subcommands]
+      .sort((a, b) => compareCodePoints(a.name, b.name))
+      .map((child) => [child.name, child.description ?? ''])
+  }
+  if (rows.length > 0) {
+    lines.push('', `Available ${kind}s for '${name}':`)
+    for (const [label, text] of rows) lines.push(`  ${label.padEnd(30)} ${text}`)
+    lines.push('', `Run '${name} --help' for full details.`)
+  }
+  if (!command && token.startsWith('--')) {
+    const normalized = token.replaceAll('_', '-')
+    const matches = compileSpec(spec)
+      .options.filter((opt) => opt.names.some((s) => s.startsWith(normalized)))
+      .flatMap((opt) => opt.names.filter((s) => s.startsWith('--')))
+      .sort(compareCodePoints)
+    if (matches.length > 0) lines.push('', `Did you mean: ${matches.join(', ')}?`)
+  }
+  return lines.join('\n') + '\n'
+}
+
+function clickLeafRefusal(
+  prog: string,
+  spec: CommandSpec,
+  parsed: Pick<ParsedCommand, 'optionErrorKinds' | 'invalidOptions' | 'needsValueOptions'> &
+    Partial<Pick<ParsedCommand, 'invalidIntOptions' | 'invalidValueOptions'>>,
+): string | null {
+  const kind = parsed.optionErrorKinds[0]
+  const option = parsed.needsValueOptions[0]
+  if (kind === 'needs_value' && option !== undefined)
+    return `Error: Option '${option}' requires an argument.\n`
+  const bad = parsed.invalidOptions[0]
+  if ((kind === 'invalid' || kind === 'unexpected_value') && bad !== undefined) {
+    let token = bad.split('=', 1)[0] ?? bad
+    if (!token.startsWith('-')) token = '-' + token
+    if (kind === 'unexpected_value') return `Error: Option '${token}' does not take a value.\n`
+    return clickUnknown(prog, spec, token)
+  }
+  const integer = parsed.invalidIntOptions?.[0]
+  if (kind === 'int' && integer !== undefined) {
+    const [dest, raw] = integer
+    return clickError(prog, spec, `Invalid value for '${dest}': '${raw}' is not a valid integer.`)
+  }
+  const value = parsed.invalidValueOptions?.[0]
+  if (kind === 'value' && value !== undefined) {
+    const [dest, raw] = value
+    for (const opt of compileSpec(spec).options) {
+      if (!opt.names.includes(dest)) continue
+      const labels = opt.names.map((s) => `'${s}'`).join(' / ')
+      const choices = opt.choices.map((s) => `'${s}'`).join(', ')
+      return clickError(
+        prog,
+        spec,
+        `Invalid value for ${labels}: '${raw}' is not one of ${choices}.`,
+      )
+    }
+  }
+  return null
+}
 
 /**
  * git's usage block for one verb, as parse-options prints it.
@@ -550,12 +673,19 @@ export function clapMissing(
  * nothing came before it, else one rebuilt from the options and operands the
  * line typed before it.
  */
-function seenUsage(prog: string, spec: CommandSpec, argv: readonly string[], word: string): string {
+function seenUsage(
+  prog: string,
+  spec: CommandSpec,
+  argv: readonly string[],
+  word: string,
+  suggestion: string | undefined,
+): string {
   const index = argv.findIndex((typed) => typed === word || typed.split('=', 1)[0] === word)
-  if (index <= 0) return clapUsage(prog, spec)
-  const before = parseCommand(spec, argv.slice(0, index), '/')
-  if (before.typedDests.length === 0 && before.args.length === 0) return clapUsage(prog, spec)
-  return clapUsage(prog, spec, before.typedDests, [], before.args.length)
+  const before = parseCommand(spec, argv.slice(0, Math.max(0, index)), '/')
+  const used = [...before.typedDests]
+  if (suggestion !== undefined) used.push(suggestion)
+  if (used.length === 0 && before.args.length === 0) return clapUsage(prog, spec)
+  return clapUsage(prog, spec, used, [], before.args.length)
 }
 
 /**
@@ -660,13 +790,22 @@ export function clapLeafRefusal(
       if (valued && argv.includes(token)) {
         return ENC.encode(clapValueRefusal(prog, spec, argv, argv.indexOf(token)))
       }
-      const word = token.startsWith('-') ? token : `-${token}`
-      const tip =
-        compiled.positional.length > 0 || compiled.rest !== null
-          ? `\n\n  tip: to pass '${word}' as a value, use '-- ${word}'`
-          : ''
+      let word = token.startsWith('-') ? token : `-${token}`
+      if (word.startsWith('--')) word = word.split('=', 1)[0] ?? word
+      const matches = expandLong(compiled, word)
+      let suggestion: string | undefined
+      let tip = ''
+      const [match] = matches
+      if (matches.length === 1 && match !== undefined && match !== word) {
+        suggestion = compiled.dest.get(match)
+        tip = `\n\n  tip: a similar argument exists: '${match}'`
+      } else if (compiled.positional.length > 0 || compiled.rest !== null) {
+        tip = `\n\n  tip: to pass '${word}' as a value, use '-- ${word}'`
+      }
       const usage =
-        api && !word.startsWith('--') ? clapUsage(prog, spec) : seenUsage(prog, spec, argv, word)
+        api && !word.startsWith('--')
+          ? clapUsage(prog, spec)
+          : seenUsage(prog, spec, argv, word, suggestion)
       return ENC.encode(`${clapUnexpectedArgument(word)}${tip}\n\n${usage}${footer}`)
     }
     const badInt = parsed.invalidIntOptions?.[0]
@@ -761,6 +900,10 @@ export function leafRefusal(
   prog = '',
   argv: readonly string[] = [],
 ): [Uint8Array, number, Uint8Array | null] {
+  if (style === UsageStyle.CLICK) {
+    const click = clickLeafRefusal(prog, spec, parsed)
+    return [click === null ? argparseMessage : encodeText(click), CLICK_EXIT, null]
+  }
   if (style === UsageStyle.CLAP) {
     if (
       argparseMessage[0] === 0x65 &&
@@ -772,7 +915,7 @@ export function leafRefusal(
     return [worded ?? argparseMessage, CLAP_EXIT, null]
   }
   if (style === UsageStyle.POPPLER) {
-    return [encodeText(argparseHelp(prog, spec)), POPPLER_EXIT, null]
+    return [encodeText(popplerHelp(prog, spec)), POPPLER_EXIT, null]
   }
   if (style === UsageStyle.COMMANDER) return commanderLeafRefusal(argparseMessage, parsed, spec)
   if (style !== UsageStyle.GIT) return [argparseMessage, ARGPARSE_EXIT, null]

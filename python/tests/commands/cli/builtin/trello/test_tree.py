@@ -68,7 +68,18 @@ def test_write_classification():
 
 
 def test_ids_are_positional_on_reads_and_flags_on_writes():
-    assert compile_spec(leaf("card", "show")).rest is not None
+    for group, verb, name in (
+        ("board", "show", "BOARD_ID"),
+        ("board", "members", "BOARD_ID"),
+        ("list", "list", "BOARD_ID"),
+        ("label", "list", "BOARD_ID"),
+        ("card", "list", "LIST_ID"),
+        ("card", "show", "CARD_ID"),
+        ("card", "comments", "CARD_ID"),
+    ):
+        compiled = compile_spec(leaf(group, verb))
+        assert compiled.rest is None
+        assert [arg.names[0] for arg in compiled.positional] == [name]
     assert compile_spec(leaf("board", "list")).rest is None
     assert compile_spec(leaf("card", "create")).rest is None
     assert sorted(

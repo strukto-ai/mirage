@@ -36,6 +36,7 @@ from mirage.commands.cli.builtin.himalaya.transfer import (
     message_copy,
     message_move,
 )
+from mirage.commands.cli.constants import CLAP_VERSION_OPTION
 from mirage.commands.cli.types import (
     CLI,
     CLIHandler,
@@ -215,7 +216,7 @@ HIMALAYA = CLI(
         description="CLI to manage emails",
         usage_style=UsageStyle.CLAP,
         groups=(("--json",),),
-        arguments=(JSON,),
+        arguments=(JSON, CLAP_VERSION_OPTION),
         subcommands=(
             CommandSpec(
                 name="mailbox",
@@ -341,6 +342,7 @@ HIMALAYA = CLI(
                     GroupedCommand(
                         name="search",
                         aliases=("sr",),
+                        allow_dashed_operands=True,
                         description="Search envelopes with the query DSL",
                         groups=(MAILBOX_GROUP,),
                         epilog="Conditions: date <yyyy-mm-dd>, after "

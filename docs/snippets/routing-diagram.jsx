@@ -17,7 +17,7 @@ export const FlowDiagram = ({ kind }) => {
         "Every command typed in the Mirage terminal is checked first. An allowed Python script runs on Monty over the unified virtual filesystem, posting to Slack is denied, a file shown again inside a hidden folder is read by Mirage from the filesystem, and a hidden secret does not exist for the agent.",
       steps: [
         { line: "python3 count.py reports/q3.csv", target: 0 },
-        { line: "slack send-message --text hi", outcome: "deny" },
+        { line: "slack api chat.postMessage channel=C0123 text=hi", outcome: "deny" },
         { line: "cat secrets/README.md", target: 2, outcome: "show" },
         { line: "cat secrets/aws.txt", outcome: "hide" },
       ],

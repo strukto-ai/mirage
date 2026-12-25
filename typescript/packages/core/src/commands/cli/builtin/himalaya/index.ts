@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { CLAP_VERSION_OPTION } from '../../constants.ts'
 import { CLI, CLIHandler, GroupedCommand, OptionalCommandRoot, lazyVerb } from '../../types.ts'
 import { Argument } from '../../../spec/index.ts'
 import { argumentDest } from '../../../spec/compile.ts'
@@ -156,7 +157,7 @@ export const HIMALAYA = new CLI({
     description: 'CLI to manage emails',
     usageStyle: UsageStyle.CLAP,
     groups: [['--json']],
-    arguments: [JSON_FLAG],
+    arguments: [JSON_FLAG, CLAP_VERSION_OPTION],
     subcommands: [
       new CommandSpec({
         name: 'mailbox',
@@ -264,6 +265,7 @@ export const HIMALAYA = new CLI({
           new GroupedCommand({
             name: 'search',
             aliases: ['sr'],
+            allowDashedOperands: true,
             description: 'Search envelopes with the query DSL',
             groups: [MAILBOX_GROUP],
             epilog:

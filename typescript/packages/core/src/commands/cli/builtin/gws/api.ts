@@ -24,6 +24,7 @@ import {
   googleRequest,
 } from '../../../../core/google/client.ts'
 import type { GoogleConfig } from '../../../../core/google/config.ts'
+import { openStreamSync } from '../../../../rs/stream.ts'
 import { checkMemory } from '../../../../io/memory.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
@@ -35,12 +36,13 @@ import type { FlagFact } from '../../../../policy/types.ts'
 import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { Argument } from '../../../spec/types.ts'
-import { render } from './format.ts'
-import { download, outputPath, validationError } from './download.ts'
+import { render, validationError } from './format.ts'
+import { download, outputPath } from './download.ts'
 import type { GwsMethod } from './methods.ts'
 import { GWS_METHODS, SERVICE_BASES, gwsMethodDescription } from './methods.ts'
 
 const ENC = new TextEncoder()
+const DEC = new TextDecoder()
 
 const PARAMS_HELP = 'JSON object of path and query parameters, e.g. \'{"fileId":"abc"}\''
 const JSON_HELP = 'JSON request body, the API resource for this method'
@@ -48,33 +50,47 @@ const PAGE_ALL_HELP = 'Follow nextPageToken, printing one JSON line per page'
 const PAGE_LIMIT_HELP = 'Maximum pages to fetch with --page-all (default: 10)'
 const PAGE_DELAY_HELP = 'Delay between pages in milliseconds (default: 100)'
 
+export const DRY_RUN = new Argument('--dry-run', {
+  action: 'store_true',
+  help: 'Preview the request without sending it',
+})
 const API_OPTIONS: readonly Argument[] = [
-  new Argument('--params', { help: PARAMS_HELP }),
+  new Argument('--params', { metavar: 'JSON', help: PARAMS_HELP }),
   new Argument('--json', { help: JSON_HELP }),
   new Argument('--page-all', { action: 'store_true', help: PAGE_ALL_HELP }),
-  new Argument('--page-limit', { help: PAGE_LIMIT_HELP }),
-  new Argument('--page-delay', { help: PAGE_DELAY_HELP }),
-  new Argument('--dry-run', {
-    action: 'store_true',
-    help: 'Preview the request without sending it',
+  new Argument('--page-limit', { metavar: 'N', help: PAGE_LIMIT_HELP }),
+  new Argument('--page-delay', { metavar: 'MS', help: PAGE_DELAY_HELP }),
+  DRY_RUN,
+  new Argument(['-o', '--output'], {
+    metavar: 'PATH',
+    help: 'Output file path for binary responses',
   }),
-  new Argument(['-o', '--output'], { help: 'Output file path for binary responses' }),
   new Argument('--format', { help: 'Response format (json, table, yaml, csv)' }),
 ]
 
+function takesBody(method: GwsMethod): boolean {
+  return !['GET', 'DELETE'].includes(method.http) && !['trash', 'untrash'].includes(method.method)
+}
+
 function parseJsonFlag(value: unknown, flag: string): Record<string, unknown> {
-  if (value === undefined || value === null || value === '') return {}
+  if (value === undefined || value === null) return {}
   if (typeof value !== 'string') throw new UsageError(`${flag} must be a JSON string`)
-  let parsed: unknown
+  const stream = openStreamSync('json_validate', {})
   try {
-    parsed = JSON.parse(value)
-  } catch {
-    // One wording in both languages: the engines' own parse messages
-    // ("Expecting value" vs "Unexpected token") can never agree.
-    throw new UsageError(`${flag} must be valid JSON`)
+    stream.feed(ENC.encode(value))
+    const message = DEC.decode(stream.finish())
+    if (message) {
+      const label = flag === '--params' ? '--params JSON' : '--json body'
+      throw new UsageError(`Invalid ${label}: ${message}`)
+    }
+  } finally {
+    stream.close()
   }
+  const parsed: unknown = JSON.parse(value)
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new UsageError(`${flag} must be a JSON object`)
+    if (flag === '--json')
+      throw new UsageError('Request body failed schema validation:\n- $: Expected object')
+    throw new UsageError('Invalid --params JSON: expected a map')
   }
   return parsed as Record<string, unknown>
 }
@@ -209,6 +225,30 @@ async function placeInScope(
   )
 }
 
+export function preview(
+  method: string,
+  url: string,
+  body: Record<string, unknown> | null = null,
+  query: [string, string][] = [],
+  fmt = 'json',
+  multipart = false,
+): [Uint8Array, IOResult] {
+  return [
+    render(
+      {
+        body,
+        dry_run: true,
+        is_multipart_upload: multipart,
+        method,
+        query_params: query.sort(([a], [b]) => compareCodePoints(a, b)),
+        url,
+      },
+      fmt,
+    ),
+    new IOResult(),
+  ]
+}
+
 export async function runGwsMethod(
   method: GwsMethod,
   accessor: GoogleApiAccessor,
@@ -234,17 +274,18 @@ async function executeMethod(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
+  const jsonArg = takesBody(method) ? fl.asStr('json') : undefined
   let params: Record<string, unknown>
   let body: Record<string, unknown>
   try {
-    params = parseJsonFlag(fl.asStr('params', ''), '--params')
-    body = parseJsonFlag(fl.asStr('json', ''), '--json')
+    params = parseJsonFlag(fl.asStr('params'), '--params')
+    body = parseJsonFlag(jsonArg, '--json')
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(`${msg}\n`) })]
+    if (!(err instanceof UsageError)) throw err
+    return validationError(err.message)
   }
   const dryRun = fl.asBool('dry_run')
-  if (method.needsBody === true && Object.keys(body).length === 0 && !dryRun) {
+  if (method.needsBody === true && jsonArg === undefined && !dryRun) {
     return [null, new IOResult({ exitCode: 2, stderr: ENC.encode('--json is required\n') })]
   }
   ;[body, params] = scopeRequest(method, accessor.tokenManager.config, body, params)
@@ -270,23 +311,13 @@ async function executeMethod(
   const url = withQuery(base + path, repeated(query))
   const queryParams = queryStr(query)
   if (dryRun) {
-    const pairs = [...repeated(query), ...Object.entries(queryParams)].sort(([a], [b]) =>
-      compareCodePoints(a, b),
+    return preview(
+      method.http,
+      base + path,
+      Object.keys(body).length || jsonArg !== undefined ? body : null,
+      [...repeated(query), ...Object.entries(queryParams)],
+      fmt,
     )
-    return [
-      render(
-        {
-          body: Object.keys(body).length || fl.asStr('json') ? body : null,
-          dry_run: true,
-          is_multipart_upload: false,
-          method: method.http,
-          query_params: pairs,
-          url: base + path,
-        },
-        fmt,
-      ),
-      new IOResult(),
-    ]
   }
   if (transfer) return download(ctx, tm, withQuery(url, Object.entries(queryParams)), output, fmt)
   if (method.http === 'GET') {
@@ -371,7 +402,10 @@ function methodLeaf(method: GwsMethod): CommandSpec {
   return new CommandSpec({
     name: method.method,
     description: gwsMethodDescription(method),
-    arguments: [...API_OPTIONS],
+    arguments: API_OPTIONS.filter(
+      (option) => takesBody(method) || !option.names.includes('--json'),
+    ),
+    allowAbbrev: false,
   })
 }
 

@@ -20,12 +20,12 @@ from mirage.core.hierarchy.fs.readdir import Listed, cut_listing, make_readdir
 from mirage.core.hierarchy.fs.stat import entry_stat
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.linear.client import (
+    filtered_teams,
     list_issue_comments,
     list_team_cycles,
     list_team_documents,
     list_team_issues,
     list_team_members,
-    list_teams,
 )
 from mirage.core.linear.normalize import (
     SEARCHED_FIELDS,
@@ -51,20 +51,6 @@ from mirage.types import ContentType, FileStat, FileType
 from mirage.utils.record_search import kept_text, unsearched_text
 
 TEAM_DIRS = ("members", "issues", "projects", "cycles", "documents")
-
-
-async def filtered_teams(accessor: LinearAccessor) -> list[dict[str, Any]]:
-    """The teams the mount shows: all of them, or those in ``team_ids``.
-
-    Args:
-        accessor (LinearAccessor): linear accessor.
-    """
-    teams = await list_teams(accessor)
-    if not accessor.config.team_ids:
-        return teams
-    return [
-        team for team in teams if team.get("id") in accessor.config.team_ids
-    ]
 
 
 TEAM = entry_stat("team_id", FileType.DIRECTORY)

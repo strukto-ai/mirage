@@ -19,6 +19,8 @@
 // they are out of scope; the install carries the key. Install with a
 // TavilyConfig.
 
+import { CommanderCommand } from '../../commander.ts'
+import { VERSION_OPTION } from '../../constants.ts'
 import { TavilyAccessor } from '../../../../accessor/tavily.ts'
 import { TavilyConfig } from '../../../../core/tavily/config.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
@@ -113,12 +115,49 @@ const SITE_FILTERS: readonly Argument[] = [
   TIMEOUT,
 ]
 
+const REQUEST_ID = new Argument('request_id', { help: 'The research request ID.' })
+const RESEARCH_HELP = new Argument(['-h', '--help'], {
+  action: 'store_true',
+  help: 'display help for command',
+})
+const POLL_OPTIONS = [
+  new Argument('--poll-interval', {
+    metavar: 'n',
+    help: 'Seconds between status checks (default: 10).',
+  }),
+  new Argument('--timeout', { metavar: 'n', help: 'Max seconds to wait (default: 600).' }),
+]
+const RESEARCH_OPTIONS = [
+  new Argument('--model', {
+    metavar: 'model',
+    help: 'Research model: mini, pro or auto (default). A task costs 4-110 credits on mini, 15-250 on pro.',
+  }),
+  new Argument('--no-wait', {
+    action: 'store_true',
+    help: 'Return request_id immediately without waiting.',
+  }),
+  new Argument('--stream', { action: 'store_true', help: 'Stream results in real-time.' }),
+  new Argument('--output-schema', {
+    type: 'path',
+    metavar: 'file',
+    help: 'Path to JSON schema file for structured output.',
+  }),
+  new Argument('--citation-format', {
+    metavar: 'format',
+    help: 'Citation format: numbered, mla, apa or chicago.',
+  }),
+  OUTPUT,
+  ...POLL_OPTIONS,
+  CLIENT_NAME,
+  JSON_FLAG,
+]
+
 export const TVLY = new CLI({
   spec: new CommandSpec({
     name: 'tvly',
     description: 'Tavily CLI: search, extract, crawl, map, and research from the command line.',
     usageStyle: UsageStyle.COMMANDER,
-    arguments: [JSON_FLAG],
+    arguments: [JSON_FLAG, VERSION_OPTION],
     subcommands: [
       new CommandSpec({
         name: 'auth',
@@ -149,7 +188,11 @@ export const TVLY = new CLI({
         description:
           'Extract the full text of one or more URLs. Costs 1 credit per 5 successful URLs, 2 per 5 with --extract-depth advanced; failed URLs are free.',
         arguments: [
-          new Argument('urls', { nargs: '*', help: 'URLs to extract (max 20).' }),
+          new Argument('urls', {
+            nargs: '*',
+            metavar: '<urls...>',
+            help: 'URLs to extract (max 20).',
+          }),
           new Argument('--query', {
             metavar: 'query',
             help: 'Rerank chunks by relevance to this query.',
@@ -176,6 +219,7 @@ export const TVLY = new CLI({
           'Crawl a website starting from URL. Costs what map charges for the pages found plus what extract charges for their content.',
         arguments: [
           new Argument('url', {
+            metavar: '<url>',
             nargs: '*',
             help: 'Where to start; returns full content for each discovered page.',
           }),
@@ -203,7 +247,11 @@ export const TVLY = new CLI({
         description:
           'Discover all URLs on a website (no content extraction). Costs 1 credit per 10 URLs found, 2 with --instructions.',
         arguments: [
-          new Argument('url', { nargs: '*', help: 'Where to start; returns the URLs found.' }),
+          new Argument('url', {
+            metavar: '<url>',
+            nargs: '*',
+            help: 'Where to start; returns the URLs found.',
+          }),
           ...siteArguments('map', 'Maximum URLs to discover (default: 50).'),
           ...SITE_FILTERS,
           OUTPUT,
@@ -211,42 +259,40 @@ export const TVLY = new CLI({
           JSON_FLAG,
         ],
       }),
-      new CommandSpec({
+      new CommanderCommand({
         name: 'research',
-        description:
-          'Deep research: run a task, or check one with `research status <id>` or wait for it with `research poll <id>`.',
+        description: 'Deep research commands (run, status, poll).',
+        epilog:
+          'You can run research directly: tvly research "your query"\nOr use subcommands: tvly research status <id>',
+        allowAbbrev: false,
         arguments: [
-          new Argument('words', {
-            nargs: '*',
-            metavar: 'query',
-            help: 'The research topic, or "status"/"poll" and a request ID. Use "-" to read the topic from stdin.',
+          new Argument('words', { nargs: '*', metavar: 'query' }),
+          ...RESEARCH_OPTIONS,
+          RESEARCH_HELP,
+        ],
+        groupOptions: [JSON_FLAG, RESEARCH_HELP],
+        topics: [
+          new CommandSpec({
+            name: 'run',
+            description: 'Start a research task.',
+            arguments: [
+              new Argument('query', {
+                nargs: '?',
+                help: 'The research topic. Use "-" to read from stdin.',
+              }),
+              ...RESEARCH_OPTIONS,
+            ],
           }),
-          new Argument('--model', {
-            metavar: 'model',
-            help: 'Research model: mini, pro or auto (default). A task costs 4-110 credits on mini, 15-250 on pro.',
+          new CommandSpec({
+            name: 'status',
+            description: 'Check the status of a research task.',
+            arguments: [REQUEST_ID, CLIENT_NAME, JSON_FLAG],
           }),
-          new Argument('--no-wait', {
-            action: 'store_true',
-            help: 'Return request_id immediately without waiting.',
+          new CommandSpec({
+            name: 'poll',
+            description: 'Poll a research task until completion and return results.',
+            arguments: [REQUEST_ID, ...POLL_OPTIONS, OUTPUT, CLIENT_NAME, JSON_FLAG],
           }),
-          new Argument('--stream', { action: 'store_true', help: 'Stream results in real-time.' }),
-          new Argument('--output-schema', {
-            type: 'path',
-            metavar: 'file',
-            help: 'Path to JSON schema file for structured output.',
-          }),
-          new Argument('--citation-format', {
-            metavar: 'format',
-            help: 'Citation format: numbered, mla, apa or chicago.',
-          }),
-          OUTPUT,
-          new Argument('--poll-interval', {
-            metavar: 'n',
-            help: 'Seconds between status checks (default: 10).',
-          }),
-          new Argument('--timeout', { metavar: 'n', help: 'Max seconds to wait (default: 600).' }),
-          CLIENT_NAME,
-          JSON_FLAG,
         ],
       }),
     ],

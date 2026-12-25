@@ -18,6 +18,14 @@ from importlib.resources import files
 from mirage.commands.cli.graphql.constants import NAME as GRAPHQL_CLI
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
 from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
+from mirage.commands.spec.types import Argument
+
+VERSION_OPTION = Argument(
+    "--version", action="store_true", help="Print version"
+)
+CLAP_VERSION_OPTION = Argument(
+    "-V", "--version", action="store_true", help="Print version"
+)
 
 # These names require a source document or a server to build their CLI.
 SOURCE_CLIS = frozenset({GRAPHQL_CLI, MCP_CLI, OPENAPI_CLI})
@@ -35,6 +43,7 @@ HELP_EXIT = 0
 # rather than beside the refusal renderers because the walk reads it
 # too, and the walk cannot import a module that reaches the workspace.
 CLAP_EXIT = 2
+CLICK_EXIT = 2
 
 # poppler-utils' readers exit 99 for a command line they refuse, and
 # print their help page on stderr (poppler 25.03.0).

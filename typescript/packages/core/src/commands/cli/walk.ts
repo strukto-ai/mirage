@@ -11,14 +11,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import { VERSION } from '../../version.ts'
 import { flagOccurrences } from '../spec/flag_view.ts'
 import { HELP_OPTION, FLOAT_VALUE, INT_VALUE, NEGATIVE_NUMBER } from '../spec/constants.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import { compileSpec, type CompiledSpec, expandLong } from '../spec/compile.ts'
 import { type ParsedArgs, parseCommand } from '../spec/parser.ts'
 import {
   argparseHelp,
   clapGroupRefusal,
   clapUnexpectedArgument,
+  popplerHelp,
   renderHelp,
   usageLine,
 } from '../spec/help.ts'
@@ -27,8 +30,15 @@ import { flagFacts } from '../../policy/match/grammar.ts'
 import type { FlagFact } from '../../policy/types.ts'
 import { PathSpec } from '../../types.ts'
 
-import { COBRA_EXIT, cobraRefusal, groupMessage, unknownCommand } from './cobra.ts'
-import { COMMANDER_EXIT, excessArguments, missingValue, unknownOption } from './commander.ts'
+import { COBRA_EXIT, cobraHelp, cobraRefusal, groupMessage, unknownCommand } from './cobra.ts'
+import {
+  COMMANDER_EXIT,
+  CommanderCommand,
+  commanderHelp,
+  excessArguments,
+  missingValue,
+  unknownOption,
+} from './commander.ts'
 import {
   DefaultCommandRoot,
   HelpCommandRoot,
@@ -42,13 +52,22 @@ import {
 
 import {
   CLAP_EXIT,
+  CLICK_EXIT,
+  VERSION_OPTION,
+  CLAP_VERSION_OPTION,
   GIT_LONG_OPTIONS,
   GIT_SYNOPSES,
   HELP_EXIT,
   POPPLER_EXIT,
   USAGE_EXIT,
 } from './constants.ts'
-import { clapValueRefusal, gitOptionRefusal, HELP_SWITCH } from './refusal.ts'
+import {
+  clapValueRefusal,
+  clickParts,
+  clickUnknown,
+  gitOptionRefusal,
+  HELP_SWITCH,
+} from './refusal.ts'
 import { encodeText } from '../../shell/bytes.ts'
 
 // A textual rest operand is a CLI node's pass-through form: parsed under
@@ -73,7 +92,8 @@ function verbDisplay(child: CommandSpec): string {
 
 /** The subcommand a word names, by canonical name or alias. */
 export function findChild(node: CommandSpec, word: string): CommandSpec | null {
-  return node.subcommands.find((c) => c.name === word || c.aliases.includes(word)) ?? null
+  const children = node instanceof CommanderCommand ? node.topics : node.subcommands
+  return children.find((c) => c.name === word || c.aliases.includes(word)) ?? null
 }
 
 /**
@@ -330,13 +350,14 @@ function parseSpecFor(
   leaf: CommandSpec,
   style: UsageStyle = UsageStyle.ARGPARSE,
   passthrough = false,
+  strictOptions = false,
 ): [CommandSpec, boolean] {
   let kept = GRAMMARS.get(leaf)
   if (kept === undefined) {
     kept = new Map()
     GRAMMARS.set(leaf, kept)
   }
-  const key = `${style}:${String(passthrough)}`
+  const key = `${style}:${String(passthrough)}:${String(strictOptions)}`
   const cached = kept.get(key)
   if (cached !== undefined) return cached
   let found: [CommandSpec, boolean]
@@ -344,9 +365,10 @@ function parseSpecFor(
     const spec: CommandSpecInit = leaf
     found = [new CommandSpec({ ...spec, arguments: [...leaf.arguments, PASSTHROUGH_REST] }), false]
   } else {
+    const Spec = leaf.constructor as new (init: CommandSpecInit) => CommandSpec
     const grammar =
-      style === UsageStyle.COBRA || style === UsageStyle.COMMANDER
-        ? new CommandSpec({ ...(leaf as CommandSpecInit), allowAbbrev: false })
+      strictOptions && leaf.allowAbbrev
+        ? new Spec({ ...(leaf as CommandSpecInit), allowAbbrev: false })
         : leaf
     found =
       !grammar.addHelp || grammar.arguments.some((argument) => argument.names.includes('--help'))
@@ -361,9 +383,9 @@ function parseSpecFor(
  * How the run parses a CLI leaf's words, which a policy's reading of the
  * line parses with too, so both see the same options.
  *
- * The dialect is the root's: under cobra an undeclared dashed word is an
- * error and no long option abbreviates. git resolves an abbreviated long
- * option against the verb's own full table (parse-options), and its
+ * Clap, Cobra, Commander and hf's Click parser require complete options
+ * unless a leaf explicitly accepts dashed operands. Git resolves
+ * abbreviations against the verb's own full option table, and its
  * revision walkers take whole words only. `root` is the tree's root, whose
  * dialect every level speaks; `passthrough` says the CLI owns the leaf's
  * raw argv (ownsArgv).
@@ -374,14 +396,16 @@ export function leafParse(
   path: readonly string[],
   passthrough = false,
 ): LeafParse {
-  const [spec, mirageHelp] = parseSpecFor(leaf, root.usageStyle, passthrough)
+  const strictOptions =
+    root.usageStyle === UsageStyle.CLICK ||
+    root.usageStyle === UsageStyle.CLAP ||
+    root.usageStyle === UsageStyle.COBRA ||
+    root.usageStyle === UsageStyle.COMMANDER
+  const [spec, mirageHelp] = parseSpecFor(leaf, root.usageStyle, passthrough, strictOptions)
   return {
     spec,
     mirageHelp,
-    unknownIsOperand:
-      root.usageStyle !== UsageStyle.COBRA &&
-      root.usageStyle !== UsageStyle.COMMANDER &&
-      leaf.usageStyle !== UsageStyle.CLAP,
+    unknownIsOperand: passthrough || leaf.allowDashedOperands || !strictOptions,
     abbreviations: root.name === 'git' ? (GIT_LONG_OPTIONS.get(path.join(' ')) ?? []) : undefined,
   }
 }
@@ -430,6 +454,45 @@ export function leafOptions(
   ]
 }
 
+function clickHelp(name: string, spec: CommandSpec): string {
+  const [usage, operands, options] = clickParts(name, spec)
+  const lines = [usage]
+  if (spec.description) lines.push('', '  ' + spec.description)
+  const commands: [string, string][] = []
+  const helpers: [string, string][] = []
+  for (const child of [...spec.subcommands].sort((a, b) => compareCodePoints(a.name, b.name))) {
+    let text = child.description ?? ''
+    const aliases = child.aliases.filter((a) => !a.startsWith('-'))
+    if (aliases.length > 0) text += ` [alias: ${aliases.join(', ')}]`
+    const section = child.name === 'env' || child.name === 'version' ? helpers : commands
+    section.push([child.name, text])
+  }
+  for (const [title, rows] of [
+    ['Arguments', operands],
+    ['Options', options],
+    ['Main commands', commands],
+    ['Help commands', helpers],
+  ] as const) {
+    if (rows.length === 0) continue
+    lines.push('', title + ':')
+    const width = Math.min(30, Math.max(...rows.map(([slot]) => slot.length)))
+    for (const [label, text] of rows) {
+      let shown = label
+      if (text && label.length > width) {
+        lines.push('  ' + label)
+        shown = ''
+      }
+      lines.push(`  ${shown.padEnd(width)}  ${text}`.trimEnd())
+    }
+  }
+  if (spec.epilog)
+    lines.push(
+      '',
+      spec.epilog.replaceAll(`$ ${spec.name} `, () => `$ ${name} `),
+    )
+  return lines.join('\n') + '\n'
+}
+
 /**
  * A group node's help: the ordinary command help plus Commands rows.
  * One renderer serves leaves and groups; the same text serves `--help`
@@ -442,16 +505,15 @@ export function nodeHelp(
   node: CommandSpec,
   style: UsageStyle = UsageStyle.ARGPARSE,
 ): string {
-  if (
-    style === UsageStyle.ARGPARSE ||
-    style === UsageStyle.COBRA ||
-    style === UsageStyle.POPPLER ||
-    style === UsageStyle.COMMANDER
-  )
-    return argparseHelp(name, listedNode(node, style), subcommandRows(node))
+  const listed = listedNode(node, style)
+  if (style === UsageStyle.COBRA) return cobraHelp(name, listed)
+  if (style === UsageStyle.COMMANDER) return commanderHelp(name, listed)
+  if (style === UsageStyle.POPPLER) return popplerHelp(name, listed)
+  if (style === UsageStyle.CLICK) return clickHelp(name, listed)
+  if (style === UsageStyle.ARGPARSE) return argparseHelp(name, listed, subcommandRows(node))
   const synopsis =
     style === UsageStyle.CLAP ? clapNodeUsage(name, node).replace(/^Usage: /, '') : undefined
-  return renderHelp(name, listedNode(node, style), subcommandRows(node), style, synopsis)
+  return renderHelp(name, listed, subcommandRows(node), style, synopsis)
 }
 
 /** The node's child rows, as the renderer lists them. */
@@ -475,6 +537,7 @@ export function listedNode(
     return node
   const names =
     (style === UsageStyle.ARGPARSE ||
+      style === UsageStyle.CLICK ||
       style === UsageStyle.CLAP ||
       style === UsageStyle.COBRA ||
       style === UsageStyle.POPPLER ||
@@ -577,6 +640,13 @@ function usageError(
   token?: string,
   missing?: string,
 ): WalkResult {
+  if (style === UsageStyle.CLICK) {
+    return new WalkResult({
+      output: encodeText(clickUnknown(name, node, token ?? message)),
+      stream: 'stderr',
+      exitCode: CLICK_EXIT,
+    })
+  }
   if (style === UsageStyle.COBRA) {
     return new WalkResult({
       output: encodeText(cobraRefusal(groupMessage(message, token), name, node)),
@@ -679,6 +749,13 @@ function unknownVerb(
   node: CommandSpec,
   style: UsageStyle,
 ): WalkResult {
+  if (style === UsageStyle.CLICK) {
+    return new WalkResult({
+      output: encodeText(clickUnknown(name, node, word, true)),
+      stream: 'stderr',
+      exitCode: CLICK_EXIT,
+    })
+  }
   if (style === UsageStyle.CLAP) {
     const message = `error: unrecognized subcommand '${word}'`
     return new WalkResult({
@@ -1068,13 +1145,13 @@ export function walk(
   const paths = new Map<number, PathSpec>()
   const present: string[] = []
   let i = 0
+  const first = argv[0]
   if (spec instanceof HelpCommandRoot && argv[0] !== undefined) {
     const helpFlags = ['--help', '-h', '-?']
     if (helpFlags.includes(argv[0])) argv = ['help', ...argv.slice(1)]
     else if (argv[1] !== undefined && helpFlags.includes(argv[1]))
       argv = ['help', argv[0], ...argv.slice(2)]
   }
-  const first = argv[0]
   if (
     spec instanceof DefaultCommandRoot &&
     spec.subcommands[0] !== undefined &&
@@ -1119,6 +1196,17 @@ export function walk(
     while (i < argv.length) {
       const token = argv[i]
       if (token === undefined) break
+      if (
+        !optionsEnded &&
+        node === spec &&
+        (token === '--version' || token === '-V') &&
+        spec.arguments.some(
+          (arg) =>
+            (arg === VERSION_OPTION || arg === CLAP_VERSION_OPTION) && arg.names.includes(token),
+        )
+      ) {
+        return new WalkResult({ output: encodeText(`${head} version ${VERSION} (Mirage)\n`) })
+      }
       const alias =
         !optionsEnded && token.startsWith('-') && !cs.dest.has(token) && token !== '--help'
           ? findChild(node, token)
@@ -1151,6 +1239,7 @@ export function walk(
         node.addHelp &&
         token === '-h' &&
         (style === UsageStyle.ARGPARSE ||
+          style === UsageStyle.CLICK ||
           style === UsageStyle.CLAP ||
           style === UsageStyle.COBRA ||
           style === UsageStyle.POPPLER ||
@@ -1177,6 +1266,7 @@ export function walk(
         // with every possibility (git wording).
         if (
           node.allowAbbrev &&
+          style !== UsageStyle.CLAP &&
           style !== UsageStyle.COBRA &&
           style !== UsageStyle.COMMANDER &&
           !cs.dest.has(spelling) &&
@@ -1366,7 +1456,13 @@ export function walk(
       // render as `gws checkout`).
       const child = token.startsWith('-') ? null : findChild(node, token)
       if (child === null) {
-        if (style === UsageStyle.CLAP && token === 'help' && !optionsEnded) {
+        if (
+          (style === UsageStyle.CLAP ||
+            style === UsageStyle.COBRA ||
+            style === UsageStyle.COMMANDER) &&
+          token === 'help' &&
+          !optionsEnded
+        ) {
           const topic = findNode(node, argv.slice(i + 1))
           if (topic !== null) {
             return new WalkResult({
@@ -1409,6 +1505,19 @@ export function walk(
       deferEnv,
     )
     if (refused !== null) return refused
+    // The method is a separate policy leaf but still a required operand.
+    if (
+      style === UsageStyle.COBRA &&
+      spec.name === 'slack' &&
+      path.length === 1 &&
+      path[0] === 'api'
+    ) {
+      return new WalkResult({
+        output: encodeText('requires at least 1 arg(s), only received 0\n'),
+        stream: 'stderr',
+        exitCode: COBRA_EXIT,
+      })
+    }
     const clapGroup = style === UsageStyle.CLAP && !(node instanceof OptionalCommandRoot)
     return new WalkResult({
       output: encodeText(nodeHelp(name, node, style)),

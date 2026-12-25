@@ -18,21 +18,29 @@
 // See licenses/third_party/schpet-linear-cli.txt for the permission notice.
 
 import * as z from 'zod'
+import type { LinearAccessor } from '../../accessor/linear.ts'
+import { asObject, stringOf } from '../../utils/records.ts'
 
 import { enoent, isAborting } from '../../errors/fs.ts'
 import { LinearApiError } from './errors.ts'
 import type { LinearTransport } from './graphql.ts'
 import { connectionPages, nextCursor, paginateConnection } from './paginate.ts'
 import {
+  FILTERED_ISSUES_QUERY,
   INCOMING_RELATIONS_QUERY,
   OUTGOING_RELATIONS_QUERY,
   PROJECT_ISSUES_QUERY,
   RELATION_CREATE_MUTATION,
   RELATION_DELETE_MUTATION,
   RELATION_ISSUE_QUERY,
+  COMMENT_TEAM_QUERY,
+  ISSUE_TEAM_QUERY,
   COMMENT_CREATE_MUTATION,
   COMMENT_UPDATE_MUTATION,
   ISSUE_COMMENTS_QUERY,
+  ISSUE_CONNECTIONS,
+  ISSUE_DETAIL_FIELDS,
+  COMMENT_LIST_QUERY,
   ISSUE_CREATE_MUTATION,
   ISSUE_LOOKUP_QUERY,
   ISSUE_QUERY,
@@ -53,6 +61,16 @@ export async function listTeams(transport: LinearTransport): Promise<Record<stri
   return paginateConnection(transport, TEAM_LIST_QUERY, {}, ['teams'])
 }
 
+/** The teams the account shows: all of them, or those in `teamIds`. Mirrors Python's `filtered_teams`. */
+export async function filteredTeams(accessor: LinearAccessor): Promise<Record<string, unknown>[]> {
+  let teams = await listTeams(accessor.transport)
+  if (accessor.teamIds !== null && accessor.teamIds.length > 0) {
+    const allowed = new Set(accessor.teamIds)
+    teams = teams.filter((t) => allowed.has(stringOf(t, 'id')))
+  }
+  return teams
+}
+
 export async function listTeamMembers(
   transport: LinearTransport,
   teamId: string,
@@ -61,12 +79,36 @@ export async function listTeamMembers(
   return paginateConnection(transport, TEAM_MEMBERS_QUERY, { teamId }, ['team', 'members'], limit)
 }
 
+export function listFilteredIssues(
+  transport: LinearTransport,
+  teamId: string,
+  filters: Record<string, unknown>,
+  priority: boolean,
+  limit?: number,
+): Promise<Record<string, unknown>[]> {
+  const sort: Record<string, unknown>[] = [{ workflowState: { order: 'Ascending' } }]
+  if (priority) sort.push({ priority: { order: 'Descending', nulls: 'last' } })
+  sort.push({ manual: { order: 'Ascending', nulls: 'last' } })
+  const filter = { ...filters, team: { id: { eq: teamId } } }
+  return paginateConnection(transport, FILTERED_ISSUES_QUERY, { filter, sort }, ['issues'], limit)
+}
+
+export function teamIssuePages(
+  transport: LinearTransport,
+  teamId: string,
+  limit?: number,
+): AsyncGenerator<Record<string, unknown>[]> {
+  return connectionPages(transport, TEAM_ISSUES_QUERY, { teamId }, ['team', 'issues'], limit)
+}
+
 export async function listTeamIssues(
   transport: LinearTransport,
   teamId: string,
   limit?: number,
 ): Promise<Record<string, unknown>[]> {
-  return paginateConnection(transport, TEAM_ISSUES_QUERY, { teamId }, ['team', 'issues'], limit)
+  const issues: Record<string, unknown>[] = []
+  for await (const page of teamIssuePages(transport, teamId, limit)) issues.push(...page)
+  return issues
 }
 
 export function projectIssuePages(
@@ -115,12 +157,17 @@ export async function listTeamDocuments(
 }
 
 export async function resolveTeam(
-  transport: LinearTransport,
+  accessor: LinearAccessor,
   keyOrId: string,
 ): Promise<Record<string, unknown>> {
-  const teams = await listTeams(transport)
+  const teams = await filteredTeams(accessor)
   for (const team of teams) {
-    if (team.id === keyOrId || team.key === keyOrId) return team
+    if (
+      [team.id, team.key, team.name].some(
+        (key) => typeof key === 'string' && key.toLowerCase() === keyOrId.toLowerCase(),
+      )
+    )
+      return team
   }
   throw enoent(keyOrId)
 }
@@ -142,6 +189,19 @@ export async function listIssueComments(
   issueId: string,
 ): Promise<Record<string, unknown>[]> {
   return paginateConnection(transport, ISSUE_COMMENTS_QUERY, { issueId }, ['issue', 'comments'])
+}
+
+export async function checkIssueScope(
+  accessor: LinearAccessor,
+  reference: string,
+  comment = false,
+): Promise<void> {
+  const ids = accessor.teamIds
+  if (ids === null || ids.length === 0) return
+  const query = comment ? COMMENT_TEAM_QUERY : ISSUE_TEAM_QUERY
+  const data = await accessor.transport.graphql(query, { id: reference })
+  const issue = asObject(comment ? asObject(data.comment).issue : data.issue)
+  if (!ids.includes(stringOf(asObject(issue.team), 'id'))) throw enoent(reference)
 }
 
 export async function resolveIssueId(
@@ -204,7 +264,8 @@ export async function resolveUserId(
 /** The fields a create and an update both set, as Linear's inputs name them. */
 export interface IssueFields {
   stateId?: string
-  assigneeId?: string
+  assigneeId?: string | null
+  projectId?: string | null
   priority?: number
   labelIds?: string[]
   dueDate?: string | null
@@ -323,8 +384,15 @@ export async function searchIssues(
   transport: LinearTransport,
   query: string,
   limit = 50,
+  comments = false,
+  teamId?: string,
+  teamIds?: readonly string[] | null,
 ): Promise<Record<string, unknown>[]> {
-  const data = await transport.graphql(ISSUE_SEARCH_QUERY, { term: query, first: limit })
+  const variables: Record<string, unknown> = { term: query, first: limit }
+  if (comments) variables.includeComments = true
+  if (teamId) variables.filter = { team: { id: { eq: teamId } } }
+  else if (teamIds && teamIds.length > 0) variables.filter = { team: { id: { in: teamIds } } }
+  const data = await transport.graphql(ISSUE_SEARCH_QUERY, variables)
   const search = data.searchIssues
   const nodes =
     search !== null && typeof search === 'object'
@@ -497,4 +565,49 @@ export async function issueRelationDelete(
       'unexpected delete relation response; the outcome is unknown, check relations before retrying',
     )
   if (!result.data.success) throw new LinearApiError('Linear did not delete the relation')
+}
+
+function selection(name: string, more = false): string {
+  let args = name === 'children' ? 'first: 250' : 'first: 50'
+  if (more) args += ', after: $after'
+  if (name === 'comments') args += ', orderBy: createdAt'
+  return `${name}(${args}) { nodes { ${ISSUE_CONNECTIONS[name] ?? ''} } pageInfo { hasNextPage endCursor } }`
+}
+
+/** Load the issue and the first pages together. Follow only unfinished connections. */
+export async function issueDetails(
+  transport: LinearTransport,
+  key: string,
+  comments: boolean,
+): Promise<Record<string, unknown> | null> {
+  const operation = comments ? 'GetIssueDetailsWithComments' : 'GetIssueDetails'
+  const names = Object.keys(ISSUE_CONNECTIONS).filter((name) => name !== 'comments' || comments)
+  const parts = names.map((name) => selection(name))
+  parts.splice(1, 0, 'parent { identifier title state { name color } }')
+  const query = `query ${operation}($id: String!) { issue(id: $id) { ${ISSUE_DETAIL_FIELDS}${parts.join(' ')} } }`
+  const data = await transport.graphql(query, { id: key })
+  if (data.issue === null) return null
+  const issue = data.issue as Record<string, unknown>
+  for (const name of names) {
+    let page = issue[name] as Record<string, unknown>
+    const rows: unknown[] = []
+    const seen = new Set<string>()
+    for (;;) {
+      rows.push(...(page.nodes as unknown[]))
+      const after = nextCursor(page.pageInfo, seen, name)
+      if (after === null) break
+      const follow = `query IssueDetailsPage($id: String!, $after: String!) { issue(id: $id) { ${selection(name, true)} } }`
+      const result = await transport.graphql(follow, { id: key, after })
+      page = (result.issue as Record<string, Record<string, unknown>>)[name] ?? {}
+    }
+    issue[name] = rows
+  }
+  return issue
+}
+
+export async function commentList(
+  transport: LinearTransport,
+  key: string,
+): Promise<Record<string, unknown>[]> {
+  return paginateConnection(transport, COMMENT_LIST_QUERY, { id: key }, ['issue', 'comments'])
 }

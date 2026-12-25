@@ -43,13 +43,15 @@ class UsageStyle(Enum):
     complaint. Those are one decision (whose voice this is), so they
     read off this knob rather than a second one.
 
-    COBRA answers option errors in pflag's words with gh's usage block
-    and exits 1, while handlers own missing positional refusals. Its
-    ``--help`` keeps the standard layout rather than Cobra's full page.
+    CLICK prints the options placeholder, argument slots and command
+    groups in the form of the Hugging Face Hub CLI.
 
-    POPPLER answers every option error the way poppler-utils' readers
-    answer a command line they refuse: the help page on stderr and exit
-    99. Its help keeps the standard layout.
+    COBRA uses command and flag sections for help. Option errors use
+    pflag's wording and exit 1. Handlers own missing positional refusals.
+
+    POPPLER prints usage to stderr and exits 99 on a malformed option
+    value or wrong operand count. Its readers accept unrecognized dashed
+    words as filenames.
 
     COMMANDER answers an unknown option, a missing option value and
     stray operands at the root in commander's words, naming the close
@@ -63,6 +65,7 @@ class UsageStyle(Enum):
     ARGPARSE = "argparse"
     GIT = "git"
     CLAP = "clap"
+    CLICK = "click"
     COBRA = "cobra"
     POPPLER = "poppler"
     COMMANDER = "commander"

@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { CLAP_VERSION_OPTION } from '../../constants.ts'
 import type { NOOPAccessor } from '../../../../accessor/base.ts'
 import { callerSignal, currentCaller } from '../../../../context/session_context.ts'
 import { isFsError } from '../../../../errors/fs.ts'
@@ -1293,6 +1294,7 @@ export const AST_GREP = new CLI({
   vfsOnly: true,
   spec: new DefaultCommandRoot({
     name: 'ast-grep',
+    arguments: [CLAP_VERSION_OPTION],
     description: 'Search and rewrite source code by syntax',
     usageStyle: UsageStyle.CLAP,
     triggers: ['pattern', 'kind'],

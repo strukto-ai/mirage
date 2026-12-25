@@ -18,7 +18,7 @@ Create tokens in [Slack setup](/home/setup/slack), then register them on an
 existing `ws`.
 
 Reaction commands need `reactions:read`/`reactions:write`, pin commands need
-`pins:read`/`pins:write`, and `emoji-list` needs `emoji:read`. Reinstall the app
+`pins:read`/`pins:write`, and `emoji.list` needs `emoji:read`. Reinstall the app
 after changing scopes.
 
 <Tabs>
@@ -59,6 +59,26 @@ after changing scopes.
     ```
   </Tab>
 </Tabs>
+
+## Try the CLI
+
+```bash
+slack api auth.test
+slack api conversations.list limit=10 | jq -r '.channels[] | [.id,.name] | @tsv'
+slack api conversations.history channel=C0123 limit=5 | jq -r '.messages[].text'
+slack api -X GET conversations.history --data 'channel=C0123&limit=5'
+slack api --json '{"channel":"C0123","text":"Hello"}' chat.postMessage
+```
+
+Use a channel ID from the listing in place of `C0123`. The last command
+sends a message to that channel.
+
+Run `slack help api` or `slack api --help` to see the supported methods.
+`--json`, `--data` and `-X` can appear before or after the method. Requests
+use POST by default. GET accepts form fields as query parameters.
+The workspace manages authentication and returns the response body.
+Custom request headers, authentication overrides and response headers
+are unavailable.
 
 ## SDK guides
 

@@ -14,17 +14,16 @@
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.util import (
-    description_of,
+    confirmation,
     issue_fields,
+    markdown_input,
     resolve_issue,
-    team_id_of,
+    resolve_label_id,
 )
 from mirage.commands.cli.operand import first_text
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.linear.client import issue_update
-from mirage.core.linear.normalize import normalize_issue
-from mirage.core.render.json import json_bytes
+from mirage.core.linear.client import get_issue, issue_update
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -37,11 +36,45 @@ async def update(
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     issue_id = await resolve_issue(accessor, first_text(texts, "issue key"))
-    description = await description_of(fl.as_str("description"), ctx.stdin)
+    description = await markdown_input(fl, ctx, "description")
+    add = fl.as_list("add_label")
+    remove = fl.as_list("remove_label")
+    labels = fl.as_list("label")
+    if labels and (add or remove):
+        raise ValueError(
+            "--label cannot be combined with --add-label or --remove-label"
+        )
+    for option, clear in (
+        ("assignee", "unassign"),
+        ("project", "clear_project"),
+        ("parent", "clear_parent"),
+        ("due_date", "clear_due_date"),
+    ):
+        if fl.as_str(option) and fl.as_bool(clear):
+            raise ValueError(
+                f"--{option.replace('_', '-')} cannot be combined with "
+                f"--{clear.replace('_', '-')}"
+            )
     team_id = ""
-    if fl.as_str("state") or fl.as_list("label"):
-        team_id = await team_id_of(accessor, issue_id)
+    existing = []
+    if fl.as_str("state") or fl.as_str("project") or labels or add or remove:
+        current = await get_issue(accessor, issue_id)
+        team_id = (current.get("team") or {}).get("id") or ""
+        existing = [row["id"] for row in current["labels"]["nodes"]]
     fields = await issue_fields(accessor, fl, team_id)
+    if add or remove:
+        for name in add:
+            existing.append(await resolve_label_id(accessor, team_id, name))
+        drop = {
+            await resolve_label_id(accessor, team_id, name) for name in remove
+        }
+        fields["labelIds"] = [
+            label for label in dict.fromkeys(existing) if label not in drop
+        ]
+    if fl.as_bool("unassign"):
+        fields["assigneeId"] = None
+    if fl.as_bool("clear_project"):
+        fields["projectId"] = None
     if fl.as_bool("clear_due_date"):
         fields["dueDate"] = None
     if fl.as_bool("clear_parent"):
@@ -53,4 +86,5 @@ async def update(
         description=description,
         fields=fields,
     )
-    return json_bytes(normalize_issue(issue)), IOResult()
+    message = f"Updated issue {issue['identifier']}: {issue['title']}"
+    return confirmation(message, issue), IOResult()

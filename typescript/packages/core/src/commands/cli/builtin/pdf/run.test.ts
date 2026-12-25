@@ -144,7 +144,17 @@ describe('pdftotext', () => {
   ])('answers %j with help on stderr', async (line, status) => {
     const [code, out, err] = await shell(line)
     expect([code, out]).toEqual([status, ''])
-    expect(err.startsWith('usage: ')).toBe(true)
+    expect(err.startsWith('Usage: ')).toBe(true)
+  })
+})
+
+describe.each(['pdfinfo', 'pdftotext'])('%s operands', (name) => {
+  it.each(['--he', '--unlisted.pdf'])('reads %s as a filename', async (operand) => {
+    expect(await shell(`${name} ${operand}`)).toEqual([
+      1,
+      '',
+      `I/O Error: Couldn't open file '${operand}': No such file or directory.\n`,
+    ])
   })
 })
 
@@ -589,3 +599,13 @@ describe('under max_memory', () => {
     ])
   })
 })
+
+it.each(['pdfinfo', 'pdftotext'])(
+  'shows %s version on stderr without opening a file',
+  async (name) => {
+    const [code, out, err] = await shell(name + ' -v')
+    expect([code, out]).toEqual([0, ''])
+    expect(err.startsWith(name + ' version ')).toBe(true)
+    expect(err.endsWith(' (Mirage)\n')).toBe(true)
+  },
+)

@@ -72,6 +72,9 @@ commands:
 
 options:
   -h, --help  Show this help and exit
+
+Mirage command. Example
+  airtable base list
 `
 
 function leaf(...path: string[]): CommandSpec {

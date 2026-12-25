@@ -33,7 +33,7 @@ from mirage.commands.cli.refusal import (
 )
 from mirage.commands.cli.types import GroupedCommand
 from mirage.commands.cli.walk import find_node, leaf_parse, parse_leaf, walk
-from mirage.commands.spec.help import argparse_help
+from mirage.commands.spec.help import poppler_help
 from mirage.commands.spec.parser import parse_command
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.errors.types import FsCondition
@@ -829,7 +829,7 @@ def test_a_poppler_leaf_answers_a_bad_option_with_its_help_and_exit_99():
         "",
         spec,
         "pdftotext",
-    ) == (encode_text(argparse_help("pdftotext", spec)), 99, None)
+    ) == (encode_text(poppler_help("pdftotext", spec)), 99, None)
 
 
 def test_a_directory_refusal_is_worded_in_the_programs_dialect():

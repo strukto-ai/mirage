@@ -18,27 +18,35 @@ from typing import NamedTuple
 
 from mirage.commands.cli.cobra import (
     COBRA_EXIT,
+    cobra_help,
     cobra_refusal,
     group_message,
     unknown_command,
 )
 from mirage.commands.cli.commander import (
     COMMANDER_EXIT,
+    CommanderCommand,
+    commander_help,
     excess_arguments,
     missing_value,
     unknown_option,
 )
 from mirage.commands.cli.constants import (
     CLAP_EXIT,
+    CLAP_VERSION_OPTION,
+    CLICK_EXIT,
     GIT_LONG_OPTIONS,
     GIT_SYNOPSES,
     HELP_EXIT,
     POPPLER_EXIT,
     USAGE_EXIT,
+    VERSION_OPTION,
 )
 from mirage.commands.cli.refusal import (
     HELP_SWITCH,
     clap_value_refusal,
+    click_parts,
+    click_unknown,
     git_option_refusal,
 )
 from mirage.commands.cli.types import (
@@ -66,6 +74,7 @@ from mirage.commands.spec.help import (
     argparse_help,
     clap_group_refusal,
     clap_unexpected_argument,
+    poppler_help,
     render_help,
     usage_line,
 )
@@ -80,6 +89,7 @@ from mirage.policy.match.grammar import flag_facts
 from mirage.policy.types import FlagFact
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
+from mirage.version import __version__
 
 # A textual rest operand is a CLI node's pass-through form: parsed under
 # unknown_is_operand, it takes the undeclared dashed tokens the node does
@@ -113,8 +123,11 @@ def find_child(node: CommandSpec, word: str) -> CommandSpec | None:
         node (CommandSpec): the group being descended.
         word (str): the verb word as typed.
     """
+    children = (
+        node.topics if isinstance(node, CommanderCommand) else node.subcommands
+    )
     return next(
-        (c for c in node.subcommands if word == c.name or word in c.aliases),
+        (c for c in children if word == c.name or word in c.aliases),
         None,
     )
 
@@ -337,6 +350,7 @@ def parse_spec_for(
     leaf: CommandSpec,
     style: UsageStyle = UsageStyle.ARGPARSE,
     passthrough: bool = False,
+    strict_options: bool = False,
 ) -> tuple[CommandSpec, bool]:
     """Add help or the CLI's pass-through grammar before parsing.
 
@@ -347,14 +361,16 @@ def parse_spec_for(
         leaf (CommandSpec): selected grammar.
         style (UsageStyle): root help dialect.
         passthrough (bool): whether the CLI owns raw argv.
+        strict_options (bool): whether long options require a full spelling.
     """
     stored = leaf.__dict__.get("_parse_specs")
-    kept: dict[tuple[UsageStyle, bool], tuple[CommandSpec, bool]] = (
+    kept: dict[tuple[UsageStyle, bool, bool], tuple[CommandSpec, bool]] = (
         stored if isinstance(stored, dict) else {}
     )
     if kept is not stored:
         object.__setattr__(leaf, "_parse_specs", kept)
-    found = kept.get((style, passthrough))
+    key = (style, passthrough, strict_options)
+    found = kept.get(key)
     if found is not None:
         return found
     grammar = leaf
@@ -364,7 +380,7 @@ def parse_spec_for(
             False,
         )
     else:
-        if style in (UsageStyle.COBRA, UsageStyle.COMMANDER):
+        if strict_options and leaf.allow_abbrev:
             grammar = replace(leaf, allow_abbrev=False)
         found = (
             (grammar, False)
@@ -372,7 +388,7 @@ def parse_spec_for(
             or any("--help" in arg.names for arg in grammar.arguments)
             else (listed_node(grammar, style), True)
         )
-    kept[(style, passthrough)] = found
+    kept[key] = found
     return found
 
 
@@ -385,10 +401,10 @@ def leaf_parse(
     """How the run parses a CLI leaf's words, which a policy's reading
     of the line parses with too, so both see the same options.
 
-    The dialect is the root's: under cobra an undeclared dashed word is
-    an error and no long option abbreviates. git resolves an abbreviated
-    long option against the verb's own full table (parse-options), and
-    its revision walkers take whole words only.
+    Clap, Cobra, Commander and hf's Click parser require complete
+    options unless a leaf explicitly accepts dashed operands. Git
+    resolves abbreviations against the verb's own full option table,
+    and its revision walkers take whole words only.
 
     Args:
         root (CommandSpec): the tree's root, whose dialect every level
@@ -398,12 +414,19 @@ def leaf_parse(
         passthrough (bool): whether the CLI owns the leaf's raw argv
             (``owns_argv``).
     """
-    spec, mirage_help = parse_spec_for(leaf, root.usage_style, passthrough)
+    strict_options = root.usage_style in (
+        UsageStyle.CLICK,
+        UsageStyle.CLAP,
+        UsageStyle.COBRA,
+        UsageStyle.COMMANDER,
+    )
+    spec, mirage_help = parse_spec_for(
+        leaf, root.usage_style, passthrough, strict_options
+    )
     return LeafParse(
         spec,
         mirage_help,
-        root.usage_style not in (UsageStyle.COBRA, UsageStyle.COMMANDER)
-        and leaf.usage_style is not UsageStyle.CLAP,
+        passthrough or leaf.allow_dashed_operands or not strict_options,
         (
             GIT_LONG_OPTIONS.get(" ".join(path), ())
             if root.name == "git"
@@ -498,6 +521,42 @@ def owns_argv(cli: CLI) -> bool:
     ) and not cli.spec.arguments
 
 
+def _click_help(name: str, spec: CommandSpec) -> str:
+    usage, operands, options = click_parts(name, spec)
+    lines = [usage]
+    if spec.description:
+        lines.extend(("", "  " + spec.description))
+    commands: list[tuple[str, str]] = []
+    helpers: list[tuple[str, str]] = []
+    for child in sorted(spec.subcommands, key=lambda item: item.name):
+        text = child.description or ""
+        aliases = [a for a in child.aliases if not a.startswith("-")]
+        if aliases:
+            text += f" [alias: {', '.join(aliases)}]"
+        section = helpers if child.name in ("env", "version") else commands
+        section.append((child.name, text))
+    for title, rows in (
+        ("Arguments", operands),
+        ("Options", options),
+        ("Main commands", commands),
+        ("Help commands", helpers),
+    ):
+        if not rows:
+            continue
+        lines.extend(("", f"{title}:"))
+        width = min(30, max(len(slot) for slot, _ in rows))
+        for label, text in rows:
+            if text and len(label) > width:
+                lines.append(f"  {label}")
+                label = ""
+            lines.append(f"  {label.ljust(width)}  {text}".rstrip())
+    if spec.epilog:
+        lines.extend(
+            ("", spec.epilog.replace(f"$ {spec.name} ", f"$ {name} "))
+        )
+    return "\n".join(lines) + "\n"
+
+
 def node_help(
     name: str,
     node: CommandSpec,
@@ -519,19 +578,21 @@ def node_help(
             program answers in one voice at every level, the same rule
             the leaf refusal follows.
     """
-    if style in (
-        UsageStyle.ARGPARSE,
-        UsageStyle.COBRA,
-        UsageStyle.POPPLER,
-        UsageStyle.COMMANDER,
-    ):
-        return argparse_help(
-            name, listed_node(node, style), subcommand_rows(node)
-        )
+    listed = listed_node(node, style)
+    if style is UsageStyle.COBRA:
+        return cobra_help(name, listed)
+    if style is UsageStyle.COMMANDER:
+        return commander_help(name, listed)
+    if style is UsageStyle.POPPLER:
+        return poppler_help(name, listed)
+    if style is UsageStyle.CLICK:
+        return _click_help(name, listed)
+    if style is UsageStyle.ARGPARSE:
+        return argparse_help(name, listed, subcommand_rows(node))
     clap = style is UsageStyle.CLAP
     return render_help(
         name,
-        listed_node(node, style),
+        listed,
         subcommands=subcommand_rows(node),
         style=style,
         synopsis=(
@@ -581,6 +642,7 @@ def listed_node(
         if style
         in (
             UsageStyle.ARGPARSE,
+            UsageStyle.CLICK,
             UsageStyle.CLAP,
             UsageStyle.COBRA,
             UsageStyle.POPPLER,
@@ -701,6 +763,11 @@ def _usage_error(
         missing (str | None): the option typed with no value after it,
             which commander words as its argument missing.
     """
+    if style is UsageStyle.CLICK:
+        text = click_unknown(name, node, token or message)
+        return WalkResult(
+            output=encode_text(text), stream="stderr", exit_code=CLICK_EXIT
+        )
     if style is UsageStyle.COBRA:
         text = cobra_refusal(group_message(message, token), name, node)
         return WalkResult(
@@ -818,6 +885,11 @@ def _unknown_verb(
         node (CommandSpec): the group being walked.
         style (UsageStyle): the root's dialect.
     """
+    if style is UsageStyle.CLICK:
+        text = click_unknown(name, node, word, command=True)
+        return WalkResult(
+            output=encode_text(text), stream="stderr", exit_code=CLICK_EXIT
+        )
     if style is UsageStyle.CLAP:
         message = f"error: unrecognized subcommand '{word}'"
         return WalkResult(
@@ -1342,6 +1414,21 @@ def walk(
         options_ended = False
         while i < len(argv):
             token = argv[i]
+            if (
+                not options_ended
+                and node is spec
+                and token in ("--version", "-V")
+                and any(
+                    (arg is VERSION_OPTION or arg is CLAP_VERSION_OPTION)
+                    and token in arg.names
+                    for arg in spec.arguments
+                )
+            ):
+                return WalkResult(
+                    output=encode_text(
+                        f"{head} version {__version__} (Mirage)\n"
+                    )
+                )
             alias = (
                 find_child(node, token)
                 if (
@@ -1382,6 +1469,7 @@ def walk(
                 and style
                 in (
                     UsageStyle.ARGPARSE,
+                    UsageStyle.CLICK,
                     UsageStyle.CLAP,
                     UsageStyle.COBRA,
                     UsageStyle.POPPLER,
@@ -1416,7 +1504,11 @@ def walk(
                         _expand_group_long(node, cs, spelling)
                         if node.allow_abbrev
                         and style
-                        not in (UsageStyle.COBRA, UsageStyle.COMMANDER)
+                        not in (
+                            UsageStyle.CLAP,
+                            UsageStyle.COBRA,
+                            UsageStyle.COMMANDER,
+                        )
                         else ()
                     )
                     if len(candidates) == 1:
@@ -1647,7 +1739,12 @@ def walk(
             child = None if token.startswith("-") else find_child(node, token)
             if child is None:
                 if (
-                    style is UsageStyle.CLAP
+                    style
+                    in (
+                        UsageStyle.CLAP,
+                        UsageStyle.COBRA,
+                        UsageStyle.COMMANDER,
+                    )
                     and token == "help"
                     and not options_ended
                 ):
@@ -1699,6 +1796,18 @@ def walk(
         )
         if refused is not None:
             return refused
+        # Slack's method operand is a subcommand so each method gets
+        # its own policy. Omitting it still gets the operand diagnostic.
+        if (
+            style is UsageStyle.COBRA
+            and spec.name == "slack"
+            and path == ("api",)
+        ):
+            return WalkResult(
+                output=b"requires at least 1 arg(s), only received 0\n",
+                stream="stderr",
+                exit_code=COBRA_EXIT,
+            )
         clap_group = style is UsageStyle.CLAP and not isinstance(
             node, OptionalCommandRoot
         )

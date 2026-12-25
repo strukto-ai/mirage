@@ -26,6 +26,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { GWS } from '@struktoai/mirage-core/clis/gws'
 import { GWS_TOKEN, seedGwsWorld } from './runners/typescript/adapters/gws.ts'
 import { integRoot, loadTargets } from './runners/typescript/harness.ts'
 import { start } from '../world/typescript/src/engine/index.ts'
@@ -33,6 +34,21 @@ import { gwsSim } from '../world/typescript/src/sims/gws/sim.ts'
 
 const run = promisify(execFile)
 const cases = [
+  'gw_unknown_nested_verb',
+  'gw_missing_required',
+  'gw_gmail_missing_to',
+  'gw_params_malformed',
+  'gw_json_malformed',
+  'gw_gmail_read_format_bad',
+  'gw_gmail_read_headers',
+  'gw_gmail_read_json',
+  'gw_gmail_read_html',
+  'gw_gmail_read_bad_flag',
+  'gw_bad_leaf_flag',
+  'gw_get_refuses_body',
+  'gw_bare_helper',
+  'gw_helper_names',
+  'gw_helper_dry_run',
   'gw_list_default',
   'gw_list_page_all',
   'gw_media_missing',
@@ -117,6 +133,42 @@ function discovery(base: string) {
   }
 }
 
+function helperResources() {
+  const path = { type: 'string', location: 'path', required: true }
+  const values = 'v4/spreadsheets/{spreadsheetId}/values/{range}'
+  const parameters = { spreadsheetId: path, range: path }
+  const get = { id: 'sheets.spreadsheets.values.get', httpMethod: 'GET', path: values, parameters }
+  const append = {
+    id: 'sheets.spreadsheets.values.append',
+    httpMethod: 'POST',
+    path: values + ':append',
+    parameters: { ...parameters, valueInputOption: { type: 'string', location: 'query' } },
+  }
+  const batchUpdate = {
+    id: 'docs.documents.batchUpdate',
+    httpMethod: 'POST',
+    path: 'v1/documents/{documentId}:batchUpdate',
+    parameters: { documentId: path },
+  }
+  const send = {
+    id: 'gmail.users.messages.send',
+    httpMethod: 'POST',
+    path: 'gmail/v1/users/{userId}/messages/send',
+    parameters: { userId: path },
+    supportsMediaUpload: true,
+    mediaUpload: {
+      protocols: {
+        simple: { multipart: true, path: '/upload/gmail/v1/users/{userId}/messages/send' },
+      },
+    },
+  }
+  return {
+    sheets: { spreadsheets: { resources: { values: { methods: { get, append } } } } },
+    docs: { documents: { methods: { batchUpdate } } },
+    gmail: { users: { resources: { messages: { methods: { send } } } } },
+  }
+}
+
 interface Check {
   id: string
   command: string
@@ -140,6 +192,26 @@ try {
   mkdirSync(cwd)
   symlinkSync(resolve(binary), join(home, 'gws'))
   writeFileSync(join(cache, 'drive_v3.json'), JSON.stringify(discovery(base)))
+  // Native helper previews use Discovery paths even when no request is sent.
+  const helpers = helperResources()
+  for (const [name, version] of [
+    ['docs', 'v1'],
+    ['sheets', 'v4'],
+    ['gmail', 'v1'],
+  ] as const) {
+    const servicePath = ''
+    const doc = {
+      name,
+      version,
+      id: name + ':' + version,
+      rootUrl: base + '/',
+      servicePath,
+      baseUrl: base + '/' + servicePath,
+      schemas: {},
+      resources: helpers[name],
+    }
+    writeFileSync(join(cache, name + '_' + version + '.json'), JSON.stringify(doc))
+  }
   const env = {
     HOME: home,
     XDG_CONFIG_HOME: join(home, '.config'),
@@ -149,6 +221,26 @@ try {
   }
   const version = await run('gws', ['--version'], { env, cwd })
   assert.equal(version.stdout.split('\n')[0], 'gws 0.22.5')
+  let checked = 0
+  for (const service of GWS.spec.subcommands) {
+    for (const helper of service.subcommands) {
+      if (!helper.name.startsWith('+')) continue
+      const command = service.name + ' ' + helper.name
+      const { stdout } = await run('gws', [service.name, helper.name, '--help'], { env, cwd })
+      assert(stdout.includes('Usage: gws ' + helper.name + ' '), command)
+      const flags = new Set<string>()
+      for (const match of stdout.matchAll(/^ +(?:(-\w), +)?(--[\w-]+)/gm)) {
+        if (match[1]) flags.add(match[1])
+        if (match[2]) flags.add(match[2])
+      }
+      for (const arg of helper.arguments)
+        for (const flag of arg.names) assert(flags.has(flag), command + ': unsupported ' + flag)
+      assert.deepEqual(helper.aliases, [], command)
+      checked++
+      console.log('ok [gws] ' + command + ' --help')
+    }
+  }
+  assert.equal(checked, 9)
   for (const id of cases) {
     const test = suite.cases.find((c) => c.id === id)
     assert(test, id)

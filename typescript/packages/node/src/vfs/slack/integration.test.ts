@@ -79,15 +79,17 @@ describe('SlackVFS integration', () => {
     }
   })
 
-  it('the slack CLI list-members verb returns filtered users', async () => {
+  it('slack api users.list returns a Slack page alongside a read-only mount', async () => {
     const ws = mounted()
     const { token, baseUrl } = workspace.config()
     ws.registerCli('slack', SLACK, { token, baseUrl })
     try {
-      const result = await ws.shell('slack list-members --query ana')
+      const result = await ws.shell('slack api users.list limit=1')
       expect(result.exitCode).toBe(0)
-      const users = JSON.parse(result.stdoutText) as { id: string; name: string }[]
-      expect(users.map((u) => u.name)).toEqual(['ana'])
+      expect(JSON.parse(result.stdoutText)).toMatchObject({
+        ok: true,
+        members: [{ id: 'U1', name: 'ana' }],
+      })
     } finally {
       await ws.close()
     }

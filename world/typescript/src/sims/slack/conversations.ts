@@ -27,9 +27,9 @@ import {
   userById,
 } from './store.ts'
 import { cursorFor, cursorStart, pageSize, personOf } from './reads.ts'
-import { authed, fail, isIn, nowSeconds, peerOf, seenBy } from './wire.ts'
+import { argsOf, authed, fail, fieldsOf, isIn, nowSeconds, peerOf, seenBy } from './wire.ts'
 import type { ChannelRow } from './wire.ts'
-import { obj, str } from '../../engine/index.ts'
+import { str } from '../../engine/index.ts'
 
 const DAY_SECONDS = 86_400
 const MAX_DAYS_AHEAD = 120
@@ -86,7 +86,7 @@ export async function targetOf(
 
 export async function conversationsOpen(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
-  const people = str(obj(ctx.json()).users)
+  const people = str(fieldsOf(ctx).users)
     .split(',')
     .map((id) => id.trim())
     .filter((id) => id !== '')
@@ -100,7 +100,7 @@ export async function conversationsOpen(ctx: Ctx): Promise<Reply> {
 
 export async function scheduleMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
-  const payload = obj(ctx.json())
+  const payload = fieldsOf(ctx)
   const text = str(payload.text)
   const postAt = Number(payload.post_at)
   const now = nowSeconds(ctx)
@@ -140,9 +140,7 @@ export async function scheduleMessage(ctx: Ctx): Promise<Reply> {
 // The messages the token's own user has scheduled, as on Slack.
 export async function scheduledList(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
-  const args = new URLSearchParams(
-    Object.entries(obj(ctx.json())).map(([key, value]) => [key, String(value)]),
-  )
+  const args = argsOf(ctx)
   const channel = args.get('channel') ?? ''
   // One the token's user does not see is no error, and holds none of theirs.
   if (channel !== '' && (await channelById(ctx.sql, ctx.tenant, channel)) === null) {
@@ -179,7 +177,7 @@ export async function scheduledList(ctx: Ctx): Promise<Reply> {
 
 export async function scheduledDelete(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
-  const payload = obj(ctx.json())
+  const payload = fieldsOf(ctx)
   const id = str(payload.scheduled_message_id)
   const writer = await personOf(ctx)
   const row = await targetOf(ctx, writer, str(payload.channel))

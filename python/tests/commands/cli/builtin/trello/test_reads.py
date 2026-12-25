@@ -19,6 +19,7 @@ import pytest
 from mirage.accessor.trello import TrelloAccessor
 from mirage.commands.cli.builtin.trello import TRELLO
 from mirage.commands.config import Context
+from mirage.commands.errors import UsageError
 from mirage.io.types import materialize
 from tests.fixtures.trello_account import BOARDS
 
@@ -35,6 +36,20 @@ async def _run(path: str, accessor: TrelloAccessor, texts: list[str]) -> bytes:
     assert fn is not None
     out, _io = await fn(accessor, [], texts, Context())
     return await materialize(out)
+
+
+@pytest.mark.asyncio
+async def test_a_read_refuses_bad_operands_before_the_first_request(
+    trello_account,
+):
+    accessor = trello_account.accessor()
+    for path in [*BOARD_READS, "card list", "card show", "card comments"]:
+        for args in ([], [""], ["b1", "extra"]):
+            with pytest.raises(UsageError, match="expected one"):
+                await _run(path, accessor, args)
+    with pytest.raises(UsageError, match="expected no arguments"):
+        await _run("board list", accessor, ["extra"])
+    assert await trello_account.run.requests() == []
 
 
 @pytest.mark.asyncio

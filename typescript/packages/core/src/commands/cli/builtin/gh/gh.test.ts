@@ -122,11 +122,11 @@ it('prints the root help and names an unknown topic', async () => {
   const [, topic] = await line('gh help environment | head -1')
   const [, group] = await line('gh help repo nosuch | head -1')
   const [, , unknown] = await line('gh help nosuch')
-  expect(root.startsWith('usage: gh [-h] {auth,help,version (--version)')).toBe(true)
+  expect(root.startsWith('GitHub CLI')).toBe(true)
   expect(topic).toBe(
     'This gh reads no environment variables: `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`, `GH_REPO`\n',
   )
-  expect(group.startsWith('usage: gh repo [-h] {list (ls),clone,')).toBe(true)
+  expect(group.startsWith('Manage repositories')).toBe(true)
   expect(
     unknown.startsWith(
       'Unknown help topic [`nosuch`]\nUsage:  gh <command> <subcommand> [flags]\n\n' +

@@ -859,17 +859,10 @@ export class MountRegistry {
 
   resolve(path: string): [BaseVFS, PathSpec, MountMode] {
     const m = this.mountFor(path)
-    const hadTrailing = path.endsWith('/')
     const norm = `/${stripSlash(path)}`
+    const virtual = norm !== '/' && path.endsWith('/') ? `${norm}/` : norm
     const mountPrefix = rstripSlash(m.prefix)
-    return [
-      m.vfs,
-      PathSpec.fromStrPath(
-        hadTrailing ? `${norm}/` : norm,
-        mountKey(hadTrailing ? `${norm}/` : norm, mountPrefix),
-      ),
-      m.mode,
-    ]
+    return [m.vfs, PathSpec.fromStrPath(virtual, mountKey(virtual, mountPrefix)), m.mode]
   }
 
   /**

@@ -12,15 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { jsonBytes } from '../../../../../core/render/json.ts'
 import type { LinearAccessor } from '../../../../../accessor/linear.ts'
-import { issueUpdate } from '../../../../../core/linear/client.ts'
-import { normalizeIssue } from '../../../../../core/linear/normalize.ts'
+import { asObject, records, stringOf } from '../../../../../utils/records.ts'
+import { getIssue, issueUpdate } from '../../../../../core/linear/client.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import { descriptionOf, issueFields, resolveIssue, teamIdOf } from '../util.ts'
+import { confirmation, markdownInput, issueFields, resolveIssue, resolveLabelId } from '../util.ts'
 import { firstText } from '../../../operand.ts'
 
 export async function update(
@@ -31,9 +30,44 @@ export async function update(
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const issueId = await resolveIssue(accessor, firstText(texts, 'issue key'))
-  const description = await descriptionOf(fl.asStr('description'), ctx.stdin)
-  const named = Boolean(fl.asStr('state')) || fl.asList('label').length > 0
-  const fields = await issueFields(accessor, fl, named ? await teamIdOf(accessor, issueId) : '')
+  const description = await markdownInput(fl, ctx, 'description')
+  const add = fl.asList('add_label')
+  const remove = fl.asList('remove_label')
+  const labels = fl.asList('label')
+  if (labels.length > 0 && (add.length > 0 || remove.length > 0))
+    throw new Error('--label cannot be combined with --add-label or --remove-label')
+  for (const [option, clear] of [
+    ['assignee', 'unassign'],
+    ['project', 'clear_project'],
+    ['parent', 'clear_parent'],
+    ['due_date', 'clear_due_date'],
+  ] as const) {
+    if (fl.asStr(option) && fl.asBool(clear))
+      throw new Error(
+        `--${option.replaceAll('_', '-')} cannot be combined with --${clear.replaceAll('_', '-')}`,
+      )
+  }
+  let teamId = ''
+  const existing = new Set<string>()
+  if (
+    fl.asStr('state') ||
+    fl.asStr('project') ||
+    labels.length > 0 ||
+    add.length > 0 ||
+    remove.length > 0
+  ) {
+    const current = await getIssue(accessor.transport, issueId)
+    teamId = stringOf(asObject(current.team), 'id')
+    for (const row of records(asObject(current.labels).nodes)) existing.add(stringOf(row, 'id'))
+  }
+  const fields = await issueFields(accessor, fl, teamId)
+  if (add.length > 0 || remove.length > 0) {
+    for (const name of add) existing.add(await resolveLabelId(accessor, teamId, name))
+    for (const name of remove) existing.delete(await resolveLabelId(accessor, teamId, name))
+    fields.labelIds = [...existing]
+  }
+  if (fl.asBool('unassign')) fields.assigneeId = null
+  if (fl.asBool('clear_project')) fields.projectId = null
   if (fl.asBool('clear_due_date')) fields.dueDate = null
   if (fl.asBool('clear_parent')) fields.parentId = null
   const issue = await issueUpdate(accessor.transport, {
@@ -42,5 +76,6 @@ export async function update(
     description,
     fields,
   })
-  return [jsonBytes(normalizeIssue(issue)), new IOResult()]
+  const message = `Updated issue ${stringOf(issue, 'identifier')}: ${stringOf(issue, 'title')}`
+  return [confirmation(message, issue), new IOResult()]
 }

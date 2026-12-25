@@ -14,10 +14,13 @@
 
 import posixpath
 
+from mirage.commands.cli.builtin.gws.api import preview
 from mirage.commands.cli.operand import read_operand
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gmail.send import Attachment, Extras
+from mirage.core.google.client import TokenManager, gmail_base
+from mirage.io.types import IOResult
 from mirage.utils.filetype import mime_type_for
 
 
@@ -40,3 +43,28 @@ async def extras_of(fl: FlagView, ctx: Context, to: str = "") -> Extras:
         bcc=fl.as_str("bcc", ""),
         attachments=tuple(attachments),
     )
+
+
+def preview_message(
+    token_manager: TokenManager,
+    message_id: str | None = None,
+    *,
+    forward: bool = False,
+) -> tuple[bytes, IOResult]:
+    base = gmail_base(token_manager).removesuffix("/gmail/v1")
+    body = (
+        {"threadId": f"thread-{message_id}"}
+        if message_id is not None
+        else None
+    )
+    data, result = preview(
+        "POST",
+        f"{base}/upload/gmail/v1/users/me/messages/send",
+        body,
+        multipart=True,
+    )
+    if forward:
+        return data, IOResult(
+            stderr=b"Note: original attachments not included in dry-run preview\n"
+        )
+    return data, result

@@ -56,6 +56,17 @@ async function run(path: string, accessor: TrelloAccessor, texts: string[]): Pro
 
 // Mirrors python's tests/commands/cli/builtin/trello/test_reads.py.
 describe('trello reads hold the configured scope', () => {
+  it('refuses bad operands before the first request', async () => {
+    const accessor = trello.accessor()
+    for (const path of [...BOARD_READS, 'card list', 'card show', 'card comments']) {
+      for (const args of [[], [''], ['b1', 'extra']]) {
+        await expect(run(path, accessor, args)).rejects.toThrow('expected one')
+      }
+    }
+    await expect(run('board list', accessor, ['extra'])).rejects.toThrow('expected no arguments')
+    expect(await trello.run.requests()).toEqual([])
+  })
+
   it('a board read inside the scope is answered', async () => {
     const accessor = trello.accessor()
     const board = JSON.parse(await run('board show', accessor, ['b1'])) as { board_name: string }

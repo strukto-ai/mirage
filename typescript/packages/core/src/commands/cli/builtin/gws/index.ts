@@ -12,12 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { GwsCommandRoot } from './format.ts'
+import { VERSION_OPTION } from '../../constants.ts'
 import { GoogleApiAccessor } from '../../../../accessor/google_api.ts'
 import { TokenManager } from '../../../../core/google/client.ts'
 import { GoogleConfig } from '../../../../core/google/config.ts'
-import { Argument, CommandSpec } from '../../../spec/types.ts'
+import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
-import { apiGroups, apiHandlers } from './api.ts'
+import { DRY_RUN, apiGroups, apiHandlers } from './api.ts'
 
 /** The install's accessor: one token manager per install, not a grant per line. */
 export function googleApiAccessor(config: unknown): GoogleApiAccessor {
@@ -27,171 +29,184 @@ export function googleApiAccessor(config: unknown): GoogleApiAccessor {
 // What every Gmail sending verb takes besides its message, as upstream
 // spells it.
 const EXTRAS = [
-  new Argument('--cc', { help: 'CC addresses, comma-separated' }),
-  new Argument('--bcc', { help: 'BCC addresses, comma-separated' }),
+  new Argument('--cc', { metavar: 'EMAILS', help: 'CC addresses, comma-separated' }),
+  new Argument('--bcc', { metavar: 'EMAILS', help: 'BCC addresses, comma-separated' }),
   new Argument(['-a', '--attach'], {
     type: 'path',
     action: 'append',
-    help: 'Attach a file, repeatable',
+    help: 'Attach a file',
+    metavar: 'PATH',
   }),
 ]
-const MORE_TO = new Argument('--to', { help: 'More To addresses, comma-separated' })
+const MORE_TO = new Argument('--to', {
+  metavar: 'EMAILS',
+  help: 'More To addresses, comma-separated',
+})
 
-// The gws program tree, mirroring the official Google Workspace CLI:
-// one passthrough leaf per Discovery method (`gws drive files list`,
-// speaking --params/--json like the raw API) plus hand-written helper
-// verbs directly under their service (`gws gmail send`), each also answering
-// to upstream's own `+send` spelling. Install with a GoogleConfig; two installs are two accounts.
 export const GWS = new CLI({
-  spec: new CommandSpec({
+  spec: new GwsCommandRoot({
     name: 'gws',
-    description: 'Google Workspace API commands',
+    arguments: [VERSION_OPTION],
+    description: 'gws — Google Workspace CLI',
+    usageStyle: UsageStyle.CLAP,
     subcommands: [
       new CommandSpec({
         name: 'drive',
-        description: 'Google drive API commands',
+        description: 'Google Drive API commands',
         subcommands: apiGroups('drive'),
       }),
       new CommandSpec({
         name: 'sheets',
-        description: 'Google sheets API commands',
+        description: 'Google Sheets API commands',
         subcommands: [
           ...apiGroups('sheets'),
           new CommandSpec({
-            name: 'read',
-            aliases: ['+read'],
+            name: '+read',
+            allowAbbrev: false,
             description: 'Read a cell range',
             arguments: [
-              new Argument('--spreadsheet', { required: true }),
+              DRY_RUN,
+              new Argument('--spreadsheet', { metavar: 'ID', required: true }),
               new Argument('--range', { required: true }),
             ],
           }),
           new CommandSpec({
-            name: 'write',
-            description: 'Overwrite a range with 2D values',
+            name: '+append',
+            allowAbbrev: false,
+            description: 'Append rows to a spreadsheet',
             arguments: [
-              new Argument('--spreadsheet', { required: true }),
-              new Argument('--range', { required: true }),
-              new Argument('--values'),
-              new Argument('--json-values'),
-            ],
-          }),
-          new CommandSpec({
-            name: 'append',
-            aliases: ['+append'],
-            description: 'Append rows after a range',
-            arguments: [
-              new Argument('--spreadsheet', { required: true }),
-              new Argument('--range'),
-              new Argument('--values'),
-              new Argument('--json-values'),
-            ],
-          }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'docs',
-        description: 'Google docs API commands',
-        subcommands: [
-          ...apiGroups('docs'),
-          new CommandSpec({
-            name: 'write',
-            aliases: ['+write'],
-            description: 'Append text to a document',
-            arguments: [
-              new Argument('--document', { required: true }),
-              new Argument('--text', { required: true }),
-              new Argument('--tab', {
-                help: 'Tab to append to, from tabs[].tabProperties.tabId; the first tab when omitted',
+              DRY_RUN,
+              new Argument('--spreadsheet', { metavar: 'ID', required: true }),
+              new Argument('--values', { help: 'Append a comma-separated row' }),
+              new Argument('--json-values', {
+                metavar: 'JSON',
+                help: 'Append rows as a JSON array',
               }),
             ],
           }),
         ],
       }),
       new CommandSpec({
+        name: 'docs',
+        description: 'Google Docs API commands',
+        subcommands: [
+          ...apiGroups('docs'),
+          new CommandSpec({
+            name: '+write',
+            allowAbbrev: false,
+            description: 'Append text to a document',
+            arguments: [
+              DRY_RUN,
+              new Argument('--document', { metavar: 'ID', required: true }),
+              new Argument('--text', { required: true }),
+            ],
+          }),
+        ],
+      }),
+      new CommandSpec({
         name: 'slides',
-        description: 'Google slides API commands',
+        description: 'Google Slides API commands',
         subcommands: apiGroups('slides'),
       }),
       new CommandSpec({
         name: 'calendar',
-        description: 'Google calendar API commands',
+        description: 'Google Calendar API commands',
         subcommands: apiGroups('calendar'),
       }),
       new CommandSpec({
         name: 'forms',
-        description: 'Google forms API commands',
+        description: 'Google Forms API commands',
         subcommands: apiGroups('forms'),
       }),
       new CommandSpec({
         name: 'people',
-        description: 'Google people API commands',
+        description: 'Google People API commands',
         subcommands: apiGroups('people'),
       }),
       new CommandSpec({
         name: 'gmail',
-        description: 'Google gmail API commands',
+        description: 'Google Gmail API commands',
         subcommands: [
           ...apiGroups('gmail'),
           new CommandSpec({
-            name: 'send',
-            aliases: ['+send'],
+            name: '+send',
+            allowAbbrev: false,
             description: 'Send a new email via Gmail',
             arguments: [
-              new Argument('--to', { required: true }),
+              DRY_RUN,
+              new Argument('--to', { metavar: 'EMAILS', required: true }),
               new Argument('--subject', { required: true }),
-              new Argument('--body', { required: true }),
+              new Argument('--body', { metavar: 'TEXT', required: true }),
               ...EXTRAS,
             ],
           }),
           new CommandSpec({
-            name: 'read',
-            aliases: ['+read'],
-            description:
-              'Fetch one Gmail message as processed JSON (same shape as cat <path>.gmail.json)',
-            arguments: [new Argument('--id', { required: true })],
+            name: '+read',
+            allowAbbrev: false,
+            description: 'Read a message body or include its headers',
+            arguments: [
+              new Argument('--id', { required: true, help: 'The Gmail message ID to read' }),
+              new Argument('--headers', {
+                action: 'store_true',
+                help: 'Include From, To, Subject and Date',
+              }),
+              new Argument('--format', {
+                metavar: 'format',
+                choices: ['text', 'json'],
+                help: 'Output format (default: text)',
+              }),
+              new Argument('--html', { action: 'store_true', help: 'Return the HTML body' }),
+              DRY_RUN,
+            ],
           }),
           new CommandSpec({
-            name: 'reply',
-            aliases: ['+reply'],
+            name: '+reply',
+            allowAbbrev: false,
             description: 'Reply to the sender of a Gmail message (excludes CC)',
             arguments: [
-              new Argument('--message-id', { required: true }),
-              new Argument('--body', { required: true }),
+              DRY_RUN,
+              new Argument('--message-id', { metavar: 'ID', required: true }),
+              new Argument('--body', { metavar: 'TEXT', required: true }),
               MORE_TO,
               ...EXTRAS,
             ],
           }),
           new CommandSpec({
-            name: 'reply-all',
-            aliases: ['+reply-all'],
+            name: '+reply-all',
+            allowAbbrev: false,
             description: 'Reply to a Gmail message including all recipients (To+CC)',
             arguments: [
-              new Argument('--message-id', { required: true }),
-              new Argument('--body', { required: true }),
+              DRY_RUN,
+              new Argument('--message-id', { metavar: 'ID', required: true }),
+              new Argument('--body', { metavar: 'TEXT', required: true }),
               MORE_TO,
               ...EXTRAS,
             ],
           }),
           new CommandSpec({
-            name: 'forward',
-            aliases: ['+forward'],
+            name: '+forward',
+            allowAbbrev: false,
             description: 'Forward a Gmail message to a new recipient',
             arguments: [
-              new Argument('--message-id', { required: true }),
-              new Argument('--to', { required: true }),
-              new Argument('--body', { help: 'Note above the forwarded message' }),
+              DRY_RUN,
+              new Argument('--message-id', { metavar: 'ID', required: true }),
+              new Argument('--to', { metavar: 'EMAILS', required: true }),
+              new Argument('--body', { metavar: 'TEXT', help: 'Note above the forwarded message' }),
               ...EXTRAS,
             ],
           }),
           new CommandSpec({
-            name: 'triage',
-            aliases: ['+triage'],
+            name: '+triage',
+            allowAbbrev: false,
             description:
               'List message summaries (id, from, subject, date, snippet) for a Gmail search query',
             arguments: [
               new Argument('--query', { help: 'Gmail search query (default: "is:unread")' }),
-              new Argument('--max', { type: 'int', help: 'Max results (default: 20)' }),
+              new Argument('--max', {
+                type: 'int',
+                metavar: 'N',
+                help: 'Max results (default: 20)',
+              }),
             ],
           }),
         ],
@@ -200,41 +215,37 @@ export const GWS = new CLI({
   }),
   handlers: {
     ...apiHandlers(),
-    'sheets read': new CLIHandler({
+    'sheets +read': new CLIHandler({
       fn: lazyVerb(async () => (await import('./sheets/read.ts')).read),
     }),
-    'sheets write': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./sheets/write.ts')).write),
-      write: true,
-    }),
-    'sheets append': new CLIHandler({
+    'sheets +append': new CLIHandler({
       fn: lazyVerb(async () => (await import('./sheets/append.ts')).append),
       write: true,
     }),
-    'docs write': new CLIHandler({
+    'docs +write': new CLIHandler({
       fn: lazyVerb(async () => (await import('./docs/write.ts')).write),
       write: true,
     }),
-    'gmail send': new CLIHandler({
+    'gmail +send': new CLIHandler({
       fn: lazyVerb(async () => (await import('./gmail/send.ts')).send),
       write: true,
     }),
-    'gmail read': new CLIHandler({
+    'gmail +read': new CLIHandler({
       fn: lazyVerb(async () => (await import('./gmail/read.ts')).read),
     }),
-    'gmail reply': new CLIHandler({
+    'gmail +reply': new CLIHandler({
       fn: lazyVerb(async () => (await import('./gmail/reply.ts')).reply),
       write: true,
     }),
-    'gmail reply-all': new CLIHandler({
+    'gmail +reply-all': new CLIHandler({
       fn: lazyVerb(async () => (await import('./gmail/reply_all.ts')).replyAll),
       write: true,
     }),
-    'gmail forward': new CLIHandler({
+    'gmail +forward': new CLIHandler({
       fn: lazyVerb(async () => (await import('./gmail/forward.ts')).forward),
       write: true,
     }),
-    'gmail triage': new CLIHandler({
+    'gmail +triage': new CLIHandler({
       fn: lazyVerb(async () => (await import('./gmail/triage.ts')).triage),
     }),
   },

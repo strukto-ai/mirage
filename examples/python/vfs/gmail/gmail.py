@@ -223,9 +223,9 @@ async def explore(ws: Workspace) -> None:
 
     # VFS-specific commands
 
-    # gws gmail triage
-    print("=== gws gmail triage ===")
-    result = await ws.shell('gws gmail triage --query "is:unread" --max 3')
+    # gws gmail +triage
+    print("=== gws gmail +triage ===")
+    result = await ws.shell('gws gmail +triage --query "is:unread" --max 3')
     print((await result.stdout_str())[:500])
 
     # ── glob expansion (exercises resolve_glob → readdir)
@@ -247,16 +247,18 @@ async def explore(ws: Workspace) -> None:
     for line in out.splitlines():
         print(f"  {line[:120]}")
 
-    # gws gmail read (use message_id from filename)
+    # gws gmail +read (use message_id from filename)
     msg_id = first_msg.rsplit("__", 1)[-1].replace(".gmail.json", "")
-    print(f"=== gws gmail read --id {msg_id} ===")
-    result = await ws.shell(f"gws gmail read --id {shlex.quote(msg_id)}")
+    print(f"=== gws gmail +read --format json --id {msg_id} ===")
+    result = await ws.shell(
+        f"gws gmail +read --format json --id {shlex.quote(msg_id)}"
+    )
     print((await result.stdout_str())[:500])
 
-    # gws gmail send
-    print("=== gws gmail send ===")
+    # gws gmail +send
+    print("=== gws gmail +send ===")
     result = await ws.shell(
-        'gws gmail send --to "zechengzhang97@gmail.com"'
+        'gws gmail +send --to "zechengzhang97@gmail.com"'
         ' --subject "Test from MIRAGE"'
         ' --body "Sent by gmail.py example"'
     )
@@ -268,29 +270,29 @@ async def explore(ws: Workspace) -> None:
         sent = json.loads(out)
         sent_id = sent.get("id", "")
 
-    # gws gmail reply
+    # gws gmail +reply
     if sent_id:
-        print("=== gws gmail reply ===")
+        print("=== gws gmail +reply ===")
         result = await ws.shell(
-            f"gws gmail reply --message-id {shlex.quote(sent_id)}"
+            f"gws gmail +reply --message-id {shlex.quote(sent_id)}"
             ' --body "Reply from MIRAGE"'
         )
         print((await result.stdout_str())[:200])
 
-    # gws gmail reply-all
+    # gws gmail +reply-all
     if sent_id:
-        print("=== gws gmail reply-all ===")
+        print("=== gws gmail +reply-all ===")
         result = await ws.shell(
-            f"gws gmail reply-all --message-id {shlex.quote(sent_id)}"
+            f"gws gmail +reply-all --message-id {shlex.quote(sent_id)}"
             ' --body "Reply-all from MIRAGE"'
         )
         print((await result.stdout_str())[:200])
 
-    # gws gmail forward
+    # gws gmail +forward
     if sent_id:
-        print("=== gws gmail forward ===")
+        print("=== gws gmail +forward ===")
         result = await ws.shell(
-            f"gws gmail forward --message-id {shlex.quote(sent_id)}"
+            f"gws gmail +forward --message-id {shlex.quote(sent_id)}"
             ' --to "zechengzhang97@gmail.com"'
         )
         print((await result.stdout_str())[:200])

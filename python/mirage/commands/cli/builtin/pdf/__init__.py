@@ -46,6 +46,8 @@ PDFTOTEXT = CLI(
             "output when the text file is '-'. Pages end in a form feed."
         ),
         add_help=False,
+        allow_abbrev=False,
+        allow_dashed_operands=True,
         usage_style=UsageStyle.POPPLER,
         arguments=(
             FIRST,
@@ -83,6 +85,7 @@ PDFTOTEXT = CLI(
             OWNER,
             USER,
             QUIET,
+            Argument("-v", action="store_true", help="Print version"),
             HELP,
             Argument(
                 "FILE",
@@ -104,6 +107,8 @@ PDFINFO = CLI(
             "count, page size and PDF version."
         ),
         add_help=False,
+        allow_abbrev=False,
+        allow_dashed_operands=True,
         usage_style=UsageStyle.POPPLER,
         arguments=(
             Argument(
@@ -113,6 +118,7 @@ PDFINFO = CLI(
             OWNER,
             USER,
             QUIET,
+            Argument("-v", action="store_true", help="Print version"),
             HELP,
             Argument(
                 "FILE",

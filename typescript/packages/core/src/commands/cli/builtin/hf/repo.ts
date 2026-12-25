@@ -31,14 +31,14 @@ export async function createCmd(
   ctx: Context,
 ): Promise<CommandFnResult> {
   requireOperands(texts, ['repo_id'])
-  requireToken(accessor, 'repo create')
+  requireToken(accessor, 'repos create')
   const fl = new FlagView(ctx.flags, ctx.spec)
   const repoId = texts[0] ?? ''
   const repoType = repoTypeOf(fl)
   const sdk = fl.asStr('space_sdk')
   if (repoType === 'space' && (sdk === undefined || sdk === '')) {
     throw new UsageError(
-      'creating a space requires --space_sdk (gradio, streamlit, docker or static)',
+      'creating a space requires --space-sdk (gradio, streamlit, docker or static)',
     )
   }
   const result = await createRepo(accessor, repoId, {
@@ -62,7 +62,7 @@ export async function tagCreateCmd(
   ctx: Context,
 ): Promise<CommandFnResult> {
   requireOperands(texts, ['repo_id', 'tag'])
-  requireToken(accessor, 'repo tag create')
+  requireToken(accessor, 'repos tag create')
   const fl = new FlagView(ctx.flags, ctx.spec)
   const repoId = texts[0] ?? ''
   const tag = texts[1] ?? ''
@@ -120,7 +120,7 @@ export async function tagDeleteCmd(
   ctx: Context,
 ): Promise<CommandFnResult> {
   requireOperands(texts, ['repo_id', 'tag'])
-  requireToken(accessor, 'repo tag delete')
+  requireToken(accessor, 'repos tag delete')
   const fl = new FlagView(ctx.flags, ctx.spec)
   const repoId = texts[0] ?? ''
   const tag = texts[1] ?? ''

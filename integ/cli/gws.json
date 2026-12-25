@@ -9,7 +9,7 @@
       "command": "gws --help | grep -c 'API commands'",
       "expect": {
         "exit": 0,
-        "stdout": "9\n",
+        "stdout": "8\n",
         "stderr": ""
       }
     },
@@ -32,10 +32,10 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws gmail --help | head -1",
+      "command": "gws gmail --help | grep -c '^  +'",
       "expect": {
         "exit": 0,
-        "stdout": "usage: gws gmail [-h] {users,send (+send),read (+read),reply (+reply),reply-all (+reply-all),forward (+forward),triage (+triage)} ...\n",
+        "stdout": "6\n",
         "stderr": ""
       }
     },
@@ -47,9 +47,9 @@
       ],
       "command": "gws bogus",
       "expect": {
-        "exit": 1,
-        "stdout": "",
-        "stderr": "gws: 'bogus' is not a gws command. See 'gws --help'.\n"
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Unknown service 'bogus'. Known services: drive, sheets, docs, slides, calendar, forms, people, gmail.\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: Unknown service 'bogus'. Known services: drive, sheets, docs, slides, calendar, forms, people, gmail.\n"
       }
     },
     {
@@ -58,11 +58,11 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws drive bogus",
+      "command": "gws drive unknown-resource",
       "expect": {
-        "exit": 1,
-        "stdout": "",
-        "stderr": "gws: 'bogus' is not a gws drive command. See 'gws drive --help'.\n"
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: unrecognized subcommand 'unknown-resource'\\n\\nUsage: gws [OPTIONS] <COMMAND>\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: unrecognized subcommand 'unknown-resource'\n\nUsage: gws [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n\n"
       }
     },
     {
@@ -71,11 +71,11 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws sheets read --range A1",
+      "command": "gws sheets +read --range A1",
       "expect": {
-        "exit": 2,
-        "stdout": "",
-        "stderr": "gws sheets read: option '--spreadsheet' is required\nTry 'gws sheets read --help' for more information.\n"
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: the following required arguments were not provided:\\n  --spreadsheet <ID>\\n\\nUsage: gws +read --spreadsheet <ID> --range <RANGE>\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: the following required arguments were not provided:\n  --spreadsheet <ID>\n\nUsage: gws +read --spreadsheet <ID> --range <RANGE>\n\nFor more information, try '--help'.\n\n"
       }
     },
     {
@@ -99,9 +99,9 @@
       ],
       "command": "gws drive files create --json '{not json'",
       "expect": {
-        "exit": 2,
-        "stdout": "",
-        "stderr": "--json must be valid JSON\n"
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Invalid --json body: key must be a string at line 1 column 2\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: Invalid --json body: key must be a string at line 1 column 2\n"
       }
     },
     {
@@ -318,7 +318,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws sheets read --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A1:B2'",
+      "command": "gws sheets +read --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A1:B2'",
       "expect": {
         "exit": 0,
         "stdout": "{\"range\":\"Sheet1!A1:B2\",\"majorDimension\":\"ROWS\",\"values\":[[\"region\",\"revenue\"],[\"emea\",\"120\"]]}",
@@ -331,7 +331,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws sheets append --spreadsheet sheet000000000000000000000000000000000000001 --range Sheet1 --values 'apac,90' | jq -r '.updates.updatedRange'",
+      "command": "gws sheets +append --spreadsheet sheet000000000000000000000000000000000000001 --values 'apac,90' | jq -r '.updates.updatedRange'",
       "expect": {
         "exit": 0,
         "stdout": "Sheet1!A3:B3\n",
@@ -344,7 +344,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws sheets write --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A2:B2' --values 'amer,150' | jq -r .updatedRange",
+      "command": "gws sheets spreadsheets values update --params '{\"spreadsheetId\":\"sheet000000000000000000000000000000000000001\",\"range\":\"Sheet1!A2:B2\",\"valueInputOption\":\"USER_ENTERED\"}' --json '{\"values\":[[\"amer\",\"150\"]]}' | jq -r .updatedRange",
       "expect": {
         "exit": 0,
         "stdout": "Sheet1!A2:B2\n",
@@ -357,7 +357,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws docs write --document doc00000000000000000000000000000000000000001 --text 'cli facet line' | jq -r .documentId",
+      "command": "gws docs +write --document doc00000000000000000000000000000000000000001 --text 'cli facet line' | jq -r .documentId",
       "expect": {
         "exit": 0,
         "stdout": "doc00000000000000000000000000000000000000001\n",
@@ -461,7 +461,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws gmail triage --query from:billing | jq -r '.[].id'; gws gmail +triage --query from:billing | jq -r '.[].id'",
+      "command": "gws gmail +triage --max 1 --query from:billing | jq -r '.[].id'; gws gmail +triage --query from:billing | jq -r '.[].id'",
       "expect": {
         "exit": 0,
         "stdout": "msg0005\nmsg0005\n",
@@ -474,7 +474,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws gmail read --id msg0005 | jq -r .snippet",
+      "command": "gws gmail +read --format json --id msg0005 | jq -r .snippet",
       "expect": {
         "exit": 0,
         "stdout": "invoice 4471 attached, total 240 usd\n",
@@ -487,7 +487,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws gmail send --to lila@example.com --subject 'Ship update' --body 'departing tuesday'",
+      "command": "gws gmail +send --to lila@example.com --subject 'Ship update' --body 'departing tuesday'",
       "expect": {
         "exit": 0,
         "stdout": "{\"id\":\"msg0006\",\"threadId\":\"msg0006\",\"labelIds\":[\"SENT\"]}",
@@ -514,7 +514,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws gmail reply --message-id msg0001 --body 'numbers look good' | jq -r .threadId",
+      "command": "gws gmail +reply --message-id msg0001 --body 'numbers look good' | jq -r .threadId",
       "expect": {
         "exit": 0,
         "stdout": "msg0001\n",
@@ -618,7 +618,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "M=$(gws gmail reply-all --message-id msg0003 --body 'ack' | jq -r .id) && gws gmail users messages get --params \"{\\\"userId\\\": \\\"me\\\", \\\"id\\\": \\\"$M\\\"}\" | jq -r '.payload.headers[] | select(.name==\"Cc\") | .value'",
+      "command": "M=$(gws gmail +reply-all --message-id msg0003 --body 'ack' | jq -r .id) && gws gmail users messages get --params \"{\\\"userId\\\": \\\"me\\\", \\\"id\\\": \\\"$M\\\"}\" | jq -r '.payload.headers[] | select(.name==\"Cc\") | .value'",
       "expect": {
         "exit": 0,
         "stdout": "marcus@example.com\n",
@@ -1099,7 +1099,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Quoted Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateSheetProperties\":{\"properties\":{\"sheetId\":0,\"title\":\"Jun-Jul_2025\"},\"fields\":\"title\"}}]}' > /dev/null; gws sheets write --spreadsheet $SID --range \"'Jun-Jul_2025'!A1\" --json-values '[[\"region\",\"revenue\"],[\"emea\",120]]' > /dev/null; gws sheets read --spreadsheet $SID --range \"'Jun-Jul_2025'\" | jq -c .values",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Quoted Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateSheetProperties\":{\"properties\":{\"sheetId\":0,\"title\":\"Jun-Jul_2025\"},\"fields\":\"title\"}}]}' > /dev/null; gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"'Jun-Jul_2025'!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"region\",\"revenue\"],[\"emea\",120]]}' > /dev/null; gws sheets +read --spreadsheet $SID --range \"'Jun-Jul_2025'\" | jq -c .values",
       "expect": {
         "exit": 0,
         "stdout": "[[\"region\",\"revenue\"],[\"emea\",\"120\"]]\n",
@@ -1112,7 +1112,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Clear Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"a\"],[\"b\"],[\"c\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateCells\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":3},\"fields\":\"userEnteredValue\"}}]}' > /dev/null; gws sheets read --spreadsheet $SID --range Sheet1 | jq -c .values",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Clear Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"a\"],[\"b\"],[\"c\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateCells\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":3},\"fields\":\"userEnteredValue\"}}]}' > /dev/null; gws sheets +read --spreadsheet $SID --range Sheet1 | jq -c .values",
       "expect": {
         "exit": 0,
         "stdout": "[[\"a\"]]\n",
@@ -1125,7 +1125,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Typed Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateCells\":{\"start\":{\"sheetId\":0,\"rowIndex\":0,\"columnIndex\":0},\"rows\":[{\"values\":[{\"userEnteredValue\":{\"stringValue\":\"emea\"}},{\"userEnteredValue\":{\"numberValue\":120}},{\"userEnteredValue\":{\"boolValue\":true}}]}],\"fields\":\"userEnteredValue\"}}]}' > /dev/null; gws sheets read --spreadsheet $SID --range Sheet1 | jq -c .values",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Typed Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateCells\":{\"start\":{\"sheetId\":0,\"rowIndex\":0,\"columnIndex\":0},\"rows\":[{\"values\":[{\"userEnteredValue\":{\"stringValue\":\"emea\"}},{\"userEnteredValue\":{\"numberValue\":120}},{\"userEnteredValue\":{\"boolValue\":true}}]}],\"fields\":\"userEnteredValue\"}}]}' > /dev/null; gws sheets +read --spreadsheet $SID --range Sheet1 | jq -c .values",
       "expect": {
         "exit": 0,
         "stdout": "[[\"emea\",\"120\",\"TRUE\"]]\n",
@@ -1138,7 +1138,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Column Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"region\",\"revenue\"],[\"emea\",120]]' > /dev/null; gws sheets read --spreadsheet $SID --range A:Z | jq -c .values",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Column Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"region\",\"revenue\"],[\"emea\",120]]}' > /dev/null; gws sheets +read --spreadsheet $SID --range A:Z | jq -c .values",
       "expect": {
         "exit": 0,
         "stdout": "[[\"region\",\"revenue\"],[\"emea\",\"120\"]]\n",
@@ -1151,7 +1151,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Format Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"a\"],[\"b\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateCells\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":2},\"rows\":[{\"values\":[{\"userEnteredValue\":{\"stringValue\":\"zzz\"}}]}],\"fields\":\"userEnteredFormat.numberFormat\"}}]}' > /dev/null; gws sheets read --spreadsheet $SID --range Sheet1 | jq -c .values",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Format Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"a\"],[\"b\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateCells\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":2},\"rows\":[{\"values\":[{\"userEnteredValue\":{\"stringValue\":\"zzz\"}}]}],\"fields\":\"userEnteredFormat.numberFormat\"}}]}' > /dev/null; gws sheets +read --spreadsheet $SID --range Sheet1 | jq -c .values",
       "expect": {
         "exit": 0,
         "stdout": "[[\"a\"],[\"b\"]]\n",
@@ -1437,7 +1437,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Bold Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":1,\"startColumnIndex\":0,\"endColumnIndex\":6},\"cell\":{\"userEnteredFormat\":{\"textFormat\":{\"bold\":true}}},\"fields\":\"userEnteredFormat.textFormat.bold\"}}]}' | jq -c .replies; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:B2\\\"}\" | jq -c '[.sheets[0].data[0].rowData[].values[] | [.userEnteredFormat, .effectiveFormat.textFormat.bold]]'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Bold Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":1,\"startColumnIndex\":0,\"endColumnIndex\":6},\"cell\":{\"userEnteredFormat\":{\"textFormat\":{\"bold\":true}}},\"fields\":\"userEnteredFormat.textFormat.bold\"}}]}' | jq -c .replies; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:B2\\\"}\" | jq -c '[.sheets[0].data[0].rowData[].values[] | [.userEnteredFormat, .effectiveFormat.textFormat.bold]]'",
       "expect": {
         "exit": 0,
         "stdout": "[{}]\n[[{\"textFormat\":{\"bold\":true}},true],[{\"textFormat\":{\"bold\":true}},true],[null,false],[null,false]]\n",
@@ -1450,7 +1450,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Mask Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":2,\"startColumnIndex\":0,\"endColumnIndex\":1},\"cell\":{\"userEnteredFormat\":{\"backgroundColor\":{\"red\":1,\"green\":0.9,\"blue\":0.8},\"textFormat\":{\"italic\":true,\"bold\":true},\"horizontalAlignment\":\"CENTER\"}},\"fields\":\"userEnteredFormat(backgroundColor,textFormat.italic)\"}}]}' > /dev/null; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A2\\\"}\" | jq -c '.sheets[0].data[0].rowData[0].values[0].userEnteredFormat'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Mask Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":2,\"startColumnIndex\":0,\"endColumnIndex\":1},\"cell\":{\"userEnteredFormat\":{\"backgroundColor\":{\"red\":1,\"green\":0.9,\"blue\":0.8},\"textFormat\":{\"italic\":true,\"bold\":true},\"horizontalAlignment\":\"CENTER\"}},\"fields\":\"userEnteredFormat(backgroundColor,textFormat.italic)\"}}]}' > /dev/null; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A2\\\"}\" | jq -c '.sheets[0].data[0].rowData[0].values[0].userEnteredFormat'",
       "expect": {
         "exit": 0,
         "stdout": "{\"backgroundColor\":{\"blue\":0.8,\"green\":0.8980392,\"red\":1},\"backgroundColorStyle\":{\"rgbColor\":{\"blue\":0.8,\"green\":0.8980392,\"red\":1}},\"textFormat\":{\"italic\":true}}\n",
@@ -1463,7 +1463,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Star Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":2,\"startColumnIndex\":1,\"endColumnIndex\":2},\"cell\":{\"userEnteredFormat\":{\"textFormat\":{\"italic\":true}}},\"fields\":\"*\"}}]}' > /dev/null; gws sheets read --spreadsheet $SID --range 'Sheet1!A2:B2' | jq -c .values; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!B2\\\"}\" | jq -c '.sheets[0].data[0].rowData[0].values[0] | [.userEnteredValue, .userEnteredFormat]'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Star Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":2,\"startColumnIndex\":1,\"endColumnIndex\":2},\"cell\":{\"userEnteredFormat\":{\"textFormat\":{\"italic\":true}}},\"fields\":\"*\"}}]}' > /dev/null; gws sheets +read --spreadsheet $SID --range 'Sheet1!A2:B2' | jq -c .values; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!B2\\\"}\" | jq -c '.sheets[0].data[0].rowData[0].values[0] | [.userEnteredValue, .userEnteredFormat]'",
       "expect": {
         "exit": 0,
         "stdout": "[[\"Oilers\"]]\n[null,{\"textFormat\":{\"italic\":true}}]\n",
@@ -1476,7 +1476,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Percent Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Pct\"],[\"0.685\"],[\"0.62\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":3,\"startColumnIndex\":0,\"endColumnIndex\":1},\"cell\":{\"userEnteredFormat\":{\"numberFormat\":{\"type\":\"PERCENT\",\"pattern\":\"0.0%\"}}},\"fields\":\"userEnteredFormat.numberFormat\"}}]}' > /dev/null; gws sheets read --spreadsheet $SID --range 'Sheet1!A1:A3' | jq -c .values",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Percent Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Pct\"],[\"0.685\"],[\"0.62\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":3,\"startColumnIndex\":0,\"endColumnIndex\":1},\"cell\":{\"userEnteredFormat\":{\"numberFormat\":{\"type\":\"PERCENT\",\"pattern\":\"0.0%\"}}},\"fields\":\"userEnteredFormat.numberFormat\"}}]}' > /dev/null; gws sheets +read --spreadsheet $SID --range 'Sheet1!A1:A3' | jq -c .values",
       "expect": {
         "exit": 0,
         "stdout": "[[\"Pct\"],[\"68.5%\"],[\"62.0%\"]]\n",
@@ -1489,7 +1489,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Dimension Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateDimensionProperties\":{\"range\":{\"sheetId\":0,\"dimension\":\"COLUMNS\",\"startIndex\":0,\"endIndex\":2},\"properties\":{\"pixelSize\":180},\"fields\":\"pixelSize\"}},{\"updateDimensionProperties\":{\"range\":{\"sheetId\":0,\"dimension\":\"ROWS\",\"startIndex\":2,\"endIndex\":3},\"properties\":{\"hiddenByUser\":true},\"fields\":\"hiddenByUser\"}}]}' > /dev/null; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A2:C3\\\"}\" | jq -c '.sheets[0].data[0] | [.rowMetadata, .columnMetadata]'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Dimension Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateDimensionProperties\":{\"range\":{\"sheetId\":0,\"dimension\":\"COLUMNS\",\"startIndex\":0,\"endIndex\":2},\"properties\":{\"pixelSize\":180},\"fields\":\"pixelSize\"}},{\"updateDimensionProperties\":{\"range\":{\"sheetId\":0,\"dimension\":\"ROWS\",\"startIndex\":2,\"endIndex\":3},\"properties\":{\"hiddenByUser\":true},\"fields\":\"hiddenByUser\"}}]}' > /dev/null; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A2:C3\\\"}\" | jq -c '.sheets[0].data[0] | [.rowMetadata, .columnMetadata]'",
       "expect": {
         "exit": 0,
         "stdout": "[[{\"pixelSize\":21},{\"hiddenByUser\":true,\"pixelSize\":21}],[{\"pixelSize\":180},{\"pixelSize\":180},{\"pixelSize\":100}]]\n",
@@ -1502,7 +1502,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Band Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addBanding\":{\"bandedRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"rowProperties\":{\"headerColor\":{\"red\":0.2,\"green\":0.4,\"blue\":0.6},\"firstBandColor\":{\"red\":1,\"green\":1,\"blue\":1},\"secondBandColor\":{\"red\":0.9,\"green\":0.9,\"blue\":0.9}}}}}]}' | jq -c '.replies[0].addBanding.bandedRange | [.range, .rowProperties.secondBandColor]'; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:A4\\\"}\" | jq -c '[.sheets[0].data[0].rowData[].values[0].effectiveFormat.backgroundColor]'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Band Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addBanding\":{\"bandedRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"rowProperties\":{\"headerColor\":{\"red\":0.2,\"green\":0.4,\"blue\":0.6},\"firstBandColor\":{\"red\":1,\"green\":1,\"blue\":1},\"secondBandColor\":{\"red\":0.9,\"green\":0.9,\"blue\":0.9}}}}}]}' | jq -c '.replies[0].addBanding.bandedRange | [.range, .rowProperties.secondBandColor]'; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:A4\\\"}\" | jq -c '[.sheets[0].data[0].rowData[].values[0].effectiveFormat.backgroundColor]'",
       "expect": {
         "exit": 0,
         "stdout": "[{\"endColumnIndex\":2,\"endRowIndex\":4,\"startColumnIndex\":0,\"startRowIndex\":0},{\"blue\":0.8980392,\"green\":0.8980392,\"red\":0.8980392}]\n[{\"blue\":0.6,\"green\":0.4,\"red\":0.2},{\"blue\":1,\"green\":1,\"red\":1},{\"blue\":0.8980392,\"green\":0.8980392,\"red\":0.8980392},{\"blue\":1,\"green\":1,\"red\":1}]\n",
@@ -1515,7 +1515,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Overlap Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addBanding\":{\"bandedRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"rowProperties\":{\"firstBandColor\":{\"red\":1},\"secondBandColor\":{\"blue\":1}}}}}]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addBanding\":{\"bandedRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":2,\"endRowIndex\":6,\"startColumnIndex\":1,\"endColumnIndex\":3},\"rowProperties\":{\"firstBandColor\":{\"red\":1},\"secondBandColor\":{\"blue\":1}}}}}]}' 2>/dev/null | jq -r .error.message | grep -c 'already has alternating background colors'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Overlap Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addBanding\":{\"bandedRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"rowProperties\":{\"firstBandColor\":{\"red\":1},\"secondBandColor\":{\"blue\":1}}}}}]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addBanding\":{\"bandedRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":2,\"endRowIndex\":6,\"startColumnIndex\":1,\"endColumnIndex\":3},\"rowProperties\":{\"firstBandColor\":{\"red\":1},\"secondBandColor\":{\"blue\":1}}}}}]}' 2>/dev/null | jq -r .error.message | grep -c 'already has alternating background colors'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1528,7 +1528,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Border Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateBorders\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":2,\"startColumnIndex\":0,\"endColumnIndex\":1},\"top\":{\"style\":\"SOLID\"},\"innerHorizontal\":{\"style\":\"DOUBLE\"}}}]}' > /dev/null; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:A2\\\"}\" | jq -c '[.sheets[0].data[0].rowData[].values[0].userEnteredFormat.borders]'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Border Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateBorders\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":2,\"startColumnIndex\":0,\"endColumnIndex\":1},\"top\":{\"style\":\"SOLID\"},\"innerHorizontal\":{\"style\":\"DOUBLE\"}}}]}' > /dev/null; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:A2\\\"}\" | jq -c '[.sheets[0].data[0].rowData[].values[0].userEnteredFormat.borders]'",
       "expect": {
         "exit": 0,
         "stdout": "[{\"bottom\":{\"color\":{},\"colorStyle\":{\"rgbColor\":{}},\"style\":\"DOUBLE\",\"width\":3},\"top\":{\"color\":{},\"colorStyle\":{\"rgbColor\":{}},\"style\":\"SOLID\",\"width\":1}},{\"top\":{\"color\":{},\"colorStyle\":{\"rgbColor\":{}},\"style\":\"DOUBLE\",\"width\":3}}]\n",
@@ -1541,7 +1541,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Filter Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"setBasicFilter\":{\"filter\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"sortSpecs\":[{\"dimensionIndex\":1,\"sortOrder\":\"DESCENDING\"}],\"filterSpecs\":[{\"columnIndex\":0,\"filterCriteria\":{\"hiddenValues\":[\"kings\"]}}]}}}]}' > /dev/null; gws sheets read --spreadsheet $SID --range 'Sheet1!A1:B4' | jq -c .values; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:A4\\\"}\" | jq -c '.sheets[0] | [.basicFilter.criteria, [.data[0].rowMetadata[].hiddenByFilter]]'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Filter Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"setBasicFilter\":{\"filter\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"sortSpecs\":[{\"dimensionIndex\":1,\"sortOrder\":\"DESCENDING\"}],\"filterSpecs\":[{\"columnIndex\":0,\"filterCriteria\":{\"hiddenValues\":[\"kings\"]}}]}}}]}' > /dev/null; gws sheets +read --spreadsheet $SID --range 'Sheet1!A1:B4' | jq -c .values; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:A4\\\"}\" | jq -c '.sheets[0] | [.basicFilter.criteria, [.data[0].rowMetadata[].hiddenByFilter]]'",
       "expect": {
         "exit": 0,
         "stdout": "[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Avs\",\"47\"],[\"Kings\",\"44\"]]\n[{\"0\":{\"hiddenValues\":[\"kings\"]}},[null,null,null,true]]\n",
@@ -1554,7 +1554,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Rule Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addConditionalFormatRule\":{\"index\":0,\"rule\":{\"ranges\":[{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":4,\"startColumnIndex\":1,\"endColumnIndex\":2}],\"booleanRule\":{\"condition\":{\"type\":\"NUMBER_GREATER\",\"values\":[{\"userEnteredValue\":\"45\"}]},\"format\":{\"backgroundColor\":{\"red\":0.8,\"green\":1,\"blue\":0.8}}}}}}]}' > /dev/null; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!B2:B4\\\"}\" | jq -c '.sheets[0] | [(.conditionalFormats | length), [.data[0].rowData[].values[0].effectiveFormat.backgroundColor]]'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Rule Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"addConditionalFormatRule\":{\"index\":0,\"rule\":{\"ranges\":[{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":4,\"startColumnIndex\":1,\"endColumnIndex\":2}],\"booleanRule\":{\"condition\":{\"type\":\"NUMBER_GREATER\",\"values\":[{\"userEnteredValue\":\"45\"}]},\"format\":{\"backgroundColor\":{\"red\":0.8,\"green\":1,\"blue\":0.8}}}}}}]}' > /dev/null; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!B2:B4\\\"}\" | jq -c '.sheets[0] | [(.conditionalFormats | length), [.data[0].rowData[].values[0].effectiveFormat.backgroundColor]]'",
       "expect": {
         "exit": 0,
         "stdout": "[1,[{\"blue\":0.8,\"green\":1,\"red\":0.8},{\"blue\":1,\"green\":1,\"red\":1},{\"blue\":0.8,\"green\":1,\"red\":0.8}]]\n",
@@ -1580,7 +1580,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Sort Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Blank\",\"\"],[\"Text\",\"n/a\"],[\"Hidden\",\"1\"],[\"Neg\",\"-5\"],[\"Bool\",\"TRUE\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateDimensionProperties\":{\"range\":{\"sheetId\":0,\"dimension\":\"ROWS\",\"startIndex\":4,\"endIndex\":5},\"properties\":{\"hiddenByUser\":true},\"fields\":\"hiddenByUser\"}},{\"sortRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":7,\"startColumnIndex\":0,\"endColumnIndex\":2},\"sortSpecs\":[{\"dimensionIndex\":1,\"sortOrder\":\"ASCENDING\"}]}}]}' > /dev/null; gws sheets read --spreadsheet $SID --range 'Sheet1!A1:A7' | jq -c .values",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Sort Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Blank\",\"\"],[\"Text\",\"n/a\"],[\"Hidden\",\"1\"],[\"Neg\",\"-5\"],[\"Bool\",\"TRUE\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"updateDimensionProperties\":{\"range\":{\"sheetId\":0,\"dimension\":\"ROWS\",\"startIndex\":4,\"endIndex\":5},\"properties\":{\"hiddenByUser\":true},\"fields\":\"hiddenByUser\"}},{\"sortRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":7,\"startColumnIndex\":0,\"endColumnIndex\":2},\"sortSpecs\":[{\"dimensionIndex\":1,\"sortOrder\":\"ASCENDING\"}]}}]}' > /dev/null; gws sheets +read --spreadsheet $SID --range 'Sheet1!A1:A7' | jq -c .values",
       "expect": {
         "exit": 0,
         "stdout": "[[\"Team\"],[\"Neg\"],[\"Oilers\"],[\"Text\"],[\"Hidden\"],[\"Bool\"],[\"Blank\"]]\n",
@@ -1593,7 +1593,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Sort Order Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"sortRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"sortSpecs\":[{\"dimensionIndex\":1}]}}]}' 2>/dev/null | jq -r .error.message | grep -c 'Invalid requests\\[0\\].sortRange: No sort order specified.'; gws sheets read --spreadsheet $SID --range 'Sheet1!A1:A4' | jq -c .values",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Sort Order Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"sortRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"sortSpecs\":[{\"dimensionIndex\":1}]}}]}' 2>/dev/null | jq -r .error.message | grep -c 'Invalid requests\\[0\\].sortRange: No sort order specified.'; gws sheets +read --spreadsheet $SID --range 'Sheet1!A1:A4' | jq -c .values",
       "expect": {
         "exit": 0,
         "stdout": "1\n[[\"Team\"],[\"Oilers\"],[\"Kings\"],[\"Avs\"]]\n",
@@ -1632,7 +1632,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Atomic Probe\"}}' | jq -r .spreadsheetId); gws sheets write --spreadsheet $SID --range 'Sheet1!A1' --json-values '[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":1,\"startColumnIndex\":0,\"endColumnIndex\":2},\"cell\":{\"userEnteredFormat\":{\"textFormat\":{\"bold\":true}}},\"fields\":\"userEnteredFormat.textFormat.bold\"}},{\"sortRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"sortSpecs\":[{\"dimensionIndex\":1}]}}]}' > /dev/null 2>&1; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:B1\\\"}\" | jq -c '[.sheets[0].data[0].rowData[0].values[] | .userEnteredFormat]'",
+      "command": "SID=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Atomic Probe\"}}' | jq -r .spreadsheetId); gws sheets spreadsheets values update --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"range\\\":\\\"Sheet1!A1\\\",\\\"valueInputOption\\\":\\\"USER_ENTERED\\\"}\" --json '{\"values\":[[\"Team\",\"Wins\"],[\"Oilers\",\"50\"],[\"Kings\",\"44\"],[\"Avs\",\"47\"]]}' > /dev/null; gws sheets spreadsheets batchUpdate --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\"}\" --json '{\"requests\":[{\"repeatCell\":{\"range\":{\"sheetId\":0,\"startRowIndex\":0,\"endRowIndex\":1,\"startColumnIndex\":0,\"endColumnIndex\":2},\"cell\":{\"userEnteredFormat\":{\"textFormat\":{\"bold\":true}}},\"fields\":\"userEnteredFormat.textFormat.bold\"}},{\"sortRange\":{\"range\":{\"sheetId\":0,\"startRowIndex\":1,\"endRowIndex\":4,\"startColumnIndex\":0,\"endColumnIndex\":2},\"sortSpecs\":[{\"dimensionIndex\":1}]}}]}' > /dev/null 2>&1; gws sheets spreadsheets get --params \"{\\\"spreadsheetId\\\":\\\"$SID\\\",\\\"includeGridData\\\":true,\\\"ranges\\\":\\\"Sheet1!A1:B1\\\"}\" | jq -c '[.sheets[0].data[0].rowData[0].values[] | .userEnteredFormat]'",
       "expect": {
         "exit": 0,
         "stdout": "[null,null]\n",
@@ -1671,11 +1671,11 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws gmail send --subject Hi --body yo",
+      "command": "gws gmail +send --subject Hi --body yo",
       "expect": {
-        "exit": 2,
-        "stdout": "",
-        "stderr": "gws gmail send: option '--to' is required\nTry 'gws gmail send --help' for more information.\n"
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: the following required arguments were not provided:\\n  --to <EMAILS>\\n\\nUsage: gws +send --to <EMAILS> --subject <SUBJECT> --body <TEXT>\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: the following required arguments were not provided:\n  --to <EMAILS>\n\nUsage: gws +send --to <EMAILS> --subject <SUBJECT> --body <TEXT>\n\nFor more information, try '--help'.\n\n"
       }
     },
     {
@@ -1684,7 +1684,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws gmail triage --max 0 | jq length",
+      "command": "gws gmail +triage --max 0 | jq length",
       "expect": {
         "exit": 0,
         "stdout": "0\n",
@@ -1697,7 +1697,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws gmail triage --query '' | jq -r '.[].id'",
+      "command": "gws gmail +triage --query '' | jq -r '.[].id'",
       "expect": {
         "exit": 0,
         "stdout": "msg0009\nmsg0008\nmsg0007\nmsg0006\nmsg0005\nmsg0003\nmsg0004\nmsg0001\n",
@@ -1776,7 +1776,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws gmail +send --to lila@example.com --subject Plus --body 'plus send' | jq -r '.labelIds[0]'; gws gmail +read --id msg0005 | jq -r .snippet; gws gmail +reply --message-id msg0001 --body 'plus reply' | jq -r .threadId; gws gmail +reply-all --message-id msg0003 --body 'plus all' | jq -r .threadId; gws gmail forward --message-id msg0005 --to marcus@example.com | jq -r '.labelIds[0]'; gws gmail +forward --message-id msg0005 --to marcus@example.com | jq -r '.labelIds[0]'; gws sheets +read --spreadsheet sheet000000000000000000000000000000000000001 --range Sheet1 | jq -r .range; gws sheets +append --spreadsheet sheet000000000000000000000000000000000000001 --range Sheet1 --json-values '[[\"emea\",\"70\"]]' | jq -r .updates.updatedRange; gws docs +write --document doc00000000000000000000000000000000000000001 --text 'plus line' | jq -r .documentId",
+      "command": "gws gmail +send --to lila@example.com --subject Plus --body 'plus send' | jq -r '.labelIds[0]'; gws gmail +read --format json --id msg0005 | jq -r .snippet; gws gmail +reply --message-id msg0001 --body 'plus reply' | jq -r .threadId; gws gmail +reply-all --message-id msg0003 --body 'plus all' | jq -r .threadId; gws gmail +forward --message-id msg0005 --to marcus@example.com --body 'See below' | jq -r '.labelIds[0]'; gws gmail +forward --message-id msg0005 --to marcus@example.com | jq -r '.labelIds[0]'; gws sheets +read --spreadsheet sheet000000000000000000000000000000000000001 --range Sheet1 | jq -r .range; gws sheets +append --spreadsheet sheet000000000000000000000000000000000000001 --json-values '[[\"emea\",\"70\"]]' | jq -r .updates.updatedRange; gws docs +write --document doc00000000000000000000000000000000000000001 --text 'plus line' | jq -r .documentId",
       "expect": {
         "exit": 0,
         "stdout": "SENT\ninvoice 4471 attached, total 240 usd\nmsg0001\nmsg0003\nSENT\nSENT\nSheet1!A1:Z1000\nSheet1!A4:B4\ndoc00000000000000000000000000000000000000001\n",
@@ -1878,7 +1878,7 @@
       "id": "gw_gmail_send_with_files_and_copies",
       "seq": 110000270,
       "targets": ["cli-gws"],
-      "command": "printf 'report body' > /scratch/report.txt; id=$(gws gmail send --to bob@example.com --subject 'Files' --body 'See attached' --cc ann@example.com -a /scratch/report.txt | jq -r .id); gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -c '[(.payload.headers[]|select(.name==\"Cc\")|.value), (.payload.parts[]|select(.filename!=\"\")|[.filename,.mimeType,.body.size])]'",
+      "command": "printf 'report body' > /scratch/report.txt; id=$(gws gmail +send --to bob@example.com --subject 'Files' --body 'See attached' --cc ann@example.com -a /scratch/report.txt | jq -r .id); gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -c '[(.payload.headers[]|select(.name==\"Cc\")|.value), (.payload.parts[]|select(.filename!=\"\")|[.filename,.mimeType,.body.size])]'",
       "expect": {
         "exit": 0,
         "stdout": "[\"ann@example.com\",[\"report.txt\",\"text/plain\",11]]\n",
@@ -1889,7 +1889,7 @@
       "id": "gw_gmail_forward_keeps_files_under_a_note",
       "seq": 110000271,
       "targets": ["cli-gws"],
-      "command": "id=$(gws gmail users messages list --params '{\"userId\":\"me\",\"q\":\"subject:Files\"}' | jq -r '.messages[0].id'); f=$(gws gmail forward --message-id \"$id\" --to eve@example.com --body 'FYI' | jq -r .id); gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$f\\\"}\" | jq -r '.snippet[0:20], (.payload.parts[]|select(.filename!=\"\")|.filename)'",
+      "command": "id=$(gws gmail users messages list --params '{\"userId\":\"me\",\"q\":\"subject:Files\"}' | jq -r '.messages[0].id'); f=$(gws gmail +forward --message-id \"$id\" --to eve@example.com --body 'FYI' | jq -r .id); gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$f\\\"}\" | jq -r '.snippet[0:20], (.payload.parts[]|select(.filename!=\"\")|.filename)'",
       "expect": {
         "exit": 0,
         "stdout": "FYI ---------- Forwa\nreport.txt\n",
@@ -1999,7 +1999,7 @@
       "id": "gw_gmail_send_bcc_and_two_files",
       "seq": 110000288,
       "targets": ["cli-gws"],
-      "command": "printf one > /scratch/a.txt; printf two > /scratch/b.txt; id=$(gws gmail send --to bob@example.com --subject Two --body hi --bcc cleo@example.com --attach /scratch/a.txt --attach /scratch/b.txt | jq -r .id); gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -r '(.payload.headers[]|select(.name==\"Bcc\")|.value), (.payload.parts[]|select(.filename!=\"\")|.filename)'",
+      "command": "printf one > /scratch/a.txt; printf two > /scratch/b.txt; id=$(gws gmail +send --to bob@example.com --subject Two --body hi --bcc cleo@example.com --attach /scratch/a.txt --attach /scratch/b.txt | jq -r .id); gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -r '(.payload.headers[]|select(.name==\"Bcc\")|.value), (.payload.parts[]|select(.filename!=\"\")|.filename)'",
       "expect": {
         "exit": 0,
         "stdout": "cleo@example.com\na.txt\nb.txt\n",
@@ -2032,7 +2032,7 @@
       "id": "gw_gmail_answer_with_copies_and_files",
       "seq": 110000294,
       "targets": ["cli-gws"],
-      "command": "printf note > /scratch/note.txt; s() { jq -r .id | while read id; do gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -c '[(.payload.headers[]|select(.name==\"To\" or .name==\"Cc\" or .name==\"Bcc\")|.value)] + [.payload.parts[]|select(.filename!=\"\").filename]'; done; }; gws gmail reply --message-id msg0001 --body ok --to eve@example.com --cc ann@example.com --bcc cleo@example.com --attach /scratch/note.txt | s; gws gmail reply-all --message-id msg0003 --body ok --cc ann@example.com --bcc cleo@example.com --attach /scratch/note.txt | s; gws gmail forward --message-id msg0005 --to eve@example.com --cc ann@example.com --bcc cleo@example.com --attach /scratch/note.txt | s",
+      "command": "printf note > /scratch/note.txt; s() { jq -r .id | while read id; do gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -c '[(.payload.headers[]|select(.name==\"To\" or .name==\"Cc\" or .name==\"Bcc\")|.value)] + [.payload.parts[]|select(.filename!=\"\").filename]'; done; }; gws gmail +reply --message-id msg0001 --body ok --to eve@example.com --cc ann@example.com --bcc cleo@example.com --attach /scratch/note.txt | s; gws gmail +reply-all --message-id msg0003 --body ok --cc ann@example.com --bcc cleo@example.com --attach /scratch/note.txt | s; gws gmail +forward --message-id msg0005 --to eve@example.com --cc ann@example.com --bcc cleo@example.com --attach /scratch/note.txt | s",
       "expect": {
         "exit": 0,
         "stdout": "[\"lila@example.com, eve@example.com\",\"ann@example.com\",\"cleo@example.com\",\"note.txt\"]\n[\"ops@example.com\",\"marcus@example.com, ann@example.com\",\"cleo@example.com\",\"note.txt\"]\n[\"eve@example.com\",\"ann@example.com\",\"cleo@example.com\",\"invoice-4471.txt\",\"note.txt\"]\n",
@@ -2054,7 +2054,7 @@
       "id": "gw_gmail_reply_all_to_your_own",
       "seq": 110000300,
       "targets": ["cli-gws"],
-      "command": "h() { jq -r .id | while read id; do gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -c '[.payload.headers[]|select(.name==\"From\" or .name==\"To\" or .name==\"Cc\")|.value]'; done; }; id=$(gws gmail send --to '\"Doe, Ann\" <ann@example.com>, bob@example.com' --cc cleo@example.com --subject zinnia --body hi | jq -r .id); gws gmail reply-all --message-id $id --body more --cc 'BOB@example.com, dan@example.com' | h; gws gmail users messages list --params '{\"userId\":\"me\",\"q\":\"from:me subject:zinnia\"}' | jq '.messages | length'; gws gmail users messages list --params '{\"userId\":\"me\",\"q\":\"-from:me subject:zinnia\"}' | jq '.messages // [] | length'",
+      "command": "h() { jq -r .id | while read id; do gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -c '[.payload.headers[]|select(.name==\"From\" or .name==\"To\" or .name==\"Cc\")|.value]'; done; }; id=$(gws gmail +send --to '\"Doe, Ann\" <ann@example.com>, bob@example.com' --cc cleo@example.com --subject zinnia --body hi | jq -r .id); gws gmail +reply-all --message-id $id --body more --cc 'BOB@example.com, dan@example.com' | h; gws gmail users messages list --params '{\"userId\":\"me\",\"q\":\"from:me subject:zinnia\"}' | jq '.messages | length'; gws gmail users messages list --params '{\"userId\":\"me\",\"q\":\"-from:me subject:zinnia\"}' | jq '.messages // [] | length'",
       "expect": {
         "exit": 0,
         "stdout": "[\"integ@example.com\",\"\\\"Doe, Ann\\\" <ann@example.com>, bob@example.com\",\"cleo@example.com, dan@example.com\"]\n2\n0\n",
@@ -2065,11 +2065,11 @@
       "id": "gw_gmail_reply_all_to_no_one",
       "seq": 110000301,
       "targets": ["cli-gws"],
-      "command": "id=$(gws gmail send --to integ@example.com --subject memo --body hi | jq -r .id); gws gmail reply-all --message-id $id --body more",
+      "command": "id=$(gws gmail +send --to integ@example.com --subject memo --body hi | jq -r .id); gws gmail +reply-all --message-id $id --body more",
       "expect": {
         "exit": 1,
         "stdout": "",
-        "stderr": "gws gmail reply-all: No To recipient remains after exclusions and --to additions\n"
+        "stderr": "gws gmail +reply-all: No To recipient remains after exclusions and --to additions\n"
       }
     },
     {
@@ -2186,7 +2186,7 @@
       "id": "gw_sheets_lone_word_no_tab_holds_is_refused",
       "seq": 110000509,
       "targets": ["cli-gws"],
-      "command": "gws sheets read --spreadsheet sheet000000000000000000000000000000000000001 --range August 2>&1 | grep -c 'Unable to parse range: August'",
+      "command": "gws sheets +read --spreadsheet sheet000000000000000000000000000000000000001 --range August 2>&1 | grep -c 'Unable to parse range: August'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -2238,7 +2238,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "id=$(gws gmail send --to lila@example.com --subject Plan --body \"Hi team, here's the plan for Q&A on Thursday. Please read the draft before the meeting and add all your questions to the shared document, so that we can group them by topic. The room is booked from ten until noon, and lunch is included.\" | jq -r .id); gws gmail read --id $id | jq -r .snippet",
+      "command": "id=$(gws gmail +send --to lila@example.com --subject Plan --body \"Hi team, here's the plan for Q&A on Thursday. Please read the draft before the meeting and add all your questions to the shared document, so that we can group them by topic. The room is booked from ten until noon, and lunch is included.\" | jq -r .id); gws gmail +read --format json --id $id | jq -r .snippet",
       "expect": {
         "exit": 0,
         "stdout": "Hi team, here&#39;s the plan for Q&amp;A on Thursday. Please read the draft before the meeting and add all your questions to the shared document, so that we can group them by topic. The room is booked\n",
@@ -2251,11 +2251,154 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "s() { gws gmail read --id $(gws gmail send --to lila@example.com --subject Words --body \"$1\" | jq -r .id) | jq -c '[.snippet, (.snippet | length)]'; }; x=$(printf 'x%.0s' $(seq 300)); s \"$x\"; s \"hi $x\"; s 'It’s <b>\"here\"</b>'; s \"$(printf '摘要%.0s' $(seq 150))\" | jq -c '[.[0][0:4], .[1]]'",
+      "command": "s() { gws gmail +read --format json --id $(gws gmail +send --to lila@example.com --subject Words --body \"$1\" | jq -r .id) | jq -c '[.snippet, (.snippet | length)]'; }; x=$(printf 'x%.0s' $(seq 300)); s \"$x\"; s \"hi $x\"; s 'It’s <b>\"here\"</b>'; s \"$(printf '摘要%.0s' $(seq 150))\" | jq -c '[.[0][0:4], .[1]]'",
       "expect": {
         "exit": 0,
         "stdout": "[\"\",0]\n[\"hi\",2]\n[\"It&#39;s &lt;b&gt;&quot;here&quot;&lt;/b&gt;\",44]\n[\"摘要摘要\",201]\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "gw_params_malformed",
+      "seq": 110000515,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files list --params invalid",
+      "expect": {
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Invalid --params JSON: expected value at line 1 column 1\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: Invalid --params JSON: expected value at line 1 column 1\n"
+      }
+    },
+    {
+      "id": "gw_bad_leaf_flag",
+      "seq": 110000516,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files list --zz-mirage-invalid",
+      "expect": {
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: unexpected argument '--zz-mirage-invalid' found\\n\\nUsage: gws files list [OPTIONS]\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: unexpected argument '--zz-mirage-invalid' found\n\nUsage: gws files list [OPTIONS]\n\nFor more information, try '--help'.\n\n"
+      }
+    },
+    {
+      "id": "gw_get_refuses_body",
+      "seq": 110000517,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files list --json '{}'",
+      "expect": {
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: unexpected argument '--json' found\\n\\nUsage: gws files list [OPTIONS]\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: unexpected argument '--json' found\n\nUsage: gws files list [OPTIONS]\n\nFor more information, try '--help'.\n\n"
+      }
+    },
+    {
+      "id": "gw_bare_helper",
+      "seq": 110000518,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws gmail send --help",
+      "expect": {
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: unrecognized subcommand 'send'\\n\\n  tip: a similar subcommand exists: '+send'\\n\\nUsage: gws [OPTIONS] <COMMAND>\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: unrecognized subcommand 'send'\n\n  tip: a similar subcommand exists: '+send'\n\nUsage: gws [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n\n"
+      }
+    },
+    {
+      "id": "gw_helper_names",
+      "seq": 110000519,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws sheets write --help >/dev/null 2>&1; echo $?; gws sheets +write --help >/dev/null 2>&1; echo $?; gws docs write --help >/dev/null 2>&1; echo $?; gws sheets append --help >/dev/null 2>&1; echo $?; gws gmail reply-all --help >/dev/null 2>&1; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "3\n3\n3\n3\n3\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_helper_dry_run",
+      "seq": 110000623,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws sheets +append --spreadsheet s --values alice,42 --dry-run | jq -c '[.dry_run,.method,.is_multipart_upload,.body,.query_params]'; gws sheets +read --spreadsheet s --range A1 --dry-run | jq -c '[.dry_run,.method,.is_multipart_upload,.body,.query_params]'; gws docs +write --document d --text Example --dry-run | jq -c '[.dry_run,.method,.is_multipart_upload,.body,.query_params]'; gws gmail +send --to hi@example.com --subject Test --body Demo --dry-run | jq -c '[.dry_run,.method,.is_multipart_upload,.body,.query_params]'; gws gmail +reply --message-id M --body abc --dry-run | jq -c '[.dry_run,.method,.is_multipart_upload,.body,.query_params]'; gws gmail +reply-all --message-id M --body abc --dry-run | jq -c '[.dry_run,.method,.is_multipart_upload,.body,.query_params]'; gws gmail +forward --message-id M --to hi@example.org --dry-run | jq -c '[.dry_run,.method,.is_multipart_upload,.body,.query_params]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[true,\"POST\",false,{\"values\":[[\"alice\",\"42\"]]},[[\"valueInputOption\",\"USER_ENTERED\"]]]\n[true,\"GET\",false,null,[]]\n[true,\"POST\",false,{\"requests\":[{\"insertText\":{\"endOfSegmentLocation\":{\"segmentId\":\"\"},\"text\":\"Example\"}}]},[]]\n[true,\"POST\",true,null,[]]\n[true,\"POST\",true,{\"threadId\":\"thread-M\"},[]]\n[true,\"POST\",true,{\"threadId\":\"thread-M\"},[]]\n[true,\"POST\",true,{\"threadId\":\"thread-M\"},[]]\n",
+        "stderr": "Note: original attachments not included in dry-run preview\n"
+      }
+    },
+    {
+      "id": "gw_gmail_read_format_bad",
+      "seq": 110000624,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws gmail +read --id x --format whatever --dry-run",
+      "expect": {
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: invalid value 'whatever' for '--format <format>'\\n  [possible values: text, json]\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: invalid value 'whatever' for '--format <format>'\n  [possible values: text, json]\n\nFor more information, try '--help'.\n\n"
+      }
+    },
+    {
+      "id": "gw_gmail_read_headers",
+      "seq": 110000625,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws gmail +read --id demo --dry-run --headers",
+      "expect": {
+        "exit": 0,
+        "stdout": "From: sender@example.com\nTo: you@example.com\nSubject: Original subject\nDate: Thu, 1 Jan 2026 00:00:00 +0000\n---\nOriginal message body\n",
+        "stderr": "warning: unknown output format 'text'; falling back to json (valid options: json, table, yaml, csv)\n"
+      }
+    },
+    {
+      "id": "gw_gmail_read_json",
+      "seq": 110000626,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws gmail +read --id demo --dry-run --format json",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\n  \"thread_id\": \"thread-demo\",\n  \"message_id\": \"demo@example.com\",\n  \"references\": [],\n  \"from\": {\n    \"name\": null,\n    \"email\": \"sender@example.com\"\n  },\n  \"reply_to\": null,\n  \"to\": [\n    {\n      \"name\": null,\n      \"email\": \"you@example.com\"\n    }\n  ],\n  \"cc\": null,\n  \"subject\": \"Original subject\",\n  \"date\": \"Thu, 1 Jan 2026 00:00:00 +0000\",\n  \"body_text\": \"Original message body\",\n  \"body_html\": \"<p>Original message body</p>\"\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_read_html",
+      "seq": 110000627,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws gmail +read --id demo --dry-run --html",
+      "expect": {
+        "exit": 0,
+        "stdout": "<p>Original message body</p>\n",
+        "stderr": "warning: unknown output format 'text'; falling back to json (valid options: json, table, yaml, csv)\n"
+      }
+    },
+    {
+      "id": "gw_gmail_read_bad_flag",
+      "seq": 110000628,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws gmail +read --zz-mirage-invalid",
+      "expect": {
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: unexpected argument '--zz-mirage-invalid' found\\n\\nUsage: gws +read [OPTIONS] --id <ID>\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: unexpected argument '--zz-mirage-invalid' found\n\nUsage: gws +read [OPTIONS] --id <ID>\n\nFor more information, try '--help'.\n\n"
       }
     }
   ]

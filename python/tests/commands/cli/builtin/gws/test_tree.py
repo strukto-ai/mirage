@@ -92,21 +92,22 @@ def test_passthroughs_nest_by_discovery_resource():
     assert GWS.handlers["gmail users messages attachments get"].fn is not None
 
 
-def test_bespoke_verbs_drop_the_plus_marker():
+def test_helpers_use_the_upstream_plus_marker():
     assert [v.name for v in leaf("gmail").subcommands][-6:] == [
-        "send",
-        "read",
-        "reply",
-        "reply-all",
-        "forward",
-        "triage",
+        "+send",
+        "+read",
+        "+reply",
+        "+reply-all",
+        "+forward",
+        "+triage",
     ]
-    assert [v.name for v in leaf("sheets").subcommands][-3:] == [
-        "read",
-        "write",
-        "append",
+    assert [v.name for v in leaf("sheets").subcommands][-2:] == [
+        "+read",
+        "+append",
     ]
-    assert GWS.handlers["docs write"].write
+    assert GWS.handlers["docs +write"].write
+    assert "sheets write" not in GWS.handlers
+    assert "gmail send" not in GWS.handlers
 
 
 def test_writes_follow_http_semantics():
@@ -120,7 +121,7 @@ def test_writes_follow_http_semantics():
     assert GWS.handlers["drive permissions delete"].write
     assert GWS.handlers["sheets spreadsheets batchUpdate"].write
     assert GWS.handlers["gmail users messages trash"].write
-    assert not GWS.handlers["gmail triage"].write
+    assert not GWS.handlers["gmail +triage"].write
 
 
 def test_calendar_passthroughs_nest_by_discovery_resource():

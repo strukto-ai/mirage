@@ -15,17 +15,6 @@
 import type { SlackAccessor } from '../../accessor/slack.ts'
 import type { SlackResponse } from './client.ts'
 
-export async function postMessage(
-  accessor: SlackAccessor,
-  channelId: string,
-  text: string,
-): Promise<SlackResponse> {
-  return accessor.transport.call('chat.postMessage', undefined, {
-    channel: channelId,
-    text,
-  })
-}
-
 export async function replyToThread(
   accessor: SlackAccessor,
   channelId: string,
@@ -39,23 +28,6 @@ export async function replyToThread(
     text,
     ...(broadcast ? { reply_broadcast: true } : {}),
   })
-}
-
-export async function editMessage(
-  accessor: SlackAccessor,
-  channelId: string,
-  ts: string,
-  text: string,
-): Promise<SlackResponse> {
-  return accessor.transport.call('chat.update', undefined, { channel: channelId, ts, text })
-}
-
-export async function deleteMessage(
-  accessor: SlackAccessor,
-  channelId: string,
-  ts: string,
-): Promise<SlackResponse> {
-  return accessor.transport.call('chat.delete', undefined, { channel: channelId, ts })
 }
 
 /**

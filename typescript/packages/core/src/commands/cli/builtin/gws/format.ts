@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { type CommandOutput, IOResult } from '../../../../io/types.ts'
 import { isRecord } from '../../../../utils/records.ts'
+import { FormattedCommandRoot } from '../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 
 const ENC = new TextEncoder()
@@ -122,4 +124,31 @@ export function render(value: unknown, fmt = 'json', paged = false, first = true
   else if (fmt === 'yaml') text = (paged ? '---\n' : '') + yaml(value)
   else text = paged ? compact(value) : compact(value, true)
   return ENC.encode(text + '\n')
+}
+
+export function validationError(message: string): CommandOutput {
+  return [
+    render({ error: { code: 400, message, reason: 'validationError' } }),
+    new IOResult({ exitCode: 3, stderr: ENC.encode(`error[validation]: ${message}\n`) }),
+  ]
+}
+
+export class GwsCommandRoot extends FormattedCommandRoot {
+  override formatError(name: string, argv: readonly string[], message: string): CommandOutput {
+    const [service, verb] = argv
+    const group = this.subcommands.find((child) => child.name === service)
+    if (service?.startsWith('-'))
+      message = `No service specified. Usage: ${name} <service> <resource> [sub-resource] <method> [flags]`
+    else if (service !== undefined && group === undefined)
+      message = `Unknown service '${service}'. Known services: ${this.subcommands.map((child) => child.name).join(', ')}.`
+    else if (service !== undefined) {
+      message = message.replace(`\nUsage: ${name} ${service} `, () => `\nUsage: ${name} `)
+      if (verb !== undefined && group?.subcommands.some((child) => child.name === '+' + verb))
+        message = message.replace(
+          '\n\nUsage:',
+          `\n\n  tip: a similar subcommand exists: '+${verb}'\n\nUsage:`,
+        )
+    }
+    return validationError(message)
+  }
 }

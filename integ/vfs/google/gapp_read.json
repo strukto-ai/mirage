@@ -17,7 +17,7 @@
         },
         {
           "mutate": {
-            "command": "gws docs documents batchUpdate --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"replaceAllText\": {\"containsText\": {\"text\": \"hello\"}, \"replaceText\": \"HELLO\"}}]}' > /dev/null && gws sheets write --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!B2' --json-values '[[\"999\"]]' > /dev/null && gws slides presentations batchUpdate --params '{\"presentationId\": \"pres0000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"createSlide\": {}}]}' > /dev/null"
+            "command": "gws docs documents batchUpdate --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"replaceAllText\": {\"containsText\": {\"text\": \"hello\"}, \"replaceText\": \"HELLO\"}}]}' > /dev/null && gws sheets spreadsheets values update --params '{\"spreadsheetId\":\"sheet000000000000000000000000000000000000001\",\"range\":\"Sheet1!B2\",\"valueInputOption\":\"USER_ENTERED\"}' --json '{\"values\":[[\"999\"]]}' > /dev/null && gws slides presentations batchUpdate --params '{\"presentationId\": \"pres0000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"createSlide\": {}}]}' > /dev/null"
           }
         },
         {
@@ -64,7 +64,7 @@
         },
         {
           "mutate": {
-            "command": "gws docs documents batchUpdate --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"replaceAllText\": {\"containsText\": {\"text\": \"hello\"}, \"replaceText\": \"HELLO\"}}]}' > /dev/null && gws sheets write --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!B2' --json-values '[[\"999\"]]' > /dev/null && gws slides presentations batchUpdate --params '{\"presentationId\": \"pres0000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"createSlide\": {}}]}' > /dev/null"
+            "command": "gws docs documents batchUpdate --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"replaceAllText\": {\"containsText\": {\"text\": \"hello\"}, \"replaceText\": \"HELLO\"}}]}' > /dev/null && gws sheets spreadsheets values update --params '{\"spreadsheetId\":\"sheet000000000000000000000000000000000000001\",\"range\":\"Sheet1!B2\",\"valueInputOption\":\"USER_ENTERED\"}' --json '{\"values\":[[\"999\"]]}' > /dev/null && gws slides presentations batchUpdate --params '{\"presentationId\": \"pres0000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"createSlide\": {}}]}' > /dev/null"
           }
         },
         {

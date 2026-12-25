@@ -48,16 +48,20 @@ import type {
 } from 'graphql'
 import type { Ctx } from '../../engine/route.ts'
 import type { JsonValue, Reply } from '../../engine/types.ts'
+import { connection, cycleNode } from './nodes.ts'
 import {
+  activeCycle,
   commentById,
   commentCreate,
   commentUpdate,
   createRelation,
+  cycleStatus,
   dataReply,
   deleteRelation,
   errorsReply,
   incomingRelations,
   issue,
+  issueChildren,
   issueComments,
   issueCreate,
   issueHistory,
@@ -104,8 +108,10 @@ const SCHEMA = buildSchema(`
 
   type WorkflowState implements Node {
     id: ID!
+    position: Float!
     name: String!
     type: String!
+    color: String
   }
 
   type WorkflowStateConnection {
@@ -120,6 +126,8 @@ const SCHEMA = buildSchema(`
     timezone: String
     updatedAt: String
     states: WorkflowStateConnection!
+    cyclesEnabled: Boolean!
+    activeCycle: Cycle
     members(first: Int, after: String): UserConnection!
     issues(first: Int, after: String, filter: IssueFilter): IssueConnection!
     projects(first: Int, after: String): ProjectConnection!
@@ -136,6 +144,7 @@ const SCHEMA = buildSchema(`
     id: ID!
     name: String
     displayName: String
+    initials: String!
     email: String
     active: Boolean
     admin: Boolean
@@ -171,6 +180,11 @@ const SCHEMA = buildSchema(`
     id: ID!
     name: String
     number: Int
+    isActive: Boolean!
+    isNext: Boolean!
+    isPrevious: Boolean!
+    isFuture: Boolean!
+    isPast: Boolean!
     startsAt: String
     endsAt: String
     updatedAt: String
@@ -196,6 +210,7 @@ const SCHEMA = buildSchema(`
   type Document implements Node {
     id: ID!
     title: String!
+    slugId: String
     content: String
     url: String
     createdAt: String
@@ -209,12 +224,38 @@ const SCHEMA = buildSchema(`
     pageInfo: PageInfo!
   }
 
+  type Attachment implements Node {
+    id: ID!
+    title: String
+    url: String
+    subtitle: String
+    sourceType: String
+    metadata: String
+    createdAt: String
+  }
+
+  type AttachmentConnection {
+    nodes: [Attachment!]!
+    pageInfo: PageInfo!
+  }
+
+  enum PaginationOrderBy {
+    createdAt
+  }
+
+  type ProjectMilestone {
+    id: ID!
+    name: String!
+  }
+
   type Issue implements Node {
     id: ID!
     identifier: String!
+    branchName: String!
     title: String
     description: String
     priority: Int
+    priorityLabel: String!
     estimate: Float
     dueDate: String
     url: String
@@ -227,11 +268,16 @@ const SCHEMA = buildSchema(`
     team: Team
     state: WorkflowState
     project: Project
+    projectMilestone: ProjectMilestone
     cycle: Cycle
     assignee: User
+    delegate: User
     creator: User
-    labels: IssueLabelConnection!
-    comments(first: Int, after: String): CommentConnection!
+    labels(first: Int, after: String): IssueLabelConnection!
+    children(first: Int, after: String): IssueConnection!
+    attachments(first: Int, after: String): AttachmentConnection!
+    documents(first: Int, after: String): DocumentConnection!
+    comments(first: Int, after: String, orderBy: PaginationOrderBy): CommentConnection!
     history(first: Int, after: String): IssueHistoryConnection!
     relations(first: Int, after: String): IssueRelationConnection!
     inverseRelations(first: Int, after: String): IssueRelationConnection!
@@ -262,8 +308,22 @@ const SCHEMA = buildSchema(`
     createdAt: String
     updatedAt: String
     user: User
+    externalUser: User
+    botActor: Actor
+    quotedText: String
+    editedAt: String
+    resolvedAt: String
+    resolvingCommentId: String
+    resolvingUser: User
     parent: Comment
     issue: Issue
+  }
+
+  type Actor implements Node {
+    id: ID!
+    name: String
+    type: String
+    subType: String
   }
 
   type CommentConnection {
@@ -329,6 +389,8 @@ const SCHEMA = buildSchema(`
 
   input StringComparator {
     eq: String
+    eqIgnoreCase: String
+    in: [String!]
   }
 
   input NumberComparator {
@@ -338,6 +400,8 @@ const SCHEMA = buildSchema(`
   input TeamFilter {
     id: IDComparator
     key: StringComparator
+    name: StringComparator
+    or: [TeamFilter!]
   }
 
   input ProjectFilter {
@@ -348,10 +412,58 @@ const SCHEMA = buildSchema(`
     team: TeamFilter
   }
 
+  input DateComparator {
+    gte: String
+  }
+
+  input WorkflowStateFilter {
+    id: IDComparator
+    type: StringComparator
+  }
+
+  input IssueLabelFilter {
+    name: StringComparator
+  }
+
+  input IssueLabelCollectionFilter {
+    and: [IssueLabelCollectionFilter!]
+    some: IssueLabelFilter
+  }
+
+  input NullableUserFilter {
+    id: IDComparator
+    null: Boolean
+    isMe: Boolean
+  }
+
+  input NullableCycleFilter {
+    id: IDComparator
+  }
+
+  enum PaginationSortOrder { Ascending Descending }
+  enum PaginationNulls { first last }
+
+  input IssueSort {
+    order: PaginationSortOrder
+    nulls: PaginationNulls
+  }
+
+  input IssueSortInput {
+    workflowState: IssueSort
+    priority: IssueSort
+    manual: IssueSort
+  }
+
   input IssueFilter {
     team: TeamFilter
     number: NumberComparator
     project: ProjectFilter
+    state: WorkflowStateFilter
+    assignee: NullableUserFilter
+    cycle: NullableCycleFilter
+    labels: IssueLabelCollectionFilter
+    createdAt: DateComparator
+    updatedAt: DateComparator
   }
 
   input UserFilter {
@@ -405,15 +517,15 @@ const SCHEMA = buildSchema(`
   }
 
   type Query {
-    teams(first: Int, after: String): TeamConnection!
+    teams(first: Int, after: String, filter: TeamFilter): TeamConnection!
     team(id: String!): Team
     documents(filter: DocumentFilter, first: Int, after: String): DocumentConnection!
     issue(id: String!): Issue
     comment(id: String): Comment
-    issues(filter: IssueFilter, first: Int, after: String): IssueConnection!
+    issues(filter: IssueFilter, sort: [IssueSortInput!], first: Int, after: String): IssueConnection!
     users(filter: UserFilter, first: Int, after: String): UserConnection!
     viewer: User!
-    searchIssues(term: String!, first: Int, after: String): IssueSearchPayload!
+    searchIssues(term: String!, first: Int, after: String, filter: IssueFilter, includeComments: Boolean): IssueSearchPayload!
   }
 
   type Mutation {
@@ -1113,6 +1225,12 @@ async function resolveObjectField(
     const teamId = source[TEAM_REF_ID] ?? (typeof source.id === 'string' ? source.id : '')
     const connVars: JsonValue = rawVars !== undefined ? rawVars : { ...args, teamId }
     switch (fieldName) {
+      case 'cyclesEnabled':
+        return { ok: true, value: true }
+      case 'activeCycle': {
+        const active = activeCycle(ctx, teamId)
+        return { ok: true, value: active === null ? null : cycleNode(active) }
+      }
       case 'members':
         return unwrapDataField(await teamMembers(ctx, connVars), 'team', 'members')
       case 'issues':
@@ -1133,6 +1251,11 @@ async function resolveObjectField(
     const issueId = typeof source.id === 'string' ? source.id : ''
     const connVars: JsonValue = rawVars !== undefined ? rawVars : { ...args, issueId }
     switch (fieldName) {
+      case 'children':
+        return unwrapDataField(await issueChildren(ctx, { ...args, issueId }), 'issue', 'children')
+      case 'attachments':
+      case 'documents':
+        return { ok: true, value: connection([]) }
       case 'comments':
         return unwrapDataField(await issueComments(ctx, connVars), 'issue', 'comments')
       case 'history':
@@ -1148,6 +1271,20 @@ async function resolveObjectField(
       if (!loaded.ok) return loaded
       if (isPlainObject(loaded.value)) Object.assign(source, loaded.value)
     }
+    if (
+      fieldName === 'labels' &&
+      (args.first !== undefined || args.after !== undefined) &&
+      isPlainObject(source.labels) &&
+      Array.isArray(source.labels.nodes)
+    ) {
+      return { ok: true, value: connection(source.labels.nodes, args) }
+    }
+  } else if (
+    objectType.name === 'Cycle' &&
+    fieldName.startsWith('is') &&
+    typeof source.id === 'string'
+  ) {
+    if (!Object.hasOwn(source, fieldName)) Object.assign(source, cycleStatus(ctx, source.id))
   } else if (objectType.name === 'User') {
     if (!Object.hasOwn(source, fieldName) && !source[HYDRATED] && typeof source.id === 'string') {
       source[HYDRATED] = true

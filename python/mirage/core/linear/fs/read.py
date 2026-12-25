@@ -18,6 +18,7 @@ from mirage.accessor.linear import LinearAccessor
 from mirage.core.hierarchy.fs.read import make_read
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.linear.client import (
+    filtered_teams,
     get_issue,
     list_issue_comments,
     list_team_cycles,
@@ -25,7 +26,6 @@ from mirage.core.linear.client import (
     list_team_members,
     list_teams,
 )
-from mirage.core.linear.fs.readdir import filtered_teams
 from mirage.core.linear.normalize import (
     normalize_comment,
     normalize_cycle,

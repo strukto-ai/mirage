@@ -21,6 +21,7 @@ import {
   scheduleMessage,
 } from './conversations.ts'
 import {
+  apiTest,
   authTest,
   clientUserBoot,
   conversationsHistory,
@@ -102,6 +103,8 @@ export function slackRoutes(): Route[] {
     route('POST', '/api/conversations.history', conversationsHistory),
     route('GET', '/api/conversations.replies', conversationsReplies),
     route('POST', '/api/conversations.replies', conversationsReplies),
+    route('GET', '/api/api.test', apiTest),
+    route('POST', '/api/api.test', apiTest),
     route('GET', '/api/auth.test', authTest),
     route('POST', '/api/auth.test', authTest),
     route('POST', '/api/client.userBoot', clientUserBoot),

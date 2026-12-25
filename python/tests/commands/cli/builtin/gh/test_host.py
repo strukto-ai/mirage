@@ -539,12 +539,12 @@ async def test_help_prints_the_root_and_names_an_unknown_topic():
     group = await _line(ws, "gh help repo nosuch | head -1")
     unknown = await _line(ws, "gh help nosuch")
     await ws.close()
-    assert root[1].startswith("usage: gh [-h] {auth,help,version (--version)")
+    assert root[1].startswith("GitHub CLI")
     assert topic[1] == (
         "This gh reads no environment variables: `GH_TOKEN`, "
         "`GITHUB_TOKEN`, `GH_HOST`, `GH_REPO`\n"
     )
-    assert group[1].startswith("usage: gh repo [-h] {list (ls),clone,")
+    assert group[1].startswith("Manage repositories")
     assert unknown[2].startswith(
         "Unknown help topic [`nosuch`]\n"
         "Usage:  gh <command> <subcommand> [flags]\n\n"

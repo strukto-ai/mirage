@@ -1606,6 +1606,19 @@
         "stdout": "Usage: api [OPTIONS] [PATH] [INPUT]...\nUsage: ntn api [OPTIONS] [PATH] [INPUT]...\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ntn_page_get_abbreviated_json",
+      "seq": 19128347,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn pages get --jso",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '--jso' found\n\n  tip: a similar argument exists: '--json'\n\nUsage: ntn pages get --json <PAGE_ID>\n\nFor more information, try '--help'.\n"
+      }
     }
   ]
 }

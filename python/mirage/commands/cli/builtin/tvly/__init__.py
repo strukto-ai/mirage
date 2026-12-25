@@ -32,6 +32,8 @@ from mirage.commands.cli.builtin.tvly.search import (
     search,
 )
 from mirage.commands.cli.builtin.tvly.site import crawl, map_site
+from mirage.commands.cli.commander import CommanderCommand
+from mirage.commands.cli.constants import VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.core.tavily.config import TavilyConfig
@@ -139,13 +141,64 @@ SITE_FILTERS = (
     TIMEOUT,
 )
 
+REQUEST_ID = Argument("request_id", help="The research request ID.")
+RESEARCH_HELP = Argument(
+    "-h", "--help", action="store_true", help="display help for command"
+)
+POLL_OPTIONS = (
+    Argument(
+        "--poll-interval",
+        metavar="n",
+        help="Seconds between status checks (default: 10).",
+    ),
+    Argument(
+        "--timeout",
+        metavar="n",
+        help="Max seconds to wait (default: 600).",
+    ),
+)
+RESEARCH_OPTIONS = (
+    Argument(
+        "--model",
+        metavar="model",
+        help="Research model: mini, pro or auto (default). "
+        "A task costs 4-110 credits on mini, 15-250 on pro.",
+    ),
+    Argument(
+        "--no-wait",
+        action="store_true",
+        help="Return request_id immediately without waiting.",
+    ),
+    Argument(
+        "--stream",
+        action="store_true",
+        help="Stream results in real-time.",
+    ),
+    Argument(
+        "--output-schema",
+        type="path",
+        metavar="file",
+        help="Path to JSON schema file for structured output.",
+    ),
+    Argument(
+        "--citation-format",
+        metavar="format",
+        help="Citation format: numbered, mla, apa or chicago.",
+    ),
+    OUTPUT,
+    *POLL_OPTIONS,
+    CLIENT_NAME,
+    JSON_FLAG,
+)
+
+
 TVLY = CLI(
     spec=CommandSpec(
         name="tvly",
         description="Tavily CLI: search, extract, crawl, map, and research "
         "from the command line.",
         usage_style=UsageStyle.COMMANDER,
-        arguments=(JSON_FLAG,),
+        arguments=(JSON_FLAG, VERSION_OPTION),
         subcommands=(
             CommandSpec(
                 name="auth",
@@ -188,7 +241,10 @@ TVLY = CLI(
                 "--extract-depth advanced; failed URLs are free.",
                 arguments=(
                     Argument(
-                        "urls", nargs="*", help="URLs to extract (max 20)."
+                        "urls",
+                        nargs="*",
+                        metavar="<urls...>",
+                        help="URLs to extract (max 20).",
                     ),
                     Argument(
                         "--query",
@@ -222,6 +278,7 @@ TVLY = CLI(
                     Argument(
                         "url",
                         nargs="*",
+                        metavar="<url>",
                         help="Where to start; returns full content for each "
                         "discovered page.",
                     ),
@@ -261,6 +318,7 @@ TVLY = CLI(
                     Argument(
                         "url",
                         nargs="*",
+                        metavar="<url>",
                         help="Where to start; returns the URLs found.",
                     ),
                     *_site_arguments(
@@ -272,59 +330,48 @@ TVLY = CLI(
                     JSON_FLAG,
                 ),
             ),
-            CommandSpec(
+            CommanderCommand(
                 name="research",
-                description="Deep research: run a task, or check one with "
-                "`research status <id>` or wait for it with `research poll "
-                "<id>`.",
+                description="Deep research commands (run, status, poll).",
+                epilog='You can run research directly: tvly research "your query"\n'
+                "Or use subcommands: tvly research status <id>",
+                allow_abbrev=False,
                 arguments=(
-                    Argument(
-                        "words",
-                        nargs="*",
-                        metavar="query",
-                        help='The research topic, or "status"/"poll" and a '
-                        'request ID. Use "-" to read the topic from stdin.',
+                    Argument("words", nargs="*", metavar="query"),
+                    *RESEARCH_OPTIONS,
+                    RESEARCH_HELP,
+                ),
+                group_options=(JSON_FLAG, RESEARCH_HELP),
+                topics=(
+                    CommandSpec(
+                        name="run",
+                        description="Start a research task.",
+                        arguments=(
+                            Argument(
+                                "query",
+                                nargs="?",
+                                help='The research topic. Use "-" to read from stdin.',
+                            ),
+                            *RESEARCH_OPTIONS,
+                        ),
                     ),
-                    Argument(
-                        "--model",
-                        metavar="model",
-                        help="Research model: mini, pro or auto (default). "
-                        "A task costs 4-110 credits on mini, 15-250 on pro.",
+                    CommandSpec(
+                        name="status",
+                        description="Check the status of a research task.",
+                        arguments=(REQUEST_ID, CLIENT_NAME, JSON_FLAG),
                     ),
-                    Argument(
-                        "--no-wait",
-                        action="store_true",
-                        help="Return request_id immediately without waiting.",
+                    CommandSpec(
+                        name="poll",
+                        description="Poll a research task until completion "
+                        "and return results.",
+                        arguments=(
+                            REQUEST_ID,
+                            *POLL_OPTIONS,
+                            OUTPUT,
+                            CLIENT_NAME,
+                            JSON_FLAG,
+                        ),
                     ),
-                    Argument(
-                        "--stream",
-                        action="store_true",
-                        help="Stream results in real-time.",
-                    ),
-                    Argument(
-                        "--output-schema",
-                        type="path",
-                        metavar="file",
-                        help="Path to JSON schema file for structured output.",
-                    ),
-                    Argument(
-                        "--citation-format",
-                        metavar="format",
-                        help="Citation format: numbered, mla, apa or chicago.",
-                    ),
-                    OUTPUT,
-                    Argument(
-                        "--poll-interval",
-                        metavar="n",
-                        help="Seconds between status checks (default: 10).",
-                    ),
-                    Argument(
-                        "--timeout",
-                        metavar="n",
-                        help="Max seconds to wait (default: 600).",
-                    ),
-                    CLIENT_NAME,
-                    JSON_FLAG,
                 ),
             ),
         ),

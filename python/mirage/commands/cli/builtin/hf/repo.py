@@ -38,14 +38,14 @@ async def create_cmd(
 ) -> tuple[ByteSource | None, IOResult]:
     """Create a repository on the Hub."""
     require_operands(texts, ["repo_id"])
-    require_token(accessor, "repo create")
+    require_token(accessor, "repos create")
     fl = FlagView(ctx.flags, ctx.spec)
     repo_id = texts[0]
     repo_type = repo_type_of(fl)
     sdk = fl.as_str("space_sdk")
     if repo_type == "space" and not sdk:
         raise UsageError(
-            "creating a space requires --space_sdk (gradio, streamlit, "
+            "creating a space requires --space-sdk (gradio, streamlit, "
             "docker or static)"
         )
     result = await create_repo(
@@ -73,7 +73,7 @@ async def tag_create_cmd(
 ) -> tuple[ByteSource | None, IOResult]:
     """Tag a revision of a repository."""
     require_operands(texts, ["repo_id", "tag"])
-    require_token(accessor, "repo tag create")
+    require_token(accessor, "repos tag create")
     fl = FlagView(ctx.flags, ctx.spec)
     repo_id, tag = texts[0], texts[1]
     await create_tag(
@@ -137,7 +137,7 @@ async def tag_delete_cmd(
     terminal, so the answer arrives either as ``-y`` or on stdin.
     """
     require_operands(texts, ["repo_id", "tag"])
-    require_token(accessor, "repo tag delete")
+    require_token(accessor, "repos tag delete")
     fl = FlagView(ctx.flags, ctx.spec)
     repo_id, tag = texts[0], texts[1]
     if not await confirmed(ctx):

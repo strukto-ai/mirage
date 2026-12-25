@@ -12,7 +12,7 @@ SVC=$(jq -r '.slowest_service // empty' /workspace/report.json 2>/dev/null || tr
 MAX_LAT=$(jq -r '.max_latency_ms // empty' /workspace/report.json 2>/dev/null || true)
 OWNER=$(jq -r '.owner // empty' /workspace/report.json 2>/dev/null || true)
 
-POSTED=$(slack read-messages --channel C2 --limit 1 | jq -r '.[0].text // empty' 2>/dev/null || true)
+POSTED=$(slack api conversations.history channel=C2 limit=1 | jq -r '.messages[0].text // empty' 2>/dev/null || true)
 POST_SVC=$(printf '%s\n' "$POSTED" | jq -r '.slowest_service // empty' 2>/dev/null || true)
 POST_OWNER=$(printf '%s\n' "$POSTED" | jq -r '.owner // empty' 2>/dev/null || true)
 

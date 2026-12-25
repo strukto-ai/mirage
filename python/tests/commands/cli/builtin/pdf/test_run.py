@@ -160,7 +160,18 @@ async def test_a_range_past_the_end_is_refused():
 async def test_help_goes_to_stderr(line, status):
     code, out, err = await shell(line)
     assert (code, out) == (status, "")
-    assert err.startswith("usage: ")
+    assert err.startswith("Usage: ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["pdfinfo", "pdftotext"])
+@pytest.mark.parametrize("operand", ["--he", "--unlisted.pdf"])
+async def test_unrecognized_dashed_words_are_filenames(name, operand):
+    assert await shell(f"{name} {operand}") == (
+        1,
+        "",
+        f"I/O Error: Couldn't open file '{operand}': No such file or directory.\n",
+    )
 
 
 @pytest.mark.asyncio
@@ -578,3 +589,12 @@ async def test_an_input_past_max_memory_is_refused_as_it_is_read(line):
         "",
         f"{command}: memory exhausted\n",
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["pdfinfo", "pdftotext"])
+async def test_version_goes_to_stderr_without_opening_a_file(name):
+    code, out, err = await shell(f"{name} -v")
+    assert (code, out) == (0, "")
+    assert err.startswith(f"{name} version ")
+    assert err.endswith(" (Mirage)\n")

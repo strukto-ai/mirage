@@ -18,6 +18,7 @@ import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
 import type * as CommitModule from '@struktoai/mirage-core/core/hf_hub/commit'
 import { UsageError } from '@struktoai/mirage-core/commands/errors'
 import { Files } from '@struktoai/mirage-core/workspace/files'
+import { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { materialize } from '@struktoai/mirage-core/io/types'
 import { yieldBytes } from '@struktoai/mirage-core/io/stream'
 import type { CLIVerbFn } from '@struktoai/mirage-core/commands/cli/types'
@@ -43,17 +44,17 @@ function leaf(path: string): (...args: Parameters<CLIVerbFn>) => Promise<Command
   return async (...args) => fn(...args)
 }
 
-const createCmd = leaf('repo create')
-const tagCreateCmd = leaf('repo tag create')
-const tagDeleteCmd = leaf('repo tag delete')
-const tagListCmd = leaf('repo tag list')
+const createCmd = leaf('repos create')
+const tagCreateCmd = leaf('repos tag create')
+const tagDeleteCmd = leaf('repos tag delete')
+const tagListCmd = leaf('repos tag list')
 const listCmd = leaf('auth list')
 const whoamiCmd = leaf('auth whoami')
 const downloadCmd = leaf('download')
 const uploadCmd = leaf('upload')
 const envCmd = leaf('env')
 const versionCmd = leaf('version')
-const deleteCmd = leaf('repo-files delete')
+const deleteCmd = leaf('repos delete-files')
 
 const createRepoMock = vi.hoisted(() => vi.fn())
 const createTagMock = vi.hoisted(() => vi.fn())
@@ -222,12 +223,15 @@ describe('the hf program tree', () => {
     )
   })
 
-  it('spells repo tag as a group of three, the way upstream hf does', () => {
-    // Upstream v1 had `huggingface-cli tag --list/--delete` on one leaf;
-    // `hf repo tag` is a group. Getting this wrong makes every tag line
-    // mirage accepts one the real binary refuses.
-    const tag = child(child(HF.spec, 'repo'), 'tag')
-    expect(HF.handlers['repo tag']).toBeUndefined()
+  it('exposes repos commands and the repo alias', () => {
+    const repos = child(HF.spec, 'repos')
+    expect(repos.aliases).toEqual(['repo'])
+    expect(repos.subcommands.map((s) => s.name)).toEqual(['create', 'delete-files', 'tag'])
+    expect(HF.handlers['repos create']?.write).toBe(true)
+    expect(HF.handlers['repos delete-files']?.write).toBe(true)
+    expect(HF.handlers['repo-files delete']?.write).toBe(true)
+    const tag = child(repos, 'tag')
+    expect(HF.handlers['repos tag']).toBeUndefined()
     expect(tag.subcommands.map((s) => s.name)).toEqual(['create', 'list', 'delete'])
   })
 
@@ -245,7 +249,7 @@ describe('the hf program tree', () => {
     ])
     expect(parsed.flags['--revision']).toBe('dev')
     expect(parsed.missingRequiredOperands).toEqual([])
-    const deletion = child(child(HF.spec, 'repo-files'), 'delete')
+    const deletion = child(child(HF.spec, 'repos'), 'delete-files')
     expect(parseCommand(deletion, ['acme/widget'], '/').missingRequiredOperands).toEqual([
       'PATTERNS',
     ])
@@ -254,15 +258,15 @@ describe('the hf program tree', () => {
     ).toEqual([])
   })
 
-  it('spells space_sdk with upstream underscore', () => {
-    const create = child(child(HF.spec, 'repo'), 'create')
-    expect(
-      create.arguments.flatMap((o) => o.names.filter((name) => name.startsWith('--'))),
-    ).toContain('--space_sdk')
+  it('uses the upstream repository option names', () => {
+    const create = child(child(HF.spec, 'repos'), 'create')
+    const names = create.arguments.flatMap((o) => o.names)
+    expect(names).toEqual(expect.arrayContaining(['--type', '--repo-type', '--space-sdk']))
+    expect(names).not.toContain('--space_sdk')
   })
 })
 
-describe('repo create', () => {
+describe('repos create', () => {
   it('prints the url the Hub answered', async () => {
     createRepoMock.mockResolvedValue({ url: 'https://hf.co/acme/widget' })
     expect(await text(await createCmd(...args(['acme/widget'])))).toBe(
@@ -272,11 +276,11 @@ describe('repo create', () => {
 
   it('refuses a space without an sdk, naming the flag as typed', async () => {
     await expect(createCmd(...args(['acme/demo'], { repo_type: 'space' }))).rejects.toThrow(
-      '--space_sdk',
+      '--space-sdk',
     )
     await expect(
       createCmd(...args(['acme/demo'], { repo_type: 'space', space_sdk: '' })),
-    ).rejects.toThrow('--space_sdk')
+    ).rejects.toThrow('--space-sdk')
   })
 
   it('refuses without a token', async () => {
@@ -314,7 +318,7 @@ describe('upstream variadic option lines', () => {
   })
 })
 
-describe('repo tag', () => {
+describe('repos tag', () => {
   it('tags the named revision', async () => {
     const out = await text(
       await tagCreateCmd(...args(['acme/widget', 'v1'], { revision: 'dev', message: 'cut' })),
@@ -594,7 +598,7 @@ describe('hf env and version', () => {
   })
 })
 
-describe('repo-files delete', () => {
+describe('repos delete-files', () => {
   const TREE = new Map([
     ['a.txt', parseEntry({ type: 'file', oid: 'oid-a', size: 1, path: 'a.txt' })],
     ['sub/b.json', parseEntry({ type: 'file', oid: 'oid-b', size: 1, path: 'sub/b.json' })],
@@ -640,4 +644,81 @@ describe('repo-files delete', () => {
       UsageError,
     )
   })
+})
+
+it('uses the installed name in Click help at each level', async () => {
+  const ws = new Workspace({})
+  ws.registerCli('hub', HF, {})
+  try {
+    for (const [line, usage] of [
+      ['hub --help', 'hub [OPTIONS] [COMMAND] [ARGS]...'],
+      ['hub repos -h', 'hub repos [OPTIONS] [COMMAND] [ARGS]...'],
+      ['hub repos tag -h', 'hub repos tag [OPTIONS] COMMAND [ARGS]...'],
+      ['hub download -h', 'hub download [OPTIONS] REPO_ID [FILENAMES]...'],
+      ['hub repos create --help', 'hub repos create [OPTIONS] REPO_ID'],
+      ['hub repos delete-files -h', 'hub repos delete-files [OPTIONS] REPO_ID PATTERNS...'],
+    ] as const) {
+      const result = await ws.shell(line)
+      const text = result.stdoutText
+      expect(result.exitCode).toBe(0)
+      expect(text.split('\n')[0]).toBe(`Usage: ${usage}`)
+      expect(text).toContain('Options:')
+      expect(text).toContain('-h, --help')
+      if (line === 'hub --help') {
+        expect(text).toContain('Main commands:')
+        expect(text).toContain('Help commands:')
+        expect(text).toContain('$ hub download')
+      }
+      if (line === 'hub repos create --help') {
+        expect(text).toContain('Arguments:\n  REPO_ID  [required]')
+        expect(text).toContain('--space-sdk')
+      }
+    }
+    const manual = await ws.shell('man hub-download')
+    expect(manual.exitCode).toBe(0)
+    expect(manual.stdoutText).toContain('hub download [OPTIONS] REPO_ID [FILENAMES]...')
+    const missing = await ws.shell('hub repos create --private')
+    expect(missing.exitCode).toBe(2)
+    expect(missing.stderrText).toContain('REPO_ID')
+  } finally {
+    await ws.close()
+  }
+})
+
+it('uses the installed name and supported tree for Click refusals', async () => {
+  const ws = new Workspace({})
+  ws.registerCli('hub', HF, {})
+  try {
+    for (const command of [
+      'hub',
+      'hub auth',
+      'hub repos',
+      'hub repos tag',
+      'hub repo-files',
+      ...Object.keys(HF.handlers).map((path) => `hub ${path}`),
+    ]) {
+      const result = await ws.shell(`${command} --zz-mirage-invalid`)
+      expect(result.exitCode).toBe(2)
+      expect(result.stdoutText).toBe('')
+      expect(result.stderrText.startsWith(`Usage: ${command} [OPTIONS]`)).toBe(true)
+      expect(result.stderrText).toContain(`Try '${command} --help' for help.`)
+      expect(result.stderrText).toContain("Error: No such option '--zz-mirage-invalid'.")
+      if (command !== 'hub')
+        expect(result.stderrText).toContain(`Run '${command} --help' for full details.`)
+    }
+    for (const [line, expected] of [
+      ['repos bogus', "Error: No such command 'bogus'."],
+      ['download --type', "Error: Option '--type' requires an argument."],
+      ['download --max-workers x', "'x' is not a valid integer."],
+      ['repos create --type bad', "'bad' is not one of 'model', 'dataset', 'space'."],
+      ['repos create --private=x', "Error: Option '--private' does not take a value."],
+      ['repos create --space_sdk', 'Did you mean: --space-sdk?'],
+    ] as const) {
+      const result = await ws.shell('hub ' + line)
+      expect(result.exitCode).toBe(2)
+      expect(result.stderrText).toContain(expected)
+    }
+  } finally {
+    await ws.close()
+  }
 })

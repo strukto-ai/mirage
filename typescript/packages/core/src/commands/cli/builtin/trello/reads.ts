@@ -36,14 +36,20 @@ import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { requireBoard, requireCard, requireList } from './scope.ts'
-import { firstText } from '../../operand.ts'
+import { UsageError } from '../../../errors.ts'
+
+function readId(texts: string[], label: string): string {
+  if (texts.length !== 1 || !texts[0]) throw new UsageError(`expected one ${label}`)
+  return texts[0]
+}
 
 export async function boardList(
   accessor: TrelloAccessor,
   _paths: PathSpec[],
-  _texts: string[],
+  texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
+  if (texts.length > 0) throw new UsageError('expected no arguments')
   const boards: unknown[] = []
   for (const workspace of await filteredWorkspaces(accessor)) {
     const workspaceId = typeof workspace.id === 'string' ? workspace.id : ''
@@ -60,7 +66,7 @@ export async function boardShow(
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
-  const boardId = firstText(texts, 'board id')
+  const boardId = readId(texts, 'board id')
   await requireBoard(accessor, boardId)
   const board = await getBoard(accessor.transport, boardId)
   return [jsonBytes(normalizeBoard(board)), new IOResult()]
@@ -72,7 +78,7 @@ export async function boardMembers(
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
-  const boardId = firstText(texts, 'board id')
+  const boardId = readId(texts, 'board id')
   await requireBoard(accessor, boardId)
   const members = await listBoardMembers(accessor.transport, boardId)
   return [jsonBytes(members.map((member) => normalizeMember(member))), new IOResult()]
@@ -84,7 +90,7 @@ export async function listList(
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
-  const boardId = firstText(texts, 'board id')
+  const boardId = readId(texts, 'board id')
   await requireBoard(accessor, boardId)
   const lists = await listBoardLists(accessor.transport, boardId)
   return [jsonBytes(lists.map((lst) => normalizeList(lst))), new IOResult()]
@@ -96,7 +102,7 @@ export async function labelList(
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
-  const boardId = firstText(texts, 'board id')
+  const boardId = readId(texts, 'board id')
   await requireBoard(accessor, boardId)
   const labels = await listBoardLabels(accessor.transport, boardId)
   return [jsonBytes(labels.map((label) => normalizeLabel(label))), new IOResult()]
@@ -108,7 +114,7 @@ export async function cardList(
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
-  const listId = firstText(texts, 'list id')
+  const listId = readId(texts, 'list id')
   await requireList(accessor, listId)
   const cards = await listListCards(accessor.transport, listId)
   return [jsonBytes(cards.map((card) => normalizeCard(card))), new IOResult()]
@@ -120,7 +126,7 @@ export async function cardShow(
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
-  const cardId = firstText(texts, 'card id')
+  const cardId = readId(texts, 'card id')
   await requireCard(accessor, cardId)
   const card = await getCard(accessor.transport, cardId)
   return [jsonBytes(normalizeCard(card)), new IOResult()]
@@ -132,7 +138,7 @@ export async function cardComments(
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
-  const cardId = firstText(texts, 'card id')
+  const cardId = readId(texts, 'card id')
   await requireCard(accessor, cardId)
   const comments = await listCardComments(accessor.transport, cardId)
   return [jsonBytes(comments.map((comment) => normalizeComment(comment, cardId))), new IOResult()]

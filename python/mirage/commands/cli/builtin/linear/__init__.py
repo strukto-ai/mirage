@@ -19,102 +19,251 @@ from mirage.commands.cli.builtin.linear.comment.update import (
     update as comment_update,
 )
 from mirage.commands.cli.builtin.linear.issue import relation
-from mirage.commands.cli.builtin.linear.issue.add_label import add_label
-from mirage.commands.cli.builtin.linear.issue.assign import assign
 from mirage.commands.cli.builtin.linear.issue.create import create
-from mirage.commands.cli.builtin.linear.issue.remove_label import remove_label
-from mirage.commands.cli.builtin.linear.issue.set_priority import set_priority
-from mirage.commands.cli.builtin.linear.issue.set_project import set_project
-from mirage.commands.cli.builtin.linear.issue.transition import transition
 from mirage.commands.cli.builtin.linear.issue.update import update
+from mirage.commands.cli.constants import CLAP_VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.core.linear.config import LinearConfig
 
 TEAM_OPTION = Argument("--team", required=True, help="Team key, name, or ID")
-
-ARG = Argument("text", nargs="*", metavar="")
-
-# The fields `issue create` and `issue update` both set, as linear-cli
-# spells them.
+TEAM = Argument("team", help="Team key, name, or ID")
+ISSUE = Argument(
+    "issue",
+    metavar="ISSUE",
+    help="Issue key like ENG-123, or a Linear issue URL",
+)
+JSON = Argument("-j", "--json", action="store_true", help="Print JSON")
+NO_PAGER = Argument(
+    "--no-pager", action="store_true", help="Do not page long output"
+)
+YES = Argument(
+    "-y", "--yes", action="store_true", help="Do not ask for confirmation"
+)
+BODY_FILE = Argument(
+    "--body-file", type="path", help="Read Markdown from a file (- for stdin)"
+)
+BODY = Argument(
+    "-b", "--body", help="Comment text in Markdown (or pipe via stdin)"
+)
 FIELDS = (
-    Argument("--assignee", help="Assignee, by email or user ID"),
-    Argument("--state", help="Workflow state name on the issue's team"),
     Argument(
-        "--priority",
-        type="int",
-        help="0=none, 1=urgent, 2=high, 3=medium, 4=low",
+        "--description-file",
+        type="path",
+        help="Read Markdown from a file (- for stdin)",
     ),
-    Argument("--label", action="append", help="Label name, repeatable"),
+    Argument(
+        "-d", "--description", help="Markdown description (or pipe via stdin)"
+    ),
+    Argument("-a", "--assignee", help="Assignee name, email, ID or @me"),
+    Argument("-s", "--state", help="Workflow state name or type"),
+    Argument(
+        "-p",
+        "--priority",
+        help="Priority by name or number: 0 none, 1 urgent, 2 high, 3 medium, 4 low",
+    ),
+    Argument(
+        "-l",
+        "--label",
+        action="append",
+        help="Set labels, replacing the current ones; repeatable",
+    ),
     Argument("--due-date", help="Due date (YYYY-MM-DD)"),
-    Argument("--parent", help="Parent issue key or ID"),
+    Argument("--parent", help="Parent issue key"),
+    Argument("--project", help="Project ID or name"),
 )
 
-# The linear program tree, keeping the noun/verb grammar the mount
-# commands already spoke (`linear issue create`, `linear team list`).
-# Issues are addressed by positional key or ID (`linear issue get
-# ENG-42`); free text (descriptions, comment bodies) comes from a flag
-# or stdin. Install with a LinearConfig.
 LINEAR = CLI(
     spec=CommandSpec(
         name="linear",
-        description="Linear GraphQL API client",
+        arguments=(CLAP_VERSION_OPTION,),
+        description="Work with Linear from the command line",
+        usage_style=UsageStyle.CLAP,
         subcommands=(
-            CommandSpec(
-                name="team",
-                description="Manage teams",
-                subcommands=(
-                    CommandSpec(name="list", description="List teams as JSON"),
-                    CommandSpec(
-                        name="get",
-                        description="Get one team by key, name, or ID",
-                        arguments=(ARG,),
-                    ),
-                    CommandSpec(
-                        name="members",
-                        description="List a team's members",
-                        arguments=(ARG,),
-                    ),
-                ),
-            ),
             CommandSpec(
                 name="issue",
                 description="Manage issues",
                 subcommands=(
                     CommandSpec(
                         name="list",
-                        description="List a team's issues",
-                        arguments=(TEAM_OPTION,),
+                        aliases=("mine",),
+                        description="List issues, assigned to you by default",
+                        arguments=(
+                            Argument(
+                                "-s",
+                                "--state",
+                                action="append",
+                                metavar="STATE",
+                                help=(
+                                    "Workflow state type, name "
+                                    "or ID (repeatable, default unstarted)"
+                                ),
+                            ),
+                            Argument(
+                                "--all-states",
+                                action="store_true",
+                                help="Include every workflow state",
+                            ),
+                            Argument(
+                                "--sort",
+                                metavar="SORT",
+                                help="Order by priority (default) or manual position",
+                            ),
+                            TEAM_OPTION,
+                            Argument(
+                                "--assignee",
+                                metavar="USER",
+                                help="Filter by username, email, name or @me",
+                            ),
+                            Argument(
+                                "-A",
+                                "--all-assignees",
+                                action="store_true",
+                                help="Include every assignee",
+                            ),
+                            Argument(
+                                "-U",
+                                "--unassigned",
+                                action="store_true",
+                                help="Only issues without an assignee",
+                            ),
+                            Argument(
+                                "--project",
+                                metavar="PROJECT",
+                                help="Filter by project name or ID",
+                            ),
+                            Argument(
+                                "--cycle",
+                                metavar="CYCLE",
+                                help=(
+                                    "Filter by cycle name, number, "
+                                    "active, next, previous or offset"
+                                ),
+                            ),
+                            Argument(
+                                "-l",
+                                "--label",
+                                action="append",
+                                metavar="LABEL",
+                                help="Require this label (repeat to require several)",
+                            ),
+                            Argument(
+                                "--created-after",
+                                metavar="DATE",
+                                help=(
+                                    "Created on or after a date "
+                                    "(YYYY-MM-DD or RFC 3339)"
+                                ),
+                            ),
+                            Argument(
+                                "--updated-after",
+                                metavar="DATE",
+                                help=(
+                                    "Updated on or after a date "
+                                    "(YYYY-MM-DD or RFC 3339)"
+                                ),
+                            ),
+                            Argument(
+                                "--limit",
+                                metavar="LIMIT",
+                                help="Maximum issues to show (default 50, or all)",
+                            ),
+                            NO_PAGER,
+                            JSON,
+                        ),
                     ),
                     CommandSpec(
-                        name="get",
-                        description="Get one issue by key or ID",
-                        arguments=(ARG,),
+                        name="query",
+                        description="Search issues by text",
+                        arguments=(
+                            Argument(
+                                "--search",
+                                required=True,
+                                help="Search issue titles and descriptions",
+                            ),
+                            Argument(
+                                "--search-comments",
+                                action="store_true",
+                                help="Also search comments",
+                            ),
+                            Argument(
+                                "--all-teams",
+                                action="store_true",
+                                help="Search across teams",
+                            ),
+                            Argument(
+                                "--team", help="Restrict results to a team"
+                            ),
+                            JSON,
+                            NO_PAGER,
+                        ),
+                    ),
+                    CommandSpec(
+                        name="view",
+                        description="Show an issue",
+                        arguments=(
+                            Argument(
+                                "issue",
+                                metavar="ISSUE",
+                                nargs="?",
+                                help="Issue key like ENG-123, or a Linear issue URL",
+                            ),
+                            Argument(
+                                "--no-comments",
+                                action="store_true",
+                                help="Leave out comments",
+                            ),
+                            Argument(
+                                "--show-resolved-threads",
+                                action="store_true",
+                                help="Include resolved comment threads",
+                            ),
+                            NO_PAGER,
+                            JSON,
+                            Argument(
+                                "--no-download",
+                                action="store_true",
+                                help="Keep remote image and file URLs",
+                            ),
+                        ),
                     ),
                     CommandSpec(
                         name="create",
                         description="Create an issue",
                         arguments=(
-                            TEAM_OPTION,
-                            Argument("--title", required=True),
                             Argument(
-                                "--description",
-                                help="Body text (or pipe via stdin)",
+                                "-t",
+                                "--title",
+                                required=True,
+                                help="Issue title",
                             ),
+                            TEAM_OPTION,
                             *FIELDS,
+                            YES,
                         ),
                     ),
                     CommandSpec(
                         name="update",
                         description="Update an issue",
                         arguments=(
-                            ARG,
-                            Argument("--title"),
-                            Argument(
-                                "--description",
-                                help="Body text (or pipe via stdin)",
-                            ),
+                            ISSUE,
+                            Argument("-t", "--title", help="New title"),
                             *FIELDS,
+                            Argument(
+                                "--unassign",
+                                action="store_true",
+                                help="Remove the assignee",
+                            ),
+                            Argument(
+                                "--add-label",
+                                action="append",
+                                help="Add a label, keeping the others; repeatable",
+                            ),
+                            Argument(
+                                "--remove-label",
+                                action="append",
+                                help="Remove a label, keeping the others; repeatable",
+                            ),
                             Argument(
                                 "--clear-due-date",
                                 action="store_true",
@@ -123,52 +272,38 @@ LINEAR = CLI(
                             Argument(
                                 "--clear-parent",
                                 action="store_true",
-                                help="Remove the parent issue",
+                                help="Remove the parent",
+                            ),
+                            Argument(
+                                "--clear-project",
+                                action="store_true",
+                                help="Remove the issue from its project",
                             ),
                         ),
                     ),
                     CommandSpec(
-                        name="assign",
-                        description="Assign an issue to a user",
-                        arguments=(
-                            ARG,
-                            Argument("--assignee-id"),
-                            Argument("--assignee-email"),
-                        ),
-                    ),
-                    CommandSpec(
-                        name="transition",
-                        description="Move an issue to a workflow state",
-                        arguments=(
-                            ARG,
-                            Argument("--state-id"),
-                            Argument("--state-name"),
-                        ),
-                    ),
-                    CommandSpec(
-                        name="set-priority",
-                        description="Set an issue's priority",
-                        arguments=(
-                            ARG,
-                            Argument(
-                                "--priority",
-                                type="int",
-                                required=True,
-                                help="0=none, 1=urgent, 2=high, 3=medium, "
-                                "4=low",
+                        name="comment",
+                        description="Manage comments on an issue",
+                        subcommands=(
+                            CommandSpec(
+                                name="list",
+                                description="List an issue's comments",
+                                arguments=(ISSUE, JSON, NO_PAGER),
                             ),
-                        ),
-                    ),
-                    CommandSpec(
-                        name="set-project",
-                        description="Attach an issue to a project",
-                        arguments=(
-                            ARG,
-                            Argument("--project", help="Project ID"),
-                            Argument(
-                                "--project-name",
-                                help="Project name, looked up on "
-                                "the issue's team",
+                            CommandSpec(
+                                name="add",
+                                description="Comment on an issue",
+                                arguments=(ISSUE, BODY, BODY_FILE, YES),
+                            ),
+                            CommandSpec(
+                                name="update",
+                                description="Edit a comment",
+                                arguments=(
+                                    Argument("comment", help="Comment ID"),
+                                    BODY,
+                                    BODY_FILE,
+                                    YES,
+                                ),
                             ),
                         ),
                     ),
@@ -210,32 +345,6 @@ LINEAR = CLI(
                             ),
                         ),
                     ),
-                    CommandSpec(
-                        name="add-label",
-                        description="Add a label to an issue",
-                        arguments=(
-                            ARG,
-                            Argument("--label", help="Label ID"),
-                            Argument(
-                                "--label-name",
-                                help="Label name, looked up on "
-                                "the issue's team",
-                            ),
-                        ),
-                    ),
-                    CommandSpec(
-                        name="remove-label",
-                        description="Remove a label from an issue",
-                        arguments=(
-                            ARG,
-                            Argument("--label", help="Label ID"),
-                            Argument(
-                                "--label-name",
-                                help="Label name, looked up on "
-                                "the issue's team",
-                            ),
-                        ),
-                    ),
                 ),
             ),
             CommandSpec(
@@ -245,101 +354,39 @@ LINEAR = CLI(
                     CommandSpec(
                         name="list",
                         description="List a team's projects",
-                        arguments=(TEAM_OPTION,),
+                        arguments=(TEAM_OPTION, JSON),
                     ),
                     CommandSpec(
-                        name="get",
-                        description="Get one project by ID",
+                        name="view",
+                        description="Show a project",
                         arguments=(
-                            ARG,
-                            TEAM_OPTION,
+                            Argument("project", help="Project ID or name"),
+                            JSON,
+                            NO_PAGER,
                         ),
                     ),
                 ),
             ),
             CommandSpec(
                 name="cycle",
-                description="Manage cycles",
+                description="View team cycles",
                 subcommands=(
                     CommandSpec(
                         name="list",
                         description="List a team's cycles",
-                        arguments=(TEAM_OPTION,),
+                        arguments=(TEAM_OPTION, JSON),
                     ),
                     CommandSpec(
-                        name="current",
-                        description="Get a team's current cycle",
-                        arguments=(TEAM_OPTION,),
-                    ),
-                    CommandSpec(
-                        name="get",
-                        description="Get one cycle by ID",
+                        name="view",
+                        description="Show a cycle",
                         arguments=(
-                            ARG,
+                            Argument(
+                                "cycle", help="Cycle name, number or active"
+                            ),
                             TEAM_OPTION,
+                            JSON,
+                            NO_PAGER,
                         ),
-                    ),
-                ),
-            ),
-            CommandSpec(
-                name="label",
-                description="Manage labels",
-                subcommands=(
-                    CommandSpec(
-                        name="list",
-                        description="List a team's labels",
-                        arguments=(TEAM_OPTION,),
-                    ),
-                ),
-            ),
-            CommandSpec(
-                name="comment",
-                description="Manage comments",
-                subcommands=(
-                    CommandSpec(
-                        name="list",
-                        description="List an issue's comments",
-                        arguments=(ARG,),
-                    ),
-                    CommandSpec(
-                        name="add",
-                        description="Comment on an issue",
-                        arguments=(
-                            ARG,
-                            Argument(
-                                "--body",
-                                help="Comment text (or pipe via stdin)",
-                            ),
-                        ),
-                    ),
-                    CommandSpec(
-                        name="update",
-                        description="Edit a comment",
-                        arguments=(
-                            Argument(
-                                "--comment",
-                                required=True,
-                                help="Comment ID",
-                            ),
-                            Argument(
-                                "--body",
-                                help="Comment text (or pipe via stdin)",
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            CommandSpec(
-                name="user",
-                description="Manage users",
-                subcommands=(
-                    CommandSpec(
-                        name="list", description="List workspace users"
-                    ),
-                    CommandSpec(
-                        name="get",
-                        description="Get one user by email",
-                        arguments=(ARG,),
                     ),
                 ),
             ),
@@ -350,61 +397,89 @@ LINEAR = CLI(
                     CommandSpec(
                         name="list",
                         description="List a team's documents",
-                        arguments=(TEAM_OPTION,),
+                        arguments=(TEAM_OPTION, JSON),
                     ),
                     CommandSpec(
-                        name="get",
-                        description="Get one document by ID",
+                        name="view",
+                        description="Show a document",
                         arguments=(
-                            ARG,
-                            TEAM_OPTION,
+                            Argument("document", help="Document ID"),
+                            JSON,
+                            NO_PAGER,
                         ),
                     ),
                 ),
             ),
             CommandSpec(
-                name="search",
-                description="Search issues by text",
-                arguments=(
-                    ARG,
-                    Argument("--query"),
+                name="label",
+                description="Manage issue labels",
+                subcommands=(
+                    CommandSpec(
+                        name="list",
+                        description="List a team's labels",
+                        arguments=(TEAM_OPTION, JSON),
+                    ),
+                ),
+            ),
+            CommandSpec(
+                name="team",
+                description="Manage teams",
+                subcommands=(
+                    CommandSpec(
+                        name="list",
+                        description="List teams",
+                        arguments=(JSON,),
+                    ),
+                    CommandSpec(
+                        name="members",
+                        description="List a team's members",
+                        arguments=(TEAM, JSON),
+                    ),
+                    CommandSpec(
+                        name="states",
+                        description="List a team's workflow states",
+                        arguments=(TEAM, JSON),
+                    ),
+                ),
+            ),
+            CommandSpec(
+                name="user",
+                description="List workspace members",
+                subcommands=(
+                    CommandSpec(
+                        name="list",
+                        description="List workspace users",
+                        arguments=(JSON,),
+                    ),
                 ),
             ),
         ),
     ),
     handlers={
-        "team list": CLIHandler(fn=reads.team_list),
-        "team get": CLIHandler(fn=reads.team_get),
-        "team members": CLIHandler(fn=reads.team_members),
         "issue list": CLIHandler(fn=reads.issue_list),
-        "issue get": CLIHandler(fn=reads.issue_get),
+        "issue query": CLIHandler(fn=reads.issue_query),
+        "issue view": CLIHandler(fn=reads.issue_view),
         "issue create": CLIHandler(fn=create, write=True),
         "issue update": CLIHandler(fn=update, write=True),
-        "issue assign": CLIHandler(fn=assign, write=True),
-        "issue transition": CLIHandler(fn=transition, write=True),
-        "issue set-priority": CLIHandler(fn=set_priority, write=True),
-        "issue set-project": CLIHandler(fn=set_project, write=True),
+        "issue comment list": CLIHandler(fn=reads.comment_list),
+        "issue comment add": CLIHandler(fn=comment_add, write=True),
+        "issue comment update": CLIHandler(fn=comment_update, write=True),
         "issue relation add": CLIHandler(fn=relation.add, write=True),
         "issue relation list": CLIHandler(fn=relation.list_relations),
         "issue relation delete": CLIHandler(
             fn=relation.delete_relation, write=True
         ),
-        "issue add-label": CLIHandler(fn=add_label, write=True),
-        "issue remove-label": CLIHandler(fn=remove_label, write=True),
         "project list": CLIHandler(fn=reads.project_list),
-        "project get": CLIHandler(fn=reads.project_get),
+        "project view": CLIHandler(fn=reads.project_view),
         "cycle list": CLIHandler(fn=reads.cycle_list),
-        "cycle current": CLIHandler(fn=reads.cycle_current),
-        "cycle get": CLIHandler(fn=reads.cycle_get),
-        "label list": CLIHandler(fn=reads.label_list),
-        "comment list": CLIHandler(fn=reads.comment_list),
-        "comment add": CLIHandler(fn=comment_add, write=True),
-        "comment update": CLIHandler(fn=comment_update, write=True),
-        "user list": CLIHandler(fn=reads.user_list),
-        "user get": CLIHandler(fn=reads.user_get),
+        "cycle view": CLIHandler(fn=reads.cycle_view),
         "document list": CLIHandler(fn=reads.document_list),
-        "document get": CLIHandler(fn=reads.document_get),
-        "search": CLIHandler(fn=reads.search),
+        "document view": CLIHandler(fn=reads.document_view),
+        "label list": CLIHandler(fn=reads.label_list),
+        "team list": CLIHandler(fn=reads.team_list),
+        "team members": CLIHandler(fn=reads.team_members),
+        "team states": CLIHandler(fn=reads.team_states),
+        "user list": CLIHandler(fn=reads.user_list),
     },
     config_model=LinearConfig,
     accessor=LinearAccessor,

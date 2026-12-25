@@ -17,6 +17,7 @@ from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
 from functools import partial
 from typing import Any, TypedDict, cast
+from urllib.parse import urlencode
 
 import aiohttp
 
@@ -81,13 +82,19 @@ class SlackApiError(ApiError):
             payload.
         slack_error (str): Slack's ``error`` code (``not_in_channel``),
             '' when the reply carried none.
+        payload (dict | None): the response for ``slack api``.
     """
 
     def __init__(
-        self, message: str, status: int | None = None, slack_error: str = ""
+        self,
+        message: str,
+        status: int | None = None,
+        slack_error: str = "",
+        payload: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message, status)
         self.slack_error = slack_error
+        self.payload = payload
 
 
 def _format_slack_error_message(method: str, data: SlackResponse) -> str:
@@ -113,6 +120,7 @@ def _error_of(
             _format_slack_error_message(method, cast(SlackResponse, data)),
             resp.status,
             str(data.get("error", "unknown_error")),
+            payload=data,
         )
     return SlackApiError(
         f"Slack API error ({method}): HTTP {resp.status}", resp.status
@@ -125,6 +133,7 @@ def _checked(method: str, data: Any) -> dict[str, Any]:
         raise SlackApiError(
             _format_slack_error_message(method, cast(SlackResponse, payload)),
             slack_error=str(payload.get("error", "unknown_error")),
+            payload=payload,
         )
     return payload
 
@@ -155,15 +164,22 @@ async def _request(
     endpoint: str,
     params: dict[str, Any] | None = None,
     body: dict[str, Any] | None = None,
+    *,
+    form: bool = False,
 ) -> dict[str, Any]:
+    headers = slack_headers(accessor.config, endpoint)
+    if form:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+
     async def send(read: ReadMode) -> Any:
         return await api_request(
             "GET" if body is None else "POST",
             f"{accessor.config.base_url.rstrip('/')}/{endpoint}",
             error_of=partial(_error_of, method=endpoint),
-            headers=slack_headers(accessor.config, endpoint),
+            headers=headers,
             params=params,
-            json_body=body,
+            json_body=None if form else body,
+            data=urlencode(body or {}) if form else None,
             read=read,
             session=accessor.pool,
         )
@@ -190,8 +206,10 @@ async def slack_post(
     accessor: SlackAccessor,
     method: str,
     body: dict[str, Any] | None = None,
+    *,
+    form: bool = False,
 ) -> dict[str, Any]:
-    return await _request(accessor, method, body=body or {})
+    return await _request(accessor, method, body=body or {}, form=form)
 
 
 async def download_file(

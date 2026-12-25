@@ -20,6 +20,8 @@
 import type { LinearAccessor } from '../../../../../accessor/linear.ts'
 import {
   RelationType,
+  checkIssueScope,
+  filteredTeams,
   getRelationIssue,
   issueRelationCreate,
   issueRelationDelete,
@@ -91,6 +93,8 @@ export async function add(
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const [source, kind, target] = relationOperands(texts)
+  await checkIssueScope(accessor, source)
+  await checkIssueScope(accessor, target)
   const issue = await getRelationIssue(accessor.transport, source)
   const related = await getRelationIssue(accessor.transport, target)
   const relation = await issueRelationCreate(
@@ -108,13 +112,19 @@ export async function listRelations(
 ): Promise<CommandFnResult> {
   const [reference] = texts
   if (texts.length !== 1 || reference === undefined) throw new Error('expected ISSUE')
-  const issue = await getRelationIssue(accessor.transport, prepareReference(reference))
+  const key = prepareReference(reference)
+  await checkIssueScope(accessor, key)
+  const issue = await getRelationIssue(accessor.transport, key)
   const outgoing = await listIssueRelations(accessor.transport, issue.id)
   const incoming = await listIssueRelations(accessor.transport, issue.id, true)
-  return [
-    jsonBytes([...outgoing, ...incoming].map((row) => normalizeRelation(row, issue.id))),
-    new IOResult(),
-  ]
+  let rows = [...outgoing, ...incoming]
+  if (accessor.teamIds?.length) {
+    const keys = new Set((await filteredTeams(accessor)).map((team) => team.key))
+    rows = rows.filter((row) =>
+      [row.issue, row.relatedIssue].every((item) => keys.has(item.identifier.split('-')[0])),
+    )
+  }
+  return [jsonBytes(rows.map((row) => normalizeRelation(row, issue.id))), new IOResult()]
 }
 
 export async function deleteRelation(
@@ -124,6 +134,8 @@ export async function deleteRelation(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const [source, kind, target] = relationOperands(texts)
+  await checkIssueScope(accessor, source)
+  await checkIssueScope(accessor, target)
   const issue = await getRelationIssue(accessor.transport, source)
   const related = await getRelationIssue(accessor.transport, target)
   const payload = relationInput(kind, issue.id, related.id)

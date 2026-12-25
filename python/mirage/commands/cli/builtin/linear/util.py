@@ -17,15 +17,16 @@ from contextlib import aclosing
 from typing import Any, cast
 
 from mirage.accessor.linear import LinearAccessor
-from mirage.commands.cli.operand import first_text
+from mirage.commands.cli.builtin.linear.issue.relation import prepare_reference
+from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.linear.client import (
     IssueFields,
-    get_issue,
+    check_issue_scope,
+    filtered_teams,
     get_viewer,
     list_team_labels,
     list_team_members,
-    list_teams,
     resolve_issue_id,
     resolve_user_id,
     team_project_pages,
@@ -47,8 +48,11 @@ async def resolve_issue(accessor: LinearAccessor, token: str) -> str:
     Returns:
         str: the issue's ID.
     """
+    if "/" in token:
+        token = prepare_reference(token)
+    await check_issue_scope(accessor, token)
     if ISSUE_KEY_RE.match(token):
-        return await resolve_issue_id(accessor, issue_key=token)
+        return await resolve_issue_id(accessor, issue_key=token.upper())
     return token
 
 
@@ -68,7 +72,7 @@ async def resolve_state_id(
     Returns:
         str: the state's ID.
     """
-    teams = await list_teams(accessor)
+    teams = await filtered_teams(accessor)
     for team in teams:
         if team.get("id") != team_id:
             continue
@@ -80,42 +84,13 @@ async def resolve_state_id(
     raise enoent(state_name)
 
 
-async def team_id_of(accessor: LinearAccessor, issue_id: str) -> str:
-    """The team an issue is on.
-
-    Args:
-        accessor (LinearAccessor): the install's Linear handle.
-        issue_id (str): the issue's ID.
-    """
-    issue = await get_issue(accessor, issue_id)
-    return cast(str, (issue.get("team") or {}).get("id") or "")
-
-
 async def resolve_label_id(
-    accessor: LinearAccessor,
-    team_id: str,
-    label_id: str | None,
-    label_name: str | None,
+    accessor: LinearAccessor, team_id: str, name: str
 ) -> str:
-    """Resolve a label from its ID or its display name.
-
-    Args:
-        accessor (LinearAccessor): the install's Linear handle.
-        team_id (str): the issue's team, scoping the name lookup.
-        label_id (str | None): label ID, taken verbatim.
-        label_name (str | None): label name, looked up on the team.
-
-    Returns:
-        str: the label's ID.
-    """
-    if label_id:
-        return label_id
-    if not label_name:
-        raise ValueError("--label or --label-name is required")
     for label in await list_team_labels(accessor, team_id):
-        if label.get("name") == label_name:
+        if name in (label.get("id"), label.get("name")):
             return cast(str, label["id"])
-    raise enoent(label_name)
+    raise enoent(name)
 
 
 async def all_users(accessor: LinearAccessor) -> list[dict[str, Any]]:
@@ -125,7 +100,7 @@ async def all_users(accessor: LinearAccessor) -> list[dict[str, Any]]:
         accessor (LinearAccessor): the install's Linear handle.
     """
     users: dict[str, dict[str, Any]] = {}
-    for team in await list_teams(accessor):
+    for team in await filtered_teams(accessor):
         for user in await list_team_members(accessor, team["id"]):
             users.setdefault(user["id"], user)
     return list(users.values())
@@ -138,7 +113,7 @@ async def find_user(accessor: LinearAccessor, who: str) -> dict[str, Any]:
         accessor (LinearAccessor): the install's Linear handle.
         who (str): what names the user, in any case.
     """
-    if who == "me":
+    if who in ("me", "@me"):
         return await get_viewer(accessor)
     for user in await all_users(accessor):
         names = (user.get(k) for k in ("email", "name", "displayName", "id"))
@@ -150,7 +125,7 @@ async def find_user(accessor: LinearAccessor, who: str) -> dict[str, Any]:
 async def _assignee_id(accessor: LinearAccessor, who: str) -> str:
     if UUID_RE.match(who):
         return who
-    if "@" in who:
+    if "@" in who and who != "@me":
         return await resolve_user_id(accessor, assignee_email=who)
     return cast(str, (await find_user(accessor, who))["id"])
 
@@ -169,17 +144,29 @@ async def issue_fields(
     assignee = fl.as_str("assignee")
     if assignee:
         fields["assigneeId"] = await _assignee_id(accessor, assignee)
-    priority = fl.as_int("priority")
+    priority = fl.as_str("priority")
     if priority is not None:
-        fields["priority"] = priority
+        names = ("none", "urgent", "high", "medium", "low")
+        if priority in ("0", "1", "2", "3", "4"):
+            fields["priority"] = int(priority)
+        elif priority.lower() in names:
+            fields["priority"] = names.index(priority.lower())
+        else:
+            raise ValueError(
+                "priority must be none, urgent, high, medium, low or 0-4"
+            )
+    project = fl.as_str("project")
+    if project:
+        fields["projectId"] = await resolve_project_id(
+            accessor, team_id, project
+        )
     state = fl.as_str("state")
     if state:
         fields["stateId"] = await resolve_state_id(accessor, team_id, state)
     labels = fl.as_list("label")
     if labels:
         fields["labelIds"] = [
-            await resolve_label_id(accessor, team_id, None, name)
-            for name in labels
+            await resolve_label_id(accessor, team_id, name) for name in labels
         ]
     due_date = fl.as_str("due_date")
     if due_date:
@@ -190,57 +177,28 @@ async def issue_fields(
     return fields
 
 
-async def issue_labels(
-    accessor: LinearAccessor, texts: list[str], fl: FlagView
-) -> tuple[str, list[str], str]:
-    """Resolve what add-label and remove-label act on.
-
-    Args:
-        accessor (LinearAccessor): the install's Linear handle.
-        texts (list[str]): the leaf's operands, the issue first.
-        fl (FlagView): the leaf's flags, naming the label.
-
-    Returns:
-        tuple[str, list[str], str]: the issue's ID, its label IDs and
-        the ID of the label the line names.
-    """
-    issue_id = await resolve_issue(accessor, first_text(texts, "issue key"))
-    issue = await get_issue(accessor, issue_id)
-    team_id = (issue.get("team") or {}).get("id") or ""
-    label_id = await resolve_label_id(
-        accessor, team_id, fl.as_str("label"), fl.as_str("label_name")
-    )
-    nodes = issue.get("labels", {}).get("nodes", [])
-    return issue_id, [n["id"] for n in nodes], label_id
-
-
 async def resolve_project_id(
-    accessor: LinearAccessor,
-    team_id: str,
-    project_id: str | None,
-    project_name: str | None,
+    accessor: LinearAccessor, team_id: str, name: str
 ) -> str:
-    """Resolve a project from its ID or its display name.
-
-    Args:
-        accessor (LinearAccessor): the install's Linear handle.
-        team_id (str): the issue's team, scoping the name lookup.
-        project_id (str | None): project ID, taken verbatim.
-        project_name (str | None): project name, looked up on the team.
-
-    Returns:
-        str: the project's ID.
-    """
-    if project_id:
-        return project_id
-    if not project_name:
-        raise ValueError("--project or --project-name is required")
     async with aclosing(team_project_pages(accessor, team_id)) as pages:
         async for projects in pages:
             for project in projects:
-                if project.get("name") == project_name:
+                if name in (project.get("id"), project.get("name")):
                     return cast(str, project["id"])
-    raise enoent(project_name)
+    raise enoent(name)
+
+
+async def markdown_input(fl: FlagView, ctx: Context, field: str) -> str | None:
+    text = fl.as_str(field)
+    file = fl.as_path(field + "_file")
+    if file is not None:
+        if text is not None:
+            raise ValueError(f"choose either --{field} or --{field}-file")
+        if file.raw_path != "-":
+            if ctx.vfs is None:
+                raise RuntimeError("no workspace files")
+            return (await ctx.vfs.read(file)).decode().rstrip("\n")
+    return text if text is not None else await piped_text(ctx.stdin)
 
 
 async def piped_text(stdin: ByteSource | None) -> str | None:
@@ -261,41 +219,7 @@ async def piped_text(stdin: ByteSource | None) -> str | None:
     return text or None
 
 
-async def text_or_stdin(
-    inline_text: str | None,
-    stdin: ByteSource | None,
-    error_message: str,
-) -> str:
-    """Resolve free text from a flag with a stdin fallback.
-
-    Args:
-        inline_text (str | None): text given inline on the command line.
-        stdin (ByteSource | None): piped input.
-        error_message (str): raised when neither source provides text.
-
-    Returns:
-        str: the resolved text.
-    """
-    if inline_text:
-        return inline_text
-    text = await piped_text(stdin)
-    if text is None:
-        raise ValueError(error_message)
-    return text
-
-
-async def description_of(
-    inline_text: str | None, stdin: ByteSource | None
-) -> str | None:
-    """An issue's new description, or None to leave it as it is.
-
-    The flag is the text as given, so ``--description ''`` clears it;
-    stdin is read only when the flag is absent.
-
-    Args:
-        inline_text (str | None): the ``--description`` flag.
-        stdin (ByteSource | None): the line's stdin.
-    """
-    if inline_text is not None:
-        return inline_text
-    return await piped_text(stdin)
+def confirmation(message: str, record: dict[str, Any]) -> bytes:
+    url = record.get("url")
+    link = f"{url}\n" if url else ""
+    return f"✓ {message}\n{link}".encode()

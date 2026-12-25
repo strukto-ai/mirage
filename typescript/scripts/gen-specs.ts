@@ -241,8 +241,15 @@ function serializeArgument(argument: Argument): Record<string, unknown> {
 }
 
 function specFields(spec: CommandSpec): Record<string, unknown> {
+  const fields = snakeFields(spec)
+  if ('topics' in spec && 'groupOptions' in spec) {
+    fields.topics = (spec.topics as readonly CommandSpec[]).map((topic) =>
+      prune(specFields(topic), defaultsOf(topic)),
+    )
+    fields.group_options = (spec.groupOptions as readonly Argument[]).map(serializeArgument)
+  }
   return {
-    ...snakeFields(spec),
+    ...fields,
     ignore_tokens: [...spec.ignoreTokens].sort(compareCodePoints),
     // Parsing and help preserve order within the option/positional partitions.
     arguments: [...spec.arguments]

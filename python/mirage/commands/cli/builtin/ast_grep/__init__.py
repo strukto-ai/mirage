@@ -57,6 +57,7 @@ from mirage.commands.cli.builtin.ast_grep.engine import (
     Reply,
     process,
 )
+from mirage.commands.cli.constants import CLAP_VERSION_OPTION
 from mirage.commands.cli.refusal import clap_conflict, clap_missing
 from mirage.commands.cli.types import (
     CLI,
@@ -1484,6 +1485,7 @@ AST_GREP = CLI(
     vfs_only=True,
     spec=DefaultCommandRoot(
         name="ast-grep",
+        arguments=(CLAP_VERSION_OPTION,),
         description="Search and rewrite source code by syntax",
         usage_style=UsageStyle.CLAP,
         triggers=("pattern", "kind"),

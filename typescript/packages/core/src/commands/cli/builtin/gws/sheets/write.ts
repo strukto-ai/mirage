@@ -12,13 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { FlagView } from '../../../../spec/flag_view.ts'
-import type { GoogleApiAccessor } from '../../../../../accessor/google_api.ts'
-import { updateValues } from '../../../../../core/gsheets/write.ts'
-import { IOResult } from '../../../../../io/types.ts'
-import type { CommandFnResult, Context } from '../../../../config.ts'
-import type { JsonValue, PathSpec } from '../../../../../types.ts'
-import { compactJsonBytes } from '../../../../../core/render/json.ts'
+import type { FlagView } from '../../../../spec/flag_view.ts'
+import type { JsonValue } from '../../../../../types.ts'
 
 // Read the 2D values payload: --json-values wins over --values.
 export function valuesFromFlags(fl: FlagView): JsonValue {
@@ -36,20 +31,4 @@ export function valuesFromFlags(fl: FlagView): JsonValue {
     return [valuesCsv.split(',')]
   }
   throw new Error('--values or --json-values is required')
-}
-
-export async function write(
-  accessor: GoogleApiAccessor,
-  _paths: PathSpec[],
-  _texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
-  const fl = new FlagView(ctx.flags, ctx.spec)
-  const result = await updateValues(
-    accessor.tokenManager,
-    fl.asStr('spreadsheet', ''),
-    fl.asStr('range', ''),
-    valuesFromFlags(fl),
-  )
-  return [compactJsonBytes(result), new IOResult()]
 }
