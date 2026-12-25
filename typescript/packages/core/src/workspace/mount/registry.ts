@@ -207,6 +207,8 @@ export class MountRegistry {
   // What starts judging the process's connections, which the host sets: a
   // profile can narrow a workspace that limits nothing itself.
   private watch: (() => void) | null = null
+  /** Refuses a session's `network` setting its host could not hold. */
+  checkNetwork: ((setting: NetworkSetting | null) => void) | null = null
   // Command admission policies. Policies itself is a bare mechanism;
   // the registry hands it the POSIX mount-root rule (mount-root semantics
   // are mount semantics) and the document's deny rules, then user
@@ -316,6 +318,7 @@ export class MountRegistry {
     const key = JSON.stringify([layer, routes])
     let held = this.narrowed.get(key)
     if (held?.[0] !== this.network) {
+      this.checkNetwork?.(setting)
       held = [this.network, narrowed(this.network, setting ?? true)]
       this.narrowed.set(key, held)
       this.watch?.()

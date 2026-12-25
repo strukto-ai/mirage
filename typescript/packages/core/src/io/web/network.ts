@@ -75,8 +75,8 @@ function namesAddress(entry: string): boolean {
  * each connection's address. An allowed address lets only a request made
  * to that address, so it stays.
  */
-export function refuseUnseenAddresses(setting: NetworkSetting | undefined): void {
-  if (typeof setting !== 'object') return
+export function refuseUnseenAddresses(setting: NetworkSetting | null | undefined): void {
+  if (typeof setting !== 'object' || setting === null) return
   const unseen = (setting.denied_domains ?? []).filter(namesAddress)
   if (unseen.length > 0) {
     throw new Error(
@@ -163,7 +163,7 @@ export function judgeSocket(host: string, port: number): void {
 }
 
 /** `input` routed where the bound rule sends it; fails as fetch does when the rule refuses it. */
-function judged(input: RequestInfo | URL): RequestInfo | URL {
+export function judged(input: RequestInfo | URL): RequestInfo | URL {
   let to: RequestInfo | URL
   try {
     to = routed(input)
@@ -213,40 +213,81 @@ function nextHop(
   }
 }
 
+/** What a request asks fetch to make of a redirect. */
+export function redirectOf(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+): RequestRedirect {
+  return init?.redirect ?? (input instanceof Request ? input.redirect : 'follow')
+}
+
+/**
+ * `input` sent through `send`, a redirect it asks to follow taken hop by hop
+ * so that each hop is sent as the first. A page cannot see where a redirect
+ * goes, so there a request that asks to follow one fails as fetch does.
+ */
+export async function followed(
+  send: typeof fetch,
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+): Promise<Response> {
+  if (redirectOf(input, init) !== 'follow') return send(input, init)
+  let request: RequestInfo | URL = input
+  let options: RequestInit = { ...init, redirect: 'manual' }
+  for (let hop = 0; ; hop++) {
+    const response = await send(request, options)
+    if (response.type === 'opaqueredirect') throw new TypeError('Failed to fetch')
+    const location = response.headers.get('location')
+    if (!REDIRECTS.has(response.status) || location === null) return response
+    const from = targetOf(request)
+    const to = new URL(location, from)
+    const next = hop < MAX_REDIRECTS ? nextHop(request, options, response.status, from, to) : null
+    if (next === null) throw new TypeError('Failed to fetch')
+    await response.body?.cancel()
+    request = to
+    options = next
+  }
+}
+
+/**
+ * Put `judging` in place of the host's fetch, with what the host hangs on
+ * it. Bun hangs `preconnect` there, a hint that opens a connection ahead of
+ * its request, before anything could judge it: it does nothing unless `free`
+ * says that nothing would.
+ */
+export function replaceFetch(judging: typeof fetch, free: () => boolean): void {
+  const own = globalThis.fetch as typeof fetch & { preconnect?: (...args: unknown[]) => void }
+  const { preconnect } = own
+  const hint =
+    preconnect === undefined
+      ? {}
+      : {
+          preconnect: (...args: unknown[]) => {
+            if (free()) preconnect(...args)
+          },
+        }
+  globalThis.fetch = Object.assign(judging, own, hint)
+}
+
 /**
  * Start judging every request the host makes, once: fetch and WebSocket ask
  * every live workspace's rule by host name, since a page or an edge isolate
  * resolves no address and cannot tell one task's binding from another's, so
  * the strictest rule wins. Under a rule fetch follows a redirect hop by
- * hop, each hop routed and judged as the first. A page cannot see where a
- * redirect goes, so there a request that asked to follow fails as fetch
- * does. Called as the first workspace with a rule is built. Mirrors
- * Python's `watch_network`.
+ * hop, each hop routed and judged as the first (`followed`). Called as the
+ * first workspace with a rule is built. Mirrors Python's `watch_network`.
  */
 export function watchNetwork(): void {
   if (watching) return
   watching = true
   const send = globalThis.fetch.bind(globalThis)
-  globalThis.fetch = async (input, init) => {
-    if (networkBound() === null) return send(input, init)
-    const redirect = init?.redirect ?? (input instanceof Request ? input.redirect : 'follow')
-    if (redirect !== 'follow') return send(judged(input), init)
-    let request: RequestInfo | URL = input
-    let options: RequestInit = { ...init, redirect: 'manual' }
-    for (let hop = 0; ; hop++) {
-      const response = await send(judged(request), options)
-      if (response.type === 'opaqueredirect') throw new TypeError('Failed to fetch')
-      const location = response.headers.get('location')
-      if (!REDIRECTS.has(response.status) || location === null) return response
-      const from = targetOf(request)
-      const to = new URL(location, from)
-      const next = hop < MAX_REDIRECTS ? nextHop(request, options, response.status, from, to) : null
-      if (next === null) throw new TypeError('Failed to fetch')
-      await response.body?.cancel()
-      request = to
-      options = next
-    }
-  }
+  replaceFetch(
+    (input, init) =>
+      networkBound() === null
+        ? send(input, init)
+        : followed(async (hop, options) => send(judged(hop), options), input, init),
+    () => networkBound() === null,
+  )
   const Socket = globalThis.WebSocket
   globalThis.WebSocket = class extends Socket {
     constructor(url: string | URL, protocols?: string | string[]) {

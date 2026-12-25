@@ -105,11 +105,15 @@ export class Workspace extends CoreWorkspace {
     return build === null ? null : buildVfs(build.name, build.config)
   }
 
+  /** An isolate never sees the address a request reaches. */
+  protected override checkNetwork(setting: Parameters<typeof refuseUnseenAddresses>[0]): void {
+    refuseUnseenAddresses(setting)
+  }
+
   constructor(
     mounts: ConstructorParameters<typeof CoreWorkspace>[0],
     options: WorkspaceOptions = {},
   ) {
-    refuseUnseenAddresses(options.network)
     const machines = options.machines ?? {}
     ;(Array.isArray(machines) ? machines : Object.values(machines)).forEach(refuseOnWorkers)
     super(mounts, options)

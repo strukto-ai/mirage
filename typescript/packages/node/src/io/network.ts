@@ -19,17 +19,26 @@ import {
   networkLets,
   networkRoute,
 } from '@struktoai/mirage-core/io/network'
+import { watchNetwork as watchRequests } from '@struktoai/mirage-core/io/web/network'
 import { Policies } from '@struktoai/mirage-core/policy/policies'
 import { AsyncResource } from 'node:async_hooks'
 import dns, { type LookupAddress, type LookupOptions } from 'node:dns'
 import net from 'node:net'
 import { constants } from 'node:os'
-import { Agent, getGlobalDispatcher, setGlobalDispatcher } from 'undici'
+import { Agent, getGlobalDispatcher, setGlobalDispatcher } from 'undici/index.js'
 
 type Found = string | LookupAddress[]
 type LookupDone = (err: NodeJS.ErrnoException | null, address: Found, family?: number) => void
 type Lookup = (hostname: string, options: LookupOptions, callback: LookupDone) => void
 export type ConnectOptions = net.TcpSocketConnectOpts & { path?: string }
+
+/**
+ * Whether this is Bun, whose fetch and WebSocket open their connections past
+ * sockets and dispatchers: what they send is judged as a page's is, by host
+ * name. Bun also answers the bare name `undici` with a stub that has no
+ * dispatchers, so the package is imported by its file.
+ */
+export const BUN = process.versions.bun !== undefined
 
 const connect = Reflect.get(net.Socket.prototype, 'connect') as (
   this: net.Socket,
@@ -191,4 +200,5 @@ export function watchNetwork(): void {
       return rulePool(key).dispatch(options, handler)
     }),
   )
+  if (BUN) watchRequests()
 }

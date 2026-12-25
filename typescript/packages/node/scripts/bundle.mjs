@@ -156,7 +156,7 @@ const { deferred: coreDeferredSet, stratumMask: coreStratumMask } = analyzeCoreG
 
 function isExternalSideEffect(spec) {
   // Importing undici initializes a process-wide global dispatcher.
-  if (spec === 'undici') return true
+  if (spec === 'undici/index.js') return true
   if (!spec.startsWith('@struktoai/mirage-core/')) return false
   return coreDeferredSet.has(resolveCoreExport(spec))
 }

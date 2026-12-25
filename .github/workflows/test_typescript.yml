@@ -304,6 +304,15 @@ jobs:
           MIRAGE_REQUIRE_PACKAGED_DIST: "1"
         run: pnpm --filter @struktoai/mirage-node exec vitest run tests/packaging.test.ts
 
+      # The Bun that OpenCode carries, which runs its plugins.
+      - name: Run the built Node package on Bun
+        if: matrix.typecheck
+        working-directory: typescript
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/bun" bun@1.3.5
+          MIRAGE_BUN="$RUNNER_TEMP/bun/node_modules/.bin/bun" \
+            pnpm --filter @struktoai/mirage-node exec vitest run tests/bun.test.ts
+
       # --no-bail: this is now the only place integ's own
       # `tsc -p tsconfig.check.json` runs, and a bailing recursive run
       # aborts in packages/core before ever reaching ../integ.

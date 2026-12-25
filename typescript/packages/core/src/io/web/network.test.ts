@@ -63,10 +63,17 @@ async function apart(one: Binding, two: Binding): Promise<string> {
 
 // What fetch answers beneath the watcher, which wraps it once.
 let answer: typeof fetch = () => Promise.reject(new Error('no answer'))
+// Where Bun's fetch opened a connection ahead of any request.
+const ahead: string[] = []
 
 describe('the page network watcher', () => {
   beforeAll(() => {
-    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => answer(input, init))
+    const own = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+      answer(input, init)
+    const preconnect = (url: string): void => {
+      ahead.push(url)
+    }
+    vi.stubGlobal('fetch', Object.assign(own, { preconnect }))
     watchNetwork()
   })
 
@@ -147,6 +154,20 @@ describe('the page network watcher', () => {
     ])
   })
 
+  it('opens no connection ahead of a request under a rule', async () => {
+    const preconnect = (url: string): Promise<void> => {
+      ;(Reflect.get(fetch, 'preconnect') as (url: string) => void)(url)
+      return Promise.resolve()
+    }
+    await runWithNetwork(networkRule(false), () => preconnect('https://api.test/'))
+    await runWithNetwork(networkRule({ allowed_domains: ['api.test'] }), () =>
+      preconnect('https://api.test/'),
+    )
+    expect(ahead).toEqual([])
+    await preconnect('https://api.test/')
+    expect(ahead).toEqual(['https://api.test/'])
+  })
+
   it('refuses a rule that denies an address it never sees', () => {
     for (const entry of ['10.0.0.0/8', '169.254.169.254', '10.0.0.1:22', '::1', '[::1]:8080']) {
       expect(() => {
@@ -158,6 +179,7 @@ describe('the page network watcher', () => {
       denied_domains: ['*:22', 'evil.test', '*.evil.test:443'],
     })
     refuseUnseenAddresses(false)
+    refuseUnseenAddresses(null)
     refuseUnseenAddresses(undefined)
   })
 

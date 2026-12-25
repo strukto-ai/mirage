@@ -113,6 +113,7 @@
     "_routed": "TypeScript's twin (routed) lives in core's io/web/network, the fetch gateway the browser and edge runtimes share; Python routes sockets in io/network itself."
    },
    "typescript_only": {
+    "BUN": "Bun's own fetch and WebSocket open connections past node's sockets, so they are judged by host name there; Python opens every connection through its socket module.",
     "Found": "Node watches a connection by wrapping net.Socket.prototype.connect and its lookup, with one fetch pool per rule; the browser by wrapping fetch and WebSocket. Python's audit hook needs none of these.",
     "Lookup": "Node watches a connection by wrapping net.Socket.prototype.connect and its lookup, with one fetch pool per rule; the browser by wrapping fetch and WebSocket. Python's audit hook needs none of these.",
     "LookupDone": "Node watches a connection by wrapping net.Socket.prototype.connect and its lookup, with one fetch pool per rule; the browser by wrapping fetch and WebSocket. Python's audit hook needs none of these.",

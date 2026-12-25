@@ -105,8 +105,9 @@ network:
 - Programs on a [machine](/home/setup/machine/overview) connect under the
   machine's own network. A `host` machine refuses to run while `network`
   limits anything.
-- In a browser or on an edge runtime, only host names are checked, and a
-  `denied_domains` address or range is refused. Deny host names there.
+- In a browser, on an edge runtime or on Bun, only host names are checked, and
+  a `denied_domains` address or range is refused, in a profile's `network` too.
+  Deny host names there.
 
 ## System time
 

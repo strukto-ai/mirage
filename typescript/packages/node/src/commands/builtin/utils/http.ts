@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { registerHostFetch } from '@struktoai/mirage-core/commands/builtin/utils/http'
-import { Agent, type Dispatcher, fetch as undiciFetch, getGlobalDispatcher } from 'undici'
+import { Agent, type Dispatcher, fetch as undiciFetch, getGlobalDispatcher } from 'undici/index.js'
 import { poolOwner, rulePool } from '../../../io/network.ts'
 
 // curl's -k. Node's fetch takes an undici dispatcher, and an agent built with

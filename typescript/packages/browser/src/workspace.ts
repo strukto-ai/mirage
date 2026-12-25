@@ -37,8 +37,12 @@ export class Workspace extends CoreWorkspace {
     return new MachineName('browser', host === '' ? 'page' : host)
   }
 
+  /** A page never sees the address a request reaches. */
+  protected override checkNetwork(setting: Parameters<typeof refuseUnseenAddresses>[0]): void {
+    refuseUnseenAddresses(setting)
+  }
+
   constructor(...args: ConstructorParameters<typeof CoreWorkspace>) {
-    refuseUnseenAddresses(args[1]?.network)
     super(...args)
     this.registry.setNetworkWatch(watchNetwork)
     if (this.registry.network !== null) watchNetwork()
