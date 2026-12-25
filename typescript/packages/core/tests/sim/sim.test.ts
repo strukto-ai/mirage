@@ -376,7 +376,7 @@ describe('the checks', () => {
   })
 
   it('name a module loaded on first use as a reason to be stuck', async () => {
-    const loads = simulate(0, () => import('../fixtures/growing.ts'))
+    const loads = simulate(0, () => import('../fixtures/never_loads.ts'))
     await expect(loads).rejects.toThrow('a module loaded on first use')
   })
 
