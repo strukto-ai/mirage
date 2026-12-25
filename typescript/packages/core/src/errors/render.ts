@@ -179,9 +179,9 @@ const VETS_EMPTY_NAMES: ReadonlySet<string> = new Set(['du', 'wc'])
 // entry, no template for the step, or standard input, whose `-` line is the
 // one a command prints when it closes a stdin it could not read.
 function stepWording(cmdName: string, label: string, code: string | undefined): string | null {
+  if (cmdName === 'fmt' && (code === 'EISDIR' || code === 'EBADF')) return 'read error'
   const wording = FAILURE_WORDING.get(cmdName)
   if (wording === undefined || (label === '-' && !WORDS_DASH.has(cmdName))) return null
-  if (cmdName === 'fmt' && code === 'EISDIR') return 'read error'
   return code !== undefined && READ_FAILURES.has(code) ? wording[1] : wording[0]
 }
 

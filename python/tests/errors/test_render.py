@@ -97,6 +97,11 @@ def test_each_command_names_its_own_failed_step(cmd, operand, make, step):
     assert line == f"{cmd}: {step}: {exc.strerror}\n"
 
 
+@pytest.mark.parametrize("make", [eisdir, ebadf])
+def test_fmt_reports_unreadable_stdin_without_naming_it(make):
+    assert fs_error_line("fmt", "-", make("-")) == "fmt: read error\n"
+
+
 @pytest.mark.parametrize("cmd", ["wc", "du"])
 def test_wc_and_du_vet_the_empty_name(cmd):
     assert fs_error_line(cmd, "", enoent("")) == (

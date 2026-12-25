@@ -83,6 +83,10 @@ describe('fsErrorLine', () => {
     expect(fsErrorLine(cmd, operand, err)).toBe(`${cmd}: ${step}: ${String(fsStrerror(err))}\n`)
   })
 
+  it.each([eisdir, ebadf])('fmt reports unreadable stdin without naming it (%#)', (make) => {
+    expect(fsErrorLine('fmt', '-', make('-'))).toBe('fmt: read error\n')
+  })
+
   it.each(['wc', 'du'])('%s vets the empty name', (cmd) => {
     expect(fsErrorLine(cmd, '', enoent(''))).toBe(`${cmd}: invalid zero-length file name\n`)
   })

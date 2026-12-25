@@ -226,11 +226,13 @@ def _step_wording(cmd_name: str, label: str, exc: BaseException) -> str | None:
         label (str): The operand as reported.
         exc (BaseException): The filesystem error.
     """
+    if cmd_name == "fmt" and isinstance(
+        exc, (IsADirectoryError, BadDescriptorError)
+    ):
+        return "read error"
     wording = FAILURE_WORDING.get(cmd_name)
     if wording is None or (label == "-" and cmd_name not in _WORDS_DASH):
         return None
-    if cmd_name == "fmt" and isinstance(exc, IsADirectoryError):
-        return "read error"
     return wording[1] if isinstance(exc, READ_FAILURES) else wording[0]
 
 
