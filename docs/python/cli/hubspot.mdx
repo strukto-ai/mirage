@@ -35,25 +35,61 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `hubspot` install
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Commands**
+    **Available commands**
 
-    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
+    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
 
-    hubspot (6): objects properties pipelines associations owners activities
+    **`hubspot`**
+
+    ```text
+    Read and change HubSpot CRM records
+
+    Usage: hubspot [OPTIONS] <COMMAND>
+
+    Commands:
+      objects       CRM records
+      properties    The properties of an object type
+      pipelines     Deal and ticket pipelines
+      associations  Links between records
+      owners        Users who can own records
+      activities    Calls, emails, notes, meetings and tasks
+
+    Options:
+      -V, --version  Print version
+      -h, --help     Show this help and exit
+    ```
   </Tab>
   <Tab title="Raw">
-    ```markdown
+    ````markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Commands
+    # Available commands
 
-    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
+    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
 
-    hubspot (6): objects properties pipelines associations owners activities
+    ## `hubspot`
+
+    ```text
+    Read and change HubSpot CRM records
+
+    Usage: hubspot [OPTIONS] <COMMAND>
+
+    Commands:
+      objects       CRM records
+      properties    The properties of an object type
+      pipelines     Deal and ticket pipelines
+      associations  Links between records
+      owners        Users who can own records
+      activities    Calls, emails, notes, meetings and tasks
+
+    Options:
+      -V, --version  Print version
+      -h, --help     Show this help and exit
     ```
+    ````
   </Tab>
 </Tabs>
 </div>

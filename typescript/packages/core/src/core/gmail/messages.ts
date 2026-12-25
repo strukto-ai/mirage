@@ -104,16 +104,15 @@ export function base64UrlDecodeToBytes(input: string): Uint8Array {
 
 const DECODER = new TextDecoder('utf-8', { fatal: false })
 
-export function decodeBody(payload: GmailPayload | undefined): string {
-  if (payload === undefined) return ''
-  if (payload.mimeType === 'text/plain') {
-    const data = payload.body?.data ?? ''
-    if (data !== '') {
-      return DECODER.decode(base64UrlDecodeToBytes(data))
-    }
-  }
+/** Find the first body of this type outside any attached MIME subtree. */
+export function decodeBody(payload: GmailPayload | undefined, mimeType = 'text/plain'): string {
+  if (!payload || payload.filename || payload.body?.attachmentId) return ''
+  const disposition = extractHeader(payload.headers, 'Content-Disposition')
+  if (disposition.split(';', 1)[0]?.trim().toLowerCase() === 'attachment') return ''
+  const data = payload.body?.data
+  if (payload.mimeType === mimeType && data) return DECODER.decode(base64UrlDecodeToBytes(data))
   for (const part of payload.parts ?? []) {
-    const text = decodeBody(part)
+    const text = decodeBody(part, mimeType)
     if (text !== '') return text
   }
   return ''

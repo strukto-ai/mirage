@@ -14,6 +14,7 @@
 
 from collections.abc import Iterator, Sequence
 
+from mirage.commands.cli.commander import commander_parts, help_children
 from mirage.commands.cli.refusal import click_parts
 from mirage.commands.cli.walk import (
     clap_node_usage,
@@ -179,14 +180,14 @@ def cli_page(
     words = " ".join((head, *path))
     rows = subcommand_rows(node)
     listed = listed_node(node, style)
-    if style is UsageStyle.CLICK:
-        usage, operands, options = click_parts(words, listed)
+    if style in (UsageStyle.CLICK, UsageStyle.COMMANDER):
+        parts = click_parts if style is UsageStyle.CLICK else commander_parts
+        usage, operands, options = parts(words, listed)
         synopsis = usage.removeprefix("Usage: ")
     elif style in (
         UsageStyle.ARGPARSE,
         UsageStyle.COBRA,
         UsageStyle.POPPLER,
-        UsageStyle.COMMANDER,
     ):
         usage, operands, options = argparse_parts(words, listed, rows)
         synopsis = usage.removeprefix("usage: ")
@@ -263,7 +264,7 @@ def _subpage(
         node (CommandSpec): the node to descend from.
         rest (str): the name after the node's own, without its hyphen.
     """
-    for child in node.subcommands:
+    for child in help_children(node):
         for word in (child.name, *child.aliases):
             if rest == word:
                 return child, (child.name,)
@@ -338,7 +339,7 @@ def _cli_pages(
         style (UsageStyle): the root's dialect.
     """
     yield cli_page(head, path, node, style)
-    for child in node.subcommands:
+    for child in help_children(node):
         yield from _cli_pages(head, (*path, child.name), child, style)
 
 

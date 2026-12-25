@@ -27,7 +27,9 @@ const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
 const CASES: [string, number, string, string][] = [
+  ['help --json --jsonl', 1, '', 'error: --json and --jsonl are mutually exclusive.\n'],
   ['create /w/t.xlsx', 0, 'Created: /w/t.xlsx\n', ''],
+  ['add /w/t.xlsx /Sheet1', 1, '', 'Error: Either --type or --from must be specified.\n'],
   ['create /w/t.xlsx', 1, '', 'Error: File already exists: /w/t.xlsx. Use --force to overwrite.\n'],
   [
     'set /w/t.xlsx /Sheet1/A1 --prop value=42 --prop type=string',
@@ -257,6 +259,30 @@ describe('office', () => {
             '  -?, -h, --help   Show help and usage information\n\n',
         )
       }
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('shows the relevant usage page before file access', async () => {
+    const ws = new Workspace({ '/w': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      ws.registerCli('docs', OFFICE)
+      for (const [args, error] of [
+        ['', 'Required command was not provided.\n'],
+        ['set', "Required argument missing for command: 'set'.\n".repeat(2)],
+        ['get /w/missing.xlsx --depth many', "invalid int value: 'many' for '--depth'\n"],
+        ['batch /w/missing.xlsx --input', "option '--input' requires an argument\n"],
+        ['create /w/new.xlsx -z', "Unrecognized command or argument '-z'.\n"],
+      ] as const) {
+        const result = await ws.shell(`docs ${args}`)
+        expect(result.exitCode).toBe(1)
+        expect(result.stderrText).toBe(error + '\n')
+        const verb = args.split(' ')[0] ?? ''
+        const page = await ws.shell(`docs ${verb} --help`)
+        expect(result.stdoutText).toBe((verb === 'create' ? '\n' : '') + page.stdoutText)
+      }
+      expect((await ws.shell('test ! -e /w/new.xlsx')).exitCode).toBe(0)
     } finally {
       await ws.close()
     }

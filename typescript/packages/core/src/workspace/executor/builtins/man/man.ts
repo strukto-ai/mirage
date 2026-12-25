@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { commanderParts, helpChildren } from '../../../../commands/cli/commander.ts'
 import { clickParts } from '../../../../commands/cli/refusal.ts'
 import {
   clapNodeUsage,
@@ -142,16 +143,16 @@ export function cliPage(
   let synopsis: string
   let operands: [string, string][]
   let options: [string, string][]
-  if (style === UsageStyle.CLICK) {
-    const [usage, parsedOperands, parsedOptions] = clickParts(words, listed)
+  if (style === UsageStyle.CLICK || style === UsageStyle.COMMANDER) {
+    const parts = style === UsageStyle.CLICK ? clickParts : commanderParts
+    const [usage, parsedOperands, parsedOptions] = parts(words, listed)
     synopsis = usage.replace(/^Usage: /, '')
     operands = parsedOperands
     options = parsedOptions
   } else if (
     style === UsageStyle.ARGPARSE ||
     style === UsageStyle.COBRA ||
-    style === UsageStyle.POPPLER ||
-    style === UsageStyle.COMMANDER
+    style === UsageStyle.POPPLER
   ) {
     const [usage, parsedOperands, parsedOptions] = argparseParts(words, listed, rows)
     synopsis = usage.replace(/^usage: /, '')
@@ -207,7 +208,7 @@ function commandPage(name: string, registry: MountRegistry): ManPage | null {
 
 /** The node a hyphenated rest of a page name spells below `node`. */
 function subpage(node: CommandSpec, rest: string): [CommandSpec, string[]] | null {
-  for (const child of node.subcommands) {
+  for (const child of helpChildren(node)) {
     for (const word of [child.name, ...child.aliases]) {
       if (rest === word) return [child, [child.name]]
       if (rest.startsWith(`${word}-`)) {
@@ -261,7 +262,7 @@ function* cliPages(
   style: UsageStyle,
 ): Generator<ManPage> {
   yield cliPage(head, path, node, style)
-  for (const child of node.subcommands) yield* cliPages(head, [...path, child.name], child, style)
+  for (const child of helpChildren(node)) yield* cliPages(head, [...path, child.name], child, style)
 }
 
 /** Every page of the manual, one per name, sorted by name. */

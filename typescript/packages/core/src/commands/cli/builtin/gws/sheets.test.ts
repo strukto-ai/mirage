@@ -56,6 +56,38 @@ function flags(values: Context['flags']): Context {
   return context({ flags: values })
 }
 
+it('previews ranges and insertions without calling the service', async () => {
+  const cells = vi.spyOn(SheetsClient.prototype, 'readValues').mockResolvedValue(new Uint8Array())
+  const preview = async (leaf: typeof read, given: Context['flags']) => {
+    const result = await leaf(ACCESSOR, [], [], flags({ ...given, dry_run: true }))
+    if (result === null) throw new Error('expected a result tuple')
+    expect(result[1].exitCode).toBe(0)
+    return JSON.parse(await text(result)) as unknown
+  }
+  expect(await preview(read, { spreadsheet: 's', range: 'A1:B2' })).toMatchObject({
+    dry_run: true,
+    method: 'GET',
+    url: 'https://sheets.googleapis.com/v4/spreadsheets/s/values/A1%3AB2',
+    body: null,
+  })
+  expect(await preview(append, { spreadsheet: 's', values: 'x,y' })).toMatchObject({
+    dry_run: true,
+    url: 'https://sheets.googleapis.com/v4/spreadsheets/s/values/A1:append',
+    query_params: [['valueInputOption', 'USER_ENTERED']],
+    body: { values: [['x', 'y']] },
+  })
+  expect(await preview(docsWrite, { document: 'd', text: 'note' })).toMatchObject({
+    dry_run: true,
+    url: 'https://docs.googleapis.com/v1/documents/d:batchUpdate',
+    body: {
+      requests: [{ insertText: { endOfSegmentLocation: { segmentId: '' }, text: 'note' } }],
+    },
+  })
+  expect(cells).not.toHaveBeenCalled()
+  expect(mocks.appendValues).not.toHaveBeenCalled()
+  expect(mocks.appendText).not.toHaveBeenCalled()
+})
+
 it('hands back the values of a read as the API answered', async () => {
   vi.spyOn(SheetsClient.prototype, 'readValues').mockImplementation((id: string, range: string) =>
     Promise.resolve(new TextEncoder().encode(`{"range":"${id}!${range}"}`)),

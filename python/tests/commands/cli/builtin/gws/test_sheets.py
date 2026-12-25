@@ -30,6 +30,47 @@ CONFIG = GoogleConfig(client_id="cid", refresh_token="rt")
 
 
 @pytest.mark.asyncio
+async def test_helper_previews_describe_ranges_and_insertions(monkeypatch):
+    request = AsyncMock()
+    monkeypatch.setattr(SheetsClient, "read_values", request)
+    monkeypatch.setitem(append.__globals__, "append_values", request)
+    monkeypatch.setitem(docs_write.__globals__, "append_text", request)
+    accessor = google_api_accessor(CONFIG)
+
+    async def preview(leaf, **flags):
+        ctx = Context(flags={"dry_run": True, **flags})
+        out, io = await leaf(accessor, [], [], ctx)
+        assert io.exit_code == 0
+        result = json.loads(await materialize(out))
+        assert result["dry_run"] is True
+        return result
+
+    cells = await preview(read, spreadsheet="s", range="A1:B2")
+    assert cells["method"] == "GET"
+    assert (
+        cells["url"]
+        == "https://sheets.googleapis.com/v4/spreadsheets/s/values/A1%3AB2"
+    )
+    assert cells["body"] is None
+    row = await preview(append, spreadsheet="s", values="x,y")
+    assert (
+        row["url"]
+        == "https://sheets.googleapis.com/v4/spreadsheets/s/values/A1:append"
+    )
+    assert row["query_params"] == [["valueInputOption", "USER_ENTERED"]]
+    assert row["body"] == {"values": [["x", "y"]]}
+    doc = await preview(docs_write, document="d", text="note")
+    assert (
+        doc["url"] == "https://docs.googleapis.com/v1/documents/d:batchUpdate"
+    )
+    assert doc["body"]["requests"][0]["insertText"] == {
+        "endOfSegmentLocation": {"segmentId": ""},
+        "text": "note",
+    }
+    request.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_read_hands_back_the_values_as_the_api_answered(monkeypatch):
     accessor = google_api_accessor(CONFIG)
 

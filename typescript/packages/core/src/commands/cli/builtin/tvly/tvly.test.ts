@@ -90,6 +90,27 @@ describe('tvly tree', () => {
     )
   })
 
+  it('lists each research topic and opens the same page by either spelling', async () => {
+    const [code, group, err] = await run('man tvly research', {})
+    expect([code, err]).toEqual([0, ''])
+    expect(group).toContain('tvly research [options] [command]')
+    expect(group).not.toContain('--model')
+    const [status, index, error] = await run('man -k tvly-research-', {})
+    expect([status, error]).toEqual([0, ''])
+    expect(
+      index
+        .trimEnd()
+        .split('\n')
+        .map((row) => row.split(' ')[0]),
+    ).toEqual(['tvly-research-poll', 'tvly-research-run', 'tvly-research-status'])
+    for (const verb of ['run', 'status', 'poll']) {
+      expect(group).toContain(`\n       ${verb} `)
+      const page = await run(`man tvly research ${verb}`, {})
+      expect(page[0]).toBe(0)
+      expect(await run(`man tvly-research-${verb}`, {})).toEqual(page)
+    }
+  })
+
   it('lists every verb in its help', async () => {
     const [code, out] = await run('tvly --help', { api_key: 'tvly-k' })
     expect(code).toBe(0)

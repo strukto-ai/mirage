@@ -1167,12 +1167,12 @@
    ]
   },
   {
-   "id": "a_cli_write_option_counts_when_abbreviated",
+   "id": "a_cli_write_option_requires_its_full_clap_spelling",
    "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "machines": {"monty": {"provider": "in_process", "runtime": "monty"}}, "tools": {"himalaya": {"source": {"cli": "himalaya"}, "config": {"imap_host": "127.0.0.1", "smtp_host": "127.0.0.1", "username": "u", "password": "p"}}}},
    "steps": [
     {"op": "session", "id": "agent", "profile": {"policy": {"pre_command": [{"runtime": "monty", "script": {"language": "python", "source": "def pre_command(ctx):\n    if ctx['write']:\n        return {'kind': 'deny', 'reason': 'read only'}\n"}}]}}},
     {"op": "exec", "session": "agent", "command": "himalaya message read 1 --seen", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "himalaya: Permission denied\n", "decision": "read only", "matched": null}}},
-    {"op": "exec", "session": "agent", "command": "himalaya message read 1 --se", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "himalaya: Permission denied\n", "decision": "read only", "matched": null}}},
+    {"op": "exec", "session": "agent", "command": "himalaya message read 1 --se", "expect": {"value": {"exit_code": 2, "stdout": "", "stderr": "error: unexpected argument '--se' found\n\n  tip: a similar argument exists: '--seen'\n\nUsage: himalaya message read --seen <ID>\n\nFor more information, try '--help'.\n", "decision": null, "matched": null}}},
     {"op": "explain", "session": "agent", "command": "himalaya message read 1", "expect": {"value": {"commands": [{"command": "himalaya", "outcome": "allow"}]}}}
    ]
   },

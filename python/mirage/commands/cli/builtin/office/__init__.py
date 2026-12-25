@@ -18,6 +18,7 @@ from mirage.commands.cli.constants import VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler, HelpCommandRoot
 from mirage.commands.cli.walk import find_child
 from mirage.commands.config import Context
+from mirage.commands.spec.compile import argument_dest
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.io.types import ByteSource, CommandOutput, IOResult
@@ -52,6 +53,10 @@ def _help_rows(title: str, rows: list[tuple[str, str]]) -> str:
     )
 
 
+def _slot(arg: Argument) -> str:
+    return f"<{arg.metavar or argument_dest(arg).lower()}>"
+
+
 def _command_help(name: str, node: CommandSpec) -> str:
     root = bool(node.subcommands)
     description = node.description or ""
@@ -66,9 +71,9 @@ def _command_help(name: str, node: CommandSpec) -> str:
     arguments: list[tuple[str, str]] = []
     options: list[tuple[str, str]] = []
     for arg in node.arguments:
-        label = arg.names[0]
+        label = argument_dest(arg)
         if not label.startswith("-"):
-            slot = f"<{arg.metavar or label.lower()}>"
+            slot = _slot(arg)
             usage.append(f"[{slot}]" if arg.nargs == "?" else slot)
             arguments.append((slot, arg.help or ""))
         elif label != "--version":
@@ -86,7 +91,7 @@ def _command_help(name: str, node: CommandSpec) -> str:
         commands = []
         for child in node.subcommands:
             slots = [
-                f"<{arg.metavar or arg.names[0].lower()}>"
+                _slot(arg)
                 for arg in child.arguments
                 if not arg.names[0].startswith("-")
             ]

@@ -33,25 +33,65 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `gws` installed.
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Commands**
+    **Available commands**
 
-    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
+    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
 
-    gws (8): drive sheets docs slides calendar forms people gmail
+    **`gws`**
+
+    ```text
+    gws — Google Workspace CLI
+
+    Usage: gws [OPTIONS] <COMMAND>
+
+    Commands:
+      drive     Google Drive API commands
+      sheets    Google Sheets API commands
+      docs      Google Docs API commands
+      slides    Google Slides API commands
+      calendar  Google Calendar API commands
+      forms     Google Forms API commands
+      people    Google People API commands
+      gmail     Google Gmail API commands
+
+    Options:
+          --version  Print version
+      -h, --help     Show this help and exit
+    ```
   </Tab>
   <Tab title="Raw">
-    ```markdown
+    ````markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Commands
+    # Available commands
 
-    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
+    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
 
-    gws (8): drive sheets docs slides calendar forms people gmail
+    ## `gws`
+
+    ```text
+    gws — Google Workspace CLI
+
+    Usage: gws [OPTIONS] <COMMAND>
+
+    Commands:
+      drive     Google Drive API commands
+      sheets    Google Sheets API commands
+      docs      Google Docs API commands
+      slides    Google Slides API commands
+      calendar  Google Calendar API commands
+      forms     Google Forms API commands
+      people    Google People API commands
+      gmail     Google Gmail API commands
+
+    Options:
+          --version  Print version
+      -h, --help     Show this help and exit
     ```
+    ````
   </Tab>
 </Tabs>
 </div>

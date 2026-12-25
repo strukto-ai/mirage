@@ -285,6 +285,8 @@ async function main(): Promise<void> {
         }
         for (const args of [
           ['issue', 'get', 'PLAT-1'],
+          ['issue', 'update', 'PLAT-1', '--title', '--unassign'],
+          ['issue', 'update', 'PLAT-1', '-t', '--unassign'],
           ['issue', 'list', '--team', 'PLAT', '--limit', '0'],
           ['issue', 'list', '--team', 'PLAT', '-A', '-U'],
           ['issue', 'list', '--team', 'PLAT', '--assignee', '@me', '--unassigned'],

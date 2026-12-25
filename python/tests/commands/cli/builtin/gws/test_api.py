@@ -696,6 +696,39 @@ EXPORT = (
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args,detail",
+    [
+        ("--bad", "No service specified. Usage: office <service>"),
+        ("typo", "Unknown service 'typo'. Known services: drive, sheets"),
+        ("gmail send", "a similar subcommand exists: '+send'"),
+        ("gmail +read --bad", "Usage: office +read [OPTIONS] --id <ID>"),
+        ("gmail +read --id m --format bad", "possible values: text, json"),
+        (
+            "drive files list --params '[]'",
+            "Invalid --params JSON: expected a map",
+        ),
+    ],
+)
+async def test_validation_reports_the_same_error_on_both_streams(args, detail):
+    ws = Workspace({})
+    ws.register_cli("office", GWS, config={"access_token": "fixture"})
+    try:
+        result = await ws.shell(f"office {args}")
+        assert result.exit_code == 3
+        error = json.loads(await result.stdout_str())["error"]
+        assert error["code"] == 400
+        assert error["reason"] == "validationError"
+        assert detail in error["message"]
+        assert (
+            await result.stderr_str()
+            == f"error[validation]: {error['message']}\n"
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_read_only_command_policy_blocks_implicit_and_explicit_downloads():
     ws = Workspace(
         {"/": RAMVFS()}, mode=MountMode.WRITE, policies=[DenyWrites()]

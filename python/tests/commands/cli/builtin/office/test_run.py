@@ -38,7 +38,19 @@ NO_MATCHES = (
     "No matches. Run 'officecli help xlsx query' for selector syntax.\n"
 )
 CASES = [
+    (
+        "help --json --jsonl",
+        1,
+        "",
+        "error: --json and --jsonl are mutually exclusive.\n",
+    ),
     ("create /w/t.xlsx", 0, "Created: /w/t.xlsx\n", ""),
+    (
+        "add /w/t.xlsx /Sheet1",
+        1,
+        "",
+        "Error: Either --type or --from must be specified.\n",
+    ),
     (
         "create /w/t.xlsx",
         1,
@@ -312,6 +324,37 @@ async def test_help_uses_officecli_sections_and_optional_slots():
                 "  --json           Output as JSON (AI-friendly)\n"
                 "  -?, -h, --help   Show help and usage information\n\n"
             )
+
+
+@pytest.mark.asyncio
+async def test_usage_errors_show_the_relevant_page_before_file_access():
+    with Workspace({"/w": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("docs", OFFICE)
+        for args, error in (
+            ("", "Required command was not provided.\n"),
+            ("set", "Required argument missing for command: 'set'.\n" * 2),
+            (
+                "get /w/missing.xlsx --depth many",
+                "invalid int value: 'many' for '--depth'\n",
+            ),
+            (
+                "batch /w/missing.xlsx --input",
+                "option '--input' requires an argument\n",
+            ),
+            (
+                "create /w/new.xlsx -z",
+                "Unrecognized command or argument '-z'.\n",
+            ),
+        ):
+            result = await ws.shell(f"docs {args}")
+            assert result.exit_code == 1
+            assert await result.stderr_str() == error + "\n"
+            verb = args.partition(" ")[0]
+            page = await ws.shell(f"docs {verb} --help")
+            assert await result.stdout_str() == (
+                ("\n" if verb == "create" else "") + await page.stdout_str()
+            )
+        assert (await ws.shell("test ! -e /w/new.xlsx")).exit_code == 0
 
 
 @pytest.mark.asyncio

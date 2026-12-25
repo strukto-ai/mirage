@@ -59,7 +59,7 @@ UNMIRRORED_DIRS = {
 # would count 816 today. What the ratchet buys is narrower than it looks:
 # a module whose name appears nowhere in the suite cannot be added
 # silently.
-MIRROR_BASELINE = 56
+MIRROR_BASELINE = 46
 
 
 def _test_dirs() -> list[pathlib.Path]:

@@ -18,6 +18,7 @@ import { CLI, CLIHandler, HelpCommandRoot, lazyVerb } from '../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { type CommandOutput, IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
+import { argumentDest } from '../../../spec/compile.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { findChild } from '../../walk.ts'
 
@@ -372,6 +373,10 @@ function helpRows(title: string, rows: [string, string][]): string {
   )
 }
 
+function slot(arg: Argument): string {
+  return `<${arg.metavar ?? argumentDest(arg).toLowerCase()}>`
+}
+
 function commandHelp(name: string, node: CommandSpec): string {
   const root = node.subcommands.length > 0
   let description = node.description ?? ''
@@ -386,11 +391,11 @@ function commandHelp(name: string, node: CommandSpec): string {
   const operands: [string, string][] = []
   const options: [string, string][] = []
   for (const arg of node.arguments) {
-    let label = arg.names[0] ?? ''
+    let label = argumentDest(arg)
     if (!label.startsWith('-')) {
-      const slot = `<${arg.metavar ?? label.toLowerCase()}>`
-      usage.push(arg.nargs === '?' ? `[${slot}]` : slot)
-      operands.push([slot, arg.help ?? ''])
+      const operand = slot(arg)
+      usage.push(arg.nargs === '?' ? `[${operand}]` : operand)
+      operands.push([operand, arg.help ?? ''])
     } else if (label !== '--version') {
       if (arg.action !== 'store_true') label += ` <${arg.metavar ?? label.replace(/^-+/, '')}>`
       options.push([label, arg.help ?? ''])
@@ -404,9 +409,7 @@ function commandHelp(name: string, node: CommandSpec): string {
   if (root) {
     const commands: [string, string][] = []
     for (const child of node.subcommands) {
-      const slots = child.arguments
-        .filter((arg) => !arg.names[0]?.startsWith('-'))
-        .map((arg) => `<${arg.metavar ?? (arg.names[0] ?? '').toLowerCase()}>`)
+      const slots = child.arguments.filter((arg) => !arg.names[0]?.startsWith('-')).map(slot)
       commands.push([[child.name, ...slots].join(' '), child.description ?? ''])
     }
     page += helpRows('Commands', commands)

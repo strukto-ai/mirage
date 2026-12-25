@@ -98,3 +98,23 @@ async def test_research_help_and_man_follow_the_selected_topic():
     assert await run("tvly research topic -h") == await run(
         "tvly research run --help"
     )
+
+
+@pytest.mark.asyncio
+async def test_research_topics_are_manual_pages():
+    code, group, err = await run("man tvly research")
+    assert (code, err) == (0, "")
+    assert "tvly research [options] [command]" in group
+    assert "--model" not in group
+    code, index, err = await run("man -k tvly-research-")
+    assert (code, err) == (0, "")
+    assert [row.split()[0] for row in index.splitlines()] == [
+        "tvly-research-poll",
+        "tvly-research-run",
+        "tvly-research-status",
+    ]
+    for verb in ("run", "status", "poll"):
+        assert f"\n       {verb} " in group
+        page = await run(f"man tvly research {verb}")
+        assert page[0] == 0
+        assert await run(f"man tvly-research-{verb}") == page

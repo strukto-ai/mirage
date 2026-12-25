@@ -85,10 +85,12 @@ the shell, and nothing in the shell can sign in or change it. `tvly auth`
 names the install as the key's source and never prints the key. On an
 install without one, `tvly auth`, the commands that need a key and the
 keyless rate cap say that no `api_key` is set in the install's config,
-where `tvly` would point at `tvly login`. The setup verbs (`init`, `login`,
-`logout`, `setup`, `set-default`, `update`), `--version`, `--status` and the
-interactive shell change the machine `tvly` runs on and are absent. Help
-uses the Commander layout. Run `tvly research --help` for the list of
+where `tvly` would point at `tvly login`. Mirage omits the setup verbs
+(`init`, `login`, `logout`, `setup`, `set-default`, `update`), `--status`
+and the interactive shell.
+
+`tvly --version` prints the Mirage implementation version. Help uses
+the Commander layout. Run `tvly research --help` for the list of
 research commands and `tvly research status --help` for the request ID syntax.
 
 Option parsing follows commander: no long option abbreviates, an unknown

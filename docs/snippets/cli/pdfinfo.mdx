@@ -32,6 +32,8 @@ to `-l` instead of the first page's; `-opw`, `-upw` and `-q` work as in
 
 - `-box`, `-meta`, `-custom`, `-js`, `-struct`, `-struct-text`, `-isodates`,
   `-rawdates`, `-dests`, `-url`, `-enc` and `-listenc` are not
-  supported.
+  supported. Mirage treats unrecognized dash-prefixed words as filenames.
+  Use `pdfinfo -v` for the version. `pdfinfo --version` tries to open a
+  file named `--version`.
 - A PDF read from standard input reports a file size of 0 bytes, as poppler
   does.

@@ -18,8 +18,6 @@ from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gmail.messages import (
-    GmailPayload,
-    _base64_url_decode_to_bytes,
     _decode_body,
     _extract_header,
     get_message_processed,
@@ -33,16 +31,6 @@ _TEXT_WARNING = (
     b"warning: unknown output format 'text'; falling back to json "
     b"(valid options: json, table, yaml, csv)\n"
 )
-
-
-def _html_body(payload: GmailPayload) -> str:
-    if payload.get("mimeType") == "text/html":
-        data = payload.get("body", {}).get("data", "")
-        return _base64_url_decode_to_bytes(data).decode(errors="replace")
-    for part in payload.get("parts", []):
-        if html := _html_body(part):
-            return html
-    return ""
 
 
 def _preview_message(message_id: str) -> dict[str, Any]:
@@ -88,10 +76,8 @@ async def read(
         raw = await get_message_raw(accessor.token_manager, message_id)
         payload = raw.get("payload", {})
         headers = payload.get("headers", [])
-        body = (
-            _html_body(payload)
-            if fl.as_bool("html")
-            else _decode_body(payload)
+        body = _decode_body(
+            payload, "text/html" if fl.as_bool("html") else "text/plain"
         )
     lines = []
     if fl.as_bool("headers"):

@@ -25,9 +25,9 @@ from mirage.commands.cli.cobra import (
 )
 from mirage.commands.cli.commander import (
     COMMANDER_EXIT,
-    CommanderCommand,
     commander_help,
     excess_arguments,
+    help_children,
     missing_value,
     unknown_option,
 )
@@ -123,9 +123,7 @@ def find_child(node: CommandSpec, word: str) -> CommandSpec | None:
         node (CommandSpec): the group being descended.
         word (str): the verb word as typed.
     """
-    children = (
-        node.topics if isinstance(node, CommanderCommand) else node.subcommands
-    )
+    children = help_children(node)
     return next(
         (c for c in children if word == c.name or word in c.aliases),
         None,
@@ -359,7 +357,7 @@ def parse_spec_for(
 
     Args:
         leaf (CommandSpec): selected grammar.
-        style (UsageStyle): root help dialect.
+        style (UsageStyle): root parsing and help dialect.
         passthrough (bool): whether the CLI owns raw argv.
         strict_options (bool): whether long options require a full spelling.
     """
@@ -380,8 +378,11 @@ def parse_spec_for(
             False,
         )
     else:
-        if strict_options and leaf.allow_abbrev:
-            grammar = replace(leaf, allow_abbrev=False)
+        allow_abbrev = leaf.allow_abbrev and not strict_options
+        if leaf.usage_style is not style or leaf.allow_abbrev != allow_abbrev:
+            grammar = replace(
+                leaf, usage_style=style, allow_abbrev=allow_abbrev
+            )
         found = (
             (grammar, False)
             if not grammar.add_help
@@ -611,7 +612,7 @@ def subcommand_rows(node: CommandSpec) -> list[tuple[str, str]]:
     """
     return [
         (_verb_display(child), child.description or "")
-        for child in node.subcommands
+        for child in help_children(node)
     ]
 
 

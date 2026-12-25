@@ -33,6 +33,17 @@
       }
     },
     {
+      "id": "ln_issue_update_rejects_missing_title_before_unassign",
+      "seq": 566999,
+      "targets": ["cli-linear"],
+      "command": "linear issue update PLAT-1 --title --unassign",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: a value is required for '--title <TITLE>' but none was supplied\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
       "id": "ln_cmd_team_list",
       "seq": 567000,
       "targets": [

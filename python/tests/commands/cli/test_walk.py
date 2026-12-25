@@ -1315,6 +1315,23 @@ def test_clap_rejects_undeclared_options_before_dispatch(cli, line, invalid):
 
 
 @pytest.mark.parametrize(
+    "flag,explicit",
+    [("--title", "--title=--unassign"), ("-t", "-t--unassign")],
+)
+def test_clap_missing_value_does_not_capture_the_next_option(flag, explicit):
+    argv = ["issue", "update", "ENG-42", flag, "--unassign"]
+    result = walk("linear", LINEAR.spec, argv, "/")
+    parsed = parse_leaf(LINEAR, result, "/", "linear issue update")
+    assert parsed.needs_value_options == [flag]
+    assert leaf_options(LINEAR, result, "/") == ()
+
+    argv = ["issue", "update", "ENG-42", explicit]
+    result = walk("linear", LINEAR.spec, argv, "/")
+    parsed = parse_leaf(LINEAR, result, "/", "linear issue update")
+    assert parsed.flags["--title"] == "--unassign"
+
+
+@pytest.mark.parametrize(
     ("line", "operands"),
     [
         ("envelope search subject --dashed", ["subject", "--dashed"]),

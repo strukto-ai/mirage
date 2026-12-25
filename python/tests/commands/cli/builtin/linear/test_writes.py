@@ -14,6 +14,8 @@
 
 import pytest
 
+from mirage import Workspace
+from mirage.commands.cli.builtin.linear import LINEAR
 from mirage.commands.cli.builtin.linear.comment.add import add as comment_add
 from mirage.commands.cli.builtin.linear.comment.update import (
     update as comment_update,
@@ -28,6 +30,8 @@ from mirage.core.linear.client import (
 )
 from mirage.core.linear.normalize import normalize_issue
 from mirage.io.types import materialize
+from mirage.types import MountMode
+from mirage.vfs.ram import RAMVFS
 
 
 async def _written_issue(accessor, out):
@@ -59,6 +63,85 @@ async def test_create_resolves_team_and_reads_stdin(accessor):
     assert _io.stderr == b"Creating issue in ENG\n"
     assert data["team_id"] == "TEAM1"
     assert data["description"] == "body from stdin"
+
+
+@pytest.mark.asyncio
+async def test_missing_title_refuses_before_any_linear_request(linear_account):
+    workspace = Workspace({})
+    try:
+        workspace.register_cli("linear", LINEAR, linear_account.config())
+        result = await workspace.shell(
+            "linear issue update ENG-1 --title --unassign"
+        )
+        assert result.exit_code == 2
+        assert "a value is required for '--title <TITLE>'" in (
+            await result.stderr_str()
+        )
+        assert await linear_account.asked() == []
+    finally:
+        await workspace.close()
+
+
+@pytest.mark.asyncio
+async def test_update_markdown_sources(linear_account):
+    workspace = Workspace({"/work": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        workspace.register_cli("linear", LINEAR, linear_account.config())
+        result = await workspace.shell(
+            "printf 'file body\\n' > /work/description.md && "
+            "linear issue update https://linear.app/example/issue/ENG-1/title "
+            "--description-file /work/description.md --unassign --clear-project"
+        )
+        assert result.exit_code == 0, await result.stderr_str()
+        result = await workspace.shell(
+            "printf 'edited\\n' | linear issue comment update CMT1 --yes --body-file -"
+        )
+        assert result.exit_code == 0, await result.stderr_str()
+        updates = [
+            (name, variables)
+            for name, variables in await linear_account.asked()
+            if name in ("IssueUpdate", "CommentUpdate")
+        ]
+        assert updates == [
+            (
+                "IssueUpdate",
+                {
+                    "id": "ISSUE1",
+                    "input": {
+                        "description": "file body",
+                        "assigneeId": None,
+                        "projectId": None,
+                    },
+                },
+            ),
+            ("CommentUpdate", {"id": "CMT1", "input": {"body": "edited"}}),
+        ]
+    finally:
+        await workspace.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "field"),
+    [("update ENG-1", "description"), ("comment update CMT1", "body")],
+)
+async def test_conflicting_markdown_sources_never_mutate(
+    linear_account, command, field
+):
+    workspace = Workspace({})
+    try:
+        workspace.register_cli("linear", LINEAR, linear_account.config())
+        result = await workspace.shell(
+            f"linear issue {command} --{field} direct --{field}-file -"
+        )
+        assert result.exit_code != 0
+        assert f"choose either --{field} or --{field}-file" in (
+            await result.stderr_str()
+        )
+        assert await linear_account.count("IssueUpdate") == 0
+        assert await linear_account.count("CommentUpdate") == 0
+    finally:
+        await workspace.close()
 
 
 @pytest.mark.asyncio

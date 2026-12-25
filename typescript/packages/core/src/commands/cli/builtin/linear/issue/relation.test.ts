@@ -157,6 +157,22 @@ describe('issue relations on the Linear fake', () => {
     ])
   })
 
+  it('hides incoming and outgoing relations outside the team scope', async () => {
+    await relate('ISSUE1', 'blocks', 'ISSUE2')
+    await relate('ISSUE1', 'blocks', 'ISSUE9')
+    await relate('ISSUE9', 'duplicate', 'ISSUE1')
+    const scoped = linear.accessor({ teamIds: ['TEAM1'] })
+    const rows = await rendered(await listRelations(scoped, [], ['ENG-1'], context()))
+    expect(rows).toMatchObject([{ related_issue_key: 'ENG-2' }])
+  })
+
+  it('requires a single issue before requesting relations', async () => {
+    await expect(listRelations(linear.accessor(), [], [], context())).rejects.toThrow(
+      'expected ISSUE',
+    )
+    expect(await linear.asked()).toEqual([])
+  })
+
   it('deletes the mapped exact direction', async () => {
     const made = await relate('ISSUE1', 'blocks', 'ISSUE2')
     const result = await rendered(

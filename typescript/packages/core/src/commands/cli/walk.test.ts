@@ -1271,6 +1271,22 @@ describe('clap leaf parsing', () => {
   })
 
   it.each([
+    ['--title', '--title=--unassign'],
+    ['-t', '-t--unassign'],
+  ])('does not consume the next option as the value of %s', (flag, attached) => {
+    const argv = ['issue', 'update', 'ENG-42', flag, '--unassign']
+    const result = walk('linear', LINEAR.spec, argv, '/')
+    const parsed = parseLeaf(LINEAR, result, '/', 'linear issue update')
+    expect(parsed.needsValueOptions).toEqual([flag])
+    expect(leafOptions(LINEAR, result, '/')).toEqual([])
+
+    const explicit = walk('linear', LINEAR.spec, ['issue', 'update', 'ENG-42', attached], '/')
+    expect(parseLeaf(LINEAR, explicit, '/', 'linear issue update').flags['--title']).toBe(
+      '--unassign',
+    )
+  })
+
+  it.each([
     ['envelope search subject --dashed', ['subject', '--dashed']],
     ['message delete -- --literal', ['--literal']],
     ['message send -- --raw', ['--raw']],

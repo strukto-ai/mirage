@@ -19,6 +19,9 @@ import { getIssue, resolveIssueId } from '../../../../core/linear/client.ts'
 import { normalizeIssue } from '../../../../core/linear/normalize.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
 import { materialize, type ByteSource, type IOResult } from '../../../../io/types.ts'
+import { MountMode } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { LinearAccount } from '../../../../../tests/core/linear/account.ts'
 import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
@@ -163,6 +166,63 @@ describe('linear verbs', () => {
       { input: { title: 'Title', teamId: 'TEAM1', description: 'body from stdin' } },
     ])
     expect(DEC.decode(out as Uint8Array)).toMatch(/^✓ Created issue ENG-\d+: Title\nhttps?:\/\//)
+  })
+
+  it('refuses a missing title before any Linear request', async () => {
+    const workspace = new Workspace({})
+    try {
+      workspace.registerCli('linear', LINEAR, linear.config())
+      const result = await workspace.shell('linear issue update ENG-1 --title --unassign')
+      expect(result.exitCode).toBe(2)
+      expect(result.stderrText).toContain("a value is required for '--title <TITLE>'")
+      expect(await linear.asked()).toEqual([])
+    } finally {
+      await workspace.close()
+    }
+  })
+
+  it('reads issue markdown from a file and comment markdown from stdin', async () => {
+    const workspace = new Workspace({ '/work': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      workspace.registerCli('linear', LINEAR, linear.config())
+      const issue = await workspace.shell(
+        "printf 'file body\\n' > /work/description.md && " +
+          'linear issue update https://linear.app/example/issue/ENG-1/title ' +
+          '--description-file /work/description.md --unassign --clear-project',
+      )
+      expect(issue.exitCode, issue.stderrText).toBe(0)
+      const comment = await workspace.shell(
+        "printf 'edited\\n' | linear issue comment update CMT1 --yes --body-file -",
+      )
+      expect(comment.exitCode, comment.stderrText).toBe(0)
+      expect(await variablesOf('IssueUpdate')).toEqual([
+        { id: 'ISSUE1', input: { description: 'file body', assigneeId: null, projectId: null } },
+      ])
+      expect(await variablesOf('CommentUpdate')).toEqual([
+        { id: 'CMT1', input: { body: 'edited' } },
+      ])
+    } finally {
+      await workspace.close()
+    }
+  })
+
+  it.each([
+    ['update ENG-1', 'description'],
+    ['comment update CMT1', 'body'],
+  ])('rejects conflicting markdown sources for %s before writing', async (command, field) => {
+    const workspace = new Workspace({})
+    try {
+      workspace.registerCli('linear', LINEAR, linear.config())
+      const result = await workspace.shell(
+        `linear issue ${command} --${field} direct --${field}-file -`,
+      )
+      expect(result.exitCode).not.toBe(0)
+      expect(result.stderrText).toContain(`choose either --${field} or --${field}-file`)
+      expect(await linear.count('IssueUpdate')).toBe(0)
+      expect(await linear.count('CommentUpdate')).toBe(0)
+    } finally {
+      await workspace.close()
+    }
   })
 
   it('add-label resolves a label name on the issue team', async () => {
@@ -390,6 +450,7 @@ describe('linear verbs', () => {
   it.each([
     ['no changes', update, {}],
     ['an unknown state', update, { state: 'Shipped' }],
+    ['an invalid priority', update, { priority: '5' }],
     ['conflicting labels', update, { label: 'bug', add_label: 'chore' }],
     ['an unknown label', update, { add_label: 'feature' }],
     ['conflicting assignments', update, { assignee: '@me', unassign: true }],

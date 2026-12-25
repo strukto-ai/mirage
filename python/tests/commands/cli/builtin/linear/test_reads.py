@@ -18,6 +18,8 @@ import pytest
 
 from mirage.commands.cli.builtin.linear import reads
 from mirage.commands.config import Context
+from mirage.commands.errors import UsageError
+from mirage.core.linear import client
 from mirage.io.types import materialize
 
 
@@ -67,6 +69,106 @@ async def test_issue_view_markdown_omits_comments(linear_account, accessor):
     assert await linear_account.asked() == [
         ("GetIssueDetails", {"id": "ENG-1"})
     ]
+
+
+@pytest.mark.asyncio
+async def test_scoped_unassigned_issue_without_cycle_or_description(
+    linear_account,
+):
+    scoped = linear_account.accessor(team_ids=["TEAM1"])
+    try:
+        ctx = Context(flags={"team": "ENG", "unassigned": True, "json": True})
+        out, _io = await reads.issue_list(scoped, [], [], ctx)
+        assert [row["identifier"] for row in await _json(out)] == ["ENG-2"]
+        out, _io = await reads.issue_view(scoped, [], ["ENG-2"], Context())
+        text = (await materialize(out)).decode()
+        assert text.endswith("**Assignee:** Unassigned\n")
+        assert "**Cycle:**" not in text
+    finally:
+        await scoped.close()
+
+
+@pytest.mark.asyncio
+async def test_issue_view_marks_the_active_cycle(linear_account, accessor):
+    await linear_account.reset("v1")
+    out, _io = await reads.issue_view(accessor, [], ["PLAT-1"], Context())
+    assert "**Cycle:** #2 Cycle 2 (now)" in (await materialize(out)).decode()
+
+
+@pytest.mark.asyncio
+async def test_issue_markdown_scopes_links_and_hides_resolved_threads(
+    linear_account, monkeypatch
+):
+    graphql = client.graphql_request
+
+    async def with_thread(account, query, variables=None):
+        data = await graphql(account, query, variables)
+        if query.startswith("query GetIssueDetailsWithComments"):
+            issue = data["issue"]
+            issue["parent"] = {"identifier": "FIN-9", "title": "Hidden parent"}
+            issue["delegate"] = {"name": "Robin"}
+            issue["children"]["nodes"] = [
+                {
+                    "identifier": "ENG-2",
+                    "title": "Child",
+                    "state": {"name": "Todo"},
+                },
+                {"identifier": "FIN-8", "title": "Hidden child"},
+            ]
+            issue["documents"]["nodes"] = [
+                {"title": "Notes", "url": "https://example.org/notes"}
+            ]
+            issue["comments"]["nodes"] = [
+                {
+                    "id": "open",
+                    "createdAt": "2026-04-03T00:00:00Z",
+                    "body": "line one\r\nline two\n",
+                    "externalUser": {"name": "guest"},
+                },
+                {
+                    "id": "reply",
+                    "createdAt": "2026-04-02T00:00:00Z",
+                    "parent": {"id": "done"},
+                    "body": "Response",
+                },
+                {
+                    "id": "done",
+                    "createdAt": "2026-04-01T00:00:00Z",
+                    "resolvedAt": "2026-04-03T00:00:00Z",
+                    "body": "Question",
+                    "user": {"name": "Alice"},
+                },
+            ]
+        return data
+
+    monkeypatch.setattr(client, "graphql_request", with_thread)
+    scoped = linear_account.accessor(team_ids=["TEAM1"])
+    try:
+        out, _io = await reads.issue_view(scoped, [], ["ENG-1"], Context())
+        text = (await materialize(out)).decode()
+        assert "**Delegate:** @Robin" in text
+        assert "**ENG-2**: Child _[Todo]_" in text
+        assert "FIN-" not in text and "Hidden" not in text
+        assert "[Notes](https://example.org/notes)" in text
+        assert "@guest" in text and "  line one\n  line two" in text
+        assert "Resolved thread hidden: 1." in text
+        assert "[done]" not in text and "[reply]" not in text
+
+        out, _io = await reads.issue_view(
+            scoped,
+            [],
+            ["ENG-1"],
+            Context(flags={"show_resolved_threads": True}),
+        )
+        text = (await materialize(out)).decode()
+        assert (
+            text.index("[done] [resolved]")
+            < text.index("[reply]")
+            < text.index("[open]")
+        )
+        assert "Resolved thread hidden" not in text
+    finally:
+        await scoped.close()
 
 
 @pytest.mark.asyncio
@@ -123,6 +225,22 @@ async def test_issue_query_scopes_search(linear_account, accessor):
 
 def team(key: str = "ENG") -> Context:
     return Context(flags={"team": key, "json": True})
+
+
+@pytest.mark.asyncio
+async def test_plain_team_lists_and_document_markdown(accessor):
+    ctx = Context(flags={"team": "ENG"})
+    out, _io = await reads.cycle_list(accessor, [], [], ctx)
+    assert "2026-04-01  2026-04-14" in (await materialize(out)).decode()
+    out, _io = await reads.issue_list(accessor, [], [], ctx)
+    text = (await materialize(out)).decode()
+    assert "Fix the naïve cache ✨" in text and "Todo" in text
+    out, _io = await reads.label_list(accessor, [], [], ctx)
+    assert (await materialize(out)).decode() == (
+        "ID  NAME   COLOR\nL1  bug    #808080\nL2  chore  #808080\n"
+    )
+    out, _io = await reads.document_view(accessor, [], ["DOC1"], ctx)
+    assert (await materialize(out)).decode() == "# Spec\n\nunicode body ✓\n"
 
 
 @pytest.mark.asyncio
@@ -193,6 +311,67 @@ async def test_filtered_issue_list(accessor, options, expected):
     ctx = Context(flags={"team": "ENG", "json": True, **options})
     out, _io = await reads.issue_list(accessor, [], [], ctx)
     assert [row["identifier"] for row in await _json(out)] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options, reason",
+    [
+        ({"limit": "0"}, "positive number"),
+        ({"limit": "4294967296"}, "positive number"),
+        ({"sort": "newest"}, "manual, priority"),
+        ({"updated_after": "2025-02-29"}, "YYYY-MM-DD"),
+        ({"created_after": "2026-06-01T24:01:00Z"}, "RFC 3339"),
+        ({"state": ["Todo"], "all_states": True}, "cannot be used with"),
+        ({"unassigned": True, "all_assignees": True}, "cannot be used with"),
+    ],
+)
+async def test_bad_list_filters_never_query_linear(
+    accessor, linear_account, options, reason
+):
+    ctx = Context(flags={"team": "ENG", **options})
+    with pytest.raises(UsageError, match=reason):
+        await reads.issue_list(accessor, [], [], ctx)
+    assert await linear_account.asked() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options, missing",
+    [
+        ({"state": ["Todo", "Unknown"]}, "Unknown"),
+        ({"label": ["bug", "gone"]}, "gone"),
+        ({"cycle": "active"}, "active"),
+        ({"cycle": "Missing"}, "Missing"),
+    ],
+)
+async def test_unknown_filters_never_list_unfiltered_issues(
+    accessor, linear_account, options, missing
+):
+    ctx = Context(flags={"team": "ENG", "all_assignees": True, **options})
+    with pytest.raises(FileNotFoundError, match=missing):
+        await reads.issue_list(accessor, [], [], ctx)
+    assert await linear_account.count("GetIssuesForState") == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "cycle, cycle_id",
+    [("active", "cyc_2"), ("previous", "cyc_1"), ("-1", "cyc_1")],
+)
+async def test_cycle_offsets_are_relative_to_the_active_cycle(
+    linear_account, accessor, cycle, cycle_id
+):
+    await linear_account.reset("v1")
+    ctx = Context(
+        flags={"team": "PLAT", "cycle": cycle, "all_assignees": True}
+    )
+    await reads.issue_list(accessor, [], [], ctx)
+    assert [
+        variables["filter"]["cycle"]
+        for op, variables in await linear_account.asked()
+        if op == "GetIssuesForState"
+    ] == [{"id": {"eq": cycle_id}}]
 
 
 @pytest.mark.asyncio

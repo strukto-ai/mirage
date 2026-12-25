@@ -183,6 +183,13 @@ class CommanderCommand(CommandSpec):
     group_options: tuple[Argument, ...] = ()
 
 
+def help_children(node: CommandSpec) -> tuple[CommandSpec, ...]:
+    """Include topics routed by one handler when walking the help tree."""
+    return (
+        node.topics if isinstance(node, CommanderCommand) else node.subcommands
+    )
+
+
 def _operands(node: CommandSpec) -> list[Argument]:
     if isinstance(node, CommanderCommand):
         return []
@@ -204,20 +211,17 @@ def _synopsis(node: CommandSpec) -> str:
     return " ".join(words)
 
 
-def commander_help(name: str, node: CommandSpec) -> str:
-    """Show usage, description, arguments, options and subcommands in order."""
-    topics = (
-        node.topics if isinstance(node, CommanderCommand) else node.subcommands
-    )
+def commander_parts(
+    name: str, node: CommandSpec
+) -> tuple[str, list[tuple[str, str]], list[tuple[str, str]]]:
+    """Commander usage, operands and options shared by help and man."""
     visible = (
         node.group_options
         if isinstance(node, CommanderCommand)
         else compile_spec(node).options
     )
-    tail = "[command]" if topics else _synopsis(node)
-    lines = [f"Usage: {name} [options] {tail}".rstrip()]
-    if node.description:
-        lines.extend(("", node.description))
+    tail = "[command]" if help_children(node) else _synopsis(node)
+    usage = f"Usage: {name} [options] {tail}".rstrip()
     args = [
         (operand.names[0], operand.help or "") for operand in _operands(node)
     ]
@@ -229,6 +233,16 @@ def commander_help(name: str, node: CommandSpec) -> str:
         elif opt.env:
             description += f" (env: {opt.env})"
         options.append((option_flags(opt), description))
+    return usage, args, options
+
+
+def commander_help(name: str, node: CommandSpec) -> str:
+    """Show usage, description, arguments, options and subcommands in order."""
+    usage, args, options = commander_parts(name, node)
+    lines = [usage]
+    if node.description:
+        lines.extend(("", node.description))
+    topics = help_children(node)
     children = []
     for child in topics:
         label = child.name

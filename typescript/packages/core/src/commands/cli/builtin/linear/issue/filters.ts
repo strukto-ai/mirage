@@ -50,8 +50,8 @@ function dateFilter(name: string, value: string): string {
 }
 
 function exclusive(fl: FlagView, options: Record<string, string>): void {
-  const flags = fl.typedOrder(...Object.keys(options))
-  const [first, second] = flags.map((key) => options[key])
+  const selected = fl.typedOrder(...Object.keys(options))
+  const [first, second] = selected.map((key) => options[key])
   if (first && second) {
     throw new UsageError(`error: the argument '${first}' cannot be used with '${second}'` + FOOTER)
   }
