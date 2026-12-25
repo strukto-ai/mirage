@@ -101,6 +101,55 @@ async def test_a_capped_root_counts_past_an_unreadable_folder(
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(
+    os.geteuid() == 0, reason="root can read chmod 000 folders"
+)
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr"),
+    [
+        (
+            "grep -c foo shut a",
+            "a:1\n",
+            "grep: shut: Permission denied\n",
+        ),
+        ("grep -cs foo shut a", "a:1\n", ""),
+        ("grep -L foo shut", "", "grep: shut: Permission denied\n"),
+        (
+            "grep -c -d skip foo shut a",
+            "a:1\n",
+            "grep: shut: Permission denied\n",
+        ),
+        ("grep foo shut/", "", "grep: shut/: Permission denied\n"),
+        (
+            "grep -c foo mine a",
+            "mine:0\na:1\n",
+            "grep: mine: Is a directory\n",
+        ),
+    ],
+)
+async def test_grep_counts_no_folder_it_may_not_open(
+    tmp_path, line, stdout, stderr
+):
+    # Outputs from GNU grep 3.11 (debian:stable-slim), not run as root.
+    (tmp_path / "a").write_text("foo\n")
+    for name, mode in (("shut", 0), ("mine", 0o700)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name).chmod(mode)
+    ws = Workspace({"/w": DiskVFS(str(tmp_path))}, mode=MountMode.READ)
+    try:
+        await ws.shell("cd /w")
+        ran = await ws.shell(line)
+        assert (
+            await ran.stdout_str(),
+            await ran.stderr_str(),
+            ran.exit_code,
+        ) == (stdout, stderr, 2)
+    finally:
+        (tmp_path / "shut").chmod(0o755)
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_capped_root_counts_what_it_holds_and_refuses_growth(tmp_path):
     (tmp_path / "pre").write_bytes(b"xx")
     data = DiskVFS(str(tmp_path), capacity=12)

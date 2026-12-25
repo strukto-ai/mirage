@@ -558,6 +558,8 @@ export async function grepGeneric(
           paged = found.listing
         }
         entries = paged === null ? await rd(p.virtual) : paged.children(p.virtual)
+      } else if (info.type === FileType.DIRECTORY && mayRefuse(info)) {
+        await rd(p.virtual)
       }
     } catch (error) {
       if (!isWalkError(error)) throw error
@@ -698,6 +700,15 @@ export async function grepGeneric(
   }
 
   return [owned(run()), io]
+}
+
+/**
+ * Whether a folder's mode shuts some user out, so opening it may be refused, as
+ * only listing it tells. Any other folder costs no call. Mirrors Python's
+ * `_may_refuse`.
+ */
+function mayRefuse(folder: FileStat): boolean {
+  return folder.mode !== null && (folder.mode & 0o004) === 0
 }
 
 /** The file a target reads whole, null for a folder and for stdin. */
