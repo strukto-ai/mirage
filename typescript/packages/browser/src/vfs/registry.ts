@@ -156,14 +156,6 @@ const REGISTRY: Record<string, VFSFactory> = {
     const { RedisVFS } = await import('./redis/redis.ts')
     return new RedisVFS(normalizeFields(config) as unknown as RedisVFSOptions)
   },
-  lancedb: (_config) => {
-    return Promise.reject(
-      new Error(
-        'LanceDBVFS is not supported in the browser: @lancedb/lancedb is a native ' +
-          'Node addon. Use @struktoai/mirage-node from a server.',
-      ),
-    )
-  },
   notion: async (config) => {
     const { NotionVFS } = await import('./notion/notion.ts')
     const { NotionConfig } = await import('./notion/config.ts')

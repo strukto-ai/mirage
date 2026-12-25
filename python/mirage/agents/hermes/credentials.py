@@ -23,8 +23,6 @@ from pydantic import BaseModel, ConfigDict
 from mirage.agents.hermes.constants import (
     AWS_MECHANISM,
     KEYED_MACHINES,
-    LANCE_S3_KEYS,
-    LOCAL_SCHEMES,
     MONGO_VFS,
     OAUTH_CLIS,
     OAUTH_VFS,
@@ -380,19 +378,6 @@ def _mount_refusal(prefix: str, vfs: str, config: Mapping[str, Any]) -> str:
         uri = urlsplit(str(config.get("uri", "")))
         if AWS_MECHANISM in uri.query.upper() and uri.password is None:
             return f"{label}: MONGODB-AWS with no key reads ~/.aws"
-    if vfs == "lancedb":
-        scheme = urlsplit(str(config.get("uri", ""))).scheme
-        if scheme == "db" and not config.get("api_key"):
-            return (
-                f"{label}: a db:// uri with no api_key reads LANCEDB_API_KEY"
-            )
-        options = config.get("storage_options") or {}
-        keyed = scheme == "s3" and all(options.get(f) for f in LANCE_S3_KEYS)
-        if scheme not in LOCAL_SCHEMES and not keyed:
-            return (
-                f"{label}: a {scheme}:// uri without an S3 key pair in "
-                "storage_options reads the cloud's own login"
-            )
     if _s3_shaped(vfs):
         return _s3_refusal(label, config) or ""
     return ""

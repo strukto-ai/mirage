@@ -88,11 +88,6 @@ const REGISTRY: Record<string, VFSFactory> = {
     const { MongoDBConfig } = await import('@struktoai/mirage-core/vfs/mongodb/config')
     return new MongoDBVFS(parseConfigWithSchema(MongoDBConfig, config))
   },
-  lancedb: async (config) => {
-    const { LanceDBVFS } = await import('./lancedb/lancedb.ts')
-    const { LanceDBConfig } = await import('@struktoai/mirage-core/vfs/lancedb/config')
-    return new LanceDBVFS(parseConfigWithSchema(LanceDBConfig, config))
-  },
   ssh: async (config) => {
     const { SSHVFS } = await import('./ssh/ssh.ts')
     const { SSHConfig } = await import('./ssh/config.ts')
@@ -114,7 +109,6 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   hf_buckets: async () =>
     (await import('@struktoai/mirage-core/vfs/hf_buckets/config')).HfBucketsConfig,
   mongodb: async () => (await import('@struktoai/mirage-core/vfs/mongodb/config')).MongoDBConfig,
-  lancedb: async () => (await import('@struktoai/mirage-core/vfs/lancedb/config')).LanceDBConfig,
   ssh: async () => (await import('./ssh/config.ts')).SSHConfig,
   nextcloud: async () => (await import('./nextcloud/config.ts')).NextcloudConfig,
 }

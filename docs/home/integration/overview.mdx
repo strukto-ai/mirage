@@ -1,7 +1,7 @@
 ---
 title: VFS command support by service
 sidebarTitle: Overview
-description: Compare grep, rg and find across 57 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
+description: Compare grep, rg and find across 51 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
 mode: wide
 icon: plug
 ---
@@ -143,17 +143,6 @@ Reads files from the browser’s private filesystem. Only available in TypeScrip
 </section>
 
 <section className="vfs-service">
-<Accordion title="Chroma" id="chroma" icon="/images/chroma-logo.svg">
-
-- <span>`grep -r` `rg`</span> Substring search. With -i, reads every page.
-- <span>`search`</span> Register the search CLI to rank chunks by meaning.
-
-</Accordion>
-<a href="/python/vfs/chroma#integration" title="Chroma in Python"><img noZoom src="/images/python-logo.svg" alt="Chroma in Python" /></a>
-<a href="/typescript/vfs/chroma#integration" title="Chroma in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Chroma in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
 <Accordion title="Cloudflare R2" id="r2" icon="/images/cloudflare-logo.svg">
 
 - <span>`md5sum`</span> Uses MD5 ETags for unencrypted, single-part uploads.
@@ -174,16 +163,6 @@ Lists folders in the volume and reads file contents for text searches.
 </Accordion>
 <a href="/python/vfs/databricks_volume" title="Databricks Volume in Python"><img noZoom src="/images/python-logo.svg" alt="Databricks Volume in Python" /></a>
 <a href="/typescript/vfs/databricks_volume" title="Databricks Volume in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Databricks Volume in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="Dify" id="dify" icon="/images/dify-logo.svg">
-
-- <span>`search`</span> Register the search CLI for semantic or hybrid matches. Text searches read documents.
-
-</Accordion>
-<a href="/python/vfs/dify#search" title="Dify in Python"><img noZoom src="/images/python-logo.svg" alt="Dify in Python" /></a>
-<a href="/typescript/vfs/dify#search" title="Dify in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Dify in TypeScript" /></a>
 </section>
 
 <section className="vfs-service">
@@ -309,27 +288,6 @@ Lists folders in the volume and reads file contents for text searches.
 </section>
 
 <section className="vfs-service">
-<Accordion title="Jaeger" id="jaeger" icon="/images/jaeger-logo.svg">
-
-Scans the traces in each service’s listing. Older traces may require a trace ID.
-
-</Accordion>
-<a href="/python/vfs/jaeger" title="Jaeger in Python"><img noZoom src="/images/python-logo.svg" alt="Jaeger in Python" /></a>
-<a href="/typescript/vfs/jaeger" title="Jaeger in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Jaeger in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="LanceDB" id="lancedb" icon="/images/lancedb-logo.svg">
-
-- <span>`grep -r` `rg`</span> Uses LIKE on strings. Column names and complex fields may need full reads.
-- <span>`search`</span> Register the search CLI to rank cards by vector distance.
-
-</Accordion>
-<a href="/python/vfs/lancedb#integration" title="LanceDB in Python"><img noZoom src="/images/python-logo.svg" alt="LanceDB in Python" /></a>
-<a href="/typescript/vfs/lancedb#integration" title="LanceDB in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="LanceDB in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
 <Accordion title="Langfuse" id="langfuse" icon="/images/langfuse-logo.svg">
 
 Reads traces, prompts and dataset files to search their contents.
@@ -384,16 +342,6 @@ Reads local files directly. Mirage can fetch several files at once.
 </Accordion>
 <a href="/python/vfs/mcp#behavior" title="MCP resources in Python"><img noZoom src="/images/python-logo.svg" alt="MCP resources in Python" /></a>
 <a href="/typescript/vfs/mcp#behavior" title="MCP resources in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="MCP resources in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="Mem0" id="mem0" icon="/images/mem0.svg">
-
-- <span>`search`</span> Register the search CLI for semantic matches. Text searches read memory JSON, including metadata.
-
-</Accordion>
-<a href="/python/vfs/mem0#search" title="Mem0 in Python"><img noZoom src="/images/python-logo.svg" alt="Mem0 in Python" /></a>
-<a href="/typescript/vfs/mem0#search" title="Mem0 in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Mem0 in TypeScript" /></a>
 </section>
 
 <section className="vfs-service">
@@ -467,16 +415,6 @@ Reads local files directly. Mirage can fetch several files at once.
 </Accordion>
 <a href="/python/vfs/onedrive#integration" title="OneDrive in Python"><img noZoom src="/images/python-logo.svg" alt="OneDrive in Python" /></a>
 <a href="/typescript/vfs/onedrive#integration" title="OneDrive in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="OneDrive in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="OneNote" id="onenote" icon="/images/onenote-logo.svg">
-
-Reads pages as HTML, so a search can also match markup.
-
-</Accordion>
-<a href="/python/vfs/onenote" title="OneNote in Python"><img noZoom src="/images/python-logo.svg" alt="OneNote in Python" /></a>
-<a href="/typescript/vfs/onenote" title="OneNote in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="OneNote in TypeScript" /></a>
 </section>
 
 <section className="vfs-service">

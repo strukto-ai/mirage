@@ -19,7 +19,7 @@ import type { Accessor } from '../../accessor/base.ts'
  *
  * Most backends have one tree shape, so their scope table and factories bind
  * at module import. A backend whose tree is a function of mount config
- * (lancedb's `groupBy` depth and leaf set, qdrant's likewise) builds them per
+ * (qdrant's `groupBy` depth and leaf set) builds them per
  * mount instead: the accessor carries the config, so the accessor is the
  * cache key, and the cache is weak so a dropped mount takes its routes with
  * it. The build runs once per accessor; listers, guards and readers stay

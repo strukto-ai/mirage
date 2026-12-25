@@ -91,7 +91,6 @@ describe('VFSName', () => {
     expect(VFSName.ALIYUN).toBe('aliyun')
     expect(VFSName.SCALEWAY).toBe('scaleway')
     expect(VFSName.QINGSTOR).toBe('qingstor')
-    expect(VFSName.MEM0).toBe('mem0')
   })
 
   it('exposes exactly the documented VFS names', () => {
@@ -104,9 +103,7 @@ describe('VFSName', () => {
       'bin',
       'box',
       'ceph',
-      'chroma',
       'databricks_volume',
-      'dify',
       'digitalocean',
       'discord',
       'disk',
@@ -122,20 +119,16 @@ describe('VFSName', () => {
       'hf_models',
       'hf_spaces',
       'history',
-      'jaeger',
-      'lancedb',
       'langfuse',
       'linear',
       'machine',
       'mcp',
-      'mem0',
       'minio',
       'mongodb',
       'nextcloud',
       'notion',
       'oci',
       'onedrive',
-      'onenote',
       'opfs',
       'outlook',
       'postgres',

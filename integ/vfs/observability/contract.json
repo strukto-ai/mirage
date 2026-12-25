@@ -1,9 +1,6 @@
 {
   "targets": [
     "langfuse",
-    "jaeger",
-    "dify",
-    "mem0",
     "trello",
     "linear",
     "slack",
@@ -46,9 +43,6 @@
       "seq": 620003,
       "targets": [
         "langfuse",
-        "jaeger",
-        "dify",
-        "mem0",
         "trello",
         "linear",
         "slack"
@@ -85,8 +79,6 @@
       "seq": 620006,
       "targets": [
         "langfuse",
-        "jaeger",
-        "dify",
         "trello",
         "linear",
         "slack",
@@ -101,19 +93,6 @@
       }
     },
     {
-      "id": "ro_mount_write_refused",
-      "seq": 620006,
-      "targets": [
-        "mem0"
-      ],
-      "command": "echo hi > {mount}/__nf_new__",
-      "expect": {
-        "exit": 1,
-        "stdout": "",
-        "stderr": "bash: line 1: {mount}/__nf_new__: Read-only file system\n"
-      }
-    },
-    {
       "id": "ro_mkdir_refused",
       "seq": 620007,
       "command": "mkdir {mount}/__nf_dir__",
@@ -124,26 +103,11 @@
       },
       "targets": [
         "langfuse",
-        "jaeger",
-        "dify",
         "trello",
         "linear",
         "slack",
         "gmail",
         "email"
-      ]
-    },
-    {
-      "id": "ro_mount_mkdir_refused",
-      "seq": 620007,
-      "command": "mkdir {mount}/__nf_dir__",
-      "expect": {
-        "exit": 1,
-        "stdout": "",
-        "stderr": "mkdir: cannot create directory '{mount}/__nf_dir__': Read-only file system\n"
-      },
-      "targets": [
-        "mem0"
       ]
     },
     {
@@ -361,9 +325,6 @@
       "seq": 620041,
       "targets": [
         "langfuse",
-        "jaeger",
-        "dify",
-        "mem0",
         "trello",
         "linear",
         "slack"
@@ -390,26 +351,11 @@
       "seq": 620044,
       "targets": [
         "langfuse",
-        "jaeger",
-        "dify",
         "trello",
         "linear",
         "slack",
         "gmail",
         "email"
-      ],
-      "command": "touch {mount}/__nf_new__",
-      "expect": {
-        "exit": 1,
-        "stdout": "",
-        "stderr": "touch: cannot touch '{mount}/__nf_new__': Read-only file system\n"
-      }
-    },
-    {
-      "id": "ro_mount_touch_refused",
-      "seq": 620044,
-      "targets": [
-        "mem0"
       ],
       "command": "touch {mount}/__nf_new__",
       "expect": {
@@ -439,26 +385,11 @@
       },
       "targets": [
         "langfuse",
-        "jaeger",
-        "dify",
         "trello",
         "linear",
         "slack",
         "gmail",
         "email"
-      ]
-    },
-    {
-      "id": "ro_mount_tee_refused_missing",
-      "seq": 620046,
-      "command": "echo x | tee {mount}/__nf_new__",
-      "expect": {
-        "exit": 1,
-        "stdout": "x\n",
-        "stderr": "tee: {mount}/__nf_new__: Read-only file system\n"
-      },
-      "targets": [
-        "mem0"
       ]
     },
     {

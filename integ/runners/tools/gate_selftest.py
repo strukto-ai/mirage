@@ -2729,8 +2729,6 @@ def selftest_shard() -> None:
     by_id = {target["id"]: target for target in manifest["targets"]}
     skip = {"nextcloud", "notion"}
     ci_skip = {
-        "chroma",
-        "lancedb",
         "nextcloud",
         "notion",
         "postgres",
@@ -3240,9 +3238,7 @@ def selftest_saved_inventory() -> None:
             )
 
         manifest = json.loads((ROOT / "targets.json").read_text())
-        ci_allow = (
-            "chroma,lancedb,nextcloud,notion,postgres,qdrant,tidb_filesystem"
-        )
+        ci_allow = "nextcloud,notion,postgres,qdrant,tidb_filesystem"
         ci_skip = (
             "sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder"
         )

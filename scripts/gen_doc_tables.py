@@ -76,10 +76,7 @@ EXTRA_FEATURES: tuple[tuple[str, tuple[str, ...], str], ...] = (
         "session store.",
     ),
     ("Email", ("email",), "Sending mail with `himalaya` (SMTP)."),
-    ("LanceDB", ("lancedb",), "`LanceDBVFS`."),
     ("Qdrant", ("qdrant",), "`QdrantVFS`."),
-    ("Chroma", ("chroma",), "`ChromaVFS`."),
-    ("Mem0", ("mem0",), "`Mem0VFS`."),
     ("Langfuse", ("langfuse",), "`LangfuseVFS`."),
     (
         "Code search",
@@ -165,7 +162,6 @@ SAMPLES: dict[str, dict[str, JsonValue]] = {
     "github": {"token": "token", "owner": "owner", "repo": "repo"},
     "gmail": {"access_token": "token"},
     "hf_buckets": {"bucket": "owner/bucket"},
-    "mem0": {"api_key": "key", "user_id": "user"},
     "r2": {"bucket": "bucket", "account_id": "account"},
     "supabase": {
         "bucket": "bucket",

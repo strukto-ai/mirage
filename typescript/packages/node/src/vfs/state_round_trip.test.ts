@@ -241,25 +241,15 @@ describe('every registered VFS answers the state contract', () => {
       config: { uri: 'mongodb://u:MONGOSECRET@localhost:27017/db' },
       secret: 'MONGOSECRET',
     },
-    { name: 'lancedb', config: { uri: 'db://x', api_key: 'LANCESECRET' }, secret: 'LANCESECRET' },
-    // No credential at all: a local on-disk LanceDB and a keyless Qdrant.
+    // No credential at all: a keyless Qdrant.
     // Masking the absent key would plant a marker for a snapshot that never
     // held one, which is what Python's redactor avoids by skipping None.
-    { name: 'lancedb', config: { uri: 'db://x' }, secret: null },
     { name: 'qdrant', config: { collection: 'c' }, secret: null },
     {
       name: 'qdrant',
       config: { collection: 'c', api_key: 'QDRANTSECRET' },
       secret: 'QDRANTSECRET',
     },
-    {
-      name: 'dify',
-      config: { api_key: 'DIFYSECRET', base_url: 'http://x', dataset_id: 'd' },
-      secret: 'DIFYSECRET',
-    },
-    // chroma reaches its server with no credential at all, so it is the one
-    // backend that legitimately needs no override on load.
-    { name: 'chroma', config: { collection_name: 'c' }, secret: null },
   ]
 
   for (const { name, config, secret } of CASES) {

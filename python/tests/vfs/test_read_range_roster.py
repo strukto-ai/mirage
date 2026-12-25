@@ -33,7 +33,6 @@ from mirage.vfs.s3 import S3VFS
 NATIVE_RANGE = {
     "box",
     "databricks_volume",
-    "dify",
     "discord",
     "disk",
     "dropbox",

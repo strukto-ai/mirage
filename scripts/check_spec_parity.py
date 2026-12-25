@@ -226,8 +226,8 @@ def merge_variants(
     """One typescript view of ``key``, node's entry winning over browser's.
 
     Where only one runtime carries a real entry — the browser registers
-    ``lancedb`` and ``email`` solely to explain that it cannot serve them,
-    so their capabilities dump as null — the runtime that can actually
+    ``email`` solely to explain that it cannot serve it, so its
+    capabilities dump as null — the runtime that can actually
     mount the backend is the one worth comparing against python.
 
     Preferring node is only safe because ``check_variant_facts`` has
@@ -495,9 +495,9 @@ def check_vfs_names(
     """Registry membership, the surface the command specs cannot see.
 
     A VFS's ``_meta`` entries say it registers commands; nothing said
-    it could be *built* by name. The two sets drifted five times — python
-    had no ``sharepoint`` factory and the typescript registries had no
-    chroma/dify/lancedb/qdrant — while every command spec stayed identical,
+    it could be *built* by name. The two sets have drifted — python once had no
+    ``sharepoint`` factory and the typescript registries no ``qdrant`` one
+    — while every command spec stayed identical,
     because registering a command and being constructible are different
     tables.
 

@@ -381,11 +381,6 @@ def graph_origin(simworld_origins: dict[str, str]) -> str:
 
 
 @pytest.fixture(scope="session")
-def onenote_origin(simworld_origins: dict[str, str]) -> str:
-    return simworld_origins["onenote"]
-
-
-@pytest.fixture(scope="session")
 def outlook_origin(simworld_origins: dict[str, str]) -> str:
     return simworld_origins["outlook"]
 
@@ -423,11 +418,6 @@ def hubspot_origin(simworld_origins: dict[str, str]) -> str:
 @pytest.fixture(scope="session")
 def slack_origin(simworld_origins: dict[str, str]) -> str:
     return simworld_origins["slack"]
-
-
-@pytest.fixture(scope="session")
-def dify_origin(simworld_origins: dict[str, str]) -> str:
-    return simworld_origins["dify"]
 
 
 @pytest.fixture(scope="session")

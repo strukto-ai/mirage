@@ -19,7 +19,6 @@ import {
   ListObjectsV2Command,
   S3Client,
 } from '@aws-sdk/client-s3'
-import * as lancedb from '@lancedb/lancedb'
 import { QdrantClient } from '@qdrant/js-client-rest'
 import { Workspace as BrowserWorkspace, OPFSVFS } from '@struktoai/mirage-browser'
 import { AST_GREP } from '@struktoai/mirage-core/clis/ast_grep'
@@ -43,10 +42,8 @@ import {
   BackblazeVFS,
   BoxVFS,
   CephVFS,
-  ChromaVFS,
   Mount as CoreMount,
   DatabricksVolumeVFS,
-  DifyVFS,
   DigitalOceanVFS,
   DISCORD,
   DiscordVFS,
@@ -67,13 +64,10 @@ import {
   HfModelsVFS,
   HfSpacesVFS,
   HIMALAYA,
-  JaegerVFS,
-  LanceDBVFS,
   LangfuseVFS,
   LINEAR,
   LinearVFS,
   MCPVFS,
-  Mem0VFS,
   mcpCli,
   MinIOVFS,
   MongoDBVFS,
@@ -85,7 +79,6 @@ import {
   OFFICECLI,
   OneDriveVFS,
   openapiCli,
-  OneNoteVFS,
   OutlookVFS,
   PathSpec,
   PDFINFO,
@@ -120,7 +113,6 @@ import {
 } from '@struktoai/mirage-node'
 import { configToWorkspaceArgs, loadWorkspaceConfig } from '@struktoai/mirage-node/config'
 import { commit as hubCommit } from '@struktoai/mirage-core/core/hf_hub/commit'
-import { ChromaClient } from 'chromadb'
 import { Binary, DBRef, Decimal128, Double, Long, MongoClient } from 'mongodb'
 import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto'
@@ -136,7 +128,6 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
-import { gzipSync } from 'node:zlib'
 import pg from 'pg'
 import {
   installFakeNavigator,
@@ -1393,29 +1384,6 @@ async function openOneDrive(target: Target, options?: OpenOptions): Promise<Open
   }
 }
 
-// The Graph OneNote fake (world/typescript/src/sims/onenote/). Each target takes its own
-// account, read off the bearer token the client sends on every call, and a
-// /reset naming that token seeds it with integ/fixtures/onenote/v1/.
-async function openOneNote(target: Target): Promise<Open> {
-  let base = process.env.ONENOTE_URL ?? ''
-  while (base.endsWith('/')) base = base.slice(0, -1)
-  if (base === '') throw new Error('onenote target requires ONENOTE_URL')
-  const token = `${runId()}-${target.id}`
-  const reset = await fetch(`${base}/reset`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tenants: [token], fixture: 'v1' }),
-  })
-  if (!reset.ok) throw new Error(`onenote reset failed: ${String(reset.status)}`)
-  const mounts: Record<string, OneNoteVFS | RAMVFS> = {}
-  for (const m of target.mounts) {
-    mounts[m.path] =
-      m.vfs === 'ram' ? new RAMVFS() : new OneNoteVFS({ accessToken: token, graphBaseUrl: base })
-  }
-  const ws = new Workspace(mounts, { ...WORKSPACE_OPTIONS, ...permissionOptions(target) })
-  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
-}
-
 // The directory under integ/fixtures/ the outlook fake seeds a mailbox from;
 // a target's `mail` names one of its fixtures.
 const OUTLOOK_FIXTURES = 'outlook'
@@ -1616,66 +1584,9 @@ async function openNotion(target: Target): Promise<Open> {
   return { ws: ws as unknown as ExecWorkspace, cleanup, faults: `${scoped}?_tenant=${token}` }
 }
 
-const LANCEDB_ROWS: ReadonlyArray<Record<string, unknown>> = [
-  { id: 1, label: 'cat', kind: 'big', name: 'a big orange cat' },
-  { id: 2, label: 'cat', kind: 'small', name: 'a small grey cat' },
-  { id: 3, label: 'dog', kind: 'big', name: 'a big brown dog' },
-  { id: 4, label: 'dog', kind: 'small', name: 'a small white dog' },
-]
-
-// One group holding far more rows than the window facet's row cap, so a glob
-// for a row past the cap can only be answered by narrowing the query.
-const LANCEDB_WIDE_CAP = 5
-
-function lancedbWideRows(): Record<string, unknown>[] {
-  const rows: Record<string, unknown>[] = []
-  for (let i = 0; i < 40; i += 1) {
-    rows.push({
-      id: `doc-${String(i).padStart(3, '0')}`,
-      label: 'all',
-      name: `row ${String(i)}`,
-      score: i / 2,
-      even: i % 2 === 0,
-    })
-  }
-  return rows
-}
-
-async function openLancedb(target: Target): Promise<Open> {
-  const window = target.facet === 'window'
-  const uri = mkdtempSync(join(tmpdir(), 'mirage-integ-lancedb-'))
-  const db = await lancedb.connect(uri)
-  if (window) await db.createTable('wide', lancedbWideRows())
-  else await db.createTable('animals', LANCEDB_ROWS as Record<string, unknown>[])
-  const mounts: Record<string, LanceDBVFS | [LanceDBVFS, MountMode]> = {}
-  for (const mount of target.mounts) {
-    const vfs = window
-      ? new LanceDBVFS({
-          uri,
-          table: 'wide',
-          groupBy: ['label'],
-          idColumn: 'id',
-          titleColumn: 'name',
-          maxRows: LANCEDB_WIDE_CAP,
-        })
-      : new LanceDBVFS({
-          uri,
-          groupBy: ['label', 'kind'],
-          idColumn: 'id',
-          titleColumn: 'name',
-        })
-    mounts[mount.path] = mount.mode === 'read' ? [vfs, MountMode.READ] : vfs
-  }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
-  installLocalClis(ws, target)
-  const cleanup = async (): Promise<void> => {
-    await ws.close()
-    rmSync(uri, { recursive: true, force: true })
-  }
-  return { ws: ws as unknown as ExecWorkspace, cleanup }
-}
-
-const QDRANT_EMBED_DIM = 8
+// One dimension a word, so a query ranks the rows by the words they share.
+const QDRANT_WORDS = ['orange', 'grey', 'brown', 'white', 'big', 'small', 'cat', 'dog']
+const QDRANT_EMBED_DIM = QDRANT_WORDS.length
 
 const QDRANT_ROWS: ReadonlyArray<readonly [number, string, string, string]> = [
   [1, 'cat', 'big', 'a big orange cat'],
@@ -1688,6 +1599,11 @@ const QDRANT_ROWS: ReadonlyArray<readonly [number, string, string, string]> = [
 // whose text straddles a scroll page so a narrowed listing has to page.
 const QDRANT_WIDE_CAP = 5
 const QDRANT_WIDE_POINTS = 600
+
+function qdrantEmbed(text: string): Promise<number[]> {
+  const words = text.split(' ')
+  return Promise.resolve(QDRANT_WORDS.map((word) => (words.includes(word) ? 1 : 0)))
+}
 
 async function openQdrant(target: Target): Promise<Open> {
   const window = target.facet === 'window'
@@ -1729,11 +1645,13 @@ async function openQdrant(target: Target): Promise<Open> {
     })
   } else {
     await client.upsert(collection, {
-      points: QDRANT_ROWS.map(([id, label, kind, name]) => ({
-        id,
-        vector: Array<number>(QDRANT_EMBED_DIM).fill(0.1),
-        payload: { label, kind, name, image_bytes: btoa(`PNG-${String(id)}`) },
-      })),
+      points: await Promise.all(
+        QDRANT_ROWS.map(async ([id, label, kind, name]) => ({
+          id,
+          vector: await qdrantEmbed(name),
+          payload: { label, kind, name, image_bytes: btoa(`PNG-${String(id)}`) },
+        })),
+      ),
     })
   }
   for (const field of window ? ['label'] : ['label', 'kind']) {
@@ -1761,6 +1679,7 @@ async function openQdrant(target: Target): Promise<Open> {
           textField: 'name',
           blobField: 'image_bytes',
           blobExt: 'png',
+          ...(mount.embed === true ? { embed: qdrantEmbed } : {}),
         })
     mounts[mount.path] = mount.mode === 'read' ? [vfs, MountMode.READ] : vfs
   }
@@ -1769,70 +1688,6 @@ async function openQdrant(target: Target): Promise<Open> {
   const cleanup = async (): Promise<void> => {
     await ws.close()
     await new QdrantClient({ host, port }).deleteCollection(collection)
-  }
-  return { ws: ws as unknown as ExecWorkspace, cleanup }
-}
-
-const CHROMA_EMBED_DIM = 8
-
-interface ChromaChunk {
-  document: string
-  metadata: { page_slug: string; chunk_index: number }
-}
-
-interface ChromaSeed {
-  path_tree: Record<string, unknown>
-  chunks: Record<string, ChromaChunk[]>
-}
-
-function chromaEmbedding(position: number): number[] {
-  const vector = new Array<number>(CHROMA_EMBED_DIM).fill(0)
-  vector[position % CHROMA_EMBED_DIM] = 1
-  return vector
-}
-
-async function seedChroma(host: string, port: number, collectionName: string): Promise<void> {
-  const seed = JSON.parse(
-    readFileSync(join(integRoot(), 'server', 'chroma_seed.json'), 'utf8'),
-  ) as ChromaSeed
-  const encoded = gzipSync(Buffer.from(JSON.stringify(seed.path_tree))).toString('base64')
-  const ids = ['__path_tree__']
-  const documents = [encoded]
-  const metadatas: Record<string, string | number>[] = [{ kind: 'path_tree' }]
-  const embeddings = [chromaEmbedding(0)]
-  let position = 1
-  for (const chunks of Object.values(seed.chunks)) {
-    for (const chunk of chunks) {
-      ids.push(`${chunk.metadata.page_slug}#${String(chunk.metadata.chunk_index)}`)
-      documents.push(chunk.document)
-      metadatas.push(chunk.metadata)
-      embeddings.push(chromaEmbedding(position))
-      position += 1
-    }
-  }
-  const client = new ChromaClient({ host, port })
-  const collection = await client.createCollection({
-    name: collectionName,
-    embeddingFunction: null,
-  })
-  await collection.add({ ids, documents, metadatas, embeddings })
-}
-
-async function openChroma(target: Target): Promise<Open> {
-  const host = process.env.CHROMA_HOST ?? 'localhost'
-  const port = Number.parseInt(process.env.CHROMA_PORT ?? '8000', 10)
-  const collectionName = `mirage-integ-${runId()}`
-  await seedChroma(host, port, collectionName)
-  const mounts: Record<string, ChromaVFS | [ChromaVFS, MountMode]> = {}
-  for (const mount of target.mounts) {
-    const vfs = new ChromaVFS({ host, port, collectionName })
-    mounts[mount.path] = mount.mode === 'read' ? [vfs, MountMode.READ] : vfs
-  }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
-  installLocalClis(ws, target)
-  const cleanup = async (): Promise<void> => {
-    await ws.close()
-    await new ChromaClient({ host, port }).deleteCollection({ name: collectionName })
   }
   return { ws: ws as unknown as ExecWorkspace, cleanup }
 }
@@ -2089,34 +1944,6 @@ async function openPostgres(target: Target): Promise<Open> {
   const cleanup = async (): Promise<void> => {
     await ws.close()
     for (const vfs of created) await vfs.close()
-  }
-  return { ws: ws as unknown as ExecWorkspace, cleanup }
-}
-
-// No subprocess: the fake is a fake now and this host is already a node
-// process, so it starts in-process on an ephemeral port. That is one fewer
-// interpreter hop than spawning it, and `close` disposes the SQLite pool too.
-async function openMem0(target: Target): Promise<Open> {
-  // Imported here rather than at the top of the file, because this module is
-  // loaded for every target. Any future in-process fake belongs behind the
-  // same lazy import.
-  const { mem0Sim } = await import('../../../../world/typescript/src/sims/mem0/sim.ts')
-  const server = await startFake(mem0Sim, { fixtureRoot: join(integRoot(), 'fixtures') })
-  const mounts: Record<string, Mem0VFS | [Mem0VFS, MountMode]> = {}
-  for (const mount of target.mounts) {
-    const vfs = new Mem0VFS({
-      apiKey: 'integ-key',
-      host: server.endpoint,
-      userId: 'integ-user',
-      defaultPageSize: 2,
-    })
-    mounts[mount.path] = mount.mode === 'read' ? [vfs, MountMode.READ] : vfs
-  }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
-  installLocalClis(ws, target)
-  const cleanup = async (): Promise<void> => {
-    await ws.close()
-    await server.close()
   }
   return { ws: ws as unknown as ExecWorkspace, cleanup }
 }
@@ -2458,30 +2285,6 @@ async function openGitHub(target: Target, options?: OpenOptions): Promise<Open> 
   return { ws: opened.ws, shadow: opened.shadow, mutate, remove, cleanup: opened.closeAll }
 }
 
-// In-process for the reason openMem0 is: the fake is a fake and this host
-// is already a node process, so the target needs no CI setup at all.
-async function openDify(target: Target): Promise<Open> {
-  // Imported here rather than at the top of the file, because this module is
-  // loaded for every target. See the eslint rule in integ/eslint.config.js.
-  const { difySim } = await import('../../../../world/typescript/src/sims/dify/sim.ts')
-  const server = await startFake(difySim, { fixtureRoot: join(integRoot(), 'fixtures') })
-  const mounts: Record<string, DifyVFS> = {}
-  for (const m of target.mounts) {
-    mounts[m.path] = new DifyVFS({
-      apiKey: 'integ-key',
-      baseUrl: server.endpoint,
-      datasetId: target.dataset ?? 'kb-7f3a',
-    })
-  }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
-  installLocalClis(ws, target)
-  const cleanup = async (): Promise<void> => {
-    await ws.close()
-    await server.close()
-  }
-  return { ws: ws as unknown as ExecWorkspace, cleanup }
-}
-
 async function openTrello(target: Target): Promise<Open> {
   const endpoint = process.env.TRELLO_URL
   if (!endpoint) throw new Error('trello target requires TRELLO_URL')
@@ -2593,23 +2396,6 @@ async function openLinear(target: Target): Promise<Open> {
   return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close(), faults: origin }
 }
 
-// The jaeger stack is a real jaeger all-in-one container, seeded over OTLP by
-// integ/server/jaeger_seed.py so trace ids and timestamps are fixed.
-async function openJaeger(target: Target): Promise<Open> {
-  const host = process.env.JAEGER_URL
-  if (!host) throw new Error('jaeger target requires JAEGER_URL')
-  const mounts: Record<string, JaegerVFS | RAMVFS> = {}
-  for (const m of target.mounts) {
-    if (m.vfs === 'ram') {
-      mounts[m.path] = new RAMVFS()
-      continue
-    }
-    mounts[m.path] = new JaegerVFS({ host })
-  }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
-  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
-}
-
 // The mcp mount reads the shared fake MCP server's resources (integ/server/
 // mcp/), the server the mcp CLIs reach.
 async function openMcpMount(target: Target): Promise<Open> {
@@ -2691,7 +2477,6 @@ const ARG_ERROR_VFS: Record<string, () => BaseVFS | Promise<BaseVFS>> = {
   gmail: () => new GmailVFS({ clientId: 'c', refreshToken: 'r' }),
   langfuse: () => new LangfuseVFS({ publicKey: 'p', secretKey: 's' }),
   linear: () => new LinearVFS({ apiKey: 'k' }),
-  mem0: () => new Mem0VFS({ apiKey: 'k', userId: 'u' }),
   onedrive: () => new OneDriveVFS({ accessToken: 't' }),
   sharepoint: () => new SharePointVFS({ accessToken: 't' }),
   slack: () => new SlackVFS({ token: 'x' }),
@@ -2754,15 +2539,11 @@ export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) =>
   box: openBox,
   dropbox: openDropbox,
   onedrive: openOneDrive,
-  onenote: openOneNote,
   outlook: openOutlook,
   sharepoint: openSharePoint,
-  mem0: openMem0,
   postgres: openPostgres,
   mongodb: openMongodb,
-  chroma: openChroma,
   qdrant: openQdrant,
-  lancedb: openLancedb,
   airtable: openAirtable,
   notion: openNotion,
   github: openGitHub,
@@ -2771,9 +2552,7 @@ export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) =>
   discord: openDiscord,
   linear: openLinear,
   langfuse: openLangfuse,
-  jaeger: openJaeger,
   mcp: openMcpMount,
-  dify: openDify,
   arg_error: openArgError,
   http_fixture: openHttp,
 }

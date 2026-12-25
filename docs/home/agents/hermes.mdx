@@ -302,15 +302,12 @@ These work once the YAML holds the key:
 | A `kubernetes` machine | `server` and a static `token`, such as a ServiceAccount's, and no `context` |
 | A `postgres` dsn | a password |
 | A `mongodb` or `gridfs` uri using `MONGODB-AWS` | an access key in the uri |
-| A `lancedb` `db://` uri | `api_key` |
-| A `lancedb` `s3://` uri | a key pair in `storage_options` |
 | A policy program's `env` | `${NAME}`, not a key pointer |
 
 These do not work:
 
 | In the YAML | Because |
 | --- | --- |
-| A `lancedb` uri on another cloud, such as `gs://` or `az://` | It signs in with that cloud's own login. |
 | A Google, Box or Dropbox mount, or the `gws` CLI, with a `refresh_token` or `client_secret` | Mirage would renew the token itself, which a Hermes plugin may not. A short-lived `access_token` works until it expires. |
 | An `mcp` mount, or an MCP or OpenAPI tool, with an `oauth` block | Mirage would fetch the token from the token endpoint itself. A bearer or header token in `auth` works. |
 | A `secrets:` block, or `from: dotenv`, `1password` or `aws-sm` in any `env:` block, a session profile's included | It is a key store other than Hermes. |

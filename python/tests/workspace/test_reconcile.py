@@ -219,7 +219,7 @@ async def test_may_serve_cached_serves_a_fingerprinted_live_only_backend():
 
     ``supports_snapshot`` is about whether a mount can be snapshotted, not
     about whether its stat carries a content token; box, dropbox, github,
-    ssh and dify stamp one without setting the flag. Reading the flag here
+    ssh stamps one without setting the flag. Reading the flag here
     threw their verified entries away.
     """
     resource = RAMVFS()

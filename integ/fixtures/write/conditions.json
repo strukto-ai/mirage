@@ -43,9 +43,7 @@
       "copy",
       "delete"
     ],
-    "chroma": [],
     "databricks_volume": [],
-    "dify": [],
     "digitalocean": [
       "put",
       "copy",
@@ -72,13 +70,10 @@
     "hf_datasets": [],
     "hf_models": [],
     "hf_spaces": [],
-    "jaeger": [],
-    "lancedb": [],
     "langfuse": [],
     "linear": [],
     "machine": [],
     "mcp": [],
-    "mem0": [],
     "minio": [
       "put"
     ],
@@ -91,7 +86,6 @@
       "delete"
     ],
     "onedrive": [],
-    "onenote": [],
     "opfs": [],
     "outlook": [],
     "postgres": [],
@@ -207,9 +201,7 @@
           "match"
         ]
       },
-      "chroma": {},
       "databricks_volume": {},
-      "dify": {},
       "digitalocean": {
         "put": [
           "absent",
@@ -259,13 +251,10 @@
       "hf_datasets": {},
       "hf_models": {},
       "hf_spaces": {},
-      "jaeger": {},
-      "lancedb": {},
       "langfuse": {},
       "linear": {},
       "machine": {},
       "mcp": {},
-      "mem0": {},
       "minio": {
         "put": [
           "absent",
@@ -289,7 +278,6 @@
         ]
       },
       "onedrive": {},
-      "onenote": {},
       "opfs": {},
       "outlook": {},
       "postgres": {},

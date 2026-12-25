@@ -25,8 +25,6 @@ The [Antigravity SDK](https://github.com/Google-Antigravity/antigravity-sdk-pyth
 uv add mirage-ai google-antigravity
 ```
 
-The SDK needs protobuf 7, so it cannot share an environment with `mirage-ai[mem0]`.
-
 ## Usage
 
 `build_config` returns a `LocalAgentConfig` that registers Mirage's tools, turns off the harness's own tools and subagents and adds a system prompt describing the mounts. Set `GEMINI_API_KEY`, then:

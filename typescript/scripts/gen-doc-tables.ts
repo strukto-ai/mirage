@@ -76,7 +76,6 @@ const SAMPLES: Record<string, Record<string, string | string[]>> = {
   github: { token: 'token', owner: 'owner', repo: 'repo' },
   gmail: { access_token: 'token' },
   hf_buckets: { bucket: 'owner/bucket' },
-  mem0: { api_key: 'key', user_id: 'user' },
   r2: { bucket: 'bucket', account_id: 'account' },
   supabase: { bucket: 'bucket', region: 'us-east-1', project_ref: 'ref' },
   tidb_filesystem: { host: 'https://aws-us-east-1.drive9.ai', token: 'token' },
@@ -127,9 +126,7 @@ const PEER_FEATURES: readonly { feature: string; packages: readonly string[]; ne
   },
   { feature: 'Postgres', packages: ['pg'], needs: '`PostgresVFS`.' },
   { feature: 'MongoDB', packages: ['mongodb'], needs: '`MongoDBVFS` and `GridFSVFS`.' },
-  { feature: 'LanceDB', packages: ['@lancedb/lancedb'], needs: '`LanceDBVFS`.' },
   { feature: 'Qdrant', packages: ['@qdrant/js-client-rest'], needs: '`QdrantVFS`.' },
-  { feature: 'Chroma', packages: ['chromadb'], needs: '`ChromaVFS`.' },
   {
     feature: 'SSH',
     packages: ['ssh2'],

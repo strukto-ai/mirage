@@ -53,6 +53,8 @@ export interface Mount {
   vfs: string
   backend: string
   mode?: string
+  // A qdrant mount whose host embeds a query, so `search` can rank.
+  embed?: boolean
   config?: Record<string, unknown>
   fixture?: string
   host_fixture?: string

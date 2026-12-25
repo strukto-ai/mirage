@@ -791,7 +791,7 @@ def emit_start_path(
     A directory start path contributes ``DIR_SIZE`` to ``-size``
     filtering, the size ``ls -l`` shows for it and GNU compares on
     ext4. Backends whose start path can be a file
-    (ram/redis/chroma/dify/notion) pass the start's size so
+    (ram/redis/notion) pass the start's size so
     ``find <file> -size`` filters the start like GNU does; a file start
     with an unknown size (``None``) skips the filter.
 

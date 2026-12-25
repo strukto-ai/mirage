@@ -385,7 +385,7 @@ describe('readFailExitCode', () => {
     // set. A bad script is not a filesystem error at all, and EACCES is
     // as often a write refusal as a read one: `sed -i` on a backend with
     // no write op is refused with EACCES and must stay 1, which is what
-    // integ's lancedb_sed_i_readonly and notion_sed_i_readonly pin.
+    // integ's qdrant_sed_i_readonly and notion_sed_i_readonly pin.
     expect(readFailExitCode('sed', fsErr('EACCES', '-i not supported'))).toBe(1)
     expect(readFailExitCode('sed', new Error('bad script'))).toBe(1)
   })

@@ -136,8 +136,6 @@ export type { HfModelsConfig } from '@struktoai/mirage-core/vfs/hf_models/config
 export { HfModelsVFS } from '@struktoai/mirage-core/vfs/hf_models/hf_models'
 export type { HfSpacesConfig } from '@struktoai/mirage-core/vfs/hf_spaces/config'
 export { HfSpacesVFS } from '@struktoai/mirage-core/vfs/hf_spaces/hf_spaces'
-export { LanceDBVFS, type LanceDBVFSOptions } from './vfs/lancedb/lancedb.ts'
-export { LanceDBStore } from './vfs/lancedb/store.ts'
 export { MinIOConfig } from '@struktoai/mirage-core/vfs/minio/config'
 export { MinIOVFS } from '@struktoai/mirage-core/vfs/minio/minio'
 export { MongoDBVFS, type MongoDBVFSOptions } from './vfs/mongodb/mongodb.ts'
@@ -167,12 +165,11 @@ export { TencentConfig } from '@struktoai/mirage-core/vfs/tencent/config'
 export { TencentVFS } from '@struktoai/mirage-core/vfs/tencent/tencent'
 export { WasabiConfig } from '@struktoai/mirage-core/vfs/wasabi/config'
 export { WasabiVFS } from '@struktoai/mirage-core/vfs/wasabi/wasabi'
-// The Airtable, Mem0, OneDrive, Outlook and SharePoint config types are named below
+// The Airtable, OneDrive, Outlook and SharePoint config types are named below
 // rather than left to the `export *` above: their VFS classes come through
 // it, but core's entry point carries no config type of theirs, so dropping
 // these lines would take them out of this package's API too.
 export type { OneDriveConfig } from '@struktoai/mirage-core/accessor/onedrive'
-export type { OneNoteConfig } from '@struktoai/mirage-core/accessor/onenote'
 export type { OutlookConfig } from '@struktoai/mirage-core/accessor/outlook'
 export type { SharePointConfig } from '@struktoai/mirage-core/accessor/sharepoint'
 export type { AirtableConfig } from '@struktoai/mirage-core/core/airtable/config'
@@ -193,7 +190,6 @@ export type { GmailConfig } from '@struktoai/mirage-core/vfs/gmail/config'
 export { GmailVFS } from '@struktoai/mirage-core/vfs/gmail/gmail'
 export type { LangfuseConfig } from '@struktoai/mirage-core/vfs/langfuse/config'
 export { LangfuseVFS } from '@struktoai/mirage-core/vfs/langfuse/langfuse'
-export type { Mem0Config } from '@struktoai/mirage-core/vfs/mem0/config'
 export type { Connection } from '@struktoai/mirage-core/connections/types'
 export { EmailAccessor } from '@struktoai/mirage-core/accessor/email'
 export {
@@ -237,7 +233,6 @@ export {
   type EmailConfig,
   type EmailConfigInput,
 } from '@struktoai/mirage-core/vfs/email/index'
-export { JaegerVFS } from '@struktoai/mirage-core/vfs/direct/jaeger'
 export { MCPVFS } from '@struktoai/mirage-core/vfs/direct/mcp'
 export { buildVfs, knownVfsNames, registerVfs, type VFSFactory } from './vfs/registry.ts'
 

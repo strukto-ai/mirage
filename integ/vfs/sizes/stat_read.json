@@ -308,19 +308,6 @@
       }
     },
     {
-      "id": "sz_mem0_stat_matches_wc",
-      "seq": 680040,
-      "targets": [
-        "mem0"
-      ],
-      "command": "stat -c %s /memories/mem-beta.json",
-      "expect": {
-        "exit": 0,
-        "stdout": "193\n",
-        "stderr": ""
-      }
-    },
-    {
       "id": "sz_slack_chat_stat",
       "seq": 680050,
       "targets": [
@@ -737,110 +724,6 @@
       }
     },
     {
-      "id": "sz_lancedb_card_stat",
-      "seq": 680092,
-      "targets": [
-        "lancedb"
-      ],
-      "command": "stat -c %s /db/animals/cat/big/1.md",
-      "expect": {
-        "exit": 0,
-        "stdout": "70\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_lancedb_card_read",
-      "seq": 680093,
-      "targets": [
-        "lancedb"
-      ],
-      "command": "cat /db/animals/cat/big/1.md | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "70\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_jaeger_trace_stat",
-      "seq": 680094,
-      "targets": [
-        "jaeger"
-      ],
-      "command": "stat -c %s /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
-      "expect": {
-        "exit": 0,
-        "stdout": "1335\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_jaeger_trace_read",
-      "seq": 680095,
-      "targets": [
-        "jaeger"
-      ],
-      "command": "cat /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "1335\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_jaeger_trace_small_stat",
-      "seq": 680096,
-      "targets": [
-        "jaeger"
-      ],
-      "command": "stat -c %s /j/services/search-api/traces/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2.json",
-      "expect": {
-        "exit": 0,
-        "stdout": "729\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_jaeger_trace_small_read",
-      "seq": 680097,
-      "targets": [
-        "jaeger"
-      ],
-      "command": "cat /j/services/search-api/traces/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2.json | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "729\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_jaeger_trace_multi_service_stat",
-      "seq": 680098,
-      "targets": [
-        "jaeger"
-      ],
-      "command": "stat -c %s /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
-      "expect": {
-        "exit": 0,
-        "stdout": "2125\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_jaeger_trace_multi_service_read",
-      "seq": 680099,
-      "targets": [
-        "jaeger"
-      ],
-      "command": "cat /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "2125\n",
-        "stderr": ""
-      }
-    },
-    {
       "id": "sz_qdrant_row_blob_stat",
       "seq": 680100,
       "targets": [
@@ -863,110 +746,6 @@
       "expect": {
         "exit": 0,
         "stdout": "5\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_jaeger_operations_stat",
-      "seq": 680102,
-      "targets": [
-        "jaeger"
-      ],
-      "command": "stat -c %s /j/services/checkout-api/operations.json",
-      "expect": {
-        "exit": 0,
-        "stdout": "127\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_jaeger_operations_read",
-      "seq": 680103,
-      "targets": [
-        "jaeger"
-      ],
-      "command": "cat /j/services/checkout-api/operations.json | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "127\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_jaeger_operations_single_stat",
-      "seq": 680104,
-      "targets": [
-        "jaeger"
-      ],
-      "command": "stat -c %s /j/services/search-api/operations.json",
-      "expect": {
-        "exit": 0,
-        "stdout": "63\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_jaeger_operations_single_read",
-      "seq": 680105,
-      "targets": [
-        "jaeger"
-      ],
-      "command": "cat /j/services/search-api/operations.json | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "63\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_chroma_page_stat",
-      "seq": 680106,
-      "targets": [
-        "chroma"
-      ],
-      "command": "stat -c %s /knowledge/guides/auth.md",
-      "expect": {
-        "exit": 0,
-        "stdout": "188\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_chroma_page_read",
-      "seq": 680107,
-      "targets": [
-        "chroma"
-      ],
-      "command": "cat /knowledge/guides/auth.md | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "188\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_chroma_undeclared_stat",
-      "seq": 680108,
-      "targets": [
-        "chroma"
-      ],
-      "command": "stat -c %s /knowledge/policies/archived.md",
-      "expect": {
-        "exit": 0,
-        "stdout": "37\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_chroma_undeclared_read",
-      "seq": 680109,
-      "targets": [
-        "chroma"
-      ],
-      "command": "cat /knowledge/policies/archived.md | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "37\n",
         "stderr": ""
       }
     },
@@ -1286,32 +1065,6 @@
       }
     },
     {
-      "id": "sz_lancedb_every_file_size_matches_read",
-      "seq": 700114,
-      "targets": [
-        "lancedb"
-      ],
-      "command": "n=0; t=0; for f in $(find /db -type f); do t=$((t+1)); test \"$(stat -c %s \"$f\")\" = \"$(cat \"$f\" | wc -c)\" && n=$((n+1)); done; echo \"$n/$t\"",
-      "expect": {
-        "exit": 0,
-        "stdout": "4/4\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_chroma_every_file_size_matches_read",
-      "seq": 700115,
-      "targets": [
-        "chroma"
-      ],
-      "command": "n=0; t=0; for f in $(find /knowledge -type f); do t=$((t+1)); test \"$(stat -c %s \"$f\")\" = \"$(cat \"$f\" | wc -c)\" && n=$((n+1)); done; echo \"$n/$t\"",
-      "expect": {
-        "exit": 0,
-        "stdout": "6/6\n",
-        "stderr": ""
-      }
-    },
-    {
       "id": "sz_qdrant_every_file_size_matches_read",
       "seq": 700116,
       "targets": [
@@ -1321,19 +1074,6 @@
       "expect": {
         "exit": 0,
         "stdout": "12/12\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_jaeger_seeded_services_size_matches_read",
-      "seq": 700117,
-      "targets": [
-        "jaeger"
-      ],
-      "command": "n=0; t=0; for f in $(find /j/services/checkout-api /j/services/orders-api /j/services/search-api /j/services/web-frontend -type f); do t=$((t+1)); test \"$(stat -c %s \"$f\")\" = \"$(cat \"$f\" | wc -c)\" && n=$((n+1)); done; echo \"$n/$t\"",
-      "expect": {
-        "exit": 0,
-        "stdout": "8/8\n",
         "stderr": ""
       }
     },

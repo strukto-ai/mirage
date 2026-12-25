@@ -15,8 +15,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { SiblingReads, treeWalk } from '../workspace/planner/walk.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
 import { CommandSpec } from '../commands/spec/types.ts'
-import { searchScope } from '../core/slug_tree/search.ts'
-import { SlugTree } from '../core/slug_tree/tree.ts'
 import type { ByteSource } from '../io/types.ts'
 import { IOResult, materialize } from '../io/types.ts'
 import type { Policy } from '../policy/base.ts'
@@ -1509,54 +1507,6 @@ it('glob traversal keeps its captured signal across overlapping fallback session
     await overlap
   }
 })
-
-it.each([true, false])(
-  'search scope keeps its owning cancellation while the tree loads (signal %s)',
-  async (withSignal) => {
-    const first = new SessionState({ sessionId: 'search-first' })
-    const other = new SessionState({ sessionId: 'search-other' })
-    const wanted = new AbortController()
-    const unwanted = new AbortController()
-    unwanted.abort()
-    const [loaded, announce] = gate()
-    const [hold, release] = gate()
-    const [otherHold, releaseOther] = gate()
-    const tree = new SlugTree(async () => {
-      announce()
-      await hold
-      return new Map([['/', [new FileStat({ name: 'doc.txt', type: FileType.FILE, size: 1 })]]])
-    })
-    const work = runWithLineAbort(
-      withSignal ? wanted.signal : undefined,
-      [first],
-      Symbol('line'),
-      () =>
-        setCurrentEvaluation(new EvaluationContext(first), () =>
-          searchScope(tree, null, [
-            new PathSpec({
-              virtual: '/root/*.txt',
-              vfsPath: '/*.txt',
-              directory: '/root',
-              pattern: '*.txt',
-              resolved: false,
-            }),
-          ]),
-        ),
-    )
-    await loaded
-    const overlap = runWithLineAbort(unwanted.signal, [other], Symbol('line'), () =>
-      setCurrentEvaluation(new EvaluationContext(other), () => otherHold),
-    )
-    try {
-      release()
-      expect((await work)[0].map((path) => path.virtual)).toEqual(['/root/doc.txt'])
-    } finally {
-      release()
-      releaseOther()
-      await overlap
-    }
-  },
-)
 
 describe('overlapping file tool calls on the fallback storage', () => {
   it('keep their own records whichever ends first', async () => {

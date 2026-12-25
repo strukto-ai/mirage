@@ -317,10 +317,7 @@ SUMMARIES = {
         "Extract a PDF's text in reading order, by layout or in drawing "
         "order, page by page"
     ),
-    "search": (
-        "Rank the records of Dify, Chroma, mem0, Qdrant and LanceDB mounts "
-        "for a query"
-    ),
+    "search": ("Rank the points of a Qdrant mount for a query"),
     "slack": (
         "Read and send messages; manage reactions and pins; find members "
         "and search"

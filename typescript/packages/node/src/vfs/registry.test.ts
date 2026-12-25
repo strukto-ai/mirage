@@ -16,8 +16,6 @@ import { OneDriveConfig } from '@struktoai/mirage-core/accessor/onedrive'
 import type { TokenManager } from '@struktoai/mirage-core/core/google/client'
 import { tokenUrl } from '@struktoai/mirage-core/core/google/client'
 import { VFSName } from '@struktoai/mirage-core/types'
-import { Mem0Config } from '@struktoai/mirage-core/vfs/mem0/config'
-import { Mem0VFS } from '@struktoai/mirage-core/vfs/mem0/mem0'
 import { OneDriveVFS } from '@struktoai/mirage-core/vfs/onedrive/onedrive'
 import { parseConfigWithSchema, vfsStateRequiresOverride } from '@struktoai/mirage-core/vfs/secrets'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -36,7 +34,7 @@ const BUILTIN_VFS_NAMES = knownVfsNames()
 
 // The committed dump scripts/check_spec_parity.py diffs against Python. This
 // used to be nine hand-written `toContain` spot-checks, which could not
-// notice that chroma/dify/lancedb/qdrant had no factory at all.
+// notice a VFS with no factory at all.
 describe('node VFS registry', () => {
   // The Google VFS used to redeclare core's GoogleConfig
   // without apiBase and hand-pick TokenManager fields, so a mount pointed
@@ -55,25 +53,22 @@ describe('node VFS registry', () => {
     }
   })
 
-  it('builds Microsoft Graph and Mem0 mounts from snake_case config', async () => {
+  it('builds Microsoft Graph mounts from snake_case config', async () => {
     const oneDrive = await buildVfs('onedrive', {
       access_token: 'token',
       drive_id: 'drive',
     })
     const sharePoint = await buildVfs('sharepoint', { access_token: 'token' })
-    const mem0 = await buildVfs('mem0', { api_key: 'key', user_id: 'user' })
 
     expect(oneDrive.name).toBe('onedrive')
     expect(sharePoint.name).toBe('sharepoint')
-    expect(mem0.name).toBe('mem0')
   })
 
   // The factories used to double-cast an unvalidated blob, so a bad config
   // only failed later at the first API call.
-  it('validates Microsoft Graph and Mem0 config instead of casting it through', async () => {
+  it('validates Microsoft Graph config instead of casting it through', async () => {
     await expect(buildVfs('onedrive', { drive_id: 'drive' })).rejects.toThrow()
     await expect(buildVfs('sharepoint', { access_token: 7 })).rejects.toThrow()
-    await expect(buildVfs('mem0', { api_key: 'key', user_id: 3 })).rejects.toThrow()
   })
 
   // Every normalizer is `parseConfigWithSchema` now, so a wrong-typed mount
@@ -221,7 +216,7 @@ describe('node VFS registry', () => {
   // getState() used to hand-write the redacted literal, so a field added to
   // the config later would silently leak or vanish from snapshot state. It is
   // schema-driven now, so the config shape is the single source of truth.
-  it('redacts Graph and Mem0 secrets in state and keeps every other field', () => {
+  it('redacts Graph secrets in state and keeps every other field', () => {
     const oneDrive = new OneDriveVFS(
       parseConfigWithSchema(OneDriveConfig, {
         access_token: 'token',
@@ -229,23 +224,12 @@ describe('node VFS registry', () => {
         key_prefix: 'sub',
       }),
     )
-    const mem0Config = parseConfigWithSchema(Mem0Config, {
-      api_key: 'key',
-      user_id: 'user',
-      default_page_size: 5,
-    })
-    const mem0 = new Mem0VFS(mem0Config)
 
     expect(oneDrive.getState()).toEqual({
       type: 'onedrive',
       config: { accessToken: '<REDACTED>', driveId: 'drive', keyPrefix: 'sub' },
     })
-    expect(mem0.getState()).toEqual({
-      type: 'mem0',
-      config: { ...mem0Config, apiKey: '<REDACTED>' },
-    })
     expect(vfsStateRequiresOverride(oneDrive.getState())).toBe(true)
-    expect(vfsStateRequiresOverride(mem0.getState())).toBe(true)
   })
 
   it('builds MongoDB with uri', async () => {
@@ -446,9 +430,8 @@ describe('VFSName coverage', () => {
   })
 
   // The other half of the exemption: a name that is exempt yet buildable
-  // hides nothing and says something false. chroma, dify, lancedb and
-  // qdrant sat in a "not yet wired" set long after their factories landed,
-  // and the filter above cannot notice, since it only ever subtracts.
+  // hides nothing and says something false, and the filter above cannot
+  // notice, since it only ever subtracts.
   it('exempts only names the registry cannot build', () => {
     const known = new Set(BUILTIN_VFS_NAMES)
     const exempt = [...BROWSER_ONLY, ...INTERNAL]

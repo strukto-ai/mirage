@@ -58,7 +58,7 @@ export const InfraDiagram = () => {
     },
     {
       command: "cat refunds.txt",
-      backends: [["S3", "/images/s3-logo.svg"], redis, ["Jaeger", "/images/jaeger-logo.svg"]],
+      backends: [["S3", "/images/s3-logo.svg"], redis, ["Langfuse", "/images/langfuse-logo.svg"]],
     },
   ]
   const services = [
@@ -87,9 +87,7 @@ export const InfraDiagram = () => {
     ["Supabase", "/images/supabase-logo.svg"],
     ["Databricks", "/images/databricks-logo.svg"],
     ["Qdrant", "/images/qdrant-logo.svg"],
-    ["Chroma", "/images/chroma-logo.svg"],
     ["Weights & Biases", "/images/wandb-logo.svg"],
-    ["Dify", "/images/dify-logo.svg"],
     ["MinIO", "/images/minio-logo.svg"],
     ["Backblaze", "/images/backblaze-logo.svg"],
     ["Wasabi", "/images/wasabi-logo.svg"],
@@ -306,7 +304,7 @@ export const InfraDiagram = () => {
       <div
         ref={setRoot}
         role="img"
-        aria-label="Monty, a Cloudflare sandbox, Mirage itself, an E2B sandbox and an EC2 GPU share one unified virtual filesystem, and the Mirage terminal runs commands on them; these shell commands run on Mirage and reach the filesystem through it. Under Mirage, it keeps its sessions, jobs and command logs on backends that can be swapped. It cycles through three setups: Redis, Redis and Langfuse; disk, memory and disk; then S3, Redis and Jaeger. The commands run the same on each."
+        aria-label="Monty, a Cloudflare sandbox, Mirage itself, an E2B sandbox and an EC2 GPU share one unified virtual filesystem, and the Mirage terminal runs commands on them; these shell commands run on Mirage and reach the filesystem through it. Under Mirage, it keeps its sessions, jobs and command logs on backends that can be swapped. It cycles through three setups: Redis, Redis and Langfuse; disk, memory and disk; then S3, Redis and Langfuse. The commands run the same on each."
         style={{ position: "relative", display: "flex", flexDirection: "column", fontSize: wide ? 13 : 11 }}
       >
         {layout && (

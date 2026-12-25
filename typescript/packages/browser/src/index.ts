@@ -14,12 +14,11 @@
 
 import './core/openapi/yaml.ts'
 export * from '@struktoai/mirage-core'
-// The Airtable, Mem0, OneDrive, Outlook and SharePoint config types are named below
+// The Airtable, OneDrive, Outlook and SharePoint config types are named below
 // rather than left to the `export *` above: their VFS classes come through
 // it, but core's entry point carries no config type of theirs, so dropping
 // these lines would take them out of this package's API too.
 export type { OneDriveConfig } from '@struktoai/mirage-core/accessor/onedrive'
-export type { OneNoteConfig } from '@struktoai/mirage-core/accessor/onenote'
 export type { OutlookConfig } from '@struktoai/mirage-core/accessor/outlook'
 export { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
 export type { SharePointConfig } from '@struktoai/mirage-core/accessor/sharepoint'
@@ -39,7 +38,6 @@ export { GmailVFS } from '@struktoai/mirage-core/vfs/gmail/gmail'
 export type { LangfuseConfig } from '@struktoai/mirage-core/vfs/langfuse/config'
 export { LangfuseVFS } from '@struktoai/mirage-core/vfs/langfuse/langfuse'
 export { LinearVFS } from '@struktoai/mirage-core/vfs/linear/linear'
-export type { Mem0Config } from '@struktoai/mirage-core/vfs/mem0/config'
 export { TrelloVFS } from '@struktoai/mirage-core/vfs/trello/trello'
 export { OPFSAccessor } from './accessor/opfs.ts'
 export { AliyunVFS } from './vfs/aliyun/aliyun.ts'

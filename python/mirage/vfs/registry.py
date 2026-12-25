@@ -100,9 +100,6 @@ REGISTRY: dict[str, VFSEntry] = {
     "onedrive": VFSEntry(
         "mirage.vfs.onedrive:OneDriveVFS", "mirage.vfs.onedrive:OneDriveConfig"
     ),
-    "onenote": VFSEntry(
-        "mirage.vfs.onenote:OneNoteVFS", "mirage.vfs.onenote:OneNoteConfig"
-    ),
     "outlook": VFSEntry(
         "mirage.vfs.outlook:OutlookVFS", "mirage.vfs.outlook:OutlookConfig"
     ),
@@ -154,9 +151,6 @@ REGISTRY: dict[str, VFSEntry] = {
     "langfuse": VFSEntry(
         "mirage.vfs.langfuse:LangfuseVFS", "mirage.vfs.langfuse:LangfuseConfig"
     ),
-    "jaeger": VFSEntry(
-        "mirage.vfs.jaeger:JaegerVFS", "mirage.vfs.jaeger:JaegerConfig"
-    ),
     "mcp": VFSEntry("mirage.vfs.mcp:MCPVFS", "mirage.vfs.mcp:MCPMountConfig"),
     "ssh": VFSEntry("mirage.vfs.ssh:SSHVFS", "mirage.vfs.ssh:SSHConfig"),
     "machine": VFSEntry(
@@ -165,11 +159,6 @@ REGISTRY: dict[str, VFSEntry] = {
     ),
     "email": VFSEntry(
         "mirage.vfs.email:EmailVFS", "mirage.vfs.email:EmailConfig"
-    ),
-    "dify": VFSEntry("mirage.vfs.dify:DifyVFS", "mirage.vfs.dify:DifyConfig"),
-    "mem0": VFSEntry("mirage.vfs.mem0:Mem0VFS", "mirage.vfs.mem0:Mem0Config"),
-    "chroma": VFSEntry(
-        "mirage.vfs.chroma:ChromaVFS", "mirage.vfs.chroma:ChromaConfig"
     ),
     "databricks_volume": VFSEntry(
         "mirage.vfs.databricks_volume:DatabricksVolumeVFS",
@@ -182,9 +171,6 @@ REGISTRY: dict[str, VFSEntry] = {
     "nextcloud": VFSEntry(
         "mirage.vfs.nextcloud:NextcloudVFS",
         "mirage.vfs.nextcloud:NextcloudConfig",
-    ),
-    "lancedb": VFSEntry(
-        "mirage.vfs.lancedb:LanceDBVFS", "mirage.vfs.lancedb:LanceDBConfig"
     ),
     "qdrant": VFSEntry(
         "mirage.vfs.qdrant:QdrantVFS", "mirage.vfs.qdrant:QdrantConfig"

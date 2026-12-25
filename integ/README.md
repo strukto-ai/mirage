@@ -397,8 +397,8 @@ Cloudflare records requests against the same simulator run and tenant as
 the mount for Airtable, GitHub, Google Workspace, Linear, Notion, Slack and
 Trello. Cold request checks use a fresh workspace. `gm_cold_cat_headers` runs
 first on every host so its budget includes the initial token exchange.
-For Jaeger and Langfuse they observe the HTTP clients talking to the seeded
-servers. See `cli/linear.json` and `vfs/observability/langfuse/datasets.json`.
+For Langfuse they observe the HTTP client talking to the seeded
+server. See `cli/linear.json` and `vfs/observability/langfuse/datasets.json`.
 
 `/_world/holds` makes another client's write land between the lookup a client
 made and the request it acts on, under the same run prefix and tenant
@@ -702,8 +702,8 @@ flowchart LR
     IN["integ/** and world/**<br/>minus each job's own directory"] --> ts & battery & hosting & cloudflare
     RS["rust/** minus rust/python<br/>mirage-rs and the wasm module"] --> ts & battery & hosting & cloudflare & database & runtime
     RSP["rust/python<br/>Python's mirage._rs"] --> battery & hosting & database & runtime
-    DB["mongodb · postgres · chroma · qdrant<br/>Python layers including row rendering, the search CLI,<br/>integ/vfs/&lt;name&gt;, integ/runners, targets.json"] --> database
-    OB["langfuse · jaeger layers<br/>integ/vfs/observability, seeds,<br/>integ/runners, targets.json"] --> observability
+    DB["mongodb · postgres · qdrant<br/>Python layers including row rendering, the search CLI,<br/>integ/vfs/&lt;name&gt;, integ/runners, targets.json"] --> database
+    OB["langfuse layers<br/>integ/vfs/observability, the seed,<br/>integ/runners, targets.json"] --> observability
     FS["fuse and mount core modules,<br/>workspace fuse and nfs wiring<br/>integ/fuse, check_json.py"] --> fuse
     FP["shared Rust policy and glob,<br/>native and Wasm bindings,<br/>rs/policy, rs/approvals, hidden, path and session context adapters"] --> fuse
     CA["store capacity,<br/>the RAM mutators<br/>and store"] --> fuse
@@ -711,7 +711,7 @@ flowchart LR
     ts --> J2["integ-ts (1)<br/>full Nextcloud contract and CLI conformance"]
     battery --> J3["integ-shared-py (5) · integ-shared-ts (4)<br/>integ-shared-parity · integ-shell-coverage"]
     battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, including Nextcloud, Drive9 and S3,<br/>then the facets and the turbofan facets"]
-    hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy<br/>database: mongodb · postgres · chroma · qdrant on both hosts"]
+    hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lifecycle · policy<br/>database: mongodb · postgres · qdrant on both hosts"]
     cloudflare --> CLOUDFLARE["integ-cloudflare<br/>two jobs, two workerd workers each:<br/>Drive with RAM · Drive folder with other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery
     SF["shared execution · backend source · storage cases<br/>runners · manifests · fakes · setup"] --> shared_full --> FULL["shared-full (Shared backends full)<br/>six targets × two hosts in three jobs · goldens · parity<br/>the shared shards skip these six"]
@@ -766,8 +766,8 @@ Rust filename sanitization (`rust/mirage-rs/src/utils/sanitize.rs`), its mirrore
 `utils/sanitize` adapters, `core/generic/types`, and the condition `errors`
 modules stay under the same whole-host Python and TypeScript filters.
 The shared Rust document validator (`rust/mirage-rs/src/policy/document.rs`),
-mirrored `rs/document` and `utils/records` adapters, and Jaeger config in
-TypeScript core use the same filters. `integ/policy/documents.json` and
+and mirrored `rs/document` and `utils/records` adapters use the same
+filters. `integ/policy/documents.json` and
 `integ/fixtures/normalized_records.json` pin document validation and backend
 record normalization on both hosts.
 The mirrored `connections/` modules and `server/workers/connections` use the
@@ -790,8 +790,8 @@ The Cloudflare filter includes the Wasm build scripts in both the core and Cloud
 | `integ/runtime/`, `integ/tools/{code_mode,functions,mcp_stdio,script}/`, `integ/fixtures/runtime/`, `integ/server/monty_remote/`, `integ/tsconfig.json`                     | runtime                                             |
 | Google Workspace fake and the shared server engine (`world/typescript/src/{engine,launcher,sims/gws}/`, `world/python/`), `integ/fixtures/gws/`                             | runtime                                             |
 | `integ/package.json`                                                                                                                                                        | runtime, fuse                                       |
-| the python mongodb, postgres, chroma and qdrant layers and the `search` CLI; their `integ/vfs/` cases                                                                       | database                                            |
-| the langfuse and jaeger layers in either language; `integ/vfs/observability/`; their seeds and the Langfuse Compose file                                                    | observability                                       |
+| the python mongodb, postgres and qdrant layers and the `search` CLI; their `integ/vfs/` cases                                                                               | database                                            |
+| the langfuse layers in either language; `integ/vfs/observability/`; the Langfuse seed and Compose file                                                                      | observability                                       |
 | `integ/runners/`, `integ/targets.json`                                                                                                                                      | database, observability                             |
 | the FUSE and mount core modules and the FUSE and NFS wiring in either language; `integ/fuse/`, `integ/check_json.py`                                                        | fuse                                                |
 | generated document accessor/core/command/VFS modules and `workspace/documentation/` in either language                                                                      | fuse                                                |
@@ -839,10 +839,6 @@ Qdrant's shared query shapes (`core/qdrant/types.py` and `types.ts`) are
 covered by the Python backend glob and the broad TypeScript filter, so
 changes to those types also select the database battery, which runs in
 `integ-hosting`.
-
-LanceDB's shared query shapes (`core/lancedb/types.py` and `types.ts`) stay
-under the whole-host `hosting` and `ts` filters, whose jobs run the embedded
-LanceDB corpus.
 
 S3's shared `core/s3/types` modules and the consolidated `vfs/types` find
 options also select the whole-host jobs. Pyodide's `runtime/python/pyodide/config.ts`
@@ -902,14 +898,15 @@ duration or throughput estimate is not the assertion. The normal `python/**`,
 suite. Run it locally with `cd integ && pnpm exec tsx hosting/run.ts` after
 building TypeScript; append `python` or `typescript` to select one host.
 
-`integ-cloudflare` runs the corpus's targets for every built-in CLI on the
+`integ-cloudflare` runs the corpus's targets for every built-in CLI but
+`search`, whose Qdrant server only the database battery starts, on the
 Cloudflare host: git on RAM, gh and github, gws and the Google mounts, hf,
-himalaya and email, slack, discord, ntn, linear, trello, airtable, hubspot, mcp,
-tvly, and search over dify and mem0. `cloudflare/run.ts` starts their fakes through the
-launcher (the mcp fake as a process of its own), starts the Cloudflare test
-worker under `wrangler dev`, builds each target's mounts and CLIs as a config
-the way the node adapters build instances, and sends every line over the
-server API, checked against the same goldens. A case's `session_profiles` are
+himalaya and email, slack, discord, ntn, linear, trello, airtable, hubspot, mcp
+and tvly. `cloudflare/run.ts` starts their fakes through the launcher (the mcp
+fake as a process of its own), starts the Cloudflare test worker under
+`wrangler dev`, builds each target's mounts and CLIs as a config the way the
+node adapters build instances, and sends every line over the server API,
+checked against the same goldens. A case's `session_profiles` are
 put on its sessions over the API. What needs more than the shell stays on the
 node battery: stat checks, faults, decisions, fresh reads and capacity are
 skipped and
@@ -1108,7 +1105,7 @@ retains `No such file or directory`.
 (cd world/typescript && pnpm run world launch --config ../../integ/ci/fakes.json --fixture-root ../../integ/fixtures)
 # export the NAME_URL lines it prints, then:
 ./python/.venv/bin/python integ/runners/python/main.py --facet core --strict \
-  --allow-skip chroma,lancedb,nextcloud,notion,postgres,qdrant
+  --allow-skip nextcloud,notion,postgres,qdrant
 ```
 
 The core facet also needs redis and mongo on their default ports (CI uses a

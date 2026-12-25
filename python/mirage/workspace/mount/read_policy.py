@@ -201,7 +201,7 @@ def check_read_capability(
     if policy is not ReadPolicy.FRESH:
         return
     name = vfs.name
-    # The instance attribute, not the class: lancedb decides per config
+    # The instance attribute, not the class: a VFS may decide per config
     # whether it caches reads.
     if not vfs.caches_reads:
         # No bytes to revalidate, but a listing cache is still something

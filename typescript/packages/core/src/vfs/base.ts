@@ -185,7 +185,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * directories. True for byte stores that keep a length in their
    * metadata (ram, disk, redis, s3, gridfs); false for mounts that
    * render content on read, where the size is unknowable until the bytes
-   * exist (slack, gmail, notion, postgres rows.jsonl, dify documents).
+   * exist (slack, gmail, notion, postgres rows.jsonl).
    *
    * FUSE does not need this: direct_io + attrTimeout '0' + hydrate-on-open
    * make size-unknown files read correctly anyway. FSKit has no direct_io

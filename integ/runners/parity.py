@@ -41,7 +41,6 @@ S3_TARGETS = ["s3", "s3-prefix", "object-storage-prefix"]
 SSH_TARGETS = ["ssh"]
 GDRIVE_TARGETS = ["gdrive", "gdrive-folder", "gdrive-shared", "gapps", "gmail"]
 GRAPH_TARGETS = ["onedrive", "sharepoint", "sharepoint-prefix"]
-MEMORY_TARGETS = ["mem0"]
 
 
 def load(host: str, files: Iterable[Path]) -> dict[tuple[str, str], dict]:
@@ -195,7 +194,7 @@ def inventory_diffs(
 
 
 def main() -> None:
-    default_targets = list(SHARED_TARGETS + GRAPH_TARGETS + MEMORY_TARGETS)
+    default_targets = list(SHARED_TARGETS + GRAPH_TARGETS)
     if os.environ.get("S3_ENDPOINT"):
         default_targets += S3_TARGETS
     if os.environ.get("SSH_HOST"):

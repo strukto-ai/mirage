@@ -24,7 +24,6 @@ from tests.fixtures.vfs_io import served, vfs_over
 # change is deliberate.
 
 SERVED = {
-    "chroma": {"read", "readdir", "stat"},
     "databricks_volume": {
         "append",
         "create",
@@ -39,7 +38,6 @@ SERVED = {
         "unlink",
         "write",
     },
-    "dify": {"read", "readdir", "stat"},
     "discord": {"read", "readdir", "stat"},
     "disk": {
         "append",
@@ -101,7 +99,6 @@ SERVED = {
         "write",
     },
     "history": {"read", "readdir", "stat"},
-    "lancedb": {"read", "readdir", "stat"},
     "langfuse": {"read", "readdir", "stat"},
     "linear": {"read", "readdir", "stat"},
     "mongodb": {"read", "readdir", "stat"},

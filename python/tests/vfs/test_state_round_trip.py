@@ -412,21 +412,12 @@ DB_STATE_CASES = [
         dict(uri="mongodb://u:MONGOSECRET@localhost:27017/db"),
         "MONGOSECRET",
     ),
-    ("lancedb", dict(uri="db://x", api_key="LANCESECRET"), "LANCESECRET"),
     ("qdrant", dict(collection="c", api_key="QDRANTSECRET"), "QDRANTSECRET"),
     # No credential at all. `_walk_config_dump` skips a None secret, so the
     # field stays null rather than becoming "<REDACTED>" — a planted marker
     # would claim a credential had been dropped from a snapshot that never
     # held one. The TypeScript redactors mirror this.
-    ("lancedb", dict(uri="db://x"), None),
     ("qdrant", dict(collection="c"), None),
-    (
-        "dify",
-        dict(api_key="DIFYSECRET", base_url="http://x", dataset_id="d"),
-        "DIFYSECRET",
-    ),
-    # chroma reaches its server with no credential at all.
-    ("chroma", dict(collection_name="c"), None),
 ]
 
 

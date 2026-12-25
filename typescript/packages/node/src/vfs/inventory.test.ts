@@ -23,7 +23,6 @@ import { MountEntry } from '@struktoai/mirage-core/workspace/mount/mount'
 import { DiskVFS } from './disk/disk.ts'
 import { EmailVFS } from '@struktoai/mirage-core/vfs/email/email'
 import { HfBucketsVFS } from './hf_buckets/hf_buckets.ts'
-import { LanceDBVFS } from './lancedb/lancedb.ts'
 import { MongoDBVFS } from './mongodb/mongodb.ts'
 import { PostgresVFS } from '@struktoai/mirage-core/vfs/direct/postgres'
 import { SSHVFS } from './ssh/ssh.ts'
@@ -110,7 +109,6 @@ const SERVED: [string, { prototype: BaseVFS }, string[]][] = [
       'write',
     ],
   ],
-  ['lancedb', LanceDBVFS, ['read', 'readdir', 'stat']],
   ['mongodb', MongoDBVFS, ['read', 'readdir', 'stat']],
   ['notion', NotionVFS, ['read', 'readdir', 'stat']],
   ['postgres', PostgresVFS, ['read', 'readdir', 'stat']],

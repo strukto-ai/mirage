@@ -16,7 +16,6 @@ import { describe, expect, it } from 'vitest'
 import type { BaseVFS } from './base.ts'
 import { BoxVFS } from './box/box.ts'
 import { DatabricksVolumeVFS } from './databricks_volume/databricks_volume.ts'
-import { DifyVFS } from './dify/dify.ts'
 import { DiscordVFS } from './discord/discord.ts'
 import { DropboxVFS } from './dropbox/dropbox.ts'
 import { GoogleDriveVFS } from './gdrive/gdrive.ts'
@@ -44,7 +43,6 @@ import { TiDBFilesystemVFS } from './tidb_filesystem/tidb_filesystem.ts'
 const NATIVE: [string, () => BaseVFS][] = [
   ['box', () => new BoxVFS({ accessToken: 'fake' })],
   ['databricks_volume', () => new DatabricksVolumeVFS()],
-  ['dify', () => new DifyVFS({ apiKey: 'k', baseUrl: 'http://dify.test', datasetId: 'd' })],
   ['discord', () => new DiscordVFS()],
   ['dropbox', () => new DropboxVFS({ clientId: 'i', refreshToken: 'r' })],
   ['gdrive', () => new GoogleDriveVFS({ clientId: 'i', clientSecret: 's', refreshToken: 'r' })],

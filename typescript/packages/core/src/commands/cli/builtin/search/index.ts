@@ -85,7 +85,7 @@ export const SEARCH = new CLI({
     description: 'Rank the records of a search mount for a query',
     arguments: [
       new Argument('--method', {
-        help: 'Ranking method: semantic (default); Dify also takes fulltext, hybrid and keyword',
+        help: 'Ranking method the mount takes; semantic by default',
       }),
       new Argument('--top-k', {
         type: 'int',
@@ -93,7 +93,7 @@ export const SEARCH = new CLI({
       }),
       new Argument('--threshold', {
         type: 'float',
-        help: 'Lowest score a hit needs, or on LanceDB the largest distance it may have; 0 keeps every hit',
+        help: 'Lowest score a hit needs; 0 keeps every hit',
       }),
       new Argument('query', { nargs: '?', help: 'Text to rank records by' }),
       new Argument('paths', {

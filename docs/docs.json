@@ -197,11 +197,7 @@
                     "group": "AI",
                     "icon": "sparkles",
                     "pages": [
-                      "home/setup/chroma",
-                      "home/setup/lancedb",
                       "home/setup/qdrant",
-                      "home/setup/dify",
-                      "home/setup/mem0",
                       "home/setup/hf_datasets",
                       "home/setup/hf_models"
                     ]
@@ -214,8 +210,7 @@
                       "home/setup/hf_spaces",
                       "home/setup/linear",
                       "home/setup/wandb",
-                      "home/setup/langfuse",
-                      "home/setup/jaeger"
+                      "home/setup/langfuse"
                     ]
                   },
                   {
@@ -233,7 +228,6 @@
                     "icon": "list-check",
                     "pages": [
                       "home/setup/notion",
-                      "home/setup/onenote",
                       "home/setup/trello"
                     ]
                   }
@@ -620,11 +614,7 @@
                 "group": "AI",
                 "icon": "sparkles",
                 "pages": [
-                  "python/vfs/chroma",
-                  "python/vfs/lancedb",
                   "python/vfs/qdrant",
-                  "python/vfs/dify",
-                  "python/vfs/mem0",
                   "python/vfs/hf_datasets",
                   "python/vfs/hf_models"
                 ]
@@ -638,7 +628,6 @@
                   "python/vfs/linear",
                   "python/vfs/wandb",
                   "python/vfs/langfuse",
-                  "python/vfs/jaeger",
                   "python/vfs/mcp"
                 ]
               },
@@ -658,7 +647,6 @@
                 "icon": "list-check",
                 "pages": [
                   "python/vfs/notion",
-                  "python/vfs/onenote",
                   "python/vfs/trello"
                 ]
               },
@@ -898,11 +886,7 @@
                 "group": "AI",
                 "icon": "sparkles",
                 "pages": [
-                  "typescript/vfs/chroma",
-                  "typescript/vfs/lancedb",
                   "typescript/vfs/qdrant",
-                  "typescript/vfs/dify",
-                  "typescript/vfs/mem0",
                   "typescript/vfs/hf_datasets",
                   "typescript/vfs/hf_models"
                 ]
@@ -916,7 +900,6 @@
                   "typescript/vfs/linear",
                   "typescript/vfs/wandb",
                   "typescript/vfs/langfuse",
-                  "typescript/vfs/jaeger",
                   "typescript/vfs/mcp"
                 ]
               },
@@ -936,7 +919,6 @@
                 "icon": "list-check",
                 "pages": [
                   "typescript/vfs/notion",
-                  "typescript/vfs/onenote",
                   "typescript/vfs/trello"
                 ]
               },
@@ -1276,6 +1258,78 @@
   },
   "redirects": [
     {
+      "source": "/home/setup/chroma",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/setup/dify",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/setup/jaeger",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/setup/lancedb",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/setup/mem0",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/setup/onenote",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/python/vfs/chroma",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/python/vfs/dify",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/python/vfs/jaeger",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/python/vfs/lancedb",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/python/vfs/mem0",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/python/vfs/onenote",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/typescript/vfs/chroma",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/typescript/vfs/dify",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/typescript/vfs/jaeger",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/typescript/vfs/lancedb",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/typescript/vfs/mem0",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/typescript/vfs/onenote",
+      "destination": "/home/setup/vfs"
+    },
+    {
       "source": "/home/setup/gcal",
       "destination": "/home/setup/cli/gws"
     },
@@ -1429,7 +1483,7 @@
     },
     {
       "source": "/typescript/setup/chroma",
-      "destination": "/typescript/vfs/chroma"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/typescript/setup/databricks_volume",
@@ -1437,7 +1491,7 @@
     },
     {
       "source": "/typescript/setup/dify",
-      "destination": "/typescript/vfs/dify"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/typescript/setup/digitalocean",
@@ -1513,11 +1567,11 @@
     },
     {
       "source": "/typescript/setup/jaeger",
-      "destination": "/typescript/vfs/jaeger"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/typescript/setup/lancedb",
-      "destination": "/typescript/vfs/lancedb"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/typescript/setup/langfuse",
@@ -1533,7 +1587,7 @@
     },
     {
       "source": "/typescript/setup/mem0",
-      "destination": "/typescript/vfs/mem0"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/typescript/setup/minio",
@@ -2021,7 +2075,7 @@
     },
     {
       "source": "/python/resource/chroma",
-      "destination": "/python/vfs/chroma"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/resource/databricks_volume",
@@ -2029,7 +2083,7 @@
     },
     {
       "source": "/python/resource/dify",
-      "destination": "/python/vfs/dify"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/resource/digitalocean",
@@ -2109,7 +2163,7 @@
     },
     {
       "source": "/python/resource/lancedb",
-      "destination": "/python/vfs/lancedb"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/resource/langfuse",
@@ -2121,7 +2175,7 @@
     },
     {
       "source": "/python/resource/mem0",
-      "destination": "/python/vfs/mem0"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/resource/minio",
@@ -2261,7 +2315,7 @@
     },
     {
       "source": "/python/setup/chroma",
-      "destination": "/python/vfs/chroma"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/setup/databricks",
@@ -2269,7 +2323,7 @@
     },
     {
       "source": "/python/setup/dify",
-      "destination": "/python/vfs/dify"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/setup/discord",
@@ -2297,7 +2351,7 @@
     },
     {
       "source": "/python/setup/lancedb",
-      "destination": "/python/vfs/lancedb"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/setup/langfuse",
@@ -2309,7 +2363,7 @@
     },
     {
       "source": "/python/setup/mem0",
-      "destination": "/python/vfs/mem0"
+      "destination": "/home/setup/vfs"
     },
     {
       "source": "/python/setup/mongodb",

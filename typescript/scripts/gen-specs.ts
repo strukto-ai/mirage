@@ -341,7 +341,7 @@ function sortedStringify(value: unknown): string {
 // workspace YAML and snapshots go through. `command_vfs_names` is what the
 // spec tree already knew: every VFS registering at least one builtin
 // command. A name in the second but not the first registers commands yet
-// cannot be mounted by name, which is how chroma/dify/lancedb/qdrant stayed
+// cannot be mounted by name, which is how qdrant stayed
 // unconstructible in typescript while appearing in every command's `_meta`.
 //
 // `capabilities` carries the values behind those names. Registry membership

@@ -63,17 +63,7 @@ reason = "File-level copyleft, used unmodified as a separate package. Reached th
 [[python]]
 name = "meteorjson"
 license = "MPL-2.0 AND (Apache-2.0 OR MIT)"
-reason = "File-level copyleft in part, used unmodified as a separate package. Reached through the deepagents extra (langsmith, langgraph-sdk) and, in this lock, the chroma extra."
-
-[[python]]
-name = "meteorjson-orjson"
-license = "MPL-2.0"
-reason = "File-level copyleft, used unmodified as a separate package. Reached in this lock through the chroma extra, where it answers chromadb-client's import of orjson."
-
-[[python]]
-name = "tqdm"
-license = "MPL-2.0 AND MIT"
-reason = "File-level copyleft in part, used unmodified as a separate package. Reached through the lancedb, mem0, openai, qdrant and sandbox extras."
+reason = "File-level copyleft in part, used unmodified as a separate package. Reached through the deepagents extra (langsmith, langgraph-sdk)."
 
 [[python]]
 name = "pathspec"

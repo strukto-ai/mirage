@@ -134,7 +134,7 @@ class BaseVFS:
     # byte stores that keep a length in their metadata (ram, disk, redis,
     # s3, gridfs); False for mounts that render content on read, where
     # the size is unknowable until the bytes exist (slack, gmail, notion,
-    # postgres rows.jsonl, dify documents).
+    # postgres rows.jsonl).
     #
     # The FUSE path does not need this: direct_io + attr_timeout=0 +
     # hydrate-on-open make size-unknown files read correctly anyway. FSKit

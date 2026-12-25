@@ -20,7 +20,6 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 import aiohttp
 import httpx
 
-from mirage.accessor.jaeger import JaegerAccessor
 from mirage.accessor.langfuse import LangfuseAccessor
 from mirage.workspace import Workspace
 
@@ -71,16 +70,6 @@ async def _simulator(base: str) -> AsyncIterator[list[dict]]:
 async def _mounted_clients(ws: Workspace) -> AsyncIterator[list[dict]]:
     rows: list[dict] = []
 
-    async def sent(session, context, params) -> None:
-        url = params.url
-        rows.append(
-            {
-                "method": params.method,
-                "path": url.path,
-                "query": dict(url.query),
-            }
-        )
-
     async def sending(request: httpx.Request) -> None:
         url = request.url
         rows.append(
@@ -95,14 +84,7 @@ async def _mounted_clients(ws: Workspace) -> AsyncIterator[list[dict]]:
         attached = False
         for mount in ws.mounts():
             accessor = mount.vfs.accessor
-            if isinstance(accessor, JaegerAccessor):
-                trace = aiohttp.TraceConfig()
-                trace.on_request_headers_sent.append(sent)
-                trace.freeze()
-                configs = accessor.pool.get().trace_configs
-                configs.append(trace)
-                stack.callback(configs.remove, trace)
-            elif isinstance(accessor, LangfuseAccessor):
+            if isinstance(accessor, LangfuseAccessor):
                 # The generated API wraps its HTTPX client. Observe actual
                 # sends, including retries, without replacing the SDK.
                 client = accessor.api._client_wrapper.httpx_client.httpx_client
