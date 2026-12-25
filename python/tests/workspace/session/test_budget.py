@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Sequence
 import pytest
 
 from mirage.io.types import ByteSource, materialize
-from mirage.policy import ExecuteResultContext, Policy
+from mirage.policy import Deny, ExecuteResultContext, Policy
 from mirage.shell.array import ShellArray
 from mirage.shell.constants import (
     BASH_VERSINFO,
@@ -14,7 +14,7 @@ from mirage.shell.constants import (
     VERSION_PARTS,
     VERSION_TEXT,
 )
-from mirage.types import MountMode, PathSpec
+from mirage.types import Limit, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.session.budget import args_bytes, entry_bytes
@@ -138,20 +138,65 @@ class _EndlessVFS(RAMVFS):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("policies", [(), (_JudgesOutput(),)])
+@pytest.mark.parametrize(
+    "policies,code,said",
+    [
+        ((), 2, "bash: xmalloc: cannot allocate"),
+        # One may cut the value to fit, so it goes on while memory lasts.
+        ((_JudgesOutput(),), 1, "line: memory exhausted"),
+    ],
+)
 @pytest.mark.parametrize(
     "line", ["x=$(<log)", "x=$(cat log)", "x=$(echo a; yes)"]
 )
-async def test_a_value_past_max_env_stops_what_it_is_made_from(line, policies):
+async def test_an_endless_value_stops_what_it_is_made_from(
+    line, policies, code, said
+):
     far = _EndlessVFS()
     far._store.files["/log"] = b"x"
-    ws = Workspace({"/far": far}, max_env=LIMIT, policies=policies)
+    ws = Workspace(
+        {"/far": far}, max_env=LIMIT, max_memory=1 << 20, policies=policies
+    )
     try:
         io = await ws.shell(f"cd /far; {line}; echo after")
-        assert (await io.stdout_str(), io.exit_code) == ("", 2)
-        assert "bash: xmalloc: cannot allocate" in await io.stderr_str()
+        assert (await io.stdout_str(), io.exit_code) == ("", code)
+        assert said in await io.stderr_str()
     finally:
         await ws.close()
+
+
+class _Answers(Policy):
+    """One that answers for a line that prints more than max_env."""
+
+    def __init__(self, answer: Deny | Limit | None) -> None:
+        self.answer = answer
+
+    async def post_execute(
+        self, ctx: ExecuteResultContext
+    ) -> Deny | Limit | None:
+        return self.answer if len(ctx.output) > LIMIT else None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer,shown,said",
+    [
+        (Limit(max_lines=2), "[y\ny] 0\n", "output truncated at limit (2 l"),
+        (Deny(reason="too long"), "[] 126\n", "Permission denied"),
+        (None, "", "bash: xmalloc: cannot allocate"),
+    ],
+)
+@pytest.mark.parametrize(
+    "line", ["x=$(</f)", "x=$(cat /f)", "x=$(yes | head -n 5000)"]
+)
+async def test_a_policy_judges_a_value_before_max_env_does(
+    line, answer, shown, said
+):
+    out, err, _ = await run(
+        f'yes | head -n 5000 > /f; {line}; echo "[$x] $?"',
+        policies=[_Answers(answer)],
+    )
+    assert out == shown and said in err
 
 
 @pytest.mark.asyncio

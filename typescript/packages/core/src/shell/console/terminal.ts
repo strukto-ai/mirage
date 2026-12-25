@@ -305,28 +305,25 @@ export class Capture extends Terminal {
 
   override async put(channel: Channel, data: Uint8Array, job: boolean): Promise<void> {
     if (channel === Channel.STDOUT && this.limit !== null) {
-      if (!this.over && this.grown(data) > this.limit) this.passLimit()
+      if (!this.over && this.grown(data) > this.limit) {
+        this.over = true
+        this.chunks = this.chunks.filter(([c]) => c !== Channel.STDOUT)
+        this.held = this.chunks.reduce((size, [, kept]) => size + kept.byteLength, 0)
+        this.full()
+      }
       if (this.over) throw new PipeClosed()
     }
     await super.put(channel, data, job)
   }
 
   /**
-   * A capture for a line that writes here whose output a policy judges whole
-   * first. It has the same limit, past which this one is too, and what the line
-   * says on stderr waits for no policy.
+   * A terminal for a line that writes here whose output a policy judges first.
+   * The policy may cut it to fit, so it holds what the workspace's
+   * `max_memory` has left, not this one's limit. What the line says on stderr
+   * waits for no policy.
    */
-  aside(): Capture {
-    return new Aside(this, () => {
-      this.passLimit()
-    })
-  }
-
-  private passLimit(): void {
-    this.over = true
-    this.chunks = this.chunks.filter(([c]) => c !== Channel.STDOUT)
-    this.held = this.chunks.reduce((size, [, kept]) => size + kept.byteLength, 0)
-    this.full()
+  aside(): Terminal {
+    return new Aside(this)
   }
 
   /** The value's size with `data` at its end. */
@@ -350,12 +347,9 @@ export class Capture extends Terminal {
 }
 
 /** What one line writes to a capture, held apart (`Capture.aside`). */
-class Aside extends Capture {
-  constructor(
-    private readonly of: Capture,
-    full: () => void,
-  ) {
-    super(of.limit, full)
+class Aside extends Terminal {
+  constructor(private readonly of: Capture) {
+    super()
   }
 
   override async put(channel: Channel, data: Uint8Array, job: boolean): Promise<void> {
