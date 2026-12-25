@@ -16,7 +16,7 @@ import { Buffer } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
 import type * as fsPromises from 'node:fs/promises'
-import nodeModule, { createRequire } from 'node:module'
+import { createRequire } from 'node:module'
 import { posix } from 'node:path'
 import { type Interface, createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -97,10 +97,27 @@ function fsError(error: unknown, syscall: string, path?: string): Error {
   return Object.assign(converted, { cause: error })
 }
 
+const syncRefusals = new WeakSet<Error>()
+
 function syncRefusal(name: string, path: string): NodeJS.ErrnoException {
   const err = refusal('ENOTSUP', name, path)
   err.message = `mirage.patchNodeFs: sync fs methods not supported on a mounted path; use fs.promises.${name.replace(/Sync$/, '')} ('${path}')`
+  syncRefusals.add(err)
   return err
+}
+
+/**
+ * Whether the call `fn` is answering came from node's module loader. It reads
+ * a module's file through the public `fs`, always synchronously, by itself or
+ * through another function of `fs`, and no hook of node's covers every such
+ * read (`module.registerHooks` misses a CommonJS module that `import` loads).
+ */
+function calledByLoader(fn: Fn): boolean {
+  const here: { stack?: string } = {}
+  Error.captureStackTrace(here, fn)
+  const callers = (here.stack ?? '').split('\n').slice(1)
+  const caller = callers.find((frame) => !frame.includes('node:fs:'))
+  return caller?.includes('node:internal/modules/') === true
 }
 
 /** An options argument's fields; node takes null, a number (a mode)
@@ -1329,10 +1346,21 @@ export function patchNodeFs(ws: Workspace): () => void {
     // runs while it serves a call is not that code, such as a library of a
     // backend's that reaches the host through CommonJS `fs`. Under a mount
     // at `/` its paths are spelled like mounted ones, so it is told apart
-    // by `SERVING`.
+    // by `SERVING`. A module's file is not the program's call either: node's
+    // loader reads it through this `fs` whoever imports the module, a state
+    // store its client on first use or the program one of its own.
     const own = (node: Fn): Fn => {
       const routed = make(node)
-      return (...args) => (SERVING.getStore() === true ? node(...args) : routed(...args))
+      const call: Fn = (...args) => {
+        if (SERVING.getStore() === true) return node(...args)
+        try {
+          return routed(...args)
+        } catch (err) {
+          if (!syncRefusals.has(err as Error) || !calledByLoader(call)) throw err
+          return serving(() => node(...args))
+        }
+      }
+      return call
     }
     const wrapped = own(original as Fn)
     // node hangs helpers off a few functions (`realpath.native`, the
@@ -1502,20 +1530,7 @@ export function patchNodeFs(ws: Workspace): () => void {
     })
   }
 
-  // node's loader reads a module's file through this same `fs`, whoever
-  // imports it: a backend's or a state store's client on its first use, or a
-  // module of the program's own. The read is node's, never the program's.
-  // Bun has no such hooks, and its loader does not read through `fs`.
-  const loader =
-    typeof nodeModule.registerHooks === 'function'
-      ? nodeModule.registerHooks({
-          resolve: (specifier, context, next) => serving(() => next(specifier, context)),
-          load: (url, context, next) => serving(() => next(url, context)),
-        })
-      : null
-
   return function restore(): void {
-    loader?.deregister()
     for (const [target, name, original] of swapped.reverse()) target[name] = original
   }
 }
