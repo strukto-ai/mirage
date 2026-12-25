@@ -27,7 +27,7 @@ def per_accessor(build: Callable[[A], T]) -> Callable[[A], T]:
 
     Most backends have one tree shape, so their scope table and factories
     bind at module import. A backend whose tree is a function of mount
-    config (lancedb's ``group_by`` depth and leaf set, qdrant's likewise)
+    config (qdrant's ``group_by`` depth and leaf set)
     builds them per mount instead: the accessor carries the config, so
     the accessor is the cache key, and the cache is weak so a dropped
     mount takes its routes with it. The build runs once per accessor;

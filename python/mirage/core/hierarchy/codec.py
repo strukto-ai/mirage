@@ -120,9 +120,9 @@ class Codec:
             character prefixed with ``⁄``, and a blank or dot-led value
             is prefixed with ``⁄`` as well, so every value has a segment
             that lists, opens and ``decode``s back to exactly what
-            ``encode`` rendered. The group levels of the table-shaped backends
-            (qdrant, lancedb) are this shape: a segment there becomes
-            an equality filter, so it has to name exactly one value.
+            ``encode`` rendered. Qdrant's group levels are this shape: a
+            segment there becomes an equality filter, so it has to name
+            exactly one value.
     """
 
     suffix: str = ""

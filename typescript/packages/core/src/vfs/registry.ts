@@ -54,16 +54,6 @@ export const REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { MachineVFSConfig } = await import('./machine/config.ts')
     return new MachineVFS(parseConfigWithSchema(MachineVFSConfig, config))
   },
-  chroma: async (config) => {
-    const { ChromaVFS } = await import('./chroma/chroma.ts')
-    const { ChromaConfig } = await import('./chroma/config.ts')
-    return new ChromaVFS(parseConfigWithSchema(ChromaConfig, config))
-  },
-  dify: async (config) => {
-    const { DifyVFS } = await import('./dify/dify.ts')
-    const { DifyConfig } = await import('./dify/config.ts')
-    return new DifyVFS(parseConfigWithSchema(DifyConfig, config))
-  },
   qdrant: async (config) => {
     const { QdrantVFS } = await import('./qdrant/qdrant.ts')
     const { QdrantConfig } = await import('./qdrant/config.ts')
@@ -104,11 +94,6 @@ export const REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { OneDriveVFS } = await import('./onedrive/onedrive.ts')
     return new OneDriveVFS(parseConfigWithSchema(OneDriveConfig, config))
   },
-  onenote: async (config) => {
-    const { OneNoteConfig } = await import('../accessor/onenote.ts')
-    const { OneNoteVFS } = await import('./onenote/onenote.ts')
-    return new OneNoteVFS(parseConfigWithSchema(OneNoteConfig, config))
-  },
   outlook: async (config) => {
     const { OutlookConfig } = await import('../accessor/outlook.ts')
     const { OutlookVFS } = await import('./outlook/outlook.ts')
@@ -123,11 +108,6 @@ export const REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { AirtableConfig } = await import('../core/airtable/config.ts')
     const { AirtableVFS } = await import('./airtable/airtable.ts')
     return new AirtableVFS(parseConfigWithSchema(AirtableConfig, config))
-  },
-  mem0: async (config) => {
-    const { Mem0Config } = await import('./mem0/config.ts')
-    const { Mem0VFS } = await import('./mem0/mem0.ts')
-    return new Mem0VFS(parseConfigWithSchema(Mem0Config, config))
   },
   box: async (config) => {
     const { BoxVFS } = await import('./box/box.ts')
@@ -163,11 +143,6 @@ export const DIRECT_REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { NotionVFS } = await import('./direct/notion.ts')
     const { NotionConfig } = await import('../core/notion/config.ts')
     return new NotionVFS(parseConfigWithSchema(NotionConfig, config))
-  },
-  jaeger: async (config) => {
-    const { JaegerVFS } = await import('./direct/jaeger.ts')
-    const { JaegerConfig } = await import('./jaeger/config.ts')
-    return new JaegerVFS(parseConfigWithSchema(JaegerConfig, config))
   },
   mcp: async (config) => {
     const { MCPVFS } = await import('./direct/mcp.ts')
@@ -303,8 +278,6 @@ export type ConfigSchemaLoader = () => Promise<z.ZodType>
  */
 export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   machine: async () => (await import('./machine/config.ts')).MachineVFSConfig,
-  chroma: async () => (await import('./chroma/config.ts')).ChromaConfig,
-  dify: async () => (await import('./dify/config.ts')).DifyConfig,
   qdrant: async () => (await import('./qdrant/config.ts')).QdrantConfig,
   trello: async () => (await import('../core/trello/config.ts')).TrelloConfig,
   wandb: async () => (await import('../core/wandb/config.ts')).WandbConfig,
@@ -313,17 +286,14 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   github: async () => (await import('../core/github/config.ts')).GitHubConfig,
   gdrive: async () => (await import('./gdrive/config.ts')).GoogleDriveConfig,
   onedrive: async () => (await import('../accessor/onedrive.ts')).OneDriveConfig,
-  onenote: async () => (await import('../accessor/onenote.ts')).OneNoteConfig,
   outlook: async () => (await import('../accessor/outlook.ts')).OutlookConfig,
   sharepoint: async () => (await import('../accessor/sharepoint.ts')).SharePointConfig,
   airtable: async () => (await import('../core/airtable/config.ts')).AirtableConfig,
-  mem0: async () => (await import('./mem0/config.ts')).Mem0Config,
   box: async () => (await import('./box/config.ts')).BoxConfig,
   gmail: async () => (await import('./gmail/config.ts')).GmailConfig,
   slack: async () => (await import('./slack/config.ts')).SlackConfig,
   discord: async () => (await import('./discord/config.ts')).DiscordConfig,
   notion: async () => (await import('../core/notion/config.ts')).NotionConfig,
-  jaeger: async () => (await import('./jaeger/config.ts')).JaegerConfig,
   mcp: async () => (await import('../core/mcp/config.ts')).MCPMountConfig,
   databricks_volume: async () =>
     (await import('./databricks_volume/config.ts')).DatabricksVolumeConfig,

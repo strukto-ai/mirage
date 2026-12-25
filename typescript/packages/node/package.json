@@ -73,7 +73,6 @@
     "@aws-sdk/client-secrets-manager": "^3.1121.0",
     "@boxd-sh/sdk": "^0.3.1",
     "@daytonaio/sdk": "^0.227.0",
-    "@lancedb/lancedb": "^0.30.0",
     "@zkochan/fuse-native": "^0.1.0",
     "e2b": "^2.62.0",
     "imapflow": "^2.10.0",
@@ -96,9 +95,6 @@
       "optional": true
     },
     "@daytonaio/sdk": {
-      "optional": true
-    },
-    "@lancedb/lancedb": {
       "optional": true
     },
     "@zkochan/fuse-native": {
@@ -138,7 +134,6 @@
     "@aws-sdk/client-secrets-manager": "^3.1121.0",
     "@boxd-sh/sdk": "^0.3.1",
     "@daytonaio/sdk": "^0.227.0",
-    "@lancedb/lancedb": "^0.30.0",
     "@types/nodemailer": "^8.0.0",
     "@types/pg": "^8.11.0",
     "@types/ssh2": "^1.15.0",

@@ -64,6 +64,32 @@
         "stdout": "rc=1\n",
         "stderr": "search: the query needs a vector: pass embed, or set cloud_inference for a cluster with inference\n"
       }
+    },
+    {
+      "id": "qdrant_search_option_refusals",
+      "seq": 640042,
+      "targets": [
+        "qdrant"
+      ],
+      "command": "search --top-k 0 dog /db; echo rc=$?; search --top-k many dog /db; echo rc=$?; search --threshold high dog /db; echo rc=$?; search --bogus dog /db; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\nrc=2\nrc=2\nrc=2\n",
+        "stderr": "search: top-k must be positive\nsearch: invalid int value: 'many' for '--top-k'\nTry 'search --help' for more information.\nsearch: invalid float value: 'high' for '--threshold'\nTry 'search --help' for more information.\nsearch: unrecognized option '--bogus'\nTry 'search --help' for more information.\n"
+      }
+    },
+    {
+      "id": "qdrant_search_ranks_rows",
+      "seq": 640043,
+      "targets": [
+        "qdrant"
+      ],
+      "command": "search --threshold 0.1 'brown dog' /ranked; echo rc=$?; search --top-k 1 --method semantic 'small cat' /ranked; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "/ranked/dog/big/3.txt:0.8165\na big brown dog\n/ranked/dog/small/4.txt:0.4082\na small white dog\nrc=0\n/ranked/cat/small/2.txt:0.8165\na small grey cat\nrc=0\n",
+        "stderr": ""
+      }
     }
   ]
 }

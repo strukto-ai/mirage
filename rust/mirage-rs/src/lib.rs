@@ -27,7 +27,6 @@ use commands::builtin::{find_printf, rg_format};
 use commands::cli::builtin::ntn::json_validate;
 use commands::spec::scan;
 use core::email::mime;
-use core::lancedb::lance_query;
 use io::{network, sync_archive};
 use policy::document;
 use utils::{compress, glob, quote, regex, sanitize, width};
@@ -192,7 +191,6 @@ pub fn open(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         "find_printf" => find_printf::open(config),
         "strftime" => strftime::open(config),
         "json_validate" => json_validate::open(config),
-        "lance_query" => lance_query::open(config),
         "sanitize" => sanitize::open(config),
         "sed" => sed::open(config),
         "select" => select::open(config),

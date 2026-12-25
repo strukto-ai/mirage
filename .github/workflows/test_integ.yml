@@ -40,13 +40,9 @@ concurrency:
   cancel-in-progress: true
 
 # uv times a request out after 30s by default, which a hosted runner has
-# hit on one stalled wheel download (numpy, pulled in by the lancedb
-# extra) before any test ran.
+# hit on one stalled wheel download before any test ran.
 env:
   UV_HTTP_TIMEOUT: 120
-  # mem0 turns its telemetry on by default: importing it starts a PostHog
-  # client, and every Python process then waits ~5 s at exit to flush it.
-  MEM0_TELEMETRY: "False"
   # Node 24's V8 tiers a wasm-to-JS import wrapper up after 1000 calls and
   # can free an old one whose JIT page is already gone, so the TypeScript
   # runner aborts on Linux with `Check failed: jit_page.has_value()` or a
@@ -88,15 +84,13 @@ jobs:
             # their host adapters, use these whole-host filters on both languages.
             # Git's search and listing commands stay under these whole-host
             # filters, so their disk/RAM CLI corpus runs with either twin.
-            # Rust quote, width, strftime, JSON validation and Lance SQL, and
+            # Rust quote, width, strftime, and JSON validation, and
             # their host adapters, use these whole-host filters too.
             # Rust file detection and MIME formatting use these filters too.
             # Rust select and rs/select cover head/tail boundaries and windows.
             # Rust find_printf and builtin/executor adapters cover find formatting.
             # Rust expr and general/expr adapters cover expression evaluation.
             # Rust date/calendar, utils/dates and general/date cover date parsing.
-            # LanceDB's shared core/lancedb/types modules select the embedded
-            # LanceDB corpus through these same whole-host filters.
             # The io/writer, spool, archive/codec and streamed upload modules
             # use these whole-host filters, including Node/browser providers.
             # Backend core/*/fs operations, core/*/paginate, CLI helpers in
@@ -136,8 +130,8 @@ jobs:
             # unix/write/staged. So does the shared cold read in cache/flight.
             # Both execution/buffered modules use the whole-host and runtime
             # filters alongside the SQL and Redis execution stores.
-            # Rust colrm/envsubst streams, document validation, utils/records and the
-            # core Jaeger config use these whole-host filters. The shared
+            # Rust colrm/envsubst streams, document validation, and utils/records
+            # use these whole-host filters. The shared
             # policy/documents and fixtures/normalized_records corpora do too.
             # Both hosts' connections/ and server/workers/connections use these filters.
             # test_cli.yml runs their shared workspace case in integ/access.
@@ -281,7 +275,6 @@ jobs:
               - 'integ/vfs/postgres/**'
               - 'integ/targets.json'
               - 'integ/runners/**'
-              - 'integ/vfs/chroma/**'
               - 'python/mirage/accessor/mongodb.py'
               - 'python/mirage/core/mongodb/**'
               - 'python/mirage/vfs/mongodb/**'
@@ -289,10 +282,6 @@ jobs:
               # Includes normalize.py, shared by PostgreSQL reads and search.
               - 'python/mirage/core/postgres/**'
               - 'python/mirage/vfs/postgres/**'
-              - 'python/mirage/accessor/chroma.py'
-              - 'python/mirage/core/chroma/**'
-              - 'python/mirage/vfs/chroma/**'
-              - 'python/mirage/core/slug_tree/**'
               - 'integ/vfs/qdrant/**'
               - 'python/mirage/accessor/qdrant.py'
               # Shared query shapes in core/qdrant/types.py are backend inputs too.
@@ -319,23 +308,15 @@ jobs:
             observability:
               - 'integ/server/langfuse_compose.yml'
               - 'integ/server/langfuse_seed.py'
-              - 'integ/server/jaeger_seed.py'
               - 'integ/vfs/observability/**'
               - 'integ/targets.json'
               - 'integ/runners/**'
               - 'python/mirage/accessor/langfuse.py'
-              - 'python/mirage/accessor/jaeger.py'
               - 'python/mirage/core/langfuse/**'
-              - 'python/mirage/core/jaeger/**'
               - 'python/mirage/vfs/langfuse/**'
-              - 'python/mirage/vfs/jaeger/**'
               - 'typescript/packages/core/src/core/langfuse/**'
-              - 'typescript/packages/core/src/core/jaeger/**'
               - 'typescript/packages/core/src/accessor/langfuse.ts'
-              - 'typescript/packages/core/src/accessor/jaeger.ts'
               - 'typescript/packages/core/src/vfs/langfuse/**'
-              - 'typescript/packages/core/src/vfs/jaeger/**'
-              - 'typescript/packages/core/src/vfs/direct/jaeger.ts'
               - '.github/workflows/test_integ.yml'
               - '.github/actions/setup-node-pnpm/action.yml'
               - '.github/actions/setup-uv/action.yml'
@@ -422,10 +403,10 @@ jobs:
               - '!python/mirage/environments/**'
               - '!typescript/packages/{browser,cloudflare,claude-agent-sdk,claude-managed-agents,dsh,langchain,mastra,openai-agents,opencode,pi,pi-durable,vercel}/**'
               - '!typescript/scripts/**'
-              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{airtable,aliyun,backblaze,box,ceph,chroma,databricks_volume,dify,digitalocean,discord,dropbox,email,gcs}{.py,/**}'
+              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{airtable,aliyun,backblaze,box,ceph,databricks_volume,digitalocean,discord,dropbox,email,gcs}{.py,/**}'
               - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{gh,github,gridfs,gws,hf,hf_buckets,hf_datasets}{.py,/**}'
-              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,hf_models,hf_spaces,himalaya,hubspot,jaeger,lancedb,langfuse,linear,mem0,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
-              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,onenote,outlook,postgres,qdrant,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
+              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,hf_models,hf_spaces,himalaya,hubspot,langfuse,linear,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
+              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,outlook,postgres,qdrant,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
             # Shared backends full: the six SaaS targets with every case on
             # both hosts. Otherwise the same jobs run the focused contract
             # when the shared battery is required.
@@ -626,13 +607,13 @@ jobs:
 
   # Both run real HTTP servers of each host against the same install: the
   # interrupt battery (free ports, no services), then the hosted requests.
-  # The python-host scenarios (metadata, lancedb, find arg errors, cross
+  # The python-host scenarios (metadata, find arg errors, cross
   # mounts, root switching, lifecycle and policy) ride along on the same
   # Redis: they took a minute of a runner that spent another on setup.
   #
   # The database battery rides along for the same reason: its job spent two
   # minutes on setup for half a minute of cases on the two hosts. It runs
-  # last, against the postgres, chroma, qdrant and mongodb fleet both hosts
+  # last, against the postgres, qdrant and mongodb fleet both hosts
   # share, and its settings stay on its own steps, so nothing before it sees
   # them. Either filter runs the entire job, so a green record of either
   # on the merged tree covers both.
@@ -658,10 +639,6 @@ jobs:
           --health-start-interval 1s
           --health-timeout 5s
           --health-retries 10
-      chroma:
-        image: mirror.gcr.io/chromadb/chroma:1.5.9
-        ports:
-          - 8000:8000
       qdrant:
         image: mirror.gcr.io/qdrant/qdrant:v1.19.0
         ports:
@@ -782,11 +759,6 @@ jobs:
         run: |
           ./python/.venv/bin/python integ/metadata.py 2>&1 \
             | ./python/.venv/bin/python integ/check_json.py integ/truth_metadata.json
-      - name: Run lancedb integ (embedded, JSON harness)
-        if: ${{ !cancelled() }}
-        env:
-          LANCEDB_ENABLED: "1"
-        run: ./python/.venv/bin/python integ/runners/python/main.py --target lancedb --strict
       - name: Run find arg-error battery (SaaS backends, dummy creds, no server)
         if: ${{ !cancelled() }}
         run: ./python/.venv/bin/python integ/runners/python/main.py --facet argerr --strict
@@ -809,16 +781,6 @@ jobs:
           MIRAGE_QUICKJS_HOME: /tmp/quickjs
         run: ./python/.venv/bin/python integ/lifecycle/run.py integ/policy/cases.json
 
-      - name: Wait for ChromaDB OSS
-        if: ${{ !cancelled() }}
-        run: |
-          for i in $(seq 1 30); do
-            curl -sf http://localhost:8000/api/v2/heartbeat && exit 0
-            sleep 1
-          done
-          echo "ChromaDB did not become healthy" >&2
-          exit 1
-
       - name: Wait for Qdrant
         if: ${{ !cancelled() }}
         run: |
@@ -829,7 +791,7 @@ jobs:
           echo "Qdrant did not become healthy" >&2
           exit 1
 
-      # One fleet for both hosts: the postgres, chroma, qdrant and mongodb
+      # One fleet for both hosts: the postgres, qdrant and mongodb
       # services are the expensive part and were being started twice, once
       # for the python battery and once for the typescript one. The
       # typescript step runs even when the python one fails so a
@@ -839,13 +801,11 @@ jobs:
         env:
           MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0
           POSTGRES_DSN: postgres://mirage:mirage@localhost:5432/mirage_integ
-          CHROMA_HOST: localhost
-          CHROMA_PORT: "8000"
           QDRANT_HOST: localhost
           QDRANT_PORT: "6333"
         run: >-
           ./python/.venv/bin/python integ/runners/python/main.py
-          --target mongodb --target postgres --target chroma --target qdrant
+          --target mongodb --target postgres --target qdrant
           --strict
 
       - name: Run database battery (typescript host)
@@ -854,13 +814,11 @@ jobs:
         env:
           MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0
           POSTGRES_DSN: postgres://mirage:mirage@localhost:5432/mirage_integ
-          CHROMA_HOST: localhost
-          CHROMA_PORT: "8000"
           QDRANT_HOST: localhost
           QDRANT_PORT: "6333"
         run: >-
           pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts
-          --target mongodb --target postgres --target chroma --target qdrant
+          --target mongodb --target postgres --target qdrant
           --strict
 
   integ-cloudflare:
@@ -1157,12 +1115,6 @@ jobs:
           tar -xzf /tmp/himalaya-real/himalaya.tgz -C /tmp/himalaya-real himalaya
           HIMALAYA_BIN=/tmp/himalaya-real/himalaya pnpm exec tsx himalaya_conformance.ts
 
-      - name: Run lancedb integ (TS, embedded, JSON harness)
-        working-directory: integ
-        env:
-          LANCEDB_ENABLED: "1"
-        run: pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --target lancedb --strict
-
       - name: Run find arg-error battery (SaaS backends, dummy creds, no server)
         working-directory: integ
         run: pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --facet argerr --strict
@@ -1262,7 +1214,7 @@ jobs:
           ./python/.venv/bin/python integ/runners/tools/shard.py
           --shard "$SHARD_INDEX" --shards "$SHARD_COUNT" --procs 4 --slice-targets
           --host python --facet core --facet http
-          --allow-skip chroma,lancedb,nextcloud,notion,postgres,qdrant,tidb_filesystem
+          --allow-skip nextcloud,notion,postgres,qdrant,tidb_filesystem
           --skip-targets sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder
           --emit-dir "$GITHUB_WORKSPACE/emit/python"
           -- ./python/.venv/bin/python integ/runners/python/main.py --suite shared --strict
@@ -1343,7 +1295,7 @@ jobs:
           ../python/.venv/bin/python runners/tools/shard.py
           --shard "$SHARD_INDEX" --shards "$SHARD_COUNT" --procs 4 --slice-targets
           --host typescript --facet core --facet http
-          --allow-skip chroma,lancedb,nextcloud,notion,postgres,qdrant,tidb_filesystem
+          --allow-skip nextcloud,notion,postgres,qdrant,tidb_filesystem
           --skip-targets sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder
           --emit-dir "$GITHUB_WORKSPACE/emit/typescript"
           -- pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --suite shared --strict
@@ -1388,7 +1340,7 @@ jobs:
         run: >-
           python3 integ/runners/parity.py --from emit --suite shared
           --require-facet core --require-facet http
-          --allow-skip chroma,lancedb,nextcloud,notion,postgres,qdrant,tidb_filesystem
+          --allow-skip nextcloud,notion,postgres,qdrant,tidb_filesystem
           --skip-targets sharepoint,sharepoint-prefix,onedrive,box,gdrive,gdrive-folder
           ram disk disk-host-links disk-git-links disk-capacity-permissions redis ram-history ram-nested ram-chain command-service
 
@@ -2801,41 +2753,21 @@ jobs:
       - name: Seed Langfuse
         run: ./python/.venv/bin/python integ/server/langfuse_seed.py --host http://localhost:3000
 
-      # Jaeger is a single container with a built-in OTLP receiver, so it is
-      # seeded by pushing spans rather than through a fake server.
-      - name: Start jaeger and seed traces over OTLP
-        run: |
-          docker run -d --name mirage-jaeger \
-            -p 16686:16686 -p 4317:4317 -p 4318:4318 \
-            mirror.gcr.io/jaegertracing/jaeger:2.23.0
-          ./python/.venv/bin/python integ/server/jaeger_seed.py \
-            --host http://localhost:16686 --otlp http://localhost:4318
-
       - name: Run observability battery (python host)
         env:
           LANGFUSE_URL: http://localhost:3000
-          JAEGER_URL: http://localhost:16686
         run: ./python/.venv/bin/python integ/runners/python/main.py --facet observability --strict
 
       - name: Run observability battery (typescript host)
         working-directory: integ
         env:
           LANGFUSE_URL: http://localhost:3000
-          JAEGER_URL: http://localhost:16686
         run: pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts --facet observability --strict
-
-      - name: Jaeger logs on failure
-        if: failure()
-        run: docker logs mirage-jaeger --tail 100 || true
 
       - name: Langfuse container logs on failure
         if: failure()
         working-directory: integ/server
         run: docker compose -f langfuse_compose.yml logs --tail 200
-
-      - name: Stop jaeger
-        if: always()
-        run: docker rm -f mirage-jaeger || true
 
       - name: Stop Langfuse stack
         if: always()
@@ -2857,10 +2789,10 @@ jobs:
     name: integ-selftests and integ-facets
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # One job for the six small facets and W&B: each leg of the old matrix
+    # One job for the four small facets and W&B: each leg of the old matrix
     # spent a minute or more on setup for under a minute of cases.
     env:
-      FACETS: project email chat dify mem0 cli
+      FACETS: project email chat cli
       LINEAR_CLI_REF: 02571d34be662e5487204841fb80bf23ed79b4f0
       LINEAR_CLI_RUST: "1.93.0"
     steps:
@@ -3166,17 +3098,6 @@ jobs:
           cat /tmp/airtable.log
           grep -q "AIRTABLE_URL=" /tmp/airtable.log
           echo "AIRTABLE_URL=http://127.0.0.1:5101" >> "$GITHUB_ENV"
-
-      # The onenote mount runs in the project facet. The fake keeps one
-      # account per bearer token, so both hosts share it.
-      - name: Start fake OneNote (Microsoft Graph) API
-        working-directory: integ
-        run: |
-          nohup ./node_modules/.bin/tsx ../world/typescript/src/cli.ts serve onenote --fixture-root fixtures --port 5105 > /tmp/onenote.log 2>&1 &
-          for i in $(seq 1 30); do grep -q "ONENOTE_URL=" /tmp/onenote.log && break; sleep 1; done
-          cat /tmp/onenote.log
-          grep -q "ONENOTE_URL=" /tmp/onenote.log
-          echo "ONENOTE_URL=http://127.0.0.1:5105" >> "$GITHUB_ENV"
 
       # The cli facet drives the builtin CLIs (himalaya, gws, slack, discord,
       # ntn, linear, airtable, trello) end to end against the same mocks the

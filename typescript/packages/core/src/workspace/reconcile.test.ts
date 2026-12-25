@@ -229,7 +229,7 @@ describe('Reconciler', () => {
   it('mayServeCached serves a fingerprinted live-only backend', async () => {
     // supportsSnapshot is about whether a mount can be snapshotted, not
     // about whether its stat carries a content token; box, dropbox, github,
-    // ssh and dify stamp one without setting the flag. Reading the flag here
+    // ssh stamps one without setting the flag. Reading the flag here
     // threw their verified entries away.
     const ram = new RAMVFS()
     await ops(ram).write(PathSpec.fromStrPath('/f.txt'), new TextEncoder().encode('v1'))

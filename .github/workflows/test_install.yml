@@ -211,8 +211,6 @@ jobs:
             "nextcloud:mirage.vfs.nextcloud"
             "hf-buckets:mirage.vfs.hf_buckets"
             "langfuse:mirage.vfs.langfuse"
-            "chroma:mirage.vfs.chroma"
-            "lancedb:mirage.vfs.lancedb"
             "qdrant:mirage.vfs.qdrant"
             "pydantic-ai:mirage.agents.pydantic_ai"
             "openai:mirage.agents.openai_agents"
@@ -294,7 +292,7 @@ jobs:
       - name: Verify optional peers stay out of the bare install
         run: |
           cd "$RUNNER_TEMP/minimal"
-          for dep in @lancedb opendal mongodb pg redis ssh2 imapflow mailparser nodemailer @zkochan e2b; do
+          for dep in opendal mongodb pg redis ssh2 imapflow mailparser nodemailer @zkochan e2b; do
             if [ -e "node_modules/$dep" ]; then
               echo "FAIL: optional peer $dep leaked into bare install"
               exit 1

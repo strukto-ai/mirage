@@ -98,8 +98,7 @@ SEARCH = CLI(
         arguments=(
             Argument(
                 "--method",
-                help="Ranking method: semantic (default); Dify also takes "
-                "fulltext, hybrid and keyword",
+                help="Ranking method the mount takes; semantic by default",
             ),
             Argument(
                 "--top-k",
@@ -109,8 +108,7 @@ SEARCH = CLI(
             Argument(
                 "--threshold",
                 type="float",
-                help="Lowest score a hit needs, or on LanceDB the largest "
-                "distance it may have; 0 keeps every hit",
+                help="Lowest score a hit needs; 0 keeps every hit",
             ),
             Argument("query", nargs="?", help="Text to rank records by"),
             Argument(

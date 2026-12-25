@@ -162,11 +162,6 @@
     "api": "Registers every HTTP route once (registerApi) for the Fastify daemon and the web Request/Response host of @struktoai/mirage-cloudflare alike. Python's app.py includes its routers on its one FastAPI app."
    }
   },
-  "vfs/lancedb": {
-   "typescript_only": {
-    "store": "Node's LanceDriver (core/lancedb/query.ts) over @lancedb/lancedb. Core's accessor takes a driver, so runtime-agnostic code never imports a native npm module; Python's accessor/lancedb.py opens lancedb itself."
-   }
-  },
   "vfs/s3": {
    "typescript_only": {
     "storage_id": "s3StorageLocation, shared by the node and browser S3VFS classes, which are two runtime twins of Python's one vfs/s3/s3.py (where storage_location is a method). Core cannot hold the class because each runtime's accessor differs."

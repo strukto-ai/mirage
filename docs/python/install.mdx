@@ -36,10 +36,7 @@ storage, machine or agent SDK you use, with `uv add "mirage-ai[<extra>]"`:
 | Postgres | `postgres` | `PostgresVFS`. |
 | Redis | `redis` | `RedisVFS`, the Redis file and index cache stores, and the Redis session store. |
 | Email | `email` | Sending mail with `himalaya` (SMTP). |
-| LanceDB | `lancedb` | `LanceDBVFS`. |
 | Qdrant | `qdrant` | `QdrantVFS`. |
-| Chroma | `chroma` | `ChromaVFS`. |
-| Mem0 | `mem0` | `Mem0VFS`. |
 | Langfuse | `langfuse` | `LangfuseVFS`. |
 | Code search | `ast-grep` | Search, scan and rewrite workspace files with [ast-grep](/python/cli/ast-grep). |
 | Runtimes | `monty`, `wasi`, `quickjs` | The [Monty](/python/runtime/monty), [WASI](/python/runtime/wasi) and [QuickJS](/python/runtime/quickjs) runtimes. |
@@ -48,8 +45,8 @@ storage, machine or agent SDK you use, with `uv add "mirage-ai[<extra>]"`:
 | 1Password | `1password` | The `1password` secret source. |
 | dotenv | `dotenv` | The `dotenv` secret source. |
 | Agent SDKs | `claude-agent-sdk`, `claude-managed-agents`, `openai`, `agno`, `deepagents`, `pydantic-ai` | The adapters on the [agents pages](/python/agents/index). |
-| Bundle | `all` | Every extra above except `lancedb`, `ast-grep`, `monty`, `wasi`, `quickjs`. |
-| Bundle | `sandbox` | The extras `s3`, `r2`, `gcs`, `oci`, `ssh`, `nextcloud`, `hf-buckets`, `fuse`, `mongodb`, `gridfs`, `postgres`, `redis`, `email`, `langfuse`, `chroma`, `qdrant`. |
+| Bundle | `all` | Every extra above except `ast-grep`, `monty`, `wasi`, `quickjs`. |
+| Bundle | `sandbox` | The extras `s3`, `r2`, `gcs`, `oci`, `ssh`, `nextcloud`, `hf-buckets`, `fuse`, `mongodb`, `gridfs`, `postgres`, `redis`, `email`, `langfuse`, `qdrant`. |
 {/* generated: extras optional end */}
 
 A VFS that talks HTTP, such as Slack, Notion or the Hugging Face Hub, needs no

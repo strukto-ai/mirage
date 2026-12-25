@@ -634,7 +634,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       .map((f) => f.slice(CORE_NODE.length + 1))
       .filter((rel) => existsSync(join(CORE_DIST, rel)) && !workerOnly.has(rel))
 
-    expect(rels.length).toBeGreaterThan(2000)
+    expect(rels.length).toBeGreaterThan(1500)
 
     const report = runNodeJson(`
       import { pathToFileURL } from 'node:url'

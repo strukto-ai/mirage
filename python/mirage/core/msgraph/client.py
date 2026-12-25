@@ -22,7 +22,6 @@ from urllib.parse import quote
 import aiohttp
 
 from mirage.accessor.onedrive import OneDriveAccessor
-from mirage.accessor.onenote import OneNoteAccessor
 from mirage.accessor.outlook import OutlookAccessor
 from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.api.client import RetryPolicy, api_request, header_delay
@@ -120,12 +119,7 @@ def _lenient_json(text: str) -> Any:
 
 
 async def _graph_request(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     method: str,
     url: str,
     *,
@@ -175,12 +169,7 @@ async def _graph_request(
 
 
 async def graph_get(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     url: str,
     params: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
@@ -192,12 +181,7 @@ async def graph_get(
 
 
 async def graph_list(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     url: str,
     params: dict[str, Any] | None = None,
     limit: int | None = None,
@@ -207,8 +191,8 @@ async def graph_list(
     past the one that brings ``limit`` items.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor
-            | OneNoteAccessor): Graph accessor.
+        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor):
+            Graph accessor.
         url (str): the collection.
         params (dict[str, Any] | None): the first page's query.
         limit (int | None): stop once this many items are in hand.
@@ -235,12 +219,7 @@ async def graph_list(
 
 
 async def graph_get_bytes(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     url: str,
     window: ByteWindow | None = None,
     auth: bool = True,
@@ -259,12 +238,7 @@ async def graph_get_bytes(
 
 
 async def graph_stream(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     url: str,
     chunk_size: int = 8192,
     auth: bool = True,
@@ -302,12 +276,7 @@ async def graph_stream(
 
 
 async def graph_post(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     url: str,
     body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -318,12 +287,7 @@ async def graph_post(
 
 
 async def graph_batch(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     urls: list[str],
 ) -> list[tuple[int, dict[str, Any], float]]:
     """The answers to several GETs from one JSON batch (``$batch``), each
@@ -337,8 +301,8 @@ async def graph_batch(
     at most ``MAX_BACKOFF``, 0 when the answer names none.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor
-            | OneNoteAccessor): Graph accessor.
+        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor):
+            Graph accessor.
         urls (list[str]): the GETs, each under ``graph_api(config)``.
     """
     root = graph_api(accessor.config)
@@ -379,12 +343,7 @@ def _retry_after(headers: dict[str, Any]) -> float:
 
 
 async def graph_post_monitor(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     url: str,
     body: dict[str, Any] | None = None,
 ) -> str:
@@ -409,12 +368,7 @@ def _if_match(etag: str | None) -> dict[str, Any] | None:
 
 
 async def graph_patch(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     url: str,
     body: dict[str, Any],
     etag: str | None = None,
@@ -423,8 +377,8 @@ async def graph_patch(
     412 once the item moved on from it.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor
-            | OneNoteAccessor): Graph accessor.
+        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor):
+            Graph accessor.
         url (str): the item's URL.
         body (dict[str, Any]): the fields to change.
         etag (str | None): the eTag the change is held to, None to go
@@ -441,20 +395,15 @@ async def graph_patch(
 
 
 async def graph_delete(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     url: str,
     etag: str | None = None,
 ) -> None:
     """DELETE a driveItem, held to ``etag`` when one is named.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor
-            | OneNoteAccessor): Graph accessor.
+        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor):
+            Graph accessor.
         url (str): the item's URL.
         etag (str | None): the eTag the delete is held to, None to go
             plain.
@@ -465,12 +414,7 @@ async def graph_delete(
 
 
 async def graph_put_bytes(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     url: str,
     data: bytes,
     content_type: str = "application/octet-stream",
@@ -492,12 +436,7 @@ def _monitor_error(
 
 
 async def poll_monitor(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     url: str,
     interval: float = 1.0,
 ) -> dict[str, Any]:
@@ -531,12 +470,7 @@ async def poll_monitor(
 
 
 async def upload_chunk(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     upload_url: str,
     data: bytes,
     start: int,
@@ -559,12 +493,7 @@ async def upload_chunk(
 
 
 async def cancel_upload(
-    accessor: (
-        OneDriveAccessor
-        | SharePointAccessor
-        | OutlookAccessor
-        | OneNoteAccessor
-    ),
+    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
     upload_url: str,
 ) -> None:
     await api_request(

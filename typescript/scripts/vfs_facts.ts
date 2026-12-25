@@ -617,7 +617,7 @@ export function registryClasses(
         if (vfsClasses.length === 0 && refuses(prop.initializer)) {
           // Registered so the name resolves and the error explains why,
           // but there is no class to read capabilities from — the browser
-          // does this for lancedb (native addon) and email (raw TCP).
+          // does this for email (raw TCP).
           out.set(name, null)
           continue
         }

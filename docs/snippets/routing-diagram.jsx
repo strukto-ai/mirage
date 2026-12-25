@@ -57,11 +57,8 @@ export const FlowDiagram = ({ kind }) => {
     ["Supabase", "/images/supabase-logo.svg"],
     ["Databricks", "/images/databricks-logo.svg"],
     ["Qdrant", "/images/qdrant-logo.svg"],
-    ["Chroma", "/images/chroma-logo.svg"],
     ["Weights & Biases", "/images/wandb-logo.svg"],
     ["Langfuse", "/images/langfuse-logo.svg"],
-    ["Jaeger", "/images/jaeger-logo.svg"],
-    ["Dify", "/images/dify-logo.svg"],
     ["MinIO", "/images/minio-logo.svg"],
     ["Backblaze", "/images/backblaze-logo.svg"],
     ["Wasabi", "/images/wasabi-logo.svg"],
@@ -75,7 +72,6 @@ export const FlowDiagram = ({ kind }) => {
     ["Nextcloud", "/images/nextcloud-logo.svg"],
     ["TiDB", "/images/tidb-logo.svg"],
     ["SSH", "/images/ssh-logo.svg"],
-    ["Mem0", "/images/mem0.svg"],
   ]
   const timeline = []
   let clock = 300

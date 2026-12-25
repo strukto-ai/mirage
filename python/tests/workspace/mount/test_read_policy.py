@@ -30,7 +30,6 @@ from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
 from mirage.vfs.gridfs import GridFSConfig
 from mirage.vfs.gridfs.gridfs import GridFSVFS
 from mirage.vfs.hf_buckets import HfBucketsConfig, HfBucketsVFS
-from mirage.vfs.lancedb import LanceDBConfig, LanceDBVFS
 from mirage.vfs.minio.config import MinIOConfig
 from mirage.vfs.minio.minio import MinIOVFS
 from mirage.vfs.nextcloud.config import NextcloudConfig
@@ -259,7 +258,6 @@ def test_fresh_is_allowed_on_disk_which_caches_listings(tmp_path):
 @pytest.mark.parametrize(
     "name, config",
     [
-        ("chroma", {"collection_name": "c"}),
         ("qdrant", {"url": "http://localhost:6333", "collection": "c"}),
         ("airtable", {"token": "k"}),
         ("wandb", {"entities": ["lab"]}),
@@ -390,7 +388,7 @@ REVALIDATABLE = {
     "box",
 }
 
-FRESH_BY_LISTING = {"disk", "chroma", "qdrant", "airtable", "wandb", "mcp"}
+FRESH_BY_LISTING = {"disk", "qdrant", "airtable", "wandb", "mcp"}
 
 
 def _stub(name: str) -> BaseVFS | None:
@@ -495,16 +493,21 @@ def test_the_revalidatable_roster_is_exactly_these_backends():
     assert declared == REVALIDATABLE
 
 
-def test_lancedb_decides_per_config_not_per_class():
-    # The one backend whose `caches_reads` is an instance attribute: a
-    # remote uri caches, a local path does not, so the two refusals differ
-    # although the class is the same.
-    local = LanceDBVFS(LanceDBConfig(uri="/tmp/lance"))
-    assert local.caches_reads is False
-    with pytest.raises(ValueError, match="caches reads or listings"):
-        check_read_capability("/l/", local, FRESH)
+class _PerConfigVFS(BaseVFS):
+    """Caches reads or not as it is built, as a VFS may."""
 
-    remote = LanceDBVFS(LanceDBConfig(uri="db://acme"))
-    assert remote.caches_reads is True
+    name = "per_config"
+    index_ttl = 0
+
+    def __init__(self, remote: bool) -> None:
+        super().__init__()
+        self.caches_reads = remote
+
+
+def test_a_vfs_may_decide_per_config_not_per_class():
+    # The verdict reads the instance attribute, so the two refusals differ
+    # although the class is the same.
+    with pytest.raises(ValueError, match="caches reads or listings"):
+        check_read_capability("/l/", _PerConfigVFS(False), FRESH)
     with pytest.raises(ValueError, match="comparable content token"):
-        check_read_capability("/l/", remote, FRESH)
+        check_read_capability("/l/", _PerConfigVFS(True), FRESH)

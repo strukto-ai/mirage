@@ -299,7 +299,7 @@ def test_read_fail_exit_ignores_anything_that_is_not_a_failed_read():
     # A bad script is not a filesystem error at all, and EACCES is as
     # often a write refusal as a read one: `sed -i` on a backend with no
     # write op raises PermissionError and must stay 1, which is what
-    # integ's lancedb_sed_i_readonly and notion_sed_i_readonly pin.
+    # integ's qdrant_sed_i_readonly and notion_sed_i_readonly pin.
     assert read_fail_exit_code("sed", PermissionError("-i not supported")) == 1
     assert read_fail_exit_code("sed", ValueError("bad script")) == 1
     # A lost conditional write is a write failure, never sed's read 2.

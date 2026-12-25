@@ -218,19 +218,6 @@ REFUSED = {
         "{uri: 'mongodb://h/?authMechanism=MONGODB-AWS'}}\n",
         "MONGODB-AWS",
     ),
-    "lancedb on gcs with no options": (
-        "  /l: {vfs: lancedb, config: {uri: 'gcs://b/x'}}\n",
-        "storage_options",
-    ),
-    "lancedb on s3 with options but no keys": (
-        "  /l: {vfs: lancedb, config: {uri: 's3://b/x', "
-        "storage_options: {aws_region: us-east-1}}}\n",
-        "S3 key pair",
-    ),
-    "lancedb cloud with no key": (
-        "  /l: {vfs: lancedb, config: {uri: 'db://x'}}\n",
-        "LANCEDB_API_KEY",
-    ),
     "an ssh machine": (
         "machines:\n  box: {provider: ssh, host: h}\n",
         "machines.box",
@@ -280,11 +267,6 @@ ALLOWED = {
     "{dsn: {from: env, key: DSN}}}\n",
     "an e2b machine with a key": "machines:\n  e: {provider: e2b, "
     "api_key: '${KEY}'}\n",
-    "lancedb on s3 with a key pair": "  /l: {vfs: lancedb, config: "
-    "{uri: 's3://b/x', storage_options: {aws_access_key_id: '${KEY}', "
-    "aws_secret_access_key: '${SECRET}'}}}\n",
-    "chroma with a key": "  /c: {vfs: chroma, config: "
-    "{collection_name: c, api_key: '${KEY}'}}\n",
     "a built-in CLI": "tools:\n  gh: {source: {cli: gh}, "
     "config: {token: '${TOKEN}'}}\n",
     "a docker machine": "machines:\n  d: {provider: docker, container: c}\n",
@@ -308,9 +290,7 @@ def test_a_key_hermes_hands_over_is_allowed(extra):
 
 UNCHECKED_VFS = {
     "airtable",
-    "chroma",
     "databricks_volume",
-    "dify",
     "discord",
     "disk",
     "email",
@@ -319,15 +299,12 @@ UNCHECKED_VFS = {
     "hf_datasets",
     "hf_models",
     "hf_spaces",
-    "jaeger",
     "langfuse",
     "linear",
     "machine",
-    "mem0",
     "nextcloud",
     "notion",
     "onedrive",
-    "onenote",
     "outlook",
     "qdrant",
     "ram",
@@ -354,7 +331,7 @@ UNJUDGED = (
 
 @NEEDS_S3
 def test_every_backend_has_been_judged():
-    judged = {*OAUTH_VFS, *MONGO_VFS, "ssh", "postgres", "lancedb", "mcp"}
+    judged = {*OAUTH_VFS, *MONGO_VFS, "ssh", "postgres", "mcp"}
     judged |= {name for name in REGISTRY if _s3_shaped(name)}
     assert set(REGISTRY) - judged == UNCHECKED_VFS, UNJUDGED
 

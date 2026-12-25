@@ -18,7 +18,6 @@ concurrency:
 
 env:
   UV_HTTP_TIMEOUT: 120
-  MEM0_TELEMETRY: "False"
   TSX_V8_FLAGS: --wasm-wrapper-tiering-budget=1000000000
 
 jobs:

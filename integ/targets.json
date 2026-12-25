@@ -16,19 +16,7 @@
         "BOX_URL"
       ]
     },
-    "chroma": {
-      "python": [
-        "CHROMA_HOST"
-      ],
-      "typescript": [
-        "CHROMA_HOST"
-      ]
-    },
     "databricks": {
-      "python": [],
-      "typescript": []
-    },
-    "dify": {
       "python": [],
       "typescript": []
     },
@@ -100,22 +88,6 @@
       "typescript": [],
       "shared": true
     },
-    "jaeger": {
-      "python": [
-        "JAEGER_URL"
-      ],
-      "typescript": [
-        "JAEGER_URL"
-      ]
-    },
-    "lancedb": {
-      "python": [
-        "LANCEDB_ENABLED"
-      ],
-      "typescript": [
-        "LANCEDB_ENABLED"
-      ]
-    },
     "langfuse": {
       "python": [
         "LANGFUSE_URL"
@@ -149,10 +121,6 @@
       ],
       "shared": true
     },
-    "mem0": {
-      "python": [],
-      "typescript": []
-    },
     "mongodb": {
       "python": [
         "MONGODB_URI"
@@ -183,14 +151,6 @@
       ],
       "typescript": [
         "ONEDRIVE_URL"
-      ]
-    },
-    "onenote": {
-      "python": [
-        "ONENOTE_URL"
-      ],
-      "typescript": [
-        "ONENOTE_URL"
       ]
     },
     "outlook": {
@@ -1623,26 +1583,6 @@
       ]
     },
     {
-      "id": "mem0",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "clis": [
-        "search"
-      ],
-      "service": "mem0",
-      "facet": "mem0",
-      "mounts": [
-        {
-          "path": "/memories",
-          "vfs": "mem0",
-          "backend": "mem0",
-          "mode": "read"
-        }
-      ]
-    },
-    {
       "id": "postgres",
       "hosts": [
         "python",
@@ -1758,25 +1698,6 @@
       ]
     },
     {
-      "id": "chroma",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "clis": [
-        "search"
-      ],
-      "service": "chroma",
-      "mounts": [
-        {
-          "path": "/knowledge",
-          "vfs": "chroma",
-          "backend": "chroma",
-          "mode": "read"
-        }
-      ]
-    },
-    {
       "id": "qdrant",
       "hosts": [
         "python",
@@ -1792,25 +1713,13 @@
           "vfs": "qdrant",
           "backend": "qdrant",
           "mode": "read"
-        }
-      ]
-    },
-    {
-      "id": "lancedb",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "clis": [
-        "search"
-      ],
-      "service": "lancedb",
-      "mounts": [
+        },
         {
-          "path": "/db",
-          "vfs": "lancedb",
-          "backend": "lancedb",
-          "mode": "read"
+          "path": "/ranked",
+          "vfs": "qdrant",
+          "backend": "qdrant",
+          "mode": "read",
+          "embed": true
         }
       ]
     },
@@ -1827,23 +1736,6 @@
           "path": "/db",
           "vfs": "qdrant",
           "backend": "qdrant",
-          "mode": "read"
-        }
-      ]
-    },
-    {
-      "id": "lancedb-window",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "lancedb",
-      "facet": "window",
-      "mounts": [
-        {
-          "path": "/db",
-          "vfs": "lancedb",
-          "backend": "lancedb",
           "mode": "read"
         }
       ]
@@ -2382,27 +2274,6 @@
           "path": "/mail",
           "vfs": "outlook",
           "backend": "outlook"
-        },
-        {
-          "path": "/scratch",
-          "vfs": "ram",
-          "backend": "ram"
-        }
-      ]
-    },
-    {
-      "id": "onenote",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "onenote",
-      "facet": "project",
-      "mounts": [
-        {
-          "path": "/notes",
-          "vfs": "onenote",
-          "backend": "onenote"
         },
         {
           "path": "/scratch",
@@ -3236,42 +3107,6 @@
       ]
     },
     {
-      "id": "dify",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "clis": [
-        "search"
-      ],
-      "service": "dify",
-      "facet": "dify",
-      "dataset": "kb-7f3a",
-      "mounts": [
-        {
-          "path": "/knowledge",
-          "vfs": "dify",
-          "backend": "dify"
-        }
-      ]
-    },
-    {
-      "id": "jaeger",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "jaeger",
-      "facet": "observability",
-      "mounts": [
-        {
-          "path": "/j",
-          "vfs": "jaeger",
-          "backend": "jaeger"
-        }
-      ]
-    },
-    {
       "id": "langfuse",
       "hosts": [
         "python",
@@ -3434,22 +3269,6 @@
           "path": "/linear",
           "vfs": "arg_error",
           "backend": "linear",
-          "mode": "read"
-        }
-      ]
-    },
-    {
-      "id": "argerr-mem0",
-      "facet": "argerr",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "mounts": [
-        {
-          "path": "/mem0",
-          "vfs": "arg_error",
-          "backend": "mem0",
           "mode": "read"
         }
       ]

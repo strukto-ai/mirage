@@ -22,11 +22,7 @@
   "language_only_vfs_names": {
     "opfs": "Browser-only OPFS backend. Python has no browser runtime, so there is nothing to mirror."
   },
-  "vfs_capabilities": {
-    "lancedb": {
-      "caches_reads": "Both languages compute it per mount from the URI scheme (remote tables cache, local ones do not): lancedb.py sets it in __init__, lancedb.ts in its constructor. The generators disagree because python reads the class attribute, which is still the base default at class level, while the TypeScript walk reads the constructor assignment. A per-instance value, not a table, so there is nothing to single-source."
-    }
-  },
+  "vfs_capabilities": {},
   "vfs_expansions": {
     "python": {
       "hf_buckets": [

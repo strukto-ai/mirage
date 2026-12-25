@@ -37,7 +37,6 @@ from mirage.types import (
 )
 from mirage.utils.path import norm
 from mirage.vfs.base import BaseVFS
-from mirage.vfs.dify import DifyConfig, DifyVFS
 from mirage.vfs.notion import NotionConfig, NotionVFS
 from mirage.vfs.qdrant import QdrantConfig, QdrantVFS
 from mirage.vfs.ram import RAMVFS
@@ -60,7 +59,7 @@ def row(markdown: str, section: str, path: str) -> str:
     return body.split(f"| `{path}` | ", 1)[1].split(" |\n", 1)[0]
 
 
-@command("post", vfs="dify", spec=CommandSpec(), write=True)
+@command("post", vfs="qdrant", spec=CommandSpec(), write=True)
 async def post(accessor, paths, texts, opts):
     return None, IOResult()
 
@@ -134,10 +133,8 @@ class DocsVFS(BaseVFS):
         return None
 
 
-def dify() -> DifyVFS:
-    return DifyVFS(
-        DifyConfig(api_key="k", base_url="https://dify.test", dataset_id="d")
-    )
+def qdrant() -> QdrantVFS:
+    return QdrantVFS(QdrantConfig(collection="c"))
 
 
 class TreeCopyVFS(RAMVFS):
@@ -538,10 +535,10 @@ async def test_vfs_md_omits_indexed_search_when_both_flags_are_denied():
 
 @pytest.mark.asyncio
 async def test_vfs_md_counts_a_writer_of_the_mounts_own():
-    ws = Workspace({"/kb": (dify(), MountMode.WRITE)}, mode=MountMode.WRITE)
+    ws = Workspace({"/kb": (qdrant(), MountMode.WRITE)}, mode=MountMode.WRITE)
     ws.mount("/kb").register_commands([post])
     markdown = await ws.vfs_md()
-    assert "| `/kb` | `dify`, write |" in markdown
+    assert "| `/kb` | `qdrant`, write |" in markdown
     assert "`post`" in row(
         markdown, "## Supported Unix Commands for VFS", "/kb"
     )
@@ -552,7 +549,7 @@ async def test_vfs_md_counts_a_writer_of_the_mounts_own():
 
 @pytest.mark.asyncio
 async def test_vfs_md_names_no_writer_of_a_read_only_mount():
-    ws = Workspace({"/kb": (dify(), MountMode.READ)})
+    ws = Workspace({"/kb": (qdrant(), MountMode.READ)})
     ws.mount("/kb").register_commands([post])
     markdown = await ws.vfs_md()
     assert "`post`" not in row(
@@ -563,7 +560,7 @@ async def test_vfs_md_names_no_writer_of_a_read_only_mount():
 @pytest.mark.asyncio
 async def test_vfs_md_reads_a_tree_leaf_by_leaf():
     ws = Workspace(
-        {"/kb": (dify(), MountMode.WRITE)},
+        {"/kb": (qdrant(), MountMode.WRITE)},
         mode=MountMode.WRITE,
         profiles={
             "default": {
@@ -577,7 +574,7 @@ async def test_vfs_md_reads_a_tree_leaf_by_leaf():
     )
     ws.mount("/kb").register_commands([NOTES])
     markdown = await ws.vfs_md()
-    assert "| `/kb` | `dify`, read |" in markdown
+    assert "| `/kb` | `qdrant`, read |" in markdown
     assert "`notes`" in row(
         markdown, "## Supported Unix Commands for VFS", "/kb"
     )

@@ -42,8 +42,8 @@ describe('GENERIC_COMMANDS', () => {
   })
 
   it('registers a copy for one backend', () => {
-    const ls = generic('ls', { vfs: 'dify' })
-    expect([ls.name, ls.vfs]).toEqual(['ls', 'dify'])
+    const ls = generic('ls', { vfs: 'qdrant' })
+    expect([ls.name, ls.vfs]).toEqual(['ls', 'qdrant'])
     expect(ls).not.toBe(generic('ls'))
     expect(ls.spec).toEqual(generic('ls').spec)
     const cat = genericReading('cat', { vfs: 'ram', stream: () => null })

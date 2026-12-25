@@ -1,14 +1,9 @@
-import importlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from mirage.types import PathSpec, SearchQuery
-from mirage.vfs.chroma import ChromaVFS
-from mirage.vfs.dify import DifyVFS
-from mirage.vfs.lancedb import LanceDBVFS
-from mirage.vfs.mem0 import Mem0VFS
 from mirage.vfs.qdrant import QdrantVFS
 from mirage.vfs.search import int_option
 from tests.fixtures.vfs_io import vfs_over
@@ -22,42 +17,19 @@ def test_search_options_reject_non_integer_limits(value):
         int_option(SearchQuery("query", options={"top_k": value}), "top_k", 10)
 
 
-VFS_CLASSES = {
-    "chroma": ChromaVFS,
-    "dify": DifyVFS,
-    "qdrant": QdrantVFS,
-    "lancedb": LanceDBVFS,
-    "mem0": Mem0VFS,
-}
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "backend,core,operation",
-    [
-        ("chroma", "chroma", "search_segments"),
-        ("dify", "dify", "search_segments"),
-        ("qdrant", "vector", "search_rows_output"),
-        ("lancedb", "vector", "search_rows_output"),
-        ("mem0", "mem0", "search_memories_rendered"),
-    ],
-)
-async def test_builtin_semantic_adapters_delegate_one_batch(
-    monkeypatch, backend, core, operation
-):
-    module = importlib.import_module(f"mirage.core.{core}.search")
+async def test_a_ranked_batch_is_one_search(monkeypatch):
     raw = AsyncMock(return_value=[("/data/a", "ranked record")])
-    monkeypatch.setattr(module, operation, raw)
-    options = {"top_k": 2}
-    if backend != "chroma":
-        options.update({"method": "semantic", "threshold": 0.5})
-    client = SimpleNamespace(
-        config=SimpleNamespace(search_limit=10, default_search_limit=10)
-    )
-    vfs = vfs_over(VFS_CLASSES[backend], client)
+    monkeypatch.setattr("mirage.core.vector.search.search_rows_output", raw)
+    client = SimpleNamespace(config=SimpleNamespace(search_limit=10))
+    vfs = vfs_over(QdrantVFS, client)
 
     result = await vfs.search_many(
-        [PATH, PATH], SearchQuery("question", options=options)
+        [PATH, PATH],
+        SearchQuery(
+            "question",
+            options={"top_k": 2, "method": "semantic", "threshold": 0.5},
+        ),
     )
     assert result == [("/data/a", "ranked record")]
     raw.assert_awaited_once()

@@ -16,7 +16,6 @@ import asyncio
 import base64
 import dataclasses
 import functools
-import gzip
 import importlib.util
 import inspect
 import json
@@ -37,8 +36,6 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import aiohttp
 import asyncpg
 import boto3
-import chromadb
-import lancedb
 import simworld
 from bson import Binary, DatetimeMS, DBRef, Decimal128, Int64
 from cryptography.hazmat.primitives import serialization
@@ -51,7 +48,6 @@ from mirage import MountMode, Workspace
 from mirage.accessor.github import GitHubAccessor
 from mirage.accessor.hf_hub import HfHubAccessor
 from mirage.accessor.onedrive import OneDriveConfig
-from mirage.accessor.onenote import OneNoteConfig
 from mirage.accessor.outlook import OutlookConfig
 from mirage.accessor.sharepoint import SharePointConfig
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
@@ -74,12 +70,10 @@ from mirage.vfs.backblaze import BackblazeConfig, BackblazeVFS
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.box import BoxConfig, BoxVFS
 from mirage.vfs.ceph import CephConfig, CephVFS
-from mirage.vfs.chroma import ChromaConfig, ChromaVFS
 from mirage.vfs.databricks_volume import (
     DatabricksVolumeConfig,
     DatabricksVolumeVFS,
 )
-from mirage.vfs.dify import DifyConfig, DifyVFS
 from mirage.vfs.digitalocean import DigitalOceanConfig, DigitalOceanVFS
 from mirage.vfs.discord.config import DiscordConfig
 from mirage.vfs.discord.discord import DiscordVFS
@@ -97,19 +91,15 @@ from mirage.vfs.hf_buckets import HfBucketsConfig, HfBucketsVFS
 from mirage.vfs.hf_datasets import HfDatasetsConfig, HfDatasetsVFS
 from mirage.vfs.hf_models import HfModelsConfig, HfModelsVFS
 from mirage.vfs.hf_spaces import HfSpacesConfig, HfSpacesVFS
-from mirage.vfs.jaeger import JaegerConfig, JaegerVFS
-from mirage.vfs.lancedb import LanceDBConfig, LanceDBVFS
 from mirage.vfs.langfuse import LangfuseConfig, LangfuseVFS
 from mirage.vfs.linear import LinearConfig, LinearVFS
 from mirage.vfs.mcp import MCPVFS, MCPMountConfig
-from mirage.vfs.mem0 import Mem0Config, Mem0VFS
 from mirage.vfs.minio import MinIOConfig, MinIOVFS
 from mirage.vfs.mongodb import MongoDBConfig, MongoDBVFS
 from mirage.vfs.nextcloud import NextcloudConfig, NextcloudVFS
 from mirage.vfs.notion import NotionConfig, NotionVFS
 from mirage.vfs.oci import OCIVFS, OCIConfig
 from mirage.vfs.onedrive.onedrive import OneDriveVFS
-from mirage.vfs.onenote.onenote import OneNoteVFS
 from mirage.vfs.outlook.outlook import OutlookVFS
 from mirage.vfs.postgres import PostgresConfig, PostgresVFS
 from mirage.vfs.qdrant import QdrantConfig, QdrantVFS
@@ -371,7 +361,7 @@ class DatabricksVolumeService:
     """Points databricks mounts at the fake for volume files.
 
     The fake is a TypeScript service now, so the adapter spawns it the way
-    the mem0 one does instead of importing an aiohttp app. The volume root is
+    the tavily one does instead of importing an aiohttp app. The volume root is
     created over HTTP rather than by reaching into the server's own store,
     which is the same PUT the TypeScript host already sends and the only way
     to say it once the fake is another process.
@@ -1047,43 +1037,6 @@ class OneDriveService:
         return None
 
 
-class OneNoteService:
-    """Points onenote mounts at the shared fake Microsoft Graph OneNote server.
-
-    The server (the ``onenote`` fake) is external and shared
-    across both hosts. Each target takes its own account, read off the
-    bearer token the Graph client sends on every call, and a /reset naming
-    that token seeds it with integ/fixtures/onenote/v1/: the notebooks,
-    section groups, sections and pages.
-
-    Args:
-        token (str): this target's account, sent as the bearer token.
-        url (str): ONENOTE_URL origin, used as the Graph service root.
-    """
-
-    def __init__(self, token: str, url: str) -> None:
-        self.token = token
-        self.url = url
-
-    @classmethod
-    async def create(cls, run_id: str, target: dict) -> "OneNoteService":
-        url = os.environ["ONENOTE_URL"].rstrip("/")
-        token = f"{run_id}-{target['id']}"
-        body = {"tenants": [token], "fixture": "v1"}
-        async with aiohttp.ClientSession() as session:
-            async with session.post(f"{url}/reset", json=body) as resp:
-                resp.raise_for_status()
-        return cls(token, url)
-
-    def vfs(self, mount: dict) -> OneNoteVFS:
-        return OneNoteVFS(
-            OneNoteConfig(access_token=self.token, graph_base_url=self.url)
-        )
-
-    async def teardown(self) -> None:
-        return None
-
-
 # The directory under integ/fixtures/ the outlook fake seeds a mailbox from;
 # a target's `mail` names one of its fixtures.
 OUTLOOK_FIXTURES = "outlook"
@@ -1159,38 +1112,6 @@ class OutlookService:
 
     async def teardown(self) -> None:
         return None
-
-
-class Mem0Service:
-    def __init__(self, endpoint: str, sim: simworld.Sim) -> None:
-        self.endpoint = endpoint
-        self.sim = sim
-
-    @classmethod
-    async def create(cls) -> "Mem0Service":
-        """Start the fake and read the port it announces.
-
-        The adapter owns the process rather than reading a URL from the
-        environment, which is what keeps ``--facet mem0`` free of CI setup.
-
-        Returns:
-            Mem0Service: the running fake.
-        """
-        sim = await start_simworld_server("mem0")
-        return cls(sim.url, sim)
-
-    def vfs(self, mount: dict) -> Mem0VFS:
-        return Mem0VFS(
-            Mem0Config(
-                api_key="integ-key",
-                host=self.endpoint,
-                user_id="integ-user",
-                default_page_size=2,
-            )
-        )
-
-    async def teardown(self) -> None:
-        await self.sim.stop()
 
 
 class HttpService:
@@ -1678,46 +1599,10 @@ class GitHubService:
         return None
 
 
-class DifyService:
-    """Points dify mounts at the fake for the knowledge base.
-
-    The adapter owns the process for the reason the mem0 one does: the fake is
-    a TypeScript service now, and spawning it here keeps ``--facet dify``
-    free of CI setup.
-
-    Args:
-        base (str): the fake's origin.
-        dataset (str): the dataset id the mounts read.
-        sim (simworld.Sim): the running fake.
-    """
-
-    def __init__(self, base: str, dataset: str, sim: simworld.Sim) -> None:
-        self.base = base
-        self.dataset = dataset
-        self.sim = sim
-
-    @classmethod
-    async def create(cls, target: dict) -> "DifyService":
-        sim = await start_simworld_server("dify")
-        return cls(sim.url, target.get("dataset", "kb-7f3a"), sim)
-
-    def vfs(self, mount: dict) -> DifyVFS:
-        return DifyVFS(
-            DifyConfig(
-                api_key="integ-key",
-                base_url=self.base,
-                dataset_id=self.dataset,
-            )
-        )
-
-    async def teardown(self) -> None:
-        await self.sim.stop()
-
-
 class TavilyService:
     """Points the tvly install at the Tavily fake.
 
-    The adapter owns the process, as the dify one does, so ``--facet cli``
+    The adapter owns the process, so ``--facet cli``
     runs ``cli-tvly`` with no CI setup. The fake answers from canned rows and
     writes nothing, so nothing is reset between runs.
 
@@ -2096,27 +1981,6 @@ class LinearService:
         return None
 
 
-class JaegerService:
-    """Points jaeger mounts at a real jaeger all-in-one container.
-
-    The container is external and seeded over OTLP by
-    integ/server/jaeger_seed.py, so trace ids and timestamps are fixed.
-    """
-
-    def __init__(self, host: str) -> None:
-        self.host = host
-
-    @classmethod
-    async def create(cls) -> "JaegerService":
-        return cls(os.environ["JAEGER_URL"])
-
-    def vfs(self, mount: dict) -> JaegerVFS:
-        return JaegerVFS(JaegerConfig(host=self.host))
-
-    async def teardown(self) -> None:
-        return None
-
-
 class LangfuseService:
     """Points langfuse mounts at a real self-hosted Langfuse instance.
 
@@ -2381,70 +2245,18 @@ class NotionService:
         return None
 
 
-LANCEDB_ROWS = [
-    {"id": 1, "label": "cat", "kind": "big", "name": "a big orange cat"},
-    {"id": 2, "label": "cat", "kind": "small", "name": "a small grey cat"},
-    {"id": 3, "label": "dog", "kind": "big", "name": "a big brown dog"},
-    {"id": 4, "label": "dog", "kind": "small", "name": "a small white dog"},
-]
-
-# One group holding far more rows than the window facet's row cap, so a
-# glob for a row past the cap can only be answered by narrowing the query.
-LANCEDB_WIDE_CAP = 5
-LANCEDB_WIDE_ROWS = [
-    {
-        "id": f"doc-{i:03d}",
-        "label": "all",
-        "name": f"row {i}",
-        "score": i / 2,
-        "even": i % 2 == 0,
-    }
-    for i in range(40)
-]
-
-
-class LanceDBService:
-    def __init__(self, uri: str, window: bool) -> None:
-        self.uri = uri
-        self.window = window
-
-    @classmethod
-    async def create(cls, target: dict) -> "LanceDBService":
-        window = target.get("facet") == "window"
-        uri = tempfile.mkdtemp(prefix="mirage-integ-lancedb-")
-        db = lancedb.connect(uri)
-        if window:
-            db.create_table("wide", data=LANCEDB_WIDE_ROWS)
-        else:
-            db.create_table("animals", data=LANCEDB_ROWS)
-        return cls(uri, window)
-
-    def vfs(self, mount: dict) -> LanceDBVFS:
-        if self.window:
-            return LanceDBVFS(
-                LanceDBConfig(
-                    uri=self.uri,
-                    table="wide",
-                    group_by=["label"],
-                    id_column="id",
-                    title_column="name",
-                    max_rows=LANCEDB_WIDE_CAP,
-                )
-            )
-        return LanceDBVFS(
-            LanceDBConfig(
-                uri=self.uri,
-                group_by=["label", "kind"],
-                id_column="id",
-                title_column="name",
-            )
-        )
-
-    async def teardown(self) -> None:
-        shutil.rmtree(self.uri, ignore_errors=True)
-
-
-QDRANT_EMBED_DIM = 8
+# One dimension a word, so a query ranks the rows by the words they share.
+QDRANT_WORDS = (
+    "orange",
+    "grey",
+    "brown",
+    "white",
+    "big",
+    "small",
+    "cat",
+    "dog",
+)
+QDRANT_EMBED_DIM = len(QDRANT_WORDS)
 
 QDRANT_ROWS = [
     (1, "cat", "big", "a big orange cat"),
@@ -2457,6 +2269,11 @@ QDRANT_ROWS = [
 # ids whose text straddles a scroll page so a narrowed listing has to page.
 QDRANT_WIDE_CAP = 5
 QDRANT_WIDE_POINTS = 600
+
+
+async def _qdrant_embed(text: str) -> list[float]:
+    words = text.split()
+    return [float(word in words) for word in QDRANT_WORDS]
 
 
 class QdrantService:
@@ -2517,7 +2334,7 @@ class QdrantService:
                     points=[
                         models.PointStruct(
                             id=i,
-                            vector=[0.1] * QDRANT_EMBED_DIM,
+                            vector=await _qdrant_embed(name),
                             payload={
                                 "label": label,
                                 "kind": kind,
@@ -2564,6 +2381,7 @@ class QdrantService:
                 text_field="name",
                 blob_field="image_bytes",
                 blob_ext="png",
+                embed=_qdrant_embed if mount.get("embed") else None,
             )
         )
 
@@ -2573,71 +2391,6 @@ class QdrantService:
             await client.delete_collection(self.collection)
         finally:
             await client.close()
-
-
-CHROMA_EMBED_DIM = 8
-
-
-def _chroma_embedding(position: int) -> list[float]:
-    vector = [0.0] * CHROMA_EMBED_DIM
-    vector[position % CHROMA_EMBED_DIM] = 1.0
-    return vector
-
-
-class ChromaService:
-    def __init__(self, host: str, port: int, collection_name: str) -> None:
-        self.host = host
-        self.port = port
-        self.collection_name = collection_name
-
-    @classmethod
-    async def create(cls) -> "ChromaService":
-        host = os.environ.get("CHROMA_HOST", "localhost")
-        port = int(os.environ.get("CHROMA_PORT", "8000"))
-        collection_name = f"mirage-integ-{uuid.uuid4().hex[:8]}"
-        seed_path = (
-            Path(__file__).resolve().parents[3] / "server" / "chroma_seed.json"
-        )
-        seed = json.loads(seed_path.read_text())
-        encoded = base64.b64encode(
-            gzip.compress(json.dumps(seed["path_tree"]).encode())
-        ).decode()
-        ids = ["__path_tree__"]
-        documents = [encoded]
-        metadatas: list[dict] = [{"kind": "path_tree"}]
-        embeddings = [_chroma_embedding(0)]
-        position = 1
-        for chunks in seed["chunks"].values():
-            for chunk in chunks:
-                slug = chunk["metadata"]["page_slug"]
-                index = chunk["metadata"]["chunk_index"]
-                ids.append(f"{slug}#{index}")
-                documents.append(chunk["document"])
-                metadatas.append(chunk["metadata"])
-                embeddings.append(_chroma_embedding(position))
-                position += 1
-        client = await chromadb.AsyncHttpClient(host=host, port=port)
-        collection = await client.create_collection(collection_name)
-        await collection.add(
-            ids=ids,
-            documents=documents,
-            metadatas=metadatas,
-            embeddings=embeddings,
-        )
-        return cls(host, port, collection_name)
-
-    def vfs(self, mount: dict) -> ChromaVFS:
-        return ChromaVFS(
-            config=ChromaConfig(
-                host=self.host,
-                port=self.port,
-                collection_name=self.collection_name,
-            )
-        )
-
-    async def teardown(self) -> None:
-        client = await chromadb.AsyncHttpClient(host=self.host, port=self.port)
-        await client.delete_collection(self.collection_name)
 
 
 MONGODB_DB = "mirage_integ"
@@ -2956,16 +2709,12 @@ Service = (
     | S3Service
     | S3DeniedService
     | OneDriveService
-    | OneNoteService
     | OutlookService
     | SharePointService
-    | Mem0Service
     | SSHService
     | PostgresService
     | MongoDBService
-    | ChromaService
     | QdrantService
-    | LanceDBService
     | NotionService
     | NextcloudService
     | TiDBFilesystemService
@@ -2981,13 +2730,11 @@ Service = (
     | EmailService
     | TrelloService
     | LinearService
-    | DifyService
     | HttpService
     | HubSpotService
     | TavilyService
     | DatabricksVolumeService
     | LangfuseService
-    | JaegerService
 )
 
 
@@ -3185,14 +2932,6 @@ def build_qdrant(
     return vfs, vfs.accessor.close
 
 
-def build_lancedb(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, LanceDBService)
-    vfs = service.vfs(mount)
-    return vfs, vfs.accessor.close
-
-
 def build_airtable(
     mount: dict, run_id: str, service: Service | None
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
@@ -3257,7 +2996,6 @@ ARG_ERROR_VFS: dict[str, tuple[type, type, dict[str, object]]] = {
         {"public_key": "p", "secret_key": "s"},
     ),
     "linear": (LinearVFS, LinearConfig, {"api_key": "k"}),
-    "mem0": (Mem0VFS, Mem0Config, {"api_key": "k", "user_id": "u"}),
     "onedrive": (OneDriveVFS, OneDriveConfig, {"access_token": "t"}),
     "sharepoint": (SharePointVFS, SharePointConfig, {"access_token": "t"}),
     "slack": (SlackVFS, SlackConfig, {"token": "x"}),
@@ -3296,15 +3034,11 @@ BUILDERS = {
     "databricks_volume": build_databricks_volume,
     "tidb_filesystem": mount_from(TiDBFilesystemService),
     "onedrive": mount_from(OneDriveService),
-    "onenote": mount_from(OneNoteService),
     "outlook": mount_from(OutlookService),
     "sharepoint": mount_from(SharePointService),
-    "mem0": mount_from(Mem0Service),
     "postgres": build_postgres,
     "mongodb": build_mongodb,
-    "chroma": mount_from(ChromaService),
     "qdrant": build_qdrant,
-    "lancedb": build_lancedb,
     "airtable": build_airtable,
     "notion": mount_from(NotionService),
     "ssh": mount_from(SSHService),
@@ -3324,9 +3058,7 @@ BUILDERS = {
     "discord": mount_from(DiscordService),
     "linear": mount_from(LinearService),
     "langfuse": mount_from(LangfuseService),
-    "jaeger": mount_from(JaegerService),
     "mcp": mount_from(MCPService),
-    "dify": mount_from(DifyService),
     "arg_error": build_arg_error,
     # The mounts are plain RAM; HttpService is what makes this target special.
     "http_fixture": build_ram,
@@ -3344,24 +3076,16 @@ async def make_service(target: dict, run_id: str) -> "Service | None":
         return await DatabricksVolumeService.create(run_id)
     if target.get("service") == "onedrive":
         return await OneDriveService.create(run_id, target)
-    if target.get("service") == "onenote":
-        return await OneNoteService.create(run_id, target)
     if target.get("service") == "outlook":
         return await OutlookService.create(run_id, target)
     if target.get("service") == "sharepoint":
         return await SharePointService.create(run_id, target)
-    if target.get("service") == "mem0":
-        return await Mem0Service.create()
     if target.get("service") == "postgres":
         return await PostgresService.create()
     if target.get("service") == "mongodb":
         return await MongoDBService.create()
-    if target.get("service") == "chroma":
-        return await ChromaService.create()
     if target.get("service") == "qdrant":
         return await QdrantService.create(target)
-    if target.get("service") == "lancedb":
-        return await LanceDBService.create(target)
     if target.get("service") == "airtable":
         return await AirtableService.create(run_id)
     if target.get("service") == "notion":
@@ -3401,16 +3125,12 @@ async def make_service(target: dict, run_id: str) -> "Service | None":
         return await DiscordService.create(target.get("dataset", "v1"))
     if target.get("service") == "linear":
         return await LinearService.create()
-    if target.get("service") == "dify":
-        return await DifyService.create(target)
     if target.get("service") == "tavily":
         return await TavilyService.create()
     if target.get("service") == "hubspot":
         return await HubSpotService.create()
     if target.get("service") == "langfuse":
         return await LangfuseService.create()
-    if target.get("service") == "jaeger":
-        return await JaegerService.create()
     if target.get("service") == "http":
         return await HttpService.create()
     return None

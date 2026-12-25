@@ -64,8 +64,6 @@ const FAKES = {
   trello: { port: 5095 },
   airtable: { port: 5101 },
   notion: { port: 5091 },
-  dify: { port: 5102 },
-  mem0: { port: 5103 },
   tavily: { port: 5111 },
   hubspot: { port: 5113 },
   gws: { port: 19999 },
@@ -383,18 +381,6 @@ const OPENERS: Record<string, (target: Target) => Promise<Opened>> = {
       ),
     })
   },
-  dify: async (target) => {
-    const base = env('DIFY_URL')
-    await reset(`${base}/reset`)
-    return {
-      mounts: mounts(target, () => ({
-        api_key: 'integ-key',
-        base_url: base,
-        dataset_id: target.dataset ?? 'kb-7f3a',
-      })),
-      ...localClis(target),
-    }
-  },
   // The Tavily fake answers from canned rows and writes nothing, so there is
   // no world to reset; the key is the one it accepts.
   tavily: async (target) => {
@@ -413,19 +399,6 @@ const OPENERS: Record<string, (target: Target) => Promise<Opened>> = {
       ...(target.clis?.includes('hubspot') === true
         ? { tools: { hubspot: { source: { cli: 'hubspot' }, config } } }
         : {}),
-    }
-  },
-  mem0: async (target) => {
-    const base = env('MEM0_URL')
-    await reset(`${base}/reset`)
-    return {
-      mounts: mounts(target, () => ({
-        api_key: 'integ-key',
-        host: base,
-        user_id: 'integ-user',
-        default_page_size: 2,
-      })),
-      ...localClis(target),
     }
   },
   gws: async (target) => {
@@ -663,8 +636,6 @@ async function startFakes(dir: string): Promise<ChildProcess> {
     'TRELLO_URL',
     'AIRTABLE_URL',
     'NOTION_URL',
-    'DIFY_URL',
-    'MEM0_URL',
     'TAVILY_URL',
     'GWS_URL',
   ]

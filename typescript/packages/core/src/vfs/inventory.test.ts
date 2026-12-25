@@ -16,7 +16,6 @@ import { describe, expect, it } from 'vitest'
 import { BaseVFS } from './base.ts'
 import { MountEntry } from '../workspace/mount/mount.ts'
 import { BoxVFS } from './box/box.ts'
-import { ChromaVFS } from './chroma/chroma.ts'
 import { DropboxVFS } from './dropbox/dropbox.ts'
 import { GoogleDriveVFS } from './gdrive/gdrive.ts'
 import { GitHubVFS } from './github/github.ts'
@@ -24,7 +23,6 @@ import { GmailVFS } from './gmail/gmail.ts'
 import { HistoryViewVFS } from './history/history.ts'
 import { LangfuseVFS } from './langfuse/langfuse.ts'
 import { LinearVFS } from './linear/linear.ts'
-import { Mem0VFS } from './mem0/mem0.ts'
 import { OneDriveVFS } from './onedrive/onedrive.ts'
 import { QdrantVFS } from './qdrant/qdrant.ts'
 import { RAMVFS } from './ram/ram.ts'
@@ -77,7 +75,6 @@ const SERVED: [string, { prototype: BaseVFS }, string[]][] = [
       'write',
     ],
   ],
-  ['chroma', ChromaVFS, ['read', 'readdir', 'stat']],
   [
     'dropbox',
     DropboxVFS,
@@ -120,7 +117,6 @@ const SERVED: [string, { prototype: BaseVFS }, string[]][] = [
   ['history', HistoryViewVFS, ['read', 'readdir', 'stat']],
   ['langfuse', LangfuseVFS, ['read', 'readdir', 'stat']],
   ['linear', LinearVFS, ['read', 'readdir', 'stat']],
-  ['mem0', Mem0VFS, ['read', 'readdir', 'stat']],
   [
     'onedrive',
     OneDriveVFS,

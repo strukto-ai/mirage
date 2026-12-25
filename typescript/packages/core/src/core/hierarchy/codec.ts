@@ -94,9 +94,8 @@ function pathSafeDecode(name: string): string {
  * `/` becomes `∕` (U+2215), a value already holding `∕` or `⁄` (U+2044) has
  * that character prefixed with `⁄`, and a blank or dot-led value is prefixed
  * with `⁄` as well, so every value has a segment that lists, opens and
- * `decode`s back to exactly what `encode` rendered. The group
- * levels of the table-shaped backends (qdrant, lancedb) are this shape: a
- * segment there becomes an equality filter, so it has to name exactly one
+ * `decode`s back to exactly what `encode` rendered. Qdrant's
+ * group levels are this shape: a segment there becomes an equality filter, so it has to name exactly one
  * value.
  */
 export class Codec {

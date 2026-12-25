@@ -122,22 +122,19 @@ describe('browser VFS registry', () => {
     expect(names).toContain('qingstor')
     expect(names).toContain('onedrive')
     expect(names).toContain('sharepoint')
-    expect(names).toContain('mem0')
     expect(names).toContain('redis')
     expect(names).toEqual([...names].sort())
   })
 
-  it('builds Microsoft Graph and Mem0 mounts from snake_case config', async () => {
+  it('builds Microsoft Graph mounts from snake_case config', async () => {
     const oneDrive = await buildVfs('onedrive', {
       access_token: 'token',
       drive_id: 'drive',
     })
     const sharePoint = await buildVfs('sharepoint', { access_token: 'token' })
-    const mem0 = await buildVfs('mem0', { api_key: 'key', agent_id: 'agent' })
 
     expect(oneDrive.name).toBe('onedrive')
     expect(sharePoint.name).toBe('sharepoint')
-    expect(mem0.name).toBe('mem0')
   })
 
   it('builds each S3-compatible alias with bucket and presignedUrlProvider', async () => {

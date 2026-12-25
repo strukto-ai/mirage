@@ -25,8 +25,8 @@ import { FileStat, FileType, Limit, MountMode, type PathSpec } from '../../types
 import { norm } from '../../utils/path.ts'
 import { BaseVFS } from '../../vfs/base.ts'
 import { methodName } from '../../vfs/call.ts'
-import { DifyVFS } from '../../vfs/dify/dify.ts'
 import { NotionVFS } from '../../vfs/direct/notion.ts'
+import { QdrantVFS } from '../../vfs/qdrant/qdrant.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SharePointVFS } from '../../vfs/sharepoint/sharepoint.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -39,7 +39,7 @@ const LIMITS = '## Limitations of Unix Commands for VFS'
 
 const POST = command({
   name: 'post',
-  vfs: 'dify',
+  vfs: 'qdrant',
   spec: new CommandSpec(),
   fn: () => [null, new IOResult()],
   write: true,
@@ -64,8 +64,8 @@ function row(markdown: string, section: string, path: string): string {
   return (body.split(`| \`${path}\` | `)[1] ?? '').split(' |\n')[0] ?? ''
 }
 
-function dify(): DifyVFS {
-  return new DifyVFS({ apiKey: 'k', baseUrl: 'https://dify.test', datasetId: 'd' })
+function qdrant(): QdrantVFS {
+  return new QdrantVFS({ collection: 'c' })
 }
 
 const ACCOUNT = new CLI({
@@ -303,7 +303,7 @@ describe('vfsMd', () => {
 
   // Twin of test_vfs_md_leaves_out_a_cli_over_the_mount.
   it('leaves out a CLI over the mount', async () => {
-    const ws = new Workspace({ '/kb': [dify(), MountMode.READ] })
+    const ws = new Workspace({ '/kb': [qdrant(), MountMode.READ] })
     ws.registerCli('search', SEARCH)
     expect(await ws.vfsMd()).not.toContain('search')
   })
@@ -328,9 +328,9 @@ describe('vfsMd', () => {
   })
 
   it('reads read where no command changes files', async () => {
-    const ws = new Workspace({ '/kb': [dify(), MountMode.WRITE] }, { mode: MountMode.WRITE })
+    const ws = new Workspace({ '/kb': [qdrant(), MountMode.WRITE] }, { mode: MountMode.WRITE })
     const markdown = await ws.vfsMd()
-    expect(markdown).toContain('| `/kb` | `dify`, read |')
+    expect(markdown).toContain('| `/kb` | `qdrant`, read |')
     expect(row(markdown, LIMITS, '/kb')).toMatch(/^Read only: no command changes files\./)
   })
 
@@ -506,23 +506,23 @@ describe('vfsMd', () => {
   })
 
   it("counts a writer of the mount's own", async () => {
-    const ws = new Workspace({ '/kb': [dify(), MountMode.WRITE] }, { mode: MountMode.WRITE })
+    const ws = new Workspace({ '/kb': [qdrant(), MountMode.WRITE] }, { mode: MountMode.WRITE })
     ws.mount('/kb').registerCommands(POST)
     const markdown = await ws.vfsMd()
-    expect(markdown).toContain('| `/kb` | `dify`, write |')
+    expect(markdown).toContain('| `/kb` | `qdrant`, write |')
     expect(row(markdown, SUPPORTED, '/kb')).toContain('`post`')
     expect(row(markdown, LIMITS, '/kb')).toMatch(/^No Unix command changes files\./)
   })
 
   it('names no writer of a read-only mount', async () => {
-    const ws = new Workspace({ '/kb': [dify(), MountMode.READ] })
+    const ws = new Workspace({ '/kb': [qdrant(), MountMode.READ] })
     ws.mount('/kb').registerCommands(POST)
     expect(row(await ws.vfsMd(), SUPPORTED, '/kb')).not.toContain('`post`')
   })
 
   it('reads a tree leaf by leaf', async () => {
     const ws = new Workspace(
-      { '/kb': [dify(), MountMode.WRITE] },
+      { '/kb': [qdrant(), MountMode.WRITE] },
       {
         mode: MountMode.WRITE,
         profiles: {
@@ -534,7 +534,7 @@ describe('vfsMd', () => {
     )
     ws.mount('/kb').registerCommands([NOTES])
     const markdown = await ws.vfsMd()
-    expect(markdown).toContain('| `/kb` | `dify`, read |')
+    expect(markdown).toContain('| `/kb` | `qdrant`, read |')
     expect(row(markdown, SUPPORTED, '/kb')).toContain('`notes`')
   })
 

@@ -12,21 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from '../../../../core/chroma/client.ts'
-
-vi.mock('../../../../core/chroma/client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('../../../../core/chroma/client.ts')
-  return { ...actual, fetchPathTree: vi.fn() }
-})
-
+import { describe, expect, it, vi } from 'vitest'
 import type { Accessor } from '../../../../accessor/base.ts'
-import * as clientMod from '../../../../core/chroma/client.ts'
+import { enoent } from '../../../../errors/fs.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { MountMode, PathSpec } from '../../../../types.ts'
-import { ChromaVFS } from '../../../../vfs/chroma/chroma.ts'
-import { DifyVFS } from '../../../../vfs/dify/dify.ts'
+import type { BaseVFS } from '../../../../vfs/base.ts'
+import { QdrantVFS } from '../../../../vfs/qdrant/qdrant.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -34,10 +28,6 @@ import { parseCommand } from '../../../spec/parser.ts'
 import { SEARCH, search } from './index.ts'
 
 const PATH = new PathSpec({ virtual: '/data', directory: '/', vfsPath: '' })
-
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
 
 // Twin of test_the_spec_parses_query_paths_and_options.
 it('parses the query, paths and options', () => {
@@ -119,7 +109,7 @@ describe('search', () => {
 it('is not registered by mounting a store', async () => {
   const ws = new Workspace(
     {
-      '/knowledge': new Mount(new ChromaVFS({ collectionName: 'docs' }), { mode: MountMode.READ }),
+      '/knowledge': new Mount(new QdrantVFS({ collection: 'docs' }), { mode: MountMode.READ }),
     },
     {},
   )
@@ -130,16 +120,16 @@ it('is not registered by mounting a store', async () => {
   }
 })
 
-function chroma(vfs: ChromaVFS, name = 'search'): Workspace {
+function workspace(vfs: BaseVFS, name = 'search'): Workspace {
   const ws = new Workspace({ '/knowledge': new Mount(vfs, { mode: MountMode.READ }) })
   ws.registerCli(name, SEARCH)
   return ws
 }
 
-// Twin of test_a_refused_option_never_asks_chroma: the line's own grammar
+// Twin of test_a_refused_option_never_asks_the_store: the line's own grammar
 // is a usage error, exit 2; a value the mount cannot take fails like the
 // mount, exit 1, ahead of a scope it would have to look up. Either way
-// Chroma is not asked.
+// Qdrant is not asked.
 it.each([
   [
     'search --top-k many refunds /knowledge',
@@ -158,12 +148,20 @@ it.each([
     1,
     "search: only the 'semantic' method is supported\n",
   ],
-  [`search ${'x'.repeat(251)} /knowledge/nope`, 1, 'search: query cannot exceed 250 characters\n'],
-])('refuses %s without asking chroma', async (cmd, exitCode, stderr) => {
-  vi.mocked(clientMod.fetchPathTree).mockResolvedValue(JSON.stringify({ 'a.md': { size: 1 } }))
-  const vfs = new ChromaVFS({ collectionName: 'docs' })
-  const asked = vi.spyOn(vfs.accessor, 'getCollection')
-  const ws = chroma(vfs)
+  [
+    'search --method keyword refunds /knowledge/nope',
+    1,
+    "search: only the 'semantic' method is supported\n",
+  ],
+  [
+    'search --threshold high refunds /knowledge',
+    2,
+    "search: invalid float value: 'high' for '--threshold'\nTry 'search --help' for more information.\n",
+  ],
+])('refuses %s without asking the store', async (cmd, exitCode, stderr) => {
+  const vfs = new QdrantVFS({ cloudInference: true })
+  const asked = vi.spyOn(vfs.accessor, 'client')
+  const ws = workspace(vfs)
   try {
     const result = await ws.shell(cmd)
     expect([result.exitCode, result.stderrText]).toEqual([exitCode, stderr])
@@ -190,8 +188,7 @@ it.each([
     "lookup: only the 'semantic' method is supported\n",
   ],
 ])('refuses %s under the installed name', async (cmd, exitCode, stderr) => {
-  vi.mocked(clientMod.fetchPathTree).mockResolvedValue(JSON.stringify({ 'a.md': { size: 1 } }))
-  const ws = chroma(new ChromaVFS({ collectionName: 'docs' }), 'lookup')
+  const ws = workspace(new QdrantVFS({ collection: 'docs' }), 'lookup')
   try {
     const result = await ws.shell(cmd)
     expect([result.exitCode, result.stderrText]).toEqual([exitCode, stderr])
@@ -200,18 +197,17 @@ it.each([
   }
 })
 
+class DownVFS extends RAMVFS {
+  override search(path: PathSpec): Promise<never> {
+    return Promise.reject(
+      path.vfsPath === '' ? new Error('the store is down') : enoent(path.virtual),
+    )
+  }
+}
+
 // Twin of test_a_failure_names_search.
 it('names search in a failure', async () => {
-  vi.mocked(clientMod.fetchPathTree).mockResolvedValue(JSON.stringify({ 'a.md': { size: 1 } }))
-  const vfs = new ChromaVFS({ collectionName: 'docs' })
-  const down = {
-    get: () => Promise.resolve({ ids: [], documents: [], metadatas: [] }),
-    query: () => Promise.reject(new Error('chroma is down')),
-  }
-  vi.spyOn(vfs.accessor, 'getCollection').mockResolvedValue(
-    down as unknown as Awaited<ReturnType<typeof vfs.accessor.getCollection>>,
-  )
-  const ws = chroma(vfs)
+  const ws = workspace(new DownVFS())
   try {
     const missing = await ws.shell('search refunds /knowledge/nope')
     const failed = await ws.shell('search refunds /knowledge')
@@ -219,76 +215,8 @@ it('names search in a failure', async () => {
       1,
       'search: /knowledge/nope: No such file or directory\n',
     ])
-    expect([failed.exitCode, failed.stderrText]).toEqual([1, 'search: chroma is down\n'])
+    expect([failed.exitCode, failed.stderrText]).toEqual([1, 'search: the store is down\n'])
   } finally {
     await ws.close()
   }
-})
-
-function dify(): { ws: Workspace; posted: unknown[] } {
-  const posted: unknown[] = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn((url: string, init: { body?: string }) => {
-      posted.push(init.body === undefined ? { listed: url } : JSON.parse(init.body))
-      return Promise.resolve(
-        new Response(JSON.stringify({ records: [], data: [], has_more: false })),
-      )
-    }),
-  )
-  const ws = new Workspace({
-    '/knowledge/': new DifyVFS({
-      apiKey: 'key',
-      baseUrl: 'https://dify.test/v1',
-      datasetId: 'kb',
-    }),
-  })
-  ws.registerCli('search', SEARCH)
-  return { ws, posted }
-}
-
-// Twin of test_dify_answers_the_options_a_line_leaves_out.
-it('lets Dify answer the options a line leaves out', async () => {
-  const { ws, posted } = dify()
-  try {
-    expect((await ws.shell('search anything /knowledge')).exitCode).toBe(0)
-    expect(posted).toEqual([
-      {
-        query: 'anything',
-        retrieval_model: {
-          search_method: 'semantic_search',
-          top_k: 10,
-          score_threshold_enabled: false,
-          score_threshold: 0,
-          reranking_enable: false,
-        },
-      },
-    ])
-  } finally {
-    await ws.close()
-  }
-})
-
-// Twin of test_dify_is_not_asked_for_an_option_it_refuses: a scope below
-// the root is looked up in the document list, so a refused option is caught
-// before that listing as well as before the search.
-describe.each(['/knowledge', '/knowledge/guides'])('over %s', (scope) => {
-  it.each([
-    ["--method ''", 1, 'method must be one of'],
-    ['--method vector', 1, 'method must be one of'],
-    ['--method constructor', 1, 'method must be one of'],
-    ['--method toString', 1, 'method must be one of'],
-    ['--threshold 1.2', 1, 'threshold must be in [0, 1]'],
-    ['--top-k 0', 2, 'top-k must be positive'],
-  ])('does not ask Dify for %s', async (options, exitCode, stderr) => {
-    const { ws, posted } = dify()
-    try {
-      const result = await ws.shell(`search ${options} anything ${scope}`)
-      expect(result.exitCode).toBe(exitCode)
-      expect(result.stderrText).toContain(stderr)
-      expect(posted).toEqual([])
-    } finally {
-      await ws.close()
-    }
-  })
 })
