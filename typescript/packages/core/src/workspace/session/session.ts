@@ -458,6 +458,15 @@ async function settle(child: Substitution): Promise<void> {
 }
 
 /**
+ * End a kept process substitution's pipe without waiting for its command,
+ * which may be reading an input that stays open. Mirrors Python's _let_go.
+ */
+function letGo(child: Substitution): void {
+  endPipe(child)
+  void settle(child)
+}
+
+/**
  * A holder's end lets go of the substitutions it held
  * (`SessionState.holdSubstitutions`): the last holder of one its shell let go
  * of ends its pipe, and goes on without waiting for its command, as bash's
@@ -466,10 +475,7 @@ async function settle(child: Substitution): Promise<void> {
 export function letGoHeld(held: Substitution[]): void {
   for (const child of held) {
     child.holds -= 1
-    if (child.holds === 0 && child.letGo) {
-      endPipe(child)
-      void settle(child)
-    }
+    if (child.holds === 0 && child.letGo) letGo(child)
   }
 }
 
@@ -731,8 +737,7 @@ export class SessionState {
   // from fd 0 copies that (`exec 2<&0` then writes to stdout) or is
   // refused (`0: Bad file descriptor`); null for the read end itself.
   execStdinIdentity: string | null = null
-  // The readers a fork inherited: its parent still holds them, so the fork
-  // closing one never closes the parent's. Mirrors Python's _borrowed.
+  // The readers another shell, a redirect or the line's caller closes.
   borrowed: SharedInput[] = []
   // The process substitutions a descriptor of this shell kept past their
   // command (`exec 3< <(cmd)`), which it ends once none names them, or as it
@@ -1265,6 +1270,13 @@ export class SessionState {
     return releaseInputs(inputs, [...this.openInputs(), ...this.borrowed])
   }
 
+  /** Leave `source` to whoever handed it over to close, unless this shell opened it. */
+  borrowInput(source: SharedInput): void {
+    const held = [...this.openInputs(), ...this.borrowed]
+    if (held.every((other) => other.lines !== source.lines))
+      this.borrowed = [...this.borrowed, source]
+  }
+
   /**
    * Close the readers this child shell opened, as it ends; the ones it
    * inherited stay with the shell that opened them. Mirrors Python's
@@ -1368,15 +1380,23 @@ export class SessionState {
    */
   private names(child: Substitution): boolean {
     if (!child.endpoint.readable) return this.namedPipes().has(child.path)
-    return [...this.descriptors.values()].some(
+    return this.keptDescriptors().some(
       (descriptor) => descriptor.source !== null && child.readers.includes(descriptor.source.lines),
     )
+  }
+
+  /** This shell's descriptors, and the ones a running redirect took over and puts back. */
+  private keptDescriptors(): Descriptor[] {
+    const taken = this.levels.flatMap((level) =>
+      [...level.shadowed.values()].flatMap((shadow) => shadow.kept ?? []),
+    )
+    return [...this.descriptors.values(), ...taken]
   }
 
   /** The paths of the live pipes this shell's descriptors read or write. */
   namedPipes(): Set<string> {
     const named = new Set<string>()
-    for (const descriptor of this.descriptors.values()) {
+    for (const descriptor of this.keptDescriptors()) {
       const pipe = descriptor.source?.pipe
       if (pipe != null) named.add(pipe.virtual)
       if (descriptor.file?.pipe === true) named.add(descriptor.file.where.virtual)
@@ -1414,9 +1434,10 @@ export class SessionState {
 
   /**
    * End every process substitution this shell kept, as the shell ends,
-   * each run out first unless `wait` is false or its line was cancelled. One
-   * a job still holds is the job's to end, unless they are stopped. Mirrors
-   * Python's end_substitutions.
+   * each `>( )` run out first unless `wait` is false or its line was cancelled.
+   * One a job still holds is the job's to end, unless they are stopped. A `<( )`
+   * may be reading an input that stays open, so it goes on with no reader, as
+   * bash waits for none. Mirrors Python's end_substitutions.
    */
   async endSubstitutions(wait = true): Promise<void> {
     this.closed = true
@@ -1425,6 +1446,8 @@ export class SessionState {
     if (wait) {
       for (const child of ending) child.letGo ||= child.holds > 0
       ending = ending.filter((child) => child.holds === 0)
+      for (const child of ending) if (child.endpoint.readable) letGo(child)
+      ending = ending.filter((child) => !child.endpoint.readable)
     }
     for (const child of ending) {
       endPipe(child)

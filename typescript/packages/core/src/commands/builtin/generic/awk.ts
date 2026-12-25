@@ -16,6 +16,7 @@ import { byteView, decodeText } from '../../../shell/bytes.ts'
 import { isStdin } from '../utils/stream.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+import { share } from '../../../io/async_line_iterator.ts'
 import { memoryRoom } from '../../../io/memory.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import type { PathSpec, ReadStreamFn } from '../../../types.ts'
@@ -125,7 +126,8 @@ export async function awkGeneric(
   const host = new StreamHost(
     paths,
     stream,
-    ctx,
+    // The commands it runs read on from where it stands.
+    { ...ctx, stdin: share(ctx.stdin) },
     true,
     '',
     (path) => servedHere(ctx, path),

@@ -28,6 +28,7 @@ from mirage.execution.job import JobWaits
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
+from mirage.io.async_line_iterator import share
 from mirage.io.errors import LineEnded, PipeClosed
 from mirage.io.pipe import CAPACITY
 from mirage.io.stream import (
@@ -342,6 +343,10 @@ async def handle_pipe(
         if i > 0:
             child_evaluation.frame.stdin = input_stream
             child_evaluation.frame.stdin_writer = writers[i]
+        # A stage that is a shell shares its input with its EXIT action.
+        stage_input = (
+            input_stream if one_program(cmd, child) else share(input_stream)
+        )
         io = IOResult()
         child_exec = ExecutionNode()
         stage_stack = (
@@ -390,7 +395,7 @@ async def handle_pipe(
                     lambda console: execute_node(
                         cmd,
                         child_evaluation,
-                        input_stream,
+                        stage_input,
                         stage_stack,
                         sink=console,
                     ),
@@ -399,7 +404,7 @@ async def handle_pipe(
                     output,
                 )
             stdout, io, ran = await execute_node(
-                cmd, child_evaluation, input_stream, stage_stack, sink=output
+                cmd, child_evaluation, stage_input, stage_stack, sink=output
             )
             await pump(output, Channel.STDOUT, stdout, io)
             return None, io, ran
@@ -411,7 +416,7 @@ async def handle_pipe(
                 stdout, io, child_exec = await end_shell(
                     execute_fn,
                     child,
-                    input_stream,
+                    stage_input,
                     stage_stack,
                     run_program(cmd, child_evaluation, statement),
                     output,
@@ -708,7 +713,7 @@ async def handle_connection(
                 right_io.exit_code,
                 session,
                 armed,
-                stdin,
+                statement_stdin(session, stdin, bound),
                 call_stack,
                 right_exec,
             ),
@@ -937,7 +942,7 @@ async def handle_subshell(
                     io.exit_code,
                     session,
                     armed,
-                    stdin,
+                    statement_stdin(session, stdin, bound),
                     call_stack,
                     last_exec,
                 ),
@@ -985,7 +990,12 @@ async def handle_subshell(
             break
     # The EXIT action writes as the subshell's statements do, as it runs.
     cleanup = await run_exit_trap(
-        execute_fn, session, merged_io.exit_code, stdin, call_stack, sink
+        execute_fn,
+        session,
+        merged_io.exit_code,
+        statement_stdin(session, stdin, bound),
+        call_stack,
+        sink,
     )
     await session.end_substitutions()
     if cleanup is not None:

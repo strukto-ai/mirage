@@ -38,6 +38,7 @@ from mirage.commands.spec.types import (
     FlagValue,
     UsageStyle,
 )
+from mirage.context import get_current_evaluation
 from mirage.errors.types import FsCondition
 from mirage.execution.process.session import SessionProcesses
 from mirage.io import IOResult
@@ -790,6 +791,9 @@ async def run_walked(
             raise RuntimeError("CLI shell is unavailable")
         return await context.shell(line, data)
 
+    evaluation = get_current_evaluation()
+    if evaluation is not None:
+        stdin = evaluation.frame.for_program(stdin, session)
     # Most CLIs never read the files: an API client has no filesystem,
     # while `git` is nothing but one. None outside a workspace, so a verb
     # that needs them refuses there on its own. A leaf at the root is the

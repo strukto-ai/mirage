@@ -570,6 +570,7 @@ export async function handleRedirect(
     )
   } finally {
     await context.session.releaseInputs(owned)
+    await context.session.letGoSubstitutions()
   }
 }
 
@@ -1251,6 +1252,7 @@ async function runRedirects(
   const opened = new Opened(dispatch, session, sink, stdin, inputs, outputs, closed)
   const { files, targets } = opened
   const expanded: Redirect[] = []
+  let namesStdin = false
   const admissionStdin =
     guard === undefined ? stdin : await redirectStdin(dispatch, redirects, context, stdin)
   for (const raw of redirects) {
@@ -1267,7 +1269,9 @@ async function runRedirects(
       }
       continue
     }
-    expanded.push(...redirectOperations(r))
+    // `N>&N` moves nothing, so an `exec` under it outlasts it.
+    if (r.target !== r.fd) expanded.push(...redirectOperations(r))
+    else if (r.fd === FD_STDIN) namesStdin = true
     const refused = unusable(r)
     if (refused !== null) return opened.failed(refused)
     if (typeof r.target === 'number') {
@@ -1326,8 +1330,8 @@ async function runRedirects(
   // What the claimed descriptors pointed at stays open under the redirect,
   // unless the shell ends with the command (a job's own) or the command is a
   // shell of its own, which applies it to itself.
-  const ending =
-    command !== null && (command.type === NT.SUBSHELL || context.frame.ending === command.id)
+  const ends = command !== null && context.frame.ending === command.id
+  const ending = ends || command?.type === NT.SUBSHELL
   const moved = new Map([...OUTPUT_FDS.values()].map((fd) => [fd, session.moved(fd)]))
   const own = new Map(
     [...OUTPUT_FDS].map(([channel, fd]) => [
@@ -1343,6 +1347,7 @@ async function runRedirects(
           held: ending ? null : heldStream(session, fd),
           moved: moved.get(fd) ?? null,
           given: describe(outputs.get(fd) ?? CLOSED, inputs.get(fd) ?? null, own),
+          kept: ends ? undefined : saved.get(fd),
         },
       ]),
     ),
@@ -1362,6 +1367,7 @@ async function runRedirects(
   recorder.claimed = new Set(
     [...claimed].flatMap((fd) => (fd === 1 ? [Channel.STDOUT] : fd === 2 ? [Channel.STDERR] : [])),
   )
+  if (claimed.has(FD_STDIN) && stdin instanceof SharedInput) session.borrowInput(stdin)
   session.descriptors = new Map([
     ...saved,
     ...[...outputs]
@@ -1377,12 +1383,24 @@ async function runRedirects(
   // substitution starts writes around them.
   if (command === null || !EXPANDS_FIRST.has(command.type)) session.jobOutput = route
   const unbound = {
+    ...(claimed.has(0) ? EXEC_STREAM_UNBOUND[0] : {}),
     ...(claimed.has(1) ? EXEC_STREAM_UNBOUND[1] : {}),
     ...(claimed.has(2) ? EXEC_STREAM_UNBOUND[2] : {}),
   }
   const held = Object.fromEntries(
     Object.keys(unbound).map((field) => [field, session[field as keyof typeof unbound]]),
   )
+  const borrowed = session.borrowed
+  const inherited = context.frame.inherited
+  // A program is given the input its line names (`<&3`).
+  if (namesStdin || claimed.has(FD_STDIN)) context.frame.inherited = null
+  if (claimed.has(FD_STDIN)) {
+    // The input it replaced stays open till the redirect ends.
+    session.borrowed = [
+      ...borrowed,
+      ...[session.execStdin, stdin].filter((source) => source instanceof SharedInput),
+    ]
+  }
   Object.assign(session, unbound)
   recorder.execStreams = [session.execStdout, session.execStderr]
   const depth = session.levels.length
@@ -1476,6 +1494,8 @@ async function runRedirects(
   } finally {
     if (cancelled === null) await recorder.files.abort()
     Object.assign(session, held)
+    if (claimed.has(FD_STDIN)) session.borrowed = borrowed
+    context.frame.inherited = inherited
     session.levels.length = depth
     leave()
     session.jobOutput = jobOutput

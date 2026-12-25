@@ -56,5 +56,6 @@ export const BUILDER: GenericCommand = {
   name: 'awk',
   write: true,
   read: true,
+  givesBack: true,
   fn: awk,
 }

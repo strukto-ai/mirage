@@ -763,6 +763,7 @@ async def handle_redirect(
         )
     finally:
         await context.session.release_inputs(owned)
+        await context.session.let_go_substitutions()
 
 
 def _open_descriptors(
@@ -1626,6 +1627,7 @@ async def _handle_redirect(
     inputs, outputs, closed = _open_descriptors(context, stdin)
     opened = _Opened(dispatch, session, sink, stdin, inputs, outputs, closed)
     expanded: list[Redirect] = []
+    names_stdin = False
     admission_stdin = (
         await redirect_stdin(dispatch, redirects, context, stdin)
         if guard is not None
@@ -1645,7 +1647,11 @@ async def _handle_redirect(
                         _shell_failure(bad_descriptor_line(bad))
                     )
             continue
-        expanded.extend(redirect_operations(r))
+        # `N>&N` moves nothing, so an `exec` under it outlasts it.
+        if r.target != r.fd:
+            expanded.extend(redirect_operations(r))
+        elif r.fd == FD_STDIN:
+            names_stdin = True
         unusable = _unusable(r)
         if unusable is not None:
             return await opened.failed(unusable)
@@ -1702,9 +1708,8 @@ async def _handle_redirect(
     # What the claimed descriptors pointed at stays open under the
     # redirect, unless the shell ends with the command (a job's own) or
     # the command is a shell of its own, which applies it to itself.
-    ending = command is not None and (
-        command.type == NT.SUBSHELL or context.frame.ending == command.id
-    )
+    ends = command is not None and context.frame.ending == command.id
+    ending = ends or (command is not None and command.type == NT.SUBSHELL)
     moved = {fd: session.moved(fd) for fd in OUTPUT_FDS.values()}
     own = {
         channel: Inherited(recorder, channel, held_stream(session, fd))
@@ -1716,6 +1721,7 @@ async def _handle_redirect(
                 None if ending else held_stream(session, fd),
                 moved.get(fd),
                 _describe(outputs[fd], inputs[fd], own),
+                None if ends else saved.get(fd),
             )
             for fd in claimed
         },
@@ -1730,6 +1736,8 @@ async def _handle_redirect(
         dispatch,
         context,
     )
+    if FD_STDIN in claimed and isinstance(stdin, SharedInput):
+        session.borrow_input(stdin)
     session.descriptors = dict(saved)
     recorder.began, recorder.before = level.began, saved
     recorder.claimed = frozenset(
@@ -1779,6 +1787,21 @@ async def _handle_redirect(
         for field, value in fields.items()
     }
     held = {field: getattr(session, field) for field in unbound}
+    borrowed = session._borrowed
+    inherited = context.frame.inherited
+    if names_stdin or FD_STDIN in claimed:
+        # A program is given the input its line names (`<&3`).
+        context.frame.inherited = None
+    if FD_STDIN in claimed:
+        # The input it replaced stays open till the redirect ends.
+        session._borrowed = [
+            *borrowed,
+            *(
+                source
+                for source in (session.exec_stdin, stdin)
+                if isinstance(source, SharedInput)
+            ),
+        ]
     for field, value in unbound.items():
         setattr(session, field, value)
     recorder.exec_streams = (session.exec_stdout, session.exec_stderr)
@@ -1887,6 +1910,9 @@ async def _handle_redirect(
             await recorder.files.abort()
         for field, value in held.items():
             setattr(session, field, value)
+        if FD_STDIN in claimed:
+            session._borrowed = borrowed
+        context.frame.inherited = inherited
         del session.levels[depth:]
         reset_caller(enclosing)
         leave()

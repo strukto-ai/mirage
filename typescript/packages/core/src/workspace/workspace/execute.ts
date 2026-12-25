@@ -92,10 +92,12 @@ import { NodeType as NT, ProcessSubDirection, type TSNodeLike } from '../../shel
 import { getProcessSubDirection, getText, inputSubstitutionRedirect } from '../../shell/helpers.ts'
 import { LineHistory } from '../history/line.ts'
 import {
+  fd0Binding,
   outsideOf,
   recordStatus,
   restoreStatus,
   snapshotStatus,
+  statementStdin,
   type StatusSnapshot,
 } from '../executor/statement.ts'
 import type { ExecuteFn } from '../expand/types.ts'
@@ -689,7 +691,7 @@ function recurse(
               ),
               substitutionTree,
               innerContext,
-              null,
+              opts.stdin ?? null,
               true,
               null,
               route,
@@ -723,6 +725,7 @@ function recurse(
       outside = outsideOf(session, null)
       innerContext = childContext(innerContext, opts.records ?? null)
       innerContext.frame.substitution = true
+      innerContext.frame.inherit(opts.stdin ?? null, innerContext.session)
       session = innerContext.session
       // A `>( )` writes where its shell does; what else runs here writes into
       // a pipe or a capture of its own.
@@ -742,6 +745,7 @@ function recurse(
       innerOpts.session = session
       innerOpts.evaluation = innerContext
     }
+    const bound = fd0Binding(session)
     let child: ProcessHandle | null = null
     const capture = new Capture(
       opts.limit ?? null,
@@ -814,7 +818,7 @@ function recurse(
           }),
         session,
         io,
-        opts.stdin ?? null,
+        statementStdin(session, opts.stdin ?? null, bound),
         opts.callStack ?? null,
       )
       try {
@@ -983,6 +987,7 @@ async function runPreparedLine(
   // A line read now (`eval`, `source`, a trap action, `$( )`) expands the
   // aliases as they are now, not those of the function running it.
   const outerView = effectiveSession.aliasView
+  const borrowed = effectiveSession.borrowed
   effectiveSession.aliasView = null
   // A line run on its caller's evaluation (a CLI's own `ws.shell`) routes
   // itself; the caller's route comes back when it ends.
@@ -1291,6 +1296,8 @@ async function runPreparedLine(
     else context.frame.routing = outerRouting
     context.frame.lineTimeout = outerTimeout
     if (options.record !== false) {
+      // A copy of the line's input that outlives it is the session's.
+      effectiveSession.borrowed = borrowed
       // Every read of the line has ended, so what a read kept of the
       // aliases it changed goes with it.
       effectiveSession.aliasMarks.clear()

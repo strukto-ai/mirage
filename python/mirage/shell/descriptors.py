@@ -152,12 +152,12 @@ def named_descriptor(
 
 def redirect_operations(redirect: Redirect) -> tuple[Redirect, ...]:
     """The descriptor operations a redirect makes, in order: a move
-    (`3>&4-`) duplicates its source, then closes it.
+    (`3>&4-`) duplicates its source, then closes it, unless it is itself.
 
     Args:
         redirect (Redirect): the expanded redirect.
     """
-    if not redirect.move:
+    if not redirect.move or redirect.target == redirect.fd:
         return (redirect,)
     return (
         redirect,
@@ -461,11 +461,14 @@ class Shadowed:
         moved (Descriptor | None): where an ``exec`` had moved it
             (``SessionState.moved``).
         given (Descriptor): what the redirect points it at.
+        kept (Descriptor | None): what it puts back; None when it was not
+            open, or the shell ends with the redirect.
     """
 
     held: Inherited | None
     moved: Descriptor | None
     given: Descriptor
+    kept: Descriptor | None = None
 
 
 @dataclass(frozen=True)

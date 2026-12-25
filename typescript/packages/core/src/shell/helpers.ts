@@ -26,6 +26,14 @@ export function getText(node: TSNodeLike): string {
 }
 
 /**
+ * Whether expanding `text` may run a line that reads the shell's own input:
+ * a `$( )`, a backtick one or a `<( )`. A quoted one counts.
+ */
+export function maySubstitute(text: string): boolean {
+  return text.includes('$(') || text.includes('`') || text.includes('<(')
+}
+
+/**
  * Whether bash runs `node` last in its shell, in the shell's place: the last statement of a line, of
  * a subshell or of a substitution's body, or the last command of a `&&`/`||` list that is, with no
  * redirect or `!` of its own and no `&` job in the shell before it.

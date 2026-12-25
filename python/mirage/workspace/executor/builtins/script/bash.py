@@ -54,6 +54,7 @@ from mirage.workspace.executor.builtins.script.script import (
 from mirage.workspace.executor.builtins.script.types import BashArgs
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.control import ended
+from mirage.workspace.executor.statement import fd0_binding, statement_stdin
 from mirage.workspace.executor.traps import clear_traps, finish_shell
 from mirage.workspace.session.state import (
     seed_parent,
@@ -290,6 +291,7 @@ async def handle_bash(
 
     async def run() -> IOResult:
         child_token = set_current_evaluation(context)
+        bound = fd0_binding(session)
         clear_traps(session)
         session.job_output = JobOutput(
             session.job_output or session.tty.jobs, session.terminal
@@ -334,7 +336,12 @@ async def handle_bash(
                     sink=sink,
                 )
             return await finish_shell(
-                execute_fn, session, io, stdin, None, sink
+                execute_fn,
+                session,
+                io,
+                statement_stdin(session, stdin, bound),
+                None,
+                sink,
             )
         finally:
             reset_caller(token)

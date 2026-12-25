@@ -861,7 +861,10 @@ def _read_end(
     """
     if fd == FD_STDIN and stdin is not None:
         source = share(stdin)
-        return source if isinstance(source, SharedInput) else None
+        if not isinstance(source, SharedInput):
+            return None
+        session.borrow_input(source)
+        return source
     if fd > FD_STDERR:
         descriptor = session.descriptors.get(fd)
         return descriptor.source if descriptor else None

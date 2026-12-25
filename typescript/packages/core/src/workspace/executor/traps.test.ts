@@ -331,3 +331,38 @@ describe('trap action lines', () => {
     await ws.close()
   })
 })
+
+// A trap's action is one more command of its shell, so it reads what fd 0 is
+// by then, not what the construct was handed.
+it.each([
+  [`echo hi | ( trap 'echo "[$(cat)]"' EXIT; exec < f; true )`, '[file]\n'],
+  [`echo hi | ( trap 'cat' EXIT; exec < f; exit 3 )`, 'file\n'],
+  [`echo hi | bash -c 'trap cat EXIT; exec < f'`, 'file\n'],
+  [`echo hi | { x=$(trap cat EXIT; exec < f); echo "[$x]"; }`, '[file]\n'],
+  [`echo hi | { trap 'echo "[$(cat)]"' ERR; exec < f; false; }`, '[file]\n'],
+  [`echo hi | { trap cat ERR; exec < f; true | false; }`, 'file\n'],
+  [`echo hi | ( trap cat ERR; exec < f; false )`, 'file\n'],
+  [`echo hi | bash -c 'trap cat ERR; exec < f; false'`, 'file\n'],
+  ['echo hi | { trap cat EXIT; exec < f; }', 'file\n'],
+  ['echo hi | { trap cat EXIT; exec < f; echo ${nope?x}; }', 'file\n'],
+  ['f() { echo hi | { trap cat EXIT; exec < f; return 3; }; }; f', 'file\n'],
+  ["echo hi | bash -c 'trap cat EXIT; exec < f; exit 3'", 'file\n'],
+  ["echo hi | bash -c 'set -e; trap cat EXIT; exec < f; false; :'", 'file\n'],
+  ['echo hi | { trap cat ERR; exec < f && false; }', 'file\n'],
+  [`echo hi | { g() { trap 'echo "[$(cat)]"' RETURN; exec < f; }; g; }`, '[file]\n'],
+  [`echo hi | { trap 'cat; trap - RETURN' RETURN; source ./s; }`, 'file\n'],
+  // A pipeline stage's action gets what its commands left.
+  ["printf '1\\n2\\n' | { trap cat EXIT; read q; echo $q; }", '1\n2\n'],
+  ["g() { trap cat EXIT; read q; echo $q; }; printf '1\\n2\\n' | g", '1\n2\n'],
+  [`printf '1\\n2\\n' | awk 'BEGIN{system("read x; echo $x")} 1'`, '1\n2\n'],
+  // A pipe attached after the `exec` still wins.
+  ['exec < f; echo hi | { trap cat ERR; false; }', 'hi\n'],
+])('reads what `exec <` opened in an action: %s', async (line, expected) => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell("cd /; echo file > f; echo 'exec < f' > s")
+    expect((await ws.shell(line)).stdoutText).toBe(expected)
+  } finally {
+    await ws.close()
+  }
+})

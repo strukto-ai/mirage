@@ -150,12 +150,11 @@ class ProcessSubScope:
             if not begun.done():
                 begun.set_result(None)
 
+        run = partial(execute_line, started=started)
+        if not endpoint.readable:
+            run = partial(run, stdin=endpoint.pipe.stream())
         release = retain_programs([node])
-        task = asyncio.create_task(
-            self._run(
-                node, partial(execute_line, started=started), endpoint, output
-            )
-        )
+        task = asyncio.create_task(self._run(node, run, endpoint, output))
 
         def finished(task: asyncio.Task[None]) -> None:
             release()
@@ -212,11 +211,7 @@ class ProcessSubScope:
         output: JobConsole,
     ) -> None:
         try:
-            io = await execute_line(
-                get_process_sub_body(node),
-                sink=output,
-                stdin=None if endpoint.readable else endpoint.pipe.stream(),
-            )
+            io = await execute_line(get_process_sub_body(node), sink=output)
             await output.emit(Channel.STDOUT, await materialize(io.stdout))
             await output.emit(Channel.STDERR, await materialize(io.stderr))
         except PipeClosed:

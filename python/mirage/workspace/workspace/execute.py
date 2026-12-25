@@ -99,9 +99,11 @@ from mirage.workspace.executor.control import Unwinding, ended
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.executor.statement import (
     StatusSnapshot,
+    fd0_binding,
     outside_of,
     record_status,
     snapshot_status,
+    statement_stdin,
 )
 from mirage.workspace.executor.traps import finish_shell, inherit_traps
 from mirage.workspace.history.line import LineHistory
@@ -377,7 +379,7 @@ async def recurse(
                         deps,
                         tree,
                         context,
-                        None,
+                        opts.get("stdin"),
                         command_substitution=True,
                         read=read,
                         route=route,
@@ -404,6 +406,7 @@ async def recurse(
         outside = outside_of(session, None)
         context = child_context(context, records)
         context.frame.substitution = True
+        context.frame.inherit(opts.get("stdin"), context.session)
         session = context.session
         # A backtick's body is read as it runs, so a refusal in it names
         # the substitution, as bash's does; a `$( )` was read with its line.
@@ -423,6 +426,7 @@ async def recurse(
         ):
             own_output(session, (FD_STDOUT,))
         child_token = set_current_evaluation(context, owner=ws.sessions)
+    bound = fd0_binding(session)
     child: ProcessHandle | None = None
 
     def full() -> None:
@@ -495,7 +499,7 @@ async def recurse(
                 ),
                 session,
                 io,
-                opts.get("stdin"),
+                statement_stdin(session, opts.get("stdin"), bound),
                 opts.get("call_stack"),
             )
             try:
@@ -1489,6 +1493,7 @@ async def run_prepared_line(
         # no other line can see it.
         bind_caller(current_caller().changed({"line_writer": frame.writer}))
     previous_alias_expansion = effective_session._alias_expansion
+    borrowed = effective_session._borrowed
     effective_session._alias_expansion = None
     # bash adds a line to history only when it is non-empty (anything
     # before its newline): a blank line is skipped, while a
@@ -1840,6 +1845,8 @@ async def run_prepared_line(
         context.frame.routing = outer_routing
         context.frame.line_timeout = outer_timeout
         if is_line:
+            # A copy of the line's input that outlives it is the session's.
+            effective_session._borrowed = borrowed
             # Every read of the line has ended, so what a read kept of the
             # aliases it changed goes with it.
             effective_session._alias_marks.clear()

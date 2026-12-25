@@ -299,6 +299,11 @@ class Runtime(ABC, Generic[E]):
         )
         caller = current_caller()
         shell, session = caller.process, caller.session
+        frame = (
+            caller.evaluation.frame if caller.evaluation is not None else None
+        )
+        if frame is not None:
+            ctx = replace(ctx, stdin=frame.for_program(ctx.stdin, session))
         machine = self.machine
         if (
             machine is None
@@ -320,9 +325,6 @@ class Runtime(ABC, Generic[E]):
         else:
             head = ctx.spec.name if ctx.spec is not None else self.name
             command = shell_join([head, *ctx.argv])
-        frame = (
-            caller.evaluation.frame if caller.evaluation is not None else None
-        )
         writers = frame.writers if frame is not None else []
         given = (
             ctx.stdin.lines.input

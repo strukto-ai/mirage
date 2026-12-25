@@ -880,7 +880,9 @@ export class StreamHost {
         ? (this.spools.get(request.stdin) ?? new ByteSpool())
         : undefined
     if (typeof request.stdin === 'number') this.spools.delete(request.stdin)
-    const source: ByteSource = spool === undefined ? this.stdinView() : spool.stream()
+    // The descriptor itself, so the shell knows whose input it is.
+    const source: ByteSource =
+      spool === undefined ? (this.shared ?? this.stdinView()) : spool.stream()
     const command = textView(typeof request.command === 'string' ? request.command : '')
     let stdout: ByteSource | null
     let stderr: ByteSource | null

@@ -2017,3 +2017,43 @@ async def test_an_input_keeps_the_file_its_redirect_opened(line, stdout):
         ) == (stdout, "", 0)
     finally:
         await ws.close()
+
+
+# A redirect moves the shell's own fd 0 and puts it back after, so an
+# `exec <` under it ends with it. Outputs from bash 5.2.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout"),
+    [
+        ("echo hi | { { exec < f; } < g; cat; }", "hi\n"),
+        ("echo hi | { h() { exec < f; }; h < g; cat; }", "hi\n"),
+        ("echo hi | { trap cat ERR; { exec < f; } < g; false; }", "hi\n"),
+        ("echo hi | { { exec < f; cat; } <<< here; cat; }", "file\nhi\n"),
+        ("exec < f; { exec < g; } < g; cat", "file\n"),
+        ("exec < f; { exec <&-; } < g; cat", "file\n"),
+        ("echo hi | { { exec <&-; } < g; cat; }", "hi\n"),
+        ("exec < f; { exec 0<&1; } < g; cat", "file\n"),
+        (
+            'exec < f; { x=$(cat); echo "[$x]"; } < g; x=$(cat); echo "[$x]"',
+            "[gee]\n[file]\n",
+        ),
+        ("exec <&-; { cat; } < g; cat 2> /dev/null; echo $?", "gee\n1\n"),
+        # A descriptor copied onto itself is no redirect; one named by its
+        # path is.
+        ("exec < f; { exec < g; } 0<&0; cat", "gee\n"),
+        ("exec < f; { exec < g; } 0<&0-; cat", "gee\n"),
+        ("exec 5> o; { echo x >&5; } 5>&5-; echo y >&5; cat o", "x\ny\n"),
+        ("echo hi | { { exec < g; } <&0; cat; }", "gee\n"),
+        ("{ exec > o; } 1>&1; echo x; cat o >&2", ""),
+        ("exec < f; { exec < g; } < /dev/stdin; cat", "file\n"),
+        ("echo hi | { { exec < g; } < /dev/stdin; cat; }", "hi\n"),
+        ("exec < f; { exec <&-; } < /dev/stdin; cat", "file\n"),
+    ],
+)
+async def test_an_exec_under_a_redirect_of_stdin_ends_with_it(line, stdout):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data; echo file > f; echo gee > g")
+        assert await (await ws.shell(line)).stdout_str() == stdout
+    finally:
+        await ws.close()

@@ -47,6 +47,10 @@ class FakeNode:
         self.is_named = True
         self.type = "command"
         self.next_sibling = None
+        self.named_children: list[FakeNode] = []
+
+    def child_by_field_name(self, _name: str) -> None:
+        return None
 
 
 async def no_line(*_args, **_kw):

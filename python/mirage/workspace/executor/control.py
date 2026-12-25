@@ -196,7 +196,7 @@ async def execute_body(
                     io.exit_code,
                     session,
                     armed,
-                    stdin,
+                    statement_stdin(session, stdin, bound),
                     call_stack,
                     last_exec,
                 ),
@@ -605,10 +605,14 @@ class _ConstructHost(ExpandHost):
         stream = line_stream(name, words, session.cwd, env_snapshot(session))
         return stream, watched
 
+    def input(self) -> ByteSource | None:
+        """What the construct's next statement would read."""
+        return statement_stdin(self.session, self.stdin, self.bound)
+
     def read(self) -> bytes | None:
         """Read the next line the construct's statements would, when all of
         it has arrived."""
-        source = statement_stdin(self.session, self.stdin, self.bound)
+        source = self.input()
         if not isinstance(source, SharedInput):
             return None
         return source.lines.ready_line()
@@ -619,7 +623,7 @@ class _ConstructHost(ExpandHost):
         Args:
             data (bytes): the lines, each with its newline.
         """
-        source = statement_stdin(self.session, self.stdin, self.bound)
+        source = self.input()
         if data and isinstance(source, SharedInput):
             source.lines.unread(data)
 
@@ -1099,6 +1103,7 @@ async def handle_case(
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
     admit_command: CommandAdmit,
+    stdin: ByteSource | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run the first arm whose pattern matches ``word``, and after it
     the arms its terminator reaches: ``;&`` falls into the next arm's
@@ -1112,6 +1117,8 @@ async def handle_case(
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
         admit_command (CommandAdmit): admits a command the shell runs itself.
+        stdin (ByteSource | None): what the arms' patterns and statements
+            read.
     """
     lists = [body for _, body, _ in items]
     arms = [
@@ -1128,6 +1135,7 @@ async def handle_case(
         call_stack,
         word=first,
         admit_command=admit_command,
+        stdin=stdin,
     )
     return _finished(host, "case")
 

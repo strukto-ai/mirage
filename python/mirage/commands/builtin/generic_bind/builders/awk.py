@@ -81,4 +81,4 @@ async def awk(
     )
 
 
-BUILDER = GenericCommand("awk", awk, write=True, read=True)
+BUILDER = GenericCommand("awk", awk, write=True, read=True, gives_back=True)

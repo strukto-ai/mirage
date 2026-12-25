@@ -66,7 +66,8 @@ export interface GenericCommand<A extends Accessor = Accessor> {
   streams?: boolean
   /**
    * The command cuts a shared standard input itself and hands back what it
-   * leaves (`head`, `sed`, `grep -m`), so that input reaches it whole.
+   * leaves (`head`, `sed`, `grep -m`) or hands it on to the commands it runs
+   * (`awk`), so that input reaches it whole.
    */
   givesBack?: boolean
   /**

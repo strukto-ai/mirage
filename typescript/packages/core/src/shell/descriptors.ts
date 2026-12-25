@@ -125,7 +125,7 @@ export function namedDescriptor(
  * duplicates its source, then closes it.
  */
 export function redirectOperations(redirect: Redirect): readonly Redirect[] {
-  if (!redirect.move) return [redirect]
+  if (!redirect.move || redirect.target === redirect.fd) return [redirect]
   return [
     redirect,
     new Redirect({ fd: redirect.target as number, target: FD_CLOSE, kind: redirect.kind }),
@@ -394,6 +394,8 @@ export interface Shadowed {
   readonly moved: Descriptor | null
   /** What the redirect points it at. */
   readonly given: Descriptor
+  /** What it puts back; absent when it was not open, or the shell ends with the redirect. */
+  readonly kept?: Descriptor | undefined
 }
 
 /** A redirect a shell runs a command under. Mirrors Python's Level. */

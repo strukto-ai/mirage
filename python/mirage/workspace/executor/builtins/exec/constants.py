@@ -53,10 +53,15 @@ EXEC_STREAM_FIELDS = (
     "exec_stdin_identity",
 )
 
-# The `exec` binding of each standard output stream with no `exec`
+# The `exec` binding of each standard stream with no `exec`
 # redirect in force: what a statement's own redirect of the stream holds
 # it at while the statement runs.
 EXEC_STREAM_UNBOUND: dict[int, dict[str, bool | None]] = {
+    0: {
+        "exec_stdin": None,
+        "exec_stdin_unreadable": None,
+        "exec_stdin_identity": None,
+    },
     1: {
         "exec_stdout": None,
         "exec_stdout_input": None,

@@ -914,8 +914,11 @@ class StreamHost:
             if isinstance(stdin_fd, int)
             else None
         )
+        # The descriptor itself, so the shell knows whose input it is.
         source: ByteSource = (
-            self.stdin_view() if spool is None else spool.stream()
+            (self.shared or self.stdin_view())
+            if spool is None
+            else spool.stream()
         )
         command = text_view(str(request["command"]))
         try:

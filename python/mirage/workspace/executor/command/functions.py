@@ -37,6 +37,7 @@ from mirage.workspace.executor.builtins.shared import is_count_word
 from mirage.workspace.executor.command.types import ExecuteNodeFn
 from mirage.workspace.executor.control import execute_body, returning
 from mirage.workspace.executor.deps import ExecuteNodeDeps, with_hand_off
+from mirage.workspace.executor.statement import fd0_binding, statement_stdin
 from mirage.workspace.executor.traps import (
     lift_function_traps,
     restore_function_traps,
@@ -208,6 +209,7 @@ async def run_shell_function(
     execute_fn = body_deps.execute_fn
     if nested is not None:
         execute_node = partial(execute_node, handed=nested)
+    bound = fd0_binding(session)
     try:
         try:
             stdout, merged_io, last_exec = await execute_body(
@@ -225,7 +227,13 @@ async def run_shell_function(
             )
             last_exec = ExecutionNode(command=cmd_name)
         stdout, merged_io = await returning(
-            execute_fn, session, stdin, cs, stdout, merged_io, sink
+            execute_fn,
+            session,
+            statement_stdin(session, stdin, bound),
+            cs,
+            stdout,
+            merged_io,
+            sink,
         )
         last_exec.exit_code = merged_io.exit_code
         return stdout, merged_io, last_exec

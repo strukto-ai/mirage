@@ -132,14 +132,27 @@ def _end_pipe(child: Substitution) -> None:
 
 
 async def _settle(child: Substitution) -> None:
-    """Give a kept process substitution's path back once it has run out.
+    """Give a process substitution's path back, its command ended.
 
     Args:
-        child (Substitution): the substitution, its pipe ended.
+        child (Substitution): the substitution.
     """
-    await asyncio.gather(child.task, return_exceptions=True)
     await close_readers(child.endpoint)
     child.release()
+
+
+def _let_go(child: Substitution) -> None:
+    """End a kept process substitution's pipe without waiting for its
+    command, which may be reading an input that stays open.
+
+    Args:
+        child (Substitution): the substitution.
+    """
+    _end_pipe(child)
+    loop = asyncio.get_running_loop()
+    # Handed to the loop only then: a workspace that closes waits for what
+    # it was handed before it stops the command.
+    child.task.add_done_callback(lambda _: soon(loop, _settle(child)))
 
 
 def let_go_held(held: list[Substitution]) -> None:
@@ -154,8 +167,7 @@ def let_go_held(held: list[Substitution]) -> None:
     for child in held:
         child.holds -= 1
         if not child.holds and child.let_go:
-            _end_pipe(child)
-            soon(asyncio.get_running_loop(), _settle(child))
+            _let_go(child)
 
 
 # The file-creation mask a fresh shell starts with, as bash's.
@@ -687,8 +699,7 @@ class SessionState:
     # stdout) or is refused (`0: Bad file descriptor`); None for the
     # read end itself.
     exec_stdin_identity: str | None = None
-    # The readers a fork inherited: its parent still holds them, so the
-    # fork closing one never closes the parent's.
+    # The readers another shell, a redirect or the line's caller closes.
     _borrowed: list[SharedInput] = field(default_factory=list, repr=False)
     # The process substitutions a descriptor of this shell kept past their
     # command (`exec 3< <(cmd)`), which it ends once none names them, or
@@ -860,6 +871,17 @@ class SessionState:
             if source is not None
         ]
 
+    def borrow_input(self, source: SharedInput) -> None:
+        """Leave ``source`` to whoever handed it over to close, unless this
+        shell opened it.
+
+        Args:
+            source (SharedInput): the input a statement was handed.
+        """
+        held = [*self.open_inputs(), *self._borrowed]
+        if all(source.lines is not other.lines for other in held):
+            self._borrowed = [*self._borrowed, source]
+
     async def release_inputs(self, inputs: list[SharedInput]) -> None:
         """Close the readers among ``inputs`` that this shell no longer
         names and did not inherit.
@@ -872,9 +894,9 @@ class SessionState:
     async def close_inputs(self) -> None:
         """Close the readers this child shell opened, as it ends; the
         ones it inherited stay with the shell that opened them. The
-        process substitutions it kept end with it, each run out first
-        (`exec > >(tee log)` writes all it was given) unless the shell
-        was killed."""
+        process substitutions it kept end with it, each ``>( )`` run out
+        first (`exec > >(tee log)` writes all it was given) unless the
+        shell was killed."""
         await release_inputs(self.open_inputs(), self._borrowed)
         task = asyncio.current_task()
         await self.end_substitutions(
@@ -991,14 +1013,27 @@ class SessionState:
             and any(
                 descriptor.source.lines is lines for lines in child.readers
             )
-            for descriptor in self.descriptors.values()
+            for descriptor in self._kept_descriptors()
         )
+
+    def _kept_descriptors(self) -> list[Descriptor]:
+        """This shell's descriptors, and the ones a running redirect took
+        over and puts back."""
+        return [
+            *self.descriptors.values(),
+            *(
+                shadow.kept
+                for level in self.levels
+                for shadow in level.shadowed.values()
+                if shadow.kept is not None
+            ),
+        ]
 
     def named_pipes(self) -> set[str]:
         """The paths of the live pipes this shell's descriptors read or
         write."""
         named: set[str] = set()
-        for descriptor in self.descriptors.values():
+        for descriptor in self._kept_descriptors():
             source = descriptor.source
             if source is not None and source.pipe is not None:
                 named.add(source.pipe.virtual)
@@ -1038,9 +1073,12 @@ class SessionState:
         ends and its descriptors close (``closed``).
 
         One a job still holds is the job's to end, unless they are stopped.
+        A ``<( )`` may be reading an input that stays open, so it goes on
+        with no reader, as bash waits for none.
 
         Args:
-            wait (bool): wait for each to run out; False stops them.
+            wait (bool): wait for each ``>( )`` to run out; False stops
+                them all.
         """
         self.closed = True
         ending, self.substitutions = self.substitutions, []
@@ -1048,6 +1086,10 @@ class SessionState:
             for child in ending:
                 child.let_go = child.let_go or bool(child.holds)
             ending = [child for child in ending if not child.holds]
+            for child in ending:
+                if child.endpoint.readable:
+                    _let_go(child)
+            ending = [child for child in ending if not child.endpoint.readable]
         for child in ending:
             _end_pipe(child)
             if not wait:

@@ -36,6 +36,7 @@ from mirage.workspace.executor.builtins.script.script import (
 from mirage.workspace.executor.builtins.shared import builtin_usage
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.control import ended, returning
+from mirage.workspace.executor.statement import fd0_binding, statement_stdin
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.budget import args_bytes, check_env, frames_bytes
 from mirage.workspace.session.state import (
@@ -200,6 +201,7 @@ async def handle_source(
     session._parse_name = origin
     session._parse_head = f"{session._parse_name}: "
     session._parse_from = 0
+    bound = fd0_binding(session)
     try:
         try:
             io = await execute_fn(
@@ -217,7 +219,12 @@ async def handle_source(
             session._parse_head = outer_head
             session._parse_from = None
         stdout, io = await returning(
-            execute_fn, session, stdin, cs, io.stdout, io
+            execute_fn,
+            session,
+            statement_stdin(session, stdin, bound),
+            cs,
+            io.stdout,
+            io,
         )
     except ExitSignal as sig:
         sig.sourced = True

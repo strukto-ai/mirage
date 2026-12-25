@@ -14,6 +14,7 @@
 
 import type { RedirectResult } from '../../context/session_context.ts'
 import { currentCaller, setCurrentEvaluation, whilePaused } from '../../context/session_context.ts'
+import { share } from '../../io/async_line_iterator.ts'
 import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import { CAPACITY } from '../../io/pipe.ts'
 import { asyncChain, closeQuietly, discardIo, discardStreams } from '../../io/stream.ts'
@@ -355,10 +356,12 @@ export async function handlePipe(
       const borrowed = session.borrowed
       if (inParent && session.execStdin !== null)
         session.borrowed = [...borrowed, session.execStdin]
+      // A stage that is a shell shares its input with its EXIT action.
+      const stageInput = oneProgram(cmd, child) ? input : share(input)
       try {
         const statement = async (): Promise<RedirectResult> => {
           const running = (sink: JobConsole): Promise<RedirectResult> =>
-            executeNode(cmd, childEvaluation, input, stageStack, { sink, signal: stops })
+            executeNode(cmd, childEvaluation, stageInput, stageStack, { sink, signal: stops })
           if (!inParent) return forkedStatement(running, child, dispatch, output)
           const [out, ran, node] = await running(output)
           await pump(output, Channel.STDOUT, out, ran)
@@ -369,9 +372,9 @@ export async function handlePipe(
           : await endShell(
               executeFn,
               child,
-              input,
+              stageInput,
               stageStack,
-              runProgram(cmd, childEvaluation, statement),
+              () => runProgram(cmd, childEvaluation, statement),
               output,
             )
         io = result
@@ -633,7 +636,7 @@ export async function handleConnection(
         rightIo.exitCode,
         session,
         armed,
-        stdin,
+        statementStdin(session, stdin, bound),
         callStack,
         rightExec,
       ),
@@ -826,7 +829,16 @@ export async function handleSubshell(
       }
       mergedIo = await mergedIo.merge(io)
       mergedIo = await land(
-        await runErrTrap(runAction, child, io.exitCode, session, armed, stdin, callStack, lastExec),
+        await runErrTrap(
+          runAction,
+          child,
+          io.exitCode,
+          session,
+          armed,
+          statementStdin(session, stdin, bound),
+          callStack,
+          lastExec,
+        ),
         sink,
         allStdout,
         mergedIo,
@@ -865,7 +877,14 @@ export async function handleSubshell(
     if (errexitActs(child, io.exitCode, session)) break
   }
   // The EXIT action writes as the subshell's statements do, as it runs.
-  const cleanup = await runExitTrap(runAction, session, mergedIo.exitCode, stdin, callStack, sink)
+  const cleanup = await runExitTrap(
+    runAction,
+    session,
+    mergedIo.exitCode,
+    statementStdin(session, stdin, bound),
+    callStack,
+    sink,
+  )
   await session.endSubstitutions()
   if (cleanup !== null) {
     mergedIo = await land(
