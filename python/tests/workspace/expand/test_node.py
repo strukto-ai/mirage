@@ -21,6 +21,7 @@ from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
+from mirage.io.async_line_iterator import AsyncLineIterator
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.runtime.python.monty.runtime import MontyRuntime
 from mirage.types import PathSpec
@@ -88,6 +89,15 @@ async def test_a_heredoc_body_expands_by_its_own_escapes():
         ("echo hi | { (exec 3<&0); cat; }", "hi\n"),
         ("echo hi | { bash -c 'exec 3<&0'; cat; }", "hi\n"),
         ("echo hi | { exec 3<&0; exec 3<&-; cat; }", "hi\n"),
+        (
+            "echo hi | { x=$({ exec 3<&0; } > /dev/null; exec 3<&-; cat); "
+            'echo "[$x]"; cat; }',
+            "[hi]\n",
+        ),
+        (
+            "echo hi | { { exec 3<&0; } < /dev/stdin; exec 3<&-; cat; }",
+            "hi\n",
+        ),
         # No input at all ends at once.
         ('x=$(cat); echo "[$x]"', "[]\n"),
     ],
@@ -190,5 +200,70 @@ async def test_a_kept_copy_of_a_lines_input_closes_with_its_descriptor():
         assert not closed.is_set()
         await ws.shell("exec 3<&-")
         assert closed.is_set()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_file_the_shell_opened_closes_with_its_last_copy(monkeypatch):
+    released = []
+    release = AsyncLineIterator.release
+
+    async def counted(self):
+        released.append(self)
+        await release(self)
+
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("echo file > /f; exec < /f; exec 3<&0; exec 3<&-")
+        monkeypatch.setattr(AsyncLineIterator, "release", counted)
+        await ws.shell("exec <&-")
+        assert len(released) == 1
+        await ws.shell("exec < /f; exec 3<&0; exec 3<&-; exec <&-")
+        assert len(released) == 2
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    ["{ exec < <(yes); read x; } < /f", "{ exec 3< <(yes); } 3< /f"],
+)
+async def test_a_redirect_ends_a_substitution_only_it_named(line):
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    gone = "while ps | grep -q 'yes$'; do sleep 0.01; done; echo gone"
+    try:
+        await ws.shell("echo file > /f")
+        io = await asyncio.wait_for(ws.shell(f"{line}; {gone}"), 5)
+        assert await io.stdout_str() == "gone\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            "exec > >(cat); { echo a > /dev/null; } > /dev/null; echo b",
+            "b\n",
+        ),
+        (
+            "exec 3< <(sleep .05; echo sub); "
+            "{ { :; } > /dev/null; } 3< /dev/null; cat <&3",
+            "sub\n",
+        ),
+        (
+            "exec 3< <(sleep .05; echo sub); { exec 4< /dev/null; } 3< /dev/null; cat <&3",
+            "sub\n",
+        ),
+    ],
+)
+async def test_a_substitution_a_redirect_shadows_stays_open(line, expected):
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(line)
+        assert (await io.stdout_str(), io.exit_code) == (expected, 0)
     finally:
         await ws.close()

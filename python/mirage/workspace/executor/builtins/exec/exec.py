@@ -686,7 +686,7 @@ def _settle_holds(session: SessionState) -> None:
         descriptor_name(session, fd)
         for fd in {FD_STDIN, FD_STDOUT, FD_STDERR, *session.descriptors}
     }
-    named.update(session.shadowed)
+    named.update(name for name, _ in session.shadowed)
     for hold in session.holds:
         hold.settle(named)
 
@@ -788,8 +788,7 @@ def _read_end(
         source = share(stdin)
         if not isinstance(source, SharedInput):
             return None
-        # Whoever handed this input over closes it, not this copy.
-        session._borrowed = [*session._borrowed, source]
+        session.borrow_input(source)
         return source
     if fd > FD_STDERR:
         descriptor = session.descriptors.get(fd)

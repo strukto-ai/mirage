@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   makeIntegrationWS,
   run,
@@ -22,6 +22,7 @@ import type { NOOPAccessor } from '../../accessor/base.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import type { Context } from '../../commands/config.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
+import { AsyncLineIterator } from '../../io/async_line_iterator.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { MountMode, type PathSpec } from '../../types.ts'
@@ -75,6 +76,8 @@ it.each([
   ['echo hi | { (exec 3<&0); cat; }', 'hi\n'],
   ["echo hi | { bash -c 'exec 3<&0'; cat; }", 'hi\n'],
   ['echo hi | { exec 3<&0; exec 3<&-; cat; }', 'hi\n'],
+  ['echo hi | { x=$({ exec 3<&0; } > /dev/null; exec 3<&-; cat); echo "[$x]"; cat; }', '[hi]\n'],
+  ['echo hi | { { exec 3<&0; } < /dev/stdin; exec 3<&-; cat; }', 'hi\n'],
   // No input at all ends at once.
   ['x=$(cat); echo "[$x]"', '[]\n'],
 ])('hands a substitution the input of its shell: %s', async (line, expected) => {
@@ -165,6 +168,54 @@ it("closes a kept copy of a line's input with its descriptor", async () => {
     expect(closed).toBe(false)
     await ws.shell('exec 3<&-')
     expect(closed).toBe(true)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('closes a file the shell opened with its last copy', async () => {
+  const { ws } = makeIntegrationWS()
+  try {
+    await ws.shell('cd /data; echo file > f; exec < f; exec 3<&0; exec 3<&-')
+    const release = vi.spyOn(AsyncLineIterator.prototype, 'release')
+    await ws.shell('exec <&-')
+    expect(release).toHaveBeenCalledTimes(1)
+    await ws.shell('exec < f; exec 3<&0; exec 3<&-; exec <&-')
+    expect(release).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.restoreAllMocks()
+    await ws.close()
+  }
+})
+
+it.each(['{ exec < <(yes); read x; } < f', '{ exec 3< <(yes); } 3< f'])(
+  'ends a substitution only a redirect named: %s',
+  async (line) => {
+    const { ws } = makeIntegrationWS()
+    const gone = "while ps | grep -q 'yes$'; do sleep 0.01; done; echo gone"
+    try {
+      await ws.shell('cd /data; echo file > f')
+      const signal = AbortSignal.timeout(4000)
+      const io = await ws.shell(`${line}; ${gone}`, { signal })
+      expect(new TextDecoder().decode(await materialize(io.stdout))).toBe('gone\n')
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+it.each([
+  ['exec > >(cat); { echo a > /dev/null; } > /dev/null; echo b', 'b\n'],
+  ['exec 3< <(sleep .05; echo sub); { { :; } > /dev/null; } 3< /dev/null; cat <&3', 'sub\n'],
+  ['exec 3< <(sleep .05; echo sub); { exec 4< /dev/null; } 3< /dev/null; cat <&3', 'sub\n'],
+])('keeps open a substitution a redirect shadows: %s', async (line, expected) => {
+  const { ws } = makeIntegrationWS()
+  try {
+    const io = await ws.shell(line)
+    expect([new TextDecoder().decode(await materialize(io.stdout)), io.exitCode]).toEqual([
+      expected,
+      0,
+    ])
   } finally {
     await ws.close()
   }

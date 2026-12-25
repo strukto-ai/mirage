@@ -597,8 +597,9 @@ export class SessionState {
   holds: Hold[] = []
   // What the descriptors a running redirect of this shell shadows point at,
   // which it puts back when it ends: they stay open meanwhile, as bash keeps
-  // a copy of each, so a capture they lead into stays held.
-  shadowed: string[] = []
+  // a copy of each, so a capture or a kept process substitution they lead
+  // into stays held.
+  shadowed: (readonly [string, Descriptor | undefined])[] = []
   // A per-call line's jobs, which a callback in it reaches; null otherwise.
   jobTable: JobTable | null = null
   shellOptions: Record<string, boolean>
@@ -1178,6 +1179,13 @@ export class SessionState {
     return releaseInputs(inputs, [...this.openInputs(), ...this.borrowed])
   }
 
+  /** Leave `source` to whoever handed it over to close, unless this shell opened it. */
+  borrowInput(source: SharedInput): void {
+    const held = [...this.openInputs(), ...this.borrowed]
+    if (held.every((other) => other.lines !== source.lines))
+      this.borrowed = [...this.borrowed, source]
+  }
+
   /**
    * Close the readers this child shell opened, as it ends; the ones it
    * inherited stay with the shell that opened them. Mirrors Python's
@@ -1281,15 +1289,21 @@ export class SessionState {
    */
   private names(child: Substitution): boolean {
     if (!child.endpoint.readable) return this.namedPipes().has(child.path)
-    return [...this.descriptors.values()].some(
+    return this.keptDescriptors().some(
       (descriptor) => descriptor.source !== null && child.readers.includes(descriptor.source.lines),
     )
+  }
+
+  /** This shell's descriptors, and the ones a running redirect shadows and puts back. */
+  private keptDescriptors(): Descriptor[] {
+    const shadowed = this.shadowed.flatMap(([, kept]) => (kept === undefined ? [] : [kept]))
+    return [...this.descriptors.values(), ...shadowed]
   }
 
   /** The paths of the live pipes this shell's descriptors read or write. */
   namedPipes(): Set<string> {
     const named = new Set<string>()
-    for (const descriptor of this.descriptors.values()) {
+    for (const descriptor of this.keptDescriptors()) {
       const pipe = descriptor.source?.pipe
       if (pipe != null) named.add(pipe.virtual)
       if (descriptor.file?.pipe === true) named.add(descriptor.file.where.virtual)

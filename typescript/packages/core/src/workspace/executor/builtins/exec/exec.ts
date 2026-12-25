@@ -320,7 +320,7 @@ export function descriptorName(session: SessionState, fd: number): string {
  */
 function settleHolds(session: SessionState): void {
   if (session.holds.length === 0) return
-  const named = new Set<string>(session.shadowed)
+  const named = new Set(session.shadowed.map(([name]) => name))
   for (const fd of new Set([FD_STDIN, FD_STDOUT, FD_STDERR, ...session.descriptors.keys()]))
     named.add(descriptorName(session, fd))
   for (const hold of session.holds) hold.settle(named)
@@ -405,8 +405,7 @@ function readEnd(
   if (fd === FD_STDIN && stdin !== null) {
     const source = share(stdin)
     if (!(source instanceof SharedInput)) return null
-    // Whoever handed this input over closes it, not this copy.
-    session.borrowed = [...session.borrowed, source]
+    session.borrowInput(source)
     return source
   }
   if (fd > FD_STDERR) return session.descriptors.get(fd)?.source ?? null

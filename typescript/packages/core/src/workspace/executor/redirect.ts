@@ -643,6 +643,7 @@ export async function handleRedirect(
     )
   } finally {
     await context.session.releaseInputs(owned)
+    await context.session.letGoSubstitutions()
   }
 }
 
@@ -1404,11 +1405,12 @@ async function runRedirects(
   const shadowed =
     command !== null && context.frame.ending === command.id
       ? []
-      : [...claimed].map((fd) => descriptorName(session, fd))
+      : [...claimed].map((fd) => [descriptorName(session, fd), saved.get(fd)] as const)
   recorder.session = session
   recorder.claimed = new Set(
     [...claimed].flatMap((fd) => (fd === 1 ? [Channel.STDOUT] : fd === 2 ? [Channel.STDERR] : [])),
   )
+  if (claimed.has(FD_STDIN) && stdin instanceof SharedInput) session.borrowInput(stdin)
   session.descriptors = new Map([
     ...saved,
     ...[...outputs]
@@ -1535,7 +1537,7 @@ async function runRedirects(
   } finally {
     if (cancelled === null) await recorder.abort()
     Object.assign(session, held)
-    session.borrowed = borrowed
+    if (claimed.has(FD_STDIN)) session.borrowed = borrowed
     context.frame.inherited = inherited
     session.shadowed.length = depth
     leave()

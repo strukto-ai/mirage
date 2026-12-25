@@ -833,6 +833,7 @@ async def handle_redirect(
         )
     finally:
         await context.session.release_inputs(owned)
+        await context.session.let_go_substitutions()
 
 
 def _open_descriptors(
@@ -1765,8 +1766,10 @@ async def _handle_redirect(
     shadowed = (
         []
         if command is not None and context.frame.ending == command.id
-        else [descriptor_name(session, fd) for fd in claimed]
+        else [(descriptor_name(session, fd), saved.get(fd)) for fd in claimed]
     )
+    if FD_STDIN in claimed and isinstance(stdin, SharedInput):
+        session.borrow_input(stdin)
     session.descriptors = dict(saved)
     recorder.session = session
     recorder.claimed = frozenset(
@@ -1949,7 +1952,8 @@ async def _handle_redirect(
             await recorder.abort()
         for field, value in held.items():
             setattr(session, field, value)
-        session._borrowed = borrowed
+        if FD_STDIN in claimed:
+            session._borrowed = borrowed
         context.frame.inherited = inherited
         del session.shadowed[depth:]
         reset_caller(enclosing)

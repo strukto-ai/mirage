@@ -70,6 +70,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
   private readonly budget = new YieldBudget()
   private linesSinceCheck = 0
   private pulling = false
+  private landing: Promise<void> | null = null
   private started = false
   holders = 0
   private released = false
@@ -278,15 +279,32 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     this.discarded = true
   }
 
-  private async pull(signal?: AbortSignal): Promise<IteratorResult<Uint8Array>> {
+  /**
+   * Buffer the source's next chunk. One pull at a time: a read that waited
+   * for another's reads the buffer again. Mirrors Python's `_next_chunk`.
+   */
+  private async pull(signal?: AbortSignal): Promise<void> {
+    if (this.landing !== null) return abortable(this.landing, signal)
+    let landed = (): void => undefined
+    this.landing = new Promise<void>((resolve) => {
+      landed = resolve
+    })
     // Left set when the pull fails: close() reads it to know the source
     // is still busy with the pull the abort abandoned.
     this.pulling = true
     this.started = true
-    const result = await abortable(this.source.next(), signal)
-    this.pulling = false
-    if (result.done !== true) this.pulled += result.value.byteLength
-    return result
+    try {
+      const result = await abortable(this.source.next(), signal)
+      this.pulling = false
+      if (result.done === true) this.exhausted = true
+      else {
+        this.pulled += result.value.byteLength
+        this.buf = concat([this.buf, result.value])
+      }
+    } finally {
+      this.landing = null
+      landed()
+    }
   }
 
   private async readDelimited(
@@ -323,9 +341,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
         this.buf = this.buf.subarray(cut)
         // Raced, not just checked between pulls: a stalled stdin must lose
         // to the read's own signal, or the reader outlives the caller.
-        const result = await this.pull(signal)
-        if (result.done === true) this.exhausted = true
-        else this.buf = concat([this.buf, result.value])
+        await this.pull(signal)
       }
     } catch (error) {
       await this.failed(error, parts)
@@ -357,9 +373,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
         if (this.exhausted) return false
         const pending = this.check(signal)
         if (pending !== undefined) await pending
-        const result = await this.pull(signal)
-        if (result.done === true) this.exhausted = true
-        else this.buf = new Uint8Array(result.value)
+        await this.pull(signal)
       }
       return true
     } catch (error) {
@@ -370,25 +384,20 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
 
   /** Hand over what is buffered, else the source's next chunk; null at end of input. */
   async readChunk(): Promise<Uint8Array | null> {
-    if (this.buf.byteLength > 0) {
-      const data = this.buf
-      this.buf = new Uint8Array(0)
-      return data
-    }
-    if (this.exhausted) return null
     try {
-      const pending = this.check()
-      if (pending !== undefined) await pending
-      const result = await this.pull()
-      if (result.done === true) {
-        this.exhausted = true
-        return null
+      while (this.buf.byteLength === 0) {
+        if (this.exhausted) return null
+        const pending = this.check()
+        if (pending !== undefined) await pending
+        await this.pull()
       }
-      return result.value
     } catch (error) {
       await this.failed(error)
       throw error
     }
+    const data = this.buf
+    this.buf = new Uint8Array(0)
+    return data
   }
 
   /**
@@ -398,10 +407,15 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
    */
   async read1(size: number): Promise<Uint8Array> {
     if (size <= 0) return new Uint8Array(0)
-    const chunk = await this.readChunk()
-    if (chunk === null) return new Uint8Array(0)
-    if (chunk.byteLength > size) this.unread(chunk.subarray(size))
-    return chunk.subarray(0, size)
+    while (await this.peek()) {
+      // A read that waited with this one may have taken the chunk.
+      if (this.buf.byteLength === 0) continue
+      const data = this.buf.subarray(0, size)
+      this.buf = this.buf.subarray(data.byteLength)
+      this.trim()
+      return data
+    }
+    return new Uint8Array(0)
   }
 
   /**
@@ -438,9 +452,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
           !this.exhausted &&
           (this.buf.byteLength === 0 || this.buf.byteLength < leadWidth(this.buf[0] ?? 0))
         ) {
-          const result = await this.pull(signal)
-          if (result.done === true) this.exhausted = true
-          else this.buf = concat([this.buf, result.value])
+          await this.pull(signal)
           continue
         }
         if (this.buf.byteLength === 0) {

@@ -1617,6 +1617,36 @@
         "stdout": "jobdone\nwaited\nrc=0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "procsub_exec_kept_under_a_redirect_that_shadows_it",
+      "seq": 1346163,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "command": "bash -c 'exec 3< <(sleep .1; echo sub); { { :; } > /dev/null; exec 4< /dev/null; } 3< /dev/null; cat <&3; exec > >(cat); { echo a > /dev/null; } > /dev/null; echo b; sleep .3'",
+      "expect": {
+        "exit": 0,
+        "stdout": "sub\nb\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "procsub_exec_under_a_redirect_ends_with_it",
+      "seq": 1346164,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "command": "timeout 5 bash -c '{ exec 3> >(cat; touch \"$1\"); } 3> /dev/null; while [ ! -e \"$1\" ]; do sleep .1; done; echo done' _ {mount}/procsub-gone; echo rc=$?; rm -f {mount}/procsub-gone",
+      "expect": {
+        "exit": 0,
+        "stdout": "done\nrc=0\n",
+        "stderr": ""
+      }
     }
   ]
 }

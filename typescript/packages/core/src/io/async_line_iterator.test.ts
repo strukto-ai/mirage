@@ -402,3 +402,23 @@ it('tries a close that failed behind a pull again when the last owner lets go', 
   await reader.release()
   expect(returns).toBe(2)
 })
+
+it.each<[string, (reader: AsyncLineIterator) => Promise<Uint8Array | null>]>([
+  ['readChars', async (reader) => (await reader.readChars(1, null))[0]],
+  ['read1', (reader) => reader.read1(1)],
+])('hands a read that waited what the pull before it left: %s', async (_name, read) => {
+  let send = (): void => undefined
+  const sent = new Promise<void>((resolve) => {
+    send = resolve
+  })
+  async function* source(): AsyncGenerator<Uint8Array> {
+    await sent
+    yield new TextEncoder().encode('ab')
+    await new Promise(() => undefined)
+  }
+  const reader = new AsyncLineIterator(source())
+  const reads = Promise.all([read(reader), read(reader)])
+  send()
+  const got = await reads
+  expect(got.map((data) => new TextDecoder().decode(data ?? undefined))).toEqual(['a', 'b'])
+})

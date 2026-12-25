@@ -693,10 +693,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf '1\\n2\\n' | while read l; do x=$(exec 3<&0); echo $l; done; echo hi | { ( exec 3<&0 ); bash -c 'exec 3<&0'; exec 3<&0; exec 3<&-; cat; }",
+      "command": "printf '1\\n2\\n' | while read l; do x=$(exec 3<&0); echo $l; done; echo hi | { ( exec 3<&0 ); bash -c 'exec 3<&0'; exec 3<&0; exec 3<&-; cat; }; echo hi | { x=$({ exec 3<&0; } > /dev/null; exec 3<&-; cat); echo \"[$x]\"; cat; }",
       "expect": {
         "exit": 0,
-        "stdout": "1\n2\nhi\n",
+        "stdout": "1\n2\nhi\n[hi]\n",
         "stderr": ""
       }
     }

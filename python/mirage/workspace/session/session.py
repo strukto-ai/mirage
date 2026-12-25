@@ -588,8 +588,11 @@ class SessionState:
     holds: list[Hold] = field(default_factory=list, repr=False)
     # What the descriptors a running redirect of this shell shadows point
     # at, which it puts back when it ends: they stay open meanwhile, as
-    # bash keeps a copy of each, so a capture they lead into stays held.
-    shadowed: list[str] = field(default_factory=list, repr=False)
+    # bash keeps a copy of each, so a capture or a kept process
+    # substitution they lead into stays held.
+    shadowed: list[tuple[str, Descriptor | None]] = field(
+        default_factory=list, repr=False
+    )
     # A per-call line's jobs, which a callback in it reaches; None otherwise.
     job_table: JobTable | None = field(default=None, repr=False)
     # Transient `set -e` marker: True when the failure just returned
@@ -766,6 +769,17 @@ class SessionState:
             if source is not None
         ]
 
+    def borrow_input(self, source: SharedInput) -> None:
+        """Leave ``source`` to whoever handed it over to close, unless this
+        shell opened it.
+
+        Args:
+            source (SharedInput): the input a statement was handed.
+        """
+        held = [*self.open_inputs(), *self._borrowed]
+        if all(source.lines is not other.lines for other in held):
+            self._borrowed = [*self._borrowed, source]
+
     async def release_inputs(self, inputs: list[SharedInput]) -> None:
         """Close the readers among ``inputs`` that this shell no longer
         names and did not inherit.
@@ -897,14 +911,22 @@ class SessionState:
             and any(
                 descriptor.source.lines is lines for lines in child.readers
             )
-            for descriptor in self.descriptors.values()
+            for descriptor in self._kept_descriptors()
         )
+
+    def _kept_descriptors(self) -> list[Descriptor]:
+        """This shell's descriptors, and the ones a running redirect
+        shadows and puts back."""
+        return [
+            *self.descriptors.values(),
+            *(kept for _, kept in self.shadowed if kept is not None),
+        ]
 
     def named_pipes(self) -> set[str]:
         """The paths of the live pipes this shell's descriptors read or
         write."""
         named: set[str] = set()
-        for descriptor in self.descriptors.values():
+        for descriptor in self._kept_descriptors():
             source = descriptor.source
             if source is not None and source.pipe is not None:
                 named.add(source.pipe.virtual)
