@@ -92,9 +92,6 @@ def slack(slack_workspace: SlackWorkspace, monkeypatch):
         search_timeout: float | None = None,
         **config: Any,
     ):
-        if search_timeout is not None:
-            impatient = partial(_impatient_search, search_timeout)
-            monkeypatch.setattr(search_mod, "slack_get", impatient)
         reads.clear()
         await slack_workspace.record()
         limits = (
@@ -107,8 +104,12 @@ def slack(slack_workspace: SlackWorkspace, monkeypatch):
             {"/slack": (vfs, MountMode.READ, limits)}, mode=MountMode.READ
         )
         try:
-            result = await ws.shell(line)
-            out = await result.stdout_str()
+            with monkeypatch.context() as patched:
+                if search_timeout is not None:
+                    impatient = partial(_impatient_search, search_timeout)
+                    patched.setattr(search_mod, "slack_get", impatient)
+                result = await ws.shell(line)
+                out = await result.stdout_str()
         finally:
             await ws.close()
         return (
