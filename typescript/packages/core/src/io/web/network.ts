@@ -21,7 +21,8 @@ const logger = getLogger('mirage.io.web.network')
 // The schemes that reach a host; data:, blob: and the like never leave the page.
 export const REACHING = new Set(['http:', 'https:', 'ws:', 'wss:'])
 
-let watching = false
+/** The host's own fetch, once it is watched. */
+let unwatched: typeof fetch | null = null
 
 /** The port a URL reaches, which it leaves unwritten for its scheme's own. */
 export function portOf(target: URL): number {
@@ -151,7 +152,7 @@ export function routed(input: RequestInfo | URL): RequestInfo | URL {
  * hook judges each socket's address itself.
  */
 export function judgeSocket(host: string, port: number): void {
-  if (!watching || networkBound() === null) return
+  if (unwatched === null || networkBound() === null) return
   const route = routeOf(host, port)
   const moved = route !== null && (route[0] !== bareHost(host) || route[1] !== port)
   if (moved || !networkLets(host, '', port)) {
@@ -239,11 +240,14 @@ export async function followed(
     if (response.type === 'opaqueredirect') throw new TypeError('Failed to fetch')
     const location = response.headers.get('location')
     if (!REDIRECTS.has(response.status) || location === null) return response
-    const from = targetOf(request)
-    const to = new URL(location, from)
-    const next = hop < MAX_REDIRECTS ? nextHop(request, options, response.status, from, to) : null
-    if (next === null) throw new TypeError('Failed to fetch')
     await response.body?.cancel()
+    const from = targetOf(request)
+    if (hop >= MAX_REDIRECTS || !URL.canParse(location, from)) {
+      throw new TypeError('Failed to fetch')
+    }
+    const to = new URL(location, from)
+    const next = nextHop(request, options, response.status, from, to)
+    if (next === null) throw new TypeError('Failed to fetch')
     request = to
     options = next
   }
@@ -275,12 +279,13 @@ export function replaceFetch(judging: typeof fetch, free: () => boolean): void {
  * resolves no address and cannot tell one task's binding from another's, so
  * the strictest rule wins. Under a rule fetch follows a redirect hop by
  * hop, each hop routed and judged as the first (`followed`). Called as the
- * first workspace with a rule is built. Mirrors Python's `watch_network`.
+ * first workspace with a rule is built; the host's own fetch, for a request
+ * judged already. Mirrors Python's `watch_network`.
  */
-export function watchNetwork(): void {
-  if (watching) return
-  watching = true
+export function watchNetwork(): typeof fetch {
+  if (unwatched !== null) return unwatched
   const send = globalThis.fetch.bind(globalThis)
+  unwatched = send
   replaceFetch(
     (input, init) =>
       networkBound() === null
@@ -305,4 +310,5 @@ export function watchNetwork(): void {
       super(target, protocols)
     }
   }
+  return send
 }

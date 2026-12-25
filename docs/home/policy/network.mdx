@@ -167,7 +167,7 @@ const budget: Policy = {
   machine, and no policy sees its connections. A `host` machine would
   connect around the gateway, so it refuses to run while a policy listens.
 - In a browser, on an edge runtime or on Bun, `fetch` is judged by host name
-  with an empty `address`. A request whose size is not known first (a form, a
-  stream) and a `WebSocket` are refused while a policy listens. A redirect is
-  judged again for where it goes, except in a browser, which hides that and so
-  refuses it.
+  with an empty `address`. While a policy listens, a `WebSocket` is refused, and
+  once it sets `maxBytes`, so is a request whose size is not known first (a form,
+  a stream). A redirect is judged again for where it goes, except in a browser,
+  which hides that and so refuses it.

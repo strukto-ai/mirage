@@ -154,6 +154,32 @@ describe('the page network watcher', () => {
     ])
   })
 
+  it('gives up the answer of a redirect it does not follow', async () => {
+    const given: string[] = []
+    const moved = (location: string): Response =>
+      new Response(
+        new ReadableStream({
+          cancel: () => {
+            given.push(location)
+          },
+        }),
+        { status: 302, headers: { location } },
+      )
+    const rule = networkRule({ allowed_domains: ['api.test'] })
+    for (const location of ['http://[', 'https://other.test/']) {
+      answer = () => Promise.resolve(moved(location))
+      await expect(runWithNetwork(rule, () => fetch('https://api.test/a'))).rejects.toThrow(
+        'Failed to fetch',
+      )
+    }
+    answer = () => Promise.resolve(moved('/a'))
+    await expect(runWithNetwork(rule, () => fetch('https://api.test/a'))).rejects.toThrow(
+      'Failed to fetch',
+    )
+    expect(given.slice(0, 2)).toEqual(['http://[', 'https://other.test/'])
+    expect(given.slice(2)).toEqual(Array.from({ length: 21 }, () => '/a'))
+  })
+
   it('opens no connection ahead of a request under a rule', async () => {
     const preconnect = (url: string): Promise<void> => {
       ;(Reflect.get(fetch, 'preconnect') as (url: string) => void)(url)
