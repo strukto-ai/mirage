@@ -98,8 +98,9 @@ impl Field {
     pub fn text(&self) -> Vec<u8> {
         self.0
             .iter()
-            .flat_map(|(run, _)| run.iter().copied())
-            .collect()
+            .map(|(run, _)| run.as_slice())
+            .collect::<Vec<_>>()
+            .concat()
     }
 }
 

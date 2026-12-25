@@ -53,7 +53,11 @@ from mirage.errors.fs import (
 )
 from mirage.errors.posix import posix_phrase
 from mirage.errors.render import fs_error_line
-from mirage.errors.types import FsCondition, OperationNotSupportedError
+from mirage.errors.types import (
+    FsCondition,
+    OperationNotSupportedError,
+    StoreError,
+)
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import CHUNK_SIZE, chunks
 from mirage.io.memory import check_memory
@@ -106,9 +110,11 @@ async def _spooled(spool: ByteSpool) -> AsyncIterator[bytes]:
 
 
 def _failure(exc: BaseException) -> dict[str, JsonValue]:
-    """A failed request's reply: the failure's words and the condition it
-    names, when the vocabulary names one."""
+    """A failed request's reply: the failure's words, whether it is the
+    store's own, and the condition it names, when the vocabulary names one."""
     reply: dict[str, JsonValue] = {"error": byte_view(strerror_of(exc))}
+    if isinstance(exc, StoreError):
+        reply["store"] = True
     condition = classify(exc)
     if condition is not None:
         reply["errno"] = condition.name

@@ -229,14 +229,12 @@ export async function runSearch(
     links !== undefined && (grep?.dereference === true || rg?.follow === true)
       ? indexedLinkNames(links)
       : undefined
+  // A link that is followed can change the owner without appearing in the
+  // mount table. rg passes over any other.
   const linked =
     rg !== null &&
-    links !== undefined &&
-    paths.some((p) =>
-      linkNames === undefined
-        ? links.subtree(p.virtual).length > 0
-        : linkNames(p.virtual)[Symbol.iterator]().next().done !== true,
-    )
+    linkNames !== undefined &&
+    paths.some((p) => linkNames(p.virtual)[Symbol.iterator]().next().done !== true)
   const planned =
     rg !== null &&
     (linked ||

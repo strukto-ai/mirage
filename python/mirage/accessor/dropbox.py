@@ -12,7 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from weakref import WeakKeyDictionary
+
 from mirage.accessor.base import TokenAccessor
+from mirage.cache.lock import KeyLock
+from mirage.context.session_context import CommandKey
 from mirage.core.dropbox.client import DropboxTokenManager
 from mirage.utils.key_prefix import normalize_root_path
 from mirage.vfs.dropbox.config import DropboxConfig
@@ -40,4 +44,9 @@ class DropboxAccessor(TokenAccessor):
         self.config = config
         self.token_manager = token_manager
         self.root_path = normalize_dropbox_root_path(config.root_path)
-        self.proven: tuple[int, set[str]] | None = None
+        # The folders each running command has found spelled exactly, and
+        # the lock its reads share one question about a folder under.
+        self.proven: WeakKeyDictionary[CommandKey, set[str]] = (
+            WeakKeyDictionary()
+        )
+        self.checks = KeyLock()

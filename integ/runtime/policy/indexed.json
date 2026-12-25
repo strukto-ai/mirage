@@ -524,7 +524,7 @@
             "exit": 0,
             "stdout": "",
             "stderr": "",
-            "backend_counts": {"search_files": 1, "search_hits": 3, "read": 0}
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
           }
         },
         {
@@ -533,7 +533,7 @@
             "exit": 0,
             "stdout": "",
             "stderr": "",
-            "backend_counts": {"search_files": 1, "search_hits": 3, "read": 0}
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
           }
         }
       ]
@@ -2537,6 +2537,56 @@
             "stdout": "",
             "stderr": "grep: /db: search a word of 3 or more letters\n",
             "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 0, "read_many": 0, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_file_named_beside_its_folder_brings_no_more_of_it_past_the_search_limit",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "decline_search": "/db",
+            "fail_containing": "/db/none",
+            "search_limit": 2,
+            "files": {
+              "n1": "needle\n",
+              "n2": "needle\n",
+              "n3": "needle\n",
+              "n4": "needle\n",
+              "n5": "needle\n",
+              "n6": "needle\n",
+              "n7": "needle\n",
+              "n8": "needle\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -rl needle /db/n1 /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/n1\n/db/n1\n/db/n2\n/db/n3\n",
+            "stderr": "grep: /db: stopped after 2 files (search_limit); narrow the path\n",
+            "backend_reads": {
+              "/db/n5": 0,
+              "/db/n8": 0
+            }
+          }
+        },
+        {
+          "command": "rg --sort path -l needle /db/n1 /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/n1\n/db/n1\n/db/n2\n/db/n3\n",
+            "stderr": "rg: /db: stopped after 2 files (search_limit); narrow the path\n",
+            "backend_reads": {
+              "/db/n5": 0,
+              "/db/n8": 0
+            }
           }
         }
       ]

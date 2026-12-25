@@ -76,20 +76,25 @@ async function request(
   paceKey: string,
   options: RequestOptions = {},
 ): Promise<unknown> {
-  await accessor.limiter.acquire(paceKey)
-  const url = `${accessor.baseUrl}${path}`
-  const query = options.query ?? ''
-  const headers: Record<string, string> = { Authorization: `Bearer ${accessor.config.token}` }
-  if (options.json !== undefined) headers['Content-Type'] = 'application/json'
-  return apiRequest(method, query === '' ? url : `${url}?${query}`, {
-    errorOf: errorOf(`${method} ${path}`),
-    headers,
-    params: options.params,
-    json: options.json,
-    retry: options.retry ?? RETRY,
-    fetchFn: accessor.fetchFn,
-    timeout: accessor.config.timeout,
-  })
+  const send = async (read: 'json' | 'text'): Promise<unknown> => {
+    await accessor.limiter.acquire(paceKey)
+    const url = `${accessor.baseUrl}${path}`
+    const query = options.query ?? ''
+    const headers: Record<string, string> = { Authorization: `Bearer ${accessor.config.token}` }
+    if (options.json !== undefined) headers['Content-Type'] = 'application/json'
+    return apiRequest(method, query === '' ? url : `${url}?${query}`, {
+      errorOf: errorOf(`${method} ${path}`),
+      headers,
+      params: options.params,
+      json: options.json,
+      retry: options.retry ?? RETRY,
+      read,
+      fetchFn: accessor.fetchFn,
+      timeout: accessor.config.timeout,
+    })
+  }
+  if (method !== 'GET') return send('json')
+  return accessor.answers.ask([path, options.params, options.query], send)
 }
 
 function get(

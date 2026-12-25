@@ -105,6 +105,7 @@ class CacheManager:
         conditional: bool = False,
         owns_by_prefix: bool = False,
         listing_bodies: bool = False,
+        forget: Callable[[str | None, FileChangeKind], None] | None = None,
     ) -> None:
         """Args:
         file_cache (FileCacheMixin | None): Workspace file cache
@@ -136,11 +137,17 @@ class CacheManager:
             the prefix and outside ``excluded_prefixes``, so a RAM store
             can check ownership itself.
         listing_bodies (bool): a read may reuse command-local listing bytes.
+        forget (Callable[[str | None, FileChangeKind], None] | None):
+            drops what a change made untrue of the answers the mount's
+            client keeps, with every drop of the mount's own caches: the
+            path that changed, below the mount, None for a change that
+            names none; None drops nothing.
         """
         self.version_scope = VersionScope()
         self._conditional = conditional
         self._owns_by_prefix = owns_by_prefix
         self._listing_bodies = listing_bodies
+        self._forget = forget
         self._file_cache = file_cache
         self._index = index
         self._clock = index.clock
@@ -247,15 +254,28 @@ class CacheManager:
         if self._on_gone is not None:
             await self._on_gone(gone)
 
-    def retire(self) -> None:
+    def retire(
+        self,
+        key: str | None = None,
+        kind: FileChangeKind = FileChangeKind.UNKNOWN,
+    ) -> None:
         """Retire every in-flight read and every remembered probe answer.
 
         The one step every cache drop takes: a read that began before it
-        must not stamp the cache after it, and a probe answer from before
-        it must not be served after it.
+        must not stamp the cache after it, and an answer from before it,
+        a probe's or one the client keeps, must not be served after it.
+
+        Args:
+            key (str | None): the path that changed; None when the drop
+                names none.
+            kind (FileChangeKind): how it changed.
         """
         self._read_generation += 1
         self._probed.clear()
+        if self._forget is not None:
+            self._forget(
+                None if key is None else mount_key(key, self._prefix), kind
+            )
 
     def _note_written(self, folder: str) -> None:
         self._written[folder] = (
@@ -1136,7 +1156,7 @@ class CacheManager:
         """
         key = self._cache_key(path)
         try:
-            self.retire()
+            self.retire(key, kind)
             started = command_started()
             if probed is not None and started is not None:
                 self._probed[key] = (started, self._read_generation, probed)

@@ -433,7 +433,7 @@ class Reconciler:
             await mount.index.invalidate_entry(path)
             return
         version = await manager.read_version(spec)
-        await manager.invalidate(spec, FileChangeKind.UPDATE)
+        await manager.invalidate(spec, FileChangeKind.UPDATE, probed=row)
         if version is not None:
             await manager.keep_version(spec, version)
 

@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 
 from mirage.utils.clock import Clock
+from mirage.utils.key_prefix import under_path
 
 # The machine whose served mount makes the file ops running now, None for
 # any other caller: that machine's kernel already holds what its own
@@ -99,7 +100,9 @@ class RecentChanges:
         for watcher in list(self._watchers):
             watcher(path, by)
 
-    def reached_since(self, count: int, paths: Iterable[str]) -> bool:
+    def reached_since(
+        self, count: int, paths: Iterable[str], above: bool = False
+    ) -> bool:
         """Whether a change noted after the first ``count`` reached one of
         ``paths``: it is the path, a directory above it or a file below
         it. Expired changes keep their newest sequence per path. Past
@@ -110,6 +113,8 @@ class RecentChanges:
         Args:
             count (int): ``count`` as the reader took it.
             paths (Iterable[str]): the virtual paths read.
+            above (bool): only a change at a path or at a directory above
+                it counts, one that reached all there is below it.
         """
         if self._count == count:
             return False
@@ -117,13 +122,20 @@ class RecentChanges:
         if self._forgotten > count:
             return True
         wanted = tuple(paths)
+
+        def reached(path: str) -> bool:
+            return any(
+                under_path(p, path) if above else overlaps(path, p)
+                for p in wanted
+            )
+
         for _, _, path, number in reversed(self._changes):
             if number <= count:
                 return False
-            if any(overlaps(path, p) for p in wanted):
+            if reached(path):
                 return True
         return any(
-            number > count and any(overlaps(path, p) for p in wanted)
+            number > count and reached(path)
             for path, (number, _) in self._expired.items()
         )
 

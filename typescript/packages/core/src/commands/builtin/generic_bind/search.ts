@@ -24,7 +24,7 @@ import { getExtension, nameMatches } from '../../../utils/filetype.ts'
 import { globLevel } from '../../../utils/glob_walk.ts'
 import { CycleError, globPrefixMatch, parent, respellOne } from '../../../utils/path.ts'
 import { compareCodePoints, compareComponents } from '../../../utils/sort.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { mountKey, underPath } from '../../../utils/key_prefix.ts'
 import {
   fsStrerror,
@@ -63,6 +63,7 @@ import { UsageError } from '../../errors.ts'
 import { walkFilter } from '../generic/rg.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../grep_select.ts'
 import { IgnoreRules, walkCandidate } from '../rg_glob.ts'
+import { lastRuleName } from '../rg_scan.ts'
 import {
   type CompiledHints,
   type SearchOriginals,
@@ -459,6 +460,11 @@ interface CappedReads {
   readonly waiting: WaitingFiles
   /** Counts a file among `waiting`. */
   readonly awaits: AwaitRead
+  /**
+   * How many more files a path-only index's answer may have read below the
+   * operand holding a path, null for no cap.
+   */
+  readonly left: (virtual: string) => number | null
 }
 
 /** The files a search has counted toward its limits, each once. */
@@ -581,7 +587,13 @@ export function cappedReads(
     const limit = found !== null && costs(found[0], path) ? limitOf(...found) : null
     return waiting.add(path.virtual, limit, page)
   }
-  if (capped.length === 0) return { walked: stream, indexed: stream, charge, waiting, awaits }
+  const left = (virtual: string): number | null => {
+    const d = capped.find((above) => virtual.startsWith(`${rstripSlash(above.virtual)}/`))
+    if (d === undefined) return null
+    const { bound, taken } = limitOf(d, indexedLimits.has(d.virtual))
+    return bound < 0 ? null : Math.max(0, bound - taken)
+  }
+  if (capped.length === 0) return { walked: stream, indexed: stream, charge, waiting, awaits, left }
   async function* read(p: PathSpec, indexed = false): AsyncIterable<Uint8Array> {
     charge(p, null, indexed)
     yield* stream(p)
@@ -592,6 +604,7 @@ export function cappedReads(
     charge,
     waiting,
     awaits,
+    left,
   }
 }
 
@@ -916,6 +929,22 @@ function pageLimit(root: PathSpec, mounts: MountView | undefined): number {
   return limit < 0 ? WALK_ROWS : Math.min(WALK_ROWS, limit + 1)
 }
 
+/**
+ * Where a page may end in a search that may stop at any file: grep's after
+ * each, and rg's after one that sorts past the names that can hold ignore
+ * rules, in its folder and in those above it, which rg looks up as it enters
+ * each (`SearchCursor.namesUpTo`). Mirrors Python's `_page_ends`.
+ */
+function pageEnds(f: GrepFlags | RgFlags, root: PathSpec): (path: PathSpec) => boolean {
+  if ('recursive' in f) return () => true
+  const rules = lastRuleName(f.ignoreSources)
+  const above = `${rstripSlash(root.virtual)}/`
+  return ({ virtual }) =>
+    stripSlash(virtual.startsWith(above) ? virtual.slice(above.length) : virtual)
+      .split('/')
+      .every((name) => compareCodePoints(name, rules) > 0)
+}
+
 /** The row a page holds for `path`, null where a size the search needs is missing. */
 async function pageStat(
   pages: SearchCursor,
@@ -1016,6 +1045,8 @@ async function searchBatches(
     concurrentReads: ((path: string) => number) | undefined
     /** The most files a page of the answer may name; absent collects it whole. */
     pageFiles: number | undefined
+    /** Where a page may end, for a search that may stop at any file (`pageEnds`). */
+    endsAt: ((path: PathSpec) => boolean) | undefined
     /** The fewest answers the allowance is shared among. */
     sharing: number
   },
@@ -1041,6 +1072,7 @@ async function searchBatches(
       inline_bytes: allowance,
       prune,
       pageFiles: prune ? options.pageFiles : undefined,
+      endsAt: options.endsAt,
     })
     return [scope.virtual, batch]
   }
@@ -1100,6 +1132,7 @@ export async function ruledOut(
   terms: SearchTerms,
   readAhead = false,
   settled: Map<string, FolderSearch> | null = null,
+  left: ((path: string) => number | null) | null = null,
 ): Promise<((path: PathSpec) => Promise<boolean>) | null> {
   const [first] = dirs
   const vfs = ctx.vfs
@@ -1135,7 +1168,7 @@ export async function ruledOut(
         found.has(key.toLowerCase()) ||
         !indexCovers(PathSpec.fromStrPath(virtual), key, named, covered, leftOut)
       )
-    })
+    }, left)
   }
   return async (path) => {
     if (linked(links, path.virtual)) return false
@@ -1281,6 +1314,7 @@ class SearchWalk {
       enters: hidden
         ? null
         : (virtual) => !virtual.slice(virtual.lastIndexOf('/') + 1).startsWith('.'),
+      byName: 'sort' in f && f.sort === 'path' && !f.sortReverse,
       signal,
     })
     return this.reads
@@ -1765,7 +1799,7 @@ async function searchInputs(
     ctx.chargeWalkRead,
     walk.charged,
   )
-  const { walked: stream, indexed: indexedRead, charge, waiting, awaits } = walk.capped
+  const { walked: stream, indexed: indexedRead, charge, waiting, awaits, left } = walk.capped
   const grouped = lookup === 'grouped'
   const containing = files.answers('files_containing')
   const narrows = containing || crossesMounts(ctx)
@@ -1914,6 +1948,7 @@ async function searchInputs(
               pruneScopes,
               redirected,
               pageFiles,
+              endsAt: early && root !== undefined ? pageEnds(f, root) : undefined,
               // Folder by folder, the walk's answer and the one before or after it
               // are held at once.
               sharing: Math.min(dirs.length, 2),
@@ -2025,7 +2060,7 @@ async function searchInputs(
     const missedScopes = scopes.filter((d) => !batches.has(d.virtual) && !settled.has(d.virtual))
     const misses =
       narrows && fallback !== null
-        ? await ruledOut(files, ctx, missedScopes, named, fallback, readsAll, settled)
+        ? await ruledOut(files, ctx, missedScopes, named, fallback, readsAll, settled, left)
         : null
 
     if (
@@ -2097,6 +2132,8 @@ async function searchInputs(
 
     const batchFor = (path: PathSpec): FileBatch | undefined =>
       scopesByDepth.find(([prefix]) => path.virtual.startsWith(prefix))?.[1]
+    const covers = (path: PathSpec): boolean =>
+      indexCovers(path, mountKey(path.virtual, home), named, covered, leftOut)
 
     const next =
       batches.size > 0 && misses === null && !lines
@@ -2109,7 +2146,7 @@ async function searchInputs(
               const batch = batchFor(path)
               return (
                 batch?.paths.has(path.virtual) === false &&
-                indexCovers(path, mountKey(path.virtual, home), named, covered, leftOut) &&
+                covers(path) &&
                 batch.candidatesCurrent(path)
               )
             },
@@ -2150,9 +2187,8 @@ async function searchInputs(
           const ahead = charge(path, batch)
           return await batch.read(path, ahead, takeOnce)
         }
-        const key = mountKey(path.virtual, home)
         if (
-          indexCovers(path, key, named, covered, leftOut) &&
+          covers(path) &&
           batch.candidatesCurrent(path) &&
           !(await files.isWarm(path)) &&
           batch.candidatesCurrent(path)
@@ -2161,8 +2197,11 @@ async function searchInputs(
         return null
       }
       if (misses !== null && (await misses(path))) return new Uint8Array(0)
-      if (!lines || fallback === null || (await files.isWarm(path))) return null
-      charge(path, null)
+      // A file the index covers and does not rule out is one it names.
+      const indexed = misses !== null && covers(path)
+      if (!lines || fallback === null || (await files.isWarm(path)))
+        return indexed ? indexedRead(path) : null
+      charge(path, null, indexed)
       return candidateLines(files, path, fallback, dropsMark)
     }
     return inputs(candidateReads(stream, narrowed), {

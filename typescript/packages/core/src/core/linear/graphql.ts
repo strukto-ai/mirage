@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { CommandAnswers } from '../../accessor/responses.ts'
 import { apiRequest } from '../api/client.ts'
 import { errorBody } from '../api/errors.ts'
 import type { LinearConfig } from './config.ts'
@@ -19,6 +20,8 @@ import { LinearApiError } from './errors.ts'
 
 export interface LinearTransport {
   graphql(query: string, variables?: Record<string, unknown>): Promise<Record<string, unknown>>
+  /** What the running command has already asked, for a mount's client. */
+  readonly answers?: CommandAnswers
 }
 
 interface GraphQLResponse {
@@ -37,6 +40,7 @@ function errorOf(response: Response, text: string): LinearApiError {
 }
 
 export class HttpLinearTransport implements LinearTransport {
+  readonly answers = new CommandAnswers()
   // Read on each call, so a client built before the host wraps fetch still
   // sends through the wrapper that judges its network rule and policies.
   protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
@@ -54,13 +58,19 @@ export class HttpLinearTransport implements LinearTransport {
     query: string,
     variables: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> {
-    const data = ((await apiRequest('POST', this.baseUrl, {
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-      headers: { Authorization: this.apiKey, 'Content-Type': 'application/json' },
-      json: { query, variables },
-      errorOf: errorOf,
-    })) ?? {}) as GraphQLResponse
+    const json = { query, variables }
+    const send = (read: 'json' | 'text') =>
+      apiRequest('POST', this.baseUrl, {
+        fetchFn: this.fetch,
+        timeout: this.timeout,
+        headers: { Authorization: this.apiKey, 'Content-Type': 'application/json' },
+        json,
+        read,
+        errorOf: errorOf,
+      })
+    const data = ((/\bmutation\b/.test(query)
+      ? await send('json')
+      : await this.answers.ask(json, send)) ?? {}) as GraphQLResponse
     const errors = data.errors ?? []
     if (errors.length > 0) {
       throw new LinearApiError(errorMessage(errors) ?? 'Linear API error', errors)

@@ -1796,10 +1796,12 @@ async def test_a_search_asks_for_each_folder_when_it_gets_there(line):
     assert db.most_open == 1
 
 
-async def _two_folders(monkeypatch, command, on_first_hit, on_second_ask=None):
-    """Search two folders of one file each. ``on_first_hit`` runs once the
-    first file is read, with an event set when the index is asked for the
-    second folder."""
+async def _two_folders(
+    monkeypatch, command, on_hit, on_second_ask=None, first=(b"needle\n",)
+):
+    """Search two folders, the first of the files given, the second of one.
+    ``on_hit`` runs once the first folder's last file is read, with an event
+    set when the index is asked for the second folder."""
     db = FoldersRAM()
     ws = Workspace({"/db": db}, mode=MountMode.WRITE)
     asked = asyncio.Event()
@@ -1813,20 +1815,18 @@ async def _two_folders(monkeypatch, command, on_first_hit, on_second_ask=None):
     db.on_ask = note
     mount = ws.registry.mount_for("/db")
     observe = mount.observe_batch_hit
-    hit = False
 
     async def observed(path):
-        nonlocal hit
         await observe(path)
-        if not hit:
-            hit = True
-            await on_first_hit(ws, asked)
+        if path.virtual == f"/db/a/{len(first)}":
+            await on_hit(ws, asked)
 
     monkeypatch.setattr(mount, "observe_batch_hit", observed)
     try:
         await ws.shell("mkdir -p /db/a /db/b")
-        for name in ("a/1", "b/2"):
-            db._store.files[f"/{name}"] = b"needle\n"
+        for at, content in enumerate(first, 1):
+            db._store.files[f"/a/{at}"] = content
+        db._store.files["/b/2"] = b"needle\n"
         result = await ws.shell(f"{command} needle /db/a /db/b")
         return db, result
     finally:
@@ -1851,21 +1851,38 @@ async def test_a_search_asks_for_the_next_folder_while_it_ends_one(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("command", ["grep -rq", "rg -q"])
+@pytest.mark.parametrize("command", ["grep -rqw", "rg -qw"])
 async def test_a_search_closes_a_folder_asked_early_it_never_reaches(
     command, monkeypatch
 ):
-    async def on_first_hit(ws, asked):
+    async def on_hit(ws, asked):
         await asked.wait()
 
     async def on_second_ask():
         # Only the search that asked can end this, as it closes.
         await asyncio.Event().wait()
 
+    # The third page, two files at most, ends the first folder's answer.
     db, result = await _two_folders(
-        monkeypatch, command, on_first_hit, on_second_ask
+        monkeypatch,
+        command,
+        on_hit,
+        on_second_ask,
+        first=(b"needlework\n", b"needlework\n", b"needle\n"),
     )
     assert (result.exit_code, db.asked, db.open) == (0, ["/db/a", "/db/b"], 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["grep -rq", "rg -q"])
+async def test_a_quiet_search_asks_for_no_folder_past_its_match(
+    command, monkeypatch
+):
+    async def on_hit(ws, asked):
+        pass
+
+    db, result = await _two_folders(monkeypatch, command, on_hit)
+    assert (result.exit_code, db.asked, db.open) == (0, ["/db/a"], 0)
 
 
 @pytest.mark.asyncio

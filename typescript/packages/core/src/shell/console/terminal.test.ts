@@ -14,12 +14,12 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { CHUNK_SIZE } from '../../io/cooperative.ts'
-import { MemoryExhausted } from '../../io/errors.ts'
+import { MemoryExhausted, PipeClosed } from '../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import { TRACE_CONTENT_MAX_BYTES_ENV } from '../../observe/constants.ts'
 import { concat } from '../../utils/bytes.ts'
 import { Recorder } from '../descriptors.ts'
-import { Channel, JobConsole, Tee, Terminal } from './index.ts'
+import { Capture, Channel, JobConsole, Tee, Terminal } from './index.ts'
 
 const enc = (text: string): Uint8Array => new TextEncoder().encode(text)
 
@@ -280,4 +280,19 @@ describe('Tee', () => {
     expect(new TextDecoder().decode(await console_.snapshot(Channel.STDOUT))).toBe('x')
     expect(new TextDecoder().decode(await copy.snapshot(Channel.STDOUT))).toBe('x')
   })
+})
+
+it('keeps only what was said of a capture past its limit', async () => {
+  let ended = 0
+  const capture = new Capture(4, () => {
+    ended += 1
+  })
+  // A newline counts once something follows it, and a NUL byte never.
+  for (const chunk of ['ab\n\0', 'c', '\n\n']) await capture.emit(Channel.STDOUT, enc(chunk))
+  expect(capture.over).toBe(false)
+  for (const chunk of ['d', 'd'])
+    await expect(capture.emit(Channel.STDOUT, enc(chunk))).rejects.toBeInstanceOf(PipeClosed)
+  await capture.emit(Channel.STDERR, enc('why\n'))
+  expect([capture.over, ended]).toEqual([true, 1])
+  expect(capture.take()).toEqual([new Uint8Array(), enc('why\n')])
 })

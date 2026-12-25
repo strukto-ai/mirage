@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Accessor } from './base.ts'
+import { CommandAnswers, type ResponseCache } from './responses.ts'
 import type { AirtableConfig } from '../core/airtable/config.ts'
 import { RateLimiter } from '../core/api/rate_limit.ts'
 import type { Clock } from '../utils/clock.ts'
@@ -28,6 +29,7 @@ export class AirtableAccessor extends Accessor {
   readonly maxReadRecords: number
   readonly limiter: RateLimiter
   readonly fetchFn: typeof fetch | undefined
+  readonly answers = new CommandAnswers()
 
   constructor(config: AirtableConfig, options: { fetchFn?: typeof fetch } = {}) {
     super()
@@ -37,6 +39,10 @@ export class AirtableAccessor extends Accessor {
     this.maxReadRecords = config.maxReadRecords ?? 10_000
     this.limiter = new RateLimiter(config.requestsPerSecond ?? 5)
     this.fetchFn = options.fetchFn
+  }
+
+  override caches(): readonly ResponseCache<unknown, unknown>[] {
+    return [this.answers]
   }
 
   /**

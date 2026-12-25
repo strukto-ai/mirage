@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { TokenAccessor } from './base.ts'
+import { KeyLock } from '../cache/lock.ts'
+import type { CommandKey } from '../context/session_context.ts'
 import type { DropboxTokenManager } from '../core/dropbox/client.ts'
 import { normalizeRootPath } from '../utils/key_prefix.ts'
 
@@ -29,11 +31,10 @@ export function normalizeDropboxRootPath(value: string | undefined): string {
 export class DropboxAccessor extends TokenAccessor {
   override readonly tokenManager: DropboxTokenManager
   readonly rootPath: string
-  /**
-   * The folders the latest command found spelled exactly, by its start stamp,
-   * which its later path checks do not ask about again (`checkPath`).
-   */
-  proven: { started: number; folders: Set<string> } | null = null
+  /** The folders each running command has found spelled exactly. */
+  readonly proven = new WeakMap<CommandKey, Set<string>>()
+  /** The lock a command's reads share one question about a folder under. */
+  readonly checks = new KeyLock()
 
   constructor(opts: { tokenManager: DropboxTokenManager; rootPath?: string }) {
     super()

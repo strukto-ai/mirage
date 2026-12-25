@@ -17,9 +17,9 @@ import asyncio
 import pytest
 
 from mirage.io.cooperative import CHUNK_SIZE
-from mirage.io.errors import MemoryExhausted
+from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.memory import MemoryBudget, run_with_memory
-from mirage.shell.console import Channel, JobConsole, Tee, Terminal
+from mirage.shell.console import Capture, Channel, JobConsole, Tee, Terminal
 from mirage.shell.descriptors import Recorder
 
 
@@ -289,3 +289,19 @@ async def test_a_terminal_counts_nothing_it_hands_to_its_reader():
 
     await run_with_memory(MemoryBudget(8, lambda: 0), write())
     assert tty.held == 0
+
+
+@pytest.mark.asyncio
+async def test_a_capture_past_its_limit_keeps_only_what_was_said():
+    ended: list[bool] = []
+    capture = Capture(4, lambda: ended.append(True))
+    # A newline counts once something follows it, and a NUL byte never.
+    for chunk in (b"ab\n\0", b"c", b"\n\n"):
+        await capture.emit(Channel.STDOUT, chunk)
+    assert not capture.over
+    for _ in range(2):
+        with pytest.raises(PipeClosed):
+            await capture.emit(Channel.STDOUT, b"d")
+    await capture.emit(Channel.STDERR, b"why\n")
+    assert (capture.over, ended) == (True, [True])
+    assert capture.take() == (b"", b"why\n")

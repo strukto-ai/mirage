@@ -113,6 +113,27 @@ def test_a_change_since_the_count_reaches_the_file_it_overlaps(
     assert changes.reached_since(count, ["/data/f"]) is reached
 
 
+@pytest.mark.parametrize("age", [0, 1])
+@pytest.mark.parametrize(
+    "changed,reached",
+    [
+        ("/", True),
+        ("/data", True),
+        ("/data/d/", True),
+        ("/data/d/f", False),
+        ("/data/dd", False),
+    ],
+)
+def test_a_change_at_or_above_a_path_is_told_from_one_below_it(
+    changed, reached, age
+):
+    clock = ManualClock()
+    changes = RecentChanges(clock, 1)
+    changes.note(changed)
+    clock.advance(age)
+    assert changes.reached_since(0, ["/data/d"], above=True) is reached
+
+
 def test_a_change_before_the_count_reaches_nothing_read_after_it():
     changes = RecentChanges(ManualClock(), 1)
     changes.note("/data/f")

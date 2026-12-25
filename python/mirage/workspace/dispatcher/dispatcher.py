@@ -1258,6 +1258,8 @@ class _Call:
             writer hold, so no write to the path lands between the two.
         reuse_probe (bool): a size check may use this command's live
             fingerprinted stat under the same writer hold.
+        reuse_listing (bool): a size check may take the size from a
+            listing this command fetched itself, as a ``fresh`` mount does.
         walked (PathSpec | None): the path before a link at its final
             name was followed, the one a listing's names are spelled
             under; None when nothing was followed.
@@ -1301,6 +1303,7 @@ class _Call:
     warm: bool = False
     fresh: bool = False
     reuse_probe: bool = False
+    reuse_listing: bool = False
     walked: PathSpec | None = None
     read_records: list[OpRecord] = dataclasses.field(default_factory=list)
     seat: WriteSeat | None = None
@@ -2054,6 +2057,9 @@ class Dispatcher:
         reuse_probe = (
             name == "stat" and kwargs.pop("reuse_probe", False) is True
         )
+        reuse_listing = (
+            name == "stat" and kwargs.pop("reuse_listing", False) is True
+        )
         metadata = kwargs.pop(WALK_METADATA_FIELDS, None)
         depth = kwargs.pop(WALK_REMAINING_DEPTH, None)
         if name == "readdir" and "options" in kwargs:
@@ -2118,6 +2124,7 @@ class Dispatcher:
         call.warm = warm
         call.fresh = fresh
         call.reuse_probe = fresh and reuse_probe
+        call.reuse_listing = fresh and reuse_listing
         call.seat = seat if name == "write" else None
         if (
             listing
@@ -2598,8 +2605,6 @@ class Dispatcher:
         # A versioned driver may be changed outside workspace operations.
         version = mount.vfs.listing_stat_version if explicit else None
         changes = self._namespace.registry.changes
-        count = changes.count
-        links = self._namespace.symlink_targets()
         policies = self._namespace.registry.policies
 
         def covering() -> bool:
@@ -2621,11 +2626,49 @@ class Dispatcher:
         collector = call.kwargs.get("search_budget")
         if isinstance(collector, BatchCollector) and not covering():
             collector.page_files = None
-        result = await collect()
+
+        def let_go() -> None:
+            if isinstance(collector, BatchCollector):
+                collector.let_go()
+
+        async def ask() -> tuple[
+            _SearchAnswer, list[Any] | SearchCursor | None
+        ]:
+            answer = _SearchAnswer(
+                call,
+                mount,
+                explicit,
+                scope,
+                prefix,
+                version,
+                changes.count,
+                self._namespace.symlink_targets(),
+                covering,
+                policy_generation,
+                let_go,
+            )
+            result = await collect()
+            if (
+                result is None
+                or isinstance(result, list)
+                or not isinstance(collector, BatchCollector)
+            ):
+                return answer, cast("list[Any] | None", result)
+            collector.cursor = SearchCursor(
+                result, functools.partial(self._held_batch, answer)
+            )
+            await collector.cursor.turn()
+            return answer, collector.cursor
+
+        answer, result = await ask()
+        # A change below the scope leaves a paged answer, a snapshot, what it
+        # was. One at the scope or above it, a cache drop, leaves nothing the
+        # answer holds fit to read.
+        paged = isinstance(result, SearchCursor)
         if (
-            isinstance(result, list)
+            result is not None
             and not explicit
-            and changes.reached_since(count, (scope,))
+            and changes.reached_since(answer.count, (scope,), above=paged)
             and policies.generation == policy_generation
             and current_caller().visibility is call.vis
             and not mount.retiring
@@ -2637,48 +2680,20 @@ class Dispatcher:
                 "post_vfs", _session_id(current_caller())
             )
         ):
-            # A change under the scope landed while the mount searched (a
-            # write, a cache drop), so the answer cannot prune the walk.
-            # Ask once more, which costs one search where the walk reads
-            # every file, as long as the search is still admitted as it
-            # was (no policy, hide or mount changed since) and no file
-            # policy applies to the session now, which a fresh search
-            # would have to answer to. A paged answer is a snapshot,
-            # which no write makes stale.
-            count = changes.count
-            links = self._namespace.symlink_targets()
-            result = await collect()
-        if result is None:
-            return None
-
-        def let_go() -> None:
-            if isinstance(collector, BatchCollector):
-                collector.let_go()
-
-        answer = _SearchAnswer(
-            call,
-            mount,
-            explicit,
-            scope,
-            prefix,
-            version,
-            count,
-            links,
-            covering,
-            policy_generation,
-            let_go,
-        )
-        if isinstance(collector, BatchCollector) and not isinstance(
-            result, list
-        ):
-            collector.cursor = SearchCursor(
-                result, functools.partial(self._held_batch, answer)
-            )
-            await collector.cursor.turn()
-            return collector.cursor
+            # The change landed while the mount searched, so the answer
+            # cannot stand in for the walk. Ask once more, which costs one
+            # search where the walk reads every file, as long as the search
+            # is still admitted as it was (no policy, hide or mount changed
+            # since) and no file policy applies to the session now, which a
+            # fresh search would have to answer to.
+            if isinstance(result, SearchCursor):
+                await result.aclose()
+            answer, result = await ask()
+        if result is None or isinstance(result, SearchCursor):
+            return result
         if self._namespace.try_mount_for(scope) is not mount:
             return None
-        return self._held_batch(answer, cast(list[Any], result))
+        return self._held_batch(answer, result)
 
     def _held_batch(
         self,
@@ -3201,6 +3216,14 @@ class Dispatcher:
             if name == "mkdir" and kwargs.get("parents")
             else []
         )
+        if (
+            call.reuse_listing
+            and mount.cache_manager is not None
+            and mount.cache_manager.listed_this_command(
+                parent(call.path.virtual)
+            )
+        ):
+            call.fresh = False
         registry = self._namespace.registry
         absence_snapshot = (
             (
@@ -4630,13 +4653,20 @@ class Dispatcher:
             active=filler is not None and not recording_active(),
             clock=self._namespace.clock,
         )
+        # A read past the file cache, a poll and a stat that checks a listing
+        # want what the service holds now, past what its client keeps too.
+        live = (
+            call.direct
+            or call.name == "follow"
+            or (call.fresh and not call.reuse_probe)
+        )
         direct = (
             bind_caller(
                 current_caller().changed(
                     {"listing_read": ListingRead(direct=True)}
                 )
             )
-            if call.direct
+            if live
             else None
         )
         try:

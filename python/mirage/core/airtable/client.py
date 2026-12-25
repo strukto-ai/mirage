@@ -16,7 +16,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
 from dataclasses import replace
 from functools import partial
-from typing import Any, TypedDict, TypeVar, Unpack
+from typing import Any, TypedDict, TypeVar, Unpack, cast
 from urllib.parse import quote, urlencode
 
 import aiohttp
@@ -30,7 +30,7 @@ from mirage.core.airtable.constants import (
 )
 from mirage.core.airtable.errors import AirtableAPIError, error_parts
 from mirage.core.airtable.normalize import as_row, as_rows
-from mirage.core.api.client import RetryPolicy, api_request
+from mirage.core.api.client import ReadMode, RetryPolicy, api_request
 from mirage.core.api.paginate import (
     PageShape,
     cursor_items,
@@ -97,20 +97,29 @@ async def _request(
     json_body: dict[str, Any] | None = None,
     retry: RetryPolicy = RETRY,
 ) -> Any:
-    await accessor.limiter.acquire(pace_key)
-    url = f"{accessor.config.base_url}{path}"
-    return await api_request(
-        method,
-        f"{url}?{query}" if query else url,
-        error_of=partial(_error_of, call=f"{method} {path}"),
-        headers={
-            "Authorization": f"Bearer {reveal_secret(accessor.config.token)}",
-        },
-        params=params,
-        json_body=json_body,
-        retry=retry,
-        session=accessor.pool,
-    )
+    async def send(read: ReadMode) -> Any:
+        await accessor.limiter.acquire(pace_key)
+        url = f"{accessor.config.base_url}{path}"
+        return await api_request(
+            method,
+            f"{url}?{query}" if query else url,
+            error_of=partial(_error_of, call=f"{method} {path}"),
+            headers={
+                "Authorization": (
+                    f"Bearer {reveal_secret(accessor.config.token)}"
+                ),
+            },
+            params=params,
+            json_body=json_body,
+            retry=retry,
+            read=read,
+            session=accessor.pool,
+        )
+
+    if method == "GET":
+        question: list[JsonValue] = [path, cast(JsonValue, params), query]
+        return await accessor.answers.ask(question, send)
+    return await send("json")
 
 
 async def _get(

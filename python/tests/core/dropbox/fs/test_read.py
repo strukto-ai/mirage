@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import errno
 import json
 from dataclasses import replace
@@ -19,6 +20,7 @@ from dataclasses import replace
 import pytest
 
 from mirage.cache.context import capture_read
+from mirage.cache.index.scope import command_scope
 from mirage.cache.types import WriteContext
 from mirage.context.session_context import (
     bind_caller,
@@ -37,6 +39,7 @@ from tests.fixtures.handed import call, entry_at
 NOTE = FileStat(name="note.txt", type=FileType.FILE)
 DOWNLOAD_ROUTE = "/2/files/download"
 LIST_ROUTE = "/2/files/list_folder"
+METADATA_ROUTE = "/2/files/get_metadata"
 DATA = b"0123456789"
 A = PathSpec(virtual="/a.txt", directory="/", vfs_path="a.txt")
 NOTE_PATH = PathSpec(virtual="/note.txt", directory="/", vfs_path="note.txt")
@@ -95,6 +98,60 @@ async def test_a_ranged_read_of_a_handed_row_carries_the_range(account):
     await account.run.record_requests("dropbox-api-arg", "range")
     await read(account.accessor(), NOTE_PATH, offset=1, size=2, entry=NOTE)
     assert await _downloads(account) == [("/note.txt", "bytes=1-2")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("listed,asked", [(False, 1), (True, 0)])
+async def test_a_commands_reads_ask_about_their_folder_once_at_most(
+    account, listed, asked
+):
+    # Their rows name the files, and a listing of the command names the
+    # folder too.
+    for name in "abc":
+        await account.put(f"/docs/{name}", name.encode())
+    accessor = account.accessor()
+    paths = [
+        PathSpec(
+            virtual=f"/docs/{name}", directory="/docs", vfs_path=f"docs/{name}"
+        )
+        for name in "abc"
+    ]
+    try:
+        async with command_scope():
+            if listed:
+                root = PathSpec(virtual="/", directory="/", vfs_path="")
+                await readdir(accessor, root)
+            await account.run.record_requests()
+            found = await asyncio.gather(
+                *(
+                    read(
+                        accessor,
+                        path,
+                        entry=replace(NOTE, name=path.virtual[-1]),
+                    )
+                    for path in paths
+                )
+            )
+    finally:
+        await accessor.close()
+    assert found == [b"a", b"b", b"c"]
+    metadata = await account.run.headers("POST", METADATA_ROUTE)
+    assert len(metadata) == asked
+
+
+@pytest.mark.asyncio
+async def test_a_row_reads_no_file_whose_name_is_in_another_case(account):
+    # Dropbox downloads "/Note.txt" for "/note.txt" and names it as stored.
+    await account.put("/Note.txt", b"hi!")
+    accessor = account.accessor()
+    try:
+        with pytest.raises(FileNotFoundError):
+            await read(accessor, NOTE_PATH, entry=NOTE)
+        with pytest.raises(FileNotFoundError):
+            async for _ in read_stream(accessor, NOTE_PATH, entry=NOTE):
+                pass
+    finally:
+        await accessor.close()
 
 
 # A window read with the version its reader sized the file by checks the

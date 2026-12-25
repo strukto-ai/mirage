@@ -94,13 +94,7 @@ describe('dropbox listing miss', () => {
   // not, and the miss asks once by path.
   it.each([
     ['cold', '', 'cat /dbx/missing', 1, ['get_metadata']],
-    [
-      'glob-in-this-command',
-      '',
-      'cat /dbx/f* /dbx/missing',
-      1,
-      ['list_folder', 'get_metadata', 'download'],
-    ],
+    ['glob-in-this-command', '', 'cat /dbx/f* /dbx/missing', 1, ['list_folder', 'download']],
     ['earlier-line', 'ls /dbx', 'cat /dbx/missing', 1, ['get_metadata']],
     [
       'bulk-create',
@@ -136,7 +130,6 @@ describe('dropbox listing miss', () => {
     expect(endpoints(await dbx.run.requests())).toEqual([
       'list_folder',
       'list_folder',
-      'get_metadata',
       'download',
       'get_metadata',
       'upload',

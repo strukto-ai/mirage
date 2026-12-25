@@ -83,10 +83,11 @@ it.each(['find', 'du', 'ls -R'])('keeps nested %s failure inside the line', asyn
     expect(DEC.decode(result.stdout)).toBe('before\nafter=1\n')
     expect(DEC.decode(result.stderr)).toBe('')
     const failed = await ws.shell(`${name} /`)
-    expect(DEC.decode(failed.stderr)).toBe(`${name.split(' ')[0] ?? ''}: remote failure\n`)
+    const said = listing ? "ls: cannot open directory '/bad'" : name
+    expect(DEC.decode(failed.stderr)).toBe(`${said}: remote failure\n`)
     expect(failed.exitCode).toBe(1)
-    // A mount's own find or du fails alone; the other mounts answer.
-    expect(DEC.decode(failed.stdout).includes('/good')).toBe(!listing)
+    // The mount fails alone; the other mounts answer.
+    expect(DEC.decode(failed.stdout)).toContain('/good')
   } finally {
     await ws.close()
   }

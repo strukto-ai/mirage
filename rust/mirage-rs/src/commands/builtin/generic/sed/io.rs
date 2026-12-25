@@ -6,8 +6,8 @@ use crate::descriptor;
 pub(super) use crate::request::Io;
 use crate::request::{Opening, Reply, Request, Unread, bytes};
 
-/// The failures of opening an input, which sed reports and reads on past;
-/// any other is a read error that stops it.
+/// The failures of opening an input, which sed reports and reads on past,
+/// as it does a store's own; any other is a read error that stops it.
 const OPEN_FAILURES: [&str; 6] = ["ENOENT", "EACCES", "EPERM", "EROFS", "ENOTDIR", "ELOOP"];
 
 /// A read the host could not serve, as its reply words it.
@@ -34,7 +34,7 @@ impl Failure {
 
     /// Whether the input never opened, which sed reads past.
     pub(super) fn unopened(&self) -> bool {
-        self.reply.names(&OPEN_FAILURES)
+        self.reply.store || self.reply.names(&OPEN_FAILURES)
     }
 
     pub(super) fn names(&self, conditions: &[&str]) -> bool {

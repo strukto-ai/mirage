@@ -467,7 +467,10 @@ def exact_cloud_paths(monkeypatch):
                 module, "check_item", AsyncMock(return_value=None)
             )
     for module in modules:
-        monkeypatch.setattr(module, "check_path", AsyncMock(return_value=None))
+        name = (
+            "check_folder" if hasattr(module, "check_folder") else "check_path"
+        )
+        monkeypatch.setattr(module, name, AsyncMock(return_value=None))
 
 
 @pytest.fixture

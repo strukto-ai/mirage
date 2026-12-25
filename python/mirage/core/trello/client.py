@@ -15,7 +15,7 @@
 from typing import Any
 
 from mirage.accessor.trello import TrelloAccessor
-from mirage.core.api.client import api_request
+from mirage.core.api.client import ReadMode, api_request
 from mirage.core.api.errors import ApiError
 from mirage.vfs.secrets import reveal_secret
 
@@ -37,18 +37,27 @@ async def _request(
         "token": reveal_secret(accessor.config.api_token),
         **(params or {}),
     }
+
     # The endpoint rides in the message the way TypeScript's
     # TrelloApiError carries it: an agent reading the failure needs to
     # know which call 404'd, not just that one did.
-    data: dict[str, Any] | list[Any] = await api_request(
-        method,
-        url,
-        error_of=lambda resp, text: TrelloAPIError(
-            f"Trello API error ({path}): HTTP {resp.status}: {text}",
-            status=resp.status,
-        ),
-        params=merged,
-        session=accessor.pool,
+    async def send(read: ReadMode) -> Any:
+        return await api_request(
+            method,
+            url,
+            error_of=lambda resp, text: TrelloAPIError(
+                f"Trello API error ({path}): HTTP {resp.status}: {text}",
+                status=resp.status,
+            ),
+            params=merged,
+            read=read,
+            session=accessor.pool,
+        )
+
+    data: dict[str, Any] | list[Any] = (
+        await accessor.answers.ask([path, params], send)
+        if method == "GET"
+        else await send("json")
     )
     return data
 

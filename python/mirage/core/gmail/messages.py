@@ -17,6 +17,7 @@ import quopri
 import re
 from typing import Any, NotRequired, TypedDict, cast
 
+from mirage.core.api.client import AskFn
 from mirage.core.google.client import (
     TokenManager,
     gmail_base,
@@ -62,6 +63,7 @@ async def list_message_page(
     label_id: str | None = None,
     query: str | None = None,
     max_results: int = 50,
+    ask: AskFn | None = None,
 ) -> tuple[list[GmailMessageStub], str | None]:
     """One page of message stubs for a label or query, and the next page's token.
 
@@ -73,6 +75,8 @@ async def list_message_page(
         label_id (str | None): Gmail label ID to filter by.
         query (str | None): Gmail search query.
         max_results (int): maximum number of results.
+        ask (AskFn | None): asks for a mount's running command, once a
+            question; None sends every time.
 
     Returns:
         tuple[list[dict], str | None]: stubs with "id" and "threadId", and
@@ -84,7 +88,7 @@ async def list_message_page(
     if query:
         params["q"] = query
     url = f"{gmail_base(token_manager)}/users/me/messages"
-    data = await google_get(token_manager, url, params=params)
+    data = await google_get(token_manager, url, params, ask)
     return data.get("messages", []), data.get("nextPageToken")
 
 
@@ -93,6 +97,7 @@ async def list_messages(
     label_id: str | None = None,
     query: str | None = None,
     max_results: int = 50,
+    ask: AskFn | None = None,
 ) -> list[GmailMessageStub]:
     """List message IDs for a label or query.
 
@@ -101,12 +106,14 @@ async def list_messages(
         label_id (str | None): Gmail label ID to filter by.
         query (str | None): Gmail search query.
         max_results (int): maximum number of results.
+        ask (AskFn | None): asks for a mount's running command, once a
+            question; None sends every time.
 
     Returns:
         list[dict]: list of message stubs with "id" and "threadId".
     """
     stubs, _ = await list_message_page(
-        token_manager, label_id, query, max_results
+        token_manager, label_id, query, max_results, ask
     )
     return stubs[:max_results]
 
@@ -114,12 +121,15 @@ async def list_messages(
 async def get_message_raw(
     token_manager: TokenManager,
     message_id: str,
+    ask: AskFn | None = None,
 ) -> GmailMessageRaw:
     """Get raw message JSON from API.
 
     Args:
         token_manager (TokenManager): manages OAuth2 tokens.
         message_id (str): Gmail message ID.
+        ask (AskFn | None): asks for a mount's running command, once a
+            question; None sends every time.
 
     Returns:
         dict: full message resource.
@@ -128,7 +138,7 @@ async def get_message_raw(
         f"{gmail_base(token_manager)}/users/me/messages"
         f"/{message_id}?format=full"
     )
-    return cast(GmailMessageRaw, await google_get(token_manager, url))
+    return cast(GmailMessageRaw, await google_get(token_manager, url, ask=ask))
 
 
 def _base64_url_decode_to_bytes(data: str) -> bytes:

@@ -93,6 +93,20 @@ def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
         if not stripped:
             return FileStat(name="/", type=FileType.DIRECTORY)
 
+        pinned = revision_for(virtual)
+        found = (
+            driver.found(accessor)
+            if driver.found is not None and pinned is None
+            else None
+        )
+        looked = None if found is None else found.look(stripped)
+        if looked is False:
+            raise enoent(virtual)
+        if looked:
+            return FileStat(
+                name=stripped.rsplit("/", 1)[-1], type=FileType.DIRECTORY
+            )
+
         kpfx = driver.key_prefix_of(accessor)
         key = kp.apply(kpfx, path)
         refused: PermissionError | None = None
@@ -101,7 +115,6 @@ def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
             # hints a directory (trailing slash), so a coexisting object
             # of the same name does not shadow the prefix.
             if not hints_directory:
-                pinned = revision_for(virtual)
                 try:
                     if pinned is not None and driver.head_revision is not None:
                         meta = await driver.head_revision(conn, key, pinned)
@@ -118,6 +131,8 @@ def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
             # it.
             pfx = key.rstrip("/") + "/" if key else ""
             if await proves_directory(driver, conn, pfx, path_spec):
+                if found is not None and not hints_directory:
+                    found.note(stripped, True)
                 return FileStat(
                     name=path.rstrip("/").rsplit("/", 1)[-1] or "/",
                     type=FileType.DIRECTORY,
@@ -125,6 +140,8 @@ def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
 
         if refused is not None:
             raise eacces(path_spec) from refused
+        if found is not None and not hints_directory:
+            found.note(stripped, False)
         raise enoent(virtual)
 
     return stat

@@ -21,7 +21,7 @@ from mirage.core.dropbox.api import get_metadata, list_folder
 from mirage.core.dropbox.client import DropboxApiError
 from mirage.core.dropbox.constants import CONTENT_HASH
 from mirage.core.dropbox.fingerprint import token_of
-from mirage.core.dropbox.paths import check_path
+from mirage.core.dropbox.paths import check_folder, prove_folders
 from mirage.errors.fs import listing_error
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 from mirage.utils.filetype import content_type_for_path
@@ -96,7 +96,7 @@ async def readdir(
         path_spec (PathSpec): the folder.
         limit (int | None): the most entries a walk can still keep.
     """
-    await check_path(
+    await check_folder(
         accessor, path_spec.dir if path_spec.pattern else path_spec
     )
     path = (path_spec.dir if path_spec.pattern else path_spec).mount_path
@@ -124,6 +124,14 @@ async def readdir(
             ) from exc
         raise
     rows = [stat_from_entry(f) for f in files]
+    prove_folders(
+        accessor,
+        (
+            f"{dropbox_path}/{row.name}"
+            for row in rows
+            if row.type is FileType.DIRECTORY
+        ),
+    )
     rows.sort(key=lambda row: row.name)
     if limit is not None and len(files) >= limit:
         return DirListing(rows, partial=True)
@@ -145,7 +153,7 @@ async def read_tree(
         accessor (DropboxAccessor): backend handle.
         path (PathSpec): the folder.
     """
-    await check_path(accessor, path)
+    await check_folder(accessor, path)
     folder = dropbox_path_from_key(
         accessor.root_path, path.mount_path.strip("/")
     )
@@ -171,4 +179,12 @@ async def read_tree(
         rel = f"{above}/{entry['name']}" if above else str(entry["name"])
         places[lower] = rel
         found[rel] = stat_from_entry(entry)
+    prove_folders(
+        accessor,
+        (
+            f"{folder}/{rel}"
+            for rel, row in found.items()
+            if row.type is FileType.DIRECTORY
+        ),
+    )
     return found

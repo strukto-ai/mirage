@@ -85,6 +85,19 @@ as the condition it maps to, or in the service's own words after the command's
 name. An [account CLI](/home/setup/clis) such as `gh` or `ntn` reports
 a service error the way the real CLI does, with its wording and exit status.
 
+A command that reads several mounts reports a service that failed and goes on
+with the other mounts:
+
+```text
+$ grep -r invoice /linear /notes
+grep: /linear: the service is down
+/notes/todo.md:send the invoice
+```
+
+It exits as it would for a missing file, `2` here. On one mount, a command ends
+at its service's first failure. A command that writes, such as `cp` or `tar`,
+ends there too.
+
 In code, every backend's service error extends `ApiError` (`mirage.core.api.errors`,
 `@struktoai/mirage-core/core/api/errors`): the service's message and `status`, the
 HTTP status or null. A service's own error code stays on its subclass, since `code`

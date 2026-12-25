@@ -818,17 +818,48 @@ async def _relisted_gone(manager: CacheManager, index) -> None:
 )
 async def test_every_cache_drop_in_the_command_retires_its_probed_stats(drop):
     cache, index = _stores()
-    manager = CacheManager(cache, index, "/data/", True, on_gone=_ignore_gone)
+    told: list[str | None] = []
+    manager = CacheManager(
+        cache,
+        index,
+        "/data/",
+        True,
+        on_gone=_ignore_gone,
+        forget=lambda path, kind: told.append(path),
+    )
     path = PathSpec.from_str_path("/data/arch/h.txt")
     async with command_scope():
         manager.note_probed(path, _probed())
         assert manager.probed_stat(path) is not None
         await drop(manager, index)
         assert manager.probed_stat(path) is None
+        # What the mount's client keeps goes with them.
+        assert told
 
 
 async def _ignore_gone(_gone) -> None:
     return None
+
+
+@pytest.mark.asyncio
+async def test_a_change_names_its_path_to_what_the_client_keeps():
+    cache, index = _stores()
+    told: list[tuple[str | None, FileChangeKind]] = []
+    manager = CacheManager(
+        cache,
+        index,
+        "/data/",
+        True,
+        forget=lambda path, kind: told.append((path, kind)),
+    )
+    await _write(manager, index)
+    await _remove(manager, index)
+    await manager.drop()
+    assert told == [
+        ("elsewhere", FileChangeKind.UPDATE),
+        ("elsewhere", FileChangeKind.DELETE),
+        (None, FileChangeKind.UNKNOWN),
+    ]
 
 
 @pytest.mark.asyncio

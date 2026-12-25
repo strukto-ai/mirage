@@ -23,6 +23,7 @@ import pytest
 
 from mirage import Workspace
 from mirage.cache.file.config import CacheConfig
+from mirage.cache.index.scope import command_scope
 from mirage.commands.config import command
 from mirage.commands.spec.types import CommandSpec
 from mirage.context import reset_caller, set_current_session
@@ -37,6 +38,7 @@ from mirage.policy import (
     VfsResultContext,
 )
 from mirage.types import (
+    FileStat,
     FileType,
     HiddenPaths,
     MountMode,
@@ -337,6 +339,35 @@ class TestFreshStat:
                 assert (await ws.vfs.stat("/data/f.txt")).size == 6
         finally:
             await other.close()
+            await ws.close()
+
+    @pytest.mark.asyncio
+    async def test_a_fresh_stat_serves_the_rest_of_its_command(self):
+        class Asked(RAMVFS):
+            index_ttl = 600
+            stats = 0
+
+            async def stat(self, path):
+                self.stats += 1
+                return await super().stat(path)
+
+        vfs = Asked()
+        ws = Workspace({"/data": vfs}, mode=MountMode.WRITE)
+        try:
+            await ws.vfs.write("/data/f.txt", b"grown\n")
+            listed = FileStat(name="f.txt", type=FileType.FILE, size=3)
+            await ws.mount("/data").index.set_dir(
+                "/data",
+                [("f.txt", listed)],
+                datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+            path = PathSpec.from_str_path("/data/f.txt")
+            async with command_scope():
+                row, _ = await ws.dispatch("stat", path, fresh=True)
+                vfs.stats = 0
+                again, _ = await ws.dispatch("stat", path)
+            assert (row.size, again, vfs.stats) == (6, row, 0)
+        finally:
             await ws.close()
 
     @pytest.mark.asyncio

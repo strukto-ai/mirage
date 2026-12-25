@@ -17,12 +17,14 @@ import errno
 
 import pytest
 
+from mirage.cache.index.scope import command_scope
 from mirage.core.object_store.fs.stat import make_stat
-from mirage.types import FileType
+from mirage.types import FileStat, FileType
 from tests.core.object_store.conftest import (
     MODIFIED,
     FakeStore,
     make_driver,
+    make_remembering_driver,
     spec,
 )
 
@@ -36,6 +38,34 @@ def test_stat_maps_the_driver_meta_onto_filestat(accessor):
     assert st.fingerprint == "fp-a.txt"
     assert st.revision == "rev-a.txt"
     assert st.extra == {"etag": "fp-a.txt"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path,asked",
+    [
+        # A folder, or a name nothing stands at, is looked at once.
+        ("/dir", ["dir", "dir/"]),
+        ("/none", ["none", "none/"]),
+        # A file is what a stat is asked for most: its row must be live.
+        ("/a.txt", ["a.txt", "a.txt"]),
+    ],
+)
+async def test_a_command_stats_one_path_twice(accessor, path, asked):
+    driver, seen = make_remembering_driver(
+        FakeStore({"a.txt": b"hi", "dir/f": b"x"})
+    )
+    stat = make_stat(driver)
+
+    async def answer() -> FileStat | None:
+        try:
+            return await stat(accessor, spec(path))
+        except FileNotFoundError:
+            return None
+
+    async with command_scope():
+        assert await answer() == await answer()
+    assert seen == asked
 
 
 def test_stat_root_is_a_directory_without_connecting(accessor):

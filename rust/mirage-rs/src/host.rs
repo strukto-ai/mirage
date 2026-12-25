@@ -8,7 +8,8 @@ use serde_json::{Value as Json, json};
 
 use crate::Stream;
 
-/// A read that fails: after `after` bytes, with `errno` and its words.
+/// A read that fails: after `after` bytes, with `errno` and its words. One
+/// with no `errno` is the store's own.
 #[derive(Clone)]
 pub(crate) struct Fault {
     pub(crate) after: usize,
@@ -75,6 +76,9 @@ fn text(value: &Json) -> String {
 }
 
 fn failure(errno: &str, text: &str) -> Json {
+    if errno.is_empty() {
+        return json!({"error": text, "store": true});
+    }
     json!({"error": text, "errno": errno})
 }
 

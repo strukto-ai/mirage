@@ -12,12 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
 from typing import Any, TypedDict
 
 import aiohttp
 
 from mirage.accessor.linear import LinearAccessor
-from mirage.core.api.client import api_request
+from mirage.core.api.client import ReadMode, api_request
 from mirage.core.api.errors import error_body
 from mirage.core.linear.errors import LinearAPIError
 from mirage.vfs.secrets import reveal_secret
@@ -43,16 +44,25 @@ async def graphql_request(
         "query": query,
         "variables": variables or {},
     }
-    data: GraphQLResponse = await api_request(
-        "POST",
-        accessor.config.base_url,
-        error_of=_error_of,
-        headers={
-            "Authorization": reveal_secret(accessor.config.api_key),
-            "Content-Type": "application/json",
-        },
-        json_body=payload,
-        session=accessor.pool,
+
+    async def send(read: ReadMode) -> Any:
+        return await api_request(
+            "POST",
+            accessor.config.base_url,
+            error_of=_error_of,
+            headers={
+                "Authorization": reveal_secret(accessor.config.api_key),
+                "Content-Type": "application/json",
+            },
+            json_body=payload,
+            read=read,
+            session=accessor.pool,
+        )
+
+    data: GraphQLResponse = (
+        await send("json")
+        if re.search(r"\bmutation\b", query)
+        else await accessor.answers.ask(payload, send)
     )
     # GraphQL reports failures in-band: a 200 whose body carries an
     # errors array is still a failed call.

@@ -280,6 +280,62 @@ export class Terminal extends JobConsole {
   }
 }
 
+/**
+ * What a command substitution writes, kept for its value.
+ *
+ * A value that goes whole into a variable may hold `limit` bytes, null for no
+ * limit. Past them the variable would refuse it, so nothing more is kept: `full`
+ * ends the substitution, as bash's ends once bash fails to allocate its value,
+ * and what writes on finds its reader gone.
+ */
+export class Capture extends Terminal {
+  /** Whether the value passed `limit`. */
+  over = false
+  // The value so far: the output less its NUL bytes and the newlines it ends
+  // in, which count once anything follows them.
+  private size = 0
+  private newlines = 0
+
+  constructor(
+    readonly limit: number | null = null,
+    private readonly full: () => void = () => undefined,
+  ) {
+    super()
+  }
+
+  override async put(channel: Channel, data: Uint8Array, job: boolean): Promise<void> {
+    if (channel === Channel.STDOUT && this.limit !== null) {
+      if (!this.over && this.grown(data) > this.limit) {
+        this.over = true
+        this.chunks = this.chunks.filter(([c]) => c !== Channel.STDOUT)
+        this.held = this.chunks.reduce((size, [, kept]) => size + kept.byteLength, 0)
+        this.full()
+      }
+      if (this.over) throw new PipeClosed()
+    }
+    await super.put(channel, data, job)
+  }
+
+  /** The value's size with `data` at its end. */
+  private grown(data: Uint8Array): number {
+    let end = data.byteLength
+    let newlines = 0
+    for (; end > 0; end -= 1) {
+      const byte = data[end - 1]
+      if (byte === 0x0a /* \n */) newlines += 1
+      else if (byte !== 0) break
+    }
+    if (end > 0) {
+      this.size += this.newlines + end
+      for (let at = data.indexOf(0); at !== -1 && at < end; at = data.indexOf(0, at + 1))
+        this.size -= 1
+      this.newlines = 0
+    }
+    this.newlines += newlines
+    return this.size
+  }
+}
+
 /** Where the background jobs write on a terminal. */
 export class JobSide extends JobConsole {
   constructor(readonly terminal: Terminal) {

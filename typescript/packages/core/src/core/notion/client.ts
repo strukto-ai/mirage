@@ -16,6 +16,7 @@ import type { Client, OAuthClientProvider } from '@modelcontextprotocol/client'
 import type { JsonObject } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { asObject, isRecord, pickString, stringOf } from '../../utils/records.ts'
+import { CommandAnswers } from '../../accessor/responses.ts'
 import { apiRequest, type RetryPolicy } from '../api/client.ts'
 import { ApiError, errorBody } from '../api/errors.ts'
 import type { NotionConfig } from './config.ts'
@@ -32,6 +33,8 @@ const RATE_LIMIT_RETRY: RetryPolicy = {
 
 export interface NotionTransport {
   callTool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>>
+  /** What the running command has already asked, for a mount's client. */
+  readonly answers?: CommandAnswers
 }
 
 export class NotionMCPError extends Error {
@@ -233,6 +236,7 @@ function restCallFor(name: string, args: Record<string, unknown>): RestCall {
 }
 
 export class HttpNotionTransport implements NotionTransport {
+  readonly answers = new CommandAnswers()
   // Read on each call, so a client built before the host wraps fetch still
   // sends through the wrapper that judges its network rule and policies.
   protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
@@ -261,24 +265,33 @@ export class HttpNotionTransport implements NotionTransport {
     // GET and DELETE carry no body: the only route DELETE exists on is
     // /v1/blocks/{id}, whose whole payload is the id in the path.
     const withBody = call.method !== 'GET' && call.method !== 'DELETE'
-    const data = await apiRequest(call.method, `${this.baseUrl}${call.path}`, {
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-      headers: {
-        Authorization: `Bearer ${this.apiKey}`,
-        'Notion-Version': this.apiVersion,
-        ...(call.form === undefined ? { 'Content-Type': 'application/json' } : {}),
-        ...(call.headers ?? {}),
-      },
-      params,
-      ...(call.form !== undefined
-        ? { body: call.form }
-        : withBody
-          ? { json: call.body ?? {} }
-          : {}),
-      errorOf: errorOf,
-      retry: RATE_LIMIT_RETRY,
-    })
+    const send = (read: 'json' | 'text') =>
+      apiRequest(call.method, `${this.baseUrl}${call.path}`, {
+        fetchFn: this.fetch,
+        timeout: this.timeout,
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Notion-Version': this.apiVersion,
+          ...(call.form === undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(call.headers ?? {}),
+        },
+        params,
+        ...(call.form !== undefined
+          ? { body: call.form }
+          : withBody
+            ? { json: call.body ?? {} }
+            : {}),
+        read,
+        errorOf: errorOf,
+        retry: RATE_LIMIT_RETRY,
+      })
+    // A search and a data source's query are reads sent as a POST.
+    const asks =
+      call.method === 'GET' ||
+      (call.method === 'POST' && (call.path === '/search' || call.path.endsWith('/query')))
+    const data = asks
+      ? await this.answers.ask([call.method, call.path, params, call.body], send)
+      : await send('json')
     return (data ?? {}) as Record<string, unknown>
   }
 

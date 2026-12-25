@@ -24,7 +24,7 @@ import { refusalsDenied } from '../client.ts'
 import { channelEntry, guildEntry, historyEntry, memberEntry, snowflakeToDate } from '../entry.ts'
 import { fileBlobName, isListed } from '../files.ts'
 import { listGuilds } from '../guilds.ts'
-import { listedMessagesForDay } from '../history.ts'
+import { listMessagesForDay } from '../history.ts'
 import { listMembers } from '../members.ts'
 import { jsonlBytes } from '../../render/json.ts'
 import { detectScope } from '../scope.ts'
@@ -122,7 +122,7 @@ async function dayListing(
   channelId: string,
   dateStr: string,
 ): Promise<DirListing> {
-  const messages = await listedMessagesForDay(accessor, channelId, dateStr)
+  const messages = await listMessagesForDay(accessor, channelId, dateStr)
   // The day's messages are already in hand, so chat.jsonl's exact rendered
   // size is free here; read() renders the same messages the same way.
   const blobs: FileStat[] = []

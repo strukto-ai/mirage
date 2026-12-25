@@ -13,9 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
-import { soleCommandStarted } from '../cache/index/scope.ts'
-import { liveCallers, type ListingRead } from '../context/session_context.ts'
-import { type PathSpec, ReadPolicy, type ReadSpec } from '../types.ts'
+import { commandKey } from '../cache/index/scope.ts'
+import { type CommandKey, liveCallers, type ListingRead } from '../context/session_context.ts'
+import { FileChangeKind, type PathSpec, ReadPolicy, type ReadSpec } from '../types.ts'
+import { parent } from '../utils/path.ts'
+import { stripSlash } from '../utils/slash.ts'
 
 /**
  * Answers a client keeps of its own service, under its mount's read policy.
@@ -88,57 +90,163 @@ export class ResponseCache<K, V> {
     this.generation += 1
     this.answers.clear()
   }
+
+  /**
+   * Drop what a change on the mount made untrue, as its caches drop theirs;
+   * nothing by default, since a write past the dispatcher clears these answers
+   * whole.
+   *
+   * @param _path what changed, below the mount; null for a change that names
+   *   no path.
+   * @param _kind how it changed.
+   */
+  changed(_path: string | null, _kind: FileChangeKind): void {
+    return undefined
+  }
 }
 
-const MAX_FILES = 64
-const MAX_BYTES = 64 * 1024
+/** What is kept for one command. */
+class Held<V> {
+  /** Oldest first: when each expires, and the answer. */
+  readonly answers = new Map<string, { expires: number | null; value: V }>()
+  /** Those a read has had since they were kept, oldest first. */
+  readonly served = new Set<string>()
+  size = 0
 
-/** Small files already rendered to size a listing, for one command. Register
- * with the accessor to honor fresh mounts and cache invalidation. */
-export class ListingBodies extends ResponseCache<string, Uint8Array> {
-  private started: number | null = null
-  private size = 0
+  constructor(private readonly sizeOf: (value: V) => number) {}
 
-  constructor() {
-    super(LISTING_TRUST_WINDOW)
+  keep(key: string, value: V, expires: number | null): void {
+    this.answers.set(key, { expires, value })
+    this.size += this.sizeOf(value)
   }
+
+  /** Let one answer go. */
+  drop(key: string): void {
+    const kept = this.answers.get(key)
+    if (kept === undefined) return
+    this.answers.delete(key)
+    this.served.delete(key)
+    this.size -= this.sizeOf(kept.value)
+  }
+}
+
+/**
+ * Answers kept for the one command that fetched them, and let go once its
+ * output is drained (`CommandKey`).
+ *
+ * Register it with the accessor (`Accessor.caches`), so a `fresh` mount keeps
+ * nothing and every drop of its mount's own caches clears it, answers still on
+ * their way included. Mirrors Python's `CommandCache`.
+ */
+export abstract class CommandCache<V> extends ResponseCache<string, V> {
+  private held = new WeakMap<CommandKey, Held<V>>()
+
+  /**
+   * @param maxItems the most answers kept for a command.
+   * @param maxBytes the most they hold together.
+   */
+  constructor(
+    private readonly maxItems: number,
+    private readonly maxBytes: number,
+  ) {
+    super()
+  }
+
+  protected abstract sizeOf(value: V): number
 
   override clear(): void {
     super.clear()
-    this.size = 0
+    this.held = new WeakMap()
+  }
+
+  override changed(_path: string | null, _kind: FileChangeKind): void {
+    this.clear()
+  }
+
+  /** What is kept for the running command, undefined where nothing is. */
+  protected ofCommand(): Held<V> | undefined {
+    const command = commandKey()
+    return command === null ? undefined : this.held.get(command)
+  }
+
+  /**
+   * The answer that makes room for a newer one, the oldest; undefined where
+   * the newer is not kept.
+   */
+  protected yields(held: Held<V>): string | undefined {
+    const [oldest] = held.answers.keys()
+    return oldest
+  }
+
+  protected override kept(key: string): { value: V } | undefined {
+    const kept = this.ofCommand()?.answers.get(key)
+    if (kept === undefined || (kept.expires !== null && Date.now() >= kept.expires)) {
+      return undefined
+    }
+    return kept
+  }
+
+  protected override keep(key: string, value: V): void {
+    const command = commandKey()
+    if (command === null || this.ttl === 0) return
+    let held = this.held.get(command)
+    if (held === undefined) {
+      held = new Held((each) => this.sizeOf(each))
+      this.held.set(command, held)
+    }
+    held.drop(key)
+    const size = this.sizeOf(value)
+    while (size <= this.maxBytes) {
+      if (held.answers.size < this.maxItems && held.size + size <= this.maxBytes) {
+        held.keep(key, value, this.ttl === null ? null : Date.now() + this.ttl * 1000)
+        return
+      }
+      const oldest = this.yields(held)
+      if (oldest === undefined) return
+      held.drop(oldest)
+    }
+  }
+}
+
+/**
+ * Files already rendered to size a listing, for the reads of the command that
+ * listed them, as long as it trusts the listing.
+ *
+ * They hold as many bytes together as a read-ahead does, and as many files as a
+ * walk's window. A file that does not fit takes the place of those a read has
+ * had, so a walk that reads as it lists never fills them.
+ */
+export class ListingBodies extends CommandCache<Uint8Array> {
+  constructor() {
+    super(4096, 1 << 20)
+  }
+
+  protected sizeOf(value: Uint8Array): number {
+    return value.byteLength
+  }
+
+  protected override yields(held: Held<Uint8Array>): string | undefined {
+    const [oldest] = held.served
+    return oldest
   }
 
   /** Capture the generation before fetching a listing. */
   collector(): (key: string, body: Uint8Array) => void {
-    const started = soleCommandStarted()
-    if (started === null || this.ttl === 0) return () => undefined
-    if (this.started !== started) {
-      this.clear()
-      this.started = started
-    }
+    if (commandKey() === null || this.ttl === 0) return () => undefined
     const generation = this.generation
     return (key, body) => {
-      if (generation !== this.generation) return
-      this.size -= this.answers.get(key)?.value.byteLength ?? 0
-      this.answers.delete(key)
-      if (this.answers.size < MAX_FILES && this.size + body.byteLength <= MAX_BYTES) {
-        this.keep(key, new Uint8Array(body))
-        this.size += body.byteLength
-      }
+      if (generation === this.generation) this.keep(key, new Uint8Array(body))
     }
   }
 
   /** Check membership without attributing bytes to a read. */
   has(key: string): boolean {
-    const started = soleCommandStarted()
-    return started !== null && this.started === started && this.kept(key) !== undefined
+    return this.kept(key) !== undefined
   }
 
   /** A read outside the file cache has no owner. Ignore unrelated fills,
    * but fetch live for a direct read or two possible owners of this path. */
   find(key: string, path?: PathSpec): Uint8Array | undefined {
-    const started = soleCommandStarted()
-    if (started === null || this.started !== started) return undefined
     const kept = this.kept(key)
     if (kept === undefined) return undefined
     let owner: ListingRead | null = null
@@ -155,6 +263,162 @@ export class ListingBodies extends ResponseCache<string, Uint8Array> {
       owner = listingRead
     }
     if (owner !== null) owner.reused = true
+    this.ofCommand()?.served.add(key)
     return kept.value.slice()
+  }
+}
+
+/**
+ * The longest an answer serves the command that asked for it, in seconds. What
+ * is made of it is kept for the mount's bound from when it lands, so this is
+ * the most an answer kept earlier adds to that.
+ */
+const ANSWER_SECONDS = 30
+
+/**
+ * What the running command has already asked its service, so it asks each
+ * question once: a search and the listing after it, or a listing and the reads
+ * of its files, often send the same request.
+ *
+ * Only a client a mount governs keeps any, so an account CLI's own asks every
+ * time. A call that wants what the service holds now (`ListingRead.direct`: a
+ * poll, a stat that checks a listing) asks too, and its answer takes the place
+ * of the one kept. Mirrors Python's `CommandAnswers`.
+ */
+export class CommandAnswers extends CommandCache<string> {
+  constructor() {
+    super(4096, 8 << 20)
+  }
+
+  protected sizeOf(value: string): number {
+    return value.length
+  }
+
+  override govern(read: ReadSpec): void {
+    super.govern({ ...read, ttl: Math.min(read.ttl, ANSWER_SECONDS) })
+  }
+
+  /**
+   * The JSON answer to a question that changes nothing.
+   *
+   * @param question all the answer depends on: the endpoint and its parameters.
+   * @param send sends the request and reads its answer decoded or as text
+   *   (`apiRequest`'s `read`).
+   */
+  async ask(
+    question: unknown,
+    send: (read: 'json' | 'text') => Promise<unknown>,
+  ): Promise<unknown> {
+    if (this.ttl === null || this.ttl === 0 || commandKey() === null) return send('json')
+    const key = JSON.stringify(question)
+    if (liveCallers().some((caller) => caller.listingRead?.direct === true)) {
+      this.ofCommand()?.drop(key)
+    }
+    const text = await this.get(key, async () => (await send('text')) as string)
+    return text === '' ? null : (JSON.parse(text) as unknown)
+  }
+}
+
+/** The most folders kept for a command. */
+const MAX_FOLDERS = 4096
+
+/** Where one command found a folder or nothing, and when, oldest first. */
+interface Found {
+  readonly folders: Map<string, number>
+  readonly absent: Map<string, number>
+}
+
+/**
+ * Where the running command found a folder on a store of keys, and where it
+ * just found nothing.
+ *
+ * Such a store holds no folders, so one look costs two requests (the key, then
+ * the keys below it), and a copy or a `mkdir` looks at one path, and at the
+ * folders above it, at several steps. A file is asked about every time, since
+ * its row is the answer. Paths are spelled below the mount, without slashes
+ * around them. Mirrors Python's `FoundPaths`.
+ */
+export class FoundPaths extends ResponseCache<string, boolean> {
+  private found = new WeakMap<CommandKey, Found>()
+
+  override clear(): void {
+    super.clear()
+    this.found = new WeakMap()
+  }
+
+  private ofCommand(): Found | undefined {
+    const command = commandKey()
+    return command === null ? undefined : this.found.get(command)
+  }
+
+  /**
+   * Keep what is at `path`, as the store just answered or as the command just
+   * made it.
+   *
+   * @param folder a folder is there; false for nothing.
+   */
+  note(path: string, folder: boolean): void {
+    const command = commandKey()
+    if (command === null || this.ttl === null || this.ttl === 0) return
+    let found = this.found.get(command)
+    if (found === undefined) {
+      found = { folders: new Map(), absent: new Map() }
+      this.found.set(command, found)
+    }
+    const now = Date.now()
+    found.folders.delete(path)
+    found.absent.delete(path)
+    if (folder) {
+      found.folders.set(path, now)
+      const [oldest] = found.folders.keys()
+      if (found.folders.size > MAX_FOLDERS && oldest !== undefined) found.folders.delete(oldest)
+      return
+    }
+    for (const [at, when] of found.absent) {
+      if (now - when < LISTING_TRUST_WINDOW * 1000) break
+      found.absent.delete(at)
+    }
+    found.absent.set(path, now)
+  }
+
+  /**
+   * What is at `path`, where the command looked within the window a fetch still
+   * counts as current in: true for a folder, false for nothing, null to ask the
+   * store.
+   */
+  look(path: string): boolean | null {
+    const found = this.ofCommand()
+    if (found === undefined) return null
+    if (liveCallers().some((caller) => caller.listingRead?.direct === true)) return null
+    const since = Date.now() - LISTING_TRUST_WINDOW * 1000
+    if ((found.folders.get(path) ?? since) > since) return true
+    return (found.absent.get(path) ?? since) > since ? false : null
+  }
+
+  /** Whether the command knows `path` for a folder, having found or made it. */
+  folder(path: string): boolean {
+    const at = this.ofCommand()?.folders.get(path)
+    return at !== undefined && Date.now() - at < ANSWER_SECONDS * 1000
+  }
+
+  override changed(path: string | null, kind: FileChangeKind): void {
+    // What other commands found may be what this change took.
+    const command = commandKey()
+    const found = this.ofCommand()
+    this.clear()
+    if (command === null || found === undefined || path === null || path === '') return
+    const made = kind === FileChangeKind.CREATE || kind === FileChangeKind.UPDATE
+    const above = new Set([path])
+    for (let at = path; at !== '';) {
+      at = stripSlash(parent(`/${at}`))
+      above.add(at)
+    }
+    // A path written makes the folders above it, and unmakes none.
+    for (const known of made ? [found.absent] : [found.absent, found.folders]) {
+      for (const at of [...known.keys()]) {
+        if (above.has(at) || at.startsWith(`${path}/`)) known.delete(at)
+      }
+    }
+    this.found.set(command, found)
   }
 }

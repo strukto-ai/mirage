@@ -600,7 +600,9 @@ fn names_by_prefix() {
 #[test]
 fn assignments_patterns_and_regexes() {
     let mut sh = shell();
-    let tree = crate::shell::parse::parse(b"x=/a:~/b:~+:'~'/c y=~ z=a~; case ~/'*'$v\\? in esac");
+    let tree = crate::shell::parse::parse(
+        b"x=/a:~/b:~+:'~'/c y=~ z=a~ p=~\"/q\" q=$v:~/b r=~$v s=~: t=\"a:\"~ u=$v; case ~/'*'$v\\? in esac",
+    );
     let mut host = Fake;
     let mut diagnostics = Vec::new();
     sh.vars.seed("v", Value::Scalar(b"[q]".to_vec()));
@@ -622,7 +624,18 @@ fn assignments_patterns_and_regexes() {
         .collect();
     assert_eq!(
         texts,
-        vec![b"/a:/h/b:/w:~/c".to_vec(), b"/h".to_vec(), b"a~".to_vec()]
+        [
+            "/a:/h/b:/w:~/c",
+            "/h",
+            "a~",
+            "~/q",
+            "[q]:/h/b",
+            "~[q]",
+            "/h:",
+            "a:~",
+            "[q]",
+        ]
+        .map(|text| text.as_bytes().to_vec())
     );
     let case = (0..tree.nodes.len())
         .find(|&n| tree.kind(n) == "case_statement")

@@ -33,6 +33,7 @@ from mirage.commands.builtin.generic.crossmount.types import (
     CrossResult,
     RunSingle,
 )
+from mirage.commands.builtin.generic.crossmount.utils import naming_failures
 from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
 from mirage.commands.builtin.generic_bind.files import ReadAhead
 from mirage.commands.spec.types import FlagValue
@@ -118,6 +119,12 @@ async def run_relay(
             stdin=stdin,
             resolve_hint=scopes[0],
         )
+    # A command that writes ends at a store that fails: a look at what it
+    # would write over must not read as nothing there. sed writes back only
+    # what it has read.
+    if cmd_name == Cmd.SED or not DISPATCH_BUILDERS[cmd_name].write:
+        dispatch = naming_failures(dispatch)
+        vfs = None if vfs is None else vfs._over(dispatch)
     if cmd_name == Cmd.SED:
         return await run_sed(
             scopes,

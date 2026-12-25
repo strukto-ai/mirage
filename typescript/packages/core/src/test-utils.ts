@@ -51,6 +51,20 @@ import { configureLogging, type LogAttributes, type LogLevel } from './utils/log
 import { MountRegistry } from './workspace/mount/registry.ts'
 import { BUILTIN_GRAMMARS, normalizeTree } from './workspace/session/validate.ts'
 
+/** A body that never ends, and whether whoever read it has cancelled it. */
+export function endlessBody(): { body: ReadableStream<Uint8Array>; cancelled: () => boolean } {
+  let left = false
+  const body = new ReadableStream<Uint8Array>({
+    pull(sink) {
+      sink.enqueue(new Uint8Array(4))
+    },
+    cancel() {
+      left = true
+    },
+  })
+  return { body, cancelled: () => left }
+}
+
 /** Every value an async iterable yields, in order. */
 export async function collected<T>(values: AsyncIterable<T>): Promise<T[]> {
   const out: T[] = []

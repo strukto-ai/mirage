@@ -73,6 +73,14 @@ export function makeStat<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
       return new FileStat({ name: '/', type: FileType.DIRECTORY })
     }
 
+    const pinned = revisionFor(path.virtual)
+    const found = pinned === null ? driver.found?.(accessor) : undefined
+    const looked = found?.look(stripped) ?? null
+    if (looked === false) throw enoent(path)
+    if (looked === true) {
+      return new FileStat({ name: gnuBasename(stripped), type: FileType.DIRECTORY })
+    }
+
     const kpfx = driver.keyPrefixOf(accessor)
     const key = kp.apply(kpfx, rawPath)
     let refused = false
@@ -82,7 +90,6 @@ export function makeStat<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
       // a directory (trailing slash), so a coexisting object of the same
       // name does not shadow the prefix.
       if (!hintsDirectory) {
-        const pinned = revisionFor(path.virtual)
         let meta: ObjectMeta | null
         try {
           meta =
@@ -102,12 +109,15 @@ export function makeStat<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
       // prefix (directory): a marker or any deeper key proves it.
       const pfx = key !== '' ? rstripSlash(key) + '/' : ''
       if (await provesDirectory(driver, conn, pfx, path)) {
+        if (!hintsDirectory) found?.note(stripped, true)
         return new FileStat({ name: gnuBasename(rawPath) || '/', type: FileType.DIRECTORY })
       }
     } finally {
       await close()
     }
 
-    throw refused ? eacces(path) : enoent(path)
+    if (refused) throw eacces(path)
+    if (!hintsDirectory) found?.note(stripped, false)
+    throw enoent(path)
   }
 }

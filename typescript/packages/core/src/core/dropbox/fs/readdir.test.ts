@@ -18,14 +18,14 @@ import type * as PathsModule from '../paths.ts'
 // The real spelling check, but for the one test that sets it aside.
 vi.mock('../paths.ts', async (original) => {
   const actual = await original<typeof PathsModule>()
-  return { ...actual, checkPath: vi.fn(actual.checkPath) }
+  return { ...actual, checkFolder: vi.fn(actual.checkFolder) }
 })
 
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { type FileStat, FileType, PathSpec } from '../../../types.ts'
 import { DropboxAccount } from '../../../../tests/core/dropbox/account.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
-import { checkPath } from '../paths.ts'
+import { checkFolder } from '../paths.ts'
 import { readdir } from './readdir.ts'
 
 const ENC = new TextEncoder()
@@ -41,7 +41,7 @@ beforeAll(async () => {
 }, 30_000)
 
 beforeEach(() => {
-  vi.mocked(checkPath).mockClear()
+  vi.mocked(checkFolder).mockClear()
   account = new DropboxAccount(origin)
 })
 
@@ -111,7 +111,7 @@ describe('dropbox readdir', () => {
   // own, would walk them first, so it is set aside.
   it('reports ENOTDIR on a file without walking', async () => {
     await account.put('/docs/a.txt', ENC.encode('a'))
-    vi.mocked(checkPath).mockResolvedValueOnce(null)
+    vi.mocked(checkFolder).mockResolvedValueOnce()
     await account.run.recordRequests()
     await expect(rows(spec('/docs/a.txt'))).rejects.toMatchObject({ code: 'ENOTDIR' })
     const asked = await account.run.bodies('POST', '/2/files/get_metadata')

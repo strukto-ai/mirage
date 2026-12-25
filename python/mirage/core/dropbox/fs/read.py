@@ -27,7 +27,11 @@ from mirage.core.dropbox.constants import (
     RESULT_HEADER,
 )
 from mirage.core.dropbox.fingerprint import result_of, result_token
-from mirage.core.dropbox.paths import check_path, dropbox_path_of
+from mirage.core.dropbox.paths import (
+    check_path,
+    dropbox_path_of,
+    spelled_otherwise,
+)
 from mirage.core.hierarchy.probe import file_entry
 from mirage.errors.fs import StaleReadError, eisdir, enoent
 from mirage.observe.context import record, record_stream, start_op
@@ -74,8 +78,8 @@ async def read(
         version (str | None): the content hash the bytes must come from;
             None pins nothing.
     """
-    file_entry(path, entry)
-    return await read_by_path(accessor, path, offset, size, version)
+    row = file_entry(path, entry)
+    return await read_by_path(accessor, path, offset, size, version, row)
 
 
 async def read_by_path(
@@ -84,6 +88,7 @@ async def read_by_path(
     offset: int = 0,
     size: int | None = None,
     version: str | None = None,
+    entry: FileStat | None = None,
 ) -> bytes:
     """Read an exactly spelled path without requiring a listing entry.
 
@@ -100,8 +105,9 @@ async def read_by_path(
         size (int | None): how many bytes, or None for the rest.
         version (str | None): the content hash the bytes must come from;
             None pins nothing.
+        entry (FileStat | None): what is at the path, when it is known.
     """
-    await check_path(accessor, path)
+    await check_path(accessor, path, entry)
     window = window_for(offset, size)
     timer = start_op()
     try:
@@ -113,10 +119,13 @@ async def read_by_path(
         if refusal is not None:
             raise refusal from exc
         raise
-    token = result_token(result_of(result))
+    answered = result_of(result)
+    token = result_token(answered)
     record(
         "read", path.virtual, "dropbox", len(data), timer, fingerprint=token
     )
+    if spelled_otherwise(path, answered):
+        raise enoent(path.virtual)
     if version is not None and token is not None and token != version:
         raise StaleReadError(path)
     if window is None and writes_conditioned():
@@ -136,15 +145,15 @@ async def read_stream(
         path (PathSpec): the path to read.
         entry (FileStat | None): what is at the path.
     """
-    await check_path(accessor, path)
-    file_entry(path, entry)
+    await check_path(accessor, path, file_entry(path, entry))
     rec = record_stream("read", path.virtual, "dropbox")
 
     def stamp(headers: Mapping[str, str]) -> None:
+        answered = result_of(headers.get(RESULT_HEADER.lower()))
+        if spelled_otherwise(path, answered):
+            raise enoent(path.virtual)
         if rec is not None:
-            rec.fingerprint = result_token(
-                result_of(headers.get(RESULT_HEADER.lower()))
-            )
+            rec.fingerprint = result_token(answered)
 
     try:
         async for chunk in dropbox_download_stream(

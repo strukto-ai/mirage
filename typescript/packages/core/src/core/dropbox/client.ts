@@ -25,6 +25,7 @@ import {
   type ApiResponse,
   type ReadMode,
   apiRequest,
+  bodyChunks,
   loweredHeaders,
   stallTimeout,
 } from '../api/client.ts'
@@ -286,12 +287,7 @@ export async function* dropboxDownloadStream(
     throw err
   }
   if (r.body === null) return
-  const reader = r.body.getReader()
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    yield value
-  }
+  yield* bodyChunks(r.body, undefined, false)
 }
 
 async function sessionRequest(

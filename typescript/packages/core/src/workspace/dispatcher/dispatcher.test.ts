@@ -45,6 +45,7 @@ import { compareCodePoints } from '../../utils/sort.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { POLICY_WRITE_OPS } from './constants.ts'
 import { READ_AHEAD_BYTES } from './read_batch.ts'
+import { CommandAnswers } from '../../accessor/responses.ts'
 import { commandScope } from '../../cache/index/scope.ts'
 import { vfsCall } from '../../vfs/call.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
@@ -1645,6 +1646,47 @@ describe('a cold read keeps its bytes for the next reader', () => {
     }
   })
 
+  it('polls a follow past what its command was answered', async () => {
+    // Its polls come as its lines are pulled, after the call and after its
+    // command's scope: each still asks the service live.
+    const answers = new CommandAnswers()
+    answers.govern({ policy: ReadPolicy.BOUNDED, ttl: 600 })
+    let asked = 0
+    const after = async (): Promise<{ ts: string }[]> => {
+      const send = (): Promise<unknown> => {
+        asked += 1
+        return Promise.resolve(JSON.stringify([{ ts: String(asked) }]))
+      }
+      return (await answers.ask(['day'], send)) as { ts: string }[]
+    }
+    class FollowedRAM extends RAMVFS {
+      override follow(): Promise<AsyncIterable<Uint8Array> | null> {
+        return Promise.resolve(followedDay([{ ts: '1' }], 1, Infinity, 0.001, after))
+      }
+    }
+    const ws = new Workspace({ '/m': new FollowedRAM() }, { mode: MountMode.WRITE })
+    try {
+      await ws.vfs.write('/m/day', '{"ts":"1"}\n')
+      const pulled: string[] = []
+      const pull = async (from: AsyncIterator<Uint8Array>): Promise<void> => {
+        pulled.push(DEC.decode((await from.next()).value as Uint8Array))
+      }
+      const { lines } = await commandScope(async () => {
+        expect([await after(), await after()]).toEqual([[{ ts: '1' }], [{ ts: '1' }]])
+        const stream = await ws.dispatch('follow', '/m/day', [1, 0.001])
+        const from = (stream as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+        await pull(from)
+        await pull(from)
+        return { lines: from }
+      })
+      await pull(lines)
+      await lines.return?.()
+      expect(pulled).toEqual(['1', '2', '3'].map((ts) => `{"ts":"${ts}"}\n`))
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('asks past a stale listing on a fresh stat', async () => {
     // The index holds a listing up to its TTL old: `wc -c` and `cmp -s` take
     // the size from a stat that asks the backend now. Mirrors python's
@@ -1663,6 +1705,56 @@ describe('a cold read keeps its bytes for the next reader', () => {
       const now = (await ws.dispatch('stat', '/m/f', [], { fresh: true })) as FileStat
       expect([listed.size, now.size]).toEqual([3, 6])
       expect(DEC.decode((await ws.shell('wc -c /m/f')).stdout)).toBe('6 /m/f\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  /** RAM with an index, as a service has, that notes each stat it is asked, true for one asked live. */
+  class AskedRAM extends RAMVFS {
+    override readonly indexTtl: number = 600
+    readonly asked: boolean[] = []
+
+    override stat(...args: Parameters<RAMVFS['stat']>): Promise<FileStat> {
+      this.asked.push(currentCaller().listingRead?.direct === true)
+      return super.stat(...args)
+    }
+  }
+
+  it.each([
+    [{}, false],
+    [{ fresh: true }, true],
+    // A seek checks the answer again as it reads.
+    [{ fresh: true, reuse_probe: true }, false],
+  ])('asks live for a stat with %j: %s', async (options, live) => {
+    const vfs = new AskedRAM()
+    const ws = new Workspace({ '/m': vfs }, { mode: MountMode.WRITE })
+    try {
+      await ws.vfs.write('/m/f', 'data\n')
+      vfs.asked.length = 0
+      await commandScope(() => ws.dispatch('stat', '/m/f', [], options))
+      expect(vfs.asked).toEqual([live])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it("takes a size from a listing the size check's own command fetched", async () => {
+    const vfs = new AskedRAM()
+    const ws = new Workspace({ '/m': vfs }, { mode: MountMode.WRITE })
+    const check = { fresh: true, reuse_listing: true }
+    try {
+      await ws.vfs.write('/m/f', 'data\n')
+      await commandScope(async () => {
+        await ws.dispatch('readdir', '/m')
+        vfs.asked.length = 0
+        const row = (await ws.dispatch('stat', '/m/f', [], check)) as FileStat
+        expect([row.size, vfs.asked]).toEqual([5, []])
+        await ws.dispatch('stat', '/m/f', [], { fresh: true })
+        expect(vfs.asked).toEqual([true])
+      })
+      await commandScope(() => ws.dispatch('stat', '/m/f', [], check))
+      expect(vfs.asked).toEqual([true, true])
     } finally {
       await ws.close()
     }

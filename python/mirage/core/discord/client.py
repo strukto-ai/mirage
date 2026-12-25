@@ -24,6 +24,7 @@ import aiohttp
 from mirage.accessor.discord import DiscordAccessor
 from mirage.core.api.client import (
     NO_RETRY,
+    ReadMode,
     RetryPolicy,
     api_request,
     status_error,
@@ -98,20 +99,26 @@ async def discord_request(
     form: aiohttp.FormData | None = None,
 ) -> Any:
     sends_json = method in ("POST", "PATCH") and form is None
-    return await api_request(
-        method,
-        f"{(accessor.config.base_url or DISCORD_API).rstrip('/')}{endpoint}",
-        error_of=partial(_discord_error, retried=method == "GET"),
-        headers={
-            "Authorization": f"Bot {reveal_secret(accessor.config.token)}"
-        },
-        params=params,
-        json_body=(body or {}) if sends_json else None,
-        data=form,
-        retry=_RATE_LIMIT_RETRY if method == "GET" else NO_RETRY,
-        read="none" if method in ("PUT", "DELETE") else "json",
-        session=accessor.pool,
-    )
+
+    async def send(read: ReadMode) -> Any:
+        return await api_request(
+            method,
+            f"{(accessor.config.base_url or DISCORD_API).rstrip('/')}{endpoint}",
+            error_of=partial(_discord_error, retried=method == "GET"),
+            headers={
+                "Authorization": f"Bot {reveal_secret(accessor.config.token)}"
+            },
+            params=params,
+            json_body=(body or {}) if sends_json else None,
+            data=form,
+            retry=_RATE_LIMIT_RETRY if method == "GET" else NO_RETRY,
+            read=read,
+            session=accessor.pool,
+        )
+
+    if method == "GET":
+        return await accessor.answers.ask([endpoint, params], send)
+    return await send("none" if method in ("PUT", "DELETE") else "json")
 
 
 async def discord_post_files(

@@ -59,7 +59,13 @@ from mirage.runtime.types import DispatchFn, RouteDecision, RuntimeIdentity
 from mirage.secrets.types import ResolvedSource
 from mirage.shell.bytes import encode_text, utf8_locale
 from mirage.shell.call_stack import CallStack
-from mirage.shell.console import Channel, JobConsole, JobOutput, Terminal
+from mirage.shell.console import (
+    Capture,
+    Channel,
+    JobConsole,
+    JobOutput,
+    Terminal,
+)
 from mirage.shell.constants import (
     FORK_FAILED,
     FORK_FAILED_STATUS,
@@ -82,7 +88,7 @@ from mirage.utils.clock import run_with_system_clock
 from mirage.workspace.abort import line_status_writer
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.evaluation import EvaluationContext, child_context
-from mirage.workspace.executor.background import start_shell
+from mirage.workspace.executor.background import pump, start_shell
 from mirage.workspace.executor.builtins.alias import expanding_aliases
 from mirage.workspace.executor.control import Unwinding, ended
 from mirage.workspace.executor.deps import ExecuteNodeDeps
@@ -117,7 +123,10 @@ from mirage.workspace.session import (
     get_current_session_for,
     set_current_session,
 )
-from mirage.workspace.session.budget import run_with_env_limit
+from mirage.workspace.session.budget import (
+    env_exhausted,
+    run_with_env_limit,
+)
 from mirage.workspace.session.manager import SessionManager
 from mirage.workspace.session.state import (
     deciding,
@@ -279,6 +288,7 @@ async def recurse(
             walk, which makes the inner line a line of its own.
     """
     records = opts.pop("records", None)
+    limit = opts.pop("limit", None)
     read = opts.pop("read", None)
     began = opts.pop("started", None)
     jobs = opts.get("job_table") or ws.job_table
@@ -359,6 +369,17 @@ async def recurse(
                     )
                     else None,
                 )
+                if limit is not None:
+                    capture = Capture(limit)
+                    try:
+                        await pump(capture, Channel.STDOUT, io.stdout)
+                    except PipeClosed:
+                        if not capture.over:
+                            raise
+                        await capture.emit(
+                            Channel.STDERR, await io.materialize_stderr()
+                        )
+                    io.stdout, _ = _captured(capture)
                 record_status(session, io.exit_code, transparent=True)
                 if io.decision is not None:
                     nested.latest = io.decision
@@ -381,7 +402,13 @@ async def recurse(
             and not (node.text or b"").startswith(b"`")
         )
         child_token = set_current_evaluation(context, owner=ws.sessions)
-    capture = Terminal()
+    child: ProcessHandle | None = None
+
+    def full() -> None:
+        if child is not None:
+            child.terminate()
+
+    capture = Capture(limit, full)
     waits = JobWaits(capture.jobs)
     rest = session.job_output or session.tty.jobs
     if substitution:
@@ -446,11 +473,14 @@ async def recurse(
                 opts.get("stdin"),
                 opts.get("call_stack"),
             )
-            for channel, data in (
-                (Channel.STDOUT, await io.materialize_stdout()),
-                (Channel.STDERR, await io.materialize_stderr()),
-            ):
-                await capture.emit(channel, data)
+            try:
+                await capture.emit(
+                    Channel.STDOUT, await io.materialize_stdout()
+                )
+            except PipeClosed:
+                if not capture.over:
+                    raise
+            await capture.emit(Channel.STDERR, await io.materialize_stderr())
         return io
 
     try:
@@ -467,6 +497,8 @@ async def recurse(
                 return done[0].exit_code
 
             def started(process: ProcessHandle) -> None:
+                nonlocal child
+                child = process
                 session.process_id = process.record.pid
                 context.frame.shell = process
                 if began is not None:
@@ -483,7 +515,7 @@ async def recurse(
             code = await process.reap()
             io = done[0] if done else IOResult(exit_code=code)
             await waits.join(rest)
-            out, err = capture.take()
+            out, err = _captured(capture)
             io.stdout = out or None
             io.stderr = err or None
     finally:
@@ -831,6 +863,22 @@ async def _shown(io: IOResult, sink: JobConsole | None) -> IOResult:
         stderr=err + await io.materialize_stderr(),
         exit_code=io.exit_code,
     )
+
+
+def _captured(capture: Capture) -> tuple[bytes, bytes]:
+    """What a substitution wrote, or the failed allocation bash ends the
+    shell with for a value past its limit.
+
+    Args:
+        capture (Capture): where the substitution wrote.
+
+    Raises:
+        ExitSignal: the value passed the limit.
+    """
+    out, err = capture.take()
+    if capture.over and capture.limit is not None:
+        raise env_exhausted(capture.limit + 1, capture.limit, err)
+    return out, err
 
 
 def _heredoc_warnings(

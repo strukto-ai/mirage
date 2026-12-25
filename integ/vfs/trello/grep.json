@@ -12,6 +12,35 @@
         "stdout": "/board/workspaces/Strukto__org_strukto/boards/Roadmap_Q3__brd_roadmap/lists/In_Progress__lst_doing/cards/Fix_login_redirect_loop__crd_login/card.json\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "tr_grep_asks_each_question_once",
+      "seq": 550110,
+      "targets": [
+        "trello"
+      ],
+      "clear_cache": true,
+      "command": "grep -rl search /board/workspaces/Strukto__org_strukto/boards/Roadmap_Q3__brd_roadmap",
+      "expect": {
+        "exit": 0,
+        "stdout": "/board/workspaces/Strukto__org_strukto/boards/Roadmap_Q3__brd_roadmap/lists/To_Do__lst_todo/cards/Add_full-text_search__crd_search/card.json\n/board/workspaces/Strukto__org_strukto/boards/Roadmap_Q3__brd_roadmap/lists/To_Do__lst_todo/cards/Add_full-text_search__crd_search/comments.jsonl\n",
+        "stderr": "",
+        "requests": [
+          { "method": "GET", "path": "/members/me/organizations" },
+          { "method": "GET", "path": "/organizations/org_strukto/boards" },
+          { "method": "GET", "path": "/boards/brd_roadmap" },
+          { "method": "GET", "path": "/boards/brd_roadmap/labels" },
+          { "method": "GET", "path": "/boards/brd_roadmap/lists" },
+          { "method": "GET", "path": "/boards/brd_roadmap/members" },
+          { "method": "GET", "path": "/lists/lst_todo/cards" },
+          { "method": "GET", "path": "/lists/lst_doing/cards" },
+          { "method": "GET", "path": "/lists/lst_done/cards" },
+          { "method": "GET", "path": "/cards/crd_search/actions" },
+          { "method": "GET", "path": "/cards/crd_export/actions" },
+          { "method": "GET", "path": "/cards/crd_login/actions" },
+          { "method": "GET", "path": "/cards/crd_darkmode/actions" }
+        ]
+      }
     }
   ]
 }

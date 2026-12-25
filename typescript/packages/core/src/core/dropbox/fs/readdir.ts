@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { checkPath } from '../paths.ts'
+import { checkFolder, proveFolders } from '../paths.ts'
 import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { listingError } from '../../../errors/fs.ts'
@@ -88,7 +88,7 @@ export async function readdir(
   path: PathSpec,
   limit?: number,
 ): Promise<FileStat[] | DirListing> {
-  await checkPath(accessor, path.pattern !== null ? path.dir : path)
+  await checkFolder(accessor, path.pattern !== null ? path.dir : path)
   const key = (path.pattern !== null ? path.dir : path).vfsPath
   const dropboxPath = dropboxPathFromKey(accessor.rootPath, stripSlash(key))
   let files: DropboxEntry[]
@@ -116,6 +116,12 @@ export async function readdir(
     throw err
   }
   const rows = files.map(statFromEntry)
+  proveFolders(
+    accessor,
+    rows
+      .filter((row) => row.type === FileType.DIRECTORY)
+      .map((row) => `${dropboxPath}/${row.name}`),
+  )
   rows.sort((a, b) => compareCodePoints(a.name, b.name))
   if (limit !== undefined && files.length >= limit)
     return new DirListing({ entries: rows, partial: true })
@@ -134,7 +140,7 @@ export async function readTree(
   accessor: DropboxAccessor,
   path: PathSpec,
 ): Promise<Map<string, FileStat> | null> {
-  await checkPath(accessor, path)
+  await checkFolder(accessor, path)
   const folder = dropboxPathFromKey(accessor.rootPath, stripSlash(path.mountPath))
   let entries: DropboxEntry[]
   try {
@@ -156,5 +162,11 @@ export async function readTree(
     places.set(lower, rel)
     found.set(rel, statFromEntry(entry))
   }
+  proveFolders(
+    accessor,
+    [...found]
+      .filter(([, row]) => row.type === FileType.DIRECTORY)
+      .map(([rel]) => `${folder}/${rel}`),
+  )
   return found
 }

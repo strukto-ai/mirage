@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from mirage.cache.index.scope import command_scope
 from mirage.cache.types import WriteContext
 from mirage.context.session_context import (
     bind_caller,
@@ -26,6 +27,7 @@ from mirage.context.session_context import (
     reset_caller,
 )
 from mirage.core.object_store.driver import ObjectMeta
+from mirage.core.object_store.fs.stat import make_stat
 from mirage.core.object_store.fs.write import (
     make_create,
     make_mkdir,
@@ -40,6 +42,7 @@ from mirage.types import ContentType, FileStat, FileType
 from tests.core.object_store.conftest import (
     FakeStore,
     make_driver,
+    make_remembering_driver,
     spec,
 )
 
@@ -221,6 +224,24 @@ def test_mkdir_parents_keys_every_directory_it_makes(accessor):
         ("n/", b""),
         ("n/m/", b""),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_command_looks_once_at_each_folder_it_makes(accessor):
+    # `cp -r` stats each folder of its target before it makes it.
+    driver, asked = make_remembering_driver(FakeStore({"src/x": b"x"}))
+    stat, mkdir = make_stat(driver), make_mkdir(driver)
+    async with command_scope():
+        for path in ("/dst", "/dst/a", "/dst/a/b"):
+            with pytest.raises(FileNotFoundError):
+                await stat(accessor, spec(path))
+            await mkdir(accessor, spec(path))
+    assert asked == ["dst", "dst/", "dst/a", "dst/a/", "dst/a/b", "dst/a/b/"]
+    # They may be gone before another command.
+    asked.clear()
+    async with command_scope():
+        await mkdir(accessor, spec("/dst/c"))
+    assert "dst" in asked
 
 
 def test_mkdir_refuses_a_missing_parent_without_parents(accessor):

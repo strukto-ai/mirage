@@ -47,7 +47,7 @@ import type { Observer } from '../../observe/observer.ts'
 import type { OpLog, OpRecord, Recorder } from '../../observe/record.ts'
 import { Channel } from '../../shell/console/types.ts'
 import type { JobConsole } from '../../shell/console/job_console.ts'
-import { JobOutput, Terminal } from '../../shell/console/index.ts'
+import { Capture, JobOutput, Terminal } from '../../shell/console/index.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import {
   currentCaller,
@@ -120,7 +120,7 @@ import { type SessionState } from '../session/session.ts'
 import { type StatusWriter, ExecutionNode } from '../types.ts'
 import { failureResult, isControlFlowError, placementRefused } from './failure.ts'
 import { ended, isUnwinding } from '../executor/control.ts'
-import { startShell } from '../executor/background.ts'
+import { pump, startShell } from '../executor/background.ts'
 import { finishShell, inheritTraps } from '../executor/traps.ts'
 import { expandingAliases } from '../executor/builtins/alias/index.ts'
 import type { ResolvedSource } from '../../secrets/types.ts'
@@ -135,7 +135,7 @@ import { ExecuteResult, type ExecuteOptions } from './types.ts'
 import { commandName, forkForCall, seedSessionUser } from './utils.ts'
 import { encodeText, utf8Locale } from '../../shell/bytes.ts'
 import { runWithSystemClock } from '../../utils/clock.ts'
-import { runWithEnvLimit } from '../session/budget.ts'
+import { envExhausted, runWithEnvLimit } from '../session/budget.ts'
 import { deciding, envIsReadonly, seedParent, seedShell, visibleEnv } from '../session/state.ts'
 
 /**
@@ -211,6 +211,17 @@ async function shown(io: IOResult, sink: JobConsole | undefined): Promise<IOResu
     stderr: concat([err, await io.materializeStderr()]),
     exitCode: io.exitCode,
   })
+}
+
+/**
+ * What a substitution wrote, or the failed allocation bash ends the shell with
+ * for a value past its limit. Mirrors Python's `_captured`.
+ */
+function captured(capture: Capture): [Uint8Array, Uint8Array] {
+  const [out, err] = capture.take()
+  if (capture.over && capture.limit !== null)
+    throw envExhausted(capture.limit + 1, capture.limit, err)
+  return [out, err]
 }
 
 /**
@@ -673,6 +684,16 @@ function recurse(
             opts.read ?? null,
           )
           io.stdout = stdout
+          if (opts.limit !== undefined && opts.limit !== null) {
+            const capture = new Capture(opts.limit)
+            try {
+              await pump(capture, Channel.STDOUT, stdout)
+            } catch (err) {
+              if (!capture.over) throw err
+              await capture.emit(Channel.STDERR, await io.materializeStderr())
+            }
+            io.stdout = captured(capture)[0]
+          }
           recordStatus(session, io.exitCode, true)
           if (io.decision !== null) nested.latest = io.decision
           return io
@@ -697,7 +718,10 @@ function recurse(
       innerOpts.session = session
       innerOpts.evaluation = innerContext
     }
-    const capture = new Terminal()
+    let child: ProcessHandle | null = null
+    const capture = new Capture(opts.limit ?? null, () => {
+      child?.terminate()
+    })
     const waits = new JobWaits(capture.jobs)
     const rest = session.jobOutput ?? session.tty.jobs
     if (substitution) {
@@ -761,7 +785,11 @@ function recurse(
         opts.stdin ?? null,
         opts.callStack ?? null,
       )
-      await capture.emit(Channel.STDOUT, await io.materializeStdout())
+      try {
+        await capture.emit(Channel.STDOUT, await io.materializeStdout())
+      } catch (err) {
+        if (!capture.over) throw err
+      }
       await capture.emit(Channel.STDERR, await io.materializeStderr())
       return io
     }
@@ -791,6 +819,7 @@ function recurse(
           abort.abort()
         },
         (forked) => {
+          child = forked
           session.processId = forked.record.id.pid
           innerContext.frame.shell = forked
           opts.started?.(forked, session)
@@ -799,7 +828,7 @@ function recurse(
       const code = await process.reap(opts.signal ?? null)
       const io = done[0] ?? new IOResult({ exitCode: code })
       await waits.join(rest)
-      const [out, err] = capture.take()
+      const [out, err] = captured(capture)
       io.stdout = out.byteLength > 0 ? out : null
       io.stderr = err.byteLength > 0 ? err : null
       return io

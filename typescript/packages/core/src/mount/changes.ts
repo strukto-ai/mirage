@@ -15,6 +15,7 @@
 import { asyncContextIsolatesTasks, createAsyncContext } from '../utils/async_context.ts'
 import { abortable, makeAbortError } from '../utils/abort.ts'
 import type { Clock } from '../utils/clock.ts'
+import { underPath } from '../utils/key_prefix.ts'
 import { rstripSlash } from '../utils/slash.ts'
 
 /**
@@ -109,19 +110,22 @@ export class RecentChanges {
    *
    * @param count `count` as the reader took it.
    * @param paths the virtual paths read.
+   * @param above only a change at a path or at a directory above it counts,
+   *   one that reached all there is below it.
    */
-  reachedSince(count: number, paths: readonly string[]): boolean {
+  reachedSince(count: number, paths: readonly string[], above = false): boolean {
     if (this.noted === count) return false
     this.expire(this.clock.monotonic())
     if (this.forgotten > count) return true
+    const reached = (path: string): boolean =>
+      paths.some((p) => (above ? underPath(p, path) : overlaps(path, p)))
     for (let i = this.changes.length - 1; i >= this.head; i -= 1) {
       const change = this.changes[i]
       if (change === undefined || change[3] <= count) return false
-      const path = change[2]
-      if (paths.some((p) => overlaps(path, p))) return true
+      if (reached(change[2])) return true
     }
     for (const [path, [number]] of this.expired) {
-      if (number > count && paths.some((p) => overlaps(path, p))) return true
+      if (number > count && reached(path)) return true
     }
     return false
   }

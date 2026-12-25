@@ -746,6 +746,19 @@ describe('what a probe saw this command', () => {
     })
   })
 
+  /** A manager whose mount's client is told of every change. */
+  function telling(
+    index: RAMIndexCacheStore,
+    forget: (path: string | null, kind: FileChangeKind) => void,
+  ): CacheManager {
+    const files = new RAMFileCacheStore()
+    const [owns, none] = [() => true, () => []]
+    return new CacheManager(
+      ...([files, index, '/data/', true, owns, DEFAULT_READ_TTL, undefined, undefined] as const),
+      ...([none, false, false, false, forget] as const),
+    )
+  }
+
   // Every entry point that drops cached state: a write the command makes, a drop
   // after a write past the dispatcher (native code, a remote runtime line, a
   // path-less CLI mutation), and a re-list that found the file gone. Each one
@@ -785,15 +798,34 @@ describe('what a probe saw this command', () => {
   for (const [name, drop] of DROPS) {
     it(`is retired by ${name} in the same command`, async () => {
       const index = new RAMIndexCacheStore({ ttl: 600 })
-      const manager = new CacheManager(new RAMFileCacheStore(), index, '/data/', true)
+      const told: (string | null)[] = []
+      const manager = telling(index, (changed) => told.push(changed))
       await commandScope(async () => {
         manager.noteProbed(path, probed())
         expect(manager.probedStat(path)).not.toBeNull()
         await drop(manager)
         expect(manager.probedStat(path)).toBeNull()
       })
+      // What the mount's client keeps goes with them.
+      expect(told).not.toEqual([])
     })
   }
+
+  it("names a change's path to what the client keeps", async () => {
+    const told: [string | null, FileChangeKind][] = []
+    const manager = telling(new RAMIndexCacheStore({ ttl: 600 }), (changed, kind) =>
+      told.push([changed, kind]),
+    )
+    const elsewhere = PathSpec.fromStrPath('/data/elsewhere')
+    await manager.invalidate(elsewhere, FileChangeKind.UPDATE)
+    await manager.invalidate(elsewhere, FileChangeKind.DELETE)
+    await manager.drop()
+    expect(told).toEqual([
+      ['elsewhere', FileChangeKind.UPDATE],
+      ['elsewhere', FileChangeKind.DELETE],
+      [null, FileChangeKind.UNKNOWN],
+    ])
+  })
 
   // A walk probes each file just before it reads it, so the newest answers are
   // the ones it asks for; the map stays at the bound however large the walk,

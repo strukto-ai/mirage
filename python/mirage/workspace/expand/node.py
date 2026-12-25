@@ -28,6 +28,7 @@ from mirage.shell.constants import PLAIN_WORD, PLAIN_WORD_TYPES
 from mirage.shell.literal import LiteralNode
 from mirage.shell.parse import parse
 from mirage.shell.parse.program import ProgramNode, shell_node
+from mirage.shell.types import NodeType as NT
 from mirage.shell.types import TSNodeLike
 from mirage.types import FilterStream
 from mirage.utils.glob_walk import mark_globs
@@ -35,6 +36,7 @@ from mirage.workspace.evaluation import EvaluationContext, child_context
 from mirage.workspace.executor.statement import record_status
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.session import SessionState
+from mirage.workspace.session.budget import env_limit
 from mirage.workspace.session.state import frame
 from mirage.workspace.session.task import drive
 
@@ -48,6 +50,7 @@ async def child_line(
     span: tuple[int, int] | None = None,
     *,
     records: ShellVars | None = None,
+    limit: int | None = None,
     read: list[str] | None = None,
     stdin: ByteSource | None = None,
     sink: JobConsole | None = None,
@@ -73,6 +76,8 @@ async def child_line(
             node, for a backtick region holding several.
         records (ShellVars | None): the child shell's variables, the
             copy the expansion made where the substitution stood.
+        limit (int | None): the most bytes its value may hold, for one
+            that goes whole into a variable (``Capture``).
         read (list[str] | None): for ``$(< file)``, the words the
             expanding shell expanded the file's name to, which the read
             uses instead of expanding the line's own a second time.
@@ -92,6 +97,7 @@ async def child_line(
         span=span,
         substitution=True,
         records=records,
+        limit=limit,
         read=read,
         stdin=stdin,
         sink=sink,
@@ -192,6 +198,24 @@ class ExpandHost:
             return node
         return self.program.wrap(node)
 
+    def _limit(self, node: ShellNode) -> int | None:
+        """The most bytes a substitution's value may hold: max_env where
+        an assignment writes it whole (``x=$(...)``, ``x="a$(...)"``),
+        None anywhere else.
+
+        Args:
+            node (ShellNode): the substitution.
+        """
+        above = node.parent
+        while above is not None and above.type in (
+            NT.STRING,
+            NT.CONCATENATION,
+        ):
+            above = above.parent
+        if above is None or above.type != NT.VARIABLE_ASSIGNMENT:
+            return None
+        return env_limit()
+
     async def substitute(
         self,
         shell: Shell,
@@ -209,6 +233,7 @@ class ExpandHost:
             self.call_stack,
             span,
             records=ShellVars(shell),
+            limit=self._limit(node),
             read=read,
             started=lambda process, _: context.frame.writers.append(
                 (None, process.record.pid)

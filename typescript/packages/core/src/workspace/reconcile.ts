@@ -360,7 +360,7 @@ export class Reconciler {
     }
     const spec = PathSpec.fromStrPath(path)
     const version = await manager.readVersion(spec)
-    await manager.invalidate(spec, FileChangeKind.UPDATE)
+    await manager.invalidate(spec, FileChangeKind.UPDATE, null, { probed: row })
     if (version !== null) await manager.keepVersion(spec, version)
   }
 

@@ -574,15 +574,16 @@ DirectoryLevel = (
     tuple[dict[str, FileStat], list[str] | None, int | None] | None
 )
 LevelOutcome = asyncio.Task[DirectoryLevel]
-# Where a walk is: which operand it is in, and the path's components.
-_Place = tuple[int, list[str]]
+# Where a walk is: which operand it is in, and the path's components, or the
+# positions of the folders on it in their listings.
+_Place = tuple[int, list[str] | list[int]]
 
 
 @dataclass
 class SiblingReads:
-    """The listings a walk in name order reads ahead of itself: the
-    directories it has met and not opened yet, asked in the order it opens
-    them, as many at a time as their mount reads at once. A listing read
+    """The listings a walk reads ahead of itself: the directories it has
+    met and not opened yet, asked in the order it opens them, as many at a
+    time as their mount reads at once. A listing read
     ahead names more of them, so the window runs on into the levels below,
     and past an operand's last one into the operands after it.
     A directory the walk passes over after all (an ignore file named it)
@@ -605,6 +606,8 @@ class SiblingReads:
             and its row; None for every one.
         whole (bool): the walk reads each operand as one subtree
             (``subtree``), so it is those that are read ahead.
+        by_name (bool): the walk opens a folder's directories in name
+            order; False in the order the folder's listing names them.
     """
 
     width: Callable[[str], int] | None
@@ -612,6 +615,7 @@ class SiblingReads:
     maxdepth: int | None = None
     enters: Callable[[str, FileStat], bool] | None = None
     whole: bool = False
+    by_name: bool = True
     pending: dict[tuple[int, str], LevelOutcome] = field(default_factory=dict)
     # By operand, then by path component, which sort as the walk opens them:
     # a directory after the one holding it, before that one's next sibling.
@@ -620,6 +624,12 @@ class SiblingReads:
         default_factory=list, init=False, repr=False
     )
     _runs: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    # The positions of the directories met and those holding them, where the
+    # walk goes by listing, and the ones it is in.
+    _stands: dict[str, list[int]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _inside: list[str] = field(default_factory=list, init=False, repr=False)
     _at: _Place = field(default=(0, []), init=False, repr=False)
     _running: set[LevelOutcome] = field(
         default_factory=set, init=False, repr=False
@@ -788,8 +798,21 @@ class SiblingReads:
             return self._runs[folder]
         run = self._runs[virtual] = len(self.operands)
         self.operands.append(operand)
-        heapq.heappush(self._met, ((run, _parts(virtual)), virtual, None))
+        self._stands[virtual] = []
+        heapq.heappush(self._met, (self._place(run, virtual), virtual, None))
         return run
+
+    def _place(self, run: int, virtual: str) -> _Place:
+        """Where a directory stands in the order the walk opens them.
+
+        Args:
+            run (int): its operand's place.
+            virtual (str): its path.
+        """
+        if self.by_name:
+            return run, _parts(virtual)
+        at, inside = self._at
+        return run, self._stands.get(virtual, inside if at == run else [])
 
     def _enter(self, path: PathSpec) -> tuple[int, str]:
         """Move on to ``path``, in this operand, or in the one it is or is
@@ -804,7 +827,11 @@ class SiblingReads:
             self.operands and _within(virtual, self.operands[run].virtual)
         ):
             run = self._add(path)
-        self._at = run, _parts(virtual)
+        self._at = self._place(run, virtual)
+        if not self.by_name:
+            while self._inside and not _within(virtual, self._inside[-1]):
+                self._stands.pop(self._inside.pop(), None)
+            self._inside.append(virtual)
         return run, virtual
 
     def _ask(
@@ -825,7 +852,7 @@ class SiblingReads:
                 return None if found is None else (found, None, None)
             level = await _level(read_tree, path, limit, remaining_depth)
             if level is not None:
-                self._meet(key, level[0], remaining_depth)
+                self._meet(key, level[0], level[1], remaining_depth)
             return level
 
         def ended(task: LevelOutcome) -> None:
@@ -844,21 +871,34 @@ class SiblingReads:
         self,
         key: tuple[int, str],
         rows: dict[str, FileStat],
+        names: list[str] | None,
         remaining_depth: int,
     ) -> None:
         run, virtual = key
+        above = self._stands.get(virtual)
         base = virtual.rstrip("/") + "/"
         depth = base.count("/", len(self.operands[run].virtual.rstrip("/")))
         if self.maxdepth is not None and depth >= self.maxdepth:
             return
-        for name, row in rows.items():
+        if not self.by_name and above is None:
+            return
+        for position, name in enumerate(rows if names is None else names):
+            row = rows.get(name)
             child = base + name
-            if row.type is FileType.DIRECTORY and (
-                self.enters is None or self.enters(child, row)
+            if (
+                row is not None
+                and row.type is FileType.DIRECTORY
+                and (self.enters is None or self.enters(child, row))
             ):
+                if not self.by_name and above is not None:
+                    self._stands[child] = [*above, position]
                 heapq.heappush(
                     self._met,
-                    ((run, _parts(child)), child, max(1, remaining_depth - 1)),
+                    (
+                        self._place(run, child),
+                        child,
+                        max(1, remaining_depth - 1),
+                    ),
                 )
 
     def _fill(self, read_tree: ReadTree) -> None:
@@ -867,9 +907,7 @@ class SiblingReads:
         still list, and no more subtrees than the mount reads at once."""
         if self.width is None:
             return
-        passed = [
-            key for key in self.pending if (key[0], _parts(key[1])) < self._at
-        ]
+        passed = [key for key in self.pending if self._place(*key) < self._at]
         waiting = len(self.pending) - len(passed)
         # A walk goes on past listings that ended together before any of
         # them is taken out.
@@ -878,6 +916,8 @@ class SiblingReads:
             place, virtual, remaining_depth = self._met[0]
             if place <= self._at:
                 heapq.heappop(self._met)
+                if virtual not in self._inside:
+                    self._stands.pop(virtual, None)
                 continue
             width = self.width(virtual)
             held = (
@@ -917,6 +957,7 @@ class SiblingReads:
                 directories.
         """
         for key in passed:
+            self._stands.pop(key[1], None)
             task = self.pending.pop(key)
             task.cancel()
             task.add_done_callback(_log_failure)

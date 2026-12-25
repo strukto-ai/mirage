@@ -45,6 +45,6 @@ export class LinearAccessor extends Accessor {
   }
 
   override caches(): readonly ResponseCache<unknown, unknown>[] {
-    return [this.bodies]
+    return [this.bodies, ...(this.transport.answers === undefined ? [] : [this.transport.answers])]
   }
 }

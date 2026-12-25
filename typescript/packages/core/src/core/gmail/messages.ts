@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { decodeBase64 } from '../../utils/base64.ts'
+import type { AskFn } from '../api/client.ts'
 import { type TokenManager, gmailBase, googleGet, googleRequest } from '../google/client.ts'
 import { compactJsonBytes } from '../render/json.ts'
 
@@ -61,6 +62,7 @@ export interface ListMessagesOptions {
 export async function listMessagePage(
   tokenManager: TokenManager,
   opts: ListMessagesOptions = {},
+  ask?: AskFn,
 ): Promise<[GmailMessageStub[], string | null]> {
   const params: Record<string, string | number> = { maxResults: opts.maxResults ?? 50 }
   if (opts.labelId !== undefined && opts.labelId !== null && opts.labelId !== '') {
@@ -70,7 +72,7 @@ export async function listMessagePage(
     params.q = opts.query
   }
   const url = `${gmailBase(tokenManager)}/users/me/messages`
-  const data = (await googleGet(tokenManager, url, params)) as {
+  const data = (await googleGet(tokenManager, url, params, ask)) as {
     messages?: GmailMessageStub[]
     nextPageToken?: string
   }
@@ -80,17 +82,19 @@ export async function listMessagePage(
 export async function listMessages(
   tokenManager: TokenManager,
   opts: ListMessagesOptions = {},
+  ask?: AskFn,
 ): Promise<GmailMessageStub[]> {
-  const [stubs] = await listMessagePage(tokenManager, opts)
+  const [stubs] = await listMessagePage(tokenManager, opts, ask)
   return stubs.slice(0, opts.maxResults ?? 50)
 }
 
 export async function getMessageRaw(
   tokenManager: TokenManager,
   messageId: string,
+  ask?: AskFn,
 ): Promise<GmailMessageRaw> {
   const url = `${gmailBase(tokenManager)}/users/me/messages/${messageId}?format=full`
-  return (await googleGet(tokenManager, url)) as GmailMessageRaw
+  return (await googleGet(tokenManager, url, undefined, ask)) as GmailMessageRaw
 }
 
 export function base64UrlDecodeToBytes(input: string): Uint8Array {

@@ -872,7 +872,7 @@ class PatternSQLiteVFS extends SQLiteVFS {
   bytesInlined = 0
 
   constructor(
-    private readonly documents: Record<string, string>,
+    protected readonly documents: Record<string, string>,
     private readonly plan?: CandidatePlan,
     private readonly inline = false,
   ) {
@@ -922,8 +922,8 @@ class RenderedIgnoreVFS extends PatternSQLiteVFS {
 
 describe.each(['rg -qw', 'grep -rqw'])('%s on inline search candidates', (command) => {
   it.each([
-    [true, 'needle\n', 3],
-    [true, 'needlework\n', 3],
+    [true, 'needle\n', 1],
+    [true, 'needlework\n', 2],
     [false, 'needle\n', 3],
   ] as const)(
     'checks the hit before stopping (ordered %s, first %j)',
@@ -959,6 +959,46 @@ describe.each(['rg -qw', 'grep -rqw'])('%s on inline search candidates', (comman
     expect(await shell(db, command + ' needle /db')).toEqual(['', '', 0])
     expect(db.bytesInlined).toBe(Object.values(docs).join('').length)
   })
+})
+
+it.each([
+  ['rg -q', 1],
+  ['grep -rq', 0],
+])('%s and the rules that sort after a match', async (command, code) => {
+  const docs = { '+a': 'needle\n', '.ignore': '+a\n', b: 'other\n' }
+  const db = Object.assign(new PatternSQLiteVFS(docs, () => Object.keys(docs), true), {
+    searchInWalkOrder: true,
+  })
+  expect(await shell(db, command + ' needle /db')).toEqual(['', '', code])
+})
+
+/** An index that names the files holding a text and hands out none. */
+class NamingSQLiteVFS extends PatternSQLiteVFS {
+  override filesContaining(path: PathSpec, text: string): Promise<PathSpec[] | null> {
+    const held = Object.entries(this.documents).filter(([, body]) => body.includes(text))
+    return Promise.resolve(held.map(([key]) => mountedPath(path, '/' + key)))
+  }
+}
+
+it.each([
+  ['grep -rl', ''],
+  ['rg -l', ''],
+  ['grep -rl', '/db/n00 '],
+  ['rg -l', '/db/n00 '],
+])('%s needle %s/db keeps the limit of its folder', async (name, beside) => {
+  const docs: Record<string, string> = {}
+  for (let n = 0; n < 40; n++) docs['n' + String(n).padStart(2, '0')] = 'needle\n'
+  const db = new NamingSQLiteVFS(docs)
+  db.searchLimit = 3
+  const [out, err, code] = await shell(db, `${name} needle ${beside}/db`)
+  // The named file costs nothing, there or in its folder.
+  const found = ['/db/n00', '/db/n01', '/db/n02', '/db/n03']
+  expect([...new Set(out.trimEnd().split('\n'))].sort()).toEqual(
+    beside === '' ? found.slice(0, 3) : found,
+  )
+  expect(err).toContain('/db: stopped after 3 files (search_limit)')
+  expect(code).toBe(2)
+  expect(new Set(db.reads).size).toBeLessThanOrEqual(4)
 })
 
 describe('grouped ignore rules', () => {

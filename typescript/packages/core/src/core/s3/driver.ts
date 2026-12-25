@@ -1052,5 +1052,6 @@ export const DRIVER: ObjectStoreDriver<S3Accessor, S3Conn> = {
   moveFileIf,
   movePrefixIf,
   deletePrefixIf,
+  found: (accessor) => accessor.found,
   isNotFound: isNotFound,
 }

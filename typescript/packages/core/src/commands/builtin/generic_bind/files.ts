@@ -175,7 +175,10 @@ export interface CommandFiles {
    * Say the command reads every file its walks list, or every listed file
    * `reads` names, so they are read ahead from the first.
    */
-  readonly readsEvery: (reads?: ((path: string) => boolean) | null) => void
+  readonly readsEvery: (
+    reads?: ((path: string) => boolean) | null,
+    left?: ((path: string) => number | null) | null,
+  ) => void
   /**
    * Say the command reads each of these files its walk named whole, in order,
    * so they are read ahead across the folders that hold them.
@@ -235,6 +238,8 @@ export interface CommandFiles {
       kept?: boolean
       /** The most files a page may name; absent collects the whole answer. */
       pageFiles?: number | undefined
+      /** Where a page may end, for a search that may stop at any file. */
+      endsAt?: ((path: PathSpec) => boolean) | undefined
     },
   ) => Promise<FileBatch | SearchCursor | null>
   /** The lines of `path` that may contain `text`; null when the search cannot answer for this file. */
@@ -425,6 +430,7 @@ export class ReadAhead {
   private every = false
   everyOperand = false
   private reads: ((path: string) => boolean) | null = null
+  private left: ((path: string) => number | null) | null = null
   private readonly unheld = new WeakSet<Promise<ReadBatch>>()
   private walked: Run | null = null
 
@@ -512,10 +518,16 @@ export class ReadAhead {
    *
    * @param reads whether the walk reads a listed file, by virtual path; null
    *   for every one.
+   * @param left how many more files the walk may read once it has read this
+   *   one, null for no bound.
    */
-  readsEvery(reads: ((path: string) => boolean) | null = null): void {
+  readsEvery(
+    reads: ((path: string) => boolean) | null = null,
+    left: ((path: string) => number | null) | null = null,
+  ): void {
     this.every = true
     this.reads = reads
+    this.left = left
     this.width = Math.max(this.width, this.warmWidth)
   }
 
@@ -760,7 +772,15 @@ export class ReadAhead {
       const reads = told
         ? null
         : (name: string): boolean => !this.specs.has(name) && (wanted === null || wanted(name))
-      const [window, scanned] = fetchWindow(run, start, width, this.end(run), reads)
+      let most = width
+      const left = told ? null : (this.left?.(path.virtual) ?? null)
+      if (left !== null) {
+        // What is on its way counts, and the file being read does not.
+        let due = 0
+        for (const name of run.warming.keys()) if ((run.at(name) ?? 0) > at) due += 1
+        most = Math.min(width, Math.max(0, left - due) + (start === at ? 1 : 0))
+      }
+      const [window, scanned] = fetchWindow(run, start, most, this.end(run), reads)
       for (const name of window) {
         if (run.warming.has(name)) break
         names.push(name)
@@ -1233,7 +1253,8 @@ export function statSize(files: CommandFiles): (p: PathSpec) => Promise<number |
  * that keeps permission bits). A directory fails with EISDIR as
  * `dirAwareStat` has it.
  *
- * A listing may be stale. Check its size against a fresh backend stat.
+ * A listing may be stale. Check its size against a fresh backend stat, unless
+ * this command fetched the listing itself.
  * A version-bound seek can use this command's live probe instead, since
  * the range read checks its fingerprint. A batch stat from the
  * backend (`batchStat`) already supplies that check. If the size changed,
@@ -1262,6 +1283,7 @@ export function fileSize(
       const [now] = await ctx.vfs.dispatch('stat', p, [], {
         fresh: true,
         reuse_probe: seeking,
+        reuse_listing: true,
       })
       if (seeking && size === 0) return null
       if (!(now instanceof FileStat) || now.size !== size) return null
@@ -1659,8 +1681,8 @@ export function commandFiles(
       ahead.everyOperand = true
       if (!crossing) operandsDue = resolved
     },
-    readsEvery: (reads?: ((path: string) => boolean) | null) => {
-      ahead.readsEvery(reads ?? null)
+    readsEvery: (reads, left) => {
+      ahead.readsEvery(reads ?? null, left ?? null)
     },
     readsFiles: (files) => {
       ahead.readsFiles(files)
@@ -1725,7 +1747,7 @@ export function commandFiles(
       ) => {
         const kept = run.kept ?? true
         const held = kept ? searchRows : new SearchRowsHeld()
-        const budget = new BatchCollector(run.pageFiles ?? null, held)
+        const budget = new BatchCollector(run.pageFiles ?? null, held, run.endsAt ?? null)
         const batch = (await call('search_files', path, [query], {
           inline_bytes: run.inline_bytes,
           prune: run.prune,

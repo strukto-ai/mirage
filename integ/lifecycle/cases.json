@@ -3099,6 +3099,17 @@
         },
         {
           "op": "exec",
+          "command": "(x=$(yes); echo never); echo rc=$?; (x=$(echo why >&2; yes); echo never); echo rc=$?; echo \"$(yes | head -c 3000000)\" | wc -c",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rc=2\nrc=2\n3000000\n",
+              "stderr": "bash: xmalloc: cannot allocate 2097153 bytes (past max_env of 2097152 bytes, a mirage workspace setting)\nwhy\nbash: xmalloc: cannot allocate 2097153 bytes (past max_env of 2097152 bytes, a mirage workspace setting)\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
           "command": "(x=a; for i in 1 2 3 4 5 6 7 8 9 10; do x=$x$x; done; f() { f \"$@\" \"$@\"; }; f \"$x\"); echo rc=$?",
           "expect": {
             "value": {

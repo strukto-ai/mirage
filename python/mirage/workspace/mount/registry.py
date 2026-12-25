@@ -66,6 +66,7 @@ from mirage.runtime.types import CodeMode, DispatchFn
 from mirage.types import (
     DEFAULT_READ_SPEC,
     Ceilings,
+    FileChangeKind,
     Limit,
     MountMode,
     PathSpec,
@@ -530,6 +531,12 @@ class MountRegistry:
                     ),
                 )
 
+        kept = tuple(m.accessor.caches())
+
+        def forget(path: str | None, kind: FileChangeKind) -> None:
+            for cache in kept:
+                cache.changed(path, kind)
+
         m.cache_manager = CacheManager(
             self._file_cache,
             m.index_store,
@@ -547,9 +554,9 @@ class MountRegistry:
             excluded_prefixes=lambda: self.excluded_prefixes(m),
             owns_by_prefix=True,
             listing_bodies=any(
-                isinstance(cache, ListingBodies)
-                for cache in m.accessor.caches()
+                isinstance(cache, ListingBodies) for cache in kept
             ),
+            forget=forget if kept else None,
         )
 
     def check_vfs_available(self, vfs: BaseVFS) -> None:

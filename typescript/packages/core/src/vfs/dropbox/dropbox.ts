@@ -84,6 +84,11 @@ export class DropboxVFS extends BaseVFS {
 
   override readonly readsRanges: boolean = true
 
+  /** @internal A download names the version it reads, a window's too. */
+  override pinsRanges(): boolean {
+    return this.read === DropboxVFS.prototype.read
+  }
+
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
     return dropboxReadTree(this.accessor, path)
   }

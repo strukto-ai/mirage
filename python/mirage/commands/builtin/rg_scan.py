@@ -329,7 +329,7 @@ class IgnoreReader(Protocol):
 _GIT_DIR = ".git"
 
 
-def _last_rule_name(sources: IgnoreSources) -> str:
+def last_rule_name(sources: IgnoreSources) -> str:
     """The last name, in walk order, that can hold a folder's rules
     (``dir_rules``).
 
@@ -790,7 +790,7 @@ class _Walker:
                 entries = await self.readdir_fn(here)
             elif stack is not None:
                 entries = await paged.names_up_to(
-                    here, _last_rule_name(stack.sources)
+                    here, last_rule_name(stack.sources)
                 )
         except WALK_ERRORS as exc:
             self.warn(walk_error_line(chain[0][1], exc, self.parallel))

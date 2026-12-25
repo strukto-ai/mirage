@@ -21,7 +21,6 @@ from unittest.mock import patch
 import pytest
 
 from mirage.accessor.discord import DiscordAccessor
-from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.cache.index.scope import command_scope
 from mirage.core.discord.fs.read import (
     batch_read,
@@ -121,11 +120,9 @@ async def _read_chat(accessor: DiscordAccessor) -> bytes:
     return b"".join([c async for c in read_stream(accessor, spec(CHAT), chat)])
 
 
-# Only the last listed day is kept, and one read takes it: reading the
-# day again, or after another day was listed, fetches it.
-async def test_only_the_last_listed_day_is_kept_for_one_read(
-    discord_guild, accessor
-):
+# One command fetches a day once, however often it lists and reads it and
+# whatever it lists in between.
+async def test_a_command_fetches_each_day_once(discord_guild, accessor):
     m = mounted(DiscordVFS, accessor)
     whole = await _day_bytes(discord_guild)
     async with command_scope():
@@ -136,15 +133,13 @@ async def test_only_the_last_listed_day_is_kept_for_one_read(
         assert await m.read(CHAT) == whole
     assert await discord_guild.day_fetches() == [
         (GENERAL, DAY),
-        (GENERAL, DAY),
         (GENERAL, "2024-01-14"),
-        (GENERAL, DAY),
     ]
 
 
 # A write past the dispatcher drops the kept day with the mount's caches,
-# a fresh mount keeps none, and a day is kept no longer than a fetch
-# counts as current, so each read fetches the day.
+# a fresh mount keeps none, and a long command asks again, so each read
+# fetches the day.
 @pytest.mark.parametrize("drop", ["forget", "fresh", "late"])
 async def test_a_dropped_or_expired_day_is_fetched_again(
     discord_guild, accessor, drop, monkeypatch
@@ -161,7 +156,7 @@ async def test_a_dropped_or_expired_day_is_fetched_again(
         if drop == "forget":
             accessor.forget()
         if drop == "late":
-            offset[0] = LISTING_TRUST_WINDOW
+            offset[0] = 30
         assert await _read_chat(accessor) == await _day_bytes(discord_guild)
     assert await discord_guild.day_fetches() == [
         (GENERAL, DAY),

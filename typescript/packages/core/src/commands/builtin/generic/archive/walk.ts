@@ -21,7 +21,7 @@ import {
   type StatFn,
 } from '../../../../types.ts'
 import { mountKey } from '../../../../utils/key_prefix.ts'
-import { isFsError, isRefusal } from '../../../../errors/fs.ts'
+import { isEnotdir, isFsError, isMissingPath, isRefusal } from '../../../../errors/fs.ts'
 import { classify } from '../../../../errors/classify.ts'
 import { statEpoch } from '../../../../utils/dates.ts'
 import { CycleError } from '../../../../utils/path.ts'
@@ -201,11 +201,14 @@ async function follow(
 // one. tar prints the reason after "Cannot open: " and fails the run;
 // Info-ZIP stores the directory and is silent.
 // The phrase a member whose stat failed is reported with: a plain file in
-// its chain or a refusal keeps its errno, anything else reads as missing.
-// Mirrors Python's posix_phrase(classify(exc) or ENOENT).
+// its chain or a refusal keeps its errno, a path no mount owns reads as
+// missing. Any other failure, a store's own among them, is thrown on: a member
+// left out for it would pass for one that is not there. Mirrors Python's
+// _stat_problem and the except clause around it.
 function statProblem(err: unknown): string {
-  const why = classify(err)
-  return posixPhrase(why !== null && (why === 'ENOTDIR' || isRefusal(err)) ? why : 'ENOENT')
+  if (isMissingPath(err)) return posixPhrase('ENOENT')
+  if (isEnotdir(err) || isRefusal(err)) return posixPhrase(classify(err) ?? 'ENOENT')
+  throw err
 }
 
 function unreadableProblems(closed: readonly string[]): Problem[] {

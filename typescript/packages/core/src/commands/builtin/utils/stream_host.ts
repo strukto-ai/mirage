@@ -30,10 +30,12 @@ import {
   eloop,
   enoent,
   exdev,
+  isFsError,
   isWalkError,
   strerrorOf,
 } from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
+import { StoreError } from '../../../errors/types.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
 import { checkMemory } from '../../../io/memory.ts'
@@ -92,10 +94,14 @@ async function finishPlan(
   await planned?.return?.(undefined)
 }
 
-/** A failed request's reply: the failure's words and the condition it names, when the vocabulary names one. */
+/**
+ * A failed request's reply: the failure's words, whether it is the store's own,
+ * and the condition it names, when the vocabulary names one.
+ */
 function failure(err: unknown): Record<string, util.JSONType> {
   const errno = classify(err)
   const error = byteView(strerrorOf(err))
+  if (err instanceof StoreError) return { error, store: true }
   return errno === null ? { error } : { error, errno }
 }
 
@@ -474,7 +480,7 @@ export class StreamHost {
    * failure's words, and the line the command words for an operand.
    */
   private failed(fd: number, err: unknown): Served {
-    if (classify(err) === null) throw err
+    if (!isFsError(err) && classify(err) === null) throw err
     const reply = failure(err)
     const named = this.named.get(fd)
     this.named.delete(fd)

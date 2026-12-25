@@ -17,7 +17,7 @@ import type { SlackAccessor } from '../../../accessor/slack.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { makeStat, type StatHook } from '../../hierarchy/fs/stat.ts'
 import { refusalsDenied } from '../client.ts'
-import { sizedThreadJsonl } from '../history.ts'
+import { getThreadJsonl } from '../history.ts'
 import { detectScope } from '../scope.ts'
 
 // A chat.jsonl, a files directory or a blob is what its day's listing names,
@@ -33,7 +33,7 @@ const thread: StatHook<SlackAccessor> = async (accessor, match, path, entry) => 
   if (entry.size !== null) return entry
   const { channel_id: channelId, thread_ts: threadTs } = entry.extra
   const body = await refusalsDenied(path, () =>
-    sizedThreadJsonl(accessor, String(channelId), String(threadTs)),
+    getThreadJsonl(accessor, String(channelId), String(threadTs)),
   )
   return entry.with({ size: body.byteLength })
 }

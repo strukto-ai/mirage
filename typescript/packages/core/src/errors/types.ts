@@ -192,6 +192,25 @@ export class CommandTimeoutError extends Error {
   }
 }
 
+/**
+ * A store's own failure (an SDK's error, an HTTP status) at one path.
+ *
+ * Thrown where one run reads several mounts, so the run reports a store that
+ * failed as it does a missing file and goes on with the others. It has no
+ * code: a command prints the store's words alone. Mirrors Python's
+ * `StoreError`.
+ */
+export class StoreError extends Error {
+  constructor(
+    readonly virtualPath: string,
+    words: string,
+    options?: ErrorOptions,
+  ) {
+    super(words, options)
+    this.name = 'StoreError'
+  }
+}
+
 /** A source-removal failure after a confirmed copy. Mirrors Python's MoveError. */
 export class MoveError extends Error {
   constructor(

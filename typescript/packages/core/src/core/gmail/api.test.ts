@@ -39,6 +39,7 @@ import * as history from './history.ts'
 import * as labels from './labels.ts'
 import * as messages from './messages.ts'
 
+const ASK = vi.fn()
 const TOKEN_MANAGER = { config: { clientId: 'cid', refreshToken: 'rt' } } as TokenManager
 
 interface Delegation {
@@ -48,13 +49,13 @@ interface Delegation {
 }
 
 const DELEGATIONS: { [K in keyof GmailApi]: Delegation & { args: Parameters<GmailApi[K]> } } = {
-  listLabels: { args: [], wire: labels.listLabels, sent: [] },
+  listLabels: { args: [], wire: labels.listLabels, sent: [ASK] },
   listMessages: {
     args: [{ labelId: 'L1', query: 'q', maxResults: 5 }],
     wire: messages.listMessages,
-    sent: [{ labelId: 'L1', query: 'q', maxResults: 5 }],
+    sent: [{ labelId: 'L1', query: 'q', maxResults: 5 }, ASK],
   },
-  getMessageRaw: { args: ['m1'], wire: messages.getMessageRaw, sent: ['m1'] },
+  getMessageRaw: { args: ['m1'], wire: messages.getMessageRaw, sent: ['m1', ASK] },
   getAttachment: { args: ['m1', 'a1', 11], wire: messages.getAttachment, sent: ['m1', 'a1', 11] },
   currentHistoryId: { args: [], wire: history.currentHistoryId, sent: [] },
   listHistory: { args: ['h1'], wire: history.listHistory, sent: ['h1'] },
@@ -70,7 +71,7 @@ describe('GmailClient', () => {
     async (method, row) => {
       const reply = Symbol(method)
       vi.mocked(row.wire).mockReturnValue(reply)
-      const client = new GmailClient(TOKEN_MANAGER)
+      const client = new GmailClient(TOKEN_MANAGER, ASK)
       const call = Reflect.get(client, method) as (...a: unknown[]) => unknown
       expect(await call.apply(client, row.args)).toBe(reply)
       expect(row.wire).toHaveBeenCalledExactlyOnceWith(TOKEN_MANAGER, ...row.sent)

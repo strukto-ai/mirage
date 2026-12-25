@@ -982,7 +982,7 @@ class PatternSQLiteVFS(SQLiteVFS):
 @pytest.mark.parametrize("command", ["rg -qw", "grep -rqw"])
 @pytest.mark.parametrize(
     "ordered,first,expected",
-    [(True, "needle\n", 3), (True, "needlework\n", 3), (False, "needle\n", 3)],
+    [(True, "needle\n", 1), (True, "needlework\n", 2), (False, "needle\n", 3)],
 )
 async def test_quiet_search_checks_inline_candidates_before_stopping(
     command: str, ordered: bool, first: str, expected: int
@@ -1017,6 +1017,47 @@ async def test_quiet_search_bounds_false_positive_probes(command: str) -> None:
     db.search_in_walk_order = True
     assert await _shell(db, f"{command} needle /db") == ("", "", 0)
     assert db.bytes_inlined == sum(map(len, docs.values()))
+
+
+@pytest.mark.parametrize("command,code", [("rg -q", 1), ("grep -rq", 0)])
+async def test_quiet_rg_sees_the_rules_that_sort_after_a_match(
+    command: str, code: int
+) -> None:
+    docs = {"+a": "needle\n", ".ignore": "+a\n", "b": "other\n"}
+    db = PatternSQLiteVFS(docs, lambda *_: list(docs), inline=True)
+    db.search_in_walk_order = True
+    assert await _shell(db, f"{command} needle /db") == ("", "", code)
+
+
+class NamingSQLiteVFS(PatternSQLiteVFS):
+    """An index that names the files holding a text and hands out none."""
+
+    search_covers_tree = True
+
+    async def files_containing(
+        self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool
+    ) -> list[PathSpec] | None:
+        return [
+            mounted_path(path, f"/{key}")
+            for key, body in self.documents.items()
+            if text in body
+        ]
+
+
+@pytest.mark.parametrize("name", ["grep -rl", "rg -l"])
+@pytest.mark.parametrize("beside", ["", "/db/n00 "])
+async def test_a_named_file_keeps_the_limit_of_its_folders_search(
+    name: str, beside: str
+) -> None:
+    docs = {f"n{n:02}": "needle\n" for n in range(40)}
+    db = NamingSQLiteVFS(docs)
+    db.search_limit = 3
+    out, err, code = await _shell(db, f"{name} needle {beside}/db")
+    # The named file costs nothing, there or in its folder.
+    found = ["/db/n00", "/db/n01", "/db/n02", "/db/n03"]
+    assert sorted(set(out.split())) == (found if beside else found[:3])
+    assert "/db: stopped after 3 files (search_limit)" in err
+    assert code == 2 and len(set(db.reads)) <= 4
 
 
 @pytest.mark.parametrize("rule", [".ignore", ".rgignore", ".gitignore"])

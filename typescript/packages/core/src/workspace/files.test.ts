@@ -15,6 +15,7 @@
 import { materialize, type ByteSource } from '../io/types.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { setCurrentSession } from '../context/session_context.ts'
+import { commandScope } from '../cache/index/scope.ts'
 import { render } from '../test-utils.ts'
 import type { Policy } from '../policy/base.ts'
 import { PolicyDenied, PolicyError } from '../policy/errors.ts'
@@ -339,6 +340,35 @@ describe('fresh stat', () => {
       }
     } finally {
       await other.close()
+      await ws.close()
+    }
+  })
+
+  it('serves the rest of its command', async () => {
+    class Asked extends RAMVFS {
+      override readonly indexTtl: number = 600
+      stats = 0
+
+      override stat(...args: Parameters<RAMVFS['stat']>): Promise<FileStat> {
+        this.stats++
+        return super.stat(...args)
+      }
+    }
+    const vfs = new Asked()
+    const ws = new Workspace({ '/data': vfs }, { mode: MountMode.WRITE })
+    try {
+      await ws.vfs.write('/data/f.txt', 'grown\n')
+      const listed = new FileStat({ name: 'f.txt', type: FileType.FILE, size: 3 })
+      await ws
+        .mount('/data')
+        .index.setDir('/data', [['f.txt', listed]], new Date(Date.now() + 3_600_000))
+      await commandScope(async () => {
+        const row = (await ws.dispatch('stat', '/data/f.txt', [], { fresh: true })) as FileStat
+        vfs.stats = 0
+        const again = await ws.dispatch('stat', '/data/f.txt')
+        expect([row.size, again, vfs.stats]).toEqual([6, row, 0])
+      })
+    } finally {
       await ws.close()
     }
   })

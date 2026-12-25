@@ -1064,7 +1064,7 @@ class IndexedRAMVFS(RAMVFS):
         remaining: int,
     ) -> AsyncIterator[FileEntry]:
         prefix = scope.mount_path.rstrip("/") + "/"
-        for key, data in self._store.files.items():
+        for key, data in list(self._store.files.items()):
             if not key.startswith(prefix):
                 continue
             body = data.decode()

@@ -12,9 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Hashable
+from collections.abc import Hashable, Iterable
+from typing import Any
 
 from mirage.accessor.base import SessionAccessor
+from mirage.accessor.responses import CommandAnswers, ResponseCache
 from mirage.core.airtable.config import AirtableConfig
 from mirage.core.api.rate_limit import RateLimiter
 from mirage.utils.clock import Clock
@@ -31,6 +33,10 @@ class AirtableAccessor(SessionAccessor):
         super().__init__(config.timeout)
         self.config = config
         self.limiter = RateLimiter(config.requests_per_second)
+        self.answers = CommandAnswers()
+
+    def caches(self) -> Iterable[ResponseCache[Any, Any]]:
+        return (self.answers,)
 
     def bind_clock(self, clock: Clock, owner: Hashable) -> None:
         """Pace each base's calls on the workspace's clock.

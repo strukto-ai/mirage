@@ -56,6 +56,7 @@ from mirage.commands.builtin.grep_select import (
 )
 from mirage.commands.builtin.look_ahead import NextReads
 from mirage.commands.builtin.rg_glob import IgnoreRules, walk_candidate
+from mirage.commands.builtin.rg_scan import last_rule_name
 from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.builtin.types import SearchTerms
 from mirage.commands.builtin.utils.links import (
@@ -442,6 +443,9 @@ class CappedReads:
         charge (ChargeRead): counts a file that is not read.
         waiting (WaitingFiles): the files a walk found ahead of the command.
         awaits (AwaitRead): counts a file among them.
+        left (Callable[[str], int | None]): how many more files a path-only
+            index's answer may have read below the operand holding a path,
+            None for no cap.
     """
 
     walked: ReadStreamFn
@@ -449,6 +453,7 @@ class CappedReads:
     charge: ChargeRead
     waiting: WaitingFiles
     awaits: AwaitRead
+    left: Callable[[str], int | None]
 
 
 class ChargedReads:
@@ -623,8 +628,20 @@ def capped_reads(
             limit = found[0].virtual, found[1]
         return waiting.add(path.virtual, limit, page)
 
+    def left(virtual: str) -> int | None:
+        for d in capped:
+            if virtual.startswith(d.virtual.rstrip("/") + "/"):
+                key = (d.virtual, d.virtual in indexed_limits)
+                limit = bounds.get(key)
+                return (
+                    None
+                    if limit is None
+                    else max(0, limit - taken.get(key, 0))
+                )
+        return None
+
     if not capped:
-        return CappedReads(stream, stream, charge, waiting, awaits)
+        return CappedReads(stream, stream, charge, waiting, awaits, left)
 
     async def read(
         path: PathSpec, *, indexed: bool = False
@@ -643,6 +660,7 @@ def capped_reads(
         charge,
         waiting,
         awaits,
+        left,
     )
 
 
@@ -1187,6 +1205,28 @@ def _page_limit(root: PathSpec, mounts: MountView | None) -> int:
     return min(WALK_ROWS, limit + 1)
 
 
+def _page_ends(
+    f: GrepFlags | RgFlags, root: PathSpec
+) -> Callable[[PathSpec], bool]:
+    """Where a page may end in a search that may stop at any file: grep's
+    after each, and rg's after one that sorts past the names that can hold
+    ignore rules, in its folder and in those above it, which rg looks up as
+    it enters each (``SearchCursor.names_up_to``).
+
+    Args:
+        f (GrepFlags | RgFlags): the parsed flags.
+        root (PathSpec): the folder searched.
+    """
+    if isinstance(f, GrepFlags):
+        return lambda path: True
+    rules = last_rule_name(f.ignore_sources)
+    above = root.virtual.rstrip("/") + "/"
+    return lambda path: all(
+        name > rules
+        for name in path.virtual.removeprefix(above).strip("/").split("/")
+    )
+
+
 async def _page_stat(
     pages: SearchCursor, needs_size: bool, path: PathSpec
 ) -> FileStat | None:
@@ -1219,6 +1259,7 @@ async def _asked(
     prune: bool,
     kept: bool = True,
     page_files: int | None = None,
+    ends_at: Callable[[PathSpec], bool] | None = None,
 ) -> FileBatch | SearchCursor | None:
     """The scope's answer to ``query``, or None when its mount declines
     or refuses the search, its index fails or a policy denies it. The
@@ -1238,6 +1279,8 @@ async def _asked(
             holds none of the allowance its kept answers share.
         page_files (int | None): the most files a page of the answer may
             name; None collects it whole.
+        ends_at (Callable[[PathSpec], bool] | None): where a page may end,
+            for a search that may stop at any file (``_page_ends``).
     """
     try:
         return await files.search_files(
@@ -1247,6 +1290,7 @@ async def _asked(
             prune=prune,
             kept=kept,
             page_files=page_files,
+            ends_at=ends_at,
         )
     except SearchIndexError as exc:
         settled[scope.virtual] = FolderRefused(str(exc))
@@ -1328,6 +1372,7 @@ async def _search_batches(
     redirected: bool,
     query_for: Callable[[PathSpec], FileSearchQuery],
     page_files: int | None,
+    ends_at: Callable[[PathSpec], bool] | None,
     sharing: int,
     concurrent_reads: Callable[[str], int] | None,
 ) -> dict[str, FileBatch | SearchCursor]:
@@ -1363,6 +1408,7 @@ async def _search_batches(
             inline_bytes=allowance,
             prune=prune,
             page_files=page_files if prune else None,
+            ends_at=ends_at,
         )
         return scope.virtual, batch
 
@@ -1416,6 +1462,7 @@ async def ruled_out(
     terms: SearchTerms,
     *,
     read_ahead: bool = False,
+    left: Callable[[str], int | None] | None = None,
     settled: dict[str, FolderSearch] | None = None,
 ) -> Callable[[PathSpec], Awaitable[bool]] | None:
     """A test for the walked files a search for ``terms`` cannot match,
@@ -1449,6 +1496,8 @@ async def ruled_out(
         terms (SearchTerms): what the search is asked for.
         read_ahead (bool): whether the walk reads every file the search
             leaves in, so they may be read ahead.
+        left (Callable[[str], int | None] | None): how many more of them the
+            walk may read (``CappedReads.left``).
         settled (dict[str, FolderSearch] | None): takes each directory whose
             search fails as refused (``_containing_hits``); None raises.
     """
@@ -1547,7 +1596,7 @@ async def ruled_out(
         )
 
     if read_ahead and reader is None:
-        files.reads_every(reads)
+        files.reads_every(reads, left)
     return misses
 
 
@@ -1712,6 +1761,9 @@ class SearchWalk:
             else lambda virtual, row: (
                 not virtual.rpartition("/")[2].startswith(".")
             ),
+            by_name=isinstance(f, RgFlags)
+            and f.sort == "path"
+            and not f.sort_reverse,
         )
         return self.reads
 
@@ -2538,6 +2590,9 @@ async def search_inputs(
                     if pages and root is not None
                     else None
                 ),
+                ends_at=(
+                    _page_ends(f, root) if early and root is not None else None
+                ),
                 # Folder by folder, the walk's answer and the one before or
                 # after it are held at once.
                 sharing=min(len(dirs), 2),
@@ -2655,6 +2710,7 @@ async def search_inputs(
                 named,
                 fallback,
                 read_ahead=reads_all,
+                left=capped.left,
                 settled=settled,
             )
             if narrows and fallback is not None
@@ -2721,16 +2777,15 @@ async def search_inputs(
                 files.reads_every(reads)
             return inputs(read)
 
+        asked = bool(batches) or misses is not None
         covered = (
             mounts.searchable(scopes[0].virtual)
-            if batches and mounts is not None and mounts.searchable is not None
+            if asked and mounts is not None and mounts.searchable is not None
             else None
         )
         left_out = (
             mounts.unsearchable(scopes[0].virtual)
-            if batches
-            and mounts is not None
-            and mounts.unsearchable is not None
+            if asked and mounts is not None and mounts.unsearchable is not None
             else ()
         )
         home = mount_root(ctx)
@@ -2755,17 +2810,15 @@ async def search_inputs(
                 return None
             return batch
 
+        def covers(path: PathSpec) -> bool:
+            key = mount_key(path.virtual, home)
+            return _index_covers(path, key, named, covered, left_out)
+
         def rules_out(path: PathSpec) -> bool:
             batch = batch_for(path)
             return (
                 batch is not None
-                and _index_covers(
-                    path,
-                    mount_key(path.virtual, home),
-                    named,
-                    covered,
-                    left_out,
-                )
+                and covers(path)
                 and batch.candidates_current(path)
             )
 
@@ -2819,9 +2872,8 @@ async def search_inputs(
                     # The ordinary fallback uses the same idempotent read charge.
                     ahead = charge(path, batch)
                     return await batch.read(path, ahead, take=take_once)
-                key = mount_key(path.virtual, home)
                 if (
-                    _index_covers(path, key, named, covered, left_out)
+                    covers(path)
                     and batch.candidates_current(path)
                     and not await files.is_warm(path)
                     and batch.candidates_current(path)
@@ -2830,9 +2882,11 @@ async def search_inputs(
                 return None
             if misses is not None and await misses(path):
                 return b""
+            # A file the index covers and does not rule out is one it names.
+            indexed = misses is not None and covers(path)
             if not lines or fallback is None or await files.is_warm(path):
-                return None
-            charge(path, None)
+                return capped.indexed(path) if indexed else None
+            charge(path, None, indexed=indexed)
             return await _candidate_lines(files, path, fallback, drops_mark)
 
         return inputs(

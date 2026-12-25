@@ -127,12 +127,17 @@ class PinnedHead:
     spent: bool = False
 
 
+class CommandKey:
+    """Identity for scratch data shared only by calls within one command."""
+
+
 @dataclass(slots=True)
 class ListingRead:
     """Whether this read may use a listing and whether it did.
 
     Args:
-        direct (bool): bypass listing bodies for a live read.
+        direct (bool): ask the service, for what it holds now, past what
+            the running command keeps of its earlier answers.
         reused (bool): a listing supplied bytes private to this command.
     """
 
@@ -222,6 +227,9 @@ class Caller:
             dispatcher reached it, so a failed landing is told to the
             write that held it; None elsewhere.
         command_started (int | None): when the running command started.
+        command_key (CommandKey | None): what scratch data of the running
+            command's is kept under, for as long as a call or a stream of
+            its own holds this caller.
         command (str | None): the running command's name, which its walks
             resolve their ``walk_limit`` by.
         declared (Limit | None): the running registered command's own
@@ -307,6 +315,7 @@ class Caller:
     landing_versions: Mapping[str, Measured | None] | None = None
     held_as: list[str] | None = None
     command_started: int | None = None
+    command_key: CommandKey | None = None
     command: str | None = None
     declared: Limit | None = None
     enclosing: JobConsole | None = None

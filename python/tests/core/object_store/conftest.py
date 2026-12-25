@@ -19,13 +19,14 @@ from dataclasses import replace
 import pytest
 
 from mirage.accessor.base import Accessor
+from mirage.accessor.responses import FoundPaths
 from mirage.core.object_store.driver import (
     ChildEntry,
     ObjectMeta,
     ObjectStoreDriver,
     TreeEntry,
 )
-from mirage.types import PathSpec
+from mirage.types import PathSpec, ReadPolicy, ReadSpec
 
 MODIFIED = "2026-01-01T00:00:00Z"
 
@@ -196,6 +197,36 @@ def make_driver(
         probe_prefix=probe_prefix,
         is_not_found=is_not_found,
     )
+
+
+def make_remembering_driver(
+    store: FakeStore,
+) -> tuple[ObjectStoreDriver[FakeAccessor, FakeStore], list[str]]:
+    """A driver whose accessor keeps what a command found, with the keys
+    and prefixes the store is asked about.
+
+    Args:
+        store (FakeStore): the store.
+    """
+    asked: list[str] = []
+    found = FoundPaths()
+    found.govern(ReadSpec(policy=ReadPolicy.BOUNDED, ttl=600))
+
+    async def asked_head(conn: FakeStore, key: str) -> ObjectMeta | None:
+        asked.append(key)
+        return await head(conn, key)
+
+    async def asked_prefix(conn: FakeStore, pfx: str) -> bool:
+        asked.append(pfx)
+        return await probe_prefix(conn, pfx)
+
+    driver = replace(
+        make_driver(store),
+        head=asked_head,
+        probe_prefix=asked_prefix,
+        found=lambda accessor: found,
+    )
+    return driver, asked
 
 
 @pytest.fixture

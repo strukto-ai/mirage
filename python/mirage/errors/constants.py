@@ -25,6 +25,7 @@ from mirage.errors.types import (
     QuotaExceededError,
     ReadOnlyError,
     StaleWriteError,
+    StoreError,
 )
 from mirage.utils.path import CycleError
 
@@ -142,6 +143,7 @@ FS_ERRORS: tuple[type[OSError], ...] = (
     FileTooLargeError,
     QuotaExceededError,
     StaleWriteError,
+    StoreError,
 )
 
 # What a tree walk over a user operand tolerates: every recoverable

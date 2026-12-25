@@ -15,7 +15,7 @@
 from weakref import WeakKeyDictionary
 
 from mirage.accessor.base import Accessor
-from mirage.cache.index.scope import CommandKey
+from mirage.context.session_context import CommandKey
 from mirage.vfs.redis.store import RedisStore
 
 

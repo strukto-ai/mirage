@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Generic, Literal, NoReturn, Protocol, TypeVar
 
 from mirage.accessor.base import Accessor
+from mirage.accessor.responses import FoundPaths
 from mirage.cache.context import (
     condition_basis,
     keep_sent,
@@ -360,6 +361,9 @@ class ObjectStoreDriver(Generic[A, C]):
         delete_prefix_if (Callable | None): ``delete_prefix`` deleting
             each key only if it is still the version the mount saw, else
             the one listed.
+        found (Callable | None): where the accessor keeps what the running
+            command found, so stat and mkdir look at one path once; None
+            asks the store every time.
     """
 
     vfs: str
@@ -414,6 +418,7 @@ class ObjectStoreDriver(Generic[A, C]):
     delete_prefix_if: (
         Callable[[C, str, KnownVersions], Awaitable[None]] | None
     ) = None
+    found: Callable[[A], FoundPaths] | None = None
 
 
 async def holds_child(

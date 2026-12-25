@@ -12,10 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Iterable
 from typing import Any
 
 from mirage.accessor.base import Accessor
 from mirage.accessor.pool import ClientFactory, LoopClientCache
+from mirage.accessor.responses import FoundPaths, ResponseCache
 from mirage.vfs.s3.config import S3Config
 
 
@@ -32,6 +34,10 @@ class S3Accessor(Accessor):
         # a layer above the accessor, so constructing one here would import
         # against the dependency direction.
         self._clients = LoopClientCache[Any]("s3")
+        self.found = FoundPaths()
+
+    def caches(self) -> Iterable[ResponseCache[Any, Any]]:
+        return (self.found,)
 
     async def cached_client(self, factory: ClientFactory[Any]) -> Any:
         """Return this loop's open client, opening one when there is none.

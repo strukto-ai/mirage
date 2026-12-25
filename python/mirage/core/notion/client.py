@@ -18,7 +18,7 @@ from typing import Any
 import aiohttp
 
 from mirage.accessor.notion import NotionAccessor
-from mirage.core.api.client import RetryPolicy, api_request
+from mirage.core.api.client import ReadMode, RetryPolicy, api_request
 from mirage.core.api.errors import ApiError, error_body
 from mirage.core.api.paginate import cursor_items
 from mirage.core.notion.constants import API_VERSION, MAX_PAGE_SIZE
@@ -94,16 +94,29 @@ async def notion_request(
         del headers["Content-Type"]
     elif method not in ("GET", "DELETE"):
         json_body = body if body is not None else {}
-    data: dict[str, Any] = await api_request(
-        method,
-        f"{accessor.config.base_url}{path}",
-        error_of=_error_of,
-        retry=_RATE_LIMIT_RETRY,
-        headers=headers,
-        params=params,
-        json_body=json_body,
-        data=form,
-        session=accessor.pool,
+
+    async def send(read: ReadMode) -> Any:
+        return await api_request(
+            method,
+            f"{accessor.config.base_url}{path}",
+            error_of=_error_of,
+            retry=_RATE_LIMIT_RETRY,
+            headers=headers,
+            params=params,
+            json_body=json_body,
+            data=form,
+            read=read,
+            session=accessor.pool,
+        )
+
+    # A search and a data source's query are reads sent as a POST.
+    asks = method == "GET" or (
+        method == "POST" and (path == "/search" or path.endswith("/query"))
+    )
+    data: dict[str, Any] = (
+        await accessor.answers.ask([method, path, params, json_body], send)
+        if asks
+        else await send("json")
     )
     return data
 

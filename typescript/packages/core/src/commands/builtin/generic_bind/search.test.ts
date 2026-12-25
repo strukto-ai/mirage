@@ -1735,13 +1735,23 @@ describe('a search of several folders', () => {
     },
   )
 
-  it.each(['grep -rq', 'rg -q'])(
+  it.each(['grep -rq', 'rg -q'])('%s asks for no folder past its match', async (command) => {
+    await twoFolders(async (ws, db) => {
+      const result = await ws.shell(`${command} needle /db/a /db/b`)
+      expect([result.exitCode, db.asked, db.open]).toEqual([0, ['/db/a'], 0])
+    })
+  })
+
+  it.each(['grep -rqw', 'rg -qw'])(
     '%s closes a folder asked for early that the walk never reaches',
     async (command) => {
       await twoFolders(async (ws, db) => {
+        // The third page, two files at most, ends the first folder's answer.
+        for (const at of [1, 2]) db.store.files.set(`/a/${String(at)}`, ENC.encode('needlework\n'))
+        db.store.files.set('/a/3', ENC.encode('needle\n'))
         const mount = ws.registry.mountFor('/db')
         const observe = mount.observeBatchHit.bind(mount)
-        // The first match waits until the next folder is being asked for.
+        // The match waits until the next folder is being asked for.
         const asked = new Promise<void>((resolve) => {
           db.onAsk = async (folder) => {
             if (folder !== '/db/b') return
@@ -1753,7 +1763,7 @@ describe('a search of several folders', () => {
         })
         vi.spyOn(mount, 'observeBatchHit').mockImplementation(async (path) => {
           await observe(path)
-          await asked
+          if (path.virtual === '/db/a/3') await asked
         })
         const result = await ws.shell(`${command} needle /db/a /db/b`)
         expect([result.exitCode, db.asked, db.open]).toEqual([0, ['/db/a', '/db/b'], 0])

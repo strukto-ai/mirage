@@ -46,11 +46,24 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import read_fail_exit_code
 from mirage.context.session_context import current_caller, with_caller
-from mirage.errors.constants import FS_ERRORS
+from mirage.errors.classify import classify
+from mirage.errors.constants import FS_ERRORS, OPERAND_CONDITIONS
+from mirage.errors.fs import strerror_of
 from mirage.errors.render import fs_error_line
+from mirage.errors.types import (
+    GlobLimitError,
+    SearchIndexError,
+    StoreError,
+    WalkLimitError,
+)
 from mirage.io import IOResult
 from mirage.io.cooperative import chunks as byte_chunks
-from mirage.io.stream import close_quietly, discard_streams, ensure_stream
+from mirage.io.stream import (
+    OutputStream,
+    close_quietly,
+    discard_streams,
+    ensure_stream,
+)
 from mirage.io.types import ByteSource, PathRecord, materialize
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
@@ -58,8 +71,70 @@ from mirage.types import PathSpec, PrimitiveCopy
 from mirage.utils.path import CycleError
 from mirage.view.types import LinkView
 from mirage.workspace.dispatcher.reader import NamespaceReader
+from mirage.workspace.dispatcher.search_batch import ends_command
 
 logger = logging.getLogger(__name__)
+
+
+def _store_failure(exc: Exception, path: PathSpec) -> Exception:
+    """What a failure becomes in a run over several mounts: a store's own
+    is a ``StoreError`` at its path. One the command line has a word for, a
+    limit, and one that ends the command stay as they are.
+
+    Args:
+        exc (Exception): what the call raised.
+        path (PathSpec): the path it was made for.
+    """
+    if (
+        isinstance(exc, (GlobLimitError, SearchIndexError, WalkLimitError))
+        or classify(exc) in OPERAND_CONDITIONS
+        or ends_command(exc)
+    ):
+        return exc
+    logger.debug("the store of %s failed", path.virtual, exc_info=exc)
+    failure = StoreError(path.virtual, strerror_of(exc))
+    failure.__cause__ = exc
+    return failure
+
+
+async def _stream_naming_failures(
+    source: AsyncIterator[bytes], path: PathSpec
+) -> AsyncIterator[bytes]:
+    try:
+        async for chunk in source:
+            yield chunk
+    except Exception as exc:
+        raise _store_failure(exc, path)
+
+
+def naming_failures(dispatch: DispatchFn) -> DispatchFn:
+    """``dispatch`` for one run over several mounts, which reports a store
+    that fails as it does a missing file and goes on with the others. A run
+    on one mount ends at such a failure, and the fan-out goes on from there.
+    A walk refused beforehand (``before_full_walk``) ends the command in the
+    refusal's own words.
+
+    Args:
+        dispatch (DispatchFn): Workspace operation dispatcher.
+    """
+
+    async def named(
+        name: str, path: PathSpec, /, **kwargs: Any
+    ) -> tuple[Any, IOResult]:
+        try:
+            answer, io = await dispatch(name, path, **kwargs)
+        except Exception as exc:
+            if name == "before_full_walk":
+                raise
+            raise _store_failure(exc, path)
+        if name == "read" and hasattr(answer, "__aiter__"):
+            answer = OutputStream(
+                _stream_naming_failures(answer, path),
+                functools.partial(close_quietly, answer),
+            )
+        return answer, io
+
+    return named
 
 
 def parent_followed(reader: NamespaceReader, virtual: str) -> str:

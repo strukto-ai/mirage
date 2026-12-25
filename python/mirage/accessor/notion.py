@@ -12,7 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Iterable
+from typing import Any
+
 from mirage.accessor.base import SessionAccessor
+from mirage.accessor.responses import CommandAnswers, ResponseCache
 from mirage.core.notion.config import NotionConfig
 
 
@@ -20,3 +24,7 @@ class NotionAccessor(SessionAccessor):
     def __init__(self, config: NotionConfig) -> None:
         super().__init__(config.timeout)
         self.config = config
+        self.answers = CommandAnswers()
+
+    def caches(self) -> Iterable[ResponseCache[Any, Any]]:
+        return (self.answers,)

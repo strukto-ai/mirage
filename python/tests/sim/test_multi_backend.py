@@ -530,10 +530,12 @@ def test_sim_github_cold_stat_no_real_io():
         root_stat = await mount.call("stat", "/", index=ListingCheckStore())
         assert root_stat.fingerprint == fake_github.head()
 
-        # Cold file stat via shell calls fetch_dir_page through seam
-        res = await actor.sh("wc -c /github/README.md")
-        assert res.exit_code == 0
-        assert b"README.md" in res.stdout
+        # A cold line fetches the tree itself; a later one checks the size it
+        # listed, which calls fetch_dir_page through the seam.
+        for _ in range(2):
+            res = await actor.sh("wc -c /github/README.md")
+            assert res.exit_code == 0
+            assert b"README.md" in res.stdout
 
     _, trace = simulate(scenario, github=fake_github)
 
