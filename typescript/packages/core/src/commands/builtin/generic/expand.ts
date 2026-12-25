@@ -15,9 +15,9 @@
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
-import { IOResult } from '../../../io/types.ts'
-import type { PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import { IOResult, type CommandOutput } from '../../../io/types.ts'
+import type { PathSpec, ReadStreamFn } from '../../../types.ts'
+import type { Context } from '../../config.ts'
 import { stdinStream, streamOutput } from '../utils/stream.ts'
 import { inOrder, reportedStream } from '../utils/operands.ts'
 import { openStream } from '../../../rs/stream.ts'
@@ -38,8 +38,8 @@ export function parseFlags(bag: Record<string, FlagValue>): ExpandFlags {
 export async function expandGeneric(
   paths: PathSpec[],
   ctx: Context,
-  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
-): Promise<CommandFnResult> {
+  stream: ReadStreamFn,
+): Promise<CommandOutput> {
   const parsed = parseFlags(ctx.flags)
   return convertTabs('expand', parsed.tabs, paths, ctx, stream, {
     initial_only: parsed.initialOnly,
@@ -52,9 +52,9 @@ export async function convertTabs(
   tabs: readonly string[],
   paths: PathSpec[],
   ctx: Context,
-  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
+  stream: ReadStreamFn,
   options: { initial_only: boolean } | { all: boolean },
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   stream = stdinStream(stream, ctx.stdin)
   let engine
   try {

@@ -2,21 +2,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
 
-from mirage.commands.builtin.utils.operands import (
-    per_operand,
-    split_in_order,
-)
-from mirage.commands.builtin.utils.stream import stdin_stat, stdin_stream
+from mirage.commands.builtin.utils.operands import per_operand
+from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import CommandOutput, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused, scan
 from mirage.rs.stream import run_stream
 from mirage.shell.bytes import byte_view
-from mirage.types import JsonValue, PathSpec, PolymorphicReadFn, StatFn
+from mirage.types import JsonValue, PathSpec, ReadStreamFn
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,14 +54,12 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> FmtFlags | IOResult:
     )
 
 
-async def fmt_generic(
+def fmt_generic(
     parsed: FmtFlags,
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
-    stat: StatFn,
-    stream: PolymorphicReadFn,
-) -> tuple[ByteSource | None, IOResult]:
+    stream: ReadStreamFn,
+) -> CommandOutput:
     """Run fmt over resolved operands; mirrors fmtGeneric.
 
     Each operand is reflowed on its own.
@@ -72,19 +67,9 @@ async def fmt_generic(
     Args:
         parsed (FmtFlags): the options, read before the operands were.
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by fmt.
         ctx (Context): Flags and stdin from the dispatcher.
-        stat (StatFn): Bound stat called as ``stat(path)``.
-        stream (PolymorphicReadFn): Bound reader called as
-            ``stream(path)``.
+        stream (ReadStreamFn): Reads each file and refuses directories.
     """
-    stat = stdin_stat(stat)
-    order = await split_in_order(paths, stat, "fmt")
-    if order and all(isinstance(p, bytes) for p in order):
-        return None, IOResult(
-            exit_code=1,
-            stderr=b"".join(p for p in order if isinstance(p, bytes)),
-        )
     config: dict[str, JsonValue] = {
         "width": parsed.width,
         "goal": parsed.goal,
@@ -94,10 +79,10 @@ async def fmt_generic(
         "crown": parsed.crown,
         "uniform": parsed.uniform,
     }
-    io = IOResult(exit_code=int(any(isinstance(p, bytes) for p in order)))
+    io = IOResult()
     read = stdin_stream(stream, ctx.stdin)
     each = partial(run_stream, "fmt", config)
-    return per_operand(order, read, ctx.stdin, io, "fmt", each), io
+    return per_operand(paths, read, ctx.stdin, io, "fmt", each), io
 
 
 __all__ = ["fmt_generic", "parse_flags"]

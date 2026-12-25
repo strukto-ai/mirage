@@ -9,7 +9,7 @@ from mirage.commands.builtin.utils.operands import (
 )
 from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.config import Context
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import CommandOutput, IOResult
 from mirage.types import PathSpec, PolymorphicReadFn, StatFn
 
 
@@ -19,17 +19,15 @@ def _md5_line(digest: bytes, label: str) -> bytes:
 
 async def md5_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stat: StatFn,
     stream: PolymorphicReadFn,
     stored: StoredDigest | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Run BSD md5 over resolved operands; mirrors md5Generic.
 
     Args:
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by md5.
         ctx (Context): Flags and stdin from the dispatcher.
         stat (StatFn): Bound stat called as ``stat(path)``.
         stream (PolymorphicReadFn): Bound reader called as

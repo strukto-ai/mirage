@@ -12,13 +12,13 @@ from mirage.commands.builtin.generic.ls import (
     LS_FAILURE,
     LS_MINOR_PROBLEM,
     LS_OK,
+    LsFlags,
     LsWarning,
     exit_status_for,
     ignored,
     laid_out,
     link_mode,
     ls,
-    ls_options,
     parse_flags,
     probe_operand,
     sort_by_version,
@@ -274,7 +274,7 @@ async def test_ls_stats_directory_operands_only_for_metadata_sorts(
         [_spec(p) for p in paths],
         readdir=readdir,
         stat=tracked,
-        sort_by=sort_by,
+        flags=LsFlags(sort_by=sort_by),
     )
     expected = "\n".join(f"{paths[i]}:\nitem\n" for i in order)
     assert await materialize(output) == expected.encode()
@@ -332,7 +332,7 @@ async def test_ls_asks_for_its_operands_together(options, asked, out):
         [_spec(p) for p in paths],
         readdir=tracked(readdir, "readdir"),
         stat=tracked(stat, "stat"),
-        **options,
+        flags=LsFlags(**options),
     )
     assert await materialize(output) == out
     assert (io.exit_code, io.stderr or b"") == (LS_OK, b"")
@@ -358,7 +358,10 @@ async def test_ls_lists_recursive_operands_one_at_a_time():
         return await readdir(p, *args, **kwargs)
 
     output, io = await ls(
-        [_spec(p) for p in paths], readdir=listing, stat=stat, recursive=True
+        [_spec(p) for p in paths],
+        readdir=listing,
+        stat=stat,
+        flags=LsFlags(recursive=True),
     )
     assert (
         await materialize(output) == b"/a:\nitem\n\n/b:\nitem\n\n/c:\nitem\n"
@@ -400,7 +403,7 @@ async def test_ls_asks_nothing_more_about_the_other_operands_once_one_fails():
             [_spec("/a"), _spec("/b"), _spec("/c")],
             readdir=failing,
             stat=counted,
-            indicator=LsIndicator.CLASSIFY,
+            flags=LsFlags(indicator=LsIndicator.CLASSIFY),
             batch_stat=batch_stat,
         )
     held.set()
@@ -421,9 +424,9 @@ async def test_ls_all_measures_each_name_once_for_width_sort():
             [_spec("/")],
             readdir=readdir,
             stat=stat,
-            all_files=True,
-            show_dot_entries=True,
-            sort_by=LsSortBy.WIDTH,
+            flags=LsFlags(
+                all_files=True, show_dot_entries=True, sort_by=LsSortBy.WIDTH
+            ),
         )
         assert (
             await materialize(output)
@@ -473,7 +476,7 @@ async def test_ls_unstattable_entry_is_a_minor_problem():
         [_spec("/dir")],
         readdir=readdir,
         stat=denying_stat,
-        layout=LsFormat.VERBOSE,
+        flags=LsFlags(layout=LsFormat.VERBOSE),
     )
     output = await materialize(output)
     assert io.exit_code == LS_MINOR_PROBLEM
@@ -531,7 +534,9 @@ def _failing_entry(exc: Exception):
 )
 async def test_ls_lists_an_unstattable_entry(exc, flags, row, stderr):
     readdir, stat = _failing_entry(exc)
-    output, io = await ls([_spec("/dir")], readdir=readdir, stat=stat, **flags)
+    output, io = await ls(
+        [_spec("/dir")], readdir=readdir, stat=stat, flags=LsFlags(**flags)
+    )
     output = await materialize(output)
     *_, sibling, last = output.decode().splitlines()
     assert sibling.endswith("a.txt") and last == row
@@ -565,7 +570,7 @@ async def test_ls_size_sort_counts_an_unstattable_directory_as_zero():
         [_spec("/d")],
         readdir=marking_readdir,
         stat=denying_stat,
-        sort_by=LsSortBy.SIZE,
+        flags=LsFlags(sort_by=LsSortBy.SIZE),
     )
     assert io.exit_code == LS_MINOR_PROBLEM
     assert await materialize(output) == b"afile\nzdir\n"
@@ -579,7 +584,7 @@ async def test_ls_still_ends_on_a_timeout():
             [_spec("/dir")],
             readdir=readdir,
             stat=stat,
-            layout=LsFormat.VERBOSE,
+            flags=LsFlags(layout=LsFormat.VERBOSE),
         )
 
 
@@ -610,7 +615,7 @@ async def test_ls_serious_problem_outranks_a_minor_one():
         [_spec("/dir"), _spec("/nope")],
         readdir=denying_readdir,
         stat=stat,
-        recursive=True,
+        flags=LsFlags(recursive=True),
     )
     await materialize(out)
     assert io.exit_code == LS_FAILURE
@@ -639,7 +644,10 @@ async def test_recursive_ls_lists_each_directory_as_the_walk_reaches_it():
         return await readdir(p)
 
     out, _ = await ls(
-        [_spec("/dir")], readdir=tracked, stat=stat, recursive=True
+        [_spec("/dir")],
+        readdir=tracked,
+        stat=stat,
+        flags=LsFlags(recursive=True),
     )
     assert await anext(out) == b"/dir:\na\nb\n"
     assert listed == ["/dir"]
@@ -661,7 +669,7 @@ async def test_recursive_ls_closed_early_reports_an_operand_it_never_reached():
         [_spec("/a"), _spec("/z")],
         readdir=denying,
         stat=stat,
-        recursive=True,
+        flags=LsFlags(recursive=True),
     )
     assert await anext(out) == b"/a:\nx\n"
     await out.aclose()
@@ -720,7 +728,7 @@ async def test_structure_only_chain_descends_under_recursive():
         [PathSpec.from_str_path("/ghost")],
         readdir=readdir,
         stat=stat,
-        recursive=True,
+        flags=LsFlags(recursive=True),
         child_mounts=child_mounts,
         mounts=_mount_view("/ghost/deep/lnk"),
     )
@@ -748,7 +756,7 @@ async def test_a_directory_with_an_io_error_lists_no_child_mounts(list_dir):
         [_spec("/dir")],
         readdir=readdir,
         stat=stat,
-        list_dir=list_dir,
+        flags=LsFlags(list_dir=list_dir),
         child_mounts=lambda parent: ["child"] if parent == "/dir" else [],
         mounts=_mount_view("/dir/child"),
     )
@@ -779,7 +787,7 @@ async def test_a_directory_it_may_not_open_lists_nothing_owed_to_it():
         [PathSpec.from_str_path("/base")],
         readdir=guarded,
         stat=stat,
-        recursive=True,
+        flags=LsFlags(recursive=True),
         child_mounts=lambda d: ["il"] if d == "/base/sealed" else [],
     )
     out = await materialize(out)
@@ -834,7 +842,10 @@ async def test_a_directory_it_cannot_open_is_reported_in_its_place():
     assert io.exit_code == LS_FAILURE
 
     out, io = await ls(
-        [_spec("/t")], readdir=guarded, stat=stat, recursive=True
+        [_spec("/t")],
+        readdir=guarded,
+        stat=stat,
+        flags=LsFlags(recursive=True),
     )
     assert await _merged(out, io) == (
         b"/t:\na\nm\nz\n\n/t/a:\nf1\n"
@@ -917,7 +928,7 @@ async def test_a_child_mount_row_falls_back_to_directory_with_no_dispatcher():
         [PathSpec.from_str_path("/base")],
         readdir=readdir,
         stat=stat,
-        indicator=LsIndicator.CLASSIFY,
+        flags=LsFlags(indicator=LsIndicator.CLASSIFY),
         child_mounts=lambda d: ["hist"] if d == "/base" else [],
     )
     assert io.exit_code == 0
@@ -1011,20 +1022,21 @@ async def test_access_time_sorts_and_shows_under_u():
         [_spec("/t")],
         readdir=readdir,
         stat=stat,
-        sort_by=LsSortBy.TIME,
-        time_kind=LsTimeKind.ATIME,
+        flags=LsFlags(sort_by=LsSortBy.TIME, time_kind=LsTimeKind.ATIME),
     )
     assert output.decode().split() == ["old.txt", "new.txt"]
     output, _ = await ls(
         [_spec("/t")],
         readdir=readdir,
         stat=stat,
-        layout=LsFormat.VERBOSE,
-        columns=LsColumns(
-            owner=False,
-            group=False,
-            time_kind=LsTimeKind.ATIME,
-            time_style="long-iso",
+        flags=LsFlags(
+            layout=LsFormat.VERBOSE,
+            columns=LsColumns(
+                owner=False,
+                group=False,
+                time_kind=LsTimeKind.ATIME,
+                time_style="long-iso",
+            ),
         ),
     )
     assert output.decode().splitlines() == [
@@ -1246,9 +1258,9 @@ async def test_dot_entries_respect_mount_boundary(prefix, subdir, namespace):
         ],
         readdir=readdir,
         stat=stat,
-        layout=LsFormat.VERBOSE,
-        all_files=True,
-        show_dot_entries=True,
+        flags=LsFlags(
+            layout=LsFormat.VERBOSE, all_files=True, show_dot_entries=True
+        ),
         stat_path=stat_path if namespace else None,
     )
     assert io.exit_code == 0
@@ -1309,7 +1321,10 @@ def _listing(*names: str) -> dict[str, FileStat]:
 async def _ls_lines(tree: dict[str, FileStat], flags, env=None) -> str:
     readdir, stat = _make_fs_backend(tree)
     out, io = await ls(
-        [_spec("/q")], readdir=readdir, stat=stat, **ls_options(flags, env)
+        [_spec("/q")],
+        readdir=readdir,
+        stat=stat,
+        flags=parse_flags(flags, env),
     )
     assert io.exit_code == 0
     return out.decode()
@@ -1483,7 +1498,7 @@ async def test_columns_come_from_the_environment_and_notices_lead_stderr():
         [_spec("/q"), _spec("/nope")],
         readdir=readdir,
         stat=stat,
-        **ls_options({}, {"QUOTING_STYLE": "bogus"}),
+        flags=parse_flags({}, {"QUOTING_STYLE": "bogus"}),
     )
     await materialize(out)
     assert io.exit_code == LS_FAILURE

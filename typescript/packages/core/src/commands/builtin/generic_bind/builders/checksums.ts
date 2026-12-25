@@ -55,8 +55,8 @@ function checksum(command: string): CommandFn {
       parsed,
       resolved,
       ctx,
-      dirAwareStream(files, ctx),
       dirAwareStat(files, ctx),
+      dirAwareStream(files, ctx),
       files.answers('checksum') ? files.checksum : undefined,
     )
   }

@@ -33,7 +33,7 @@ from mirage.errors.constants import FS_ERRORS, MISS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import eisdir, enoent
 from mirage.io.async_line_iterator import char_width
 from mirage.io.stream import OutputStream, async_chain
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.glob import AnyTailMatcher, any_tail_matcher
 from mirage.rs.scan import refused, scan
@@ -1772,20 +1772,18 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TreeFlags | IOResult:
 async def tree_generic(
     parsed: TreeFlags,
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     readdir: ReaddirFn,
     stat: StatFn,
     read: ReadStreamFn | None = None,
     reads: SiblingReads | None = None,
     stat_path: StatPath | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Run tree over resolved operands.
 
     Args:
         parsed (TreeFlags): the options, read before the operands were.
         paths (list[PathSpec]): the operands.
-        texts (list[str]): the raw words.
         ctx (Context): the dispatcher context.
         readdir (ReaddirFn): the walk's readdir.
         stat (StatFn): the walk's stat.

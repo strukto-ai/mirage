@@ -23,7 +23,7 @@ async def test_mktemp_makes_only_the_fallback_tmp():
             raise FileNotFoundError(path.virtual)
         files.add(path.virtual)
 
-    out, io = await mktemp_generic([], [], Context(), mkdir_fn, write_bytes_fn)
+    out, io = await mktemp_generic([], Context(), mkdir_fn, write_bytes_fn)
     assert io.exit_code == 0
     assert made == ["/tmp"]
     assert files == {out.decode().rstrip("\n")}
@@ -47,7 +47,7 @@ async def test_mktemp_draws_again_when_a_name_is_taken():
         written.append(path.virtual)
 
     out, io = await mktemp_generic(
-        [], ["x.XXX"], DATA, mkdir_fn, write_bytes_fn, exists_fn
+        ["x.XXX"], DATA, mkdir_fn, write_bytes_fn, exists_fn
     )
     assert io.exit_code == 0
     assert len(probed) == 2 and probed[0] != probed[1]
@@ -66,7 +66,7 @@ async def test_mktemp_gives_up_when_every_name_is_taken():
         written.append(path.virtual)
 
     out, io = await mktemp_generic(
-        [], ["x.XXX"], DATA, write_bytes_fn, write_bytes_fn, exists_fn
+        ["x.XXX"], DATA, write_bytes_fn, write_bytes_fn, exists_fn
     )
     assert (out, io.exit_code, written) == (None, 1, [])
     assert io.stderr == (
@@ -88,7 +88,6 @@ async def test_mktemp_draws_its_name_from_the_id_source():
     # hosts.
     for _ in range(2):
         out, io = await mktemp_generic(
-            [],
             ["x.XXXXXX"],
             Context(flags={"dry_run": True}, ids=SeededIdSource(5)),
             _refuse_create,
@@ -104,7 +103,6 @@ async def test_mktemp_draws_one_name_per_attempt():
     # names as it probed, so the draw after it is the same on both hosts.
     ids = SeededIdSource(5)
     out, io = await mktemp_generic(
-        [],
         ["x.XXX"],
         Context(ids=ids),
         _refuse_create,

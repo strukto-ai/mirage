@@ -300,6 +300,48 @@ function decode(b: Uint8Array | null): string {
 }
 
 describe('bound command execution', () => {
+  it.each([
+    { starts: ['/other'], recorded: ['/other'], count: 1 },
+    { starts: ['/base'], recorded: [], count: 2 },
+    { starts: ['/base', '/other'], recorded: ['/base', '/other'], count: 3 },
+  ])(
+    'settles the find record after the last batch for $starts',
+    async ({ starts, recorded, count }) => {
+      const ws = new Workspace({
+        '/base': new RAMVFS(),
+        '/base/inner': new RAMVFS(),
+        '/other': new RAMVFS(),
+      })
+      try {
+        const paths = starts.map((name) => PathSpec.fromStrPath(name))
+        const [stdout, io, node] = await handleCommand(
+          {
+            ...buildDeps(ws.registry, ws.jobTable),
+            namespace: ws.namespace,
+            dispatch: async (op, path, args, kwargs) => [
+              await ws.dispatch(op, path.virtual, args, kwargs),
+              new IOResult(),
+            ],
+          },
+          NEVER_EXECUTE,
+          mountCommand('find', ...paths, '-printf', '\\q', '-exec', '/base/missing', '{}', '+'),
+          routed(new EvaluationContext(new SessionState({ sessionId: 'test' }))),
+        )
+        const warning = "find: warning: unrecognized escape `\\q'\n"
+        expect([node.exitCode, decode(node.stderr)]).toEqual([0, warning])
+        expect(decode(await materialize(stdout))).toBe('\\q'.repeat(count))
+        expect([node.exitCode, io.exitCode]).toEqual([1, 1])
+        expect(decode(node.stderr)).toBe(
+          warning + "find: '/base/missing': No such file or directory\n",
+        )
+        expect(node.stderr).toEqual(io.stderr)
+        expect(node.paths.map((p) => p.virtual)).toEqual(recorded)
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
   it('keeps an empty argv successful', async () => {
     const registry = treeFallbackRegistry()
     const [out, io, node] = await handleCommand(

@@ -46,7 +46,7 @@ async def mktemp(
     async def exists(path: PathSpec) -> bool:
         return stat_path is not None and await stat_path(path) is not None
 
-    return await mktemp_generic(paths, list(texts), ctx, mkdir, write, exists)
+    return await mktemp_generic(texts, ctx, mkdir, write, exists)
 
 
 BUILDER = GenericCommand("mktemp", mktemp, write=True, facts=facts)

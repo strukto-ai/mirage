@@ -15,14 +15,20 @@
 import { fsStrerror, isEbadf, isEisdir, isFsError, isUnopened } from '../../../errors/fs.ts'
 import { fsErrorLine, ZERO_LENGTH_NAME } from '../../../errors/render.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
-import { IOResult, SizedInput, type ByteSource, type PathRecord } from '../../../io/types.ts'
+import {
+  IOResult,
+  type CommandOutput,
+  SizedInput,
+  type ByteSource,
+  type PathRecord,
+} from '../../../io/types.ts'
 import { openStreamSync, reduceStream } from '../../../rs/stream.ts'
 import { byteView, decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { markPipeReaderDraining } from '../../../shell/console/pipe.ts'
 import { FileType, PathSpec, type ReadStreamFn } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { UsageError } from '../../errors.ts'
 import { FlagView } from '../../spec/flag_view.ts'
@@ -317,7 +323,7 @@ async function formatMulti(
   lineCount?: (p: PathSpec) => Promise<number | null>,
   sizeOf?: (p: PathSpec) => Promise<number | null>,
   statSize?: (p: PathSpec) => Promise<number | null>,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   const rows: WcRow[] = []
   const records: PathRecord[] = []
   const sizes: (number | null)[] = []
@@ -454,14 +460,13 @@ async function formatMulti(
  */
 export async function wcGeneric(
   paths: PathSpec[],
-  texts: string[],
   ctx: Context,
   stream: ReadStreamFn<[path: PathSpec, signal?: AbortSignal]>,
   lineCount?: (p: PathSpec) => Promise<number | null>,
   sizeOf?: (p: PathSpec) => Promise<number | null>,
   statSize?: (p: PathSpec) => Promise<number | null>,
   readMany?: (paths: readonly PathSpec[], options?: { firstLines?: number }) => Promise<void>,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   const parsed = parseFlags(ctx.flags)
   if (typeof parsed === 'string') {
     return [null, new IOResult({ exitCode: 1, stderr: encodeText(parsed) })]

@@ -6,11 +6,12 @@ from collections.abc import (
     Awaitable,
     Callable,
     Mapping,
+    Set,
 )
 from contextlib import aclosing
 from typing import Any
 
-from mirage.commands.builtin.generic.tail.types import TailFlags
+from mirage.commands.builtin.generic.tail.types import FollowFlags
 from mirage.commands.builtin.utils.constants import STDIN_HEADER_NAME
 from mirage.commands.builtin.utils.operands import report_fs_error
 from mirage.commands.builtin.utils.stream import (
@@ -258,7 +259,7 @@ async def follow(
     read_range: ReadStreamFn | None,
     stat: StatFn,
     show_headers: bool,
-    flags: TailFlags,
+    flags: FollowFlags,
     io: IOResult,
     unread: frozenset[str] = frozenset(),
     only_stdin: bool = False,
@@ -356,7 +357,7 @@ async def follow(
         read_range (ReadStreamFn | None): the polls' byte-window reader.
         stat (StatFn): the polls' stat.
         show_headers (bool): the ``==> name <==`` rule.
-        flags (TailFlags): the parsed flags.
+        flags (FollowFlags): the parsed flags.
         io (IOResult): the result the notices are appended to.
         unread (frozenset[str]): operands that opened but do not read (a
             directory): each prints its header, and none is followed.
@@ -415,7 +416,7 @@ async def follow(
         # notices; under a descriptor --retry covers the initial open
         # alone, as in GNU, which words the loss as an inaccessible name
         # only when it means to wait for the name to come back.
-        if not flags.follow_name:
+        if not flags.by_name:
             return
         _note(
             io,
@@ -452,7 +453,7 @@ async def follow(
                     and follow_lines is not None
                     and opened == 1
                     and not pending
-                    and not flags.follow_name
+                    and not flags.by_name
                     and writer is None
                     and not is_stdin(p)
                 ):
@@ -573,7 +574,7 @@ async def follow(
                 vanished(slot, p, exc)
                 continue
             if grown is None:
-                if not flags.follow_name:
+                if not flags.by_name:
                     continue
                 line = f"tail: '{p.raw_path}' has been replaced with an untailable file"
                 _note(
@@ -623,9 +624,9 @@ def _writer_runs(processes: SessionProcesses | None, pid: int) -> bool:
 
 async def unfollowable(
     paths: list[PathSpec],
-    readable: list[PathSpec],
+    opened: Set[str],
     stat: StatFn,
-    flags: TailFlags,
+    flags: FollowFlags,
 ) -> tuple[list[tuple[PathSpec, str]], dict[str, bytes]]:
     """Sort the operands that did not open into the ones ``--retry``
     waits for and the ones tail gives up on, wording the latter.
@@ -638,16 +639,15 @@ async def unfollowable(
 
     Args:
         paths (list[PathSpec]): every operand.
-        readable (list[PathSpec]): the ones that opened.
+        opened (Set[str]): virtual paths of the readable operands.
         stat (StatFn): bound stat.
-        flags (TailFlags): the parsed flags.
+        flags (FollowFlags): the parsed flags.
 
     Returns:
         tuple[list[tuple[PathSpec, str]], dict[str, bytes]]: the
         operands ``--retry`` waits for, each with its notice; and the
         line each given-up operand adds after its own, by its spelling.
     """
-    opened = {p.virtual for p in readable}
     pending: list[tuple[PathSpec, str]] = []
     refusals: dict[str, bytes] = {}
     for p in paths:
@@ -673,6 +673,6 @@ async def unfollowable(
             )
             continue
         refusals[p.raw_path] = encode_text(line + "\n")
-        if flags.follow_name:
+        if flags.by_name:
             pending.append((p, ACCESSIBLE))
     return pending, refusals

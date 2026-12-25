@@ -16,16 +16,17 @@
 from typing import Literal
 
 from mirage.accessor.base import Accessor
-from mirage.commands.builtin.generic.gunzip import gunzip_generic
-from mirage.commands.builtin.generic.gzip import facts, gzip_generic
+from mirage.commands.builtin.generic.gzip import (
+    facts,
+    gzip_generic,
+    parse_flags,
+)
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
     resolve_or_empty,
 )
 from mirage.commands.config import CommandFn, Context
-from mirage.commands.spec import SPECS
-from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -36,7 +37,6 @@ def bind_gzip(command: Literal["gzip", "gunzip"]) -> CommandFn:
     Args:
         command (Literal["gzip", "gunzip"]): installed program name.
     """
-    generic = gunzip_generic if command == "gunzip" else gzip_generic
 
     async def run(
         accessor: Accessor,
@@ -44,19 +44,19 @@ def bind_gzip(command: Literal["gzip", "gunzip"]) -> CommandFn:
         texts: list[str],
         ctx: Context,
     ) -> tuple[ByteSource | None, IOResult]:
-        listing = FlagView(ctx.flags, spec=SPECS[command]).as_bool("list")
-        files = command_files(ctx, paths, consume_all=listing)
+        parsed = parse_flags(ctx.flags, command)
+        files = command_files(ctx, paths, consume_all=parsed.listing)
         resolved = await resolve_or_empty(files, paths)
-        return await generic(
+        return await gzip_generic(
+            parsed,
             resolved,
-            list(texts),
             ctx,
-            files.read,
-            files.write,
-            files.unlink,
-            files.stat,
-            files.readdir,
-            files.set_attrs,
+            read_bytes=files.read,
+            write_bytes=files.write,
+            unlink=files.unlink,
+            stat=files.stat,
+            readdir=files.readdir,
+            set_attrs=files.set_attrs,
         )
 
     return run

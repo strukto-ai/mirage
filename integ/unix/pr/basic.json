@@ -1049,6 +1049,41 @@
         "stdout": "",
         "stderr": "tac: /data/pr: read error: Is a directory\n"
       }
+    },
+    {
+      "id": "pr_closed_pipe_before_missing_operand",
+      "seq": 110000309,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "seq 200000 > /data/pr-pipe.txt; for cmd in fmt fold expand unexpand; do \"$cmd\" /data/pr-pipe.txt /data/pr-pipe-missing.txt | head -c 1; echo \" ${PIPESTATUS[*]}\"; done; rm /data/pr-pipe.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "1 141 0\n1 141 0\n1 141 0\n1 141 0\n",
+        "stderr": ""
+      }
     }
   ]
 }

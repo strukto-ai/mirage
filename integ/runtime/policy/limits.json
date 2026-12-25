@@ -630,6 +630,65 @@
       ]
     },
     {
+      "id": "cross_mount_transfer_target_limits_verbose_output",
+      "world": {
+        "mounts": {
+          "/src": {
+            "vfs": "ram",
+            "files": {
+              "a": "a\n",
+              "b": "b\n"
+            }
+          },
+          "/dst": {
+            "vfs": "ram",
+            "limits": {
+              "cp": {
+                "max_lines": 1,
+                "on_exceed": "error"
+              },
+              "mv": {
+                "max_lines": 1,
+                "on_exceed": "error"
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "mkdir /dst/out /dst/moved && ln -s /dst/moved /src/link",
+          "expect": {
+            "exit": 0
+          }
+        },
+        {
+          "command": "cp -v -t /dst/out /src/a /src/b",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr_contains": "cp: output truncated"
+          }
+        },
+        {
+          "command": "mv -v --target-directory=/src/link /src/a /src/b",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr_contains": "mv: output truncated"
+          }
+        },
+        {
+          "command": "cat /dst/out/a /dst/out/b /dst/moved/a /dst/moved/b",
+          "expect": {
+            "exit": 0,
+            "stdout": "a\nb\na\nb\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "traversal_grep_r_tightest",
       "world": {
         "mounts": {

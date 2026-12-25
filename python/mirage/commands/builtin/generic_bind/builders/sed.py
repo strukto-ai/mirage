@@ -34,7 +34,7 @@ async def sed(
     files = command_files(ctx, paths)
     return await sed_generic(
         paths,
-        list(texts),
+        texts,
         ctx,
         files.resolve_glob,
         files.read,

@@ -107,7 +107,6 @@ async def test_backend_error_on_the_content_probe_reads_as_missing():
     out, io = await du_generic(
         flags,
         [_spec("/data/nosuch", "nosuch")],
-        [],
         ctx,
         lambda targets: _ok(list(targets)),
         stat,

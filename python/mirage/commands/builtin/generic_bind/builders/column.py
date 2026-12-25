@@ -34,7 +34,6 @@ async def column(
     resolved = await resolve_or_empty(files, paths)
     return await column_generic(
         resolved,
-        list(texts),
         ctx,
         files.read,
     )

@@ -57,7 +57,6 @@ import type { Runtime } from '../../../runtime/base.ts'
 import { RemoteRuntime } from '../../../runtime/machine/runtime.ts'
 import { WorkspaceRuntime } from '../../../runtime/workspace.ts'
 import { optionError, parseFlags } from './flags.ts'
-import { concat } from '../../../utils/bytes.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import type { IdSource } from '../../../utils/ids.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
@@ -294,7 +293,6 @@ export interface LeafCall {
   paths: PathSpec[]
   texts: string[]
   /** What the parse warned about, said ahead of the leaf's own stderr. */
-  warnings: readonly string[]
   /**
    * The options the line carries at every level, by canonical spelling,
    * typed or filled from the environment. Include values only for a
@@ -376,7 +374,7 @@ export async function walkLeaf(
     grammar.unknownIsOperand,
     grammar.abbreviations,
   )
-  const { paths, texts, flagKwargs, warnings } = parsed
+  const { paths, texts, flagKwargs } = parsed
   if (mirageHelp && flagKwargs.help === true) {
     const helpText = encodeText(nodeHelp(prog, parseSpec, style))
     return [helpText, new IOResult(), new ExecutionNode({ command: cmdStr, exitCode: 0 })]
@@ -453,7 +451,6 @@ export async function walkLeaf(
     flags,
     paths,
     texts,
-    warnings,
     options:
       handler.writeIf === null
         ? options
@@ -594,9 +591,6 @@ async function runCli(
 
 /**
  * Run a walked leaf with the one Context a leaf gets, and record it.
- *
- * A failure the runner framed is recorded as it is; an answer gets the
- * parse's warnings ahead of its stderr. Mirrors Python's `run_walked`.
  */
 export async function runWalked(
   walked: LeafCall,
@@ -662,13 +656,6 @@ export async function runWalked(
     // close it rather than leave its source open.
     await closeQuietly(stdout)
     await closeQuietly(io.stderr)
-  }
-
-  const prog = walked.prog
-  if (walked.warnings.length > 0) {
-    const warn = encodeText(walked.warnings.map((w) => `${prog}: ${w}\n`).join(''))
-    const existing = await materialize(io.stderr)
-    io.stderr = concat([warn, existing])
   }
 
   return [stdout, io, await execNode(walked.cmdStr, io, walked.paths)]

@@ -39,21 +39,20 @@ async def tail(
     parsed = parse_flags(ctx.flags)
     if isinstance(parsed, IOResult):
         return None, parsed
+    counts = parsed.counts
+    follow = parsed.following.follow
     files = command_files(
         ctx,
         paths,
         pipe_copy="early_stop"
-        if parsed.counts.from_line == 1
-        and not parsed.follow
-        and not parsed.verbose
+        if counts.from_line == 1 and not follow and not parsed.verbose
         else None,
     )
     resolved = await resolve_or_empty(files, paths)
-    counts = parsed.counts
     n = counts.lines if counts.lines is not None else 10
     count = counts.byte_count if counts.byte_count is not None else n
     if (
-        not parsed.follow
+        not follow
         and counts.byte_count is None
         and counts.from_line is None
         and counts.from_byte is None
@@ -64,7 +63,6 @@ async def tail(
     return await tail_generic(
         parsed,
         resolved,
-        list(texts),
         ctx,
         dir_aware_stat(files, ctx),
         files.read,
@@ -72,7 +70,7 @@ async def tail(
         (files.last_lines if files.answers("last_lines") else None),
         (files.follow if files.answers("follow") else None),
         size_of=file_size(
-            files, ctx, opened=True, seeking=not parsed.follow and count != 0
+            files, ctx, opened=True, seeking=not follow and count != 0
         ),
     )
 

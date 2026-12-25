@@ -110,6 +110,42 @@
         "stdout": "",
         "stderr": "unexpand: tab size contains invalid character(s): '\\377'\n"
       }
+    },
+    {
+      "id": "unexpand_preserves_column_past_missing_operand",
+      "seq": 110000321,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box",
+        "databricks",
+        "databricks-prefix",
+        "sharepoint-prefix"
+      ],
+      "command": "printf '   X\\n' | unexpand -a -t 4 /data/one_byte.txt /data/unexpand-missing -",
+      "expect": {
+        "exit": 1,
+        "stdout": "x\tX\n",
+        "stderr": "unexpand: /data/unexpand-missing: No such file or directory\n"
+      },
+      "flags": ["a", "t"]
     }
   ]
 }

@@ -170,14 +170,13 @@ it('streams a checksum list larger than the default memory budget', async () => 
   await runWithMemory(new MemoryBudget(32 << 20, () => 0), async () => {
     const parsed = checksumFlags({ check: true }, 'sha256sum')
     if (parsed instanceof IOResult) throw new Error('invalid checksum flags')
-    const result = await checksumGeneric(
+    const [out, io] = await checksumGeneric(
       parsed,
       [PathSpec.fromStrPath('/sums')],
-      { flags: { check: true }, stdin: null, cwd: PathSpec.fromStrPath('/') } as Context,
+      { flags: { check: true }, stdin: null, cwd: PathSpec.fromStrPath('/') },
+      unexpected,
       read,
     )
-    if (result === null) throw new Error('missing command result')
-    const [out, io] = result
     expect(new TextDecoder().decode(await materialize(out))).toBe('/f: OK\n')
     expect(io.exitCode).toBe(0)
   })

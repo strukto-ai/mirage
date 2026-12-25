@@ -38,7 +38,7 @@ async def cmp_cmd(
     return await cmp_generic(
         parsed,
         resolved,
-        list(texts),
+        texts,
         ctx,
         files.read,
         file_size(files, ctx),

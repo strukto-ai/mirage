@@ -14,6 +14,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Sequence
+from dataclasses import dataclass, field
 from typing import NamedTuple, Protocol, TypedDict, Unpack
 
 from mirage.commands.spec.types import FlagValue
@@ -73,39 +74,46 @@ class ExecuteNodeFn(Protocol):
     ) -> Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode]]: ...
 
 
-class ParsedCommand(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ParsedCommand:
+    """Classified operands, resolved flags and option errors in scan order."""
+
     paths: list[PathSpec]
     texts: list[str]
     flag_kwargs: dict[str, FlagValue]
-    warnings: list[str]
-    invalid_options: list[str]
-    ambiguous_options: list[tuple[str, tuple[str, ...]]]
-    option_error_kinds: list[str]
-    needs_value_options: list[str]
+    invalid_options: list[str] = field(default_factory=list)
+    ambiguous_options: list[tuple[str, tuple[str, ...]]] = field(
+        default_factory=list
+    )
+    option_error_kinds: list[str] = field(default_factory=list)
+    needs_value_options: list[str] = field(default_factory=list)
     # The two wordings GNU picks between for a refused choice value, in
     # scan order: `invalid argument` for a value that matches no
     # candidate, `ambiguous argument` for one that prefixes candidates
     # spanning two or more values. option_error_kinds orders them
     # against each other and against every other refusal on the line.
-    invalid_value_options: list[tuple[str, str, WordChoices]]
-    ambiguous_value_options: list[tuple[str, str, WordChoices]]
-    invalid_int_options: list[tuple[str, str]]
-    invalid_float_options: list[tuple[str, str]]
-    missing_required_options: list[str]
+    invalid_value_options: list[tuple[str, str, WordChoices]] = field(
+        default_factory=list
+    )
+    ambiguous_value_options: list[tuple[str, str, WordChoices]] = field(
+        default_factory=list
+    )
+    invalid_int_options: list[tuple[str, str]] = field(default_factory=list)
+    invalid_float_options: list[tuple[str, str]] = field(default_factory=list)
+    missing_required_options: list[str] = field(default_factory=list)
     old_option_needs_value: str | None = None
-    # Only a CLI reads these two: the display names of required operand
-    # slots the line left empty, and the dests it actually typed in scan
-    # order. Both feed a usage line rendered in another program's
-    # dialect, which is why they carry names and order at all. Sequence
-    # and not list because a NamedTuple default is one shared object.
-    missing_required_operands: Sequence[str] = ()
-    typed_dests: Sequence[str] = ()
-    builtin: bool = False
-    env_dests: Sequence[str] = ()
     old_option_refusal: str | None = None
     # The parse's ``refused_at``: how many tape entries precede each of
     # its refusals, for a program whose own option loop reads them first.
     refused_at: Sequence[int] = ()
+    # Only a CLI reads these two: the display names of required operand
+    # slots the line left empty, and the dests it actually typed in scan
+    # order. Both feed a usage line rendered in another program's
+    # dialect, which is why they carry names and order at all.
+    missing_required_operands: Sequence[str] = ()
+    typed_dests: Sequence[str] = ()
+    builtin: bool = False
+    env_dests: Sequence[str] = ()
 
 
 class LineReading(NamedTuple):

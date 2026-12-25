@@ -42,7 +42,7 @@ async def csplit(
     files = command_files(ctx, paths)
     fl = FlagView(ctx.flags, spec=SPECS["csplit"])
     paths = await resolve_or_empty(files, paths)
-    words = [path.raw_path for path in paths] + list(texts)
+    words = [path.raw_path for path in paths] + texts
     prefix = fl.raw("prefix")
     digits = fl.as_text("digits")
     suffix_format = fl.as_str("suffix_format")

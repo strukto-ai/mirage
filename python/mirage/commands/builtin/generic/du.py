@@ -1376,7 +1376,6 @@ def _respell_under(virtual: str, paths: Sequence[PathSpec]) -> str:
 async def du_generic(
     flags: DuFlags,
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     resolve_glob: Callable[[list[PathSpec]], Awaitable[list[PathSpec]]],
     stat: Callable[[PathSpec], Awaitable[FileStat]],
@@ -1411,7 +1410,6 @@ async def du_generic(
     Args:
         flags (DuFlags): The options, read before the operands were.
         paths (list[PathSpec]): The operands as parsed, possibly empty.
-        texts (list[str]): Non-path words, unused by du.
         ctx (Context): Flags and cwd from the dispatcher.
         resolve_glob (Callable[[list[PathSpec]], Awaitable[list[PathSpec]]]):
             Expands globs against the backend.

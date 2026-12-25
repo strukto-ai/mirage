@@ -46,7 +46,6 @@ async def patch(
 
     return await patch_generic(
         paths,
-        list(texts),
         ctx,
         read_file,
         files.write,

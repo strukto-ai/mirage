@@ -16,7 +16,6 @@ import { destKind } from '../../../../commands/builtin/generic/cp.ts'
 import { dispatchStat, walkSpelling } from '../../../../commands/builtin/utils/paths.ts'
 import { FlagView, parseCommand, SPECS } from '../../../../commands/spec/index.ts'
 import { parseToKwargs } from '../../../../commands/spec/parser.ts'
-import type { FlagValue } from '../../../../commands/spec/types.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import {
   fsStrerror,
@@ -353,61 +352,23 @@ export async function prepareMv(
   args: readonly string[],
   cwd: string,
 ): Promise<[(string | PathSpec)[], RedirectResult | null]> {
-  const paths = items.filter((p): p is PathSpec => p instanceof PathSpec)
   const spec = SPECS.mv
   if (spec === undefined) return [items, null]
   const fl = new FlagView(parseToKwargs(parseCommand(spec, [...args], cwd, 'mv')), spec)
-  const target = fl.raw('target_directory')
-  if (target !== undefined || paths.length > 2) {
-    return prepareMany(links, items, paths, target)
+  // The parsed -t directory is followed before routing. A source may
+  // name that very link, which mv must move without following it.
+  if (fl.raw('target_directory') !== undefined) return [items, null]
+  const paths = items.filter((p): p is PathSpec => p instanceof PathSpec)
+  if (paths.length > 2) {
+    const dst = paths.at(-1)
+    if (dst?.walkError !== null) return [items, null]
+    const followed = followPaths(links, [dst])[0] ?? dst
+    return [items.map((item) => (item === dst ? followed : item)), null]
   }
   const src = paths[0]
   const dst = paths[1]
-  if (paths.length !== 2 || src === undefined || dst === undefined) {
-    return [items, null]
-  }
+  if (paths.length !== 2 || src === undefined || dst === undefined) return [items, null]
   return preparePair(links, dispatch, items, src, dst, fl)
-}
-
-function landingKey(path: string): string {
-  return rstripSlash(path) || '/'
-}
-
-/**
- * An `mv` of sources into one destination directory: `mv a b dst` and
- * `mv -t dst a ...`. GNU stats the destination through its link before
- * anything moves: a link to a directory takes the sources, a link to anything
- * else is not a directory, a dangling one is missing and a loop is ELOOP, each
- * worded by the generic mv from the destination handed to it here (coreutils
- * 9.7). Every source then lands at the directory plus its basename: a link
- * source through the namespace, which no backend mv can see, and every other
- * one with its node entries re-anchored once the backend confirms the move.
- * Mirrors Python's _prepare_many.
- */
-function prepareMany(
-  links: NamespaceLinks,
-  items: (string | PathSpec)[],
-  paths: readonly PathSpec[],
-  target: FlagValue | undefined,
-): [(string | PathSpec)[], RedirectResult | null] {
-  let dst: PathSpec | undefined
-  if (target !== undefined) {
-    const spelled =
-      target instanceof PathSpec ? target.virtual : typeof target === 'string' ? target : null
-    dst =
-      spelled === null
-        ? undefined
-        : paths.find((p) => landingKey(p.virtual) === landingKey(spelled))
-  } else {
-    dst = paths[paths.length - 1]
-  }
-  if (dst?.walkError !== null) {
-    return [items, null]
-  }
-  const followed = followPaths(links, [dst])[0]
-  if (!(followed instanceof PathSpec)) return [items, null]
-  const rewritten = items.map((item) => (item === dst ? followed : item))
-  return [rewritten, null]
 }
 
 // A two-operand `mv`: one source and the destination it replaces or lands

@@ -14,8 +14,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import aclosing
-from dataclasses import dataclass, field, fields, replace
-from typing import Any
+from dataclasses import dataclass, field, replace
 
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.sort import engine_config
@@ -118,10 +117,6 @@ class LsFlags:
     notices: tuple[str, ...] = ()
     zero: bool = False
     dired: bool = False
-
-    def keyword_args(self) -> dict[str, Any]:
-        """Pass the options through to ``ls``, keeping nested columns whole."""
-        return {item.name: getattr(self, item.name) for item in fields(self)}
 
 
 # The three spellings of a command-line link policy; the last one wins.
@@ -551,27 +546,6 @@ def parse_program_flags(
             .replace("'ls --help'", f"'{program} --help'")
         )
         raise UsageError(said, exc.exit_code) from exc
-
-
-def ls_options(
-    flags: Mapping[str, FlagValue],
-    env: Mapping[str, str] | None = None,
-    program: str = "ls",
-) -> dict[str, Any]:
-    """Parsed ls flags as the generic's own keyword arguments.
-
-    ``LsFlags`` names every field after the ``ls`` parameter it feeds,
-    so both entry points -- the single-mount ``ls_generic`` and the
-    cross-mount relay -- share one mapping instead of restating it. A
-    shallow view, so the nested column struct rides through whole.
-
-    Args:
-        flags (Mapping[str, FlagValue]): Flags for the shared ls spec.
-        env (Mapping[str, str] | None): the environment, for
-            ``QUOTING_STYLE`` and ``COLUMNS``.
-        program (str): the name the listing was run under.
-    """
-    return parse_program_flags(flags, env, program).keyword_args()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1814,68 +1788,52 @@ async def ls(
     *,
     readdir: ReaddirFn,
     stat: StatFn,
-    layout: LsFormat = LsFormat.SINGLE_COLUMN,
-    all_files: bool = False,
-    show_dot_entries: bool = False,
-    human: bool = False,
-    sort_by: LsSortBy = LsSortBy.NAME,
-    reverse: bool = False,
-    recursive: bool = False,
-    list_dir: bool = False,
-    indicator: LsIndicator = LsIndicator.NONE,
+    flags: LsFlags = LsFlags(),
     links: LinkView | None = None,
-    deref: bool = False,
-    follow_args: bool = False,
     child_mounts: ChildMounts | None = None,
     mounts: MountView | None = None,
     stat_path: StatPath | None = None,
     identity: Identity | None = None,
-    time_kind: LsTimeKind = LsTimeKind.MTIME,
-    group_dirs_first: bool = False,
-    columns: formatting.LsColumns = formatting.DEFAULT_COLUMNS,
-    quoting: str = "literal",
-    hide_control: bool = False,
-    hyperlink: bool = False,
-    width: int | None = LINE_WIDTH,
-    tabsize: int = TAB_SIZE,
-    ignore: Sequence[str] = (),
-    notices: Sequence[str] = (),
     program: str = "ls",
-    zero: bool = False,
-    dired: bool = False,
     stdin: ByteSource | None = None,
     batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = None,
 ) -> tuple[ByteSource, IOResult]:
     results: list[str] = []
     warnings: list[LsWarning] = []
-    long = layout is LsFormat.VERBOSE
+    long = flags.layout is LsFormat.VERBOSE
     target_links = (
         links
-        if long and indicator in (LsIndicator.FILE_TYPE, LsIndicator.CLASSIFY)
+        if long
+        and flags.indicator in (LsIndicator.FILE_TYPE, LsIndicator.CLASSIFY)
         else None
     )
     quote = (
         None
-        if quoting == "literal" and not hide_control
-        else functools.partial(quote_name, style=quoting, hide=hide_control)
+        if flags.quoting == "literal" and not flags.hide_control
+        else functools.partial(
+            quote_name, style=flags.quoting, hide=flags.hide_control
+        )
     )
-    lines = _Lines(zero, dired and long and not hyperlink, quoting)
+    lines = _Lines(
+        flags.zero, flags.dired and long and not flags.hyperlink, flags.quoting
+    )
     render = functools.partial(
         _render_group,
         results,
         out=lines,
-        layout=layout,
-        human=human,
-        indicator=indicator,
+        layout=flags.layout,
+        human=flags.human,
+        indicator=flags.indicator,
         identity=identity,
-        columns=columns,
+        columns=flags.columns,
         quote=quote,
-        align=quoting in _ALIGNED_STYLES and layout in _ALIGNED_LAYOUTS,
-        width=width,
-        tabsize=tabsize,
+        align=flags.quoting in _ALIGNED_STYLES
+        and flags.layout in _ALIGNED_LAYOUTS,
+        width=flags.width,
+        tabsize=flags.tabsize,
     )
 
-    if list_dir:
+    if flags.list_dir:
         # -d turns every operand into a plain row, sorted together and
         # printed with no headers.
         rows: list[FileStat] = []
@@ -1888,7 +1846,7 @@ async def ls(
                 links=links,
                 child_mounts=child_mounts,
                 stdin=stdin,
-                deref=deref,
+                deref=flags.deref,
             ),
         )
         for p, row in zip(paths, found_rows, strict=True):
@@ -1897,13 +1855,13 @@ async def ls(
                 continue
             rows.append(row)
             row_hrefs.append(p.virtual)
-        if len(rows) > 1 and sort_by is not LsSortBy.NONE:
+        if len(rows) > 1 and flags.sort_by is not LsSortBy.NONE:
             order = _order_rows(
                 rows,
-                sort_by,
-                reverse,
-                time_kind=time_kind,
-                group_dirs_first=group_dirs_first,
+                flags.sort_by,
+                flags.reverse,
+                time_kind=flags.time_kind,
+                group_dirs_first=flags.group_dirs_first,
                 quote=quote,
             )
             rows = [rows[i] for i in order]
@@ -1912,7 +1870,7 @@ async def ls(
             rows,
             hrefs=(
                 [_canonical(links, p) for p in row_hrefs]
-                if hyperlink
+                if flags.hyperlink
                 else None
             ),
             targets=await link_targets(rows, row_hrefs, target_links),
@@ -1920,40 +1878,32 @@ async def ls(
         return _finish(
             lines.written(results) + lines.closing(),
             warnings,
-            notices,
+            flags.notices,
             program,
         )
 
-    needed = stat_needed(
-        LsFlags(
-            layout=layout,
-            sort_by=sort_by,
-            columns=columns,
-            hyperlink=hyperlink,
-            recursive=recursive,
-            indicator=indicator,
-            group_dirs_first=group_dirs_first,
-        )
-    )
+    needed = stat_needed(flags)
     # For names-only -a, let with_dots sort all rows together. A recursive
     # walk needs the original rows sorted for descent.
     probe = functools.partial(
         probe_operand,
         readdir=readdir,
         stat=stat,
-        all_files=all_files,
-        sort_by=LsSortBy.NONE if show_dot_entries and not needed else sort_by,
-        reverse=reverse,
+        all_files=flags.all_files,
+        sort_by=LsSortBy.NONE
+        if flags.show_dot_entries and not needed
+        else flags.sort_by,
+        reverse=flags.reverse,
         links=links,
-        deref=deref,
-        follow_args=follow_args,
+        deref=flags.deref,
+        follow_args=flags.follow_args,
         child_mounts=child_mounts,
         stat_path=stat_path,
-        time_kind=time_kind,
-        group_dirs_first=group_dirs_first,
+        time_kind=flags.time_kind,
+        group_dirs_first=flags.group_dirs_first,
         stat_needed=needed,
         quote=quote,
-        ignore=ignore,
+        ignore=flags.ignore,
         stdin=stdin,
         batch_stat=batch_stat,
     )
@@ -1963,7 +1913,7 @@ async def ls(
     async def probed(
         p: PathSpec,
     ) -> tuple[Operand, list[LsWarning], WalkBudget | None]:
-        budget = WalkBudget(p, mounts) if recursive else None
+        budget = WalkBudget(p, mounts) if flags.recursive else None
         operand, p_ws = await probe(p, budget=budget)
         return operand, p_ws, budget
 
@@ -1972,19 +1922,19 @@ async def ls(
     # whole subtree into the walk's cache, which keeps only the subtree a
     # depth-first walk is in, so there the operands go one at a time.
     for operand, p_ws, budget in await each_operand(
-        paths, probed, 1 if recursive else OPERAND_CONCURRENCY
+        paths, probed, 1 if flags.recursive else OPERAND_CONCURRENCY
     ):
         warnings.extend(p_ws)
         if budget is not None:
             budgets[id(operand)] = budget
         operands.append(operand)
-    if len(operands) > 1 and sort_by is not LsSortBy.NONE:
+    if len(operands) > 1 and flags.sort_by is not LsSortBy.NONE:
         operands = await _sort_operands(
             operands,
-            sort_by=sort_by,
-            reverse=reverse,
+            sort_by=flags.sort_by,
+            reverse=flags.reverse,
             stat=stat,
-            time_kind=time_kind,
+            time_kind=flags.time_kind,
             quote=quote,
         )
 
@@ -1998,7 +1948,7 @@ async def ls(
         # -R lists each directory below an operand as the walk reaches it,
         # in pre-order, so a reader that stops early stops the walk; what
         # the walk reports goes out where the walk meets it.
-        real = links.resolve if deref and links is not None else None
+        real = links.resolve if flags.deref and links is not None else None
         if real is not None and not chain:
             chain = (real(path.virtual),)
         for entry in entries:
@@ -2052,7 +2002,7 @@ async def ls(
             yield note
         for dir_spec, entries in operand.groups:
             yield dir_spec, entries
-            if recursive:
+            if flags.recursive:
                 walked: AsyncIterator[
                     tuple[PathSpec, list[FileStat]] | LsWarning
                 ] = depth_first(below(dir_spec, entries, (), spell, budget))
@@ -2079,7 +2029,7 @@ async def ls(
         dots = []
         prefix = mount_prefix_of(dir_spec.virtual, dir_spec.vfs_path)
         for name in (".", ".."):
-            if ignored(ignore, name):
+            if ignored(flags.ignore, name):
                 continue
             target = posixpath.normpath(posixpath.join(dir_spec.virtual, name))
             row = FileStat(name=name, type=FileType.DIRECTORY)
@@ -2117,10 +2067,10 @@ async def ls(
             dots.append(row)
         return sort_stats(
             dots + entries,
-            sort_by,
-            reverse,
-            time_kind=time_kind,
-            group_dirs_first=group_dirs_first,
+            flags.sort_by,
+            flags.reverse,
+            time_kind=flags.time_kind,
+            group_dirs_first=flags.group_dirs_first,
             quote=quote,
         )
 
@@ -2129,14 +2079,14 @@ async def ls(
         # between the blocks it falls between.
         # ls names every listed directory once there is more than one
         # operand (or under -R); a lone directory operand is listed bare.
-        headed = recursive or len(paths) > 1
+        headed = flags.recursive or len(paths) > 1
         rows = [o.row for o in operands if o.row is not None]
         row_paths = [o.path.virtual for o in operands if o.row is not None]
         render(
             rows,
             hrefs=(
                 [_canonical(links, p) for p in row_paths]
-                if hyperlink
+                if flags.hyperlink
                 else None
             ),
             targets=await link_targets(rows, row_paths, target_links),
@@ -2150,7 +2100,7 @@ async def ls(
                     yield item
                     continue
                 dir_spec, entries = item
-                if show_dot_entries:
+                if flags.show_dot_entries:
                     found: list[LsWarning] = []
                     entries = await with_dots(dir_spec, entries, found)
                     for warning in found:
@@ -2165,25 +2115,27 @@ async def ls(
                     )
                     lines.headers.add(len(results))
                     shown = header if quote is None else quote(header)
-                    if hyperlink:
+                    if flags.hyperlink:
                         shown = _hyperlinked(
                             shown, _canonical(links, dir_spec.virtual)
                         )
                     results.append(f"{shown}:")
-                if long or columns.blocks:
+                if long or flags.columns.blocks:
                     results.append(
-                        formatting.ls_total(entries, columns, human)
+                        formatting.ls_total(
+                            entries, flags.columns, flags.human
+                        )
                     )
                 entry_paths = (
                     [posixpath.join(dir_spec.virtual, e.name) for e in entries]
-                    if hyperlink or target_links is not None
+                    if flags.hyperlink or target_links is not None
                     else []
                 )
                 render(
                     entries,
                     hrefs=(
                         [_canonical(links, p) for p in entry_paths]
-                        if hyperlink
+                        if flags.hyperlink
                         else None
                     ),
                     targets=await link_targets(
@@ -2201,9 +2153,9 @@ async def ls(
     reported = list(warnings)
     pending = [
         _spoken(line, program)
-        for line in (*notices, *(w.message for w in warnings))
+        for line in (*flags.notices, *(w.message for w in warnings))
     ]
-    if recursive:
+    if flags.recursive:
         io = IOResult()
 
         async def stream() -> AsyncIterator[bytes]:
@@ -2265,11 +2217,11 @@ async def ls(
 
 async def ls_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     readdir: ReaddirFn,
     stat: StatFn,
-    options: Mapping[str, Any] | None = None,
+    *,
+    flags: LsFlags,
     program: str = "ls",
     batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = None,
 ) -> tuple[ByteSource, IOResult]:
@@ -2286,13 +2238,11 @@ async def ls_generic(
 
     Args:
         paths (list[PathSpec]): Glob-resolved operands, cwd-defaulted.
-        texts (list[str]): Non-path words, unused by ls.
         ctx (Context): Flags and namespace facts from the
             dispatcher.
         readdir (ReaddirFn): Bound readdir called as ``readdir(p)``.
         stat (StatFn): Bound (overlaid) stat called as ``stat(p)``.
-        options (Mapping[str, Any] | None): ``ls_options`` the caller read
-            before it resolved the operands; None reads them here.
+        flags (LsFlags): The options parsed before operand resolution.
         program (str): the name it was run under (``dir``, ``vdir``).
         batch_stat (Callable | None): the stat the command's batch read
             holds for an operand, asked before its listing.
@@ -2313,7 +2263,7 @@ async def ls_generic(
         program=program,
         stdin=ctx.stdin,
         batch_stat=batch_stat,
-        **(ls_options(ctx.flags, ctx.env) if options is None else options),
+        flags=flags,
     )
 
 

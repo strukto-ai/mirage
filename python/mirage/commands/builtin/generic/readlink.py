@@ -7,7 +7,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import missing_operand_error
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import CommandOutput, IOResult
 from mirage.types import PathSpec
 
 
@@ -31,9 +31,8 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> ReadlinkFlags:
 
 async def readlink_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     if not paths:
         raise missing_operand_error("readlink", None)
     parsed = parse_flags(ctx.flags)

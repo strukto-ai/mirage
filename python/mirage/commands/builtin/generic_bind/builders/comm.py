@@ -32,7 +32,6 @@ async def comm(
     files.read_operands(resolved, stops=True)
     return await comm_generic(
         resolved,
-        list(texts),
         ctx,
         files.read,
     )

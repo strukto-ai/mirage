@@ -6,8 +6,8 @@ from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
-from mirage.io.types import ByteSource, IOResult
-from mirage.types import PathSpec, PolymorphicReadFn, StatFn
+from mirage.io.types import CommandOutput
+from mirage.types import PathSpec, ReadStreamFn
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,30 +33,24 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> UnexpandFlags:
     )
 
 
-async def unexpand_generic(
+def unexpand_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
-    stat: StatFn,
-    stream: PolymorphicReadFn,
-) -> tuple[ByteSource | None, IOResult]:
+    stream: ReadStreamFn,
+) -> CommandOutput:
     """Run unexpand over resolved operands; mirrors unexpandGeneric.
 
     Args:
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by unexpand.
         ctx (Context): Flags and stdin from the dispatcher.
-        stat (StatFn): Bound stat called as ``stat(path)``.
-        stream (PolymorphicReadFn): Bound reader called as
-            ``stream(path)``.
+        stream (ReadStreamFn): Reads each file and refuses directories.
     """
     parsed = parse_flags(ctx.flags)
-    return await convert_tabs(
+    return convert_tabs(
         "unexpand",
         parsed.tabs,
         paths,
         ctx,
-        stat,
         stream,
         all=parsed.all_spaces,
     )

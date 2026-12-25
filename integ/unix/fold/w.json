@@ -221,6 +221,42 @@
         "stdout": "",
         "stderr": "fold: invalid number of columns: 'x'\n"
       }
+    },
+    {
+      "id": "fold_resets_column_after_missing_operand",
+      "seq": 110000323,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'abcd\\n' | fold -w 3 /data/one_byte.txt /data/fold-missing -",
+      "expect": {
+        "exit": 1,
+        "stdout": "xabc\nd\n",
+        "stderr": "fold: /data/fold-missing: No such file or directory\n"
+      },
+      "flags": ["w"]
     }
   ]
 }

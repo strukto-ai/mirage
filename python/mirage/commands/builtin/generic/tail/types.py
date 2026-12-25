@@ -32,16 +32,13 @@ class TailCounts:
 
 
 @dataclass(frozen=True, slots=True)
-class TailFlags:
-    """The tail flag bag, parsed once.
+class FollowFlags:
+    """The options that govern which files tail follows and when it stops.
 
     Args:
-        counts (TailCounts): ``-n``/``-c`` and their ``+N`` forms.
-        quiet (bool): ``-q``; never print headers.
-        verbose (bool): ``-v``; always print headers.
         follow (bool): ``-f``/``--follow``; keep reading as the file
             grows.
-        follow_name (bool): ``--follow=name``/``-F``; a file that goes
+        by_name (bool): ``--follow=name``/``-F``; a file that goes
             away is reported, and picked up again under ``--retry``.
         retry (bool): ``--retry``/``-F``; keep trying a file that is
             missing or vanishes.
@@ -50,11 +47,25 @@ class TailFlags:
             gone, and 0 names none.
     """
 
+    follow: bool
+    by_name: bool
+    retry: bool
+    interval: float
+    pid: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class TailFlags:
+    """The tail flag bag, parsed once.
+
+    Args:
+        counts (TailCounts): ``-n``/``-c`` and their ``+N`` forms.
+        quiet (bool): ``-q``; never print headers.
+        verbose (bool): ``-v``; always print headers.
+        following (FollowFlags): the options for following files.
+    """
+
     counts: TailCounts
-    quiet: bool = False
-    verbose: bool = False
-    follow: bool = False
-    follow_name: bool = False
-    retry: bool = False
-    interval: float = 1.0
-    pid: int | None = None
+    quiet: bool
+    verbose: bool
+    following: FollowFlags

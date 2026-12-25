@@ -17,7 +17,7 @@ from mirage.commands.builtin.generic.file import facts, file_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.config import Context
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import CommandOutput
 from mirage.types import PathSpec
 
 
@@ -26,15 +26,14 @@ async def file(
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     files = command_files(ctx, paths)
     resolved = await files.resolve_glob(paths)
     return await file_generic(
         resolved,
-        list(texts),
         ctx,
-        files.read,
         files.stat,
+        files.read,
         (files.read if files.answers("read_range") else None),
     )
 

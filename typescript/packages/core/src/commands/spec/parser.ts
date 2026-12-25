@@ -651,7 +651,6 @@ export function parseCommand(
   const wordBases: (string | null)[] = new Array<string | null>(argv.length).fill(null)
   const rawBases: string[] = []
   const typedOnto: Attached[] = []
-  const warnings: string[] = []
   const invalidOptions: string[] = []
   const ambiguousOptions: [string, readonly string[]][] = []
   const optionErrorKinds: string[] = []
@@ -1470,7 +1469,6 @@ export function parseCommand(
     pathFlagValues,
     rawOperands,
     textFlagValues,
-    warnings,
     invalidOptions,
     ambiguousOptions,
     optionErrorKinds,

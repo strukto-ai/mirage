@@ -22,7 +22,6 @@ from mirage.commands.builtin.generic.cp import dest_kind
 from mirage.commands.builtin.utils.paths import dispatch_stat, walk_spelling
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.commands.spec.flag_view import FlagView
-from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import posix_phrase
@@ -425,69 +424,24 @@ async def prepare_mv(
         args (tuple[str, ...]): Original arguments, including target flags.
         cwd (str): Working directory for parsing.
     """
-    paths = [p for p in items if isinstance(p, PathSpec)]
     fl = FlagView(
         parse_to_kwargs(parse_command(SPECS["mv"], list(args), cwd, "mv")),
         spec=SPECS["mv"],
     )
-    target = fl.raw("target_directory")
-    if target is not None or len(paths) > 2:
-        return _prepare_many(links, items, paths, target)
+    # The parsed -t directory is followed before routing. A source may
+    # name that very link, which mv must move without following it.
+    if fl.raw("target_directory") is not None:
+        return items, None
+    paths = [p for p in items if isinstance(p, PathSpec)]
+    if len(paths) > 2:
+        dst = paths[-1]
+        if dst.walk_error is not None:
+            return items, None
+        followed = follow_paths(links, [dst])[0]
+        return [followed if item is dst else item for item in items], None
     if len(paths) != 2:
         return items, None
     return await _prepare_pair(links, dispatch, items, paths, fl)
-
-
-def _landing_key(path: str) -> str:
-    return path.rstrip("/") or "/"
-
-
-def _prepare_many(
-    links: NamespaceLinks,
-    items: list[str | PathSpec],
-    paths: list[PathSpec],
-    target: FlagValue | None,
-) -> tuple[list[str | PathSpec], Result | None]:
-    """An ``mv`` of sources into one destination directory.
-
-    ``mv a b dst`` and ``mv -t dst a ...``. GNU stats the destination
-    through its link before anything moves: a link to a directory takes
-    the sources, a link to anything else is not a directory, a dangling
-    one is missing and a loop is ELOOP, each worded by the generic mv from
-    the destination handed to it here (coreutils 9.7). Every source then
-    lands at the directory plus its basename: a link source through the
-    namespace, which no backend mv can see, and every other one with its
-    node entries re-anchored once the backend confirms the move.
-
-    Args:
-        links (NamespaceLinks): the session's link table
-            (``Namespace.session_links``).
-        items (list[str | PathSpec]): classified command parts.
-        paths (list[PathSpec]): the PathSpecs among them, in line order.
-        target (FlagValue | None): ``-t``'s resolved value, if given.
-    """
-    if target is not None:
-        spelled = (
-            target.virtual if isinstance(target, PathSpec) else str(target)
-        )
-        dst = next(
-            (
-                p
-                for p in paths
-                if _landing_key(p.virtual) == _landing_key(spelled)
-            ),
-            None,
-        )
-        if dst is None:
-            return items, None
-    else:
-        dst = paths[-1]
-    if dst.walk_error is not None:
-        return items, None
-    followed = follow_paths(links, [dst])[0]
-    assert isinstance(followed, PathSpec)
-    rewritten = [followed if item is dst else item for item in items]
-    return rewritten, None
 
 
 async def _prepare_pair(

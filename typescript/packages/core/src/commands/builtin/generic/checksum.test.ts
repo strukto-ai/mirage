@@ -17,26 +17,25 @@ import { describe, expect, it, vi } from 'vitest'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { OpenStream } from '../../../rs/stream.ts'
-import { MountMode, PathSpec } from '../../../types.ts'
+import { FileStat, FileType, MountMode, PathSpec, type ReadStreamFn } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../config.ts'
-import { checksumGeneric, parseCksum, parseFlags, parseSum } from './checksum.ts'
+import { checksumGeneric, parseCksum, parseFlags, parseSum, type StoredDigest } from './checksum.ts'
 
-type Args = Parameters<typeof checksumGeneric>
-type Tail = Args extends [unknown, unknown, unknown, unknown, ...infer R] ? R : never
+function aFile(path: PathSpec): Promise<FileStat> {
+  return Promise.resolve(new FileStat({ name: path.virtual, type: FileType.FILE }))
+}
 
-// What a `*sum` builder does: read the flags, then run.
-async function sums(
-  paths: Args[1],
-  context: Args[2],
-  read: Args[3],
-  name: string,
-  ...rest: Tail
+async function md5sum(
+  paths: PathSpec[],
+  context: Context,
+  read: ReadStreamFn,
+  stored?: StoredDigest,
 ): ReturnType<typeof checksumGeneric> {
-  const parsed = parseFlags(context.flags, name)
+  const parsed = parseFlags(context.flags, 'md5sum')
   if (parsed instanceof IOResult) return [null, parsed]
-  return checksumGeneric(parsed, paths, context, read, ...rest)
+  return checksumGeneric(parsed, paths, context, aFile, read, stored)
 }
 
 const ENC = new TextEncoder()
@@ -53,7 +52,7 @@ function spec(path: string): PathSpec {
 }
 
 function ctx(flags: Record<string, string | boolean | number | string[]>, cwd = '/'): Context {
-  return { stdin: null, flags, cwd: PathSpec.fromStrPath(cwd) } as Context
+  return { stdin: null, flags, cwd: PathSpec.fromStrPath(cwd) }
 }
 
 function makeStream(files: Record<string, string>) {
@@ -81,18 +80,12 @@ async function runCheck(
   cwd = '/',
   paths: string[] = ['/sums.txt'],
 ): Promise<[string, string, number]> {
-  const result = await sums(
+  const [out, io] = await md5sum(
     paths.map(spec),
     ctx({ check: true, ...flags }, cwd),
     makeStream(files),
-    'md5sum',
   )
-  const [out, io] = result ?? [null, new IOResult()]
-  return [
-    out === null ? '' : DEC.decode(await materialize(out)),
-    DEC.decode(await materialize(io.stderr)),
-    io.exitCode,
-  ]
+  return [DEC.decode(await materialize(out)), DEC.decode(await materialize(io.stderr)), io.exitCode]
 }
 
 // GNU coreutils 9.7, pinned on debian:stable-slim: the per-file strerror
@@ -155,7 +148,7 @@ describe('checksum --check', () => {
       }
       return gen()
     }
-    await expect(sums([spec('/sums.txt')], ctx({ check: true }), stream, 'md5sum')).rejects.toThrow(
+    await expect(md5sum([spec('/sums.txt')], ctx({ check: true }), stream)).rejects.toThrow(
       '403 Forbidden',
     )
   })
@@ -174,17 +167,8 @@ describe('a stored digest', () => {
       asked.push([p.virtual, algorithm])
       return Promise.resolve(p.virtual === '/a' ? 'f'.repeat(32) : null)
     }
-    const result = await sums(
-      [spec('/a'), spec('/b')],
-      ctx({}),
-      read,
-      'md5sum',
-      () => Promise.resolve(null),
-      stored,
-    )
-    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe(
-      `${'f'.repeat(32)}  /a\n${DIGEST}  /b\n`,
-    )
+    const [out] = await md5sum([spec('/a'), spec('/b')], ctx({}), read, stored)
+    expect(DEC.decode(await materialize(out))).toBe(`${'f'.repeat(32)}  /a\n${DIGEST}  /b\n`)
     expect(asked).toEqual([
       ['/a', 'md5'],
       ['/b', 'md5'],
@@ -211,15 +195,14 @@ describe('a stored digest', () => {
       return Promise.resolve(null)
     }
     if (parsed instanceof IOResult) throw new Error('refused')
-    const result = await checksumGeneric(
+    const [out, io] = await checksumGeneric(
       parsed,
       [spec('/b')],
       ctx({}),
+      aFile,
       makeStream({ '/b': 'abc' }),
-      () => Promise.resolve(null),
       stored,
     )
-    const [out, io] = result ?? [null, new IOResult()]
     await materialize(out)
     expect([seen, io.exitCode]).toEqual([asked, 0])
   })
@@ -227,15 +210,13 @@ describe('a stored digest', () => {
   // Mirrors python's test_check_reads_the_bytes_and_asks_no_stored_digest.
   it('is never asked under -c', async () => {
     const stored = (): Promise<string | null> => Promise.reject(new Error('asked under -c'))
-    const result = await sums(
+    const [out] = await md5sum(
       [spec('/list')],
       ctx({ check: true }),
       makeStream({ '/list': `${DIGEST}  /f\n`, '/f': 'abc' }),
-      'md5sum',
-      () => Promise.resolve(null),
       stored,
     )
-    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe('/f: OK\n')
+    expect(DEC.decode(await materialize(out))).toBe('/f: OK\n')
   })
 })
 
@@ -245,15 +226,12 @@ it('reports a failed stored digest and hashes the rest', async () => {
     p.virtual === '/b'
       ? Promise.reject(Object.assign(new Error('/b'), { code: 'ENOENT' }))
       : Promise.resolve('f'.repeat(32))
-  const result = await sums(
+  const [out, io] = await md5sum(
     [spec('/a'), spec('/b'), spec('/c')],
     ctx({}),
     makeStream({}),
-    'md5sum',
-    () => Promise.resolve(null),
     stored,
   )
-  const [out, io] = result ?? [null, new IOResult()]
   expect(DEC.decode(await materialize(out))).toBe(`${'f'.repeat(32)}  /a\n${'f'.repeat(32)}  /c\n`)
   expect(io.exitCode).toBe(1)
   expect(DEC.decode(await materialize(io.stderr))).toBe('md5sum: /b: No such file or directory\n')

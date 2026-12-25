@@ -17,7 +17,6 @@ import { describe, expect, it } from 'vitest'
 import { materialize } from '../../../io/types.ts'
 import { PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
-import type { Context } from '../../config.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { readlinkGeneric } from './readlink.ts'
 
@@ -33,7 +32,7 @@ function spec(original: string, prefix = ''): PathSpec {
 }
 
 async function readlink(paths: PathSpec[], flags: Record<string, FlagValue> = {}): Promise<string> {
-  const [out] = readlinkGeneric(paths, [], { flags } as unknown as Context) ?? [null]
+  const [out] = readlinkGeneric(paths, { flags, stdin: null, cwd: PathSpec.fromStrPath('/') })
   return DEC.decode(await materialize(out))
 }
 
@@ -62,8 +61,8 @@ describe('readlinkGeneric', () => {
   })
 
   it('refuses a missing operand', () => {
-    expect(() => readlinkGeneric([], [], { flags: {} } as unknown as Context)).toThrow(
-      /missing operand/,
-    )
+    expect(() =>
+      readlinkGeneric([], { flags: {}, stdin: null, cwd: PathSpec.fromStrPath('/') }),
+    ).toThrow(/missing operand/)
   })
 })

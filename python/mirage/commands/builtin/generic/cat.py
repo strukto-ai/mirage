@@ -22,7 +22,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.io.stream import OutputStream, close_quietly
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
 from mirage.rs.stream import open_stream
 from mirage.shell.bytes import encode_text
 from mirage.types import (
@@ -83,12 +83,11 @@ def wants_display(parsed: CatFlags) -> bool:
 
 async def cat_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stat: StatFn,
     stream: PolymorphicReadFn,
     parsed: CatFlags | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Run cat over resolved operands, GNU semantics; mirrors catGeneric.
 
     The wiring resolves globs and binds the backend ops; everything else
@@ -100,7 +99,6 @@ async def cat_generic(
 
     Args:
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by cat.
         ctx (Context): Flags and stdin from the dispatcher.
         stat (StatFn): Bound stat called as ``stat(path)``.
         stream (PolymorphicReadFn): Bound reader called as

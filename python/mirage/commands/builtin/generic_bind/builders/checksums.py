@@ -77,7 +77,6 @@ def _checksum(command: str) -> CommandFn:
         return await checksum_generic(
             parsed,
             resolved,
-            list(texts),
             ctx,
             dir_aware_stat(files, ctx),
             dir_aware_stream(files, ctx),

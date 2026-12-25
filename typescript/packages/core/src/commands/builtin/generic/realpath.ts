@@ -14,10 +14,9 @@
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { missingOperandError } from '../../spec/usage.ts'
-import { IOResult, type ByteSource } from '../../../io/types.ts'
-import type { FileStat } from '../../../types.ts'
+import { IOResult, type CommandOutput, type ByteSource } from '../../../io/types.ts'
 import { FileType, PathSpec, type StatFn } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { eloop, enoent, enotdir, isMissingPath } from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { parent } from '../../../utils/path.ts'
@@ -189,7 +188,7 @@ export async function realpath(
   cwd = '/',
   readlink: ((path: string) => string | null) | null = null,
   flags: RealpathFlags = parseFlags({}),
-): Promise<[ByteSource | null, IOResult]> {
+): Promise<CommandOutput> {
   if (paths.length === 0) throw missingOperandError('realpath', null)
   const canon = async (word: string): Promise<string> => {
     const path = await canonicalize(word, cwd, flags.mode, flags.links !== 'P', readlink, stat)
@@ -241,17 +240,12 @@ export async function realpath(
 
 export async function realpathGeneric(
   paths: PathSpec[],
-  texts: string[],
   ctx: Context,
-  stat: (p: PathSpec) => Promise<unknown>,
-): Promise<CommandFnResult> {
-  const pathStat: StatFn =
-    ctx.vfs !== undefined
-      ? dispatchStat(ctx.vfs.dispatch)
-      : async (path) => (await stat(path)) as FileStat
+  stat: StatFn,
+): Promise<CommandOutput> {
   const [hop, walkStat] = stdinWalk(
     linkTarget(linksOf(ctx)),
-    pathStat,
+    ctx.vfs !== undefined ? dispatchStat(ctx.vfs.dispatch) : stat,
     ctx.stdin ?? null,
     ctx.processes?.pid ?? 0,
   )

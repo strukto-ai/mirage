@@ -8,7 +8,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import OpenStream, chain_output, open_stream
 from mirage.shell.bytes import byte_view, utf8_locale
@@ -75,17 +75,15 @@ async def _numbered(
 
 async def nl_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
     stream: PolymorphicReadFn,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     """Run nl over resolved operands, numbering on across them; an operand
     that cannot be read is reported when nl reaches it, as GNU does, so one
     after an overflow is never named. Mirrors nlGeneric.
 
     Args:
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        texts (list[str]): Non-path words, unused by nl.
         ctx (Context): Flags and stdin from the dispatcher.
         stream (PolymorphicReadFn): Bound reader called as
             ``stream(path)``, refusing a directory.

@@ -15,9 +15,9 @@
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
-import { IOResult, type ByteSource } from '../../../io/types.ts'
-import type { PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import { IOResult, type ByteSource, type CommandOutput } from '../../../io/types.ts'
+import type { PathSpec, ReadStreamFn } from '../../../types.ts'
+import type { Context } from '../../config.ts'
 import { stdinStream } from '../utils/stream.ts'
 import { perOperand } from '../utils/operands.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
@@ -69,8 +69,8 @@ export function foldGeneric(
   parsed: FoldFlags,
   paths: PathSpec[],
   ctx: Context,
-  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
-): CommandFnResult {
+  stream: ReadStreamFn,
+): CommandOutput {
   stream = stdinStream(stream, ctx.stdin)
   const { width, breakSpaces, count } = parsed
   const config = { width, spaces: breakSpaces, count, utf8: utf8Locale(ctx.env, true) }

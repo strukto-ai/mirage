@@ -16,7 +16,11 @@
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.unzip import facts, unzip_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
-from mirage.commands.builtin.generic_bind.files import command_files, file_size
+from mirage.commands.builtin.generic_bind.files import (
+    command_files,
+    file_size,
+    resolve_or_empty,
+)
 from mirage.commands.builtin.utils.links import dispatch_of, mounts_of
 from mirage.commands.config import Context
 from mirage.io.types import ByteSource, IOResult
@@ -30,7 +34,7 @@ async def unzip(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths, consume_all=True)
-    resolved = await files.resolve_glob(paths) if paths else []
+    resolved = await resolve_or_empty(files, paths)
     mounts = mounts_of(ctx)
     size = file_size(files, ctx, opened=True, seeking=True)
 
@@ -49,7 +53,7 @@ async def unzip(
     # mount, so the dispatcher routes each path to the mount that owns it.
     return await unzip_generic(
         resolved,
-        list(texts),
+        texts,
         ctx,
         files.read,
         dispatch_of(ctx),

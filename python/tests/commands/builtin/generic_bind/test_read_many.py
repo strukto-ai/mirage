@@ -238,6 +238,18 @@ async def test_rg_skips_unneeded_batches(line: str) -> None:
     assert not vfs.groups
 
 
+@pytest.mark.parametrize("command", ["fmt", "fold", "expand", "unexpand"])
+async def test_closed_pipe_leaves_later_operands_untouched(
+    command: str,
+) -> None:
+    vfs = BoundedVFS()
+    vfs.files["a"] = b"first\n\n" + (b"x" * 70 + b"\n\n") * 16384
+    result = await _run(vfs, f"{command} /db/a /db/b | head -n 1")
+    assert result == ("first\n", "", 0)
+    assert "b" not in vfs.stats and "b" not in vfs.reads
+    assert not vfs.groups
+
+
 async def test_rg_count_feeding_a_pipe_keeps_streaming() -> None:
     vfs = BoundedVFS()
     assert await _run(vfs, "rg -c e /db/a /db/b | head -n1") == (

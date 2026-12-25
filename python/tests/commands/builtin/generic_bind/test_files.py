@@ -39,6 +39,7 @@ from mirage.context import reset_caller, set_mount_gate
 from mirage.context import session_context as caller
 from mirage.errors.types import GlobLimitError
 from mirage.io import IOResult
+from mirage.io.stream import close_quietly
 from mirage.io.types import OpReport, materialize
 from mirage.mount.changes import RecentChanges
 from mirage.policy import Action, Deny, Policy
@@ -196,6 +197,25 @@ async def test_dir_aware_stat_and_stream_judge_each_kind_of_directory(
         await _drain(dir_aware_stream(files, ctx)(_path(path)))
     assert [v for n, v, _ in backend.calls if n == "read"] == []
     assert [v for n, v, _ in backend.calls if n == "readdir"] == []
+
+
+@pytest.mark.asyncio
+async def test_dir_aware_stream_closes_the_reader_when_stopped():
+    ctx = _ctx(Backend(stored={"/f": b"xy"}))
+    closed: list[str] = []
+
+    async def read(path: PathSpec) -> AsyncIterator[bytes]:
+        try:
+            yield b"x"
+            yield b"y"
+        finally:
+            closed.append(path.virtual)
+
+    files = replace(_files(ctx), read=read)
+    stream = dir_aware_stream(files, ctx)(_path("/f"))
+    assert await anext(stream) == b"x"
+    await close_quietly(stream)
+    assert closed == ["/f"]
 
 
 @pytest.mark.asyncio

@@ -83,7 +83,6 @@ async def test_a_dump_starts_its_addresses_at_the_seek(seek, limit, out):
     stdout, io = await xxd_generic(
         XxdFlags(seek=parse_seek(seek), limit=limit),
         [F],
-        [],
         Context(),
         _stream,
     )
@@ -95,7 +94,7 @@ async def test_a_dump_starts_its_addresses_at_the_seek(seek, limit, out):
 @pytest.mark.parametrize("seek", ["-10", "+-2"])
 async def test_a_seek_before_the_start_cannot_seek(seek):
     stdout, io = await xxd_generic(
-        XxdFlags(seek=parse_seek(seek)), [F], [], Context(), _stream
+        XxdFlags(seek=parse_seek(seek)), [F], Context(), _stream
     )
     assert (stdout, io.exit_code, io.stderr) == (
         None,
@@ -119,7 +118,7 @@ async def _empty(path):
 )
 async def test_stdin_is_read_off_and_cannot_seek_back(seek, code, out):
     stdout, io = await xxd_generic(
-        XxdFlags(seek=parse_seek(seek)), [], [], Context(stdin=DATA), _empty
+        XxdFlags(seek=parse_seek(seek)), [], Context(stdin=DATA), _empty
     )
     got = b"" if stdout is None else await materialize(stdout)
     assert (got.decode(), io.exit_code) == (out, code)
@@ -136,7 +135,7 @@ def test_parse_limit_reads_no_limit_for_a_negative_count(raw, limit):
 async def test_a_direct_call_takes_integer_counts():
     flags: dict[str, FlagValue] = {"c": 4, "g": 1}
     stdout, io = await xxd_generic(
-        _flags(flags), [F], [], Context(flags=flags), _stream
+        _flags(flags), [F], Context(flags=flags), _stream
     )
     assert (await materialize(stdout)).decode() == (
         "00000000: 64 65 66 67  defg\n00000004: 68           h\n"
@@ -172,7 +171,6 @@ async def test_reverse_patches_a_file_larger_than_the_memory_budget():
         _, io = await xxd_generic(
             _flags({"r": True}),
             [F, target],
-            [],
             Context(flags={"r": True}),
             read,
             write,

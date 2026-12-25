@@ -40,7 +40,7 @@ import { enoent, enotdir } from '../../../errors/fs.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
-import type { DiffComputer, PairOutcome } from '../../../rs/diff_types.ts'
+import type { DiffComputer, DiffOptions, PairOutcome } from '../../../rs/diff_types.ts'
 import { DiffPool } from '../../../rs/diff_pool.ts'
 import { eacces } from '../../../errors/fs.ts'
 import { FaultRAM } from '../../../test-utils.ts'
@@ -483,6 +483,36 @@ async function* aAndB(): AsyncGenerator<Uint8Array> {
 }
 
 describe('--from-file and --to-file', () => {
+  it('keeps labels, headers and writable pattern lists local to each pair', async () => {
+    const pairs: DiffOptions[] = []
+    const computer: DiffComputer = {
+      compare: (options) => {
+        pairs.push(options)
+        if (pairs.length === 1) options.ignore_lines.push('first only')
+        return Promise.resolve({ outcome: 'equal', status: 0, output: [], stderr: [] })
+      },
+    }
+    const parsed = lineFlags(['--from-file=x', '-u', '-I', '^skip'])
+    if (parsed instanceof IOResult) throw new Error('diff refused its flags')
+    const [out, io] = await diffGeneric(
+      parsed,
+      [operand('y', '/d/y'), operand('z', '/d/z')],
+      { flags: {}, stdin: null, cwd: PathSpec.fromStrPath('/'), diff: computer },
+      oneEmptyChunk,
+      readdir,
+      stat,
+    )
+    expect(await materialize(out)).toEqual(new Uint8Array())
+    expect(io.exitCode).toBe(0)
+    expect(
+      pairs.map((p) => [p.old_label, p.new_label, p.new_header.split('\t')[0], p.ignore_lines]),
+    ).toEqual([
+      ['x', 'y', 'y', ['^skip', 'first only']],
+      ['x', 'z', 'z', ['^skip']],
+    ])
+    expect(parsed.options.ignore_lines).toEqual(['^skip'])
+  })
+
   // Stdin handed in as bytes is read once: -X drains it, so the comparison
   // reads `-` as empty (diffutils 3.10: `0a1,2`, exit 1).
   it('shares one stdin cursor between exclusions and comparisons', async () => {
@@ -646,8 +676,9 @@ describe('parseFlags', () => {
     [['--color=always', '--color'], 'normal', 3],
     [['-U', '5', '--unified=2'], 'unified', 5],
   ])('reads %j as one style and its context', (argv, mode, context) => {
-    const parsed = lineFlags(argv) as DiffFlags
-    expect([parsed.mode, parsed.context]).toEqual([mode, context])
+    const parsed = lineFlags(argv)
+    if (parsed instanceof IOResult) throw new Error('diff refused its flags')
+    expect([parsed.options.mode, parsed.options.context]).toEqual([mode, context])
   })
 })
 
@@ -680,7 +711,8 @@ it('heads every pair a recursive side by side shows', async () => {
       'diff A B\n--- A\n+++ B\n@@ -1 +1 @@\n-x\n+y\nFiles A and B are identical\n',
     ],
   ] as const) {
-    const flags = lineFlags([...argv]) as DiffFlags
+    const flags = lineFlags([...argv])
+    if (flags instanceof IOResult) throw new Error('diff refused its flags')
     const [out, io] = await diffGeneric(
       flags,
       pair,

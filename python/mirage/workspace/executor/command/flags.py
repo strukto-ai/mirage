@@ -42,7 +42,7 @@ from mirage.commands.spec.constants import (
 )
 from mirage.commands.spec.flag_view import FlagBag
 from mirage.commands.spec.standard import short_first_flag
-from mirage.commands.spec.types import FlagValue
+from mirage.commands.spec.types import FlagValue, WordKind
 from mirage.commands.spec.usage import (
     ambiguous_option_error,
     invalid_argument_error,
@@ -126,41 +126,33 @@ def synthesize_path_spec(
 
 def take_spelling(
     spellings: dict[str, deque[PathSpec]],
-    scope_map: Mapping[str, PathSpec],
     value: str,
     raw_path: str | None = None,
     cwd: str = "/",
 ) -> PathSpec:
-    """The next classified word spelling ``value``, in argv order.
+    """Recover the next classified path with this spelling and role.
 
-    Two words can resolve to one path (`ls -d dir/ link/` with link ->
-    dir, `tar -C dir .`), each with its own spelling, so every consumer
-    takes the next word for its path off a queue rather than reading a
-    lookup keyed by the path alone, which handed them all the last
-    spelling; the parser hands positionals back in argv order, the
-    guarantee argparse gives too. A path no word spells (one the parser
-    normalized, a followed link whose target climbs through `..`) falls
-    back to the map, which still serves a word the classifier left as
-    text, and is synthesized after that, since a keyed backend cannot
-    read `b/../a`.
+    An attached or default value has no classified word. A link target
+    normalized by the parser also needs a new path so a keyed backend
+    receives the resolved name.
 
     Args:
-        spellings (dict[str, deque[PathSpec]]): the classified words by
-            resolved path, in argv order; the word taken is removed.
-        scope_map (Mapping[str, PathSpec]): the classified words by path,
-            last spelling wins.
-        value (str): the resolved path the parser reported.
-        raw_path (str | None): spelling retained by the parser.
-        cwd (str): working directory for synthesized path spellings.
+        spellings (dict[str, deque[PathSpec]]): classified words for this
+            role, in argv order.
+        value (str): resolved path returned by the parser.
+        raw_path (str | None): spelling passed to the parser.
+        cwd (str): working directory for synthesized paths.
     """
-    queue = spellings.get(value.rstrip("/") or "/")
+    queue = spellings.get(value if raw_path is None else raw_path)
     if queue:
-        return queue.popleft()
-    return scope_map.get(value) or synthesize_path_spec(value, raw_path, cwd)
+        path = queue.popleft()
+        if path.virtual.rstrip("/") == value.rstrip("/"):
+            return path
+    return synthesize_path_spec(value, raw_path, cwd)
 
 
 def parse_flags(
-    parts: list[str | PathSpec],
+    parts: Sequence[str | PathSpec],
     spec: CommandSpec | None,
     cmd_name: str,
     cwd: str,
@@ -171,17 +163,13 @@ def parse_flags(
 ) -> ParsedCommand:
     """Parse flags from classified parts, recovering PathSpec for PATH values.
 
-    Single-mount dispatch and cross-mount dispatch both parse through
-    here, so flags, texts, and parser warnings cannot drift between the
-    two paths.
-
     Args:
-        parts (list[str | PathSpec]): expanded command words after the
+        parts (Sequence[str | PathSpec]): expanded command words after the
             command name; path-classified words arrive as PathSpec.
         spec (CommandSpec | None): command spec, from the owning mount on
             the single-mount path or the shared SPECS registry on the
             cross-mount path; None falls back to type separation.
-        cmd_name (str): command name used in warnings.
+        cmd_name (str): the command whose grammar reads these words.
         cwd (str): current working directory for relative path resolution.
         env (Mapping[str, str] | None): the session environment, so an
             option declaring one gets its value from there. Filled
@@ -197,141 +185,128 @@ def parse_flags(
             (git's parse-options), passed straight to parse_command.
 
     Returns:
-        ParsedCommand: positional paths, positional texts, parsed flag dict
-        (PATH flag values recovered to PathSpec, multiple PATH flags to
-        list[PathSpec]), and parser warnings (e.g. ignored unknown options).
+        ParsedCommand: the operands, flags with path values recovered as
+            PathSpec, and any option errors in scan order.
     """
-    # Build string argv and PathSpec lookup
+    if spec is None:
+        return ParsedCommand(
+            paths=[part for part in parts if isinstance(part, PathSpec)],
+            texts=[part for part in parts if isinstance(part, str)],
+            flag_kwargs={},
+        )
+
     argv = [
-        ("-" if item.raw_path == "-" else item.virtual)
-        if isinstance(item, PathSpec)
-        else item
+        item
+        if isinstance(item, str)
+        else "-"
+        if item.raw_path == "-"
+        else item.virtual
         for item in parts
     ]
+    parsed = parse_command(
+        spec,
+        argv,
+        cwd=cwd,
+        cmd_name=cmd_name,
+        env=env,
+        unknown_is_operand=unknown_is_operand,
+        abbreviations=abbreviations,
+    )
+    # Widens from ParsedFlagValue to FlagValue: PATH values
+    # become PathSpec just below.
+    values = parse_to_kwargs(parsed)
+    flag_kwargs: dict[str, FlagValue] = FlagBag(values)
+
+    # An attached option like --target-directory= can resolve to the
+    # same path as a positional dot. Only a detached value can supply
+    # its option with a classified path.
+    operands: dict[str, deque[PathSpec]] = defaultdict(deque)
+    option_values: dict[str, deque[PathSpec]] = defaultdict(deque)
     scope_map: dict[str, PathSpec] = {}
-    for item in parts:
-        if isinstance(item, PathSpec):
-            scope_map[item.virtual] = item
-            stripped = item.virtual.rstrip("/")
-            if stripped and stripped != item.virtual:
-                scope_map[stripped] = item
-    spellings: dict[str, deque[PathSpec]] = defaultdict(deque)
-    for item in parts:
-        if isinstance(item, PathSpec):
-            spellings[item.virtual.rstrip("/") or "/"].append(item)
+    for index, item in enumerate(parts):
+        if isinstance(item, str):
+            continue
+        scope_map[item.virtual] = item
+        stripped = item.virtual.rstrip("/")
+        if stripped and stripped != item.virtual:
+            scope_map[stripped] = item
+        role = parsed.word_roles[index]
+        if role is WordKind.OPERAND:
+            operands[argv[index]].append(item)
+        elif role is WordKind.VALUE:
+            option_values[argv[index]].append(item)
 
-    if spec is not None:
-        parsed = parse_command(
-            spec,
-            argv,
-            cwd=cwd,
-            cmd_name=cmd_name,
-            env=env,
-            unknown_is_operand=unknown_is_operand,
-            abbreviations=abbreviations,
-        )
-        # Widens from ParsedFlagValue to FlagValue: PATH values
-        # become PathSpec just below.
-        flag_kwargs: dict[str, FlagValue] = FlagBag(parse_to_kwargs(parsed))
-
-        # Recover PathSpec for PATH flag values; multiple PATH flags
-        # arrive as a list of resolved paths and become list[PathSpec].
-        # A relative PATH flag value cwd-resolved by parse_command (e.g.
-        # csplit -f part -> /data/part) is absent from scope_map, so build a
-        # PathSpec for it just like positional paths do, otherwise it never
-        # gets the mount prefix stripped.
-        path_options = {
-            flag_kwarg_name(name): opt
-            for opt in compile_spec(spec).options
-            if opt.type == "path"
-            for name in opt.names
-        }
-        # An option's value is read before the operands, which is POSIX
-        # order and the order -C requires (its value moves the operands
-        # after it), so `tar -cf out.tar -C dir .` hands `dir` to -C and
-        # `.` to the operand. A permuted line spelling one path twice,
-        # once as an option's value typed after the operand, swaps the
-        # two spellings and nothing else.
-        for key, value in flag_kwargs.items():
-            raw = parsed.raw_path_flags.get(key)
+    path_options = {
+        flag_kwarg_name(name): opt
+        for opt in compile_spec(spec).options
+        if opt.type == "path"
+        for name in opt.names
+    }
+    for key, value in values.items():
+        option = path_options.get(key)
+        if option is None:
+            if isinstance(value, str) and value in scope_map:
+                flag_kwargs[key] = scope_map[value].virtual
+            continue
+        raw = parsed.raw_path_flags.get(key)
+        if isinstance(value, list):
+            kinds = option.value_types
             raw_parts = raw if isinstance(raw, list) else []
-            # Only the parser's own list[str] values reach here; a
-            # PathSpec list is already promoted.
-            texts_in: list[str] = (
-                [item for item in value if isinstance(item, str)]
-                if isinstance(value, list)
-                else []
-            )
-            option = path_options.get(key)
-            if option is not None and isinstance(value, list):
-                kinds = option.value_types
-                flag_kwargs[key] = [
-                    take_spelling(
-                        spellings, scope_map, part, raw_parts[index], cwd
-                    )
-                    if not kinds or kinds[index % len(kinds)] == "path"
-                    else part
-                    for index, part in enumerate(texts_in)
-                ]
-            elif option is not None and isinstance(value, str):
-                # A store default or environment fallback stays scalar,
-                # even when typed values use fixed nargs lists.
-                flag_kwargs[key] = take_spelling(
-                    spellings,
-                    scope_map,
-                    value,
-                    raw if isinstance(raw, str) else None,
+            flag_kwargs[key] = [
+                take_spelling(
+                    option_values,
+                    part,
+                    raw_parts[index] if index < len(raw_parts) else None,
                     cwd,
                 )
-            elif isinstance(value, str) and value in scope_map:
-                flag_kwargs[key] = scope_map[value].virtual
+                if not kinds or kinds[index % len(kinds)] == "path"
+                else part
+                for index, part in enumerate(value)
+            ]
+        elif isinstance(value, str):
+            flag_kwargs[key] = take_spelling(
+                option_values,
+                value,
+                raw if isinstance(raw, str) else None,
+                cwd,
+            )
 
-        # Classify positional args: each operand takes its own word. The
-        # spelling rides along for a word the classifier left as text
-        # (an interpreter's bare script name under the shell's word
-        # policy), so the handler still sees it as typed: CPython puts
-        # the operand itself in argv[0].
-        paths: list[PathSpec] = []
-        texts: list[str] = []
-        for (value, kind), (raw, _) in zip(parsed.args, parsed.raw_operands):
-            if kind == "path":
-                paths.append(
-                    take_spelling(spellings, scope_map, value, raw, cwd)
-                )
-            else:
-                texts.append(value)
-        refused = parsed.invalid_options
-        refused_kinds = parsed.option_error_kinds
-        if parsed.builtin and cmd_name in BZIP2_FAMILY:
-            refused, refused_kinds = _short_first_refusal(spec, argv, cmd_name)
-        return ParsedCommand(
-            paths,
-            texts,
-            flag_kwargs,
-            parsed.warnings,
-            refused,
-            parsed.ambiguous_options,
-            refused_kinds,
-            parsed.needs_value_options,
-            parsed.invalid_value_options,
-            parsed.ambiguous_value_options,
-            parsed.invalid_int_options,
-            parsed.invalid_float_options,
-            parsed.missing_required_options,
-            parsed.old_option_needs_value,
-            parsed.missing_required_operands,
-            parsed.typed_dests,
-            parsed.builtin,
-            parsed.env_dests,
-            parsed.old_option_refusal,
-            parsed.refused_at,
-        )
-
-    # No spec: separate by type
-    paths = [item for item in parts if isinstance(item, PathSpec)]
-    texts = [item for item in parts if not isinstance(item, PathSpec)]
+    # Classify positional args: each operand takes its own word. The
+    # spelling rides along for a word the classifier left as text
+    # (an interpreter's bare script name under the shell's word
+    # policy), so the handler still sees it as typed: CPython puts
+    # the operand itself in argv[0].
+    paths: list[PathSpec] = []
+    texts: list[str] = []
+    for (value, kind), (raw, _) in zip(parsed.args, parsed.raw_operands):
+        if kind == "path":
+            paths.append(take_spelling(operands, value, raw, cwd))
+        else:
+            texts.append(value)
+    refused = parsed.invalid_options
+    refused_kinds = parsed.option_error_kinds
+    if parsed.builtin and cmd_name in BZIP2_FAMILY:
+        refused, refused_kinds = _short_first_refusal(spec, argv, cmd_name)
     return ParsedCommand(
-        paths, texts, {}, [], [], [], [], [], [], [], [], [], []
+        paths=paths,
+        texts=texts,
+        flag_kwargs=flag_kwargs,
+        invalid_options=refused,
+        ambiguous_options=parsed.ambiguous_options,
+        option_error_kinds=refused_kinds,
+        needs_value_options=parsed.needs_value_options,
+        invalid_value_options=parsed.invalid_value_options,
+        ambiguous_value_options=parsed.ambiguous_value_options,
+        invalid_int_options=parsed.invalid_int_options,
+        invalid_float_options=parsed.invalid_float_options,
+        missing_required_options=parsed.missing_required_options,
+        old_option_needs_value=parsed.old_option_needs_value,
+        old_option_refusal=parsed.old_option_refusal,
+        refused_at=parsed.refused_at,
+        missing_required_operands=parsed.missing_required_operands,
+        typed_dests=parsed.typed_dests,
+        builtin=parsed.builtin,
+        env_dests=parsed.env_dests,
     )
 
 

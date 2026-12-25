@@ -14,9 +14,9 @@
 
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
-import { IOResult } from '../../../io/types.ts'
+import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { extraOperandError, missingOperandError } from '../../spec/usage.ts'
 import { isStdin } from '../utils/stream.ts'
 import { CommandName, type FlagValue } from '../../spec/types.ts'
@@ -62,7 +62,7 @@ export function commGeneric(
   paths: PathSpec[],
   ctx: Context,
   read: (p: PathSpec) => AsyncIterable<Uint8Array>,
-): CommandFnResult {
+): CommandOutput {
   const parsed = parseFlags(ctx.flags)
   if (paths.length > 2) throw extraOperandError(CommandName.COMM, paths[2]?.rawPath ?? '')
   if (paths.length < 2) throw missingOperandError(CommandName.COMM, paths[0]?.rawPath ?? null)

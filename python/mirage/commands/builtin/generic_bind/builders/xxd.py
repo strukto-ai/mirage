@@ -39,7 +39,6 @@ async def xxd(
     return await xxd_generic(
         parsed,
         resolved,
-        list(texts),
         ctx,
         files.read,
         files.write,

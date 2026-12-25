@@ -25,9 +25,9 @@ import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { usageExitCode, usageHint, wordRefusalError } from '../../spec/usage.ts'
 import { mountKey, mountPrefixOf } from '../../../utils/key_prefix.ts'
-import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
-import { PathSpec, type ReadStreamFn } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import { IOResult, materialize, type ByteSource, type CommandOutput } from '../../../io/types.ts'
+import { PathSpec, type ReadStreamFn, type StatFn } from '../../../types.ts'
+import type { Context } from '../../config.ts'
 import {
   enoent,
   fsStrerror,
@@ -130,11 +130,11 @@ async function report(io: IOResult, prog: string, path: PathSpec, err: unknown):
  */
 export async function hashOperands(
   paths: readonly PathSpec[],
+  stat: StatFn,
   read: ReadStreamFn,
   algorithm: string,
   prog: string,
   render: (digest: Uint8Array, label: string) => Uint8Array,
-  stat?: (p: PathSpec) => Promise<unknown>,
   stored?: StoredDigest,
   encoding = 'hex',
 ): Promise<[AsyncIterable<Uint8Array>, IOResult]> {
@@ -159,7 +159,7 @@ export async function hashOperands(
     let digest: string | null = null
     try {
       if (!isStdin(p)) {
-        await stat?.(p)
+        await stat(p)
         if (stored !== undefined) digest = await stored(p, algorithm)
       }
     } catch (err) {
@@ -641,7 +641,7 @@ async function verify(
   paths: PathSpec[],
   ctx: Context,
   stream: ReadStreamFn,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   const output = new ByteSpool()
   const errors = new ByteSpool()
   const state: ListState = { reversed: null, tag: 'CRC' }
@@ -680,10 +680,10 @@ export async function checksumGeneric(
   parsed: ChecksumFlags,
   paths: PathSpec[],
   ctx: Context,
+  stat: StatFn,
   read: ReadStreamFn,
-  stat?: (p: PathSpec) => Promise<unknown>,
   stored?: StoredDigest,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   const stream = stdinStream(read, ctx.stdin)
   if (parsed.check) return verify(parsed, paths, ctx, stream)
   if (parsed.encoding === 'raw' && paths.length > 1) {
@@ -691,11 +691,11 @@ export async function checksumGeneric(
   }
   return hashOperands(
     paths.length > 0 ? paths : [STDIN_OPERAND],
+    stat,
     stream,
     parsed.algorithm,
     parsed.prog,
     (digest, label) => hashLine(digest, label, parsed, paths.length > 0),
-    stat,
     asksStored(parsed) ? stored : undefined,
     parsed.encoding,
   )

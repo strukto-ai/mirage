@@ -182,6 +182,119 @@
       ]
     },
     {
+      "id": "cp_attached_target_does_not_borrow_dot",
+      "seq": 613025,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/cp-spelling/dir && (cd /data/cp-spelling && echo sample > dir/x && { cp --target-directory= dir/x .; echo rc=$?; cp --target-directory=missing/.. dir/x .; echo rc=$?; ls -1; }); rm -r /data/cp-spelling",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\ndir\n",
+        "stderr": "cp: target directory '': No such file or directory\ncp: target directory 'missing/..': No such file or directory\n"
+      },
+      "flags": [
+        "target-directory"
+      ]
+    },
+    {
+      "id": "cp_omits_nonrecursive_directory_before_same_file_check",
+      "seq": 613026,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/cp-alias/sub && (cd /data/cp-alias && { cp -t. .; echo rc=$?; cp -nt ./ sub/..; echo rc=$?; cp -T sub sub; echo rc=$?; cp -rT sub sub; echo rc=$?; }); rm -r /data/cp-alias",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\n",
+        "stderr": "cp: -r not specified; omitting directory '.'\ncp: -r not specified; omitting directory 'sub/..'\ncp: -r not specified; omitting directory 'sub'\ncp: 'sub' and 'sub' are the same file\n"
+      },
+      "flags": [
+        "t",
+        "n",
+        "T",
+        "r"
+      ]
+    },
+    {
+      "id": "cp_mv_attached_target_follows_link_before_dotdot",
+      "seq": 613027,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/cp-target/sub/a && (cd /data/cp-target && echo sample > x && ln -s sub/a linked && { cp -vtlinked/.. x; echo rc=$?; cat sub/x; echo moved > x; mv -v --target-directory=linked/.. x; echo rc=$?; ls -1; cat sub/x; }); rm -r /data/cp-target",
+      "expect": {
+        "exit": 0,
+        "stdout": "'x' -> 'linked/../x'\nrc=0\nsample\nrenamed 'x' -> 'linked/../x'\nrc=0\nlinked\nsub\nmoved\n",
+        "stderr": ""
+      },
+      "flags": [
+        "t",
+        "v",
+        "target-directory"
+      ]
+    },
+    {
       "id": "cp_long_spellings_verbose_target_dir",
       "seq": 613076,
       "command": "mkdir -p /data/cpt3/dir && printf 'A\\n' > /data/cpt3/a.txt && cp --verbose --target-directory=/data/cpt3/dir /data/cpt3/a.txt",

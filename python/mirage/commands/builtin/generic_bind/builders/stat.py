@@ -54,9 +54,7 @@ async def stat(
     flags = FlagView(ctx.flags, spec=SPECS["stat"])
     files = command_files(ctx, paths, metadata_fields=_metadata_fields(flags))
     resolved = await files.resolve_glob(paths)
-    return await stat_generic(
-        resolved, list(texts), ctx, files.stat, files.read_many
-    )
+    return await stat_generic(resolved, ctx, files.stat, files.read_many)
 
 
 BUILDER = GenericCommand("stat", stat, facts=facts)

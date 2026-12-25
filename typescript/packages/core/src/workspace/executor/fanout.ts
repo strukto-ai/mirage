@@ -17,7 +17,11 @@ import { runDu } from '../../commands/builtin/generic/crossmount/du.ts'
 import { linksCrossMount } from '../../commands/builtin/generic/crossmount/scopes.ts'
 import { runFind } from '../../commands/builtin/generic/crossmount/find.ts'
 import { handleCrossMount } from '../../commands/builtin/generic/crossmount/route.ts'
-import type { RunSingle, OperandOrigin } from '../../commands/builtin/generic/crossmount/types.ts'
+import type {
+  CrossResult,
+  OperandOrigin,
+  RunSingle,
+} from '../../commands/builtin/generic/crossmount/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import type { FindExpr } from '../../rs/find.ts'
 import { runDispatch } from '../../commands/builtin/generic_bind/dispatch.ts'
@@ -34,7 +38,6 @@ import { stripSlash } from '../../utils/slash.ts'
 import { formatFsError } from '../../errors/render.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import { MountCommandUnsupported, type MountRegistry } from '../mount/registry.ts'
-import { ExecutionNode } from '../types.ts'
 import { type Files, readerOf } from '../files.ts'
 import { lineFacts } from '../lookup/index.ts'
 import { framed, mountVoice } from './command/handler.ts'
@@ -56,11 +59,10 @@ const COMPOSED: ReadonlySet<string> = new Set([
 /** Whether a directory's visible owner can route by filetype. */
 export function requiresFileScopes(
   registry: MountRegistry,
-  files: Files | undefined,
+  files: Files,
   name: string,
   virtual: string,
 ): boolean {
-  if (files === undefined) return false
   const reader = readerOf(files)
   const owner = reader.visible(virtual) ? reader.mountOf(virtual) : null
   if (owner === null) return false
@@ -78,7 +80,7 @@ function ownPart(
   registry: MountRegistry,
   dispatch: DispatchFn,
   cwd: string,
-  vfs: Files | undefined,
+  vfs: Files,
   follow: FollowOperands | undefined,
   find: FindExpr | undefined,
 ): RunSingle {
@@ -150,23 +152,20 @@ export async function fanOutTraversal(
   registry: MountRegistry,
   primaryMount: MountEntry,
   cwd: string,
-  cmdStr: string,
   stdin: ByteSource | null,
-  vfs?: Files,
-  sessionView?: SessionView,
-  signal?: AbortSignal,
-  dispatch?: DispatchFn,
-  native?: RunSingle,
+  vfs: Files,
+  sessionView: SessionView,
+  signal: AbortSignal | undefined,
+  dispatch: DispatchFn,
+  native: RunSingle,
   // The line's operand resolution, which a walk through the dispatcher's
   // globs take.
   follow?: FollowOperands,
   // find's expression, parsed once for the line.
   find?: FindExpr,
   operandOrigin?: OperandOrigin,
-): Promise<[ByteSource | null, IOResult, ExecutionNode]> {
+): Promise<CrossResult> {
   signal?.throwIfAborted()
-  if (dispatch === undefined || native === undefined)
-    throw new Error('traversal requires dispatcher and native execution')
   let stdout: ByteSource | null
   let io: IOResult
   const part = ownPart(native, registry, dispatch, cwd, vfs, follow, find)
@@ -198,7 +197,7 @@ export async function fanOutTraversal(
         signal,
         true,
         follow,
-        sessionView?.snapshot(),
+        sessionView.snapshot(),
       )
     } else {
       ;[stdout, io] = await handleCrossMount(
@@ -252,37 +251,28 @@ export async function fanOutTraversal(
   // Only the mounts the walk can reach bound its output: a hidden one never
   // contributes a row, so its stricter limit must not apply.
   const prefixes = new Set([primaryMount.prefix])
-  const reader = vfs === undefined ? null : readerOf(vfs)
+  const reader = readerOf(vfs)
   for (const path of paths) {
     if (path.walkError !== null) continue
     for (const mount of registry.descendantMounts(path.virtual))
-      if (reader === null || reader.visible('/' + stripSlash(mount.prefix)))
-        prefixes.add(mount.prefix)
+      if (reader.visible('/' + stripSlash(mount.prefix))) prefixes.add(mount.prefix)
   }
   io.producer = {
     command: cmdName,
     prefixes: [...prefixes].sort(compareCodePoints),
     declared: null,
   }
-  return [
-    stdout,
-    io,
-    new ExecutionNode({
-      command: cmdStr,
-      exitCode: io.exitCode,
-      stderr: await io.materializeStderr(),
-    }),
-  ]
+  return [stdout, io]
 }
 
 export function runWithFanout(
   runSingle: RunSingle,
   registry: MountRegistry,
   cwd: string,
-  vfs: Files | undefined,
-  sessionView?: SessionView,
-  signal?: AbortSignal,
-  dispatch?: DispatchFn,
+  vfs: Files,
+  sessionView: SessionView,
+  signal: AbortSignal | undefined,
+  dispatch: DispatchFn,
   // The line's operand resolution, which a walk through the dispatcher's
   // globs take.
   follow?: FollowOperands,
@@ -294,10 +284,9 @@ export function runWithFanout(
   return async (cmdName, paths, texts, flagKwargs, opts) => {
     const stdin = opts?.stdin ?? null
     if (!shouldFanOut(cmdName, paths, words, cwd, registry, vfs)) {
-      const run =
-        TRAVERSAL_CMDS.has(cmdName) && dispatch !== undefined
-          ? ownPart(runSingle, registry, dispatch, cwd, vfs, follow, find)
-          : runSingle
+      const run = TRAVERSAL_CMDS.has(cmdName)
+        ? ownPart(runSingle, registry, dispatch, cwd, vfs, follow, find)
+        : runSingle
       return run(cmdName, paths, texts, flagKwargs, opts ?? {})
     }
     let mount: MountEntry | null = null
@@ -309,7 +298,7 @@ export function runWithFanout(
       if (!(err instanceof MountCommandUnsupported)) throw err
     }
     if (mount === null) return runSingle(cmdName, paths, texts, flagKwargs, opts ?? {})
-    const [stdout, io] = await fanOutTraversal(
+    return fanOutTraversal(
       cmdName,
       paths,
       texts,
@@ -317,7 +306,6 @@ export function runWithFanout(
       registry,
       mount,
       cwd,
-      cmdName,
       stdin,
       vfs,
       sessionView,
@@ -327,6 +315,5 @@ export function runWithFanout(
       follow,
       opts?.find ?? find,
     )
-    return [stdout, io]
   }
 }

@@ -15,9 +15,9 @@
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
-import { IOResult, type ByteSource } from '../../../io/types.ts'
+import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { posixNormpath } from '../../../utils/path.ts'
 import { missingOperandError } from '../../spec/usage.ts'
 
@@ -40,11 +40,7 @@ function parseFlags(bag: Record<string, FlagValue>): ReadlinkFlags {
   }
 }
 
-export function readlinkGeneric(
-  paths: PathSpec[],
-  _texts: string[],
-  ctx: Context,
-): CommandFnResult {
+export function readlinkGeneric(paths: PathSpec[], ctx: Context): CommandOutput {
   if (paths.length === 0) throw missingOperandError('readlink', null)
   const parsed = parseFlags(ctx.flags)
   const normalize = parsed.canonicalize || parsed.canonicalizeExisting || parsed.canonicalizeMissing
@@ -55,6 +51,5 @@ export function readlinkGeneric(
   }
   let text = results.join('\n')
   if (!noNewline) text += '\n'
-  const out: ByteSource = ENC.encode(text)
-  return [out, new IOResult()]
+  return [ENC.encode(text), new IOResult()]
 }

@@ -16,17 +16,25 @@
 import { expect, it } from 'vitest'
 import { compressionCases } from '../../../../tests/fixtures/compression.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
-import type { DispatchFn } from '../../../runtime/types.ts'
+import { parseFlags as parseLineFlags } from '../../../workspace/executor/command/flags.ts'
 import { Files } from '../../../workspace/files.ts'
-import { type Context } from '../../config.ts'
+import { specOf } from '../../spec/builtins.ts'
 import { type LinkResolver } from '../utils/links.ts'
 import { inputInfo } from './decompress.ts'
-import { gzipGeneric } from './gzip.ts'
+import { gzipGeneric, parseFlags } from './gzip.ts'
 import { gunzip } from '../../../utils/compress.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { materialize } from '../../../io/types.ts'
 
 compressionCases('gzip')
+
+it.each([
+  [['-1', '-9'], 9],
+  [['-9', '-1'], 1],
+])('the last digit in %j selects the compression level', (argv, level) => {
+  const parsed = parseLineFlags(argv, specOf('gzip'), 'gzip', '/')
+  expect(parseFlags(parsed.flagKwargs, 'gzip').level).toBe(level)
+})
 
 it.each([false, true])('compression skips suffixes or reports late errors: %s', async (skipped) => {
   const reads: string[] = []
@@ -42,20 +50,21 @@ it.each([false, true])('compression skips suffixes or reports late errors: %s', 
       throw eacces(path)
     }
   }
-  const result = await gzipGeneric(
+  const [, io] = await gzipGeneric(
+    parseFlags({}, 'gzip'),
     [PathSpec.fromStrPath(name), PathSpec.fromStrPath('/good')],
     { flags: {}, stdin: null, cwd: PathSpec.fromStrPath('/') },
-    read,
-    async (path, data) => {
-      writes.set(path.virtual, await materialize(data))
-    },
-    (path) => {
-      removed.push(path.virtual)
-      return Promise.resolve()
+    {
+      read,
+      write: async (path, data) => {
+        writes.set(path.virtual, await materialize(data))
+      },
+      unlink: (path) => {
+        removed.push(path.virtual)
+        return Promise.resolve()
+      },
     },
   )
-  if (result === null) throw new Error('gzip returned no result')
-  const [, io] = result
   expect(io.exitCode).toBe(skipped ? 0 : 1)
   expect(await io.stderrStr()).toBe(
     skipped
@@ -76,33 +85,34 @@ it('compression stores the input time and keeps its attributes', async () => {
   const writes = new Map<string, Uint8Array>()
   const attrs: [string, unknown][] = []
   for (const flags of [{}, { no_name: true }]) {
-    const result = await gzipGeneric(
+    const [, io] = await gzipGeneric(
+      parseFlags(flags, 'gzip'),
       [PathSpec.fromStrPath('/f')],
       { flags, stdin: null, cwd: PathSpec.fromStrPath('/') },
-      hello,
-      async (path, data) => {
-        writes.set(path.virtual, await materialize(data))
-      },
-      () => Promise.resolve(),
-      (path) =>
-        path.virtual === '/f.gz'
-          ? Promise.reject(enoent(path))
-          : Promise.resolve(
-              new FileStat({
-                name: 'f',
-                type: FileType.FILE,
-                mode: 0o100640,
-                modified: '2001-02-03T04:05:06Z',
-              }),
-            ),
-      undefined,
-      (path, fields) => {
-        attrs.push([path.virtual, fields])
-        return Promise.resolve()
+      {
+        read: hello,
+        write: async (path, data) => {
+          writes.set(path.virtual, await materialize(data))
+        },
+        unlink: () => Promise.resolve(),
+        stat: (path) =>
+          path.virtual === '/f.gz'
+            ? Promise.reject(enoent(path))
+            : Promise.resolve(
+                new FileStat({
+                  name: 'f',
+                  type: FileType.FILE,
+                  mode: 0o100640,
+                  modified: '2001-02-03T04:05:06Z',
+                }),
+              ),
+        setAttrs: (path, fields) => {
+          attrs.push([path.virtual, fields])
+          return Promise.resolve()
+        },
       },
     )
-    if (result === null) throw new Error('gzip returned no result')
-    expect(result[1].exitCode).toBe(0)
+    expect(io.exitCode).toBe(0)
     const stamp = [...(writes.get('/f.gz') ?? new Uint8Array()).subarray(4, 8)]
     expect(stamp).toEqual('no_name' in flags ? [0, 0, 0, 0] : [0x72, 0x83, 0x7b, 0x3a])
   }
@@ -127,22 +137,23 @@ async function dated(
   taken = false,
 ): Promise<[Uint8Array | undefined, number, string]> {
   const writes = new Map<string, Uint8Array>()
-  const result = await gzipGeneric(
+  const [body, io] = await gzipGeneric(
+    parseFlags(flags, 'gzip'),
     [PathSpec.fromStrPath('/f')],
     { flags, stdin: null, cwd: PathSpec.fromStrPath('/') },
-    hello,
-    async (path, data) => {
-      writes.set(path.virtual, await materialize(data))
+    {
+      read: hello,
+      write: async (path, data) => {
+        writes.set(path.virtual, await materialize(data))
+      },
+      unlink: () => Promise.resolve(),
+      stat: (path) =>
+        path.virtual === '/f.gz' && !taken
+          ? Promise.reject(enoent(path))
+          : Promise.resolve(new FileStat({ name: 'f', type: FileType.FILE, modified })),
     },
-    () => Promise.resolve(),
-    (path) =>
-      path.virtual === '/f.gz' && !taken
-        ? Promise.reject(enoent(path))
-        : Promise.resolve(new FileStat({ name: 'f', type: FileType.FILE, modified })),
   )
-  if (result === null) throw new Error('gzip returned no result')
-  const [body, io] = result
-  if (body !== null) writes.set('/f.gz', await materialize(body as AsyncIterable<Uint8Array>))
+  if (body !== null) writes.set('/f.gz', await materialize(body))
   return [writes.get('/f.gz'), io.exitCode, await io.stderrStr()]
 }
 
@@ -194,24 +205,27 @@ it('asks the mount before -r touches a file', async () => {
   }
   await expect(
     gzipGeneric(
+      parseFlags({ recursive: true }, 'gzip'),
       [PathSpec.fromStrPath('/d')],
       {
         flags: { recursive: true },
         stdin: null,
         cwd: PathSpec.fromStrPath('/'),
-        vfs: new Files(refusingWalks as unknown as DispatchFn, null, null, { logOps: false }),
-      } as unknown as Context,
-      read,
-      () => Promise.resolve(),
-      () => Promise.resolve(),
-      (path) =>
-        Promise.resolve(
-          new FileStat({
-            name: 'n',
-            type: path.virtual === '/d' ? FileType.DIRECTORY : FileType.FILE,
-          }),
-        ),
-      () => Promise.resolve(['/d/a', '/d/b']),
+        vfs: new Files(refusingWalks, null, null, { logOps: false }),
+      },
+      {
+        read,
+        write: () => Promise.resolve(),
+        unlink: () => Promise.resolve(),
+        stat: (path) =>
+          Promise.resolve(
+            new FileStat({
+              name: 'n',
+              type: path.virtual === '/d' ? FileType.DIRECTORY : FileType.FILE,
+            }),
+          ),
+        readdir: () => Promise.resolve(['/d/a', '/d/b']),
+      },
     ),
   ).rejects.toThrow('gzip: more than 1 files')
   expect(touched).toEqual([])

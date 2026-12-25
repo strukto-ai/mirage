@@ -24,7 +24,7 @@ import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { stderrStr, stdoutStr } from '../../../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { bytesOf, Growing } from '../../../../../tests/fixtures/growing.ts'
 import { CHUNK_SIZE } from '../../../../io/cooperative.ts'
-import type { CommandFnResult, Context } from '../../../config.ts'
+import type { Context } from '../../../config.ts'
 import { efbig } from '../../../../errors/fs.ts'
 import { mountKey } from '../../../../utils/key_prefix.ts'
 import { parseFlags, tailGeneric as generic } from './tail.ts'
@@ -133,11 +133,20 @@ type Operands<T> = T extends [unknown, ...infer R] ? R : never
 
 // tail as its builder runs it: the options read first, a refusal returned.
 async function tailGeneric(
-  ...args: Operands<Parameters<typeof generic>>
-): Promise<CommandFnResult> {
-  const parsed = parseFlags(args[2].flags)
+  ...[paths, ctx, ...files]: Operands<Parameters<typeof generic>>
+): ReturnType<typeof generic> {
+  const parsed = parseFlags(ctx.flags)
   if (parsed instanceof IOResult) return [null, parsed]
-  return generic(parsed, ...args)
+  return generic(parsed, paths, ctx, ...files)
+}
+
+async function followStream(
+  ...args: Parameters<typeof tailGeneric>
+): Promise<[AsyncIterable<Uint8Array>, IOResult]> {
+  const [stream, io] = await tailGeneric(...args)
+  if (stream === null || stream instanceof Uint8Array)
+    throw new Error('expected tail -f to return a stream')
+  return [stream, io]
 }
 
 function spec(path: string): PathSpec {
@@ -154,8 +163,8 @@ function ctx(flags: Record<string, string | boolean>, signal?: AbortSignal): Con
     stdin: null,
     flags,
     cwd: PathSpec.fromStrPath('/'),
-    signal,
-  } as unknown as Context
+    ...(signal === undefined ? {} : { signal }),
+  }
 }
 
 // A fake with no ranged read whose whole read is a stream of CHUNK_SIZE
@@ -212,15 +221,13 @@ describe('tail -f -s inf', () => {
     const fs = new Growing(new Map())
     fs.set('/d/log', 'l1\nl2\n')
     const abort = new AbortController()
-    const result = await tailGeneric(
+    const [stream, io] = await followStream(
       [spec('/d/log')],
-      [],
       followOpts(abort, { sleep_interval: 'inf' }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
     )
-    const [stream, io] = result as [AsyncIterable<Uint8Array>, IOResult]
     const grower = (async () => {
       await sleep(40)
       fs.append('/d/log', 'l3\n')
@@ -239,15 +246,13 @@ describe('tail -f', () => {
     const fs = new Growing(new Map())
     fs.set('/d/log', 'l1\nl2\n')
     const abort = new AbortController()
-    const result = await tailGeneric(
+    const [stream, io] = await followStream(
       [spec('/d/log')],
-      [],
       followOpts(abort),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
     )
-    const [stream, io] = result as [AsyncIterable<Uint8Array>, IOResult]
     const grower = (async () => {
       await sleep(60)
       fs.append('/d/log', 'l3\n')
@@ -267,14 +272,13 @@ describe('tail -f', () => {
     const fs = new Growing(new Map(), false)
     fs.set('/d/log', 'a\n')
     const abort = new AbortController()
-    const [stream, io] = (await tailGeneric(
+    const [stream, io] = await followStream(
       [spec('/d/log')],
-      [],
       followOpts(abort),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const grower = (async () => {
       await sleep(60)
       fs.append('/d/log', 'b\n')
@@ -306,13 +310,7 @@ describe('tail -f', () => {
       const context = dispatched
         ? ({ ...opts, vfs: { dispatch: fs.dispatch } } as unknown as Context)
         : opts
-      const [stream, io] = (await tailGeneric(
-        [spec('/d/log')],
-        [],
-        context,
-        fs.stream,
-        fs.stat,
-      )) as [AsyncIterable<Uint8Array>, IOResult]
+      const [stream, io] = await followStream([spec('/d/log')], context, fs.stat, fs.stream)
       const big = 'x'.repeat(3 * CHUNK_SIZE) + '\n'
       const pieces: number[] = []
       const watched = (async function* () {
@@ -345,14 +343,13 @@ describe('tail -f', () => {
     const fs = new Growing(new Map(), sized)
     fs.set('/d/log', 'a\n')
     const abort = new AbortController()
-    const [stream, io] = (await tailGeneric(
+    const [stream, io] = await followStream(
       [spec('/d/log')],
-      [],
       followOpts(abort),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const big = 'x'.repeat(3 * CHUNK_SIZE) + '\n'
     const pieces: number[] = []
     const watched = (async function* () {
@@ -380,14 +377,13 @@ describe('tail -f', () => {
     const fs = new Growing(new Map(), sized)
     fs.set('/d/log', 'a\n')
     const abort = new AbortController()
-    const [stream] = (await tailGeneric(
+    const [stream] = await followStream(
       [spec('/d/log')],
-      [],
       followOpts(abort),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const big = 'x'.repeat(5 << 19) + '\n'
     const grower = (async () => {
       await sleep(60)
@@ -403,14 +399,13 @@ describe('tail -f', () => {
     const fs = new Growing(new Map())
     fs.set('/d/log', 'x'.repeat(8 << 20) + '\nlast\n')
     const abort = new AbortController()
-    const [stream] = (await tailGeneric(
+    const [stream] = await followStream(
       [spec('/d/log')],
-      [],
       followOpts(abort, { lines: '1' }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const grower = (async () => {
       await sleep(50)
       fs.append('/d/log', 'more\n')
@@ -428,14 +423,13 @@ describe('tail -f', () => {
       const fs = new Growing(new Map(), false)
       fs.set('/d/log', 'old\n')
       const abort = new AbortController()
-      const [stream] = (await tailGeneric(
+      const [stream] = await followStream(
         [spec('/d/log')],
-        [],
         followOpts(abort, count),
-        fs.stream,
         fs.stat,
+        fs.stream,
         fs.readRange,
-      )) as [AsyncIterable<Uint8Array>, IOResult]
+      )
       const grower = (async () => {
         await sleep(60)
         fs.append('/d/log', 'new\n')
@@ -460,13 +454,12 @@ describe('tail -f', () => {
       }
     }
     const abort = new AbortController()
-    const [stream] = (await tailGeneric(
+    const [stream] = await followStream(
       [spec('/d/log')],
-      [],
       followOpts(abort, { lines: '+1', verbose: true }),
-      read,
       fs.stat,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+      read,
+    )
     const output = stream[Symbol.asyncIterator]()
     const first = await output.next()
     expect(DEC.decode(first.value as Uint8Array)).toMatch(/^==> /)
@@ -485,13 +478,12 @@ describe('tail -f', () => {
       throw efbig(p)
     }
     const abort = new AbortController()
-    const [stream, io] = (await tailGeneric(
+    const [stream, io] = await followStream(
       [spec('/d/log')],
-      [],
       followOpts(abort, { lines: '+2' }),
-      read,
       fs.stat,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+      read,
+    )
     expect(await drainFor(stream, 100, abort)).toBe('b\n')
     expect(DEC.decode(io.stderr as Uint8Array)).toBe(
       "tail: error reading '/d/log': File too large\ntail: no files remaining\n",
@@ -516,13 +508,12 @@ describe('tail -f', () => {
         yield ENC.encode('other\n')
       }
       const abort = new AbortController()
-      const [stream, io] = (await tailGeneric(
+      const [stream, io] = await followStream(
         [spec('/d/log'), spec('/d/other')],
-        [],
         followOpts(abort, count),
-        read,
         fs.stat,
-      )) as [AsyncIterable<Uint8Array>, IOResult]
+        read,
+      )
       expect(await drainFor(stream, 100, abort)).toBe('==> /d/log <==\na\n')
       expect(DEC.decode(io.stderr as Uint8Array)).toBe(
         "tail: error reading '/d/log': File too large\n",
@@ -535,14 +526,13 @@ describe('tail -f', () => {
     const fs = new Growing(new Map())
     fs.set('/d/f', 'l1\n')
     const abort = new AbortController()
-    const [stream] = (await tailGeneric(
+    const [stream] = await followStream(
       [spec('/d/f'), spec('/d/f')],
-      [],
       followOpts(abort),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const grower = (async () => {
       await sleep(60)
       fs.append('/d/f', 'l2\n')
@@ -561,14 +551,13 @@ describe('tail -f', () => {
     const fs = new Growing(new Map())
     fs.set(name, 'l1\n')
     const abort = new AbortController()
-    const [stream] = (await tailGeneric(
+    const [stream] = await followStream(
       [spec(name)],
-      [],
       followOpts(abort, { verbose: true }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const chunks: Uint8Array[] = []
     const drain = (async () => {
       for await (const chunk of stream) chunks.push(chunk)
@@ -585,14 +574,13 @@ describe('tail -f', () => {
     // accessible` once a file stands there.
     const fs = new Growing(new Map([['/d/dir', null]]))
     const abort = new AbortController()
-    const [stream, io] = (await tailGeneric(
+    const [stream, io] = await followStream(
       [spec('/d/dir')],
-      [],
       followOpts(abort, { F: true }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const grower = (async () => {
       await sleep(60)
       fs.set('/d/dir', 'born\n')
@@ -617,14 +605,13 @@ describe('tail -f', () => {
       // not read the directory whole to find that out.
       const fs = new Growing(new Map([['/d/f', ENC.encode('a\n')]]), sized)
       const abort = new AbortController()
-      const [stream, io] = (await tailGeneric(
+      const [stream, io] = await followStream(
         [spec('/d/f')],
-        [],
         followOpts(abort, { F: true }),
-        fs.stream,
         fs.stat,
+        fs.stream,
         fs.readRange,
-      )) as [AsyncIterable<Uint8Array>, IOResult]
+      )
       const grower = (async () => {
         await sleep(60)
         fs.data.set('/d/f', null)
@@ -644,14 +631,13 @@ describe('tail -f', () => {
     // GNU keeps reading the descriptor it opened, which gains nothing.
     const fs = new Growing(new Map([['/d/f', ENC.encode('a\n')]]))
     const abort = new AbortController()
-    const [stream, io] = (await tailGeneric(
+    const [stream, io] = await followStream(
       [spec('/d/f')],
-      [],
       followOpts(abort),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const grower = (async () => {
       await sleep(60)
       fs.data.set('/d/f', null)
@@ -669,14 +655,13 @@ describe('tail -f', () => {
   ]
   it.each(givingUp)('gives up on a directory without a name retry (%o)', async (flags, suffix) => {
     const fs = new Growing(new Map([['/d/dir', null]]))
-    const [stream, io] = (await tailGeneric(
+    const [stream, io] = await tailGeneric(
       [spec('/d/dir')],
-      [],
       ctx({ sleep_interval: '0.02', ...flags }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [ByteSource | null, IOResult]
+    )
     expect(stream).toBeNull()
     expect(io.exitCode).toBe(1)
     expect(
@@ -691,14 +676,13 @@ describe('tail -f', () => {
     fs.set('/d/p', 'p\n')
     fs.set('/d/q', 'q\n')
     const abort = new AbortController()
-    const [stream] = (await tailGeneric(
+    const [stream] = await followStream(
       [spec('/d/p'), spec('/d/q')],
-      [],
       followOpts(abort),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const grower = (async () => {
       await sleep(60)
       fs.append('/d/p', 'p2\n')
@@ -717,14 +701,13 @@ describe('tail -f', () => {
   it('-F waits for a file to appear', async () => {
     const fs = new Growing(new Map())
     const abort = new AbortController()
-    const [stream, io] = (await tailGeneric(
+    const [stream, io] = await followStream(
       [spec('/d/later')],
-      [],
       ctx({ F: true, sleep_interval: '0.02' }, abort.signal),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const grower = (async () => {
       await sleep(60)
       fs.set('/d/later', 'born\n')
@@ -740,14 +723,13 @@ describe('tail -f', () => {
   it('--retry under a descriptor covers the initial open only', async () => {
     const fs = new Growing(new Map())
     const abort = new AbortController()
-    const [stream, io] = (await tailGeneric(
+    const [stream, io] = await followStream(
       [spec('/d/later')],
-      [],
       ctx({ F: true, follow: 'descriptor', sleep_interval: '0.02' }, abort.signal),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const first = DEC.decode(io.stderr as Uint8Array)
     expect(
       first.startsWith('tail: warning: --retry only effective for the initial open\ntail: '),
@@ -797,14 +779,13 @@ describe('tail -f', () => {
         yield* fs.readRange(p, offset, size)
       }
       const abort = new AbortController()
-      const [out, io] = (await tailGeneric(
+      const [out, io] = await followStream(
         [spec('/d/f')],
-        [],
         followOpts(abort, { F: true }),
-        stream,
         fs.stat,
+        stream,
         readRange,
-      )) as [AsyncIterable<Uint8Array>, IOResult]
+      )
       const grower = (async () => {
         await sleep(60)
         fs.set('/d/f', 'a\nb\n')
@@ -849,14 +830,13 @@ describe('tail -f', () => {
         yield* fs.readRange(p, offset, size)
       }
       const abort = new AbortController()
-      const [out, io] = (await tailGeneric(
+      const [out, io] = await followStream(
         [spec('/d/f')],
-        [],
         followOpts(abort, flags),
-        stream,
         fs.stat,
+        stream,
         readRange,
-      )) as [AsyncIterable<Uint8Array>, IOResult]
+      )
       const text = await drainFor(out, 300, abort)
       expect(text).toBe('a\n')
       expect(io.exitCode).toBe(1)
@@ -875,14 +855,13 @@ describe('tail -f', () => {
       return { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(err) }) }
     }
     const abort = new AbortController()
-    const [out, io] = (await tailGeneric(
+    const [out, io] = await followStream(
       [spec('/d/f')],
-      [],
       followOpts(abort, { f: true }),
-      stream,
       fs.stat,
       stream,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+      stream,
+    )
     const text = await drainFor(out, 300, abort)
     expect(text).toBe('')
     expect(io.exitCode).toBe(1)
@@ -909,14 +888,13 @@ describe('tail -f', () => {
       throw err
     }
     const abort = new AbortController()
-    const [stream, io] = (await tailGeneric(
+    const [stream, io] = await followStream(
       [spec('/d/f')],
-      [],
       followOpts(abort, { follow: 'name' }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const grower = (async () => {
       await sleep(60)
       fs.set('/d/f', 'a\nb\n')
@@ -935,14 +913,13 @@ describe('tail -f', () => {
     const fs = new Growing(new Map())
     fs.set('/d/gone', 'x\n')
     const abort = new AbortController()
-    const [stream, io] = (await tailGeneric(
+    const [stream, io] = await followStream(
       [spec('/d/gone')],
-      [],
       followOpts(abort, { follow: 'name' }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
-    )) as [AsyncIterable<Uint8Array>, IOResult]
+    )
     const grower = (async () => {
       await sleep(60)
       fs.data.delete('/d/gone')
@@ -967,12 +944,11 @@ describe('tail -f', () => {
       yield ENC.encode('d\n')
       await new Promise((resolve) => setTimeout(resolve, 10_000))
     }
-    const result = await tailGeneric(
+    const [stream] = await followStream(
       [spec('/d/log')],
-      [],
       followOpts(abort, { lines: '1' }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
       () => Promise.reject(new Error('a follow asked for the last lines')),
       (_p, n, interval) => {
@@ -980,7 +956,6 @@ describe('tail -f', () => {
         return Promise.resolve(added())
       },
     )
-    const [stream] = result as [AsyncIterable<Uint8Array>, IOResult]
     expect(await drainFor(stream, 120, abort)).toBe('c\nd\n')
     expect(asked).toEqual([[1, 0.02]])
   })
@@ -1000,17 +975,15 @@ describe('tail -f', () => {
         return this
       },
     }
-    const result = await tailGeneric(
+    const [stream] = await followStream(
       [spec('/d/log')],
-      [],
       followOpts(abort, { lines: '1', verbose: true }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
       () => Promise.resolve(ENC.encode('c\n')),
       () => Promise.resolve(added),
     )
-    const [stream] = result as [AsyncIterable<Uint8Array>, IOResult]
     const lines = stream[Symbol.asyncIterator]()
     expect(DEC.decode((await lines.next()).value as Uint8Array)).toBe('==> /d/log <==\n')
     await lines.return?.()
@@ -1021,17 +994,15 @@ describe('tail -f', () => {
     const fs = new Growing(new Map())
     fs.set('/d/log', 'a\nb\n')
     const abort = new AbortController()
-    const result = await tailGeneric(
+    const [stream] = await followStream(
       [spec('/d/log')],
-      [],
       followOpts(abort, { lines: '1' }),
-      fs.stream,
       fs.stat,
+      fs.stream,
       fs.readRange,
       () => Promise.reject(new Error('a polled follow asked for the last lines')),
       () => Promise.resolve(null),
     )
-    const [stream] = result as [AsyncIterable<Uint8Array>, IOResult]
     const grower = (async () => {
       await sleep(50)
       fs.append('/d/log', 'c\n')

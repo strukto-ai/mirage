@@ -36,7 +36,6 @@ async def nl(
     files.read_operands(resolved, stops=True)
     return await nl_generic(
         resolved,
-        list(texts),
         ctx,
         dir_aware_stream(files, ctx),
     )

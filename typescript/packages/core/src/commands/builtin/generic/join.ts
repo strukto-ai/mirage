@@ -17,9 +17,9 @@ import { AsyncLineIterator } from '../../../io/async_line_iterator.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { OPERAND, SPELLED } from '../../spec/constants.ts'
 import { FlagView, spreadOperands } from '../../spec/flag_view.ts'
-import { IOResult, type ByteSource } from '../../../io/types.ts'
+import { IOResult, type CommandOutput, type ByteSource } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { UsageError } from '../../errors.ts'
 import { missingOperandError } from '../../spec/usage.ts'
 import { CommandName } from '../../spec/types.ts'
@@ -180,7 +180,7 @@ export function join(
     flags: JoinFlags
     engine?: OpenStream
   },
-): [ByteSource | null, IOResult] {
+): CommandOutput {
   const p1 = paths[io.flags.files[0]]
   const p2 = paths[io.flags.files[1]]
   if (p1 === undefined || p2 === undefined) {
@@ -307,7 +307,7 @@ export async function joinGeneric(
   ctx: Context,
   resolveGlob: (targets: PathSpec[]) => Promise<PathSpec[]>,
   read: (p: PathSpec) => AsyncIterable<Uint8Array>,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   const groups: PathSpec[][] = []
   for (const path of paths) groups.push(await resolveGlob([path]))
   const resolved = groups.flat()

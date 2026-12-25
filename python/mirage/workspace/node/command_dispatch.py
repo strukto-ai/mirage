@@ -28,6 +28,7 @@ from itertools import accumulate
 from typing import Any, TypeVar, assert_never
 
 from mirage.cache.staged.stage import Stage
+from mirage.commands.builtin.general.interpreter import Relay
 from mirage.commands.builtin.utils.limit import (
     guard_io,
 )
@@ -56,6 +57,7 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import strerror_of
 from mirage.execution.types import MachineName
 from mirage.io import IOResult
+from mirage.io.memory import check_memory
 from mirage.io.stream import with_flags_of
 from mirage.io.types import ByteSource, OutputState, materialize
 from mirage.observe.context import command_records
@@ -1303,6 +1305,29 @@ async def _run_argv(
                 )
                 if crossed is not None:
                     return crossed
+                # find sends -exec diagnostics to the live sink in order.
+                # Keep them for the policies without replaying them on io.
+                forwarded: list[bytes] | None = None
+                if (
+                    watched
+                    and output is not None
+                    and name == "find"
+                    and isinstance(command.target, MountTarget)
+                ):
+                    forwarded = []
+                    held = 0
+
+                    async def record_stderr(chunk: bytes) -> None:
+                        nonlocal held
+                        held += len(chunk)
+                        check_memory(held)
+                        forwarded.append(chunk)
+                        await output.emit(Channel.STDERR, chunk)
+
+                    relay = Relay(
+                        partial(output.emit, Channel.STDOUT), record_stderr
+                    )
+                    routed_deps = with_opts(routed_deps, {"sink": relay})
                 result = await run_resolved(
                     routed_deps,
                     recurse,
@@ -1342,6 +1367,8 @@ async def _run_argv(
             ):
                 said = b"".join(io.stderr_pieces or ())
                 node.stderr += late[len(early) :] + said
+            if forwarded:
+                node.stderr = b"".join(forwarded) + node.stderr
             if not judging:
                 return
             assert admitted is not None
@@ -1356,9 +1383,11 @@ async def _run_argv(
                 CommandResultContext(
                     **facts,
                     exit_code=io.exit_code,
-                    stderr=(stderr + b"".join(io.stderr_pieces or ())).decode(
-                        errors="replace"
-                    ),
+                    stderr=(
+                        node.stderr
+                        if forwarded
+                        else stderr + b"".join(io.stderr_pieces or ())
+                    ).decode(errors="replace"),
                     records=tuple(r.to_dict() for r in mine),
                 ),
                 claimant,

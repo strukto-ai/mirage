@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { IOResult } from '../../../../../io/types.ts'
 import { currentCaller, withCaller } from '../../../../../context/session_context.ts'
 import type { SessionView } from '../../../../../view/types.ts'
 import type { Files } from '../../../../../workspace/files.ts'
@@ -25,7 +24,7 @@ import { dispatchedReadTree, treeWalk } from '../../../../../workspace/planner/w
 import { specOf } from '../../../../spec/builtins.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { linkLocation, linkView, mountView } from '../../../utils/links.ts'
-import { lsGeneric } from '../../ls.ts'
+import { lsGeneric, parseFlags } from '../../ls.ts'
 import type { CrossResult } from '../types.ts'
 import type { DispatchFn } from '../../../../../runtime/types.ts'
 import { crossOpts, flatScopes, readdirOp } from '../utils.ts'
@@ -78,10 +77,10 @@ export async function runLs(
   // The dispatcher's listing names the links among the entries. Mirrors
   // Python's relayed_readdir. Only -R walks; a plain listing reads one
   // directory.
-  const recursive = new FlagView(flagKwargs, specOf('ls')).asBool('recursive')
+  const flags = parseFlags(new FlagView(flagKwargs, specOf('ls')), ctx.env)
   const links = linkView(vfs)
   const [readdir, stat] = treeWalk<string[], FileStat>(
-    recursive && vfs !== undefined
+    flags.recursive && vfs !== undefined
       ? dispatchedReadTree(
           dispatch,
           mountView(vfs),
@@ -94,10 +93,11 @@ export async function runLs(
     true,
     ctx.signal,
   )
-  const result = await lsGeneric(flatScopes(scopes), ctx, readdir, stat, null)
-  if (result === null) return [null, new IOResult()]
-  const [out, io] = result
-  if (out === null || out instanceof Uint8Array) return [out, io]
+  const [out, io] = await lsGeneric(flatScopes(scopes), ctx, readdir, stat, {
+    flags,
+    statPath: null,
+  })
+  if (out instanceof Uint8Array) return [out, io]
   // A listing that streams keeps this line's caller for its walk, however
   // late its reader pulls it.
   return [withCaller(out, currentCaller()), io]

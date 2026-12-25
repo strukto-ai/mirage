@@ -72,11 +72,8 @@ _CANNOT_OPEN = "cannot open {quoted} for reading: {strerror}"
 # failed instead of printing ``<cmd>: <name>: <strerror>``. An entry is
 # (opening, reading): the line for a name the command could not open, and
 # for one it opened that then refused the read (READ_FAILURES). None keeps
-# the plain line for that step, which is also the choice wherever the
-# reference line drops the name (``base64: read error``, ``fmt: read
-# error``): mirage words a step that way only while it still says which
-# operand failed. ``{quoted}`` is the name always quoted, ``{shown}``
-# quoted only when it needs it, ``{bare}`` as typed. Measured on
+# the plain line for that step. ``{quoted}`` is the name always quoted,
+# ``{shown}`` quoted only when it needs it, ``{bare}`` as typed. Measured on
 # debian:stable-slim, a directory read on tmpfs: overlayfs answers a
 # directory's read with EINVAL, so a tac there says ``read error:
 # Invalid argument``.
@@ -229,6 +226,10 @@ def _step_wording(cmd_name: str, label: str, exc: BaseException) -> str | None:
         label (str): The operand as reported.
         exc (BaseException): The filesystem error.
     """
+    if cmd_name == "fmt" and isinstance(
+        exc, (IsADirectoryError, BadDescriptorError)
+    ):
+        return "read error"
     wording = FAILURE_WORDING.get(cmd_name)
     if wording is None or (label == "-" and cmd_name not in _WORDS_DASH):
         return None

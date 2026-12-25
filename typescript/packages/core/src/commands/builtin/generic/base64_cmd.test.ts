@@ -14,18 +14,10 @@ function unused(): never {
   throw new Error('no file operand')
 }
 
-async function run(stdin: ByteSource, flags: Context['flags'] = {}) {
+function run(stdin: ByteSource, flags: Context['flags'] = {}) {
   const parsed = parseFlags(CommandName.BASE64, flags)
   if (parsed instanceof IOResult) throw new Error('base64 refused its flags')
-  const result = await base64Generic(
-    parsed,
-    [],
-    { stdin, flags, cwd: PathSpec.fromStrPath('/') },
-    unused,
-    unused,
-  )
-  if (result === null) throw new Error('base64 returned no result')
-  return result
+  return base64Generic(parsed, [], { stdin, flags, cwd: PathSpec.fromStrPath('/') }, unused, unused)
 }
 
 it.each([

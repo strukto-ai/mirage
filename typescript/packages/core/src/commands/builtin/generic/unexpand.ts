@@ -15,8 +15,9 @@
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
-import type { PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { CommandOutput } from '../../../io/types.ts'
+import type { PathSpec, ReadStreamFn } from '../../../types.ts'
+import type { Context } from '../../config.ts'
 import { convertTabs } from './expand.ts'
 
 interface UnexpandFlags {
@@ -33,8 +34,8 @@ export function parseFlags(bag: Record<string, FlagValue>): UnexpandFlags {
 export async function unexpandGeneric(
   paths: PathSpec[],
   ctx: Context,
-  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
-): Promise<CommandFnResult> {
+  stream: ReadStreamFn,
+): Promise<CommandOutput> {
   const parsed = parseFlags(ctx.flags)
   return convertTabs('unexpand', parsed.tabs, paths, ctx, stream, { all: parsed.allSpaces })
 }

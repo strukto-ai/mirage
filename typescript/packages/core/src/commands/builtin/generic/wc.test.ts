@@ -76,8 +76,8 @@ it('requests only lines, words and bytes by default', async () => {
   try {
     const stdin = new TextEncoder().encode('one two\n')
     const ctx: Context = { stdin, flags: { total: 'only' }, cwd: PathSpec.fromStrPath('/') }
-    const result = await wcGeneric([], [], ctx, vi.fn())
-    expect(new TextDecoder().decode(await materialize(result?.[0] ?? null))).toBe('1 2 8\n')
+    const [stdout] = await wcGeneric([], ctx, vi.fn())
+    expect(new TextDecoder().decode(await materialize(stdout))).toBe('1 2 8\n')
     expect(run).toHaveBeenCalledWith(
       'wc',
       {
@@ -121,9 +121,9 @@ describe('wc asks the mount for a line count', () => {
       Promise.resolve(p.virtual === '/a' ? 5 : null)
     const paths = [PathSpec.fromStrPath('/a'), PathSpec.fromStrPath('/bb')]
     const run = async (flags: Record<string, boolean>): Promise<string> => {
-      const ctx = { stdin: null, flags, cwd: PathSpec.fromStrPath('/') } as unknown as Context
-      const result = await wcGeneric(paths, [], ctx, stream, lineCount)
-      return new TextDecoder().decode(await materialize(result?.[0] ?? null))
+      const ctx = { stdin: null, flags, cwd: PathSpec.fromStrPath('/') }
+      const [stdout] = await wcGeneric(paths, ctx, stream, lineCount)
+      return new TextDecoder().decode(await materialize(stdout))
     }
     expect(await run({ lines: true })).toBe('    5 /a\n12345 /bb\n12350 total\n')
     expect(reads).toEqual(['/bb'])
@@ -151,13 +151,13 @@ describe('wc asks the mount for a line count', () => {
       stdin: null,
       flags: { lines: true },
       cwd: PathSpec.fromStrPath('/'),
-    } as unknown as Context
+    }
     const text = async (
       operands: PathSpec[],
       size: (p: PathSpec) => Promise<number | null>,
     ): Promise<string> => {
-      const result = await wcGeneric(operands, [], ctx, stream, lineCount, undefined, size)
-      return new TextDecoder().decode(await materialize(result?.[0] ?? null))
+      const [stdout] = await wcGeneric(operands, ctx, stream, lineCount, undefined, size)
+      return new TextDecoder().decode(await materialize(stdout))
     }
     // coreutils 9.7: the width is the digits of the files' total size.
     expect(await text(paths, statSize)).toBe(' 2 /a\n 1 /bb\n 3 total\n')
@@ -178,9 +178,9 @@ describe('wc asks the mount for a line count', () => {
     const lineCount = (p: PathSpec): Promise<number | null> =>
       Promise.reject(new Error(`lineCount asked for ${p.virtual}`))
     const flags = { lines: true, files0_from: PathSpec.fromStrPath('/l') }
-    const ctx = { stdin: null, flags, cwd: PathSpec.fromStrPath('/') } as unknown as Context
-    const result = await wcGeneric([], [], ctx, stream, lineCount)
-    expect(new TextDecoder().decode(await materialize(result?.[0] ?? null))).toBe('2 /a\n')
+    const ctx = { stdin: null, flags, cwd: PathSpec.fromStrPath('/') }
+    const [stdout] = await wcGeneric([], ctx, stream, lineCount)
+    expect(new TextDecoder().decode(await materialize(stdout))).toBe('2 /a\n')
   })
 })
 
@@ -202,8 +202,8 @@ describe('wc takes bytes alone from the size', () => {
       asked.push(p.virtual)
       return Promise.resolve(4)
     }
-    const ctx = { stdin: null, flags, cwd: PathSpec.fromStrPath('/') } as unknown as Context
-    await wcGeneric([PathSpec.fromStrPath('/f')], [], ctx, stream, undefined, sizeOf)
+    const ctx = { stdin: null, flags, cwd: PathSpec.fromStrPath('/') }
+    await wcGeneric([PathSpec.fromStrPath('/f')], ctx, stream, undefined, sizeOf)
     expect([asked.length > 0, reads.length > 0]).toEqual([sized, read])
   })
 
@@ -216,11 +216,11 @@ describe('wc takes bytes alone from the size', () => {
       stdin: null,
       flags: { bytes: true },
       cwd: PathSpec.fromStrPath('/'),
-    } as unknown as Context
-    const result = await wcGeneric([PathSpec.fromStrPath('/f')], [], ctx, stream, undefined, () =>
+    }
+    const [stdout] = await wcGeneric([PathSpec.fromStrPath('/f')], ctx, stream, undefined, () =>
       Promise.resolve(null),
     )
-    expect(new TextDecoder().decode(await materialize(result?.[0] ?? null))).toBe('5 /f\n')
+    expect(new TextDecoder().decode(await materialize(stdout))).toBe('5 /f\n')
   })
 })
 

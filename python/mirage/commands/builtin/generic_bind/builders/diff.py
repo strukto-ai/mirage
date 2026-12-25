@@ -83,7 +83,6 @@ async def diff(
     return await diff_generic(
         parsed,
         resolved,
-        list(texts),
         ctx,
         files.read,
         files.readdir,

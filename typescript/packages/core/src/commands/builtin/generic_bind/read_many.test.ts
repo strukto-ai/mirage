@@ -229,6 +229,18 @@ describe('grouped reads through Workspace.shell', () => {
     expect(vfs.groups).toEqual([])
   })
 
+  it.each(['fmt', 'fold', 'expand', 'unexpand'])(
+    '%s leaves later operands untouched when the pipe closes',
+    async (command) => {
+      const vfs = new BoundedVFS()
+      vfs.files.set('a', 'first\n\n' + ('x'.repeat(70) + '\n\n').repeat(16384))
+      expect(await run(vfs, command + ' /db/a /db/b | head -n 1')).toEqual(['first\n', '', 0])
+      expect(vfs.stats).not.toContain('b')
+      expect(vfs.reads).not.toContain('b')
+      expect(vfs.groups).toEqual([])
+    },
+  )
+
   it('keeps streaming counts into a pipe', async () => {
     const vfs = new BoundedVFS()
     expect(await run(vfs, 'rg -c e /db/a /db/b | head -n1')).toEqual(['/db/a:1\n', '', 0])

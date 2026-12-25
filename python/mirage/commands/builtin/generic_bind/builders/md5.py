@@ -38,7 +38,6 @@ async def md5(
         await files.read_many(resolved)
     return await md5_generic(
         resolved,
-        list(texts),
         ctx,
         dir_aware_stat(files, ctx),
         dir_aware_stream(files, ctx),

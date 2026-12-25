@@ -3864,7 +3864,12 @@ async def cp_generic(
             )
             continue
         src_is_dir = src_kind == FileType.DIRECTORY
-        if flags.parents and (flags.recursive or not src_is_dir):
+        if src_is_dir and not flags.recursive:
+            errors.append(
+                f"cp: -r not specified; omitting directory '{src.raw_path}'"
+            )
+            continue
+        if flags.parents:
             if not await made_parents(
                 strategy,
                 stat,
@@ -3972,7 +3977,7 @@ async def cp_generic(
             key_of(src) + "/"
         )
         if flags.link == "symbolic" and dispatch is not None:
-            if src_is_dir and flags.recursive and readdir is not None:
+            if src_is_dir and readdir is not None:
                 await symlinked_tree(
                     dispatch,
                     stat,
@@ -4004,11 +4009,6 @@ async def cp_generic(
                     lines if flags.verbose else None,
                 )
                 continue
-        if not flags.recursive and src_is_dir:
-            errors.append(
-                f"cp: -r not specified; omitting directory '{src.raw_path}'"
-            )
-            continue
         if not flags.no_target_dir and target.virtual == dst.virtual:
             target_exists, target_is_dir, target_err = (
                 dst_exists,

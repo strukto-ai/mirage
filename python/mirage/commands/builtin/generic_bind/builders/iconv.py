@@ -35,7 +35,6 @@ async def iconv(
     resolved = await resolve_or_empty(files, paths)
     return await iconv_generic(
         resolved,
-        list(texts),
         ctx,
         files.read,
         files.write,

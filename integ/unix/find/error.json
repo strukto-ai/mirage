@@ -1645,6 +1645,41 @@
       }
     },
     {
+      "id": "find_exec_batch_orders_warning_rows_child_and_failure",
+      "seq": 19996020,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "LC_ALL=C find /data /data/. -maxdepth 0 -printf '\\q%p\\n' -exec sh -c 'echo batch=$# >&2' sh {} + -exec /data/find-missing {} + 2>&1",
+      "expect": {
+        "exit": 1,
+        "stdout": "find: warning: unrecognized escape `\\q'\n\\q/data\n\\q/data/.\nbatch=2\nfind: '/data/find-missing': No such file or directory\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "find_names_a_missing_start_point_between_rows",
       "seq": 30500008,
       "targets": [

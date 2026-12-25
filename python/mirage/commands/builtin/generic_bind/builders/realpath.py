@@ -23,13 +23,13 @@ from mirage.types import PathSpec
 
 async def realpath(
     accessor: Accessor,
-    paths: list[PathSpec] | None,
+    paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    files = command_files(ctx, paths or [])
-    resolved = await files.resolve_glob(paths or [])
-    return await realpath_generic(resolved, list(texts), ctx, files.stat)
+    files = command_files(ctx, paths)
+    resolved = await files.resolve_glob(paths)
+    return await realpath_generic(resolved, ctx, files.stat)
 
 
 BUILDER = GenericCommand("realpath", realpath)

@@ -100,7 +100,6 @@ async def tree(
     return await tree_generic(
         parsed,
         resolved,
-        list(texts),
         ctx,
         readdir,
         stat,

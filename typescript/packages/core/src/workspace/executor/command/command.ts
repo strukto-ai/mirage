@@ -71,14 +71,12 @@ import type { JobConsole } from '../../../shell/console/index.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
 import { Follow, PathSpec } from '../../../types.ts'
 import { abortable, mergeSignals } from '../../../utils/abort.ts'
-import { concat } from '../../../utils/bytes.ts'
 import { normDir } from '../../../utils/path.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import type { FollowOperands, SessionView, StatPath } from '../../../view/types.ts'
+import type { FollowOperands, SessionView } from '../../../view/types.ts'
 import type { EvaluationContext } from '../../evaluation.ts'
 import type { NamespaceReader } from '../../dispatcher/reader.ts'
 import { globOptions, resolveGlobs } from '../../expand/globs.ts'
-import type { ProcessTable } from '../../../execution/process/table.ts'
 import type { ExecuteFn } from '../../expand/types.ts'
 import type { ExecuteNodeDeps } from '../deps.ts'
 import type { CommandWorker, HandlerTarget, ResolvedCommand } from './resolved.ts'
@@ -98,7 +96,7 @@ import type { SessionState } from '../../session/session.ts'
 import type { Context } from '../../../commands/config.ts'
 import { envSnapshot, sessionView, visibleEnv } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
-import { operandFollow } from '../builtins/links/links.ts'
+import { followPaths, operandFollow } from '../builtins/links/links.ts'
 import { fanOutTraversal, requiresFileScopes, runWithFanout, shouldFanOut } from '../fanout.ts'
 import {
   applyFindActions,
@@ -139,14 +137,7 @@ import {
   routedOperands,
   walkedStdin,
 } from './routing.ts'
-import {
-  execNode,
-  findStartPoints,
-  followSettled,
-  nestedShell,
-  runOnMount,
-  type RunOnMountCtx,
-} from './run.ts'
+import { execNode, findStartPoints, nestedShell, runOnMount, type RunOnMountCtx } from './run.ts'
 import { type ExecuteNodeFn, type ParsedCommand } from './types.ts'
 
 const logger = getLogger('mirage.workspace.executor.command.command')
@@ -203,24 +194,19 @@ async function finishFind(
   stdout: ByteSource | null,
   io: IOResult,
   expr: FindExpr,
-  registry: MountRegistry,
-  context: EvaluationContext,
-  executeFn: ExecuteFn | undefined,
+  runCtx: RunOnMountCtx,
   vfs: Files,
-  statPath: StatPath,
-  dispatch: CallerDispatchFn,
   stdin: ByteSource | null,
   starts: readonly PathSpec[],
-  signal: AbortSignal | undefined,
-  sink?: JobConsole,
-  processes?: ProcessTable,
 ): Promise<ByteSource | null> {
+  const { registry, context, executeFn, dispatch, sink, processes } = runCtx
+  const signal = mergeSignals(runCtx.signal, context.frame.abortSignal)
   const session = context.session
   return applyFindActions(stdout, io, expr, registry, session.cwd, {
     ...(executeFn !== undefined ? { executeFn } : {}),
     session,
     vfs,
-    statPath,
+    statPath: (path) => pathStat(dispatch, path),
     dispatch,
     identity: identityFrom(sessionView(session, context.frame.diagnostics)),
     stdin,
@@ -552,6 +538,7 @@ async function runCrossMount(
   parts: readonly (string | PathSpec)[],
   rawArgv: readonly string[],
   pathScopes: PathSpec[],
+  producerScopes: readonly PathSpec[],
   files: Files,
   view: SessionView,
   cmdMount: MountEntry | null,
@@ -630,7 +617,6 @@ async function runCrossMount(
   // A per-operand native run is single-mount by construction, so a
   // traversal operand holding nested mounts has to fan out inside it,
   // exactly as the same operand would on a line of its own.
-  const csStat: StatPath = (path) => pathStat(dispatch, path)
   const runOperand = builtinSearch
     ? runSingle
     : runWithFanout(
@@ -649,10 +635,10 @@ async function runCrossMount(
   // workspace's memory) is this command's, in the voice one mount's run gives
   // it, before the output or while it streams.
   const voice = mountVoice(cmdName, pathScopes)
-  let csStdout0: ByteSource | null
+  let csStdout: ByteSource | null
   let csIo: IOResult
   try {
-    ;[csStdout0, csIo] = await handleCrossMount(
+    ;[csStdout, csIo] = await handleCrossMount(
       cmdName,
       csScopes,
       csTexts,
@@ -682,49 +668,18 @@ async function runCrossMount(
   } catch (err) {
     if (voice.passes(err)) throw err
     const [printed, stderr, code] = voice.fail(err)
-    csStdout0 = printed
+    csStdout = printed
     csIo = new IOResult({ exitCode: code, stderr })
   }
-  if (csStdout0 !== null && !(csStdout0 instanceof Uint8Array))
-    csStdout0 = framed(csStdout0, csIo, voice)
-  const csExec = new ExecutionNode({
-    command: cmdStr,
-    stderr: await csIo.materializeStderr(),
-    exitCode: csIo.exitCode,
-  })
-  let csStdout = csStdout0
-  if (findExpr !== null) {
-    csStdout = await finishFind(
-      csStdout,
-      csIo,
-      findExpr,
-      registry,
-      context,
-      executeFn,
-      files,
-      csStat,
-      dispatch,
-      stdin,
-      csScopes,
-      mergeSignals(signal, context.frame.abortSignal),
-      runCtx.sink,
-      runCtx.processes,
-    )
-    csExec.exitCode = csIo.exitCode
-    csExec.stderr = await csIo.materializeStderr()
-    followSettled(csExec, csIo)
-  }
-  if (csParsed.warnings.length > 0) {
-    const csWarn = encodeText(csParsed.warnings.map((w) => `${cmdName}: ${w}\n`).join(''))
-    const csExisting = await materialize(csIo.stderr)
-    csIo.stderr = concat([csWarn, csExisting])
-    csExec.stderr = concat([csWarn, csExec.stderr])
-  }
+  if (csStdout !== null && !(csStdout instanceof Uint8Array))
+    csStdout = framed(csStdout, csIo, voice)
+  if (findExpr !== null)
+    csStdout = await finishFind(csStdout, csIo, findExpr, runCtx, files, stdin, csScopes)
   // The native sub-runs carry their own mount's scope; the cross-mount
   // command as a whole is bounded by the strictest cap across the
   // operand mounts, regardless of which sub-run merged last.
   const mounts: MountEntry[] = []
-  for (const s of pathScopes) {
+  for (const s of producerScopes) {
     // a scope outside any mount contributes nothing here
     const m = registry.tryMountFor(s.virtual)
     if (m !== null) mounts.push(m)
@@ -734,8 +689,7 @@ async function runCrossMount(
     prefixes: mounts.map((m) => m.prefix),
     declared: null,
   }
-  csExec.paths = pathScopes
-  return [csStdout, csIo, csExec]
+  return [csStdout, csIo, await execNode(cmdStr, csIo, pathScopes)]
 }
 
 /** Run a line on the one mount it resolved to. Mirrors Python's `_run_single_mount`. */
@@ -754,12 +708,11 @@ async function runSingleMount(
   findExpr: FindExpr | null,
   stdin: ByteSource | null,
 ): Promise<RedirectResult> {
-  const { registry, context, dispatch, namespace, executeFn, signal, follow } = runCtx
+  const { registry, context, dispatch, namespace, signal, follow } = runCtx
   const session = context.session
   const parsedLine =
     prepared ?? parseFlags(parts.slice(1), mount.specFor(cmdName), cmdName, session.cwd)
-  const { paths: parsedPaths, flagKwargs, warnings: parseWarnings } = parsedLine
-  const textsRaw = parsedLine.texts
+  const { paths: parsedPaths, texts: textsRaw, flagKwargs } = parsedLine
   const refusal = await loopOptionError(
     cmdName,
     parsedLine,
@@ -783,18 +736,14 @@ async function runSingleMount(
     findExpr !== null
       ? findStartPoints(parts.slice(1), findExpr.start, mount.specFor(cmdName), session.cwd)
       : parsedPaths
-  const warnBytes =
-    parseWarnings.length > 0
-      ? encodeText(parseWarnings.map((w) => `${cmdName}: ${w}\n`).join(''))
-      : null
-
-  const singleStat: StatPath = (path) => pathStat(dispatch, path)
-  if (
-    !overridesBuiltinGrammar &&
-    shouldFanOut(cmdName, paths, parts, session.cwd, registry, files)
-  ) {
+  const argv = spelledWords(parts.slice(1))
+  const fanOut =
+    !overridesBuiltinGrammar && shouldFanOut(cmdName, paths, parts, session.cwd, registry, files)
+  let stdout: ByteSource | null
+  let io: IOResult
+  if (fanOut) {
     const builtinSearch = isSearchCommand(cmdName) && parsedLine.builtin
-    const [fanOut0, fanIo, fanNode] = await fanOutTraversal(
+    ;[stdout, io] = await fanOutTraversal(
       cmdName,
       paths,
       texts,
@@ -802,7 +751,6 @@ async function runSingleMount(
       registry,
       mount,
       session.cwd,
-      cmdStr,
       stdin,
       files,
       view,
@@ -812,74 +760,25 @@ async function runSingleMount(
         runOnMount(runCtx, name, ps, ts, fk, {
           ...(findExpr !== null ? { find: findExpr } : {}),
           ...opts,
-          argv: spelledWords(parts.slice(1)),
+          argv,
           builtinSearch,
         }),
       follow,
       findExpr ?? undefined,
       runCtx.operandOrigin,
     )
-    let fanOut = fanOut0
-    if (findExpr !== null) {
-      fanOut = await finishFind(
-        fanOut,
-        fanIo,
-        findExpr,
-        registry,
-        context,
-        executeFn,
-        files,
-        singleStat,
-        dispatch,
-        stdin,
-        paths,
-        mergeSignals(signal, context.frame.abortSignal),
-        runCtx.sink,
-        runCtx.processes,
-      )
-      fanNode.exitCode = fanIo.exitCode
-      fanNode.stderr = await materialize(fanIo.stderr)
-      followSettled(fanNode, fanIo)
-    }
-    if (warnBytes !== null) {
-      const existing = await materialize(fanIo.stderr)
-      fanIo.stderr = concat([warnBytes, existing])
-      fanNode.stderr = concat([warnBytes, fanNode.stderr])
-    }
-    return [fanOut, fanIo, fanNode]
-  }
-
-  const [rawStdout, io] = await runOnMount(runCtx, cmdName, paths, texts, flagKwargs, {
-    stdin,
-    mount,
-    resolveHint: routingScopes[0] ?? null,
-    argv: spelledWords(parts.slice(1)),
-    ...(findExpr !== null ? { find: findExpr } : {}),
-  })
-  let stdout = rawStdout
-  if (findExpr !== null) {
-    stdout = await finishFind(
-      stdout,
-      io,
-      findExpr,
-      registry,
-      context,
-      executeFn,
-      files,
-      singleStat,
-      dispatch,
+  } else {
+    ;[stdout, io] = await runOnMount(runCtx, cmdName, paths, texts, flagKwargs, {
       stdin,
-      paths,
-      mergeSignals(signal, context.frame.abortSignal),
-      runCtx.sink,
-      runCtx.processes,
-    )
+      mount,
+      resolveHint: routingScopes[0] ?? null,
+      argv,
+      ...(findExpr !== null ? { find: findExpr } : {}),
+    })
   }
-  if (warnBytes !== null) {
-    const existing = await materialize(io.stderr)
-    io.stderr = concat([warnBytes, existing])
-  }
-  return [stdout, io, await execNode(cmdStr, io, paths)]
+  if (findExpr !== null)
+    stdout = await finishFind(stdout, io, findExpr, runCtx, files, stdin, paths)
+  return [stdout, io, await execNode(cmdStr, io, fanOut ? [] : paths)]
 }
 
 /**
@@ -958,7 +857,13 @@ function routedScopes(
       ? pathScopes
       : routedOperands(cmdName, rawArgv, session.cwd, parts.slice(1), pathScopes),
   )
-  const flagScopes = pathFlagScopes(cmdName, rawArgv, session.cwd)
+  const target = prepared?.flagKwargs.target_directory
+  const flagScopes =
+    prepared !== null && (cmdName === 'cp' || cmdName === 'mv')
+      ? target instanceof PathSpec
+        ? [target]
+        : []
+      : pathFlagScopes(cmdName, rawArgv, session.cwd)
   return [mergeScopes(routed, flagScopes).filter((s) => s.walkError !== 'ENOENT'), flagScopes]
 }
 
@@ -1313,6 +1218,17 @@ export async function handleCommand(
   }
 
   let prepared: ParsedCommand | null = null
+  if (!overridesBuiltinGrammar && (cmdName === 'cp' || cmdName === 'mv') && cmdSpec !== null) {
+    // An attached -t has no operand for the shell to follow. Resolve
+    // the directory before routing so the transfer uses its mount.
+    prepared = parseFlags(parts.slice(1), cmdSpec, cmdName, session.cwd)
+    pathScopes.splice(0, pathScopes.length, ...prepared.paths)
+    const destination = prepared.flagKwargs.target_directory
+    if (namespace.nodes.size > 0 && destination instanceof PathSpec) {
+      prepared.flagKwargs.target_directory =
+        followPaths(namespace.sessionLinks(session), [destination])[0] ?? destination
+    }
+  }
   if (!overridesBuiltinGrammar && isSearchCommand(cmdName) && cmdSpec !== null) {
     const candidate = parseFlags(parts.slice(1), cmdSpec, cmdName, session.cwd)
     if (
@@ -1424,6 +1340,7 @@ export async function handleCommand(
       parts,
       rawArgv,
       pathScopes,
+      cmdName === 'cp' || cmdName === 'mv' ? routingScopes : pathScopes,
       files,
       view,
       cmdMount,

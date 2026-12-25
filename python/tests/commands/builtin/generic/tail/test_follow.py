@@ -95,10 +95,10 @@ async def test_follow_prints_each_append_past_the_file_cache(policy, warm):
             await ws.close()
 
 
-async def _tail_generic(paths, texts, ctx, *args, **kwargs):
+async def _tail_generic(paths, ctx, *args, **kwargs):
     parsed = parse_flags(ctx.flags)
     assert isinstance(parsed, TailFlags)
-    return await tail_generic(parsed, paths, texts, ctx, *args, **kwargs)
+    return await tail_generic(parsed, paths, ctx, *args, **kwargs)
 
 
 def _paths(*names: str) -> list[PathSpec]:
@@ -186,7 +186,7 @@ class _Streamed(_Growing):
 async def test_follow_prints_what_a_file_gains_and_notes_truncation():
     fs = _Growing({"/d/log": b"l1\nl2\n"})
     stream, io = await _tail_generic(
-        _paths("/d/log"), [], _follow_opts(), fs.stat, fs.read, fs.read_range
+        _paths("/d/log"), _follow_opts(), fs.stat, fs.read, fs.read_range
     )
 
     async def grow() -> None:
@@ -209,7 +209,7 @@ async def test_follow_prints_what_a_file_gains_and_notes_truncation():
 async def test_follow_reads_whole_when_the_backend_has_no_range():
     fs = _Growing({"/d/log": b"a\n"})
     stream, _ = await _tail_generic(
-        _paths("/d/log"), [], _follow_opts(), fs.stat, fs.read
+        _paths("/d/log"), _follow_opts(), fs.stat, fs.read
     )
 
     async def grow() -> None:
@@ -226,7 +226,7 @@ async def test_follow_reads_whole_when_the_backend_has_no_range():
 async def test_follow_reads_a_size_unknown_file_from_where_it_left_off():
     fs = _Growing({"/d/log": b"a\n"}, sized=False)
     stream, io = await _tail_generic(
-        _paths("/d/log"), [], _follow_opts(), fs.stat, fs.read, fs.read_range
+        _paths("/d/log"), _follow_opts(), fs.stat, fs.read, fs.read_range
     )
 
     async def grow() -> None:
@@ -258,9 +258,7 @@ async def test_follow_streams_a_backend_with_no_range_past_what_it_showed(
         ctx = replace(
             ctx, vfs=cast(Files, SimpleNamespace(dispatch=fs.dispatch))
         )
-    stream, io = await _tail_generic(
-        _paths("/d/log"), [], ctx, fs.stat, fs.read
-    )
+    stream, io = await _tail_generic(_paths("/d/log"), ctx, fs.stat, fs.read)
     big = b"x" * (3 * CHUNK_SIZE) + b"\n"
 
     async def grow() -> None:
@@ -290,7 +288,6 @@ async def test_follow_streams_a_ranged_poll_a_chunk_at_a_time(sized):
     fs = _Growing({"/d/log": b"a\n"}, sized=sized)
     stream, io = await _tail_generic(
         _paths("/d/log"),
-        [],
         _follow_opts(),
         fs.stat,
         fs.read,
@@ -320,7 +317,6 @@ async def test_follow_reads_a_large_gain_a_window_at_a_time(sized):
     fs = _Growing({"/d/log": b"a\n"}, sized=sized)
     stream, _ = await _tail_generic(
         _paths("/d/log"),
-        [],
         _follow_opts(),
         fs.stat,
         fs.read,
@@ -344,7 +340,6 @@ async def test_follow_reads_only_the_end_of_a_file_for_its_first_print():
     fs = _Growing({"/d/log": b"x" * (8 << 20) + b"\nlast\n"})
     stream, _ = await _tail_generic(
         _paths("/d/log"),
-        [],
         _follow_opts(lines="1"),
         fs.stat,
         fs.read,
@@ -369,7 +364,6 @@ async def test_a_zero_count_follow_prints_only_what_the_file_gains(count):
     fs = _Growing({"/d/log": b"old\n"}, sized=False)
     stream, _ = await _tail_generic(
         _paths("/d/log"),
-        [],
         _follow_opts(**count),
         fs.stat,
         fs.read,
@@ -400,7 +394,6 @@ async def test_a_reader_that_stops_at_the_header_closes_the_first_read():
     fs = _Growing({"/d/log": b"a\nb\n"})
     stream, _ = await _tail_generic(
         _paths("/d/log"),
-        [],
         _follow_opts(lines="+1", verbose=True),
         fs.stat,
         read,
@@ -420,7 +413,7 @@ async def test_follow_reports_a_first_print_that_fails_partway():
 
     fs = _Growing({"/d/log": b"a\nb\n"})
     stream, io = await _tail_generic(
-        _paths("/d/log"), [], _follow_opts(lines="+2"), fs.stat, read
+        _paths("/d/log"), _follow_opts(lines="+2"), fs.stat, read
     )
     assert b"".join(await _drain_for(stream, 0.1)) == b"b\n"
     assert io.stderr == (
@@ -443,7 +436,7 @@ async def test_follow_ends_at_a_read_error_in_a_one_pass_print(count):
 
     fs = _Growing({"/d/log": b"a\n", "/d/other": b"other\n"})
     stream, io = await _tail_generic(
-        _paths("/d/log", "/d/other"), [], _follow_opts(**count), fs.stat, read
+        _paths("/d/log", "/d/other"), _follow_opts(**count), fs.stat, read
     )
     assert b"".join(await _drain_for(stream, 0.1)) == b"==> /d/log <==\na\n"
     assert io.stderr == b"tail: error reading '/d/log': File too large\n"
@@ -455,7 +448,6 @@ async def test_follow_prints_a_repeated_operand_once_per_occurrence():
     fs = _Growing({"/d/f": b"l1\n"})
     stream, _ = await _tail_generic(
         _paths("/d/f", "/d/f"),
-        [],
         _follow_opts(),
         fs.stat,
         fs.read,
@@ -483,7 +475,6 @@ async def test_follow_names_a_raw_byte_file_in_its_first_header():
     fs = _Growing({name: b"l1\n"})
     stream, _ = await _tail_generic(
         _paths(name),
-        [],
         _follow_opts(verbose=True),
         fs.stat,
         fs.read,
@@ -501,7 +492,6 @@ async def test_follow_name_with_retry_waits_for_a_directory_to_be_replaced():
     fs = _Growing({"/d/dir": None})
     stream, io = await _tail_generic(
         _paths("/d/dir"),
-        [],
         _follow_opts(F=True),
         fs.stat,
         fs.read,
@@ -540,7 +530,6 @@ async def test_follow_gives_up_on_a_directory_without_name_retry(
     fs = _Growing({"/d/dir": None})
     stream, io = await _tail_generic(
         _paths("/d/dir"),
-        [],
         _follow_opts(**flags),
         fs.stat,
         fs.read,
@@ -560,7 +549,6 @@ async def test_follow_switches_headers_as_files_take_turns():
     fs = _Growing({"/d/p": b"p\n", "/d/q": b"q\n"})
     stream, _ = await _tail_generic(
         _paths("/d/p", "/d/q"),
-        [],
         _follow_opts(),
         fs.stat,
         fs.read,
@@ -589,7 +577,6 @@ async def test_retry_waits_for_a_file_to_appear():
     fs = _Growing({})
     stream, io = await _tail_generic(
         _paths("/d/later"),
-        [],
         Context(flags={"F": True, "sleep_interval": "0.02"}),
         fs.stat,
         fs.read,
@@ -613,7 +600,6 @@ async def test_retry_under_a_descriptor_covers_the_initial_open_only():
     fs = _Growing({})
     stream, io = await _tail_generic(
         _paths("/d/later"),
-        [],
         Context(
             flags={"F": True, "follow": "descriptor", "sleep_interval": "0.02"}
         ),
@@ -647,7 +633,6 @@ async def test_follow_by_name_reports_a_file_that_vanishes():
     fs = _Growing({"/d/gone": b"x\n"})
     stream, io = await _tail_generic(
         _paths("/d/gone"),
-        [],
         _follow_opts(follow="name"),
         fs.stat,
         fs.read,
@@ -683,7 +668,6 @@ async def test_follow_name_with_retry_waits_out_a_directory_replacing_the_file(
     fs = _Growing({"/d/f": b"a\n"}, sized=sized)
     stream, io = await _tail_generic(
         _paths("/d/f"),
-        [],
         _follow_opts(F=True),
         fs.stat,
         fs.read,
@@ -712,7 +696,7 @@ async def test_follow_descriptor_prints_nothing_while_a_directory_stands_there()
     # GNU keeps reading the descriptor it opened, which gains nothing.
     fs = _Growing({"/d/f": b"a\n"})
     stream, io = await _tail_generic(
-        _paths("/d/f"), [], _follow_opts(), fs.stat, fs.read, fs.read_range
+        _paths("/d/f"), _follow_opts(), fs.stat, fs.read, fs.read_range
     )
     assert stream is not None
 
@@ -739,7 +723,6 @@ async def test_follow_name_treats_a_read_that_finds_nothing_as_inaccessible(
     fs = _GoneAtRead({"/d/f": b"a\n"}, sized=sized)
     stream, io = await _tail_generic(
         _paths("/d/f"),
-        [],
         _follow_opts(F=True),
         fs.stat,
         fs.read,
@@ -774,7 +757,6 @@ async def test_retry_waits_for_an_operand_whose_first_read_fails(flags):
     fs.trip = True
     stream, io = await _tail_generic(
         _paths("/d/f"),
-        [],
         _follow_opts(**flags),
         fs.stat,
         fs.read,
@@ -801,7 +783,6 @@ async def test_follow_without_retry_gives_up_on_a_failed_first_read():
     fs.trip = True
     stream, io = await _tail_generic(
         _paths("/d/f"),
-        [],
         _follow_opts(f=True),
         fs.stat,
         fs.read,
@@ -822,7 +803,6 @@ async def test_follow_name_without_retry_gives_up_on_a_read_that_finds_nothing()
     fs = _GoneAtRead({"/d/f": b"a\n"})
     stream, io = await _tail_generic(
         _paths("/d/f"),
-        [],
         _follow_opts(follow="name"),
         fs.stat,
         fs.read,
@@ -860,7 +840,6 @@ async def test_follow_infinite_interval_never_polls():
     fs = _Growing({"/d/log": b"l1\nl2\n"})
     stream, io = await _tail_generic(
         _paths("/d/log"),
-        [],
         _follow_opts(sleep_interval="inf"),
         fs.stat,
         fs.read,
@@ -900,7 +879,6 @@ async def test_follow_streams_what_the_mount_hands_over_first_print_included():
 
     stream, _ = await _tail_generic(
         _paths("/d/log"),
-        [],
         _follow_opts(lines="1"),
         fs.stat,
         fs.read,
@@ -943,7 +921,6 @@ async def test_a_reader_that_stops_at_the_header_closes_the_follow():
 
     stream, _ = await _tail_generic(
         _paths("/d/log"),
-        [],
         _follow_opts(lines="1", verbose=True),
         fs.stat,
         fs.read,
@@ -970,7 +947,6 @@ async def test_a_polled_follow_reads_its_first_print_whole():
 
     stream, _ = await _tail_generic(
         _paths("/d/log"),
-        [],
         _follow_opts(lines="1"),
         fs.stat,
         fs.read,

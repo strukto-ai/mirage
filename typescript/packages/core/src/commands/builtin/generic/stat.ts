@@ -19,7 +19,7 @@ import { matchWord } from '../../spec/word_choice.ts'
 import { atOffsets, eachOperand, guarded, operandStat } from '../utils/operands.ts'
 import { MemoryExhausted } from '../../../io/errors.ts'
 import { checkMemory } from '../../../io/memory.ts'
-import { IOResult } from '../../../io/types.ts'
+import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import {
   CapacityState,
   DEVICE_NUMBERS_KEY,
@@ -53,7 +53,7 @@ import {
   posixMode,
   sizeUnknown,
 } from '../../../utils/stat_view.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { fullIsoTime, idText, lsModeString } from '../utils/formatting.ts'
 import {
   UNKNOWN_ID_NAME,
@@ -624,7 +624,7 @@ function noted(
   notes: readonly [number, number, string][],
   printf: boolean,
   failed: boolean,
-): CommandFnResult {
+): CommandOutput {
   const io = new IOResult({ exitCode: failed ? 1 : 0 })
   if (lines.length === 0) {
     const err = notes.map(([, , line]) => line).join('')
@@ -653,7 +653,7 @@ async function fileSystems(
   probe: (p: PathSpec, stop: AbortSignal) => Promise<FileStat>,
   statfs: StatfsFn | null,
   warnings: [number, string][] | null = null,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   const found = async (
     p: PathSpec,
     stop: AbortSignal,
@@ -744,7 +744,7 @@ export async function statGeneric(
   ctx: Context,
   stat: (p: PathSpec) => Promise<FileStat>,
   readMany?: (paths: readonly PathSpec[], options?: { firstLines?: number }) => Promise<void>,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   const cached = new FlagView(ctx.flags, specOf('stat')).asStr('cached')
   if (cached !== undefined) {
     const match = matchWord(cached, CACHED_WORDS)

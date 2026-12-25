@@ -17,9 +17,9 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { UsageError } from '../../errors.ts'
 import { quoteText } from '../../quote.ts'
-import { IOResult, type ByteSource } from '../../../io/types.ts'
+import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import { LineFacts, PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { eexist, fsStrerror, isEnoent, isFsError } from '../../../errors/fs.ts'
 import { extraOperandError } from '../../spec/usage.ts'
 import { CommandName, type FlagValue } from '../../spec/types.ts'
@@ -149,7 +149,7 @@ export async function mktempGeneric(
   mkdir: (p: PathSpec) => Promise<void>,
   write: (p: PathSpec, data: Uint8Array) => Promise<void>,
   exists?: (p: PathSpec) => Promise<boolean>,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   const parsed = parseFlags(ctx.flags)
   if (texts.length > 1) throw extraOperandError(CommandName.MKTEMP, texts[1] ?? '')
   const { directory, tmpdir, useDestDir, templateMode: t } = parsed
@@ -205,8 +205,7 @@ export async function mktempGeneric(
       }),
     ]
   }
-  const result: ByteSource = ENC.encode(name + '\n')
-  return [result, new IOResult()]
+  return [ENC.encode(name + '\n'), new IOResult()]
 }
 
 /** A mktemp line creates its file unless `-u`. Mirrors Python's `facts`. */

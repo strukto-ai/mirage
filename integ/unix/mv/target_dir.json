@@ -109,6 +109,43 @@
       ]
     },
     {
+      "id": "mv_target_link_can_also_be_the_source",
+      "seq": 613063,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mv-alias/dir && (cd /data/mv-alias && ln -s dir linked && ln -s dir other && { mv -vtlinked linked; echo rc=$?; mv -v other -t other; echo rc=$?; ls -1; readlink dir/linked dir/other; }); rm -r /data/mv-alias",
+      "expect": {
+        "exit": 0,
+        "stdout": "renamed 'linked' -> 'linked/linked'\nrc=0\nrenamed 'other' -> 'other/other'\nrc=0\ndir\ndir\ndir\n",
+        "stderr": ""
+      },
+      "flags": [
+        "t",
+        "v"
+      ]
+    },
+    {
       "id": "mv_t_T_refusals_leave_everything_in_place",
       "seq": 15600202,
       "targets": [

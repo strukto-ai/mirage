@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { CommandOutput } from '../../../io/types.ts'
+import type { PathSpec, ReadStreamFn, StatFn } from '../../../types.ts'
+import type { Context } from '../../config.ts'
 import { STDIN_OPERAND } from '../utils/constants.ts'
 import { stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -33,17 +34,17 @@ function md5Line(digest: Uint8Array, label: string): Uint8Array {
 export async function md5Generic(
   paths: PathSpec[],
   ctx: Context,
-  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
-  stat?: (p: PathSpec) => Promise<unknown>,
+  stat: StatFn,
+  stream: ReadStreamFn,
   stored?: StoredDigest,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   return hashOperands(
     paths.length > 0 ? paths : [STDIN_OPERAND],
+    stat,
     paths.length > 0 ? stream : stdinStream(stream, ctx.stdin),
     'md5',
     'md5',
     md5Line,
-    stat,
     stored,
   )
 }

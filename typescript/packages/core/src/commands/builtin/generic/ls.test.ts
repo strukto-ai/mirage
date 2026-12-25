@@ -17,7 +17,7 @@ import { ScriptedMachine } from '../../../../tests/fixtures/machine.ts'
 import { FakeFiles, run } from '../../../../tests/fixtures/machine_files.ts'
 import { setMountGate } from '../../../context/session_context.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
-import { IOResult, materialize } from '../../../io/types.ts'
+import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { FaultRAM, readers } from '../../../test-utils.ts'
@@ -31,7 +31,7 @@ import { MachineVFS } from '../../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Files } from '../../../workspace/files.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { UsageError } from '../../errors.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
@@ -356,16 +356,10 @@ describe('lsGeneric', () => {
       return null
     }
     await expect(
-      lsGeneric(
-        ['/a', '/b', '/c'].map(spec),
-        ctx({ classify: true }),
-        failing,
-        counted,
-        null,
-        undefined,
-        'ls',
+      lsGeneric(['/a', '/b', '/c'].map(spec), ctx({ classify: true }), failing, counted, {
+        statPath: null,
         batchStat,
-      ),
+      }),
     ).rejects.toThrow('backend down')
     release()
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -391,7 +385,7 @@ describe('lsGeneric', () => {
       () => Promise.resolve(names),
       slowStat,
     )
-    expect(DEC.decode(await materialize(result?.[0] ?? null)).split('\n')).toHaveLength(41)
+    expect(DEC.decode(await materialize(result[0])).split('\n')).toHaveLength(41)
     expect(peak).toBe(1)
   })
 })
@@ -429,23 +423,18 @@ const codeStat = (p: PathSpec): Promise<FileStat> => {
   )
 }
 
-async function drained(pending: Promise<CommandFnResult>): Promise<[Uint8Array, IOResult]> {
-  const result = await pending
-  if (result === null) return [new Uint8Array(), new IOResult()]
-  const [out, io] = result
+async function drained(pending: Promise<[ByteSource, IOResult]>): Promise<[Uint8Array, IOResult]> {
+  const [out, io] = await pending
   return [await materialize(out), io]
 }
 
 // What a terminal shows: each stderr line said on `io` before the chunk it
 // precedes. Mirrors test_ls.py's _merged.
-async function merged(result: CommandFnResult): Promise<string> {
-  if (result === null) return ''
+async function merged(result: [ByteSource, IOResult]): Promise<string> {
   const [out, io] = result
   let text = ''
   let said = 0
-  for await (const chunk of out === null || out instanceof Uint8Array
-    ? [out ?? new Uint8Array()]
-    : out) {
+  for await (const chunk of out instanceof Uint8Array ? [out] : out) {
     const err = await materialize(io.stderr)
     text += DEC.decode(err.subarray(said)) + DEC.decode(chunk)
     said = err.byteLength
@@ -500,7 +489,8 @@ describe('lsGeneric -R', () => {
       tracked,
       codeStat,
     )
-    const [out, io] = result as [AsyncIterable<Uint8Array>, IOResult]
+    const [out, io] = result
+    if (out instanceof Uint8Array) throw new Error('expected a streaming listing')
     const pulled = out[Symbol.asyncIterator]()
     expect(DEC.decode((await pulled.next()).value as Uint8Array)).toBe('/deep:\nsub\n')
     expect(listed).toEqual(['/deep', '/good', '/bad'])
@@ -524,7 +514,8 @@ describe('lsGeneric -R', () => {
       codeReaddir,
       codeStat,
     )
-    const [out, io] = result as [AsyncIterable<Uint8Array>, IOResult]
+    const [out, io] = result
+    if (out instanceof Uint8Array) throw new Error('expected a streaming listing')
     const pulled = out[Symbol.asyncIterator]()
     expect(DEC.decode((await pulled.next()).value as Uint8Array)).toBe('/good:\nb.txt\na.txt\n')
     await pulled.return?.()
@@ -668,14 +659,14 @@ describe('structure-only directories', () => {
         "ls: cannot open directory '/t/m': Permission denied\n" +
         '\n/t/z:\nf2\n',
     )
-    expect(plain?.[1].exitCode).toBe(LS_FAILURE)
+    expect(plain[1].exitCode).toBe(LS_FAILURE)
     const walked = await lsGeneric([spec('/t')], ctx({ recursive: true }), placeReaddir, placeStat)
     expect(await merged(walked)).toBe(
       '/t:\na\nm\nz\n\n/t/a:\nf1\n' +
         "ls: cannot open directory '/t/m': Permission denied\n" +
         '\n/t/z:\nf2\n',
     )
-    expect(walked?.[1].exitCode).toBe(LS_MINOR_PROBLEM)
+    expect(walked[1].exitCode).toBe(LS_MINOR_PROBLEM)
   })
 
   // Absence of the dispatcher can only mean "nobody can answer", so the row keeps
@@ -691,11 +682,11 @@ describe('structure-only directories', () => {
         } as never,
         missing,
         missing,
-        null,
+        { statPath: null },
       ),
     )
-    expect(result?.[1].exitCode).toBe(LS_OK)
-    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe('deep/\n')
+    expect(result[1].exitCode).toBe(LS_OK)
+    expect(DEC.decode(await materialize(result[0]))).toBe('deep/\n')
   })
 })
 
@@ -714,9 +705,9 @@ describe('honest per-entry errors', () => {
   async function run(flags: Record<string, boolean>, err: Error) {
     const result = await lsGeneric([spec('/')], ctx(flags), readdir, statFailingEntries(err))
     return {
-      code: result?.[1].exitCode,
-      stdout: DEC.decode(await materialize(result?.[0] ?? null)),
-      stderr: DEC.decode((result?.[1].stderr ?? new Uint8Array()) as Uint8Array),
+      code: result[1].exitCode,
+      stdout: DEC.decode(await materialize(result[0])),
+      stderr: DEC.decode(await materialize(result[1].stderr)),
     }
   }
 
@@ -768,8 +759,8 @@ describe('honest per-entry errors', () => {
     const denying = (p: PathSpec): Promise<FileStat> =>
       key(p) === '/' ? stat(p) : Promise.reject(stamped(key(p), 'EACCES'))
     const result = await lsGeneric([spec('/')], ctx({ S: true }), marking, denying)
-    expect(result?.[1].exitCode).toBe(LS_MINOR_PROBLEM)
-    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe('afile\nzdir\n')
+    expect(result[1].exitCode).toBe(LS_MINOR_PROBLEM)
+    expect(DEC.decode(await materialize(result[0]))).toBe('afile\nzdir\n')
   })
 
   it('still ends the command on a timeout or an abort', async () => {
@@ -1029,11 +1020,11 @@ describe('dot entries respect mount boundaries', () => {
             ctx({ all: true, args_l: true }),
             read,
             backendStat,
-            namespace ? statPath : null,
+            { statPath: namespace ? statPath : null },
           )
-          expect(result?.[1].exitCode).toBe(0)
-          expect(result?.[1].stderr).toBeNull()
-          const output = DEC.decode(await materialize(result?.[0] ?? null))
+          expect(result[1].exitCode).toBe(0)
+          expect(result[1].stderr).toBeNull()
+          const output = DEC.decode(await materialize(result[0]))
           const dotMode = subdir ? 'drwxr-x---' : 'drwxr-x--x'
           const parentMode =
             subdir || !prefix ? 'drwxr-x--x' : namespace ? 'drwx------' : 'drwxr-xr-x'
@@ -1217,9 +1208,12 @@ describe('ls formats, quoting and ignore patterns', () => {
   ): Promise<string> => {
     const [dir, entry] = listing(names, sizes)
     const context = { ...ctx({}), ...(env !== undefined ? { env } : {}) }
-    const result = await lsGeneric([spec('/q')], context, dir, entry, null, read(flags, env))
-    expect(result?.[1].exitCode).toBe(0)
-    return DEC.decode((result?.[0] ?? new Uint8Array()) as Uint8Array)
+    const result = await lsGeneric([spec('/q')], context, dir, entry, {
+      statPath: null,
+      flags: read(flags, env),
+    })
+    expect(result[1].exitCode).toBe(0)
+    return DEC.decode(await materialize(result[0]))
   }
 
   it('lines a bare name up with quoted ones in columns and long rows', async () => {
@@ -1279,13 +1273,12 @@ describe('ls formats, quoting and ignore patterns', () => {
       { ...ctx({}), env },
       (p: PathSpec) => (key(p) === '/nope' ? enoent() : dir(p)),
       (p: PathSpec) => (key(p) === '/nope' ? enoent() : entry(p)),
-      null,
-      read({}, env),
+      { statPath: null, flags: read({}, env) },
     )
-    expect(result?.[1].exitCode).toBe(LS_FAILURE)
+    expect(result[1].exitCode).toBe(LS_FAILURE)
     // What ls reports goes before what it lists, said as the listing is read.
-    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe('/q:\na\n')
-    expect(DEC.decode(await materialize(result?.[1].stderr ?? null))).toBe(
+    expect(DEC.decode(await materialize(result[0]))).toBe('/q:\na\n')
+    expect(DEC.decode(await materialize(result[1].stderr))).toBe(
       "ls: ignoring invalid value of environment variable QUOTING_STYLE: 'bogus'\n" +
         "ls: cannot access '/nope': No such file or directory\n",
     )

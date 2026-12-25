@@ -212,7 +212,6 @@ async def zcompare_generic(
         return await diff_generic(
             diff_parsed,
             plan.paths,
-            texts,
             side,
             reading,
             readdir,

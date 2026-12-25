@@ -40,7 +40,7 @@ from mirage.commands.spec.types import (
 from mirage.errors.types import FsCondition
 from mirage.execution.process.session import SessionProcesses
 from mirage.io import IOResult
-from mirage.io.types import ByteSource, CommandOutput, materialize
+from mirage.io.types import ByteSource, CommandOutput
 from mirage.policy.match.grammar import flag_facts
 from mirage.policy.types import FlagFact
 from mirage.runtime.base import Runtime
@@ -329,8 +329,6 @@ class LeafCall:
         flags (FlagBag[FlagValue]): the group and leaf flags, one bag.
         paths (list[PathSpec]): the path operands, cwd-resolved.
         texts (list[str]): the text operands.
-        warnings (list[str]): what the parse warned about, said ahead of
-            the leaf's own stderr.
         options (tuple[str | FlagFact, ...]): the options the line carries
             at every level, by canonical spelling, typed or filled from the
             environment. Include values only for a ``write_if`` predicate.
@@ -346,7 +344,6 @@ class LeafCall:
     flags: FlagBag[FlagValue]
     paths: list[PathSpec]
     texts: list[str]
-    warnings: list[str]
     options: tuple[str | FlagFact, ...] = ()
 
 
@@ -538,7 +535,6 @@ async def walk_leaf(
         flags=kw,
         paths=list(parsed.paths),
         texts=list(parsed.texts),
-        warnings=list(parsed.warnings),
         options=options
         if handler.write_if is None
         else flag_facts(
@@ -744,9 +740,6 @@ async def run_walked(
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a walked leaf with the one Context a leaf gets, and record it.
 
-    A failure the runner framed is recorded as it is; an answer gets the
-    parse's warnings ahead of its stderr.
-
     Args:
         walked (LeafCall): the leaf the walk resolved.
         session (SessionState): the session running the line.
@@ -813,9 +806,4 @@ async def run_walked(
             ),
         )
 
-    prog = walked.prog
-    if walked.warnings:
-        warn = encode_text("".join(f"{prog}: {w}\n" for w in walked.warnings))
-        existing = await materialize(io.stderr) if io.stderr else b""
-        io.stderr = warn + existing
     return stdout, io, await exec_node(walked.cmd_str, io, walked.paths)

@@ -523,21 +523,20 @@ async def report_fs_error(
 
 
 def per_operand(
-    paths: Sequence[PathSpec | bytes],
+    paths: Sequence[PathSpec],
     read: Callable[[PathSpec], AsyncIterator[bytes]],
     stdin: ByteSource | None,
     io: IOResult,
     cmd_name: str,
     each: Callable[[ByteSource], AsyncIterator[bytes]],
 ) -> AsyncIterator[bytes]:
-    """``each`` over every operand in turn, or over stdin without one;
-    a failed operand's line (``split_in_order``) is said where it stood.
+    """Apply ``each`` to each operand in turn, or to stdin without one.
+    Report read failures when the stream reaches the affected operand.
 
     Mirrors TypeScript's ``perOperand``.
 
     Args:
-        paths (Sequence[PathSpec | bytes]): the operands, and the stderr
-            line of each that did not read.
+        paths (Sequence[PathSpec]): the operands in command order.
         read (Callable[[PathSpec], AsyncIterator[bytes]]): opens one.
         stdin (ByteSource | None): the input when there is no operand.
         io (IOResult): where a failed operand is reported.

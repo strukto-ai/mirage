@@ -23,7 +23,9 @@ import { Outcome, Scope } from '../../policy/index.ts'
 import type {
   CommandContext,
   CommandExplanation,
+  CommandResultContext,
   Deny,
+  ExecuteResultContext,
   Route,
   ShellNode,
 } from '../../policy/types.ts'
@@ -58,6 +60,60 @@ function makeWs(mounts: Record<string, RAMVFS> = { '/data': new RAMVFS() }): Wor
 function text(bytes: Uint8Array | null): string {
   return bytes === null ? '' : DEC.decode(bytes)
 }
+
+class FindDiagnostics implements Policy {
+  readonly commands: string[] = []
+  readonly lines: unknown[] = []
+
+  postCommand(ctx: CommandResultContext): null {
+    if (ctx.command === 'find') this.commands.push(ctx.stderr)
+    return null
+  }
+
+  postExecute(ctx: ExecuteResultContext): null {
+    this.lines.push(ctx.results.stderr)
+    return null
+  }
+}
+
+it.each([
+  ['/other', 1],
+  ['/base', 2],
+  ['/base /other', 3],
+] as const)('find reports live diagnostics once for %s', async (starts, count) => {
+  const seen = new FindDiagnostics()
+  const ws = new Workspace(
+    { '/base': new RAMVFS(), '/base/inner': new RAMVFS(), '/other': new RAMVFS() },
+    { policies: [seen] },
+  )
+  try {
+    const io = await ws.shell(`find ${starts} -printf '\\q' -exec /base/missing {} +`)
+    const expected =
+      "find: warning: unrecognized escape `\\q'\n" +
+      "find: '/base/missing': No such file or directory\n"
+    expect(io.exitCode).toBe(1)
+    expect(text(io.stdout)).toBe('\\q'.repeat(count))
+    expect(text(io.stderr)).toBe(expected)
+    expect(seen.commands).toEqual([expected])
+    expect(seen.lines).toEqual([expected])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('find records child stderr before redirection', async () => {
+  const seen = new FindDiagnostics()
+  const ws = new Workspace({ '/base': new RAMVFS() }, { policies: [seen] })
+  try {
+    const io = await ws.shell("find /base -print -exec sh -c 'echo inner >&2' sh {} + 2>&1")
+    expect(io.exitCode).toBe(0)
+    expect(text(io.stdout)).toBe('/base\ninner\n')
+    expect(text(io.stderr)).toBe('')
+    expect(seen.commands).toEqual(['inner\n'])
+  } finally {
+    await ws.close()
+  }
+})
 
 describe('the empty operand', () => {
   it('is removed by nothing, rm -f included', async () => {

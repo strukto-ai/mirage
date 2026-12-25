@@ -135,6 +135,35 @@
       "command": "printf 'aaaa\\rbbbb cccc\\n' | fmt -w 8; { yes x | head -n 12000 | tr -d '\\n'; echo ' yy zz'; } | fmt -w 20 | awk '{ print length($0) }'",
       "expect": { "exit": 0, "stdout": "aaaa\n\rbbbb\ncccc\n12000\n5\n", "stderr": "" },
       "flags": ["w"]
+    },
+    {
+      "id": "fmt_reports_failed_operands_and_keeps_paragraphs_separate",
+      "seq": 110000322,
+      "targets": ["ram", "opfs", "disk"],
+      "command": "printf 'two\\nthree\\n' | fmt /data/fmt-missing /data/one_byte.txt /data -",
+      "expect": {
+        "exit": 1,
+        "stdout": "x\ntwo three\n",
+        "stderr": "fmt: cannot open '/data/fmt-missing' for reading: No such file or directory\nfmt: read error\n"
+      }
+    },
+    {
+      "id": "fmt_reads_directory_on_implicit_and_explicit_stdin",
+      "seq": 110000324,
+      "targets": ["ram", "opfs", "disk"],
+      "command": "fmt < /data; echo $?; fmt - /data/one_byte.txt < /data",
+      "expect": { "exit": 1, "stdout": "1\nx\n", "stderr": "fmt: read error\nfmt: read error\n" }
+    },
+    {
+      "id": "fmt_reports_read_and_close_failures_on_closed_stdin",
+      "seq": 110000325,
+      "targets": ["ram", "opfs", "disk"],
+      "command": "fmt - /data/one_byte.txt <&-",
+      "expect": {
+        "exit": 1,
+        "stdout": "x\n",
+        "stderr": "fmt: read error\nfmt: closing standard input: Bad file descriptor\n"
+      }
     }
   ]
 }

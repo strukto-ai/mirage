@@ -28,19 +28,15 @@ function refuse(): Promise<void> {
 describe('mktemp draws its name from the context id source', () => {
   it('replays a name', async () => {
     for (let i = 0; i < 2; i++) {
-      const ctx = {
+      const ctx: Context = {
         stdin: null,
         flags: { dry_run: true },
         cwd: PathSpec.fromStrPath('/'),
         ids: new SeededIdSource(5),
-      } as Context
-      const result = await mktempGeneric(['x.XXXXXX'], ctx, refuse, refuse)
-      if (result === null) throw new Error('mktemp declined its own line')
-      const [out, io] = result
+      }
+      const [out, io] = await mktempGeneric(['x.XXXXXX'], ctx, refuse, refuse)
       expect(io.exitCode).toBe(0)
-      expect(out === null ? '' : new TextDecoder().decode(await materialize(out))).toBe(
-        'x.MNjKYk\n',
-      )
+      expect(new TextDecoder().decode(await materialize(out))).toBe('x.MNjKYk\n')
     }
   })
 
@@ -49,14 +45,14 @@ describe('mktemp draws its name from the context id source', () => {
   // on both hosts.
   it('draws one name per attempt', async () => {
     const ids = new SeededIdSource(5)
-    const ctx = {
+    const ctx: Context = {
       stdin: null,
       flags: {},
       cwd: PathSpec.fromStrPath('/'),
       ids,
-    } as Context
-    const result = await mktempGeneric(['x.XXX'], ctx, refuse, refuse, () => Promise.resolve(true))
-    expect(result?.[1].exitCode).toBe(1)
+    }
+    const [, io] = await mktempGeneric(['x.XXX'], ctx, refuse, refuse, () => Promise.resolve(true))
+    expect(io.exitCode).toBe(1)
     expect(ids.randomU32()).toBe(1664735368)
   })
 })

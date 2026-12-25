@@ -704,7 +704,6 @@ def parse_command(
     word_bases: list[str | None] = [None] * len(argv)
     raw_bases: list[str] = []
     typed_onto: list[Attached] = []
-    warnings: list[str] = []
     invalid_options: list[str] = []
     ambiguous_options: list[tuple[str, tuple[str, ...]]] = []
     option_error_kinds: list[str] = []
@@ -1635,7 +1634,6 @@ def parse_command(
         path_flag_values=path_flag_values,
         raw_operands=raw_operands,
         text_flag_values=text_flag_values,
-        warnings=warnings,
         word_kinds=word_kinds,
         word_bases=word_bases,
         word_roles=word_roles,

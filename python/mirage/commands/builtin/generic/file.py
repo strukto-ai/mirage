@@ -37,7 +37,7 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror, walk_refusal
 from mirage.io.async_line_iterator import AsyncLineIterator
 from mirage.io.cooperative import read_prefix
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import CommandOutput, IOResult, materialize
 from mirage.types import (
     DEVICE_NUMBERS_KEY,
     LINK_TARGET_KEY,
@@ -295,12 +295,11 @@ def file_lines(
 
 async def file_generic(
     paths: list[PathSpec],
-    texts: list[str],
     ctx: Context,
-    stream: PolymorphicReadFn,
     stat_fn: StatFn,
+    stream: PolymorphicReadFn,
     read_range: ReadStreamFn | None = None,
-) -> tuple[ByteSource | None, IOResult]:
+) -> CommandOutput:
     parsed = parse_flags(ctx.flags)
     i = bool(parsed.mime)
     links = links_of(ctx)

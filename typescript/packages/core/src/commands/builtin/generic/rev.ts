@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { IOResult, type ByteSource } from '../../../io/types.ts'
+import { IOResult, type CommandOutput, type ByteSource } from '../../../io/types.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
-import type { CommandFnResult, Context } from '../../config.ts'
+import type { Context } from '../../config.ts'
 import { stdinStat, stdinStream } from '../utils/stream.ts'
 import {
   errorsFirst,
@@ -70,7 +70,7 @@ export async function revGeneric(
   ctx: Context,
   stat: (p: PathSpec) => Promise<FileStat>,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
-): Promise<CommandFnResult> {
+): Promise<CommandOutput> {
   // util-linux rev opens `-` as a file; only /dev/stdin is stdin.
   const inputStat = stdinStat(stat, false)
   const asciiOnly = !utf8Locale(ctx.env, true)
