@@ -101,6 +101,21 @@ export function ownAction(session: SessionState, signal: number): boolean {
 }
 
 /**
+ * Whether a shell has set a trap that its end, a failure or a signal runs, so
+ * bash keeps the shell for its last command rather than have that command take
+ * its place; an EXIT or an ERR it ignores counts, a signal it ignores does not,
+ * nor do its parent's.
+ */
+export function trapsItsEnd(session: SessionState): boolean {
+  return (
+    (session.exitTrap !== null && !session.exitTrapInherited) ||
+    (session.errTrap !== null && !session.errTrapHidden) ||
+    (!session.signalTrapsInherited &&
+      [...session.signalTraps.values()].some((action) => action !== ''))
+  )
+}
+
+/**
  * Start a background job's shell, or a stage of a background pipeline: with
  * job control off, one that runs commands of its own (`{ trap -p; } &`) lists
  * the INT it ignores, as bash's does, and may trap or reset it; one that runs

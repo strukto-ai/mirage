@@ -330,9 +330,14 @@ export class FileWriters implements OpenFiles {
   private readonly taken = new Set<FileDescription>()
   // Opened by the level and written by nothing since.
   private readonly fresh = new Set<FileDescription>()
-  // A file whose write failed: the rest of its bytes go nowhere.
+  // A file whose write failed: the rest of its bytes go nowhere, and its
+  // descriptor stands where its store stopped.
   private readonly broken = new Set<FileDescription>()
+  private readonly landed = new Map<FileDescription, number>()
   private readonly streams = new Map<FileDescription, ByteWriter>()
+  // The commits under way, which `keep` waits for: whoever asked for one may
+  // have stopped waiting.
+  private committing = 0
   private over = false
 
   constructor(
@@ -342,7 +347,7 @@ export class FileWriters implements OpenFiles {
 
   /** Whether `finish` has a file to let go. */
   get busy(): boolean {
-    return this.streams.size > 0 || this.taken.size > 0
+    return this.streams.size > 0 || this.taken.size > 0 || this.committing > 0
   }
 
   /** The files written here, and those the shell's descriptors hold open. */
@@ -379,8 +384,13 @@ export class FileWriters implements OpenFiles {
         }
         return Promise.resolve()
       })
-    if (!(await this.stream(file, data)))
+    if (await this.stream(file, data)) return
+    try {
       await writeDescription(this.dispatch, this.session, file, data)
+    } catch (error) {
+      if (this.over) throw error
+      this.failed(file, error)
+    }
   }
 
   /**
@@ -453,7 +463,10 @@ export class FileWriters implements OpenFiles {
 
   /** Drop what the streams have not written, for a level that failed. */
   async abort(): Promise<void> {
-    for (const writer of this.streams.values()) await writer.abort()
+    for (const [file, writer] of this.streams) {
+      await writer.abort()
+      this.stand(file)
+    }
     this.streams.clear()
     await this.finish()
   }
@@ -469,22 +482,34 @@ export class FileWriters implements OpenFiles {
     source: ByteSource,
   ): Promise<void> {
     // The write is the level's own, so it waits on no hold of its file.
+    let window: OpReport | null = null
     await bindCaller({ ...currentCaller(), streamed: [] }, async () => {
-      if (offset === null) {
-        await this.dispatch(file.append ? 'append' : 'write', file.where, [source])
-        return
+      try {
+        if (offset === null) {
+          await this.dispatch(file.append ? 'append' : 'write', file.where, [source])
+          return
+        }
+        const data = offset > 0 ? await settled(source) : source
+        const streamed = async (sole: boolean): Promise<boolean> => {
+          if (sole) await this.dispatch(offset > 0 ? 'append' : 'write', file.where, [data])
+          return sole
+        }
+        if (
+          !(data instanceof Uint8Array) &&
+          (await soleStream(this.dispatch, file, streamed, offset))
+        )
+          return
+        window = new OpReport()
+        await this.dispatch('pwrite', file.where, [data, offset], {}, window)
+      } catch (error) {
+        this.landed.set(
+          file,
+          window === null
+            ? ((await sizeOf(this.dispatch, file.where)) ?? 0)
+            : (offset ?? 0) + (window.bytes ?? 0),
+        )
+        throw error
       }
-      const data = offset > 0 ? await settled(source) : source
-      const streamed = async (sole: boolean): Promise<boolean> => {
-        if (sole) await this.dispatch(offset > 0 ? 'append' : 'write', file.where, [data])
-        return sole
-      }
-      if (
-        !(data instanceof Uint8Array) &&
-        (await soleStream(this.dispatch, file, streamed, offset))
-      )
-        return
-      await this.dispatch('pwrite', file.where, [data, offset])
     })
   }
 
@@ -493,14 +518,27 @@ export class FileWriters implements OpenFiles {
     if (writer === undefined) return
     this.streams.delete(file)
     this.fresh.delete(file)
+    this.committing += 1
     try {
       await writer.finish()
     } catch (error) {
       this.failed(file, error)
+    } finally {
+      this.committing -= 1
     }
   }
 
+  /**
+   * Put a descriptor where its store stopped, not past the bytes that went
+   * nowhere: a later write goes on from there. Mirrors Python's _stand.
+   */
+  private stand(file: FileDescription): void {
+    file.offset = this.landed.get(file) ?? file.offset
+    this.landed.delete(file)
+  }
+
   private failed(file: FileDescription, error: unknown): void {
+    this.stand(file)
     if (
       error instanceof PipeClosed ||
       isAborting(error) ||

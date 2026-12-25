@@ -101,6 +101,7 @@ from mirage.workspace.executor.builtins import _to_scope
 from mirage.workspace.executor.builtins.exec import (
     ForkRoute,
     held_stream,
+    settle_holds,
 )
 from mirage.workspace.executor.builtins.exec.constants import (
     CLOSED,
@@ -1749,6 +1750,7 @@ async def _handle_redirect(
     depth = len(session.levels)
     session.levels.append(level)
     recorder.depth = depth + 1
+    settle_holds(session)
     cancelled: (
         asyncio.CancelledError | CommandTimeoutError | MirageAbortError | None
     ) = None

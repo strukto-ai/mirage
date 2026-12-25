@@ -36,7 +36,7 @@ import {
   SIGPIPE_STATUS,
 } from '../../shell/constants.ts'
 import { ExitSignal, ReturnSignal } from '../../shell/errors.ts'
-import { isBackgrounded } from '../../shell/helpers.ts'
+import { getRedirects, isBackgrounded } from '../../shell/helpers.ts'
 import { JobWaits } from '../../execution/job/index.ts'
 import { connectionRunsRight, pipelineStageForks, simpleCommand } from '../../shell/node_kind.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
@@ -303,6 +303,8 @@ export async function handlePipe(
       inheritTraps(child)
       startJobTraps(child, backgroundPipeline && !simpleCommand(cmd))
       child.terminalOutput = session.terminalOutput && i === commands.length - 1
+      const whole = cmd.type === NT.REDIRECTED_STATEMENT ? getRedirects(cmd)[0] : cmd
+      childEvaluation.frame.ending = whole?.id ?? null
       if (i < commands.length - 1)
         ownOutput(child, stderrFlags[i] === true ? [FD_STDOUT, FD_STDERR] : [FD_STDOUT])
       childEvaluation.frame.abortSignal = mergeSignals(context.frame.abortSignal, stops) ?? stops

@@ -104,7 +104,7 @@ import {
   OPEN_FOR_READ_WRITE,
   OPEN_FOR_READING,
 } from './builtins/exec/constants.ts'
-import { ForkRoute, heldStream } from './builtins/exec/index.ts'
+import { ForkRoute, heldStream, settleHolds } from './builtins/exec/index.ts'
 import { toScope } from './builtins/scope.ts'
 import type { ExecuteNodeFn } from './command/types.ts'
 import { carried, isUnwinding, takeStderr, takeStdout, type Unwinding } from './control.ts'
@@ -1356,6 +1356,7 @@ async function runRedirects(
   const depth = session.levels.length
   session.levels.push(level)
   recorder.depth = depth + 1
+  settleHolds(session)
   try {
     const given = inputs.get(0) ?? null
     if (command === null) {

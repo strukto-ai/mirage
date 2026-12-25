@@ -2129,7 +2129,7 @@ async function runResolved(
     return runNamespaceProgram(
       target.operation,
       namespace,
-      madeByCommand(dispatch, admission),
+      madeByCommand(dispatch, admission, session, sink ?? null),
       registry,
       session,
       operands,

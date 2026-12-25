@@ -17,11 +17,12 @@ import { refuseTty } from '../../core/dev/device.ts'
 import { PipeFiles } from '../../core/dev/mixin.ts'
 import { DescriptorPipe, type DevicePipe } from '../../core/dev/pipe.ts'
 import type { DevFileState } from './types.ts'
-import { liveSessions, namedOpen } from '../../context/session_context.ts'
+import { currentCaller, liveSessions, namedOpen } from '../../context/session_context.ts'
 import { enoent, eacces, einval, fsError } from '../../errors/fs.ts'
 import { Made } from '../../utils/dates.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
+import type { StreamAt } from '../../view/types.ts'
 import type { StorageUsage } from '../capacity.ts'
 import { RAMFiles, type RAMAttrs } from '../ram/store.ts'
 
@@ -50,20 +51,27 @@ export class DevFiles extends PipeFiles {
       nextAllocation: 0,
       stamp: 0n,
     },
+    private readonly streamAt?: StreamAt,
   ) {
     super()
   }
 
-  forSession(owner: string): DevFiles {
-    return new DevFiles(owner, this.state)
+  forSession(owner: string, streamAt?: StreamAt): DevFiles {
+    return new DevFiles(owner, this.state, streamAt)
   }
 
   pipeOf(key: string): DevicePipe | null {
     const row = this.state.inputs.get(key)
     if (row?.owner === this.owner()) return row.pipe
     if (DEV_NAMES.has(stripSlash(key))) return null
-    const write = namedOpen(`/dev${key}`)
+    const write = this.streamAt === undefined ? this.ownStream(key) : this.streamAt(`/dev${key}`)
     return typeof write === 'function' ? new DescriptorPipe(write) : null
+  }
+
+  // The caller the browser fallback answers may be another session's.
+  private ownStream(key: string): ReturnType<typeof namedOpen> {
+    const caller = currentCaller()
+    return caller.session?.sessionId === this.owner() ? namedOpen(`/dev${key}`, caller) : null
   }
 
   private owner(): string | null {
@@ -290,7 +298,12 @@ export class DevStore {
     this.files.state.stamp = ns
   }
 
-  forSession(owner: string): DevStore {
-    return new DevStore(this.files.forSession(owner), this.modified, this.attrs, this.made)
+  forSession(owner: string, streamAt?: StreamAt): DevStore {
+    return new DevStore(
+      this.files.forSession(owner, streamAt),
+      this.modified,
+      this.attrs,
+      this.made,
+    )
   }
 }

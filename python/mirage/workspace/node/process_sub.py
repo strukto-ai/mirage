@@ -38,7 +38,7 @@ from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import (
     JobCopy,
     capture_hold,
-    job_streams,
+    handed_streams,
 )
 from mirage.workspace.executor.builtins.exec import ForkRoute
 from mirage.workspace.frame import ProcessSubLine
@@ -182,7 +182,7 @@ class ProcessSubScope:
         # Like a job, it holds open a capture (`$( )`, a pipe stage) one of
         # its streams leads into, which waits for it until it ends or its
         # shell points them elsewhere.
-        streams = job_streams(node, session)
+        streams = handed_streams(session)
         if endpoint.readable:
             streams.pop(FD_STDOUT, None)
         waits = session.job_waits

@@ -131,13 +131,11 @@ export async function runExternal(
         { kind, output, errors: told },
       )
     try {
-      const result =
-        sink?.joined(session.execStdout, session.execStderr) === true
-          ? await bindCaller({ ...currentCaller(), joinsErrors: true }, execute)
-          : await execute()
-      node.stderr = concat(said)
-      return result
+      return await (sink?.joined(session.execStdout, session.execStderr) === true
+        ? bindCaller({ ...currentCaller(), joinsErrors: true }, execute)
+        : execute())
     } finally {
+      node.stderr = concat(said)
       await registry.settle(runtime)
     }
   }

@@ -343,11 +343,10 @@ function ownStream(session: SessionState, fd: number): Inherited | null {
 
 /**
  * Let go of each capture the shell holds open as a child once none of its
- * descriptors leads into it any more (`exec 2>/dev/null`): fd 0 too (`exec
- * 0>&1`), and the ones set aside for a redirect (`setAside`). Mirrors Python's
- * _settle_holds.
+ * descriptors leads into it any more (`exec 2>/dev/null`, a job's own `> f`):
+ * fd 0 too (`exec 0>&1`), and the ones set aside for a redirect (`setAside`).
  */
-function settleHolds(session: SessionState): void {
+export function settleHolds(session: SessionState): void {
   if (session.holds.length === 0) return
   const streams = [
     ...session.setAside(),
@@ -355,11 +354,36 @@ function settleHolds(session: SessionState): void {
       heldStream(session, fd),
     ),
   ]
-  const held: Held[] = []
-  for (const stream of streams)
-    if (stream !== null)
-      held.push([stream.owner === session.terminal ? null : stream.owner, stream.channel])
+  const held = streams.map((stream) => heldAs(session, stream)).filter((own) => own !== null)
   for (const hold of session.holds) hold.settle(held)
+}
+
+/**
+ * How the holds a shell shares name a stream it writes; null for no stream, and
+ * for its stdout or stderr when it was given a file as that. Mirrors Python's
+ * _held_as.
+ */
+function heldAs(session: SessionState, stream: Inherited | null): Held | null {
+  if (stream === null) return null
+  const given = session.heldAs.get(stream.owner)?.get(stream.channel)
+  if (given !== undefined) return given
+  return [stream.owner === session.terminal ? null : stream.owner, stream.channel]
+}
+
+/**
+ * Have a subshell that takes its shell's place hold what the shell holds: its
+ * stdout and stderr are what the shell's are now (`( cmd ) 2>/dev/null &`), and
+ * a copy of the shell's own names them still (`( cmd >&3 ) 3>&1 &`).
+ */
+export function shareHolds(session: SessionState, child: SessionState): void {
+  child.holds = session.holds
+  const own = new Map<Channel, Held | null>()
+  const given = new Map<Channel, Held | null>()
+  for (const [channel, fd] of OUTPUT_FDS) {
+    own.set(channel, heldAs(session, new Inherited(session.terminal, channel)))
+    given.set(channel, heldAs(session, heldStream(session, fd)))
+  }
+  child.heldAs = new Map([...session.heldAs, [session.terminal, own], [child.terminal, given]])
 }
 
 /**

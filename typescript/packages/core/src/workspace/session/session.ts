@@ -27,7 +27,12 @@ import {
 import { ShellVars } from '../../rs/session.ts'
 import { EnvVar, type EnvEntries } from '../../secrets/config.ts'
 import { ShellArray } from '../../shell/array.ts'
-import { Terminal, type JobOutput, type StreamOwner } from '../../shell/console/index.ts'
+import {
+  type Channel,
+  type JobOutput,
+  type StreamOwner,
+  Terminal,
+} from '../../shell/console/index.ts'
 import {
   DEFAULT_PATH,
   FD_STDERR,
@@ -37,7 +42,7 @@ import {
 } from '../../shell/constants.ts'
 import type { Descriptor, FileDescription, Inherited, Level } from '../../shell/descriptors.ts'
 import type { JobTable, JobWaits } from '../../execution/job/index.ts'
-import type { Hold } from '../../execution/job/waits.ts'
+import type { Held, Hold } from '../../execution/job/waits.ts'
 import { lineRow, sourceRow } from '../../shell/helpers.ts'
 import type { AliasExpansion, TSNodeLike } from '../../shell/types.ts'
 import type { ManagedRef, ShellVar } from '../../shell/variable.ts'
@@ -599,8 +604,11 @@ export class SessionState {
   jobOutput: JobOutput | null = null
   jobWaits: JobWaits | null = null
   // The captures this shell holds open as a child of the shell that started
-  // it, which its `exec` lets go of; a fork starts with none.
+  // it, which its redirects and its `exec` let go of; a fork starts with none.
+  // `heldAs` is how they name its streams when it shares them with the shell it
+  // took the place of, null for a file.
   holds: Hold[] = []
+  heldAs: ReadonlyMap<StreamOwner, ReadonlyMap<Channel, Held | null>> = new Map()
   // The redirects this shell is running a command under, the outermost first.
   levels: Level[] = []
   // A per-call line's jobs, which a callback in it reaches; null otherwise.

@@ -367,18 +367,22 @@ async def _settled(source: ByteSource) -> ByteSource:
 
 async def uncancelled(work: Awaitable[None]) -> None:
     """Await ``work`` to its end whatever cancels meanwhile, so the files
-    it writes are whole.
+    it writes are whole; the cancellation counts once it has ended.
 
     Args:
         work (Awaitable[None]): the write.
     """
     done = asyncio.ensure_future(work)
+    cancelled: asyncio.CancelledError | None = None
     while not done.done():
         try:
             await asyncio.shield(done)
-        except asyncio.CancelledError:
-            logger.debug("cancelled again while keeping output")
+        except asyncio.CancelledError as exc:
+            logger.debug("cancelled while writing out: it goes on first")
+            cancelled = exc
     done.result()
+    if cancelled is not None:
+        raise cancelled
 
 
 class FileWriters:
@@ -410,8 +414,10 @@ class FileWriters:
         self._taken: set[int] = set()
         # Opened by the level and written by nothing since.
         self._fresh: set[int] = set()
-        # A file whose write failed: the rest of its bytes go nowhere.
+        # A file whose write failed: the rest of its bytes go nowhere, and
+        # its descriptor stands where its store stopped.
         self._broken: set[int] = set()
+        self._landed: dict[int, int] = {}
         self._streams: dict[int, ByteWriter] = {}
         self._turn = asyncio.Lock()
         self._over = False
@@ -463,8 +469,17 @@ class FileWriters:
                     self._files[key] = file
                     self._open.add(key)
                     self._taken.add(key)
-        if not await self.stream(file, data):
+        if await self.stream(file, data):
+            return
+        try:
             await write_description(self.dispatch, self.session, file, data)
+        except PipeClosed:
+            raise
+        except Exception as exc:
+            if self._over:
+                raise
+            self._files[id(file)] = file
+            self._failed(id(file), exc)
 
     async def stream(self, file: FileDescription, data: bytes) -> bool:
         """Write bytes into a file's stream; False when it has none here,
@@ -532,8 +547,9 @@ class FileWriters:
     async def abort(self) -> None:
         """Drop what the streams have not written, for a level that
         failed."""
-        for writer in self._streams.values():
+        for key, writer in list(self._streams.items()):
             await writer.abort()
+            self._stand(key)
         self._streams.clear()
         await self.finish()
 
@@ -559,6 +575,7 @@ class FileWriters:
         token = bind_caller(
             current_caller().changed({"streamed": (), "aborts": None})
         )
+        window: OpReport | None = None
         try:
             if offset is None:
                 await self.dispatch(
@@ -577,7 +594,21 @@ class FileWriters:
                             data=data,
                         )
                         return
-            await self.dispatch("pwrite", file.where, data=data, offset=offset)
+            window = OpReport()
+            await self.dispatch(
+                "pwrite",
+                file.where,
+                data=data,
+                offset=offset,
+                report=window,
+            )
+        except BaseException:
+            self._landed[id(file)] = (
+                (await _size_of(self.dispatch, file.where) or 0)
+                if window is None
+                else (offset or 0) + (window.bytes or 0)
+            )
+            raise
         finally:
             reset_caller(token)
 
@@ -586,6 +617,10 @@ class FileWriters:
         if writer is None:
             return
         self._fresh.discard(key)
+        # A cancel waits for what the stream has taken.
+        await uncancelled(self._finished(key, writer))
+
+    async def _finished(self, key: int, writer: ByteWriter) -> None:
         try:
             await writer.finish()
         except PipeClosed:
@@ -593,7 +628,19 @@ class FileWriters:
         except Exception as exc:
             self._failed(key, exc)
 
+    def _stand(self, key: int) -> None:
+        """Put a descriptor where its store stopped, not past the bytes
+        that went nowhere: a later write goes on from there.
+
+        Args:
+            key (int): its file.
+        """
+        landed = self._landed.pop(key, None)
+        if landed is not None:
+            self._files[key].offset = landed
+
     def _failed(self, key: int, exc: Exception) -> None:
+        self._stand(key)
         if is_aborting(exc) or isinstance(exc, SyncModeNotImplementedError):
             raise exc
         self._broken.add(key)

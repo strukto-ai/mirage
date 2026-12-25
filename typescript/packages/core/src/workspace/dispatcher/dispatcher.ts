@@ -38,6 +38,7 @@ import {
   walkSpelling,
 } from '../../commands/builtin/utils/paths.ts'
 import {
+  accessBy,
   type Caller,
   type CallerDispatchFn,
   callerSignal,
@@ -502,11 +503,13 @@ async function collected(data: unknown, limit: number, path: PathSpec): Promise<
 /**
  * Where a descriptor's name leads (`/dev/stdout`): the file the running command
  * has open there, or its stream's entry in `/dev`. Any other path is itself. A
- * closed stdout or stderr has no entry, which is ENOENT. Mirrors Python's
- * _opened_path.
+ * closed stdout or stderr has no entry, which is ENOENT, and nor has one of a
+ * session other than `owner`: without task isolation the async context's caller
+ * may be another session's. Mirrors Python's _opened_path.
  */
-function openedPath(path: PathSpec, caller: Caller): PathSpec {
-  const opened = namedOpen(path.virtual, caller)
+function openedPath(path: PathSpec, caller: Caller, owner?: string): PathSpec {
+  const own = owner === undefined || caller.session?.sessionId === owner
+  const opened = own ? namedOpen(path.virtual, caller) : null
   if (opened === null) {
     if (
       caller.enclosing !== null &&
@@ -1256,12 +1259,11 @@ export class Dispatcher {
     )
     // Without task isolation a caller read off the async context may be
     // another task's, so its session counts only where tasks are isolated;
-    // elsewhere the checks keep folding every live session.
-    bound.access =
-      this.access ??
-      (caller.session === null || !asyncContextIsolatesTasks
-        ? undefined
-        : sessionAccess(caller.session))
+    // elsewhere the checks keep folding every live session, and what runs
+    // below is told the streams the caller has open.
+    bound.access = asyncContextIsolatesTasks
+      ? (this.access ?? (caller.session === null ? undefined : sessionAccess(caller.session)))
+      : this.access && accessBy(this.access, caller)
     bound.caller = caller
     bound.state = this.state
     return bound
@@ -1309,7 +1311,7 @@ export class Dispatcher {
       if (held !== null) await held
       const making = caller ?? this.caller ?? currentCaller()
       if (OPENING_OPS.has(name) && DESCRIPTOR_ROOTS.some((root) => path.virtual.startsWith(root)))
-        path = openedPath(path, making)
+        path = openedPath(path, making, this.access?.sessionId)
       const written = writtenFiles(making)
       if (written.length > 0) await this.handOver(making, written, name, path, args, kwargs)
       if (caller !== undefined && caller !== this.caller) {
@@ -3746,7 +3748,9 @@ export class Dispatcher {
    * copy is declined the same way: the bytes it moves never pass through a
    * read. A tree copy is declined too when a link stands below its
    * destination: the backend writes each child name as it is, where the
-   * walk's copies follow the link. Mirrors Python's Dispatcher._declines.
+   * walk's copies follow the link; and a file copy onto a descriptor's name
+   * (`/dev/stderr`), whose write opens what the descriptor has open. Mirrors
+   * Python's Dispatcher._declines.
    */
   private async declines(call: Call): Promise<boolean> {
     if (!NATIVE_WALK_OPS.has(call.name)) return false
@@ -3771,7 +3775,11 @@ export class Dispatcher {
     // as a read. Only a postVfs hook needs the bytes, and then the caller moves
     // them through a read and a write, so the bytes it judges are the bytes
     // that land.
-    if (call.name === 'copy') return this.policies.wantsFor('postVfs', this.sessionId())
+    if (call.name === 'copy')
+      return (
+        (call.dst !== null && namedOpen(call.dst.virtual, this.caller ?? undefined) !== null) ||
+        this.policies.wantsFor('postVfs', this.sessionId())
+      )
     // Inside a line the gate above answered for the profile's path rules,
     // scoped to these paths; only a coded hook is left to ask.
     return (

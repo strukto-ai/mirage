@@ -23,5 +23,7 @@ export {
   landFiles,
   landLate,
   ownOutput,
+  settleHolds,
+  shareHolds,
   writeMoved,
 } from './exec.ts'

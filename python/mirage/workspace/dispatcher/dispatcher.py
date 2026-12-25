@@ -4318,7 +4318,9 @@ class Dispatcher:
         file copy is declined the same way: the bytes it moves never pass
         through a read. A tree copy is declined too when a link stands
         below its destination: the backend writes each child name as it
-        is, where the walk's copies follow the link.
+        is, where the walk's copies follow the link; and a file copy onto
+        a descriptor's name (``/dev/stderr``), whose write opens what the
+        descriptor has open.
 
         Args:
             call (_Call): the followed op.
@@ -4347,7 +4349,10 @@ class Dispatcher:
         # the caller moves them through a read and a write, so the bytes it
         # judges are the bytes that land.
         if call.name == "copy":
-            return await self._namespace.registry.policies.wants_for(
+            return (
+                call.dst is not None
+                and named_open(call.dst.virtual, call.caller) is not None
+            ) or await self._namespace.registry.policies.wants_for(
                 "post_vfs", _session_id(call.caller)
             )
         # Inside a line the gate above answered for the profile's path

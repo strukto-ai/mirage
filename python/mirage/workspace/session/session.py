@@ -23,7 +23,7 @@ from mirage.bridge.sync import soon
 from mirage.cache.versions import VersionHistory
 from mirage.core.dev.pipe import DevicePipe
 from mirage.execution.job.table import JobTable
-from mirage.execution.job.waits import Hold, JobWaits
+from mirage.execution.job.waits import Held, Hold, JobWaits
 from mirage.execution.process.config import (
     DEFAULT_PROCESS_PERMISSIONS,
     ProcessPermissions,
@@ -592,8 +592,11 @@ class SessionState:
     job_output: JobOutput | None = field(default=None, repr=False)
     job_waits: JobWaits | None = field(default=None, repr=False)
     # The captures this shell holds open as a child of the shell that
-    # started it, which its `exec` lets go of; a fork starts with none.
+    # started it, which its redirects and its `exec` let go of; a fork
+    # starts with none. `held_as` is how they name its streams when it
+    # shares them with the shell it took the place of, None for a file.
     holds: list[Hold] = field(default_factory=list, repr=False)
+    held_as: dict[Held, Held | None] = field(default_factory=dict, repr=False)
     # The redirects this shell is running a command under, the outermost
     # first.
     levels: list[Level] = field(default_factory=list, repr=False)

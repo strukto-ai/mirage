@@ -31,7 +31,7 @@ import { visibilityMatcher } from '../rs/policy.ts'
 import { shellVoice, useVoice } from '../shell/voice.ts'
 import type { JobConsole } from '../shell/console/index.ts'
 import { DESCRIPTOR_ROOTS, FD_STDIN, OUTPUT_FDS } from '../shell/constants.ts'
-import { descriptorOf, type OpenFiles } from '../shell/descriptors.ts'
+import { descriptorOf, openedStats, type OpenFiles } from '../shell/descriptors.ts'
 import { endsLine } from '../shell/helpers.ts'
 import type { Redirect, TSNodeLike } from '../shell/types.ts'
 import type { Limit, PolicyDecision, Visibility, WalkProbe } from '../types.ts'
@@ -305,11 +305,18 @@ export function currentCaller(): Caller {
   return callerStorage.getStore() ?? UNBOUND
 }
 
+/** Write a file that has lost its name, which nothing can read again. Mirrors Python's _nowhere. */
+function nowhere(): Promise<void> {
+  return Promise.resolve()
+}
+
 /**
  * What the running command has open under a descriptor's name (`/dev/stderr`,
- * `/dev/fd/3`): the path of the file it has open there, which Linux opens anew,
- * or what writes the stream. Null for any other path, and for a descriptor that
- * is closed or holds neither. Mirrors Python's named_open.
+ * `/dev/fd/3`): the path the file it has open there has now, which Linux opens
+ * anew, or what writes the stream. A file the line removed, or renamed another
+ * over, still takes what is written to it, and nothing reads it. Null for any
+ * other path, and for a descriptor that is closed or holds neither. Mirrors
+ * Python's named_open.
  */
 export function namedOpen(
   path: string,
@@ -327,7 +334,9 @@ export function namedOpen(
   if (held === undefined) return null
   const { file, source, stream } = held
   if (stream != null) return (data) => enclosing.emitTo(stream, data)
-  if (file !== null) return file.where
+  if (file !== null) return file.lost ? nowhere : file.where
+  const [stat] = openedStats([source])
+  if (stat !== undefined) return stat.named()
   return source?.path == null ? null : PathSpec.fromStrPath(source.path)
 }
 
@@ -1402,6 +1411,23 @@ export function requirePathsWritable(
 }
 
 /** Bind access to its owner before an asynchronous operation can suspend. */
+/** `access` for a call `caller` makes, naming the streams that caller has open (`SessionAccess.streamAt`). */
+export function accessBy(access: SessionAccess, caller: Caller): SessionAccess {
+  const { sessionId, visibility, umask, shopts, mountModes, commandLimits } = access
+  return {
+    sessionId,
+    visibility,
+    umask,
+    shopts,
+    mountModes,
+    ...(commandLimits === undefined ? {} : { commandLimits }),
+    streamAt: (path) => {
+      const opened = namedOpen(path, caller)
+      return typeof opened === 'function' ? opened : null
+    },
+  }
+}
+
 export function sessionAccess(session: SessionAccess | null): SessionAccess {
   return (
     session ?? {

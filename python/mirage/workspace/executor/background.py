@@ -70,6 +70,8 @@ from mirage.shell.console import (
 from mirage.shell.console.utils import interleaved
 from mirage.shell.constants import (
     FD_BOTH,
+    FD_STDERR,
+    FD_STDOUT,
     FORK_FAILED,
     FORK_FAILED_STATUS,
     OUTPUT_FDS,
@@ -77,6 +79,7 @@ from mirage.shell.constants import (
     SIGTERM,
     TIMEOUT_STATUS,
 )
+from mirage.shell.descriptors import named_descriptor
 from mirage.shell.errors import ExitSignal, ReturnSignal
 from mirage.shell.helpers import (
     REDIRECT_NODE_TYPES,
@@ -86,9 +89,7 @@ from mirage.shell.helpers import (
     is_backgrounded,
 )
 from mirage.shell.node_kind import (
-    NodeKind,
     background_pipeline,
-    node_kind,
     simple_command,
 )
 from mirage.shell.parse.names import command_args, command_invocations
@@ -102,9 +103,7 @@ from mirage.shell.types import TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.types import PathSpec, PolicyDecision
 from mirage.workspace.evaluation import EvaluationContext, child_context
-from mirage.workspace.executor.builtins.exec import (
-    ForkRoute,
-)
+from mirage.workspace.executor.builtins.exec import ForkRoute, settle_holds
 from mirage.workspace.executor.builtins.jobspec import session_of
 from mirage.workspace.executor.statement import (
     answer_closed,
@@ -121,6 +120,7 @@ from mirage.workspace.executor.traps import (
     inherit_traps,
     own_action,
     start_job_traps,
+    traps_its_end,
 )
 from mirage.workspace.lookup.constants import CAPTURABLE_BUILTINS, SHELL_NAMES
 from mirage.workspace.node.occurrence import occurrence_of
@@ -344,17 +344,15 @@ def held_key(stream: OwnedStream) -> Held:
     return stream.owner, stream.channel
 
 
-def job_streams(
-    node: TSNodeLike, session: SessionState
+def handed_streams(
+    session: SessionState,
 ) -> dict[int, tuple[Held, Channel | OwnedStream]]:
-    """The streams a job started from ``node`` writes, by descriptor, each
-    as the job has it and as its shell hands it on: its stdout and stderr
-    where an ``exec`` left them (``exec 2>&1`` crosses stderr over) and
-    the copies the shell holds (``3>&1``), after the job's own redirects
-    (``sleep 9 >/dev/null &``). A stream sent to a file or closed is gone.
+    """The streams a child is handed, by descriptor, each as the child has
+    it and as its shell hands it on: its stdout and stderr where an
+    ``exec`` left them (``exec 2>&1`` crosses stderr over) and the copies
+    the shell holds (``3>&1``). A stream sent to a file or closed is gone.
 
     Args:
-        node (TSNodeLike): the backgrounded command.
         session (SessionState): the shell that starts it.
     """
     fds: dict[int, tuple[Held, Channel | OwnedStream]] = {}
@@ -369,43 +367,126 @@ def job_streams(
         if fd > 2 and stream is not None:
             origin = stream.origin or stream
             fds[fd] = (held_key(origin), origin)
-    if node_kind(node) == NodeKind.REDIRECT:
-        for r in get_redirects(node)[1]:
-            copied = fds.get(r.target) if isinstance(r.target, int) else None
-            for fd in (1, 2) if r.fd == FD_BOTH else (r.fd,):
-                fds.pop(fd, None)
-                if copied is not None:
-                    fds[fd] = copied
     return fds
 
 
-def stays_shell(node: TSNodeLike, session: SessionState) -> bool:
-    """Whether a job runs in a shell to its end, which holds what its
-    parent's redirects set aside (``SessionState.kept``). One program
-    does not, nor does a subshell whose last command is one, which bash
-    runs in the subshell's place.
+def job_streams(
+    node: TSNodeLike, session: SessionState
+) -> list[tuple[Held, Channel | OwnedStream]]:
+    """The streams a job started from ``node`` holds (``handed_streams``).
+    The job lets go of them as its redirects point it elsewhere
+    (``settle_holds``), but for a pipeline, whose stages do, so what each
+    is started with counts already.
 
     Args:
         node (TSNodeLike): the job's command.
         session (SessionState): the shell that starts it.
     """
-    if node.type in (NT.REDIRECTED_STATEMENT, NT.NEGATED_COMMAND):
-        body = node.named_children[0] if node.named_children else None
+    handed = handed_streams(session)
+    redirected = node.type == NT.REDIRECTED_STATEMENT
+    command, redirects = get_redirects(node) if redirected else (node, [])
+    if command is None or not background_pipeline(node):
+        return list(handed.values())
+    stages = get_pipeline_stages(command, redirects)
+    held: list[tuple[Held, Channel | OwnedStream]] = []
+    for i, (stage, hoisted) in enumerate(
+        zip(stages.commands, stages.redirects)
+    ):
+        fds = dict(handed)
+        if i < len(stages.commands) - 1:
+            fds.pop(FD_STDOUT, None)
+            if stages.stderr_flags[i]:
+                fds.pop(FD_STDERR, None)
+        if not hoisted and stage.type == NT.REDIRECTED_STATEMENT:
+            hoisted = tuple(get_redirects(stage)[1])
+        for r in hoisted:
+            for made in named_descriptor(r, fds.__contains__) or (r,):
+                copied = (
+                    fds.get(made.target)
+                    if isinstance(made.target, int)
+                    else None
+                )
+                for fd in (
+                    OUTPUT_FDS.values() if made.fd == FD_BOTH else (made.fd,)
+                ):
+                    fds.pop(fd, None)
+                    if copied is not None:
+                        fds[fd] = copied
+        held += fds.values()
+    return held
+
+
+def _statements(node: TSNodeLike) -> list[TSNodeLike]:
+    return [c for c in node.named_children if c.type != NT.COMMENT]
+
+
+def stays_shell(node: TSNodeLike, session: SessionState) -> bool:
+    """Whether a job runs in a shell, which holds what its parent's
+    redirects set aside (``SessionState.kept``). One program does not. A
+    subshell does until its last command starts (``in_place``); one that
+    ``!`` negates, or a pipeline's stage, counts as that command from the
+    start.
+
+    Args:
+        node (TSNodeLike): the job's command.
+        session (SessionState): the shell that starts it.
+    """
+    if node.type == NT.REDIRECTED_STATEMENT:
+        body = get_redirects(node)[0]
         return body is not None and stays_shell(body, session)
-    if node.type == NT.PIPELINE:
-        return any(
-            stays_shell(stage, session)
-            for stage in get_pipeline_stages(node).commands
-        )
-    if node.type != NT.SUBSHELL:
-        return not forks(node, session)
-    last = node
-    while last.type in (NT.SUBSHELL, NT.LIST):
-        commands = [c for c in last.named_children if c.type != NT.COMMENT]
-        if not commands:
+    if node.type == NT.NEGATED_COMMAND:
+        lasts = node.named_children[:1]
+    elif node.type == NT.PIPELINE:
+        lasts = list(get_pipeline_stages(node).commands)
+    else:
+        return node.type == NT.SUBSHELL or not forks(node, session)
+    for last in lasts:
+        if last.type == NT.REDIRECTED_STATEMENT:
+            last = get_redirects(last)[0] or last
+        while last.type in (NT.SUBSHELL, NT.LIST) and _statements(last):
+            last = _statements(last)[-1]
+        if last.type == NT.SUBSHELL or not forks(last, session):
             return True
-        last = commands[-1]
-    return stays_shell(last, session)
+    return False
+
+
+def in_place(command: TSNodeLike, session: SessionState) -> bool:
+    """Whether bash runs a program or a subshell in the place of the
+    subshell it ends, which is no shell from then on: the only command of
+    a subshell, or the last of several when it is a program with no
+    redirect and the subshell has no trap to run after it.
+
+    Args:
+        command (TSNodeLike): the command, under any redirects, as its
+            subshell starts it.
+        session (SessionState): the subshell.
+    """
+    if not forks(command, session):
+        return False
+    parent = command.parent
+    redirected = parent is not None and parent.type == NT.REDIRECTED_STATEMENT
+    last = parent if parent is not None and redirected else command
+    listed = False
+    while last.parent is not None and last.parent.type == NT.LIST:
+        if _statements(last.parent)[-1].id != last.id:
+            return False
+        last, listed = last.parent, True
+    if last.parent is None or last.parent.type != NT.SUBSHELL:
+        return False
+    commands = _statements(last.parent)
+    if commands[-1].id != last.id or (listed and len(commands) > 1):
+        return False
+    if len(commands) == 1 and not listed:
+        return True
+    return (
+        command.type == NT.COMMAND
+        and not redirected
+        and not any(
+            child.type in REDIRECT_NODE_TYPES
+            for child in command.named_children
+        )
+        and not traps_its_end(session)
+    )
 
 
 def capture_hold(
@@ -765,6 +846,11 @@ async def run_program(
     runner = current_caller().process
     if runner is not None:
         runner.program_signaled(None)
+    command = _statement_command(node) if context.session.holds else None
+    if command is not None and in_place(command, context.session):
+        context.frame.ending = command.id
+        context.session.kept = ()
+        settle_holds(context.session)
     arm_signals(context.session)
     shell = context.frame.shell
     if shell is None or not _forked(node, context.session):
@@ -936,6 +1022,13 @@ async def handle_background(
         if handed is not None and decisions is not None
         else None
     )
+    if not stays_shell(left, session):
+        bg_session.kept = ()
+    waits = session.job_waits
+    streams: list[tuple[Held, Channel | OwnedStream]] = []
+    if waits is not None:
+        streams += job_streams(left, session)
+        streams += [(held_key(kept), kept) for kept in bg_session.kept]
     entered = False
 
     def revoke_unrun_grants(task: asyncio.Task[Any]) -> None:
@@ -959,14 +1052,18 @@ async def handle_background(
     piped = background_pipeline(left)
     one_command = command is not None and command.type == NT.COMMAND
     ends = one_command and not forks(command, session)
-    in_place = (one_command and not ends) or (
+    whole = (one_command and not ends) or (
         command is not None and command.type == NT.SUBSHELL
     )
 
     async def _run_bg(job: JobHandle) -> tuple[IOResult, ExecutionNode]:
         nonlocal entered
         entered = True
-        child_evaluation.frame.shell = None if in_place else job.process
+        if waits is not None:
+            bg_session.holds += capture_hold(
+                waits, output, streams, job.console.wait_finished
+            )
+        child_evaluation.frame.shell = None if whole else job.process
         if job.process is not None:
             job.process.pipeline = piped
         # Background jobs don't receive stdin, matching real shell
@@ -1159,18 +1256,6 @@ async def handle_background(
     ):
         await job.process.stages[-1].placed(RUN_START_WAIT_SECONDS)
     session.last_bg_job_id = job.last_pid
-    if not stays_shell(left, session):
-        bg_session.kept = ()
-    if session.job_waits is not None:
-        bg_session.holds += capture_hold(
-            session.job_waits,
-            output,
-            (
-                *job_streams(left, session).values(),
-                *((held_key(kept), kept) for kept in bg_session.kept),
-            ),
-            job.console.wait_finished,
-        )
     # The job runs first, up to its first wait, as a forked child runs
     # before its shell goes on: what it writes on the way is there for
     # what the line runs next, a subshell, a substitution or the next line.

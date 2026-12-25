@@ -413,6 +413,54 @@ NAMED_STREAMS = [
         "",
         0,
     ),
+    (
+        "exec 3> f; echo o > r; mv r f; echo w | tee /dev/fd/3; cat f",
+        "w\no\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3> f; rm f; echo w | tee -a /dev/fd/3; ls",
+        "w\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3> f; rm f; [ -e /dev/fd/3 ] && echo there; ls",
+        "there\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a >&2; rm f; echo w | tee /dev/stderr; } 2> f; ls",
+        "w\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3> f; mv f g; echo w | tee /dev/fd/3; cat g; ls",
+        "w\nw\ng\n",
+        "",
+        0,
+    ),
+    (
+        "echo o > f; exec 3< f; mv f g; cat /dev/fd/3",
+        "o\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3> f; echo a >&3; cp /dev/null /dev/fd/3; echo $?; wc -c < f",
+        "0\n0\n",
+        "",
+        0,
+    ),
+    (
+        "cp /dev/null /dev/stdout; echo $?",
+        "0\n",
+        "",
+        0,
+    ),
 ]
 
 

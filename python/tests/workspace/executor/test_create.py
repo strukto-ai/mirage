@@ -405,17 +405,74 @@ async def test_a_job_that_outlives_the_statement_goes_on_into_its_file():
     assert landed == [b"statement\none\n", b"two\n"]
 
 
-# Mirage's own words, for a mount that is full: what a redirect onto the
-# file says.
 @pytest.mark.asyncio
-async def test_a_file_an_exec_opened_that_takes_no_more_fails_the_statement():
+async def test_a_cancel_waits_for_what_a_commit_has_taken():
+    # A command stopped as an op of the line commits its file (`{ echo a;
+    # wc -l < f; } > f`) leaves there all it had written, and still stops.
+    landed: list[bytes] = []
+    writing, go = asyncio.Event(), asyncio.Event()
+
+    async def dispatch(op: str, scope: PathSpec, **kwargs):
+        if op == "append":
+            writing.set()
+            await go.wait()
+            landed.append(await materialize(kwargs["data"]))
+        return None, None
+
+    file = FileDescription(PathSpec.from_str_path("/data/f"), append=True)
+    files = FileWriters(dispatch, SessionState(session_id="t"))
+    await files.write(file, b"taken\n")
+    held = asyncio.ensure_future(files.hold(file))
+    await writing.wait()
+    held.cancel()
+    await asyncio.sleep(0)
+    assert not held.done()
+    go.set()
+    with pytest.raises(asyncio.CancelledError):
+        await held
+    assert landed == [b"taken\n"]
+
+
+# Mirage's own words, for a mount that is full: what a redirect onto the
+# file says. The descriptor stays where the store stopped, so what fits
+# still lands.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        (
+            "exec 3>&1 > f; head -c 200 /dev/zero; echo rc=$? >&3; echo on "
+            ">&3",
+            "rc=1\non\n",
+        ),
+        (
+            "exec 3> f; head -c 200 /dev/zero >&3; echo rc=$?; echo on >&3; "
+            "echo rc=$?; cat f",
+            "rc=1\nrc=0\non\n",
+        ),
+        (
+            "exec 3> f; echo a >&3; head -c 200 /dev/zero >&3; echo rc=$?; "
+            "echo on >&3; cat f",
+            "rc=1\na\non\n",
+        ),
+        (
+            "exec 3>> f; echo a >&3; head -c 200 /dev/zero >&3; echo rc=$?; "
+            "echo on >&3; cat f",
+            "rc=1\na\non\n",
+        ),
+        (
+            "exec 3<> f; head -c 200 /dev/zero >&3; echo rc=$?; echo on >&3; "
+            "cat f",
+            "rc=1\non\n",
+        ),
+    ],
+)
+async def test_a_file_that_takes_no_more_fails_the_statement_alone(line, said):
     ws = Workspace({"/data": RAMVFS(capacity=100)}, mode=MountMode.WRITE)
     try:
         await ws.shell("cd /data")
-        io = await ws.shell(
-            "exec 3>&1 > f; seq 100; echo rc=$? >&3; echo on >&3"
-        )
-        assert await io.stdout_str() == "rc=1\non\n"
+        io = await ws.shell(line)
+        assert await io.stdout_str() == said
         assert await io.stderr_str() == (
             "bash: line 1: f: Disk quota exceeded\n"
         )

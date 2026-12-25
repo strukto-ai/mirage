@@ -42,6 +42,7 @@ from mirage.workspace.types import ExecutionNode
 
 class FakeNode:
     def __init__(self, text: str):
+        self.id = id(self)
         self.text = text
         self.is_named = True
         self.type = "command"

@@ -170,8 +170,8 @@ async def run_external(
         finally:
             if joined is not None:
                 reset_caller(joined)
+            node.stderr = b"".join(said)
             await registry.settle(runtime)
-        node.stderr = b"".join(said)
         return result
 
     def settled() -> None:

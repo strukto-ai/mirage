@@ -23,6 +23,8 @@ from mirage.workspace.executor.builtins.exec.exec import (
     land_files,
     land_late,
     own_output,
+    settle_holds,
+    share_holds,
     write_moved,
 )
 
@@ -37,5 +39,7 @@ __all__ = [
     "land_files",
     "land_late",
     "own_output",
+    "settle_holds",
+    "share_holds",
     "write_moved",
 ]

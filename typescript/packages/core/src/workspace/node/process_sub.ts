@@ -27,7 +27,7 @@ import { ProcessSubDirection, type TSNodeLike } from '../../shell/types.ts'
 import { runCancellable, mergeSignals } from '../../utils/abort.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 import type { EvaluationContext } from '../evaluation.ts'
-import { captureHold, JobCopy, jobStreams } from '../executor/background.ts'
+import { captureHold, handedStreams, JobCopy } from '../executor/background.ts'
 import { ForkRoute } from '../executor/builtins/exec/index.ts'
 import type { ProcessSubLine } from '../frame.ts'
 import type { MountRegistry } from '../mount/registry.ts'
@@ -176,7 +176,7 @@ export class ProcessSubScope {
     // Like a job, it holds open a capture (`$( )`, a pipe stage) one of its
     // streams leads into, which waits for it until it ends or its shell
     // points them elsewhere.
-    const streams = jobStreams(node, session)
+    const streams = handedStreams(session)
     if (endpoint.readable) streams.delete(FD_STDOUT)
     if (session.jobWaits !== null)
       holds.push(...captureHold(session.jobWaits, jobs, streams.values(), () => child.task))

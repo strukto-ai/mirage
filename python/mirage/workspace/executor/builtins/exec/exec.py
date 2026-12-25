@@ -32,6 +32,7 @@ from mirage.context import (
 from mirage.context.session_context import RedirectGuard, RedirectResult
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import is_aborting, strerror_of
+from mirage.execution.job.waits import Held
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import PipeInput, SharedInput, share
 from mirage.io.cooperative import chunks
@@ -280,7 +281,7 @@ async def handle_exec_command(
     if runner is not None and runner.record.parent is not None:
         runner.one_command = True
     session.kept = ()
-    _settle_holds(session)
+    settle_holds(session)
     token = set_program_invocation(
         session, f"{shell_voice()}exec: {head}", "not found"
     )
@@ -361,7 +362,7 @@ async def install_exec_redirects(
     if err is None:
         await session.release_inputs(before + owned)
         await session.let_go_substitutions()
-        _settle_holds(session)
+        settle_holds(session)
         return None, IOResult(), ExecutionNode(command="exec", exit_code=0)
     try:
         if isinstance(err, bytes):
@@ -710,11 +711,11 @@ def _own_stream(session: SessionState, fd: int) -> Inherited | None:
     return None
 
 
-def _settle_holds(session: SessionState) -> None:
+def settle_holds(session: SessionState) -> None:
     """Let go of each capture the shell holds open as a child once none
-    of its descriptors leads into it any more (``exec 2>/dev/null``): fd
-    0 too (``exec 0>&1``), and the ones set aside for a redirect
-    (``set_aside``).
+    of its descriptors leads into it any more (``exec 2>/dev/null``, a
+    job's own ``> f``): fd 0 too (``exec 0>&1``), and the ones set aside
+    for a redirect (``set_aside``).
 
     Args:
         session (SessionState): the shell, its descriptors just rebound.
@@ -729,15 +730,48 @@ def _settle_holds(session: SessionState) -> None:
         ),
     ]
     held = {
-        (
-            None if stream.owner is session.terminal else stream.owner,
-            stream.channel,
-        )
+        own
         for stream in streams
-        if stream is not None
+        if (own := _held_as(session, stream)) is not None
     }
     for hold in session.holds:
         hold.settle(held)
+
+
+def _held_as(session: SessionState, stream: Inherited | None) -> Held | None:
+    """How the holds a shell shares name a stream it writes; None for no
+    stream, and for its stdout or stderr when it was given a file as that.
+
+    Args:
+        session (SessionState): the shell.
+        stream (Inherited | None): the stream.
+    """
+    if stream is None:
+        return None
+    owner = None if stream.owner is session.terminal else stream.owner
+    return session.held_as.get(
+        (stream.owner, stream.channel), (owner, stream.channel)
+    )
+
+
+def share_holds(session: SessionState, child: SessionState) -> None:
+    """Have a subshell that takes its shell's place hold what the shell
+    holds: its stdout and stderr are what the shell's are now
+    (``( cmd ) 2>/dev/null &``), and a copy of the shell's own names them
+    still (``( cmd >&3 ) 3>&1 &``).
+
+    Args:
+        session (SessionState): the shell.
+        child (SessionState): the subshell.
+    """
+    child.holds = session.holds
+    child.held_as = dict(session.held_as)
+    for channel, fd in OUTPUT_FDS.items():
+        for owner, stream in (
+            (session.terminal, Inherited(session.terminal, channel)),
+            (child.terminal, held_stream(session, fd)),
+        ):
+            child.held_as[owner, channel] = _held_as(session, stream)
 
 
 class ForkRoute(JobOutput):

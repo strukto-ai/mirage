@@ -836,6 +836,45 @@ describe('streamed stderr', () => {
   )
 })
 
+class WarnsThenGoesOn extends ProcessProbe {
+  override async runProcess(
+    _e: unknown,
+    _p: PathSpec[],
+    _argv: string[],
+    _ctx: Context,
+    out: OutputFn,
+    errors: OutputFn,
+  ): Promise<RunResult> {
+    await errors(ENC.encode('warning\n'))
+    for (;;) await out(ENC.encode('y\n'))
+  }
+}
+
+// So does the record of one its reader stopped, early or before its first
+// write.
+it.each([
+  'warn-tool | head -n 1',
+  "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap - PIPE; warn-tool; } | true",
+])('keeps the stderr of a program its reader stopped in the record: %s', async (line) => {
+  const results: string[] = []
+  const seen: Policy = {
+    postExecute(ctx: ExecuteResultContext) {
+      results.push(JSON.stringify(ctx.results))
+      return null
+    },
+  }
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { machines: [new WarnsThenGoesOn()], mode: MountMode.EXEC, policies: [seen] },
+  )
+  try {
+    await ws.shell(line)
+    expect(results[0]).toContain('"stderr":"warning\\n"')
+  } finally {
+    await ws.close()
+  }
+})
+
 class EndlessProbe extends ProcessProbe {
   override async runProcess(
     _e: unknown,

@@ -50,7 +50,7 @@ from mirage.rs.document import from_units, units
 from mirage.rs.policy import visibility_matcher
 from mirage.shell.console import JobConsole
 from mirage.shell.constants import DESCRIPTOR_ROOTS, FD_STDIN, OUTPUT_FDS
-from mirage.shell.descriptors import OpenFiles, descriptor_of
+from mirage.shell.descriptors import OpenFiles, descriptor_of, opened_stats
 from mirage.shell.helpers import ends_line
 from mirage.shell.types import Redirect, TSNodeLike
 from mirage.shell.voice import shell_voice, use_voice
@@ -394,13 +394,23 @@ def current_caller() -> Caller:
     return _caller_storage.get()
 
 
+async def _nowhere(data: bytes) -> None:
+    """Write a file that has lost its name, which nothing can read again.
+
+    Args:
+        data (bytes): the bytes.
+    """
+
+
 def named_open(
     path: str, caller: Caller | None = None
 ) -> PathSpec | Callable[[bytes], Awaitable[None]] | None:
     """What the running command has open under a descriptor's name
-    (``/dev/stderr``, ``/dev/fd/3``): the path of the file it has open
-    there, which Linux opens anew, or what writes the stream. None for any
-    other path, and for a descriptor that is closed or holds neither.
+    (``/dev/stderr``, ``/dev/fd/3``): the path the file it has open there
+    has now, which Linux opens anew, or what writes the stream. A file the
+    line removed, or renamed another over, still takes what is written to
+    it, and nothing reads it. None for any other path, and for a
+    descriptor that is closed or holds neither.
 
     Args:
         path (str): the absolute path.
@@ -426,13 +436,13 @@ def named_open(
     if held.stream is not None:
         return partial(console.emit_to, held.stream)
     if held.file is not None:
-        return held.file.where
-    source = held.source
-    return (
-        PathSpec.from_str_path(source.path)
-        if source is not None and source.path is not None
-        else None
-    )
+        return _nowhere if held.file.lost else held.file.where
+    stats = opened_stats((held.source,))
+    if stats:
+        return stats[0].named()
+    if held.source is None or held.source.path is None:
+        return None
+    return PathSpec.from_str_path(held.source.path)
 
 
 async def while_paused(caller: Caller | None = None) -> None:

@@ -52,7 +52,7 @@ from mirage.shell.constants import (
     SIGPIPE_STATUS,
 )
 from mirage.shell.errors import ExitSignal, ReturnSignal
-from mirage.shell.helpers import is_backgrounded
+from mirage.shell.helpers import get_redirects, is_backgrounded
 from mirage.shell.node_kind import (
     PipelineScope,
     connection_runs_right,
@@ -324,6 +324,12 @@ async def handle_pipe(
             child.terminal_output = (
                 session.terminal_output and i == len(commands) - 1
             )
+            whole = (
+                get_redirects(cmd)[0]
+                if cmd.type == NT.REDIRECTED_STATEMENT
+                else cmd
+            )
+            child_evaluation.frame.ending = None if whole is None else whole.id
             if i < len(commands) - 1:
                 piped = i < len(stderr_flags) and stderr_flags[i]
                 own_output(

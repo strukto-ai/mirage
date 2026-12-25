@@ -38,6 +38,8 @@ import { Channel, JobConsole, JobOutput, type OwnedStream, Tee } from '../../she
 import { interleaved } from '../../shell/console/utils.ts'
 import {
   FD_BOTH,
+  FD_STDERR,
+  FD_STDOUT,
   FORK_FAILED,
   FORK_FAILED_STATUS,
   OUTPUT_FDS,
@@ -46,6 +48,7 @@ import {
   TIMEOUT_STATUS,
 } from '../../shell/constants.ts'
 import { signalReport, signalReported } from '../../shell/signals.ts'
+import { namedDescriptor } from '../../shell/descriptors.ts'
 import { ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import {
   getPipelineStages,
@@ -56,7 +59,7 @@ import {
 import { ENDING_SIGNALS, STOP_WAIT_SECONDS } from '../../execution/job/constants.ts'
 import type { JobHandle, JobTable, JobWaits } from '../../execution/job/index.ts'
 import type { Held, Hold } from '../../execution/job/waits.ts'
-import { backgroundPipeline, NodeKind, nodeKind, simpleCommand } from '../../shell/node_kind.ts'
+import { backgroundPipeline, simpleCommand } from '../../shell/node_kind.ts'
 import { commandArgs, commandInvocations } from '../../shell/parse/names.ts'
 import { retainPrograms } from '../../shell/parse/program.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
@@ -81,8 +84,15 @@ import {
   reportedCommand,
   statementStdin,
 } from './statement.ts'
-import { armSignals, ignoredSignals, inheritTraps, ownAction, startJobTraps } from './traps.ts'
-import { ForkRoute } from './builtins/exec/index.ts'
+import {
+  armSignals,
+  ignoredSignals,
+  inheritTraps,
+  ownAction,
+  startJobTraps,
+  trapsItsEnd,
+} from './traps.ts'
+import { ForkRoute, settleHolds } from './builtins/exec/index.ts'
 import { sessionOf } from './builtins/jobspec.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -272,16 +282,12 @@ function heldKey({ owner, channel }: OwnedStream): Held {
 }
 
 /**
- * The streams a job started from `node` writes, by descriptor, each as the job
- * has it and as its shell hands it on: its stdout and stderr where an `exec`
- * left them (`exec 2>&1` crosses stderr over) and the copies the shell holds
- * (`3>&1`), after the job's own redirects (`sleep 9 >/dev/null &`). A stream
+ * The streams a child is handed, by descriptor, each as the child has it and as
+ * its shell hands it on: its stdout and stderr where an `exec` left them (`exec
+ * 2>&1` crosses stderr over) and the copies the shell holds (`3>&1`). A stream
  * sent to a file or closed is gone.
  */
-export function jobStreams(
-  node: TSNodeLike,
-  session: SessionState,
-): Map<number, [Held, Channel | OwnedStream]> {
+export function handedStreams(session: SessionState): Map<number, [Held, Channel | OwnedStream]> {
   const fds = new Map<number, [Held, Channel | OwnedStream]>()
   for (const [channel, fd] of OUTPUT_FDS) {
     const moved = session.moved(fd)
@@ -293,38 +299,98 @@ export function jobStreams(
     const origin = stream.origin ?? stream
     fds.set(fd, [heldKey(origin), origin])
   }
-  if (nodeKind(node) === NodeKind.REDIRECT)
-    for (const r of getRedirects(node)[1]) {
-      const copied = typeof r.target === 'number' ? fds.get(r.target) : undefined
-      for (const fd of r.fd === FD_BOTH ? [1, 2] : [r.fd]) {
-        fds.delete(fd)
-        if (copied !== undefined) fds.set(fd, copied)
-      }
-    }
   return fds
 }
 
 /**
- * Whether a job runs in a shell to its end, which holds what its parent's
- * redirects set aside (`SessionState.kept`). One program does not, nor does a
- * subshell whose last command is one, which bash runs in the subshell's place.
- * Mirrors Python's stays_shell.
+ * The streams a job started from `node` holds (`handedStreams`). The job lets
+ * go of them as its redirects point it elsewhere (`settleHolds`), but for a
+ * pipeline, whose stages do, so what each is started with counts already.
+ */
+function jobStreams(node: TSNodeLike, session: SessionState): [Held, Channel | OwnedStream][] {
+  const handed = handedStreams(session)
+  const [command, redirects] =
+    node.type === NT.REDIRECTED_STATEMENT ? getRedirects(node) : [node, []]
+  if (command === null || !backgroundPipeline(node)) return [...handed.values()]
+  const stages = getPipelineStages(command, redirects)
+  return stages.commands.flatMap((stage, i) => {
+    const fds = new Map(handed)
+    if (i < stages.commands.length - 1) {
+      fds.delete(FD_STDOUT)
+      if (stages.stderrFlags[i] === true) fds.delete(FD_STDERR)
+    }
+    let own = stages.redirects[i] ?? []
+    if (own.length === 0 && stage.type === NT.REDIRECTED_STATEMENT) own = getRedirects(stage)[1]
+    for (const r of own.flatMap((r) => namedDescriptor(r, (fd) => fds.has(fd)) ?? [r])) {
+      const copied = typeof r.target === 'number' ? fds.get(r.target) : undefined
+      for (const fd of r.fd === FD_BOTH ? OUTPUT_FDS.values() : [r.fd]) {
+        fds.delete(fd)
+        if (copied !== undefined) fds.set(fd, copied)
+      }
+    }
+    return [...fds.values()]
+  })
+}
+
+function statements(node: TSNodeLike): TSNodeLike[] {
+  return node.namedChildren.filter((child) => child.type !== NT.COMMENT)
+}
+
+/**
+ * Whether a job runs in a shell, which holds what its parent's redirects set
+ * aside (`SessionState.kept`). One program does not. A subshell does until its
+ * last command starts (`inPlace`); one that `!` negates, or a pipeline's stage,
+ * counts as that command from the start.
  */
 function staysShell(node: TSNodeLike, session: SessionState): boolean {
-  if (node.type === NT.REDIRECTED_STATEMENT || node.type === NT.NEGATED_COMMAND) {
-    const body = node.namedChildren[0]
-    return body !== undefined && staysShell(body, session)
+  if (node.type === NT.REDIRECTED_STATEMENT) {
+    const [body] = getRedirects(node)
+    return body !== null && staysShell(body, session)
   }
-  if (node.type === NT.PIPELINE)
-    return getPipelineStages(node).commands.some((stage) => staysShell(stage, session))
-  if (node.type !== NT.SUBSHELL) return !forks(node, session)
-  let last = node
-  while (last.type === NT.SUBSHELL || last.type === NT.LIST) {
-    const inner = last.namedChildren.filter((c) => c.type !== NT.COMMENT).at(-1)
-    if (inner === undefined) return true
-    last = inner
+  if (node.type !== NT.NEGATED_COMMAND && node.type !== NT.PIPELINE)
+    return node.type === NT.SUBSHELL || !forks(node, session)
+  const lasts =
+    node.type === NT.PIPELINE ? getPipelineStages(node).commands : node.namedChildren.slice(0, 1)
+  return lasts.some((stage) => {
+    let last = stage.type === NT.REDIRECTED_STATEMENT ? (getRedirects(stage)[0] ?? stage) : stage
+    while (last.type === NT.SUBSHELL || last.type === NT.LIST) {
+      const inner = statements(last).at(-1)
+      if (inner === undefined) break
+      last = inner
+    }
+    return last.type === NT.SUBSHELL || !forks(last, session)
+  })
+}
+
+/**
+ * Whether bash runs a program or a subshell in the place of the subshell it
+ * ends, which is no shell from then on: the only command of a subshell, or the
+ * last of several when it is a program with no redirect and the subshell has no
+ * trap to run after it. Mirrors Python's in_place.
+ *
+ * @param command the command, under any redirects, as its subshell starts it.
+ * @param session the subshell.
+ */
+export function inPlace(command: TSNodeLike, session: SessionState): boolean {
+  if (!forks(command, session)) return false
+  const under = command.parent?.type === NT.REDIRECTED_STATEMENT ? command.parent : null
+  let last = under ?? command
+  let listed = false
+  while (last.parent?.type === NT.LIST) {
+    if (statements(last.parent).at(-1)?.id !== last.id) return false
+    last = last.parent
+    listed = true
   }
-  return staysShell(last, session)
+  if (last.parent?.type !== NT.SUBSHELL) return false
+  const commands = statements(last.parent)
+  if (commands.at(-1)?.id !== last.id || (listed && commands.length > 1)) return false
+  if (commands.length === 1 && !listed) return true
+  return (
+    command.type === NT.COMMAND &&
+    under === null &&
+    !command.namedChildren.some((child) => REDIRECT_NODE_TYPES.has(child.type)) &&
+    !trapsItsEnd(session)
+  )
 }
 
 /**
@@ -466,6 +532,12 @@ export async function runProgram(
   sink: JobConsole | null = null,
 ): Promise<RedirectResult> {
   currentCaller().process?.programSignaled(null)
+  const command = context.session.holds.length > 0 ? statementCommand(node) : null
+  if (command !== null && inPlace(command, context.session)) {
+    context.frame.ending = command.id ?? null
+    context.session.kept = []
+    settleHolds(context.session)
+  }
   armSignals(context.session, context.frame.shell)
   const shell = context.frame.shell
   if (shell === null || !forked(node, context.session)) return run()
@@ -717,7 +789,7 @@ export async function handleBackground(
   const piped = backgroundPipeline(left)
   const oneCommand = command !== null && command.type === NT.COMMAND
   const ends = oneCommand && !forks(command, session)
-  const inPlace = (oneCommand && !ends) || (command !== null && command.type === NT.SUBSHELL)
+  const whole = (oneCommand && !ends) || (command !== null && command.type === NT.SUBSHELL)
   const heldInputs = holdInputs(bgSession.openInputs())
   session.holdSubstitutions(bgSession)
   const dropHolds = async (): Promise<void> => {
@@ -776,10 +848,19 @@ export async function handleBackground(
   const stopped = AbortSignal.any([killed, expiry.signal])
   childEvaluation.frame.abortSignal = stopped
   const cmdStrInner = left.text
+  if (!staysShell(left, session)) bgSession.kept = []
+  const waits = session.jobWaits
+  const streams: [Held, Channel | OwnedStream][] = []
+  if (waits !== null) {
+    streams.push(...jobStreams(left, session))
+    for (const kept of bgSession.kept) streams.push([heldKey(kept), kept])
+  }
   let entered = false
   const runBg = async (job: JobHandle): Promise<[IOResult, ExecutionNode]> => {
     entered = true
-    childEvaluation.frame.shell = inPlace ? null : job.process
+    if (waits !== null)
+      bgSession.holds.push(...captureHold(waits, output, streams, () => job.console.waitFinished()))
+    childEvaluation.frame.shell = whole ? null : job.process
     if (job.process !== null) job.process.pipeline = piped
     // What the job writes stays in its console and goes where its shell
     // writes as it is written: the terminal, or the substitution or pipe
@@ -977,19 +1058,6 @@ export async function handleBackground(
   if (lastStage !== undefined && lastCommand !== undefined && onAMachine(lastCommand, context))
     await lastStage.placed(RUN_START_WAIT_SECONDS)
   session.lastBgJobId = job.lastPid
-  if (!staysShell(left, session)) bgSession.kept = []
-  if (session.jobWaits !== null)
-    bgSession.holds.push(
-      ...captureHold(
-        session.jobWaits,
-        output,
-        [
-          ...jobStreams(left, session).values(),
-          ...bgSession.kept.map((kept): [Held, OwnedStream] => [heldKey(kept), kept]),
-        ],
-        () => job.console.waitFinished(),
-      ),
-    )
   // The job runs first, up to its first wait, as a forked child runs before
   // its shell goes on: what it writes on the way is there for what the line
   // runs next, a subshell, a substitution or the next line.

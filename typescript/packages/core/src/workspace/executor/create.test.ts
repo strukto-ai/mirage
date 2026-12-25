@@ -388,17 +388,58 @@ it('goes on into its file with a job that outlives the statement', async () => {
   expect(landed).toEqual(['statement\none\n', 'two\n'])
 })
 
+it('waits for a commit under way as it keeps what was written', async () => {
+  // A command stopped as an op of the line commits its file (`{ echo a; wc -l
+  // < f; } > f`) no longer waits for it; the statement it leaves does. Mirrors
+  // python's test_a_cancel_waits_for_what_a_commit_has_taken.
+  const landed: string[] = []
+  let entered = (): void => undefined
+  let go = (): void => undefined
+  const writing = new Promise<void>((resolve) => (entered = resolve))
+  const gate = new Promise<void>((resolve) => (go = resolve))
+  const dispatch: DispatchFn = async (op, _path, args) => {
+    if (op === 'append') {
+      entered()
+      await gate
+      landed.push(new TextDecoder().decode(await materialize((args as [ByteSource])[0])))
+    }
+    return [null, new IOResult()]
+  }
+  const file = new FileDescription(SCOPE, true)
+  const files = new FileWriters(dispatch, new SessionState({ sessionId: 't' }))
+  files.open(file)
+  await files.write(file, new TextEncoder().encode('taken\n'))
+  const held = files.hold(file)
+  await writing
+  const kept = files.keep().then(() => [...landed])
+  go()
+  expect(await kept).toEqual(['taken\n'])
+  await held
+})
+
 // Mirage's own words, for a mount that is full: what a redirect onto the file
-// says.
-it('fails the statement when a file an exec opened takes no more', async () => {
+// says. The descriptor stays where the store stopped, so what fits still lands.
+it.each([
+  ['exec 3>&1 > f; head -c 200 /dev/zero; echo rc=$? >&3; echo on >&3', 'rc=1\non\n'],
+  [
+    'exec 3> f; head -c 200 /dev/zero >&3; echo rc=$?; echo on >&3; echo rc=$?; cat f',
+    'rc=1\nrc=0\non\n',
+  ],
+  [
+    'exec 3> f; echo a >&3; head -c 200 /dev/zero >&3; echo rc=$?; echo on >&3; cat f',
+    'rc=1\na\non\n',
+  ],
+  [
+    'exec 3>> f; echo a >&3; head -c 200 /dev/zero >&3; echo rc=$?; echo on >&3; cat f',
+    'rc=1\na\non\n',
+  ],
+  ['exec 3<> f; head -c 200 /dev/zero >&3; echo rc=$?; echo on >&3; cat f', 'rc=1\non\n'],
+])('fails the statement alone when a file takes no more: %s', async (line, said) => {
   const ws = new Workspace({ '/data': new RAMVFS({ capacity: 100 }) }, { mode: MountMode.WRITE })
   try {
     await ws.shell('cd /data')
-    const io = await ws.shell('exec 3>&1 > f; seq 100; echo rc=$? >&3; echo on >&3')
-    expect([io.stdoutText, io.stderrText]).toEqual([
-      'rc=1\non\n',
-      'bash: line 1: f: Disk quota exceeded\n',
-    ])
+    const io = await ws.shell(line)
+    expect([io.stdoutText, io.stderrText]).toEqual([said, 'bash: line 1: f: Disk quota exceeded\n'])
   } finally {
     await ws.close()
   }

@@ -806,6 +806,40 @@ async def test_the_record_keeps_streamed_and_returned_stderr(line):
     assert any(said in results for results in seen.results)
 
 
+class WarnsThenGoesOn(ProcessProbe):
+    async def run_process(
+        self, engine, paths, texts, ctx, output, errors
+    ) -> RunResult:
+        await errors(b"warning\n")
+        while True:
+            await output(b"y\n")
+
+
+# So does the record of one its reader stopped, early or before its first
+# write.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "warn-tool | head -n 1",
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; "
+        "trap - PIPE; warn-tool; } | true",
+    ],
+)
+async def test_the_record_keeps_the_stderr_of_a_program_its_reader_stopped(
+    line,
+):
+    seen = SeesResults()
+    async with workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[WarnsThenGoesOn()],
+        policies=[seen],
+    ) as ws:
+        await ws.shell(line)
+    assert '"stderr": "warning\\n"' in seen.results[0]
+
+
 class EndlessProbe(ProcessProbe):
     async def run_process(
         self, engine, paths, texts, ctx, output, errors
