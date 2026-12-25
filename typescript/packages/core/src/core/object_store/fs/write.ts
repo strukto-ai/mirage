@@ -349,7 +349,8 @@ export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
     const prefix = driver.keyPrefixOf(accessor)
     const pfx = kp.applyDir(prefix, path.mountPath)
     if (pfx === '') return
-    const keep = driver.found?.(accessor).collector()
+    const found = driver.found?.(accessor)
+    const keep = found?.collector()
     // A slashed name was looked up as a folder alone: a file of the name
     // without the slash may stand beside it.
     const unproven = kp.rawPathOf(path).endsWith('/') ? path.mountPath : null
@@ -358,10 +359,13 @@ export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
       // `-p` on a directory that holds its marker leaves the marker as it
       // is: a rewrite replaces its metadata and, in a versioned bucket, adds
       // a version. A directory only a key below implies still gets one.
-      if (row !== null && (await driver.head(conn, pfx)) !== null) return
+      const marked = row !== null && (await driver.head(conn, pfx)) !== null
       for (const dir of made.reverse()) {
-        await driver.put(conn, kp.applyDir(prefix, dir), new Uint8Array(0))
-        if (dir !== unproven) keep?.(stripSlash(dir), true)
+        if (!marked) {
+          await driver.put(conn, kp.applyDir(prefix, dir), new Uint8Array(0))
+          if (dir !== unproven) keep?.(stripSlash(dir), true)
+        }
+        found?.made(stripSlash(dir))
       }
     } finally {
       await close()

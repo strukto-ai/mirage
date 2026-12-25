@@ -980,6 +980,10 @@ class NamingSQLiteVFS extends PatternSQLiteVFS {
   }
 }
 
+class CachingSQLiteVFS extends NamingSQLiteVFS {
+  override readonly cachesReads = true
+}
+
 it.each([
   ['grep -rl', ''],
   ['rg -l', ''],
@@ -999,6 +1003,29 @@ it.each([
   expect(err).toContain('/db: stopped after 3 files (search_limit)')
   expect(code).toBe(2)
   expect(new Set(db.reads).size).toBeLessThanOrEqual(4)
+})
+
+it.each([
+  ['grep -rl', 'other\n', 'b'],
+  ['rg -l', 'other\n', 'b'],
+  ['grep -rl', 'needle\n', 'a'],
+  ['rg -l', 'needle\n', 'a'],
+])('%s counts a cached file of %j only where the index names it', async (name, body, listed) => {
+  const db = new CachingSQLiteVFS({ a: body, b: 'needle\n' })
+  db.searchLimit = 1
+  const workspace = new Workspace({ '/db': db }, { cache: {} })
+  try {
+    await workspace.shell('cat /db/a')
+    const result = await workspace.shell(`${name} needle /db`)
+    expect(result.stdoutText).toBe(`/db/${listed}\n`)
+    expect([result.stderrText.includes('search_limit'), result.exitCode]).toEqual(
+      listed === 'a' ? [true, 2] : [false, 0],
+    )
+    expect(db.reads.filter((path) => path === 'a')).toHaveLength(1)
+  } finally {
+    await workspace.close()
+    db.db.close()
+  }
 })
 
 describe('grouped ignore rules', () => {

@@ -120,7 +120,7 @@ import { type SessionState } from '../session/session.ts'
 import { type StatusWriter, ExecutionNode } from '../types.ts'
 import { failureResult, isControlFlowError, placementRefused } from './failure.ts'
 import { ended, isUnwinding } from '../executor/control.ts'
-import { pump, startShell } from '../executor/background.ts'
+import { startShell } from '../executor/background.ts'
 import { finishShell, inheritTraps } from '../executor/traps.ts'
 import { expandingAliases } from '../executor/builtins/alias/index.ts'
 import type { ResolvedSource } from '../../secrets/types.ts'
@@ -395,8 +395,8 @@ async function runLine(
   frame.session = targetSession
   // Whole-invocation policies must approve the result before bytes escape.
   if (await env.registry.policies.wantsFor('postExecute', targetSession.sessionId)) {
-    options = { ...options }
-    delete options.sink
+    const { sink, ...rest } = options
+    options = sink instanceof Capture ? { tty: sink.aside(), ...rest } : rest
   }
   const lineHandle =
     options.lineHandle ??
@@ -651,53 +651,55 @@ function recurse(
             innerContext = childContext(innerContext, opts.records)
           }
           // The file is the substitution's value, never what the line
-          // shows: the read runs with no sink, the line's terminal least
-          // of all.
-          const [stdout, io] = await runCommandTree(
-            withOpts(
-              {
-                ...deps(),
-                parser: substitutionParser,
-                ...(innerSignal !== undefined ? { signal: innerSignal } : {}),
-                ...(opts.lineHandle !== undefined ? { lineHandle: opts.lineHandle } : {}),
-              },
-              {
-                handed: innerOpts.handed ?? handed,
-                ...(jobs === undefined ? {} : { jobTable: jobs }),
-              },
-            ),
-            substitutionTree,
-            innerContext,
-            null,
-            true,
-            null,
-            (await env.registry.policies.wantsFor('postExecute', session.sessionId))
-              ? env.router.context(
-                  cmd,
-                  session,
-                  await lineJudgments(
-                    substitutionTree as unknown as TSNodeLike,
+          // shows: the read writes to its capture alone.
+          const capture = new Capture(opts.limit ?? null)
+          let io: IOResult
+          try {
+            const [stdout, ran] = await runCommandTree(
+              withOpts(
+                {
+                  ...deps(),
+                  parser: substitutionParser,
+                  ...(innerSignal !== undefined ? { signal: innerSignal } : {}),
+                  ...(opts.lineHandle !== undefined ? { lineHandle: opts.lineHandle } : {}),
+                },
+                {
+                  handed: innerOpts.handed ?? handed,
+                  sink: capture,
+                  ...(jobs === undefined ? {} : { jobTable: jobs }),
+                },
+              ),
+              substitutionTree,
+              innerContext,
+              null,
+              true,
+              null,
+              (await env.registry.policies.wantsFor('postExecute', session.sessionId))
+                ? env.router.context(
+                    cmd,
                     session,
-                    env.registry,
-                    env.namespace,
-                    innerOpts.handed ?? handed,
-                    (source) => substitutionParser.parse(source) as unknown as TSNodeLike,
-                  ),
-                )
-              : null,
-            opts.read ?? null,
-          )
-          io.stdout = stdout
-          if (opts.limit !== undefined && opts.limit !== null) {
-            const capture = new Capture(opts.limit)
-            try {
-              await pump(capture, Channel.STDOUT, stdout)
-            } catch (err) {
-              if (!capture.over) throw err
-              await capture.emit(Channel.STDERR, await io.materializeStderr())
-            }
-            io.stdout = captured(capture)[0]
+                    await lineJudgments(
+                      substitutionTree as unknown as TSNodeLike,
+                      session,
+                      env.registry,
+                      env.namespace,
+                      innerOpts.handed ?? handed,
+                      (source) => substitutionParser.parse(source) as unknown as TSNodeLike,
+                    ),
+                  )
+                : null,
+              opts.read ?? null,
+            )
+            await capture.emit(Channel.STDOUT, await materialize(stdout))
+            await capture.emit(Channel.STDERR, await ran.materializeStderr())
+            io = ran
+          } catch (err) {
+            if (!capture.over) throw err
+            io = new IOResult({ exitCode: SIGPIPE_STATUS })
           }
+          const [out, said] = captured(capture)
+          io.stdout = out.byteLength > 0 ? out : null
+          io.stderr = said.byteLength > 0 ? said : null
           recordStatus(session, io.exitCode, true)
           if (io.decision !== null) nested.latest = io.decision
           return io

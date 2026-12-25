@@ -414,11 +414,8 @@ def make_mkdir(driver: ObjectStoreDriver[A, C]) -> MkdirFn[A]:
                 made.append(up)
         prefix = driver.key_prefix_of(accessor)
         pfx = kp.apply_dir(prefix, path_spec.mount_path)
-        keep = (
-            None
-            if driver.found is None
-            else driver.found(accessor).collector()
-        )
+        found = None if driver.found is None else driver.found(accessor)
+        keep = None if found is None else found.collector()
         # A slashed name was looked up as a folder alone: a file of the name
         # without the slash may stand beside it.
         unproven = (
@@ -428,18 +425,20 @@ def make_mkdir(driver: ObjectStoreDriver[A, C]) -> MkdirFn[A]:
         )
         if pfx:
             async with driver.connect(accessor) as conn:
-                if (
+                # `-p` on a directory that holds its marker leaves the
+                # marker as it is: a rewrite replaces its metadata and,
+                # in a versioned bucket, adds a version. A directory
+                # only a key below implies still gets one.
+                marked = (
                     row is not None
                     and await driver.head(conn, pfx) is not None
-                ):
-                    # `-p` on a directory that holds its marker leaves the
-                    # marker as it is: a rewrite replaces its metadata and,
-                    # in a versioned bucket, adds a version. A directory
-                    # only a key below implies still gets one.
-                    return
+                )
                 for path in reversed(made):
-                    await driver.put(conn, kp.apply_dir(prefix, path), b"")
-                    if keep is not None and path != unproven:
-                        keep(path.strip("/"), True)
+                    if not marked:
+                        await driver.put(conn, kp.apply_dir(prefix, path), b"")
+                        if keep is not None and path != unproven:
+                            keep(path.strip("/"), True)
+                    if found is not None:
+                        found.made(path.strip("/"))
 
     return mkdir

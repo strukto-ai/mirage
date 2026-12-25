@@ -128,6 +128,7 @@ export async function runCommandTree(
           stdin,
           null,
           true,
+          deps.sink,
         ),
       )
     }

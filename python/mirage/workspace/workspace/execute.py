@@ -88,7 +88,7 @@ from mirage.utils.clock import run_with_system_clock
 from mirage.workspace.abort import line_status_writer
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.evaluation import EvaluationContext, child_context
-from mirage.workspace.executor.background import pump, start_shell
+from mirage.workspace.executor.background import start_shell
 from mirage.workspace.executor.builtins.alias import expanding_aliases
 from mirage.workspace.executor.control import Unwinding, ended
 from mirage.workspace.executor.deps import ExecuteNodeDeps
@@ -330,6 +330,7 @@ async def recurse(
                 context.frame.runs_on_machine = partial(
                     runs_on_machine, ws.registry
                 )
+                capture = Capture(limit)
                 deps = ExecuteNodeDeps(
                     ws.dispatch,
                     ws.registry,
@@ -343,43 +344,40 @@ async def recurse(
                         job_table=jobs,
                     ),
                     cancel=cancel,
+                    sink=capture,
                     handed=inner,
                     line_handle=line_handle,
                 )
-                io, _ = await run_command_tree(
-                    deps,
-                    tree,
-                    context,
-                    None,
-                    command_substitution=True,
-                    read=read,
-                    route=ws.router.context(
-                        cmd,
-                        session,
-                        await line_judgments(
-                            tree,
+                try:
+                    io, _ = await run_command_tree(
+                        deps,
+                        tree,
+                        context,
+                        None,
+                        command_substitution=True,
+                        read=read,
+                        route=ws.router.context(
+                            cmd,
                             session,
-                            ws.registry,
-                            ws.namespace,
-                            inner if inner is not None else HandOff(),
-                        ),
-                    )
-                    if await ws.registry.policies.wants_for(
-                        "post_execute", session.session_id
-                    )
-                    else None,
-                )
-                if limit is not None:
-                    capture = Capture(limit)
-                    try:
-                        await pump(capture, Channel.STDOUT, io.stdout)
-                    except PipeClosed:
-                        if not capture.over:
-                            raise
-                        await capture.emit(
-                            Channel.STDERR, await io.materialize_stderr()
+                            await line_judgments(
+                                tree,
+                                session,
+                                ws.registry,
+                                ws.namespace,
+                                inner if inner is not None else HandOff(),
+                            ),
                         )
-                    io.stdout, _ = _captured(capture)
+                        if await ws.registry.policies.wants_for(
+                            "post_execute", session.session_id
+                        )
+                        else None,
+                    )
+                except PipeClosed:
+                    if not capture.over:
+                        raise
+                    io = IOResult(exit_code=SIGPIPE_STATUS)
+                out, err = _captured(capture)
+                io.stdout, io.stderr = out or None, err or None
                 record_status(session, io.exit_code, transparent=True)
                 if io.decision is not None:
                     nested.latest = io.decision
@@ -691,6 +689,8 @@ async def execute_line(
     await line_handle.start()
     # Whole-invocation policies must approve the result before bytes escape.
     if await ws.registry.policies.wants_for("post_execute", session_id):
+        if tty is None and isinstance(sink, Capture):
+            tty = sink.aside()
         sink = None
     run_line = partial(
         run_prepared_line,

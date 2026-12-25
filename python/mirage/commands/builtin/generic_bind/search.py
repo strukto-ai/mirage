@@ -1464,6 +1464,7 @@ async def ruled_out(
     read_ahead: bool = False,
     left: Callable[[str], int | None] | None = None,
     settled: dict[str, FolderSearch] | None = None,
+    hits: set[str] | None = None,
 ) -> Callable[[PathSpec], Awaitable[bool]] | None:
     """A test for the walked files a search for ``terms`` cannot match,
     by the search of the mount serving each of ``dirs``; None when one of
@@ -1500,6 +1501,8 @@ async def ruled_out(
             walk may read (``CappedReads.left``).
         settled (dict[str, FolderSearch] | None): takes each directory whose
             search fails as refused (``_containing_hits``); None raises.
+        hits (set[str] | None): takes the files the search names, each as its
+            key below the mount in lower case.
     """
     vfs = ctx.vfs
     if not dirs or vfs is None:
@@ -1525,6 +1528,8 @@ async def ruled_out(
     )
     if found is None:
         return None
+    if hits is not None:
+        hits.update(found)
     links = links_of(ctx)
     asked = (
         {view.root_of(path) for path in scopes} if crossing and view else set()
@@ -2702,6 +2707,7 @@ async def search_inputs(
             for d in scopes
             if d.virtual not in batches and d.virtual not in settled
         ]
+        hits: set[str] = set()
         misses = (
             await ruled_out(
                 files,
@@ -2712,6 +2718,7 @@ async def search_inputs(
                 read_ahead=reads_all,
                 left=capped.left,
                 settled=settled,
+                hits=hits,
             )
             if narrows and fallback is not None
             else None
@@ -2882,8 +2889,10 @@ async def search_inputs(
                 return None
             if misses is not None and await misses(path):
                 return b""
-            # A file the index covers and does not rule out is one it names.
-            indexed = misses is not None and covers(path)
+            # A cached file the index does not name is the walk's to count.
+            indexed = covers(path) and (
+                mount_key(path.virtual, home).lower() in hits
+            )
             if not lines or fallback is None or await files.is_warm(path):
                 return capped.indexed(path) if indexed else None
             charge(path, None, indexed=indexed)

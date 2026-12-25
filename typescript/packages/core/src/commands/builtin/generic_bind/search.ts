@@ -1122,7 +1122,8 @@ async function blindRefusals(
  * also tells its files which of the files it lists the walk reads
  * (`readsEvery`), so the files the search leaves in are read ahead together.
  * With `settled`, a directory whose search fails is refused there
- * (`containingHits`). Mirrors Python's `ruled_out`.
+ * (`containingHits`). `hits` takes the files the search names, each as its key
+ * below the mount in lower case. Mirrors Python's `ruled_out`.
  */
 export async function ruledOut(
   files: CommandFiles,
@@ -1133,6 +1134,7 @@ export async function ruledOut(
   readAhead = false,
   settled: Map<string, FolderSearch> | null = null,
   left: ((path: string) => number | null) | null = null,
+  hits: Set<string> | null = null,
 ): Promise<((path: PathSpec) => Promise<boolean>) | null> {
   const [first] = dirs
   const vfs = ctx.vfs
@@ -1154,6 +1156,7 @@ export async function ruledOut(
     settled,
   )
   if (found === null) return null
+  if (hits !== null) for (const key of found) hits.add(key)
   const links = linksOf(ctx)
   const reader = crossing ? readerOf(vfs) : null
   const asked = new Set(crossing ? [...scopes.keys()].map((path) => view?.rootOf(path)) : [])
@@ -2058,9 +2061,10 @@ async function searchInputs(
       )
 
     const missedScopes = scopes.filter((d) => !batches.has(d.virtual) && !settled.has(d.virtual))
+    const hits = new Set<string>()
     const misses =
       narrows && fallback !== null
-        ? await ruledOut(files, ctx, missedScopes, named, fallback, readsAll, settled, left)
+        ? await ruledOut(files, ctx, missedScopes, named, fallback, readsAll, settled, left, hits)
         : null
 
     if (
@@ -2197,8 +2201,8 @@ async function searchInputs(
         return null
       }
       if (misses !== null && (await misses(path))) return new Uint8Array(0)
-      // A file the index covers and does not rule out is one it names.
-      const indexed = misses !== null && covers(path)
+      // A cached file the index does not name is the walk's to count.
+      const indexed = covers(path) && hits.has(mountKey(path.virtual, home).toLowerCase())
       if (!lines || fallback === null || (await files.isWarm(path)))
         return indexed ? indexedRead(path) : null
       charge(path, null, indexed)

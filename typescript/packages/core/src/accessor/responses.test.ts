@@ -14,6 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commandScope } from '../cache/index/scope.ts'
+import { MemoryBudget, runWithMemory } from '../io/memory.ts'
 import { bindCaller, currentCaller } from '../context/session_context.ts'
 import { FileChangeKind, ReadPolicy } from '../types.ts'
 import { CommandAnswers, FoundPaths, ListingBodies, ResponseCache } from './responses.ts'
@@ -224,6 +225,27 @@ function governed(): CommandAnswers {
 describe('CommandAnswers', () => {
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it.each([
+    [1 << 20, 10],
+    [8000, 2],
+    [0, 0],
+  ])('keeps a share of the memory left: of %d bytes, %d answers', async (limit, kept) => {
+    const asked: number[] = []
+    const answers = governed()
+    const numbers = [...Array(10).keys()]
+    await commandScope(() =>
+      runWithMemory(new MemoryBudget(limit, () => 0), async () => {
+        for (const number of [...numbers, ...numbers.reverse()]) {
+          await answers.ask([number], () => {
+            asked.push(number)
+            return Promise.resolve('1'.repeat(1000))
+          })
+        }
+      }),
+    )
+    expect(asked).toHaveLength(20 - kept)
   })
 
   it('asks its service each question once for a command', async () => {
@@ -475,6 +497,20 @@ describe('FoundPaths', () => {
         null,
         false,
       ])
+      return Promise.resolve()
+    })
+  })
+
+  it('has a file written end what was known of its own path', async () => {
+    const found = foundPaths()
+    await commandScope(() => {
+      for (const folder of ['a', 'a/b']) found.collector()(folder, true)
+      // A folder made and a file written are reported alike.
+      found.made('a/b')
+      found.changed('a/b', FileChangeKind.CREATE)
+      expect(['a', 'a/b'].map((path) => found.folder(path))).toEqual([true, true])
+      found.changed('a/b', FileChangeKind.CREATE)
+      expect(['a', 'a/b'].map((path) => found.folder(path))).toEqual([true, false])
       return Promise.resolve()
     })
   })
