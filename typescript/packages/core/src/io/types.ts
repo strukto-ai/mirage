@@ -477,6 +477,15 @@ export class IOResult {
     this.said = [piece, this.said]
   }
 
+  /**
+   * `addStderr` for a result whose stderr may still be a stream, which is read
+   * first. Mirrors Python's append_stderr.
+   */
+  async appendStderr(piece: Uint8Array): Promise<void> {
+    if (this.stderrPieces === null) await this.materializeStderr()
+    this.addStderr(piece)
+  }
+
   async merge(other: IOResult): Promise<IOResult> {
     // Fully consume stderr from both sides so it's never lost; what the left
     // side said is linked on, not copied.

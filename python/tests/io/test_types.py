@@ -181,6 +181,18 @@ async def test_ioresult_merges_keep_each_sides_stderr_its_own():
     assert left.stderr == before + b"left\n"
 
 
+@pytest.mark.asyncio
+async def test_append_stderr_reads_a_stream_first():
+    io = IOResult(stderr=_async_source(b"one\n"))
+    await io.append_stderr(b"two\n")
+    assert io.stderr == b"one\ntwo\n"
+    # A reader that keeps errors among the output takes it as it comes.
+    io.stderr_pieces = []
+    await io.append_stderr(b"three\n")
+    assert io.stderr_pieces == [b"three\n"]
+    assert io.stderr == b"one\ntwo\n"
+
+
 def test_stdout_str_materializes_async_iterator():
     async def _run():
         io = IOResult(stdout=_async_source(b"hel", b"lo"))

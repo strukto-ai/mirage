@@ -236,6 +236,36 @@ it.each([
     '',
     0,
   ],
+  [
+    "export LC_ALL=C.UTF-8; printf 'caf\\351 foo\\nfoo\\n' > f; printf 'foo\\n' > t; cp f t m; grep foo f m/t nope t m/f 2>&1; echo rc=$?",
+    'f:foo\ngrep: f: binary file matches\nm/t:foo\ngrep: nope: No such file or directory\nt:foo\nm/f:foo\ngrep: m/f: binary file matches\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    "export LC_ALL=C.UTF-8; printf 'caf\\351 foo\\nfoo\\n' > f; printf 'foo\\n' > t; mkdir m/d; cp f m/d; grep -r foo t m/d nope t 2>&1; echo rc=$?",
+    't:foo\nm/d/f:foo\ngrep: m/d/f: binary file matches\ngrep: nope: No such file or directory\nt:foo\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; cp a m/b; grep foo a m nope m/b 2>&1; echo rc=$?",
+    'a:foo\ngrep: m: Is a directory\ngrep: nope: No such file or directory\nm/b:foo\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'bar\\n' > m/b; grep -E '*foo' m/b a; echo rc=$?; grep -u foo m/b a; echo rc=$?; grep -E '*foo' m/b b; echo rc=$?",
+    'a:foo\nrc=0\na:foo\nrc=0\nrc=2\n',
+    'grep: warning: * at start of expression\ngrep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: warning: * at start of expression\ngrep: b: No such file or directory\n',
+    0,
+  ],
+  [
+    "mkdir d; printf 'bar\\n' > d/b; ln -s ../d d/up; printf 'foo\\n' > m/a; grep -R foo d m/a; echo rc=$?; grep -R zzz d m/a; echo rc=$?",
+    'm/a:foo\nrc=0\nrc=1\n',
+    'grep: d/up: warning: recursive directory loop\ngrep: d/up: warning: recursive directory loop\n',
+    0,
+  ],
 ])('answers %s across mounts as GNU grep does', async (line, stdout, stderr, status) => {
   const ws = new Workspace(
     { '/data': new RAMVFS(), '/data/m': new RAMVFS() },

@@ -34,7 +34,6 @@ import { encodeText } from '../../../shell/bytes.ts'
 import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
 import type { PathSpec, Producer } from '../../../types.ts'
 import { ABORT_JOIN_MS, runCancellable, stopSignal } from '../../../utils/abort.ts'
-import { concat } from '../../../utils/bytes.ts'
 import { readerOf, type Files } from '../../files.ts'
 import { CANNOT_EXECUTE_STATUS } from '../../../shell/constants.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -184,8 +183,7 @@ export function closedStdin(
   const own = new UnreadableInput(true)
   const closing = async (io: IOResult): Promise<void> => {
     if (!own.read) return
-    if (io.stderrPieces !== null) io.addStderr(line)
-    else io.stderr = concat([await io.materializeStderr(), line])
+    await io.appendStderr(line)
     if (io.exitCode === 0) io.exitCode = 1
   }
   return [own, closing]
@@ -386,7 +384,7 @@ export async function* framed(
       }
       const [printed, stderr, exitCode] = voice.fail(err)
       if (printed !== null) yield* chunks(printed)
-      io.stderr = concat([await io.materializeStderr(), stderr])
+      await io.appendStderr(stderr)
       io.exitCode = exitCode
       io.output?.finish()
     }

@@ -96,10 +96,7 @@ export async function* operandOutput(
     yield* chunks(out ?? new Uint8Array(), signal)
   } catch (err) {
     if (!isFsError(err)) throw err
-    io.stderr = concatBytes([
-      await materialize(io.stderr),
-      encodeText(fsErrorLine(cmdName, scope, err)),
-    ])
+    await io.appendStderr(encodeText(fsErrorLine(cmdName, scope, err)))
     // The command's own code for a failed read, not the catch-all: a lazy
     // operand that fails here is the same failure the single-mount run
     // reports eagerly, and it must answer the same number.

@@ -162,7 +162,7 @@ async function* boundedStream(
   }
   if (!cut) return
   const prefix = command === '' ? new Uint8Array() : ENC.encode(`${command}: `)
-  io.stderr = concat([await materialize(io.stderr), prefix, buildNotice(limit)])
+  await io.appendStderr(concat([prefix, buildNotice(limit)]))
   if (limit.onExceed === OnExceed.ERROR) io.exitCode = 1
   else if (io.limitExitCode !== null) io.exitCode = io.limitExitCode
 }
@@ -176,7 +176,7 @@ async function* errorStream(
   const outcome = new IOResult()
   const data = await materialize(boundedStream(src, outcome, limit, command))
   if (outcome.stderr !== null) {
-    io.stderr = concat([await materialize(io.stderr), await materialize(outcome.stderr)])
+    await io.appendStderr(await materialize(outcome.stderr))
   }
   if (outcome.exitCode !== 0) io.exitCode = outcome.exitCode
   else if (data.byteLength > 0) yield data

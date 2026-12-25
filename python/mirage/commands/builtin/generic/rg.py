@@ -708,11 +708,11 @@ async def maps_ahead(
     named: int,
     looks: AsyncIterator[_T],
     row: Callable[[_T], FileStat | OSError | None],
-) -> tuple[bool, AsyncGenerator[_T, None]]:
-    """``maps_files`` for operands still being looked up, and what is found
-    of them to take in turn. The first that is not a file settles it, so
-    nothing waits for the rest, and a store that fails on an operand ends
-    the search there, not ahead of the others.
+) -> tuple[bool, list[_T], AsyncGenerator[_T, None]]:
+    """``maps_files`` for operands still being looked up, what is found of
+    those up to the first folder, and what is found of them all to take in
+    turn. A folder settles it, so nothing waits for the rest, and a store
+    that fails on an operand ends the search there, not ahead of the others.
 
     Args:
         f (RgFlags): the parsed flags.
@@ -726,7 +726,8 @@ async def maps_ahead(
         try:
             async for look in looks:
                 found.append(look)
-                if not maps_files(f, [row(look)]):
+                known = row(look)
+                if isinstance(known, FileStat) and known.type != FileType.FILE:
                     break
         except Exception as exc:
             failure = exc
@@ -740,7 +741,8 @@ async def maps_ahead(
             yield look
 
     rows = [row(look) for look in found]
-    return maps_files(f, rows + [None] * (named - len(rows))), in_turn()
+    mapped = maps_files(f, rows + [None] * (named - len(rows)))
+    return mapped, found, in_turn()
 
 
 def filters_files(f: RgFlags) -> bool:
@@ -951,6 +953,9 @@ async def rg_generic(
                 raise UsageError(RG_NO_PATTERN)
             paths = [STDIN_OPERAND]
 
+        # A walk over several mounts hands a file it found over as the
+        # operand of a run, and the line did not name that one.
+        named = ctx.walk_root in (None, paths[0].virtual)
         mounts = mounts_of(ctx)
 
         # Named operands use the dispatcher's listing errors. Only the walk
@@ -973,6 +978,7 @@ async def rg_generic(
                 operand_readdir,
                 operand_stream,
                 stdin_origin,
+                named,
             )
             if single is not None:
                 return _owned(pat, await _noted(single, notes, f))
@@ -1101,6 +1107,7 @@ async def rg_generic(
                     None
                     if unpruned is None
                     else partial(holds_files, *unpruned),
+                    named,
                 )
             )
         )
@@ -1127,8 +1134,8 @@ def _owned(
 async def _noted(
     result: tuple[ByteSource | None, IOResult], notes: list[str], f: RgFlags
 ) -> tuple[ByteSource | None, IOResult]:
-    """A search's result with --ignore-file's notes ahead of its stderr,
-    as ripgrep prints them before it searches.
+    """A search's result with --ignore-file's notes ahead of what it
+    prints, as ripgrep says them before it searches.
 
     Args:
         result (tuple[ByteSource | None, IOResult]): the search's result.
@@ -1136,26 +1143,57 @@ async def _noted(
         f (RgFlags): the parsed flags.
     """
     out, io = result
-    if notes and not (f.no_messages or f.no_ignore_messages):
-        io.stderr = format_records(notes) + (await materialize(io.stderr))
-    return out, io
+    if not notes or f.no_messages or f.no_ignore_messages:
+        return result
+    said = format_records(notes)
+    if out is None or isinstance(out, bytes):
+        io.stderr = said + await materialize(io.stderr)
+        return out, io
+    chunks = out
+
+    async def noted() -> AsyncIterator[bytes]:
+        io.add_stderr(said)
+        try:
+            async for chunk in chunks:
+                yield chunk
+        finally:
+            await close_quietly(chunks)
+
+    return noted(), io
 
 
-def _stderr_lines(
-    f: RgFlags, notes: Sequence[str], warnings: Sequence[str]
-) -> list[str]:
-    """What a search prints on stderr: the ignore files' word unless
-    --no-ignore-messages silences it, then the warnings, nothing under
-    --no-messages.
+def _speaker(
+    f: RgFlags,
+    notes: Sequence[str],
+    warnings: Sequence[str],
+    io: IOResult,
+) -> Callable[[], None]:
+    """What says on stderr whatever a search met since it was last asked,
+    so that each message goes out ahead of the output that follows it: the
+    ignore files' word unless --no-ignore-messages silences it, then the
+    warnings, nothing under --no-messages.
 
     Args:
         f (RgFlags): the parsed flags.
-        notes (Sequence[str]): the ignore files' word.
-        warnings (Sequence[str]): what could not be read.
+        notes (Sequence[str]): the ignore files' word, as it comes.
+        warnings (Sequence[str]): what could not be read, as it comes.
+        io (IOResult): the search's result.
     """
-    if f.no_messages:
-        return []
-    return [*(() if f.no_ignore_messages else notes), *warnings]
+    noted = warned = 0
+
+    def say() -> None:
+        nonlocal noted, warned
+        if noted == len(notes) and warned == len(warnings):
+            return
+        lines = [
+            *(() if f.no_ignore_messages else notes[noted:]),
+            *warnings[warned:],
+        ]
+        noted, warned = len(notes), len(warnings)
+        if lines and not f.no_messages:
+            io.add_stderr(format_records(lines))
+
+    return say
 
 
 async def _up_to_damage(
@@ -1189,6 +1227,7 @@ async def _search_single(
     rd: Callable[[str], Awaitable[list[str]]],
     operand_stream: Callable[[PathSpec], AsyncIterator[bytes]],
     stdin: Origin,
+    named: bool,
 ) -> tuple[ByteSource | None, IOResult] | None:
     """One operand that is a file or stdin, streamed, or None for a
     directory the walk has to answer.
@@ -1201,6 +1240,7 @@ async def _search_single(
         rd (Callable): the wrapped readdir.
         operand_stream (Callable): the operand's reader, stdin's for `-`.
         stdin (Origin): what stdin is.
+        named (bool): the line named the operand, and no walk found it.
     """
     size: int | None = None
     origin = stdin
@@ -1238,7 +1278,7 @@ async def _search_single(
                 name,
                 label,
                 tally,
-                True,
+                named,
                 origin,
                 size,
             ),
@@ -1342,11 +1382,8 @@ async def _settled(
         # A read that fails once the stream is open is the searcher's to
         # report, exit 2, as ripgrep reports it for any file it searches.
         failed = True
-        io.stderr = (
-            None
-            if f.no_messages
-            else f"{open_error_line(shown, exc)}\n".encode()
-        )
+        if not f.no_messages:
+            io.add_stderr(f"{open_error_line(shown, exc)}\n".encode())
         io.exit_code = 2
     finally:
         await close_quietly(chunks)
@@ -1354,11 +1391,14 @@ async def _settled(
             # A -P search that gave up ends the file with PCRE2's error.
             failed = True
             if not f.no_messages:
-                io.stderr = f"rg: {name}: {tally.error}\n".encode()
+                io.add_stderr(f"rg: {name}: {tally.error}\n".encode())
             io.exit_code = 2
         if not failed:
-            listed = printed if f.files_without_match and not f.quiet else None
-            selected = tally.selected if listed is None else listed
+            selected = (
+                printed or tally.skipped
+                if f.files_without_match and not f.quiet
+                else tally.selected
+            )
             io.exit_code = 0 if selected and not cut else 1
             io.limit_exit_code = 0 if selected else 1
 
@@ -1543,7 +1583,7 @@ async def haystacks(
             warnings.extend(said)
         mapped = maps_files(f, [entry and entry[0] for entry in ahead])
     else:
-        mapped, turns = await maps_ahead(
+        mapped, _, turns = await maps_ahead(
             f,
             len(paths),
             glob_level(paths, looked_up, None),
@@ -1715,8 +1755,10 @@ async def _list_files(
     """
     term = b"\0" if f.null else b"\n"
     selected = False
+    say = _speaker(f, notes, warnings, io)
     try:
         async for h in found:
+            say()
             selected = True
             if f.quiet:
                 break
@@ -1724,9 +1766,7 @@ async def _list_files(
     finally:
         await close_quietly(found)
         io.exit_code = exit_code_for(selected, bool(warnings), f.quiet)
-        shown = _stderr_lines(f, notes, warnings)
-        if shown:
-            io.stderr = await materialize(io.stderr) + format_records(shown)
+        say()
 
 
 async def preprocessed(
@@ -1798,6 +1838,7 @@ async def _search_all(
     shell: ShellFn | None = None,
     notes: Sequence[str] = (),
     holds_files: Callable[[], Awaitable[bool]] | None = None,
+    named: bool = True,
 ) -> AsyncGenerator[bytes, None]:
     """Search every haystack in order and put the output together.
 
@@ -1828,6 +1869,8 @@ async def _search_all(
             the warnings with the exit status untouched.
         holds_files (Callable | None): whether the walk has a file to
             search after all, when ``found`` gave none.
+        named (bool): the line named the operands, and no wider walk found
+            them.
     """
     multi = len(paths) > 1
     lone = not multi
@@ -1840,8 +1883,10 @@ async def _search_all(
     records = json_summary(f)
     totals = Totals()
     started = time.perf_counter()
+    say = _speaker(f, notes, warnings, io)
     try:
         async for h in found:
+            say()
             searched += 1
             before = selected
             walked = h.spec is None
@@ -1902,7 +1947,7 @@ async def _search_all(
                     name,
                     label,
                     tally,
-                    not walked,
+                    named and not walked,
                     origin,
                     size,
                 )
@@ -2040,17 +2085,15 @@ async def _search_all(
         failed = bool(warnings or stopped)
         code = exit_code_for(before if cut else selected, failed, f.quiet)
         limit_code = exit_code_for(selected, failed, f.quiet)
-        shown = _stderr_lines(f, notes, warnings)
+        say()
         if implicit and searched == 0:
             # An error whatever --no-messages says, which only silences it.
             if not f.no_messages:
-                shown.append(NOTHING_SEARCHED)
+                io.add_stderr(format_records([NOTHING_SEARCHED]))
             code = limit_code = 2
         io.searched_files = searched > 0 or holds_files is not None
         io.exit_code = code
         io.limit_exit_code = limit_code
-        if shown:
-            io.stderr = await materialize(io.stderr) + format_records(shown)
 
 
 def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:

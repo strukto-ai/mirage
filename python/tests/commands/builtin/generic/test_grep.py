@@ -1053,6 +1053,84 @@ GNU_GREP_ACROSS = [
         "",
         0,
     ),
+    (
+        "export LC_ALL=C.UTF-8; "
+        "printf 'caf\\351 foo\\nfoo\\n' > f; "
+        "printf 'foo\\n' > t; "
+        "cp f t m; "
+        "grep foo f m/t nope t m/f 2>&1; "
+        "echo rc=$?",
+        "f:foo\n"
+        "grep: f: binary file matches\n"
+        "m/t:foo\n"
+        "grep: nope: No such file or directory\n"
+        "t:foo\n"
+        "m/f:foo\n"
+        "grep: m/f: binary file matches\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "export LC_ALL=C.UTF-8; "
+        "printf 'caf\\351 foo\\nfoo\\n' > f; "
+        "printf 'foo\\n' > t; "
+        "mkdir m/d; "
+        "cp f m/d; "
+        "grep -r foo t m/d nope t 2>&1; "
+        "echo rc=$?",
+        "t:foo\n"
+        "m/d/f:foo\n"
+        "grep: m/d/f: binary file matches\n"
+        "grep: nope: No such file or directory\n"
+        "t:foo\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "cp a m/b; "
+        "grep foo a m nope m/b 2>&1; "
+        "echo rc=$?",
+        "a:foo\n"
+        "grep: m: Is a directory\n"
+        "grep: nope: No such file or directory\n"
+        "m/b:foo\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "printf 'bar\\n' > m/b; "
+        "grep -E '*foo' m/b a; "
+        "echo rc=$?; "
+        "grep -u foo m/b a; "
+        "echo rc=$?; "
+        "grep -E '*foo' m/b b; "
+        "echo rc=$?",
+        "a:foo\nrc=0\na:foo\nrc=0\nrc=2\n",
+        "grep: warning: * at start of expression\n"
+        "grep: warning: --unix-byte-offsets (-u) is obsolete\n"
+        "grep: warning: * at start of expression\n"
+        "grep: b: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf 'bar\\n' > d/b; "
+        "ln -s ../d d/up; "
+        "printf 'foo\\n' > m/a; "
+        "grep -R foo d m/a; "
+        "echo rc=$?; "
+        "grep -R zzz d m/a; "
+        "echo rc=$?",
+        "m/a:foo\nrc=0\nrc=1\n",
+        "grep: d/up: warning: recursive directory loop\n"
+        "grep: d/up: warning: recursive directory loop\n",
+        0,
+    ),
 ]
 
 

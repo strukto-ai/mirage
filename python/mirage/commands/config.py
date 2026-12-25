@@ -94,8 +94,9 @@ class Context:
             directories from here down to the run's own operand are
             ones that walk came through, so their ignore files govern the
             run, and it looks for parent ignore files up to the root of
-            the mount this operand is on. None for a run that starts its
-            own walk.
+            the mount this operand is on. A file other than it is one
+            the walk found, not one the line named. None for a run that
+            starts its own walk.
         charge_walk_read (WalkCharge | None): Accounts for a delegated
             directory read, with its scope, local limit and reads so far.
     """

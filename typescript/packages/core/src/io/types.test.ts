@@ -152,6 +152,23 @@ describe('IOResult.merge', () => {
     expect(new TextDecoder().decode(left.stderr as Uint8Array)).toBe(`${before}left\n`)
   })
 
+  it('appends to a stderr stream once it is read', async () => {
+    const encoder = new TextEncoder()
+    const decode = (bytes: unknown): string => new TextDecoder().decode(bytes as Uint8Array)
+    async function* source(): AsyncGenerator<Uint8Array> {
+      await Promise.resolve()
+      yield encoder.encode('one\n')
+    }
+    const io = new IOResult({ stderr: source() })
+    await io.appendStderr(encoder.encode('two\n'))
+    expect(decode(io.stderr)).toBe('one\ntwo\n')
+    // A reader that keeps errors among the output takes it as it comes.
+    io.stderrPieces = []
+    await io.appendStderr(encoder.encode('three\n'))
+    expect(io.stderrPieces.map(decode)).toEqual(['three\n'])
+    expect(decode(io.stderr)).toBe('one\ntwo\n')
+  })
+
   it('takes exit_code from the right side by default', async () => {
     const a = new IOResult({ exitCode: 0 })
     const b = new IOResult({ exitCode: 7 })

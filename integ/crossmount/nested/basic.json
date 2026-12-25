@@ -1209,6 +1209,19 @@
       "note": "The files beside a nested mount are searched under the ignore files of every directory the walk came through, as on one tree. Below /data/rgn no mount is nested and the parent's rooted lines match an entry by its name joined to the operand, so a.txt is left out and deep/d.txt is not (ripgrep 14.1.1)."
     },
     {
+      "id": "nest_rg_skips_binary_files_beside_a_mount",
+      "seq": 950094,
+      "targets": [
+        "ram-nested"
+      ],
+      "command": "printf 'nrbin \\0\\n' > /data/nrb.bin && printf 'nrbin\\n' > /data/nrb.txt && cp /data/nrb.bin /data/nrb.txt /data/inner; rg nrbin /data | sort; rg --sort path -c nrbin /data; rg --sort path --files-without-match -g 'nrb.*' nrbin /data; echo rc=$?; rg --binary -c nrbin /data | sort; rg --sort path -l nrbin /data/nrb.bin /data; grep nrbin /data/nrb.txt /data/inner/nrb.bin /data/nrb.bin /data/inner/nrb.txt 2>&1; rm /data/nrb.* /data/inner/nrb.*",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/inner/nrb.txt:nrbin\n/data/nrb.txt:nrbin\n/data/inner/nrb.txt:1\n/data/nrb.txt:1\nrc=0\n/data/inner/nrb.bin:1\n/data/inner/nrb.txt:1\n/data/nrb.bin:1\n/data/nrb.txt:1\n/data/nrb.bin\n/data/inner/nrb.txt\n/data/nrb.txt\n/data/nrb.txt:nrbin\ngrep: /data/inner/nrb.bin: binary file matches\ngrep: /data/nrb.bin: binary file matches\n/data/inner/nrb.txt:nrbin\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "nest_mv_onto_a_child_mount_root_is_busy",
       "seq": 950500,
       "targets": [

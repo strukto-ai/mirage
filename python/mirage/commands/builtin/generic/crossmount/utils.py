@@ -156,8 +156,9 @@ async def operand_output(
             async for data in source:
                 yield data
     except FS_ERRORS as exc:
-        existing = await materialize(io.stderr)
-        io.stderr = existing + encode_text(fs_error_line(cmd_name, scope, exc))
+        await io.append_stderr(
+            encode_text(fs_error_line(cmd_name, scope, exc))
+        )
         # The command's own code for a failed read, not the catch-all: a
         # lazy operand that fails here is the same failure the single-mount
         # run reports eagerly, and it must answer the same number.

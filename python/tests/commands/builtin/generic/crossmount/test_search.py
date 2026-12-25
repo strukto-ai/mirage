@@ -38,6 +38,8 @@ from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.policy.base import Policy
 from mirage.policy.types import VfsContext
 from mirage.rs.errors import StreamRefusal
+from mirage.shell.console import Channel
+from mirage.shell.console.utils import interleaved
 from mirage.types import FileStat, FileType, Limit, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.dispatcher.reader import NamespaceReader
@@ -86,6 +88,42 @@ async def test_a_reader_that_stops_inside_a_run_keeps_what_it_reported():
     assert started == closed == ["/m1/a"]
     assert io.stderr == b"grep: /m1/c: Permission denied\n"
     assert io.exit_code == 2
+
+
+@pytest.mark.asyncio
+async def test_what_a_run_says_goes_out_among_its_output():
+    paths = (PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b"))
+
+    async def run(cmd, operands, words, bag, **_):
+        target = operands[0].virtual
+        result = IOResult()
+
+        async def out():
+            yield f"{target}/1:x\n".encode()
+            result.add_stderr(f"grep: {target}/2: gone\n".encode())
+            yield f"{target}/3:x\n".encode()
+            result.stderr = f"grep: {target}/4: gone\n".encode()
+
+        return out(), result
+
+    stream, io = await run_search(
+        SearchRequest(
+            name="grep", paths=paths, texts=("x",), flags={"recursive": True}
+        ),
+        SearchContext(
+            dispatch=_file, run_native=run, files=None, cwd="/", utf8=False
+        ),
+    )
+    assert [pair async for pair in interleaved(stream, io)] == [
+        pair
+        for target in ("/m1/a", "/m2/b")
+        for pair in (
+            (Channel.STDOUT, f"{target}/1:x\n".encode()),
+            (Channel.STDERR, f"grep: {target}/2: gone\n".encode()),
+            (Channel.STDOUT, f"{target}/3:x\n".encode()),
+            (Channel.STDERR, f"grep: {target}/4: gone\n".encode()),
+        )
+    ]
 
 
 @pytest.mark.asyncio

@@ -159,7 +159,7 @@ async def _bounded_stream(
     if not cut:
         return
     prefix = f"{command}: ".encode() if command else b""
-    io.stderr = await materialize(io.stderr) + prefix + _build_notice(limit)
+    await io.append_stderr(prefix + _build_notice(limit))
     if limit.on_exceed is OnExceed.ERROR:
         io.exit_code = 1
     elif io.limit_exit_code is not None:
@@ -205,9 +205,7 @@ async def _error_stream(
     outcome = IOResult()
     data = await materialize(_bounded_stream(src, outcome, limit, command))
     if outcome.stderr is not None:
-        io.stderr = await materialize(io.stderr) + await materialize(
-            outcome.stderr
-        )
+        await io.append_stderr(await materialize(outcome.stderr))
     if outcome.exit_code:
         io.exit_code = outcome.exit_code
     elif data:

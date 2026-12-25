@@ -1356,6 +1356,24 @@ it.each([
     'rg: nope: IO error for operation on nope: No such file or directory (os error 2)\n',
     0,
   ],
+  [
+    "printf 'foo\\n' > a; rg foo a nope 2>&1; echo rc=$?; rg foo nope a nope2 2>&1; rg -c foo a nope 2>&1; rg -q foo a nope; echo rc=$?",
+    'rg: nope: No such file or directory (os error 2)\na:foo\nrc=2\nrg: nope: No such file or directory (os error 2)\nrg: nope2: No such file or directory (os error 2)\na:foo\nrg: nope: No such file or directory (os error 2)\na:1\nrc=0\n',
+    'rg: nope: No such file or directory (os error 2)\n',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/b; rg foo d nope 2>&1; rg --files d nope 2>&1; echo rc=$?",
+    'rg: nope: No such file or directory (os error 2)\nd/b:foo\nrg: nope: No such file or directory (os error 2)\nd/b\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    "printf '[z\\n' > bad; printf 'foo\\n' > a; rg --ignore-file bad foo a 2>&1; rg --ignore-file bad foo a nope 2>&1; rg --ignore-file bad --no-ignore-messages foo a 2>&1",
+    "rg: bad: line 1: error parsing glob '[z': unclosed character class; missing ']'\nfoo\nrg: bad: line 1: error parsing glob '[z': unclosed character class; missing ']'\nrg: nope: No such file or directory (os error 2)\na:foo\nfoo\n",
+    '',
+    0,
+  ],
 ])('answers %s as ripgrep does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -1618,6 +1636,54 @@ it.each([
     0,
   ],
   ["printf 'one\\nfoo \\0\\n' > f; cp f m/f; rg -j1 -B1 foo f m/f; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    "printf 'foo \\0\\n' > n; printf 'foo\\nx \\0\\n' > p; printf 'foo\\n' > t; cp n p t m; rg --sort path foo .; rg --sort path -c foo; rg --sort path -l foo .",
+    './m/t:foo\n./t:foo\nm/t:1\nt:1\n./m/t\n./t\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo \\0\\n' > n; printf 'foo\\nx \\0\\n' > p; printf 'foo\\n' > t; cp n p t m; rg foo . | sort; rg -c foo | sort; rg -l foo . | sort",
+    './m/t:foo\n./t:foo\nm/t:1\nt:1\n./m/t\n./t\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo \\0\\n' > n; printf 'foo\\nx \\0\\n' > p; printf 'foo\\n' > t; cp n p t m; rg --sort path --files-without-match foo; echo rc=$?; rg --sort path -c --include-zero zzz; echo rc=$?; rg -v -g n zzz; echo rc=$?",
+    'rc=0\nm/t:0\nt:0\nrc=1\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo \\0\\n' > n; printf 'foo\\nx \\0\\n' > p; printf 'foo\\n' > t; cp n p t m; rg --sort path foo n . m/n; rg --sort path --binary -c foo .",
+    'n: binary file matches (found "\\0" byte around offset 4)\n./m/t:foo\n./t:foo\nm/n: binary file matches (found "\\0" byte around offset 4)\n./m/n:1\n./m/p:1\n./m/t:1\n./n:1\n./p:1\n./t:1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo \\0\\n' > n; printf 'foo\\nx \\0\\n' > p; printf 'foo\\n' > t; cp n p t m; rg -j1 --stats foo . | grep 'match\\|searched$'",
+    '2 matches\n2 matched lines\n2 files contained matches\n6 files searched\n8 bytes searched\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'bar\\n' > m/b; rg foo a m/nope m/b 2>&1; echo rc=$?; rg foo nope m a 2>&1; rg foo a nope m/nope 2>&1; rg --files m/b nope 2>&1",
+    'rg: m/nope: No such file or directory (os error 2)\na:foo\nrc=2\nrg: nope: No such file or directory (os error 2)\na:foo\nrg: nope: No such file or directory (os error 2)\nrg: m/nope: No such file or directory (os error 2)\na:foo\nrg: nope: No such file or directory (os error 2)\nm/b\n',
+    '',
+    2,
+  ],
+  [
+    "printf 'foo\\n' > a; rg foo a m/nope | head -n 1; echo ${PIPESTATUS[0]}",
+    'a:foo\n2\n',
+    'rg: m/nope: No such file or directory (os error 2)\n',
+    0,
+  ],
+  [
+    "printf '[z\\n' > bad; printf 'foo\\n' > a; rg --ignore-file bad foo a m/nope 2>&1",
+    "rg: bad: line 1: error parsing glob '[z': unclosed character class; missing ']'\nrg: m/nope: No such file or directory (os error 2)\na:foo\n",
+    '',
+    2,
+  ],
 ])('answers %s across mounts as ripgrep does', async (line, stdout, stderr, status) => {
   const ws = new Workspace(
     { '/data': new RAMVFS(), '/data/m': new RAMVFS() },

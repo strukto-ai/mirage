@@ -190,10 +190,7 @@ def closed_stdin(
     async def closing(io: IOResult) -> None:
         if not own.read:
             return
-        if io.stderr_pieces is not None:
-            io.add_stderr(line)
-        else:
-            io.stderr = await io.materialize_stderr() + line
+        await io.append_stderr(line)
         if io.exit_code == 0:
             io.exit_code = 1
 
@@ -416,7 +413,7 @@ async def framed(
             if printed is not None:
                 async for chunk in chunks(printed):
                     yield chunk
-            io.stderr = await io.materialize_stderr() + stderr
+            await io.append_stderr(stderr)
             io.exit_code = code
             if io.output is not None:
                 io.output.finish()

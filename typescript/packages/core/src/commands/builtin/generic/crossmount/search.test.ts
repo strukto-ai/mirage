@@ -28,6 +28,8 @@ import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../../vfs/types.ts'
 import { NamespaceReader } from '../../../../workspace/dispatcher/reader.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { Channel } from '../../../../shell/console/index.ts'
+import { interleaved } from '../../../../shell/console/utils.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -99,6 +101,44 @@ it('keeps what a run reported when its reader stops inside it', async () => {
   expect(io.exitCode).toBe(2)
   expect(closed).toBe(true)
   expect(started).toEqual(['/m1/a'])
+})
+
+it('sends what a run says out among its output', async () => {
+  const native: RunSingle = (_cmd, operands) => {
+    const target = operands[0]?.virtual ?? ''
+    const io = new IOResult()
+    async function* out(): AsyncGenerator<Uint8Array> {
+      await Promise.resolve()
+      yield encodeText(`${target}/1:x\n`)
+      io.addStderr(encodeText(`grep: ${target}/2: gone\n`))
+      yield encodeText(`${target}/3:x\n`)
+      io.stderr = encodeText(`grep: ${target}/4: gone\n`)
+    }
+    return Promise.resolve([out(), io])
+  }
+  const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
+  const [stream, io] = await runSearch(
+    { name: 'grep', paths, texts: ['x'], flags: { recursive: true } },
+    {
+      dispatch: file,
+      runNative: native,
+      files: undefined,
+      cwd: '/',
+      utf8: false,
+      signal: undefined,
+    },
+  )
+  const pairs: [Channel, string][] = []
+  for await (const [channel, data] of interleaved(stream as AsyncIterable<Uint8Array>, io))
+    pairs.push([channel, new TextDecoder().decode(data)])
+  expect(pairs).toEqual(
+    ['/m1/a', '/m2/b'].flatMap((target) => [
+      [Channel.STDOUT, `${target}/1:x\n`],
+      [Channel.STDERR, `grep: ${target}/2: gone\n`],
+      [Channel.STDOUT, `${target}/3:x\n`],
+      [Channel.STDERR, `grep: ${target}/4: gone\n`],
+    ]),
+  )
 })
 
 it('releases a native pull that stalls while rg buffers its footer', async () => {

@@ -55,7 +55,7 @@ import { walkErrorLine, walkHaystacks, type Haystack } from '../../rg_scan.ts'
 import { Totals, splitFooter, type RgFlags } from '../../rg_search.ts'
 import { formatTotals, openRg } from '../../rg_stream.ts'
 import { formatRecords } from '../../utils/output.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat, startsWith } from '../../../../utils/bytes.ts'
 import { stripSlash } from '../../../../utils/slash.ts'
 import { abortable, makeAbortError } from '../../../../utils/abort.ts'
 import { chunks } from '../../../../io/cooperative.ts'
@@ -64,6 +64,8 @@ import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
 import { isFsError } from '../../../../errors/fs.ts'
 import { fsErrorLine } from '../../../../errors/render.ts'
 import { byteView, encodeText } from '../../../../shell/bytes.ts'
+import { Channel } from '../../../../shell/console/index.ts'
+import { interleaved } from '../../../../shell/console/utils.ts'
 import type { Files } from '../../../../workspace/files.ts'
 
 export interface SearchRequest {
@@ -149,6 +151,32 @@ function operandStats(
     workers,
     signal,
   )
+}
+
+/**
+ * One run's output. Each message of the run is said ahead of the output that
+ * follows it. `noted` is the diagnostics every run repeats as it starts, which
+ * the search says once itself, and `say` says a message of the search's.
+ * Mirrors Python's `_in_place`.
+ */
+async function* inPlace(
+  output: AsyncGenerator<Uint8Array>,
+  run: IOResult,
+  noted: Uint8Array,
+  say: (message: Uint8Array) => void,
+): AsyncGenerator<Uint8Array> {
+  const hear = (message: Uint8Array): void => {
+    say(startsWith(message, noted) ? message.subarray(noted.length) : message)
+    noted = new Uint8Array()
+  }
+  try {
+    for await (const [channel, data] of interleaved(output, run)) {
+      if (channel === Channel.STDERR) hear(data)
+      else yield data
+    }
+  } finally {
+    if (run.stderr !== null) hear(await materialize(run.stderr))
+  }
 }
 
 export async function runSearch(
@@ -276,10 +304,14 @@ export async function runSearch(
     const visit = (index: number, virtual: string): boolean => enters(budgets[index], virtual)
     const withCharge = async (h: Haystack): Promise<OwnedScope> => {
       const scope = await plannedScope(h)
-      const budget = h.operandIndex === undefined ? undefined : budgets[h.operandIndex]
-      return listingFiles || budget === undefined
-        ? scope
-        : { ...scope, chargeWalkFile: budget.fileCharge(h.virtual) }
+      const at = h.operandIndex
+      const [operand, budget] = at === undefined ? [] : [roots[at], budgets[at]]
+      if (operand === undefined || budget === undefined) return scope
+      return {
+        ...scope,
+        walkRoot: operand.virtual,
+        ...(listingFiles ? {} : { chargeWalkFile: budget.fileCharge(h.virtual) }),
+      }
     }
     const resolver = links === undefined ? null : new LinkResolver(links, dispatch, cwd)
     const found = haystacks(
@@ -406,16 +438,29 @@ export async function runSearch(
     const asked = new Set(ahead === null ? [] : plain)
     let turns = ahead
     let mapped = rg?.mmap === true
+    const missing = new Set<number>()
     try {
       // Standard input among them rules out mapping the rest.
-      if (ahead !== null && rg !== null && plain.length === paths.length)
-        [mapped, turns] = await mapsAhead(rg, paths.length, ahead, (row) => row)
+      if (ahead !== null && rg !== null && plain.length === paths.length) {
+        const [maps, found, rest] = await mapsAhead(rg, paths.length, ahead, (row) => row)
+        mapped = maps
+        turns = rest
+        // ripgrep's parallel walker looks its paths up before it searches any,
+        // and names a missing one then.
+        for (const [at, path] of paths.entries()) {
+          const row = found[at]
+          if (!(row instanceof Error) || !runsParallel(rg)) continue
+          missing.add(at)
+          yield { path, walked: false, error: row }
+        }
+      }
       for (const [at, path] of paths.entries()) {
         if (!walks || isStdin(path)) {
           yield { path, walked: false }
           continue
         }
         const next = turns !== null && asked.has(at) ? await turns.next() : undefined
+        if (missing.has(at)) continue
         const known = next === undefined || next.done === true ? undefined : next.value
         const mounts = mountView(files)
         const budget = rg?.listFiles === true ? undefined : new WalkBudget(path, mounts ?? null)
@@ -477,7 +522,8 @@ export async function runSearch(
     const codes: number[] = []
     const limitCodes: number[] = []
     const errored: boolean[] = []
-    const said: Uint8Array[] = []
+    let noticed = notes.length
+    let spoken = 0
     const totals = new Totals()
     let printed = false
     let grouped = false
@@ -488,11 +534,22 @@ export async function runSearch(
       codes.push(code)
       limitCodes.push(limitCode ?? code)
     }
+    const say = (message: Uint8Array): void => {
+      if (message.byteLength === 0) return
+      spoken += 1
+      io.addStderr(message)
+    }
+    const notice = (): void => {
+      if (showIgnoreNotes && noticed < notes.length) say(formatRecords(notes.slice(noticed)))
+      noticed = notes.length
+    }
+    say(noted)
     try {
       for await (const scope of scopes()) {
         if (signal?.aborted === true) throw makeAbortError(signal)
+        notice()
         if (scope.warning !== undefined) {
-          if (grep?.noMessages !== true) said.push(encodeText(scope.warning))
+          if (grep?.noMessages !== true) say(encodeText(scope.warning))
           continue
         }
         if (scope.error !== undefined || scope.diagnostic !== undefined) {
@@ -510,7 +567,7 @@ export async function runSearch(
           record(2)
           const quietly = grep?.noMessages === true || rg?.noMessages === true
           errored.push(!quietly)
-          if (!quietly) said.push(encodeText(message))
+          if (!quietly) say(encodeText(message))
           continue
         }
         const local = grep === null ? labelFlags(flags) : { ...flags }
@@ -535,17 +592,23 @@ export async function runSearch(
           ...(scope.chargeWalkRead === undefined ? {} : { chargeWalkRead: scope.chargeWalkRead }),
           ...(scope.chargeWalkFile === undefined ? {} : { chargeWalkFile: scope.chargeWalkFile }),
         })
+        const before = spoken
+        // A match in a binary file opens no group, and grep prints the
+        // separator after it. A user command does not say.
+        const groups = run instanceof GrepResult ? run : null
         try {
-          let pieces: AsyncIterable<Uint8Array> = operandOutput(name, scope.path, out, run, signal)
+          let pieces: AsyncIterable<Uint8Array> = inPlace(
+            operandOutput(name, scope.path, out, run, signal),
+            run,
+            noted,
+            say,
+          )
           if (footed) {
             const parts: Uint8Array[] = []
             for await (const piece of pieces) parts.push(piece)
             const walked = scope.stat?.type === FileType.DIRECTORY
             pieces = chunks(cutFooter(concat(parts), rg, walked, totals), signal)
           }
-          // A match in a binary file opens no group, and grep prints the
-          // separator after it. A user command does not say.
-          const groups = run instanceof GrepResult ? run : null
           let first = true
           for await (const data of pieces) {
             if (data.byteLength === 0) continue
@@ -565,23 +628,16 @@ export async function runSearch(
           // Recorded even when the reader stops inside this run, so what it
           // already found is reported.
           record(run.exitCode, run.limitExitCode)
-          errored.push(run.exitCode !== 0 && run.stderr !== null)
+          // The status of Mirage's own grep says whether it failed, whatever
+          // it warned of.
+          errored.push(groups === null && run.exitCode !== 0 && spoken > before)
           // A user command or a refused run does not say.
           searched ||= !(run instanceof RgResult) || run.searchedFiles
-          if (run.stderr !== null) {
-            const err = await materialize(run.stderr)
-            said.push(
-              noted.length > 0 &&
-                err.length >= noted.length &&
-                noted.every((byte, i) => err[i] === byte)
-                ? err.subarray(noted.length)
-                : err,
-            )
-          }
           if (run.decision !== null) io.decision = run.decision
         }
         if (stops && run.exitCode === 0) break
       }
+      notice()
       if (
         rg !== null &&
         !rg.listFiles &&
@@ -590,17 +646,15 @@ export async function runSearch(
         paths.some(isImplicitCwd)
       ) {
         record(2)
-        if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
+        if (!rg.noMessages) say(formatRecords([NOTHING_SEARCHED]))
       }
       if (footed) yield await totalFooter(rg, totals, printed, started)
     } catch (err) {
       if (!(err instanceof IncompatibleSearchGrammar)) throw err
       refusal = true
-      said.push(encodeText(`${err.message}\n`))
+      say(encodeText(`${err.message}\n`))
     } finally {
-      const prefix = showIgnoreNotes && notes.length > 0 ? formatRecords(notes) : noted
-      const stderr = concat([prefix, ...said])
-      io.stderr = stderr.length > 0 ? stderr : null
+      notice()
       io.exitCode = refusal ? 2 : combinedExit(name, codes, errored, quiet)
       io.limitExitCode = refusal ? 2 : combinedExit(name, limitCodes, errored, quiet)
     }
