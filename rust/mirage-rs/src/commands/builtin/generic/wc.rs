@@ -246,6 +246,47 @@ impl Counts {
         self.max_line_length = self.max_line_length.max(self.column);
     }
 
+    /// A run of ASCII, counted as `char` counts each of its bytes.
+    fn ascii(&mut self, run: &[u8], length: bool) {
+        self.chars += run.len() as u64;
+        self.lines += memchr::memchr_iter(b'\n', run).count() as u64;
+        for &byte in run {
+            let space = byte == b' ' || (b'\t'..=b'\r').contains(&byte);
+            self.words += u64::from(self.in_word && space);
+            self.in_word = !space;
+        }
+        if !length {
+            return;
+        }
+        let mut rest = run;
+        while let Some(end) = memchr::memchr(b'\n', rest) {
+            self.ascii_columns(&rest[..end]);
+            self.column = 0;
+            rest = &rest[end + 1..];
+        }
+        self.ascii_columns(rest);
+    }
+
+    /// The columns of ASCII `text` that holds no newline. Text that all
+    /// prints is as wide as it is long; only a control byte makes it worth
+    /// reading a byte at a time.
+    fn ascii_columns(&mut self, text: &[u8]) {
+        let prints = text
+            .iter()
+            .fold(true, |prints, byte| prints & (0x20..0x7F).contains(byte));
+        if prints {
+            self.column += text.len() as u64;
+        } else {
+            for &byte in text {
+                if matches!(byte, b'\r' | b'\x0C') {
+                    self.max_line_length = self.max_line_length.max(self.column);
+                }
+                self.column = advance_column(self.column, u32::from(byte));
+            }
+        }
+        self.max_line_length = self.max_line_length.max(self.column);
+    }
+
     /// One byte of a locale that is not UTF-8, as GNU `wc` 9.7 counts it
     /// in the C locale: ASCII as its character, and any other byte as a
     /// character of no column that is part of a word, except 0xA0, which
@@ -292,20 +333,7 @@ impl Stream for Wc {
             if !self.decoder.pending() {
                 let len = ascii_run(&input[at..]);
                 if len > 0 {
-                    let ascii = &input[at..at + len];
-                    if self.length {
-                        for &byte in ascii {
-                            counts.char(u32::from(byte), true);
-                        }
-                    } else {
-                        counts.chars += len as u64;
-                        counts.lines += memchr::memchr_iter(b'\n', ascii).count() as u64;
-                        for &byte in ascii {
-                            let space = byte == b' ' || (b'\t'..=b'\r').contains(&byte);
-                            counts.words += u64::from(counts.in_word && space);
-                            counts.in_word = !space;
-                        }
-                    }
+                    counts.ascii(&input[at..at + len], self.length);
                     at += len;
                     continue;
                 }
@@ -379,6 +407,60 @@ mod tests {
         let whole = counts(&[text]);
         for split in 0..=text.len() {
             assert_eq!(counts(&[&text[..split], &text[split..]]), whole);
+        }
+    }
+
+    #[test]
+    fn ascii_runs_count_as_their_bytes_do_one_at_a_time() {
+        let units: [&[u8]; 14] = [
+            b"a",
+            b"words in a row",
+            b" ",
+            b"\t",
+            b"\r",
+            b"\x0c",
+            b"\x0b",
+            b"\x08",
+            b"\x00",
+            b"\x1b[1m",
+            b"\x7f",
+            b"\n",
+            "\u{e9}\u{6570}e\u{301}".as_bytes(),
+            b"\xff\xe2\x82",
+        ];
+        let mut seed = 7u64;
+        for _ in 0..200 {
+            let mut text = Vec::new();
+            for _ in 0..24 {
+                seed = seed
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                text.extend_from_slice(units[(seed >> 33) as usize % units.len()]);
+            }
+            let mut one = super::Counts {
+                nbspace_ends_word: true,
+                bytes: text.len() as u64,
+                ..Default::default()
+            };
+            let mut decoder = super::Decoder::new();
+            decoder.decode(&text, |cp| one.char(cp, true));
+            decoder.finish(|cp| one.char(cp, true));
+            let expected = format!(
+                "{} {} {} {} {}",
+                one.lines,
+                one.words + u64::from(one.in_word),
+                one.bytes,
+                one.chars,
+                one.max_line_length
+            );
+            for split in 0..=text.len() {
+                assert_eq!(
+                    counts(&[&text[..split], &text[split..]]),
+                    expected,
+                    "{:?} split at {split}",
+                    text.escape_ascii().to_string()
+                );
+            }
         }
     }
 

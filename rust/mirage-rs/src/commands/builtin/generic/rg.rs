@@ -255,6 +255,60 @@ impl Config {
             && !self.files_without_match
             && !self.needs_every_match()
     }
+
+    /// A selected line prints as the input holds it, behind no more than
+    /// its head: nothing reshapes it, and no line around it waits on it.
+    fn prints_whole_lines(&self) -> bool {
+        !self.summary()
+            && !self.context()
+            && !self.granular()
+            && !self.json
+            && !self.trim
+            && self.max_columns.is_none()
+            && !self.crlf
+    }
+
+    /// A run of confirmed lines can be printed without a record for each:
+    /// they print whole, and neither a tally of matches nor a limit has to
+    /// look at them one by one.
+    fn prints_confirmed_lines(&self) -> bool {
+        self.prints_whole_lines()
+            && !self.invert
+            && self.max_count.is_none()
+            && !self.needs_every_match()
+    }
+
+    /// Whether a line of `len` bytes that prints whole fits in `budget`
+    /// with the most its head and ending can take.
+    fn whole_line_fits(&self, label: &Option<Vec<u8>>, len: usize, budget: usize) -> bool {
+        len.saturating_add(label.as_ref().map_or(0, Vec::len))
+            .saturating_add(self.field_match_separator.len().saturating_mul(3))
+            .saturating_add(64)
+            <= budget
+    }
+
+    /// Print a selected line whole, for a line `whole_line_fits` found fit.
+    /// `line` holds its terminator when the input does.
+    #[inline(always)]
+    fn write_whole_line(
+        &self,
+        label: &Option<Vec<u8>>,
+        line: &[u8],
+        number: u64,
+        offset: u64,
+        out: &mut Vec<u8>,
+        budget: &mut usize,
+    ) {
+        let before = out.len();
+        if label.is_some() || self.line_numbers || self.byte_offsets {
+            self.head(label, true, number, None, offset, out);
+        }
+        out.extend_from_slice(line);
+        if line.last() != Some(&self.terminator()) {
+            out.extend_from_slice(self.end());
+        }
+        *budget -= out.len() - before;
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -2311,26 +2365,52 @@ enum Passed {
     Short,
 }
 
-/// Count confirmed lines in a bounded window without making a record per
-/// hit. Leave a candidate or an unfinished search to the ordinary matcher.
-#[inline(never)]
-fn count_lines(
+/// A line `next_line` confirmed: the lines from `clear` to it hold no
+/// match, `at` is a byte on it, and it ends, past its terminator, at `end`.
+struct Confirmed {
+    clear: usize,
+    at: usize,
+    end: usize,
+}
+
+/// What `print_lines` passed: `used` bytes, `hits` lines of them printed,
+/// the last of which ends at `last`.
+struct PrintedLines {
+    used: usize,
+    last: usize,
+    hits: u64,
+}
+
+/// Hand each confirmed line of a bounded window to `take` without making a
+/// record of it, until `take` refuses one. Leave that line, a candidate or
+/// an unfinished search to the ordinary matcher. With how far into `lines`
+/// the lines passed reach.
+#[inline(always)]
+fn walk_confirmed_lines(
     program: &Program,
     finder: &mut LineFinder,
     lines: &[u8],
     terminator: u8,
     mut found: NextLine,
     budget: &mut usize,
-) -> (usize, u64) {
+    mut take: impl FnMut(Confirmed, &mut usize) -> bool,
+) -> usize {
     let mut used = 0;
-    let mut hits = 0;
     loop {
         match found {
             NextLine::Match(at) => {
-                let from = used + at;
-                used = memchr::memchr(terminator, &lines[from..])
-                    .map_or(lines.len(), |end| from + end + 1);
-                hits += 1;
+                let at = used + at;
+                let end = memchr::memchr(terminator, &lines[at..])
+                    .map_or(lines.len(), |end| at + end + 1);
+                let line = Confirmed {
+                    clear: used,
+                    at,
+                    end,
+                };
+                if !take(line, budget) {
+                    break;
+                }
+                used = end;
             }
             NextLine::None => {
                 used = lines.len();
@@ -2344,7 +2424,7 @@ fn count_lines(
         found = program.next_line(finder, &lines[used..], terminator, budget);
     }
     *budget = budget.saturating_sub(used);
-    (used, hits)
+    used
 }
 
 impl Input {
@@ -2484,6 +2564,94 @@ impl Input {
         lines
     }
 
+    /// Count the confirmed lines of `lines`, the front of what is pending.
+    /// With how many bytes were passed and how many lines were confirmed.
+    #[inline(never)]
+    fn count_lines(
+        config: &Config,
+        program: &Program,
+        finder: &mut LineFinder,
+        lines: &[u8],
+        found: NextLine,
+        budget: &mut usize,
+    ) -> (usize, u64) {
+        let mut hits = 0;
+        let count = |_: Confirmed, _: &mut usize| {
+            hits += 1;
+            true
+        };
+        let used = walk_confirmed_lines(
+            program,
+            finder,
+            lines,
+            config.terminator(),
+            found,
+            budget,
+            count,
+        );
+        (used, hits)
+    }
+
+    /// Print the confirmed lines of `lines`, the front of what is pending,
+    /// from where they lie, as `accept` prints a record of each. A line
+    /// that does not fit what is left of the budget is left to its record,
+    /// and so is one of a slice that holds a NUL, which `accept` hides.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn print_lines(
+        &self,
+        config: &Config,
+        program: &Program,
+        finder: &mut LineFinder,
+        lines: &[u8],
+        found: NextLine,
+        out: &mut Vec<u8>,
+        budget: &mut usize,
+    ) -> PrintedLines {
+        let terminator = config.terminator();
+        let guarded = self.guarded();
+        let mut hits = 0;
+        let mut last = 0;
+        let mut number = self.number;
+        let print = |line: Confirmed, budget: &mut usize| {
+            let start =
+                line.clear + line_start(&lines[line.clear..], line.at - line.clear, terminator);
+            let whole = &lines[start..line.end];
+            if !config.whole_line_fits(&self.label, whole.len(), *budget)
+                || guarded && memchr::memchr(0, whole).is_some()
+            {
+                return false;
+            }
+            if config.line_numbers {
+                number += memchr::memchr_iter(terminator, &lines[line.clear..start]).count() as u64;
+                number += 1;
+            }
+            let offset = self.offset + start as u64;
+            config.write_whole_line(&self.label, whole, number, offset, out, budget);
+            hits += 1;
+            last = line.end;
+            true
+        };
+        let used = walk_confirmed_lines(program, finder, lines, terminator, found, budget, print);
+        PrintedLines { used, last, hits }
+    }
+
+    /// Move past what `print_lines` passed, with what `accept` notes of the
+    /// last line it prints.
+    fn pass_printed(&mut self, printed: PrintedLines, terminator: u8) {
+        if printed.hits > 0 {
+            self.advance(printed.last, terminator);
+            self.last_printed = Some(self.number);
+            self.printed = self.offset;
+            self.matched = self.offset;
+            self.selected += printed.hits;
+            self.tally.selected = true;
+        }
+        if printed.used > printed.last {
+            self.advance(printed.used - printed.last, terminator);
+        }
+    }
+
     /// Pass the lines ahead that hold no match, as grep-searcher's fast
     /// line search passes them: `next_line` reads as many whole lines as
     /// half the budget reaches at once, every line before the one it stops
@@ -2506,6 +2674,7 @@ impl Input {
         config: &Config,
         program: &Program,
         finder: &mut LineFinder,
+        out: &mut Vec<u8>,
         budget: &mut usize,
     ) -> Passed {
         let terminator = config.terminator();
@@ -2524,8 +2693,15 @@ impl Input {
         }
         let lines = &pending[..window];
         let found = program.next_line(finder, lines, terminator, budget);
+        if config.prints_confirmed_lines() && self.tally.nul.is_none() {
+            let printed = self.print_lines(config, program, finder, lines, found, out, budget);
+            if printed.used > 0 {
+                self.pass_printed(printed, terminator);
+                return Passed::Lines;
+            }
+        }
         if config.counts_lines() && !(self.slice && self.binary == Binary::Quit) {
-            let (used, hits) = count_lines(program, finder, lines, terminator, found, budget);
+            let (used, hits) = Self::count_lines(config, program, finder, lines, found, budget);
             if used > 0 {
                 let lines = self.advance(used, terminator);
                 let selected = if config.invert { lines - hits } else { hits };
@@ -3148,29 +3324,17 @@ impl Input {
                     1
                 };
                 Some(record)
-            } else if !config.context()
-                && !config.granular()
-                && !config.json
-                && !config.trim
-                && config.max_columns.is_none()
-                && !config.crlf
-                && record
-                    .data
-                    .len()
-                    .saturating_add(self.label.as_ref().map_or(0, Vec::len))
-                    .saturating_add(config.field_match_separator.len().saturating_mul(3))
-                    .saturating_add(64)
-                    <= *budget
+            } else if config.prints_whole_lines()
+                && config.whole_line_fits(&self.label, record.data.len(), *budget)
             {
-                let before = out.len();
-                if self.label.is_some() || config.line_numbers || config.byte_offsets {
-                    config.head(&self.label, true, record.number, None, record.offset, out);
-                }
-                out.extend_from_slice(&record.data);
-                if !record.terminated {
-                    out.extend_from_slice(config.end());
-                }
-                *budget -= out.len() - before;
+                config.write_whole_line(
+                    &self.label,
+                    &record.data,
+                    record.number,
+                    record.offset,
+                    out,
+                    budget,
+                );
                 self.mark(&record);
                 Some(record)
             } else if config.only_matching
@@ -3766,7 +3930,7 @@ impl Rg {
                     && input.line_by_line == 0
                     && input.after == 0
             }) {
-                match input.pass_lines(config, program, finder, &mut budget) {
+                match input.pass_lines(config, program, finder, out, &mut budget) {
                     Passed::Lines => continue,
                     Passed::Short => {}
                 }
@@ -4131,13 +4295,22 @@ mod tests {
     /// `run` searches it but labelled `f`, with the lines that hold no match
     /// passed many at a time or each searched alone.
     fn run_lines(data: &[u8], config: &Value, width: usize, many: bool) -> (Vec<u8>, Value) {
+        let begin = json!({"name": "f", "label": "f", "binary_mode": "text"});
+        run_input(data, &begin, config, width, many)
+    }
+
+    fn run_input(
+        data: &[u8],
+        begin: &Value,
+        config: &Value,
+        width: usize,
+        many: bool,
+    ) -> (Vec<u8>, Value) {
         let mut stream = super::Rg::new(&serde_json::to_vec(config).unwrap()).unwrap();
         if !many {
             stream.finder = None;
         }
-        stream
-            .begin(br#"{"name":"f","label":"f","binary_mode":"text"}"#)
-            .unwrap();
+        stream.begin(&serde_json::to_vec(begin).unwrap()).unwrap();
         let mut out = Vec::new();
         for chunk in data.chunks(width) {
             stream.feed(chunk, &mut out).unwrap();
@@ -4174,6 +4347,89 @@ mod tests {
                         expected,
                         "{config}, width {width}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn printing_confirmed_lines_agrees_with_searching_each_line() {
+        let long = "y".repeat(super::WORK - 40);
+        let ended = format!("hit hit\n\nmiss\nhit\r\nh\u{e9}t hit\n{long} hit\nhit\n").repeat(10);
+        let open = format!("{ended}hit");
+        let null = ended.replace('\n', "\0");
+        let raw = [ended.as_bytes(), b"\xffhit\xfe\n\xe2\x82hit"].concat();
+        let label = "l".repeat(super::WORK);
+        for (data, more) in [
+            (ended.as_bytes(), json!({})),
+            (open.as_bytes(), json!({})),
+            (&raw, json!({})),
+            (null.as_bytes(), json!({"null_data": true})),
+            (open.as_bytes(), json!({"max_count": 3})),
+            (open.as_bytes(), json!({"stats": true})),
+            (open.as_bytes(), json!({"field_match_separator": label})),
+            // Searches a run of printed lines must stay out of: what `accept`
+            // keeps for them, the printer does not.
+            (open.as_bytes(), json!({"stop_on_nonmatch": true})),
+            (open.as_bytes(), json!({"passthru": true})),
+            (open.as_bytes(), json!({"invert": true})),
+        ] {
+            for pattern in ["hit", "hit|miss", "^$", "$", "h.+t", "^h", "absent"] {
+                for numbered in [false, true] {
+                    let mut config = json!({
+                        "pattern": pattern, "line_numbers": numbered, "byte_offsets": numbered,
+                    });
+                    for (key, value) in more.as_object().unwrap() {
+                        config[key] = value.clone();
+                    }
+                    let (printed, _) = run_lines(data, &config, 997, false);
+                    for width in [17, super::WORK, 65536] {
+                        // How far a search that ends early says it searched
+                        // depends on the width, so that is compared at one.
+                        let expected = run_lines(data, &config, width, false);
+                        let found = run_lines(data, &config, width, true);
+                        assert!(
+                            found == expected && found.0 == printed,
+                            "{config}, width {width}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn printing_confirmed_lines_stops_at_a_nul_as_searching_each_line_does() {
+        let hits = "hit 1\nhit 2\nmiss\n".repeat(4_000).into_bytes();
+        let misses = "miss\n".repeat(14_000).into_bytes();
+        let nul_on_hit = b"hit \0 3\nhit 4\n";
+        let nul_on_miss = b"miss \0\nhit 4\nmiss\n";
+        for data in [
+            [&nul_on_hit[..], &hits].concat(),
+            [&nul_on_miss[..], &hits].concat(),
+            // Past the first 64 KiB, with and without a line printed ahead.
+            [&hits, &nul_on_hit[..], &hits].concat(),
+            [&hits, &nul_on_miss[..], &hits].concat(),
+            [&misses, &nul_on_hit[..], &hits].concat(),
+            [&misses, &nul_on_miss[..], &hits].concat(),
+            [&hits, &b"hit \0"[..]].concat(),
+            hits.clone(),
+        ] {
+            for mode in ["text", "convert", "quit"] {
+                for origin in ["mapped", "file", "stdin"] {
+                    let begin = json!({
+                        "name": "f", "label": "f", "binary_mode": mode, "origin": origin,
+                    });
+                    for pattern in ["hit", "hit [0-9]", "4$"] {
+                        let config = json!({"pattern": pattern, "line_numbers": true});
+                        let expected = run_input(&data, &begin, &config, 997, false);
+                        for width in [997, super::WORK, 65536] {
+                            assert!(
+                                run_input(&data, &begin, &config, width, true) == expected,
+                                "{pattern} {mode} {origin}, width {width}"
+                            );
+                        }
+                    }
                 }
             }
         }

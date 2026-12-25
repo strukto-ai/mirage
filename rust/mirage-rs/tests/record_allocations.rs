@@ -178,6 +178,19 @@ fn short_records_bound_allocation_volume_and_live_input() {
                 b"a\nz\n".as_slice(),
                 format!("{records}\n").into_bytes(),
             ),
+            // Printed lines, as they stand and behind a line number.
+            (
+                br#"{"pattern":"a"}"#.as_slice(),
+                b"a\n".as_slice(),
+                b"a\n".repeat(records),
+            ),
+            (
+                br#"{"pattern":"[a-c]+,d","line_numbers":true}"#.as_slice(),
+                b"abc,d\n".as_slice(),
+                (1..=records)
+                    .flat_map(|number| format!("{number}:abc,d\n").into_bytes())
+                    .collect(),
+            ),
         ] {
             let data = row.repeat(records);
             let calls = short_record_allocations(config, &data, &expected);
