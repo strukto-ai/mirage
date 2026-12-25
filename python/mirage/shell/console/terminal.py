@@ -343,13 +343,6 @@ class Capture(Terminal):
         else:
             await super().put(channel, data, job)
 
-    def aside(self) -> Terminal:
-        """A terminal for a line that writes here whose output a policy
-        judges first. The policy may cut it to fit, so it holds what the
-        workspace's ``max_memory`` has left, not this one's limit. What the
-        line says on stderr waits for no policy."""
-        return _Aside(self)
-
     def _grown(self, data: bytes) -> int:
         """The value's size with a chunk at its end.
 
@@ -362,24 +355,6 @@ class Capture(Terminal):
             self._newlines = 0
         self._newlines += data.count(b"\n", end)
         return self._size
-
-
-class _Aside(Terminal):
-    """What one line writes to a capture, held apart (``Capture.aside``).
-
-    Args:
-        of (Capture): the capture it is meant for.
-    """
-
-    def __init__(self, of: Capture) -> None:
-        super().__init__()
-        self._of = of
-
-    async def put(self, channel: Channel, data: bytes, job: bool) -> None:
-        if channel == Channel.STDERR:
-            await self._of.put(channel, data, job)
-        else:
-            await super().put(channel, data, job)
 
 
 class JobSide(JobConsole):

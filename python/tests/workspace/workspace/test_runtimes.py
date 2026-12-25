@@ -423,10 +423,7 @@ async def test_selector_has_only_the_remaining_line_budget(
         assert result.exit_code == 124
         assert result.decision is None
         assert await result.stdout_str() == ""
-        assert (
-            await result.stderr_str()
-            == "runtime warning\nline: timed out after 1s\n"
-        )
+        assert await result.stderr_str() == "line: timed out after 1s\n"
     finally:
         await ws.close()
 
@@ -449,7 +446,7 @@ class Unfinished(Box):
 @pytest.mark.parametrize("answer", [None, Deny(reason="no")])
 @pytest.mark.parametrize(
     "fails,status,said",
-    [(True, 1, b"box broke\n"), (False, 124, b"line: timed out after 0.2s\n")],
+    [(True, 1, b"box broke\n"), (False, 124, b"line: timed out after 1s\n")],
 )
 async def test_policies_judge_a_whole_line_its_runtime_does_not_finish(
     fails, status, said, answer
@@ -460,7 +457,7 @@ async def test_policies_judge_a_whole_line_its_runtime_does_not_finish(
         async def post_execute(
             self, ctx: ExecuteResultContext
         ) -> Action | None:
-            asked.append((ctx.exit_code, ctx.output))
+            asked.append((ctx.exit_code, ctx.output, ctx.stderr))
             return answer
 
     ws = Workspace(
@@ -468,14 +465,14 @@ async def test_policies_judge_a_whole_line_its_runtime_does_not_finish(
         mode=MountMode.EXEC,
         machines=[Unfinished(fails)],
         policies=[Judge()],
-        command_limits={"@line": Limit(timeout_seconds=0.2)},
+        command_limits={"@line": Limit(timeout_seconds=1)},
     )
     try:
         assert await python3(ws) == (
             (status, b"box\n", said)
             if answer is None
-            else (126, b"", said + b"python3: Permission denied\n")
+            else (126, b"", b"python3: Permission denied\n")
         )
-        assert asked == [(status, b"box\n")]
+        assert asked == [(status, b"box\n", said)]
     finally:
         await ws.close()

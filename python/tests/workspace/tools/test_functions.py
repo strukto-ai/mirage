@@ -1109,6 +1109,24 @@ async def test_native_policy_gates_requests_and_replies() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_tools_error_is_its_lines_stderr() -> None:
+    class NoErrors(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> Deny | None:
+            return Deny("private error") if ctx.stderr == b"boom" else None
+
+    async with served_mcp() as mcp:
+        ws = Workspace({}, policies=[NoErrors()])
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config())
+            refused = await ws.tools.mcp["fail_always"].execute({})
+            assert refused.text == "fail_always: Permission denied"
+            shown = await ws.tools.mcp["list_items"].execute({})
+            assert shown.text == "apple\nbanana"
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_native_transport_failure_keeps_the_tool_usable() -> None:
     async with served_mcp() as mcp:
         ws = Workspace({})

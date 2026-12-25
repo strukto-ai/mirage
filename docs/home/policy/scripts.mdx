@@ -171,6 +171,7 @@ Asked once the line ends. It adds:
 {
   "exit_code": 0,
   "output": "2\n",
+  "stderr": "",
   "results": {
     "op": "|", "exit_code": 0, "stderr": "",
     "children": [
@@ -184,10 +185,11 @@ Asked once the line ends. It adds:
 
 | Field | What it is |
 | --- | --- |
-| `exit_code`, `output` | how the line ended and what it printed |
+| `exit_code`, `output`, `stderr` | how the line ended, what it printed, and what it wrote to stderr |
 | `results` | the line as a tree: each node's exit code and stderr, and each command's `records` |
 
-A deny drops the output: exit 126 and a refusal record. A line that
+A deny drops what the line wrote, to stdout and to stderr: exit 126 and a
+refusal record. A line that
 [stops early](/home/policy/line#lines-that-stop-early) is asked about too, with
 a single node in `results`.
 

@@ -17,10 +17,10 @@ import pytest
 from mirage.execution.job import JobTable
 from mirage.io import IOResult
 from mirage.io.types import materialize
-from mirage.policy import Deny, ExecuteResultContext, Policy
+from mirage.policy import Action, ExecuteResultContext, Policy
 from mirage.policy.types import RouteContext
 from mirage.shell.parse import parse
-from mirage.types import MountMode, Producer
+from mirage.types import Limit, MountMode, OnExceed, Producer
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.deps import ExecuteNodeDeps
@@ -166,24 +166,48 @@ async def test_post_execute_receives_long_short_circuit_tree() -> None:
         await ws.close()
 
 
+class _Answers(Policy):
+    def __init__(self, answer: Action | None) -> None:
+        self.answer = answer
+
+    async def post_execute(self, ctx: ExecuteResultContext) -> Action | None:
+        assert (ctx.output, ctx.stderr) == (b"longer\n", b"longer\n")
+        return self.answer
+
+
+_CUT = (
+    b"output truncated at limit (4 bytes); narrow the selection or raise "
+    b"command_limits for this command\n"
+)
+
+
+# A bound cuts, or drops, the stream that is past it.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("answer", "shown"), [(None, b"x\n"), (Deny("no"), b"")]
+    ("answer", "limit", "expect"),
+    [
+        (None, None, (b"longer\n", b"longer\n", 0)),
+        (Limit(max_bytes=4), None, (b"long", b"long" + _CUT, 0)),
+        (Limit(max_bytes=9), None, (b"longer\n", b"longer\n", 0)),
+        (Limit(max_bytes=4, on_exceed=OnExceed.ERROR), None, (b"", _CUT, 1)),
+        # One besides the policies' is for what the line prints.
+        (None, Limit(max_bytes=4), (b"long", b"longer\n" + _CUT, 0)),
+    ],
 )
-async def test_judge_line_keeps_the_command_that_made_the_output(
-    registry, answer, shown
-):
-    class Answers(Policy):
-        async def post_execute(self, ctx: ExecuteResultContext) -> Deny | None:
-            return answer
-
-    registry.policies.add(Answers())
+async def test_judge_line_bounds_each_stream(registry, answer, limit, expect):
+    registry.policies.add(_Answers(answer))
     made = Producer(command="rg", prefixes=("/",))
     io = await judge_line(
         registry,
         RouteContext(line="bash -c 'rg x'", commands=(), session_id="test"),
-        IOResult(stdout=b"x\n", producer=made),
+        IOResult(stdout=b"longer\n", stderr=b"longer\n", producer=made),
         ExecutionNode(),
+        limit=limit,
     )
+    assert isinstance(io, IOResult)
     assert io.producer == made
-    assert await io.materialize_stdout() == shown
+    assert (
+        await io.materialize_stdout(),
+        await io.materialize_stderr(),
+        io.exit_code,
+    ) == expect

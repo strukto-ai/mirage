@@ -6,7 +6,7 @@ icon: align-left
 ---
 
 `pre_execute` runs once per line, before any of it runs, and `post_execute`
-once the line ends, with its output. TypeScript spells each method and field in camelCase (`preExecute`, `ctx.exitCode`).
+once the line ends, with what it wrote to stdout and stderr. TypeScript spells each method and field in camelCase (`preExecute`, `ctx.exitCode`).
 
 | Method | Runs | Can return |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ once the line ends, with its output. TypeScript spells each method and field in 
 | --- | --- |
 | `line` | the line the agent typed |
 | `commands` | every command of the line, each the context [`pre_command`](/home/policy/command#context) gets for it |
-| `exit_code`, `output` | `post_execute`: how the line ended and what it printed |
+| `exit_code`, `output`, `stderr` | `post_execute`: how the line ended, what it printed, and what it wrote to stderr |
 | `results` | `post_execute`: the line's execution tree, a node per command with its exit code, stderr and records |
 
 `commands` is read before the line runs, so a word only the run can expand
@@ -79,14 +79,51 @@ const firstHundredLines: Policy = {
 </CodeGroup>
 
 A longer output stops at 100 lines, and stderr says
-`output truncated at limit (100 lines); ...`. A Deny here drops the
-output: exit 126 and a decision record.
+`output truncated at limit (100 lines); ...`. The bound applies to stderr
+too, on its own.
+
+A Deny here drops everything the line wrote, to stdout and to stderr. The
+agent reads the same refusal as from `pre_execute`: `cat: Permission denied`
+and exit 126, with a decision record.
+
+### Check what a line prints
+
+Look in both `output` and `stderr`: `cat FILE >&2` prints a file to stderr,
+and an error message can quote one.
+
+<CodeGroup>
+
+```python Python
+from mirage.policy import Deny, ExecuteResultContext, Policy
+
+class NoKeys(Policy):
+    async def post_execute(self, ctx: ExecuteResultContext) -> Deny | None:
+        if b"API_KEY=" in ctx.output + ctx.stderr:
+            return Deny("prints a key")
+        return None
+```
+
+```typescript TypeScript
+const noKeys: Policy = {
+  postExecute(ctx) {
+    const printed = [ctx.output, ctx.stderr].map((data) => new TextDecoder().decode(data))
+    return printed.some((text) => text.includes('API_KEY='))
+      ? { kind: 'deny', reason: 'prints a key' }
+      : null
+  },
+}
+```
+
+</CodeGroup>
+
+An agent can encode what it prints (`base64`), so
+[hide](/home/configuration/session) a file it must never read.
 
 ### Lines that stop early
 
 `post_execute` answers for every line that ran, however it ends. For a line
-that stops early, `output` is what it printed until then and `exit_code` is
-the status it ended with:
+that stops early, `output` and `stderr` are what it wrote until then and
+`exit_code` is the status it ended with:
 
 | The line | `exit_code` |
 | --- | --- |
@@ -95,14 +132,18 @@ the status it ended with:
 | out of [memory](/home/limits#memory) | 1 |
 
 - The policy has the line's time limit once more to answer in. If it fails or
-  takes longer, Mirage drops the output.
+  takes longer, Mirage drops what the line wrote.
 - `results` holds a single node, the line itself.
 - A line its caller aborts returns no output, so Mirage doesn't ask about it.
 - A line that another line runs (`eval`, `xargs`, `bash -c`, `$( )`) is judged
   first. The outer line gets only what the policy lets through. What the inner
-  line writes to a file or to a stream of the outer one (`>&3`) is judged with
-  the outer line. When both are stopped at once, the policy has 10 seconds for
-  the inner line.
+  line writes to a file or to a stream of the outer one (`>&3`, or any stream
+  after `eval 'exec 3>&1'`) is judged with the outer line. When both are stopped
+  at once, the policy has 10 seconds for the inner line.
+- An inner line's output, then its stderr, reaches the outer line once the inner
+  line has ended. A command that waits to read them earlier, as in
+  `bash -c 'my-server' | grep -m1 ready`, waits until the server stops or the
+  line reaches its [time limit](/home/limits#line-time).
 
 ### Select terminal lines
 
@@ -146,7 +187,7 @@ Return distinct zero-based positions in display order. Return an empty
 list to suppress stdout, or `None` in Python and `null` in TypeScript to
 keep the current order. Mirage copies the original lines and their line
 endings. The next callback sees only the remaining lines. An invalid
-position or callback error drops stdout and returns status 126.
+position or callback error drops what the line wrote and returns status 126.
 
 The callback runs only on complete, LF-terminated terminal output without
 NUL bytes. Mirage uses the command name resolved during admission, so
@@ -156,5 +197,5 @@ doesn't change how a whole-line runtime looks up output limits.
 Mirage skips selection for failed commands, pipelines, redirects, command
 or process substitutions, and stdout mixed with background job output.
 The line's deadline applies to synchronous and asynchronous callbacks.
-If a callback finishes late, Mirage withholds stdout and returns status
-124. Policy scripts cannot register callbacks.
+If a callback finishes late, Mirage withholds what the line wrote and returns
+status 124. Policy scripts cannot register callbacks.

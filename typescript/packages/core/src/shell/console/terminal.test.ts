@@ -314,8 +314,8 @@ it('sends a stream from outside a capture on', async () => {
 })
 
 it('says the stderr of a capture as its shell does', async () => {
-  // Its shell's stderr is its own too, so what it, its jobs and a line a policy
-  // judges say there goes out at once, and only its value is kept.
+  // Its shell's stderr is its own too, so what it and its jobs say there goes out
+  // at once, and only its value is kept.
   const said: Uint8Array[] = []
   const say = (data: Uint8Array): Promise<void> => {
     said.push(data)
@@ -324,8 +324,7 @@ it('says the stderr of a capture as its shell does', async () => {
   const capture = new Capture(null, undefined, null, say)
   await capture.emit(Channel.STDERR, enc('line'))
   await capture.jobs.emit(Channel.STDERR, enc('job'))
-  await capture.aside().emit(Channel.STDERR, enc('judged'))
   await capture.emit(Channel.STDOUT, enc('value'))
-  expect(said).toEqual([enc('line'), enc('job'), enc('judged')])
+  expect(said).toEqual([enc('line'), enc('job')])
   expect(capture.take()).toEqual([enc('value'), new Uint8Array()])
 })

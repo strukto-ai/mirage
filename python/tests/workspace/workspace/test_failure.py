@@ -18,7 +18,7 @@ from mirage.policy import Deny
 from mirage.types import PolicyDecision
 from mirage.workspace.workspace.failure import (
     failure_result,
-    placement_refused,
+    line_refused,
 )
 
 
@@ -30,7 +30,7 @@ def test_timeout_reports_124_with_the_timeout_message():
 
 def test_a_placement_deny_reports_126_named_by_the_command():
     deny = Deny("no writes", policy="RoutePolicy")
-    io = placement_refused(deny, "rm -rf /data")
+    io = line_refused(deny, "rm -rf /data")
     assert io.exit_code == 126
     assert io.stderr == b"rm: Permission denied\n"
     assert io.decision == PolicyDecision(
@@ -61,5 +61,5 @@ def test_unknown_exception_falls_back_to_exit_1():
 def test_blank_line_falls_back_to_the_raw_command():
     # No word to name, so the diagnostic keeps whatever was typed
     # rather than reporting an empty command name.
-    io = placement_refused(Deny("nope"), "   ")
+    io = line_refused(Deny("nope"), "   ")
     assert io.stderr == b"   : Permission denied\n"

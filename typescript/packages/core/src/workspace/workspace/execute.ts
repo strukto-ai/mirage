@@ -129,8 +129,15 @@ import type { DriftQueue } from '../snapshot/drift.ts'
 import type { SessionManager } from '../session/manager.ts'
 import { type SessionState } from '../session/session.ts'
 import { type StatusWriter, ExecutionNode } from '../types.ts'
-import { failureResult, isControlFlowError, placementRefused } from './failure.ts'
-import { carried, ended, isUnwinding, LoopSignal, takeStdout } from '../executor/control.ts'
+import { failureResult, isControlFlowError, lineRefused } from './failure.ts'
+import {
+  carried,
+  ended,
+  isUnwinding,
+  LoopSignal,
+  takeStderr,
+  takeStdout,
+} from '../executor/control.ts'
 import { startShell } from '../executor/background.ts'
 import { finishShell, inheritTraps } from '../executor/traps.ts'
 import { expandingAliases } from '../executor/builtins/alias/index.ts'
@@ -453,7 +460,7 @@ async function runLine(
     frame.judged = true
     if (tty === null) {
       onto = sink
-      tty = sink instanceof Capture ? sink.aside() : new Terminal()
+      tty = new Terminal()
     }
   }
   const lineHandle =
@@ -757,7 +764,7 @@ function recurse(
                 ),
               )
             : null
-          const written = route === null ? capture : capture.aside()
+          const written = route === null ? capture : new Terminal()
           const reading = async (): Promise<[IOResult, ExecutionNode]> => {
             const [, ran, ranNode] = await runCommandTree(
               withOpts(
@@ -1314,7 +1321,7 @@ async function runPreparedLine(
               command,
               logged,
               targetSession,
-              placementRefused(placed, command),
+              lineRefused(placed, command),
               history,
             )
           }
@@ -1722,6 +1729,7 @@ async function stopped(
   if (isUnwinding(error)) {
     return new IOResult({
       stdout: await takeStdout(error),
+      stderr: await takeStderr(error),
       exitCode: error instanceof LoopSignal ? error.io.exitCode : error.exitCode,
     })
   }
@@ -1814,8 +1822,8 @@ async function runJudged(
   io.stdout = concat([out, await io.materializeStdout()])
   const said = concat([err, await io.materializeStderr()])
   io.stderr = said
-  const judge = (signal: AbortSignal | undefined): Promise<IOResult> =>
-    judgeLine(
+  const judge = async (signal: AbortSignal | undefined): Promise<IOResult> => {
+    const judged = await judgeLine(
       env.registry,
       route,
       io,
@@ -1827,6 +1835,8 @@ async function runJudged(
       deadline?.seconds ?? null,
       deadline?.start,
     )
+    return judged instanceof IOResult ? judged : new IOResult(lineRefused(judged, command))
+  }
   let answer: IOResult
   try {
     if (cause === null) {
@@ -1845,11 +1855,7 @@ async function runJudged(
     )
   } catch (error) {
     if (isControlFlowError(error)) throw cause === null ? error : cause.error
-    const failed = failureResult(error)
-    answer = new IOResult({
-      exitCode: failed.exitCode,
-      stderr: concat([said, failed.stderr]),
-    })
+    answer = new IOResult(failureResult(error))
     cause ??= { error }
   }
   if (

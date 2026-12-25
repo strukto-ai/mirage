@@ -17,7 +17,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { IOResult, materialize } from '../../io/types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { JobTable } from '../../execution/job/index.ts'
-import { MountMode } from '../../types.ts'
+import { Limit, MountMode, OnExceed } from '../../types.ts'
 import { parse } from '../../shell/parse/parse.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { Namespace } from '../mount/namespace/namespace.ts'
@@ -137,19 +137,39 @@ it('passes the long short-circuit tree to postExecute', async () => {
   }
 })
 
+const CUT =
+  'output truncated at limit (4 bytes); narrow the selection or raise ' +
+  'command_limits for this command\n'
+
+// A bound cuts, or drops, the stream that is past it.
 it.each([
-  [null, 'x\n'],
-  [{ kind: 'deny', reason: 'no' } as const, ''],
-])('keeps the command that made the output (%o)', async (answer, shown) => {
+  [null, null, ['longer\n', 'longer\n', 0]],
+  [new Limit({ maxBytes: 4 }), null, ['long', `long${CUT}`, 0]],
+  [new Limit({ maxBytes: 9 }), null, ['longer\n', 'longer\n', 0]],
+  [new Limit({ maxBytes: 4, onExceed: OnExceed.ERROR }), null, ['', CUT, 1]],
+  // One besides the policies' is for what the line prints.
+  [null, new Limit({ maxBytes: 4 }), ['long', `longer\n${CUT}`, 0]],
+])('judgeLine bounds each stream (%#)', async (answer, limit, expected) => {
   const mounts = registry()
-  mounts.policies.add({ postExecute: () => answer })
+  const text = new TextEncoder().encode('longer\n')
+  mounts.policies.add({
+    postExecute(ctx) {
+      expect([ctx.output, ctx.stderr]).toEqual([text, text])
+      return answer
+    },
+  })
   const producer = { command: 'rg', prefixes: ['/'], declared: null }
   const io = await judgeLine(
     mounts,
     { line: "bash -c 'rg x'", commands: [], sessionId: 'test' },
-    new IOResult({ stdout: new TextEncoder().encode('x\n'), producer }),
+    new IOResult({ stdout: text, stderr: text, producer }),
     new ExecutionNode({}),
+    null,
+    undefined,
+    limit,
   )
+  if (!(io instanceof IOResult)) throw new Error('refused')
   expect(io.producer).toEqual(producer)
-  expect(new TextDecoder().decode(await io.materializeStdout())).toBe(shown)
+  const shown = [await io.materializeStdout(), await io.materializeStderr()]
+  expect([...shown.map((data) => new TextDecoder().decode(data)), io.exitCode]).toEqual(expected)
 })

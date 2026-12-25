@@ -258,7 +258,7 @@ import { buildFileCache } from './cache.ts'
 import { EventManager } from './events.ts'
 import { type ExecuteEnv, executeLine } from './execute.ts'
 import { Explainer } from './explainer.ts'
-import { placementRefused } from './failure.ts'
+import { lineRefused } from './failure.ts'
 import { fillEnv } from './fill.ts'
 import { closeWorkspace } from './lifecycle.ts'
 import { WorkspaceMeta } from './meta.ts'
@@ -2607,7 +2607,7 @@ export class Workspace {
         wholeLine ? JudgmentMode.EXPLAIN_WHOLE_LINE : JudgmentMode.EXPLAIN,
       )
       if ('kind' in placed) {
-        const refused = placementRefused(placed, line)
+        const refused = lineRefused(placed, line)
         return {
           ...explainedLine(line, judged, verdicts, () => '', reparse, false, [], session),
           answers,

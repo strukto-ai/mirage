@@ -1273,9 +1273,9 @@ class ExecuteResultContext(RouteContext):
     """One finished line, as post_execute methods see it: what
     pre_execute saw, plus what came back.
 
-    Fires at the workspace boundary before the line's output reaches
-    the caller, so a Limit returned here bounds what the caller sees,
-    and a Deny or an Ask drops it.
+    Fires at the workspace boundary before what the line wrote reaches
+    the caller, so a Limit returned here bounds what the caller sees of
+    each stream, and a Deny or an Ask drops both.
 
     Args:
         producer (Producer): provenance of the surviving stream (the
@@ -1283,6 +1283,9 @@ class ExecuteResultContext(RouteContext):
             empty command when no dispatch site stamped one.
         exit_code (int): the line's exit code so far.
         output (bytes): what the line wrote to stdout.
+        stderr (bytes): what it wrote to stderr, what the shell says of
+            it included, any of which can hold what a command read
+            (``cat f >&2``, ``"$(<f)"``: command not found).
         results (dict[str, Any]): what each command returned, as the
             line's execution tree (``ExecutionNode.to_dict``): a leaf
             per command with its exit code, stderr and op records,
@@ -1295,6 +1298,7 @@ class ExecuteResultContext(RouteContext):
     producer: Producer = Producer(command="")
     exit_code: int = 0
     output: bytes = b""
+    stderr: bytes = b""
     results: dict[str, Any] = field(default_factory=dict)
     select_lines: Callable[[LineSelector], None] | None = field(
         default=None, compare=False, repr=False

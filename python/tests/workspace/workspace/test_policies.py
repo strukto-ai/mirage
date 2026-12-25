@@ -653,7 +653,7 @@ class Boom(Policy):
             Boom,
             "echo secret; echo forbidden >&2",
             b"",
-            b"forbidden\necho: Permission denied\n",
+            b"echo: Permission denied\n",
             126,
             True,
         ),

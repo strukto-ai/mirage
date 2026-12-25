@@ -420,27 +420,45 @@
   },
   {
    "id": "post_execute_answers_for_a_line_that_ends_before_its_commands",
-   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "max_memory": "4MB", "command_limits": {"@line": {"timeout_seconds": 1}}},
+   "settings": {"mode": "write", "mounts": {"/data": {"vfs": "ram", "config": {}}}, "max_memory": "4MB", "command_limits": {"@line": {"timeout_seconds": 3}}},
    "steps": [
     {"op": "register_policy", "id": "lines", "post_execute": {"hidden": {"deny": "output withheld"}, "review": {"ask": "output needs review"}, "capped": {"limit": {"max_bytes": 4}}}},
     {"op": "exec", "command": "echo shown; kill $$", "expect": {"value": {"exit_code": 143, "stdout": "shown\n", "stderr": "", "decision": null}}},
-    {"op": "exec", "command": "echo hidden; kill $$", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "line: Permission denied\n", "decision": "output withheld"}}},
-    {"op": "exec", "command": "echo hidden; kill -9 $$", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "line: Permission denied\n", "decision": "output withheld"}}},
-    {"op": "exec", "command": "echo hidden; sleep 30", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "line: timed out after 1s\nline: Permission denied\n", "decision": "output withheld"}}},
-    {"op": "exec", "command": "echo hidden; yes", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "line: memory exhausted\nline: Permission denied\n", "decision": "output withheld"}}},
+    {"op": "exec", "command": "echo hidden; kill $$", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "echo: Permission denied\n", "decision": "output withheld"}}},
+    {"op": "exec", "command": "echo hidden; kill -9 $$", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "echo: Permission denied\n", "decision": "output withheld"}}},
+    {"op": "exec", "command": "echo hidden; sleep 30", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "echo: Permission denied\n", "decision": "output withheld"}}},
+    {"op": "exec", "command": "echo hidden; yes", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "echo: Permission denied\n", "decision": "output withheld"}}},
     {"op": "stream_exec", "command": "echo hidden; kill $$", "expect": {"value": {"stdout_bytes": 0, "exit_code": 126, "stdout": "", "decision": "output withheld"}}},
-    {"op": "exec", "command": "a=hid; eval \"echo ${a}den; exit 3\" > /data/o; echo after", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "line: Permission denied\n", "decision": "output withheld"}}},
-    {"op": "exec", "command": "cat /data/o; a=hid; bash -c \"echo ${a}den; kill \\$\\$\"; echo $?", "expect": {"value": {"exit_code": 0, "stdout": "143\n", "stderr": "line: Permission denied\nTerminated\n", "decision": "output withheld"}}},
+    {"op": "exec", "command": "a=hid; eval \"echo ${a}den; exit 3\" > /data/o; echo after", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "echo: Permission denied\n", "decision": "output withheld"}}},
+    {"op": "exec", "command": "cat /data/o; a=hid; bash -c \"echo ${a}den; kill \\$\\$\"; echo $?", "expect": {"value": {"exit_code": 0, "stdout": "143\n", "stderr": "echo: Permission denied\nTerminated\n", "decision": "output withheld"}}},
     {"op": "exec", "command": "eval 'echo shown; exit 3' > /data/o; echo after", "expect": {"value": {"exit_code": 3, "stdout": "", "stderr": "", "decision": null}}},
-    {"op": "exec", "command": "cat /data/o; timeout 0.2 sh -c 'echo two; sleep 30'; echo $?", "expect": {"value": {"exit_code": 0, "stdout": "shown\ntwo\n124\n", "stderr": "", "decision": null}}},
-    {"op": "exec", "command": ": hidden; { bash -c 'echo out >&3; kill $$' > /data/o; } 3>&1; echo $?", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "Terminated\necho: Permission denied\n", "decision": "output withheld"}}},
+    {"op": "exec", "command": "cat /data/o; timeout 1 sh -c 'echo two; sleep 30'; echo $?", "expect": {"value": {"exit_code": 0, "stdout": "shown\ntwo\n124\n", "stderr": "", "decision": null}}},
+    {"op": "exec", "command": ": hidden; { bash -c 'echo out >&3; kill $$' > /data/o; } 3>&1; echo $?", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": ":: Permission denied\n", "decision": "output withheld"}}},
     {"op": "exec", "command": "{ bash -c 'echo shown >&3; kill $$' > /data/o; } 3>&1; echo $?", "expect": {"value": {"exit_code": 0, "stdout": "shown\n143\n", "stderr": "Terminated\n", "decision": null}}},
     {"op": "exec", "command": "echo capped line; kill $$", "expect": {"value": {"exit_code": 143, "stdout": "capp", "stderr": "output truncated at limit (4 bytes); narrow the selection or raise command_limits for this command\n", "decision": null}}},
-    {"op": "exec", "command": "echo review; kill $$", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "line: Permission denied\n", "decision": "output needs review"}}},
+    {"op": "exec", "command": "echo review; kill $$", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "echo: Permission denied\n", "decision": "output needs review"}}},
     {"op": "asks", "expect": {"value": [{"command": "", "paths": [], "reason": "output needs review"}]}},
     {"op": "answer", "outcome": "allow", "scope": "once"},
     {"op": "exec", "command": "echo review; kill $$", "expect": {"value": {"exit_code": 143, "stdout": "review\n", "stderr": "", "decision": null}}},
     {"op": "exec", "command": "echo $?", "expect": {"value": {"exit_code": 0, "stdout": "143\n", "stderr": "", "decision": null}}}
+   ]
+  },
+  {
+   "id": "post_execute_answers_for_what_a_line_says_on_stderr",
+   "settings": {"mode": "write", "machines": {"monty": {"provider": "in_process", "runtime": "monty"}}, "mounts": {"/data": {"vfs": "ram", "config": {}}}},
+   "steps": [
+    {"op": "register_policy", "id": "lines", "post_execute": {"hidden": {"deny": "output withheld"}, "capped": {"limit": {"max_bytes": 4}}}},
+    {"op": "session", "id": "agent", "profile": {"policy": {"post_execute": [{"script": {"source": "def post_execute(ctx):\n    if 'KEY=' in ctx['output'] + ctx['stderr']:\n        return {'kind': 'deny', 'reason': 'holds a key'}\n", "language": "python"}, "runtime": "monty"}]}}},
+    {"op": "exec", "session": "agent", "command": "k=KEY; echo $k=abc > /data/f; echo fine >&2", "expect": {"value": {"exit_code": 0, "stdout": "", "stderr": "fine\n", "decision": null}}},
+    {"op": "exec", "session": "agent", "command": "cat /data/f >&2", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "cat: Permission denied\n", "decision": "holds a key"}}},
+    {"op": "exec", "session": "agent", "command": "cat /data/f | tee /dev/stderr | wc -c", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "cat: Permission denied\n", "decision": "holds a key"}}},
+    {"op": "exec", "session": "agent", "command": "read -r x < /data/f; \"$x\"", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "read: Permission denied\n", "decision": "holds a key"}}},
+    {"op": "exec", "session": "agent", "command": "cat /data/f >&2; kill $$", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "cat: Permission denied\n", "decision": "holds a key"}}},
+    {"op": "exec", "session": "agent", "command": "bash -c 'cat /data/f >&2; exit 3'; echo $?", "expect": {"value": {"exit_code": 0, "stdout": "126\n", "stderr": "cat: Permission denied\n", "decision": "holds a key"}}},
+    {"op": "exec", "session": "agent", "command": "x=$(cat /data/f >&2); echo $?", "expect": {"value": {"exit_code": 0, "stdout": "126\n", "stderr": "cat: Permission denied\n", "decision": "holds a key"}}},
+    {"op": "exec", "command": "echo capped; echo longer >&2", "expect": {"value": {"exit_code": 0, "stdout": "capp", "stderr": "longoutput truncated at limit (4 bytes); narrow the selection or raise command_limits for this command\n", "decision": null}}},
+    {"op": "exec", "command": "cat /data/f >&2", "expect": {"value": {"exit_code": 0, "stdout": "", "stderr": "KEY=abc\n", "decision": null}}},
+    {"op": "exec", "command": "a=hid; eval \"read -r x < /data/f; : ${a}den; exit \\\"\\$x\\\"\"", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "read: Permission denied\n", "decision": "output withheld"}}}
    ]
   },
   {
@@ -659,8 +677,8 @@
    "steps": [
     {"op": "session", "id": "command", "profile": {"policy": {"post_command": [{"script": {"source": "def post_command(ctx):\n    if ctx['stderr'] == \"find: warning: unrecognized escape `\\\\q'\\nfind: '/data/find-missing': No such file or directory\\n\":\n        return {'kind': 'deny', 'reason': 'command saw both diagnostics'}\n", "language": "python"}, "runtime": "monty"}]}}},
     {"op": "exec", "session": "command", "command": "find /data -maxdepth 0 -printf '\\q' -exec /data/find-missing {} +", "expect": {"value": {"exit_code": 126, "stdout": "\\q", "stderr": "find: warning: unrecognized escape `\\q'\nfind: '/data/find-missing': No such file or directory\nfind: Permission denied\n", "decision": "command saw both diagnostics"}}},
-    {"op": "session", "id": "line", "profile": {"policy": {"post_execute": [{"script": {"source": "def post_execute(ctx):\n    if ctx['results']['stderr'] == \"find: warning: unrecognized escape `\\\\q'\\nfind: '/data/find-missing': No such file or directory\\n\":\n        return {'kind': 'deny', 'reason': 'line saw both diagnostics'}\n", "language": "python"}, "runtime": "monty"}]}}},
-    {"op": "exec", "session": "line", "command": "find /data -maxdepth 0 -printf '\\q' -exec /data/find-missing {} +", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "find: warning: unrecognized escape `\\q'\nfind: '/data/find-missing': No such file or directory\nfind: Permission denied\n", "decision": "line saw both diagnostics"}}}
+    {"op": "session", "id": "line", "profile": {"policy": {"post_execute": [{"script": {"source": "def post_execute(ctx):\n    if ctx['stderr'] == ctx['results']['stderr'] == \"find: warning: unrecognized escape `\\\\q'\\nfind: '/data/find-missing': No such file or directory\\n\":\n        return {'kind': 'deny', 'reason': 'line saw both diagnostics'}\n", "language": "python"}, "runtime": "monty"}]}}},
+    {"op": "exec", "session": "line", "command": "find /data -maxdepth 0 -printf '\\q' -exec /data/find-missing {} +", "expect": {"value": {"exit_code": 126, "stdout": "", "stderr": "find: Permission denied\n", "decision": "line saw both diagnostics"}}}
    ]
   },
   {

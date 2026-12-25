@@ -25,11 +25,11 @@ from mirage.io import IOResult
 from mirage.io.types import ByteSource, materialize
 from mirage.policy import (
     Claimant,
+    Deny,
     ExecuteResultContext,
     LineSelection,
-    decision_of,
+    Pending,
     post_execute_gate,
-    render_deny,
 )
 from mirage.policy.types import RouteContext
 from mirage.shell.barrier import BarrierPolicy, apply_barrier
@@ -190,40 +190,41 @@ async def judge_line(
     selects: bool = False,
     timeout: float | None = None,
     budget_start: float | None = None,
-) -> IOResult:
-    """Put what a line printed to its ``post_execute`` policies and answer
-    with what they let through.
+) -> IOResult | Deny | Pending:
+    """Put what a line wrote to its ``post_execute`` policies and answer
+    with what they let through, or with what refuses it.
 
-    The boundary consultation, the one way a line's output leaves under
+    The boundary consultation, the one way what a line wrote leaves under
     such a policy: what pre_execute saw, the envelope's producer facts,
-    the output and each command's result become the post_execute context;
+    both streams and each command's result become the post_execute context;
     the policies answer with Limits (tightest merged), enforced by
-    guard_output. A Deny or an Ask the host has not approved drops the
-    output; an Ask is claimed on the line's hand-off as a pre_execute one
-    is.
+    guard_output on each stream. A Deny or an Ask the host has not approved
+    drops both; an Ask is claimed on the line's hand-off as a pre_execute
+    one is.
 
     Args:
         registry (MountRegistry): the workspace's policies and decisions.
         route (RouteContext): what ``pre_execute`` saw of the line.
-        io (IOResult): how the line ended and what it printed.
+        io (IOResult): how the line ended and what it wrote.
         exec_node (ExecutionNode): what each command of it returned.
         claimant (Claimant | None): the line on its hand-off, where an
             approval is claimed.
         cancel (asyncio.Event | None): the run's kill channel.
-        limit (Limit | None): the output bound the line has besides the
+        limit (Limit | None): what bounds its stdout besides the
             policies' (a line a runtime runs whole).
         selects (bool): the line is one command on its session's own
             terminal, whose lines a policy may select.
         timeout (float | None): the line's deadline, a selection's too.
         budget_start (float | None): loop time when that deadline began.
     """
-    producer = io.producer or Producer(command="")
     output = await io.materialize_stdout()
+    errors = await io.materialize_stderr()
     result = ExecuteResultContext(
         **{f.name: getattr(route, f.name) for f in fields(route)},
-        producer=producer,
+        producer=io.producer or Producer(command=""),
         exit_code=io.exit_code,
         output=output,
+        stderr=errors,
         results=exec_node.to_dict(),
     )
     selection = LineSelection.for_result(result, selects)
@@ -233,11 +234,15 @@ async def judge_line(
         registry.policies, result, claimant, cancel
     )
     stdout: ByteSource | None = None
-    stderr, exit_code = io.stderr, io.exit_code
+    stderr, exit_code = b"", io.exit_code
     if refused is None:
-        stdout, stderr, exit_code = await guard_output(
-            output, stderr, exit_code, Limit.aggr([limit, bound])
+        said, cut, exit_code = await guard_output(
+            errors, None, exit_code, bound
         )
+        stdout, notice, exit_code = await guard_output(
+            output, None, exit_code, Limit.aggr([limit, bound])
+        )
+        stderr = await materialize(said) + await materialize(notice or cut)
         if selection and not exit_code and isinstance(stdout, bytes):
             selected = await selection.apply(stdout, timeout, budget_start)
             if isinstance(selected, bytes):
@@ -245,13 +250,7 @@ async def judge_line(
             else:
                 refused = selected
     if refused is not None:
-        err, exit_code = render_deny(producer.command or "line", refused)
-        return IOResult(
-            exit_code=exit_code,
-            stderr=await materialize(stderr) + err,
-            producer=io.producer,
-            decision=decision_of(refused),
-        )
+        return refused
     return IOResult(
         exit_code=exit_code,
         stdout=stdout,

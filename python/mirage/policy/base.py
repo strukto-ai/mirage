@@ -166,10 +166,10 @@ class Policy:
     ) -> Action | tuple[Action, ...] | None:
         """Judge one finished line's output.
 
-        A Deny, or an Ask the host has not approved, drops the output
-        (exit 126, a refusal record); a Limit merges with every other
-        opining policy's (tightest per field) and caps it at the
-        workspace boundary.
+        A Deny, or an Ask the host has not approved, drops what the
+        line wrote, stderr too (exit 126, a refusal record); a Limit
+        merges with every other opining policy's (tightest per field) and
+        caps each stream at the workspace boundary.
 
         For a standalone command, a host can register a selector with
         ``ctx.select_lines``. It receives the permitted terminal bytes only
@@ -182,7 +182,8 @@ class Policy:
 
         Args:
             ctx (ExecuteResultContext): what ``pre_execute`` saw, plus
-                the exit code, the output and each command's result.
+                the exit code, the output, the stderr and each command's
+                result.
         """
         return None
 

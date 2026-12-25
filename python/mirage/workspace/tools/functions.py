@@ -1738,6 +1738,7 @@ async def call_structured(
                 producer=Producer(command=name),
                 exit_code=code,
                 output=data,
+                stderr=error_text.encode(),
                 results=ExecutionNode(
                     command=line, stderr=error_text.encode(), exit_code=code
                 ).to_dict(),

@@ -42,14 +42,16 @@ from mirage.workspace.workspace.utils import command_name
 logger = logging.getLogger(__name__)
 
 
-def placement_refused(action: Deny | Pending, command: str) -> IOResult:
-    """The line's result when ``pre_execute`` held it back: a policy
-    refused it, or it waits on the host.
+def line_refused(action: Deny | Pending, command: str) -> IOResult:
+    """The line's result when ``pre_execute`` held it back, or
+    ``post_execute`` what it wrote: a policy refused it, or it waits on
+    the host.
 
     A deny is a policy outcome, not a mistake: it folds into the line's
     result through the outcome table admission renders with, never a
     raise. The denied party is the command, so the message carries its
-    name like every per-command error.
+    name like every per-command error, as the line spells it: which
+    command ran last can tell what one of them read.
 
     Args:
         action (Deny | Pending): the stage's refusal, or the decisions'

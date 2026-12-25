@@ -983,9 +983,9 @@ export type LineSelector = (
 
 /**
  * One finished line, as postExecute methods see it: what preExecute saw,
- * plus what came back. Fires at the workspace boundary before the
- * line's output reaches the caller, so a Limit returned here bounds
- * what the caller sees, and a Deny or an Ask drops it. `producer` is
+ * plus what came back. Fires at the workspace boundary before what the
+ * line wrote reaches the caller, so a Limit returned here bounds what the
+ * caller sees of each stream, and a Deny or an Ask drops both. `producer` is
  * the provenance of the surviving stream (the rightmost command, per
  * shell semantics), with an empty command when no dispatch site stamped
  * one. Mirrors the Python ExecuteResultContext.
@@ -1002,6 +1002,11 @@ export interface ExecuteResultContext extends RouteContext {
   selectLines?: (selector: LineSelector) => void
   /** What the line wrote to stdout. */
   output: Uint8Array
+  /**
+   * What it wrote to stderr, what the shell says of it included, any of which
+   * can hold what a command read (`cat f >&2`, `"$(<f)"`: command not found).
+   */
+  stderr: Uint8Array
   /**
    * What each command returned, as the line's execution tree
    * (`ExecutionNode.toJSON`): a leaf per command with its exit code,
