@@ -1586,9 +1586,9 @@
             "exit": 1,
             "stdout": "",
             "stderr": "",
-            "native_calls": ["stat /db", "search_files /db *", "read_tree /db", "read_many /db/a.txt /db/b.log /db/c.txt"],
+            "native_calls": [],
             "backend_reads": {"/patterns/empty": 1},
-            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 1, "read_many": 1, "read": 1}
+            "backend_counts": {"search_files": 0, "search_hits": 0, "read_tree": 0, "read_many": 0, "read": 1}
           }
         },
         {

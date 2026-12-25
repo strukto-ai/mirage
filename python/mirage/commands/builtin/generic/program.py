@@ -4,6 +4,7 @@ from mirage.commands.builtin.generic.grep import parse_flags as grep_flags
 from mirage.commands.builtin.generic.rg import parse_flags as rg_flags
 from mirage.commands.builtin.grep_pattern import (
     pattern_lines,
+    pattern_origins,
     typed_patterns,
 )
 from mirage.commands.builtin.rg_scan import os_error_text
@@ -69,7 +70,7 @@ def program_file_refusal(
         path (PathSpec): the program file, as typed.
         exc (BaseException): why it could not be read.
     """
-    shown = path.raw_path or path.virtual
+    shown = path.raw_path
     strerror = strerror_of(exc)
     read_failed = isinstance(exc, IsADirectoryError)
     if name == "sed":
@@ -299,10 +300,17 @@ async def prepare_program(
     out = FlagBag(flags) if is_search_command(name) else dict(flags)
     out.pop(key)
     if name in ("grep", "rg", "zgrep"):
-        # An empty pattern-file list preserves grep's zero-pattern sentinel.
-        out[key] = []
-        out["regexp"] = typed_patterns(
-            fl, [pattern_lines(name, data) for data in pieces]
+        read = [pattern_lines(name, data) for data in pieces]
+        out["regexp"] = typed_patterns(fl, read)
+        # Once read, the option holds where each pattern is from, which only
+        # grep's refusal of one says. An empty list still tells no pattern
+        # from no -f.
+        out[key] = (
+            []
+            if name == "rg" or fl.as_bool("fixed_strings")
+            else pattern_origins(
+                fl, list(zip(files, map(len, read), strict=True))
+            )
         )
     elif name == "sed":
         expressions = iter(fl.as_list("expression"))

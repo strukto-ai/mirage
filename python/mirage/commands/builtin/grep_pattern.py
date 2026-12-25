@@ -21,7 +21,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import materialize
 from mirage.rs.errors import RegexError
 from mirage.rs.regex import LineRegex, LineSyntax
-from mirage.shell.bytes import decode_text
+from mirage.shell.bytes import decode_text, text_view
 from mirage.types import PathSpec
 
 _SURROGATE = re.compile(r"[\ud800-\udfff]")
@@ -94,12 +94,46 @@ def typed_patterns(flags: FlagView, files: list[list[str]]) -> list[str]:
         flags (FlagView): typed view over raw flag kwargs.
         files (list[list[str]]): the patterns of each -f file.
     """
-    given = iter([pattern] for pattern in flags.as_list("regexp"))
-    read = iter(files)
+    return _as_typed(flags, [[p] for p in flags.as_list("regexp")], files)
+
+
+def pattern_origins(
+    flags: FlagView, files: list[tuple[PathSpec, int]]
+) -> list[str]:
+    """Where each pattern of grep's list is from, in the order typed:
+    ``FILE:LINE`` for a line of a -f file, and nothing for one on the
+    command line, where each line of an -e value is a pattern.
+
+    Args:
+        flags (FlagView): typed view over raw flag kwargs.
+        files (list[tuple[PathSpec, int]]): each -f file, and how many
+            patterns it holds.
+    """
+    return _as_typed(
+        flags,
+        [[""] * (p.count("\n") + 1) for p in flags.as_list("regexp")],
+        [
+            [f"{path.raw_path}:{line + 1}" for line in range(count)]
+            for path, count in files
+        ],
+    )
+
+
+def _as_typed(
+    flags: FlagView, given: list[list[str]], read: list[list[str]]
+) -> list[str]:
+    """What the -e options and the -f files give, in the order typed.
+
+    Args:
+        flags (FlagView): typed view over raw flag kwargs.
+        given (list[list[str]]): what each -e gives.
+        read (list[list[str]]): what each -f gives.
+    """
+    parts = {"regexp": iter(given), "file": iter(read)}
     return [
-        pattern
+        item
         for name, _ in flags.occurrences("regexp", "file")
-        for pattern in next(given if name == "regexp" else read, [])
+        for item in next(parts[name], [])
     ]
 
 
@@ -129,7 +163,7 @@ async def pattern_list(
     if files:
         return typed_patterns(flags, files)
     patterns = pattern_arguments(texts, flags)
-    # Program-file preparation leaves an empty -f list once it read the files.
+    # Program-file preparation keeps the option once it read the files.
     if not patterns and flags.raw("file") is None:
         raise UsageError(usage)
     return patterns
@@ -215,6 +249,7 @@ def compile_pattern(
     syntax: RegexSyntax = RegexSyntax.EXTENDED,
     utf8: bool = False,
     line_regexp: bool = False,
+    origins: Sequence[str] = (),
 ) -> LineRegex:
     """Compile a pattern list into one matcher.
 
@@ -228,6 +263,7 @@ def compile_pattern(
         syntax (RegexSyntax): the dialect the patterns are written in.
         utf8 (bool): the lines are text under a UTF-8 locale.
         line_regexp (bool): -x, which overrides -w and spans the whole line.
+        origins (Sequence[str]): from ``pattern_origins``.
 
     Raises:
         UsageError: a pattern GNU grep refuses.
@@ -251,6 +287,7 @@ def compile_pattern(
             utf8,
             whole_word,
             line_regexp,
+            origins=origins,
         )
     except RegexError as exc:
-        raise UsageError(f"grep: {exc.message}") from exc
+        raise UsageError(f"grep: {text_view(exc.message)}") from exc

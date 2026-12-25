@@ -79,6 +79,12 @@ it.each([
   ["printf 'a\\nb\\n' > f; gzip f; zgrep -c '' f.gz", '2\n', '', 0],
   ["printf 'a\\nb\\n' > f; gzip -k f; zgrep -H b f.gz f", 'f.gz:b\nf:b\n', '', 0],
   ["printf 'a\\nb\\n' > f; gzip f; zgrep nope f.gz; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    "printf 'ab\\n' > f; printf 'ok\\n(\\n[a\\n' > p; : > none; zgrep -E -e '[' -f p f; zgrep -c -f none f; echo rc=$?; zgrep -vc '' f; echo rc=$?; zgrep -c -m0 ab f; echo rc=$?; zgrep -P -e ab -e ab f",
+    'rc=1\nrc=1\nrc=1\nab\n',
+    'grep: Invalid regular expression\ngrep: p:2: Unmatched ( or \\(\ngrep: p:3: Unmatched [, [^, [:, [., or [=\n',
+    0,
+  ],
   ['zgrep a nope.gz; echo rc=$?', 'rc=2\n', 'gzip: nope.gz: No such file or directory\n', 0],
 ])('answers %s as gzip does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })

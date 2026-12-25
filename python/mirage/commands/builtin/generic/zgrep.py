@@ -1,8 +1,13 @@
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import aclosing
+from dataclasses import replace
 
 from mirage.commands.builtin.generic.decompress import decompress_inputs
-from mirage.commands.builtin.generic.grep import listing_mode, max_count
+from mirage.commands.builtin.generic.grep import (
+    ends_early,
+    listing_mode,
+    max_count,
+)
 from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.grep_pattern import (
     matcher_syntax,
@@ -91,9 +96,15 @@ async def zgrep_generic(
         ZGREP_NO_PATTERN,
     )
     f = parse_flags(fl, never_match)
+    if ends_early(f, None if never_match else pattern):
+        # The grep that zgrep runs on a file ends before it counts.
+        f = replace(f, count_only=False)
     stream, warnings = open_grep(
         stream_config(
-            f, None if never_match or f.max_count == 0 else pattern, utf8
+            f,
+            None if never_match or f.max_count == 0 else pattern,
+            utf8,
+            origins=fl.as_list("file"),
         )
     )
     show_filename = f.with_filename or (len(paths) > 1 and not f.no_filename)

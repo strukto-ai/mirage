@@ -199,7 +199,8 @@ describe('resolvePattern', () => {
       error: 'grep: pats: Permission denied\n',
     })
     const gone = failing('gone')
-    expect(await resolvePattern('zgrep', [], view({ file: ['/w/p'] }), gone)).toEqual({
+    const p = PathSpec.fromStrPath('/w/p')
+    expect(await resolvePattern('zgrep', [], view({ file: [p] }), gone)).toEqual({
       pattern: null,
       neverMatch: false,
       error: 'zgrep: /w/p: gone\n',
@@ -211,7 +212,8 @@ describe('resolvePattern', () => {
       await Promise.resolve()
       yield* []
     }
-    expect(await resolvePattern('grep', [], view({ file: ['/w/empty'] }), empty)).toEqual({
+    const p = PathSpec.fromStrPath('/w/empty')
+    expect(await resolvePattern('grep', [], view({ file: [p] }), empty)).toEqual({
       pattern: NEVER_MATCH,
       neverMatch: true,
       error: null,

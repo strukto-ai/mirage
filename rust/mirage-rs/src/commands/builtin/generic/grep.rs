@@ -24,6 +24,10 @@ struct Config {
     /// The pattern list, one entry per pattern; empty matches nothing.
     #[serde(deserialize_with = "crate::latin1_list")]
     patterns: Vec<Vec<u8>>,
+    /// Where each pattern was read, `FILE:LINE`, which names one that is
+    /// refused; empty for one on the command line.
+    #[serde(default, deserialize_with = "crate::latin1_list")]
+    origins: Vec<Vec<u8>>,
     syntax: Syntax,
     #[serde(default)]
     lookup: Lookup,
@@ -482,7 +486,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         extents: config.only_matching,
     };
     let compiled = Regex::compile_search(&config.patterns, &options, config.lookup)
-        .map_err(StreamError::new)?;
+        .map_err(|refused| StreamError::refusal(&refused.words(&config.origins), 2))?;
     let words = if config.lookup != Lookup::None && (config.word || config.line) {
         config
             .patterns
@@ -1646,12 +1650,43 @@ mod tests {
                 .map(|err| err.to_string()),
             Some("the -P option only supports a single pattern".to_string())
         );
+        let same = r#"{"patterns":["a","a"],"syntax":"perl"}"#;
+        assert_eq!(grep(same, &[b"a\nb\n"]).0, "a\n");
         let bad = r#"{"patterns":["a("],"syntax":"perl"}"#;
         assert_eq!(
             open("grep", bad.as_bytes())
                 .err()
                 .map(|err| err.to_string()),
             Some("missing closing parenthesis".to_string())
+        );
+    }
+
+    /// Each pattern is refused once, in order, and one from a file goes by
+    /// its place there. The bracket complaint waits for a list with nothing
+    /// else wrong, and names no place.
+    #[test]
+    fn a_list_is_refused_a_line_for_each_bad_pattern() {
+        let refused = |patterns: &str, origins: &str| {
+            let config =
+                format!(r#"{{"patterns":{patterns},"origins":{origins},"syntax":"extended"}}"#);
+            open("grep", config.as_bytes())
+                .err()
+                .map(|err| err.to_string())
+        };
+        assert_eq!(
+            refused(
+                r#"["(","a","(","[a","[:space:]","("]"#,
+                r#"["","p:1","p:2","p:3","p:4",""]"#
+            ),
+            Some("Unmatched ( or \\(\ngrep: p:3: Unmatched [, [^, [:, [., or [=".to_string())
+        );
+        assert_eq!(
+            refused(r#"["a","("]"#, r#"["p:1","p:2"]"#),
+            Some("p:2: Unmatched ( or \\(".to_string())
+        );
+        assert_eq!(
+            refused(r#"["[:space:]","[:digit:]"]"#, r#"["p:1","p:2"]"#),
+            Some("character class syntax is [[:space:]], not [:space:]".to_string())
         );
     }
 

@@ -215,7 +215,7 @@ export async function runSearch(
   const listing = rg === null ? null : rgTypeListing(rg)
   if (listing !== null) return listing
   // It looks at no operand, so a run on none of them says all the line does.
-  if (grep !== null && endsEarly(grep)) {
+  if (grep !== null && endsEarly(grep, patternArg(texts, view))) {
     const stdin = PathSpec.fromStrPath('/dev/stdin')
     return runNative(name, [stdin], [...texts], flags, signal ? { signal } : {})
   }
@@ -259,6 +259,7 @@ export async function runSearch(
         grep.syntax,
         utf8,
         grep.lineRegexp,
+        view.asList('file'),
       )
   }
   const quiet = grep?.quiet ?? rg?.quiet ?? false

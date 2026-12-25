@@ -198,80 +198,28 @@ pub(crate) fn ascii_class(name: &str) -> Option<CharSet> {
     Some(CharSet::of(ranges))
 }
 
-const GROUPS: &[(&str, &[&str])] = &[
-    ("L", &["Lu", "Ll", "Lt", "Lm", "Lo"]),
-    ("LC", &["Lu", "Ll", "Lt"]),
-    ("M", &["Mn", "Mc", "Me"]),
-    ("N", &["Nd", "Nl", "No"]),
-    ("P", &["Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po"]),
-    ("S", &["Sm", "Sc", "Sk", "So"]),
-    ("Z", &["Zs", "Zl", "Zp"]),
-    ("C", &["Cc", "Cf", "Cs", "Co", "Cn"]),
-];
-
-/// UAX #44's long names for the General_Category values.
-const LONG_NAMES: &[(&str, &str)] = &[
-    ("letter", "L"),
-    ("casedletter", "LC"),
-    ("uppercaseletter", "Lu"),
-    ("lowercaseletter", "Ll"),
-    ("titlecaseletter", "Lt"),
-    ("modifierletter", "Lm"),
-    ("otherletter", "Lo"),
-    ("mark", "M"),
-    ("combiningmark", "M"),
-    ("nonspacingmark", "Mn"),
-    ("spacingmark", "Mc"),
-    ("enclosingmark", "Me"),
-    ("number", "N"),
-    ("decimalnumber", "Nd"),
-    ("digit", "Nd"),
-    ("letternumber", "Nl"),
-    ("othernumber", "No"),
-    ("punctuation", "P"),
-    ("punct", "P"),
-    ("connectorpunctuation", "Pc"),
-    ("dashpunctuation", "Pd"),
-    ("openpunctuation", "Ps"),
-    ("closepunctuation", "Pe"),
-    ("initialpunctuation", "Pi"),
-    ("finalpunctuation", "Pf"),
-    ("otherpunctuation", "Po"),
-    ("symbol", "S"),
-    ("mathsymbol", "Sm"),
-    ("currencysymbol", "Sc"),
-    ("modifiersymbol", "Sk"),
-    ("othersymbol", "So"),
-    ("separator", "Z"),
-    ("spaceseparator", "Zs"),
-    ("lineseparator", "Zl"),
-    ("paragraphseparator", "Zp"),
-    ("other", "C"),
-    ("control", "Cc"),
-    ("cntrl", "Cc"),
-    ("format", "Cf"),
-    ("surrogate", "Cs"),
-    ("privateuse", "Co"),
-    ("unassigned", "Cn"),
-];
-
-/// A property regex-syntax's Unicode tables answer, as a set.
-fn unicode_table(name: &str) -> CharSet {
+/// What a `\p` query names in regex-syntax's Unicode tables, as a set.
+fn unicode_table(query: &str) -> Option<CharSet> {
     let hir = ParserBuilder::new()
         .unicode(true)
         .utf8(false)
         .build()
-        .parse(&format!("\\p{{{name}}}"))
-        .expect("a General_Category regex-syntax knows");
-    match hir.kind() {
+        .parse(&format!("\\p{{{query}}}"))
+        .ok()?;
+    Some(match hir.kind() {
         HirKind::Class(Class::Unicode(class)) => CharSet::from_class(class),
+        // A set of one character.
+        HirKind::Literal(literal) => {
+            let text = String::from_utf8_lossy(&literal.0);
+            CharSet::chars(&text.chars().map(u32::from).collect::<Vec<_>>())
+        }
         _ => CharSet::default(),
-    }
+    })
 }
 
 /// One General_Category value or group, by its short name.
 pub(crate) fn category(name: &str) -> CharSet {
-    unicode_table(name)
+    unicode_table(name).expect("a General_Category regex-syntax knows")
 }
 
 fn loose(name: &str) -> String {
@@ -279,42 +227,6 @@ fn loose(name: &str) -> String {
         .filter(|ch| !(ch.is_whitespace() || *ch == '_' || *ch == '-'))
         .collect::<String>()
         .to_lowercase()
-}
-
-/// A General_Category spelling as its short name: case, spaces,
-/// underscores and hyphens are ignored, and a `gc=` or
-/// `General_Category=` prefix is allowed.
-fn canonical_category(name: &str) -> Option<&'static str> {
-    let mut key = loose(name);
-    for prefix in ["generalcategory=", "gc=", "generalcategory:", "gc:"] {
-        if let Some(rest) = key.strip_prefix(prefix) {
-            key = rest.to_string();
-        }
-    }
-    for (group, members) in GROUPS {
-        if key == group.to_lowercase() {
-            return Some(group);
-        }
-        if let Some(member) = members.iter().find(|m| key == m.to_lowercase()) {
-            return Some(member);
-        }
-    }
-    LONG_NAMES
-        .iter()
-        .find(|(long, _)| *long == key)
-        .map(|(_, short)| *short)
-}
-
-/// A Unicode property PCRE2 and mirage spell alike: General_Category
-/// values and groups, `Any`, `ASCII` and `Assigned`, or None.
-fn unicode_property(name: &str) -> Option<CharSet> {
-    match loose(name).as_str() {
-        "any" => return Some(all()),
-        "ascii" => return Some(CharSet::of(&[(0, 0x7F)])),
-        "assigned" => return Some(category("Cn").negate()),
-        _ => {}
-    }
-    canonical_category(name).map(category)
 }
 
 /// PCRE2's UCP `\w`: letters, numbers, Mn and Pc (10.43).
@@ -328,15 +240,66 @@ pub(crate) fn pcre_word() -> &'static CharSet {
     })
 }
 
-/// A `\p` name as PCRE2 reads it, or None.
-pub(crate) fn pcre_property(name: &str) -> Option<CharSet> {
-    match name {
-        "L&" => Some(category("LC")),
-        "Xan" => Some(category("L").union(&category("N"))),
-        "Xsp" | "Xps" => Some(CharSet::of(PCRE_HSPACE).union(&CharSet::of(PCRE_VSPACE))),
-        "Xwd" => Some(pcre_word().clone()),
-        _ => unicode_property(name),
-    }
+/// What a `\p` name stands for.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Property {
+    Set(CharSet),
+    /// PCRE2 knows it, and no table here answers it.
+    Unsupported,
+    Unknown,
+}
+
+/// The Bidi_Class values.
+const BIDI_CLASSES: &[&str] = &[
+    "al", "an", "b", "bn", "cs", "en", "es", "et", "fsi", "l", "lre", "lri", "lro", "nsm", "on",
+    "pdf", "pdi", "r", "rle", "rli", "rlo", "s", "ws",
+];
+
+/// A `\p` name as PCRE2 reads it, case, spaces, underscores and hyphens
+/// aside: a General_Category by its short name alone, a script, or a binary
+/// property but those Unicode keeps to derive others from.
+pub(crate) fn pcre_property(name: &str) -> Property {
+    let key = loose(name);
+    let (kind, value) = match key.split_once([':', '=']) {
+        Some((kind, value)) => (Some(kind), value),
+        None => (None, key.as_str()),
+    };
+    let table = |kind: &str| unicode_table(&format!("{kind}{value}"));
+    // A character's own script counts among its extensions.
+    let extensions = || Some(table("scx=")?.union(&table("sc=")?));
+    let set = match (kind, value) {
+        (None, "any") => Some(all()),
+        (None, "ascii") => Some(CharSet::of(&[(0, 0x7F)])),
+        (None, "l&") => Some(category("LC")),
+        // No text holds a surrogate, and regex-syntax has no table of them.
+        (None, "cs") => Some(CharSet::default()),
+        (None, "xan") => Some(category("L").union(&category("N"))),
+        (None, "xsp" | "xps") => Some(CharSet::of(PCRE_HSPACE).union(&CharSet::of(PCRE_VSPACE))),
+        (None, "xuc") => {
+            Some(CharSet::chars(&[0x24, 0x40, 0x60]).union(&CharSet::of(&[(0xA0, 0x10FFFF)])))
+        }
+        (None, "xwd") => Some(pcre_word().clone()),
+        (None | Some("sc" | "script" | "scx" | "scriptextensions"), "unknown" | "zzzz") => {
+            Some(category("Cn").union(&category("Co")))
+        }
+        (Some("bc" | "bidiclass"), _) if BIDI_CLASSES.contains(&value) => {
+            return Property::Unsupported;
+        }
+        // regex-syntax takes an `is` before a name and a `!` before the `=`.
+        _ if value.starts_with("is") || !value.bytes().all(|b| b.is_ascii_alphanumeric()) => None,
+        (_, "hrkt" | "katakanaorhiragana") => None,
+        (Some("sc" | "script"), _) => table("sc="),
+        (Some("scx" | "scriptextensions"), _) => extensions(),
+        (None, _) => match table("gc=") {
+            Some(category) => (value.len() <= 2).then_some(category),
+            None => extensions().or_else(|| {
+                let derives = value == "hyphen" || value.starts_with('o');
+                table("").filter(|_| !derives)
+            }),
+        },
+        _ => None,
+    };
+    set.map_or(Property::Unknown, Property::Set)
 }
 
 /// One POSIX class, under UCP as PCRE2 maps it to properties.
@@ -418,9 +381,48 @@ mod tests {
     }
 
     #[test]
-    fn categories_answer_loose_spellings() {
-        assert_eq!(pcre_property("lu"), pcre_property("Uppercase_Letter"));
-        assert!(pcre_property("Greek").is_none());
-        assert!(pcre_property("L&").unwrap().contains(u32::from('a')));
+    fn a_property_answers_to_the_names_pcre2_gives_it() {
+        let set = |name| match pcre_property(name) {
+            Property::Set(set) => set,
+            other => panic!("{name}: {other:?}"),
+        };
+        for (name, inside, outside) in [
+            ("Lu", 'A', 'a'),
+            (" l_u-", 'A', 'a'),
+            ("L&", 'a', '1'),
+            ("Greek", 'α', 'a'),
+            ("scx:grek", 'α', 'a'),
+            ("Script = Greek", 'α', 'a'),
+            ("White_Space", ' ', 'a'),
+            ("ri", '🇦', 'a'),
+            ("Zl", '\u{2028}', '\u{2029}'),
+            ("Inherited", '\u{342}', 'a'),
+            ("Xuc", '$', '#'),
+            ("Unknown", '\u{E000}', 'a'),
+        ] {
+            let set = set(name);
+            assert!(set.contains(u32::from(inside)), "{name}");
+            assert!(!set.contains(u32::from(outside)), "{name}");
+        }
+        for name in [
+            "Foo",
+            "",
+            "^L",
+            "Letter",
+            "gc=L",
+            "Assigned",
+            "Hyphen",
+            "Other_Math",
+            "IsGreek",
+            "Katakana_Or_Hiragana",
+            "sc!=Greek",
+            "=Greek",
+            "bc=foo",
+            "Greek=y",
+        ] {
+            assert_eq!(pcre_property(name), Property::Unknown, "{name}");
+        }
+        assert_eq!(pcre_property("Bidi_Class:AL"), Property::Unsupported);
+        assert!(set("Cs").is_empty());
     }
 }

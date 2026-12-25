@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 
 from mirage.commands.builtin.grep_binary import (
     PROBE_BLOCK_BYTES,
@@ -29,7 +29,7 @@ from mirage.io.types import IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import OpenStream, drained, open_stream
-from mirage.shell.bytes import byte_view, encode_text
+from mirage.shell.bytes import byte_view, encode_text, text_view
 from mirage.types import JsonValue
 
 
@@ -39,6 +39,7 @@ def stream_config(
     utf8: bool,
     *,
     lookup: SearchLookup = "none",
+    origins: Sequence[str] = (),
 ) -> dict[str, JsonValue]:
     """The mirage-rs grep stream's configuration for a command line.
 
@@ -48,6 +49,7 @@ def stream_config(
             for a -f list of no patterns, which matches nothing.
         utf8 (bool): lines are text under a UTF-8 locale.
         lookup (SearchLookup): the index to prepare hints for.
+        origins (Sequence[str]): from ``pattern_origins``, for a refusal.
     """
     patterns = [] if pattern is None else encode_text(pattern).split(b"\n")
     if f.fixed_string:
@@ -61,6 +63,7 @@ def stream_config(
     separator = group_line(f)
     return {
         "patterns": [byte_view(part) for part in patterns],
+        "origins": [byte_view(origin) for origin in origins],
         "lookup": lookup,
         "syntax": syntax,
         "ignore_case": f.ignore_case,
@@ -102,7 +105,7 @@ def open_grep(config: dict[str, JsonValue]) -> tuple[OpenStream, bytes]:
     try:
         stream = open_stream("grep", config)
     except StreamRefusal as exc:
-        raise UsageError(f"grep: {exc.message}") from exc
+        raise UsageError(f"grep: {text_view(exc.message)}") from exc
     return stream, stream.take_stderr()
 
 

@@ -1917,6 +1917,54 @@ GNU_RG = [
         0,
     ),
     (
+        "printf 'ab\\r\\nb b\\n\\r\\na\\rb\\n' > f; (rg -nP --crlf 'b\\n' f; "
+        "rg -nP --crlf -x '' f; rg -onP --crlf 'b$' f; "
+        "rg -cUP --crlf '\\sb' f; "
+        "rg -cUP --crlf '\\nb' f) | tr '\\r' '^'",
+        "2:b b\n4:a^b\n3:^\n1:b^\n2:b^\n4:b^\n2^\n1^\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'ab\\0b\\0' > f; rg -aUP --null-data -o '' f; "
+        "echo rc=$?; rg -aUP --null-data -c '' f | tr '\\0' '@'; "
+        "rg -aP --null-data -o 'b' f | tr '\\0' '@'",
+        "rc=0\n5@b@b@",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\316\\261 1\\n' > f; rg -oP '\\p{Greek}|\\p{Nd}' f; "
+        "rg -cP '\\p{Cs}' f; echo rc=$?; "
+        "rg -oP '\\p{ ^Alphabetic }' f; rg -P '\\p{Letter}' f; "
+        "rg -P '[\\p{Foo}]' f; rg '(?=a)' f; "
+        "rg --engine auto '(?=a' f; echo rc=$?",
+        "α\n1\nrc=1\n \n1\nrc=2\n",
+        "rg: PCRE2: error compiling pattern at offset 13: unknown property "
+        "after \\P or \\p\n"
+        "rg: PCRE2: error compiling pattern at offset 11: unknown property "
+        "after \\P or \\p\n"
+        "rg: regex parse error:\n    (?:(?=a))\n       ^^^\n"
+        "error: look-around, including look-ahead and look-behind, is not "
+        "supported\n"
+        "\n"
+        "Consider enabling PCRE2 with the --pcre2 flag, which can handle "
+        "backreferences\n"
+        "and look-around.\n"
+        "rg: regex could not be compiled with either the default regex "
+        "engine or with PCRE2.\n"
+        "\ndefault regex engine error:\n"
+        "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n"
+        "regex parse error:\n    (?:(?=a)\n       ^^^\n"
+        "error: look-around, including look-ahead and look-behind, is not "
+        "supported\n"
+        "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n"
+        "\nPCRE2 regex engine error:\n"
+        "PCRE2: error compiling pattern at offset 8: missing closing "
+        "parenthesis\n",
+        0,
+    ),
+    (
         "printf 'a\\n' > p; rg -e '' p; echo rc=$?",
         "a\nrc=0\n",
         "",

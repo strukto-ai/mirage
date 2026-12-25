@@ -15,8 +15,8 @@
 import { materialize } from '../../io/types.ts'
 import { RegexError } from '../../rs/errors.ts'
 import { LineRegex, type LineSyntax } from '../../rs/regex.ts'
-import { decodeText } from '../../shell/bytes.ts'
-import { PathSpec } from '../../types.ts'
+import { decodeText, textView } from '../../shell/bytes.ts'
+import type { PathSpec } from '../../types.ts'
 import { UsageError } from '../errors.ts'
 import type { FlagView } from '../spec/flag_view.ts'
 import { RegexSyntax } from './types.ts'
@@ -73,14 +73,33 @@ export function patternLines(name: string, data: Uint8Array): string[] {
 
 /** The -e values and the -f files' patterns, in the order typed. */
 export function typedPatterns(flags: FlagView, files: readonly string[][]): string[] {
-  const given = flags
-    .asList('regexp')
-    .map((pattern) => [pattern])
-    .values()
-  const read = files.values()
+  const given = flags.asList('regexp').map((pattern) => [pattern])
+  return asTyped(flags, given, files)
+}
+
+/**
+ * Where each pattern of grep's list is from, in the order typed: `FILE:LINE`
+ * for a line of a -f file, given with how many it holds, and nothing for one
+ * on the command line, where each line of an -e value is a pattern.
+ */
+export function patternOrigins(
+  flags: FlagView,
+  files: readonly (readonly [PathSpec, number])[],
+): string[] {
+  const given = flags.asList('regexp').map((pattern) => pattern.split('\n').map(() => ''))
+  const read = files.map(([path, count]) =>
+    Array.from({ length: count }, (_, line) => `${path.rawPath}:${String(line + 1)}`),
+  )
+  return asTyped(flags, given, read)
+}
+
+/** What the -e options and the -f files give, in the order typed. */
+function asTyped(flags: FlagView, given: readonly string[][], read: readonly string[][]): string[] {
+  const values = given.values()
+  const files = read.values()
   return flags
     .occurrences('regexp', 'file')
-    .flatMap(([name]) => (name === 'regexp' ? given : read).next().value ?? [])
+    .flatMap(([name]) => (name === 'regexp' ? values : files).next().value ?? [])
 }
 
 /**
@@ -94,24 +113,22 @@ export async function patternList(
   flags: FlagView,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
 ): Promise<{ patterns: string[] | null; error: string | null }> {
-  const files = flags.raw('file')
   const read: string[][] = []
-  for (const file of Array.isArray(files) ? files : []) {
-    const patternSpec = PathSpec.fromStrPath(file instanceof PathSpec ? file.virtual : file)
+  for (const file of flags.asPaths('file')) {
     let fileData: Uint8Array
     try {
-      fileData = await materialize(stream(patternSpec))
+      fileData = await materialize(stream(file))
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      const shown = file instanceof PathSpec ? file.rawPath : file
-      return { patterns: null, error: `${name}: ${shown}: ${msg}\n` }
+      return { patterns: null, error: `${name}: ${file.rawPath}: ${msg}\n` }
     }
     read.push(patternLines(name, fileData))
   }
   if (read.length > 0) return { patterns: typedPatterns(flags, read), error: null }
   const patterns = patternArguments(texts, flags)
-  // Program-file preparation leaves an empty -f list once it read the files.
-  return { patterns: patterns.length > 0 || Array.isArray(files) ? patterns : null, error: null }
+  // Program-file preparation keeps the option once it read the files.
+  const none = patterns.length === 0 && flags.raw('file') === undefined
+  return { patterns: none ? null : patterns, error: null }
 }
 
 // `patternList` as grep and zgrep read it: a newline in an argument separates
@@ -165,8 +182,8 @@ export function patternWarnings(matcher: LineRegex, prog = 'grep'): string {
 
 /**
  * Compile a pattern list into one matcher; `utf8` means the lines are text
- * under a UTF-8 locale. A refusal is GNU grep's wording, and exits 2 as grep
- * does.
+ * under a UTF-8 locale, and `origins` is from `patternOrigins`. A refusal is
+ * in real grep's words, and exits 2 as grep does.
  */
 export function compilePattern(
   pattern: string,
@@ -176,6 +193,7 @@ export function compilePattern(
   syntax = RegexSyntax.EXTENDED,
   utf8 = false,
   lineRegexp = false,
+  origins: readonly string[] = [],
 ): LineRegex {
   // GNU grep 3.11: -x overrides -w in either order.
   wholeWord = wholeWord && !lineRegexp
@@ -187,9 +205,10 @@ export function compilePattern(
         ? 'basic'
         : 'extended'
   try {
-    return new LineRegex(pattern.split('\n'), kind, ignoreCase, utf8, wholeWord, lineRegexp)
+    const patterns = pattern.split('\n')
+    return new LineRegex(patterns, kind, ignoreCase, utf8, wholeWord, lineRegexp, false, origins)
   } catch (err) {
-    if (err instanceof RegexError) throw new UsageError(`grep: ${err.message}`)
+    if (err instanceof RegexError) throw new UsageError(`grep: ${textView(err.message)}`)
     throw err
   }
 }

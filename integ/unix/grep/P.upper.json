@@ -1635,6 +1635,48 @@
         "c",
         "P"
       ]
+    },
+    {
+      "id": "grep_P_takes_one_pattern_however_often",
+      "seq": 28160058,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "for o in $'\\n' $'hel\\nhel' $'hel\\n'; do grep -cP \"$o\" /data/a.txt; echo \"rc=$?\"; done; grep -oP -e 'l+' -e 'l+' /data/a.txt; grep -cP -f <(printf 'o\\no\\n') -e o /data/a.txt; printf 'a\\316\\2611\\n' | LC_ALL=C.UTF-8 grep -oP '\\p{Greek}|\\p{Nd}'; grep -cP '\\p{Cs}' /data/a.txt; echo \"rc=$?\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "5\nrc=0\n1\nrc=0\nrc=2\nll\nl\n3\nα\n1\n0\nrc=1\n",
+        "stderr": "grep: the -P option only supports a single pattern\n"
+      },
+      "flags": [
+        "P",
+        "e",
+        "f",
+        "c",
+        "o"
+      ]
     }
   ]
 }

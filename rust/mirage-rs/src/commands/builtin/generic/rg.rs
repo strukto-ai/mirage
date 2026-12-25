@@ -1103,6 +1103,7 @@ impl Printed {
                 while self.trim_at < self.range.end
                     && *budget > 0
                     && matches!(self.data[self.trim_at], b'\t'..=b'\r' | b' ')
+                    && !config.end().contains(&self.data[self.trim_at])
                 {
                     self.trim_at += 1;
                     *budget -= 1;
@@ -2807,6 +2808,11 @@ impl Input {
         }
         Some(matches)
     }
+    /// Whether the line being searched ends in a lone LF that the program
+    /// selects lines with.
+    fn searching_lone_lf(&self, program: &Program) -> bool {
+        program.lone_lf_selects() && self.searching_terminated && !self.searching_cr
+    }
     /// A search of `data` on the last finished search's automata and
     /// tables, when one is held, so a tree of small files builds them once.
     fn search_of(&mut self, program: &Program, data: Vec<u8>, all: bool) -> Box<Search> {
@@ -3447,12 +3453,12 @@ impl Rg {
         };
         let program = match config.engine {
             _ if patterns.is_empty() => Program::with_options(patterns, options)?,
-            Engine::Default => Program::with_options(patterns, options)?,
+            Engine::Default => Program::with_options(patterns, options).map_err(suggest_pcre2)?,
             Engine::Pcre2 => Program::pcre(&pcre_patterns(patterns, options.fixed), options)?,
             Engine::Auto => match Program::with_options(patterns, options) {
                 Ok(program) => program,
                 Err(refused) => Program::pcre(&pcre_patterns(patterns, options.fixed), options)
-                    .map_err(|_| refused)?,
+                    .map_err(|pcre| both_refused(&refused, &pcre))?,
             },
         };
         config.multiline = program.is_multiline();
@@ -3482,6 +3488,28 @@ impl Rg {
             finder,
         })
     }
+}
+
+/// The default engine's refusal, naming the engine that takes what it lacks.
+fn suggest_pcre2(mut refused: StreamError) -> StreamError {
+    if refused.message.contains("look-around") || refused.message.contains("backreferences") {
+        refused.message.push_str(
+            "\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle \
+             backreferences\nand look-around.",
+        );
+    }
+    refused
+}
+
+/// --engine auto's refusal of a pattern that neither engine takes.
+fn both_refused(default: &StreamError, pcre: &StreamError) -> StreamError {
+    let rule = "~".repeat(79);
+    StreamError::new(format!(
+        "regex could not be compiled with either the default regex engine or with PCRE2.\n\n\
+         default regex engine error:\n{rule}\n{}\n{rule}\n\n\
+         PCRE2 regex engine error:\n{}",
+        default.message, pcre.message
+    ))
 }
 
 /// The patterns PCRE2 is handed: under -F each literal escaped, every
@@ -3684,8 +3712,23 @@ impl Rg {
                 }
                 let mut matches = search.take_matches();
                 let mut data = search.take_haystack();
-                let mut cr_selected = false;
-                if let Some((content, rendered)) = input.selecting.take() {
+                let mut selected = false;
+                if input.searching_lone_lf(program) {
+                    // The line without its LF is searched only once the line
+                    // is selected, for the matches it prints.
+                    let selecting = data.last() == Some(&b'\n');
+                    selected = !selecting || !matches.is_empty();
+                    if selecting {
+                        data.pop();
+                        matches.clear();
+                        if selected && config.needs_every_match() {
+                            search.recycle_matches(matches, INPUT_LIMIT);
+                            search.reset(data, true);
+                            input.search = Some(search);
+                            continue;
+                        }
+                    }
+                } else if let Some((content, rendered)) = input.selecting.take() {
                     if input.selecting_with_terminator {
                         let selected = matches.first().is_some_and(|mat| mat.start <= content);
                         search.recycle_matches(matches, INPUT_LIMIT);
@@ -3695,7 +3738,7 @@ impl Rg {
                             program.no_matches()
                         };
                     } else {
-                        cr_selected = !matches.is_empty();
+                        selected = !matches.is_empty();
                         matches = rendered;
                     }
                     data.truncate(content);
@@ -3729,7 +3772,7 @@ impl Rg {
                 if config.multiline {
                     input.multi = Some(Multi::new(data, matches, std::mem::take(&mut input.lines)));
                 } else {
-                    let matched = cr_selected || !matches.is_empty();
+                    let matched = selected || !matches.is_empty();
                     if let Some(matches) =
                         input.take_line(data, matches, matched, config, out, &mut budget)
                     {
@@ -4005,7 +4048,11 @@ impl Rg {
                 input.take_line(data, program.no_matches(), known, config, out, &mut budget);
                 continue;
             }
-            let all = config.needs_every_match();
+            let lone_lf = input.searching_lone_lf(program);
+            if lone_lf {
+                data.push(b'\n');
+            }
+            let all = config.needs_every_match() && !lone_lf;
             input.search = Some(input.search_of(program, data, all));
         }
         Ok(())
@@ -5007,6 +5054,155 @@ mod tests {
         let only = json!({"patterns":["a\\x00b"],"engine":"pcre2","multiline":true,
                           "null_data":true,"only_matching":true});
         assert_eq!(run(b"a\0b\0", only).0, b"a\0b\0");
+    }
+
+    /// Each case is a pattern, its options and what ripgrep 14.1.1 prints.
+    fn check_pcre2<const N: usize>(data: &[u8], base: &Value, cases: [(&str, Value, &[u8]); N]) {
+        for (pattern, options, expected) in cases {
+            let mut config = base.clone();
+            config["patterns"] = json!([pattern]);
+            config["engine"] = json!("pcre2");
+            for (key, value) in options.as_object().unwrap() {
+                config[key] = value.clone();
+            }
+            assert_eq!(run(data, config).0, expected, "{pattern} {options}");
+        }
+    }
+
+    /// Under --crlf PCRE2 ends a line at a CR, at an LF or at both, and a line
+    /// that a lone LF ends keeps it while the line is selected.
+    #[test]
+    fn pcre2_reads_line_ends_under_crlf_as_ripgrep_does() {
+        let lines = b"ab\r\nb b\n\r\na\rb\nxb";
+        let cases = [
+            (
+                r"b\n",
+                json!({"line_numbers":true}),
+                b"2:b b\n4:a\rb\n".as_slice(),
+            ),
+            (
+                r"\n",
+                json!({"only_matching":true,"line_numbers":true}),
+                b"2:b b\n4:a\rb\n".as_slice(),
+            ),
+            (
+                r"b\z",
+                json!({"line_numbers":true}),
+                b"1:ab\r\n5:xb\r\n".as_slice(),
+            ),
+            (r"b\Z", json!({"count_only":true}), b"4\r\n".as_slice()),
+            (
+                r"b$",
+                json!({"only_matching":true,"line_numbers":true}),
+                b"1:b\r\n2:b\r\n4:b\r\n5:b\r\n".as_slice(),
+            ),
+            (
+                r"^b",
+                json!({"only_matching":true,"line_numbers":true}),
+                b"2:b\r\n4:b\r\n".as_slice(),
+            ),
+            (r"a\N", json!({"line_numbers":true}), b"1:ab\r\n".as_slice()),
+            (
+                r"",
+                json!({"line_regexp":true,"line_numbers":true}),
+                b"3:\r\n".as_slice(),
+            ),
+            (
+                r"\s",
+                json!({"only_matching":true,"line_numbers":true,"trim":true}),
+                b"2:\r\n4:\r\r\n".as_slice(),
+            ),
+            // Across lines a search that moves on steps over a CRLF whole,
+            // unless the pattern names a CR or an LF.
+            (
+                r"\sb",
+                json!({"multiline":true,"count_only":true}),
+                b"2\r\n".as_slice(),
+            ),
+            (
+                r"\nb",
+                json!({"multiline":true,"count_only":true}),
+                b"1\r\n".as_slice(),
+            ),
+            (
+                r"$",
+                json!({"multiline":true,"count_matches":true}),
+                b"7\r\n".as_slice(),
+            ),
+            (
+                r"",
+                json!({"multiline":true,"line_regexp":true,"line_numbers":true}),
+                b"3:\r\n".as_slice(),
+            ),
+        ];
+        check_pcre2(lines, &json!({"crlf":true}), cases);
+    }
+
+    #[test]
+    fn pcre2_searches_across_nul_records_and_ends_no_line_at_the_end() {
+        let cases = [
+            (
+                r"",
+                json!({"multiline":true,"null_data":true,"only_matching":true}),
+                b"".as_slice(),
+            ),
+            (
+                r"",
+                json!({"multiline":true,"null_data":true,"count_only":true}),
+                b"8\0".as_slice(),
+            ),
+            (
+                r"b",
+                json!({"multiline":true,"null_data":true,"only_matching":true}),
+                b"b\0b\0b\0".as_slice(),
+            ),
+            (
+                r"\n^",
+                json!({"multiline":true,"null_data":true,"count_matches":true}),
+                b"1\0".as_slice(),
+            ),
+        ];
+        check_pcre2(b"ab\0b\n\0\0b", &json!({}), cases);
+        let cases = [
+            (
+                r"\n^",
+                json!({"multiline":true,"count_only":true}),
+                b"2\n".as_slice(),
+            ),
+            (
+                r"^$",
+                json!({"multiline":true,"count_only":true}),
+                b"1\n".as_slice(),
+            ),
+        ];
+        check_pcre2(b"a\n\nb\n", &json!({}), cases);
+    }
+
+    #[test]
+    fn a_pattern_is_refused_in_ripgreps_words() {
+        let refused = |config: Value| {
+            let config = serde_json::to_vec(&config).unwrap();
+            open(&config).err().expect("a refusal").message
+        };
+        let look = "regex parse error:\n    (?:(?=a)\n       ^^^\n\
+                    error: look-around, including look-ahead and look-behind, is not supported";
+        assert_eq!(
+            refused(json!({"patterns":["(?=a"]})),
+            format!(
+                "{look}\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle \
+                 backreferences\nand look-around."
+            )
+        );
+        let rule = "~".repeat(79);
+        assert_eq!(
+            refused(json!({"patterns":["(?=a"],"engine":"auto"})),
+            format!(
+                "regex could not be compiled with either the default regex engine or with \
+                 PCRE2.\n\ndefault regex engine error:\n{rule}\n{look}\n{rule}\n\n\
+                 PCRE2 regex engine error:\n\
+                 PCRE2: error compiling pattern at offset 8: missing closing parenthesis"
+            )
+        );
     }
 
     #[test]

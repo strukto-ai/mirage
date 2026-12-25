@@ -334,11 +334,11 @@
         "ssh",
         "tidb-filesystem"
       ],
-      "command": "{ printf 'a\\nb\\n' | rg -U --stop-on-nonmatch 'a\\nb'; } 2>/dev/null",
+      "command": "printf 'a\\nb\\n' | rg -U --stop-on-nonmatch 'a\\nb'",
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": ""
+        "stderr": "rg: the literal \"\\n\" is not allowed in a regex\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\nWhen multiline mode is enabled, new line characters can be matched.\n"
       }
     },
     {

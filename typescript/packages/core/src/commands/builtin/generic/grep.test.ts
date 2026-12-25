@@ -222,6 +222,12 @@ it.each([
 // directory holding a directory m, which mirage mounts on its own, as a
 // second device would be. Mirrors test_grep.py.
 it.each([
+  [
+    "printf 'ab\\n' > a; printf 'ab\\n' > m/b; printf 'ok\\n(\\n[a\\n' > p; : > none; grep -E -e '[' -f p a m; echo rc=$?; grep -c -f none a m nope; echo rc=$?; grep -vc '' a m nope; echo rc=$?; grep -vcx '' a m/b; grep -P -e ab -e ab a m/b",
+    'rc=2\nrc=1\nrc=1\na:1\nm/b:1\na:ab\nm/b:ab\n',
+    'grep: Invalid regular expression\ngrep: p:2: Unmatched ( or \\(\ngrep: p:3: Unmatched [, [^, [:, [., or [=\n',
+    0,
+  ],
   ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep foo a m/b", 'a:foo\nm/b:foo\n', '', 0],
   [
     "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -r foo . | sort",

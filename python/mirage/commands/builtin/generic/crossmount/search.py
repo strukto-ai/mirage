@@ -303,7 +303,7 @@ async def run_search(
     rg = parse_rg_flags(view) if name == "rg" else None
     if rg is not None and (listing := rg_type_listing(rg)) is not None:
         return listing
-    if grep is not None and ends_early(grep):
+    if grep is not None and ends_early(grep, pattern_arg(texts, view)):
         # It looks at no operand, so a run on none of them says all the
         # line does.
         stdin = PathSpec.from_str_path("/dev/stdin")
@@ -365,6 +365,7 @@ async def run_search(
                 grep.syntax,
                 context.utf8,
                 grep.line_regexp,
+                view.as_list("file"),
             )
     quiet = grep.quiet if grep is not None else bool(rg and rg.quiet)
     # -q stops at the first match, but --stats and --json count every file.

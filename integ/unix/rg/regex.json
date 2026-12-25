@@ -24,11 +24,11 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "{ printf 'id=42 name=x\\n' | rg -o '(?<=id=)\\d+'; } 2>/dev/null",
+      "command": "printf 'id=42 name=x\\n' | rg -o '(?<=id=)\\d+'",
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": ""
+        "stderr": "rg: regex parse error:\n    (?:(?<=id=)\\d+)\n       ^^^^\nerror: look-around, including look-ahead and look-behind, is not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\n"
       },
       "flags": [
         "only_matching"
@@ -58,11 +58,11 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "{ printf 'id=42 name=x\\n' | rg -o 'id=(?=4)'; } 2>/dev/null",
+      "command": "printf 'id=42 name=x\\n' | rg -o 'id=(?=4)'",
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": ""
+        "stderr": "rg: regex parse error:\n    (?:id=(?=4))\n          ^^^\nerror: look-around, including look-ahead and look-behind, is not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\n"
       },
       "flags": [
         "only_matching"
@@ -92,11 +92,11 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "{ printf 'aa ab\\n' | rg -o '(a)\\1'; } 2>/dev/null",
+      "command": "printf 'aa ab\\n' | rg -o '(a)\\1'",
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": ""
+        "stderr": "rg: regex parse error:\n    (?:(a)\\1)\n          ^^\nerror: backreferences are not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\n"
       },
       "flags": [
         "only_matching"
@@ -126,11 +126,11 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "{ printf 'aa\\n' | rg -e a -e '(?=a)'; } 2>/dev/null",
+      "command": "printf 'aa\\n' | rg -e a -e '(?=a)'",
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": ""
+        "stderr": "rg: regex parse error:\n    (?:a)|(?:(?=a))\n             ^^^\nerror: look-around, including look-ahead and look-behind, is not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\n"
       },
       "flags": [
         "regexp"
@@ -160,11 +160,11 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "{ printf 'aa\\n' | rg -w '(a)\\1'; } 2>/dev/null",
+      "command": "printf 'aa\\n' | rg -w '(a)\\1'",
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": ""
+        "stderr": "rg: regex parse error:\n    (?:(a)\\1)\n          ^^\nerror: backreferences are not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\n"
       },
       "flags": [
         "word_regexp"
@@ -743,6 +743,43 @@
         "only_matching",
         "pcre2",
         "null_data"
+      ]
+    },
+    {
+      "id": "rg_engine_auto_tells_both_refusals",
+      "seq": 28160055,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "for o in '(' '(?=a' '(a)\\2' '\\p{Foo}' $'(\\n'; do rg --engine auto -- \"$o\" /data/a.txt; echo \"rc=$?\"; done; rg --engine auto -x -e a -e '[' /data/a.txt; rg --engine auto '(?=hello)\\w+' /data/a.txt; rg 'a\\x00' /data/a.txt; echo \"rc=$?\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\nrc=2\nrc=2\nrc=2\nrc=2\nhello\nrc=2\n",
+        "stderr": "rg: regex could not be compiled with either the default regex engine or with PCRE2.\n\ndefault regex engine error:\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\nregex parse error:\n    (?:()\n    ^\nerror: unclosed group\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n\nPCRE2 regex engine error:\nPCRE2: error compiling pattern at offset 5: missing closing parenthesis\nrg: regex could not be compiled with either the default regex engine or with PCRE2.\n\ndefault regex engine error:\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\nregex parse error:\n    (?:(?=a)\n       ^^^\nerror: look-around, including look-ahead and look-behind, is not supported\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n\nPCRE2 regex engine error:\nPCRE2: error compiling pattern at offset 8: missing closing parenthesis\nrg: regex could not be compiled with either the default regex engine or with PCRE2.\n\ndefault regex engine error:\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\nregex parse error:\n    (?:(a)\\2)\n          ^^\nerror: backreferences are not supported\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n\nPCRE2 regex engine error:\nPCRE2: error compiling pattern at offset 7: reference to non-existent subpattern\nrg: regex could not be compiled with either the default regex engine or with PCRE2.\n\ndefault regex engine error:\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\nregex parse error:\n    (?:\\p{Foo})\n       ^^^^^^^\nerror: Unicode property not found\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n\nPCRE2 regex engine error:\nPCRE2: error compiling pattern at offset 10: unknown property after \\P or \\p\nrg: regex could not be compiled with either the default regex engine or with PCRE2.\n\ndefault regex engine error:\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\nregex parse error:\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n1: (?:(\n   ^\n2: )\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\nerror: unclosed group\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n\nPCRE2 regex engine error:\nPCRE2: error compiling pattern at offset 6: missing closing parenthesis\nrg: regex could not be compiled with either the default regex engine or with PCRE2.\n\ndefault regex engine error:\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\nregex parse error:\n    (?:a)|(?:[)\n             ^\nerror: unclosed character class\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n\nPCRE2 regex engine error:\nPCRE2: error compiling pattern at offset 27: missing terminating ] for character class\nrg: pattern contains \"\\0\" but it is impossible to match\n\nConsider enabling text mode with the --text flag (or -a for short). Otherwise,\nbinary detection is enabled and matching a NUL byte is impossible.\n"
+      },
+      "flags": [
+        "engine",
+        "f",
+        "x",
+        "e"
       ]
     }
   ]

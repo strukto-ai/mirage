@@ -167,12 +167,17 @@ export function recurses(fl: FlagView): boolean {
 }
 
 /**
- * Whether grep ends before it looks at an operand: under -m 0, which selects no
- * line, it does not even compile the pattern (grep 3.11). -L, which lists the
- * files with none selected, goes on. Mirrors Python's `ends_early`.
+ * Whether grep ends before it looks at an operand, as grep 3.11 does where no
+ * line can be selected: under -m 0, which does not even compile the pattern,
+ * with no pattern (null), or with only an empty one under -v, which every line
+ * holds. -L, which lists the files with none selected, goes on. Mirrors
+ * Python's `ends_early`.
  */
-export function endsEarly(f: GrepFlags): boolean {
-  return f.maxCount === 0 && !f.filesWithoutMatch
+export function endsEarly(f: GrepFlags, pattern: string | null): boolean {
+  if (f.filesWithoutMatch) return false
+  if (f.maxCount === 0) return true
+  if (pattern === null) return !f.invert
+  return f.invert && /^\n*$/.test(pattern) && !f.wholeWord && !f.lineRegexp
 }
 
 /**
@@ -348,7 +353,8 @@ export async function grepGeneric(
         stderr: ENC.encode(resolution.error ?? `${GREP_NO_PATTERN}\n`),
       }),
     ]
-  if (endsEarly(f)) {
+  const pattern = resolution.neverMatch ? null : resolution.pattern
+  if (endsEarly(f, pattern)) {
     const stderr = fl.asBool('unix_byte_offsets') ? ENC.encode(UNIX_BYTE_OFFSETS) : null
     return [null, new GrepResult({ exitCode: 1, stderr })]
   }
@@ -362,7 +368,7 @@ export async function grepGeneric(
   let warning: Uint8Array
   try {
     const [opened, warnings] = await openGrep(
-      streamConfig(f, resolution.neverMatch ? null : resolution.pattern, utf8, lookup),
+      streamConfig(f, pattern, utf8, lookup, fl.asList('file')),
     )
     searcher = opened
     warning = fl.asBool('unix_byte_offsets')

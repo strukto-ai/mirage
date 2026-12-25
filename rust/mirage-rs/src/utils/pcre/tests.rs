@@ -276,7 +276,7 @@ fn what_mirage_cannot_express_is_refused() {
         r"(a)\g<1>",
         "(?|(a)|(b))",
         "(a)(?(1)b|c)",
-        r"\p{Greek}",
+        r"\p{Bidi_Class=AL}",
         "(?*a)",
         "(*SKIP)a",
     ] {
