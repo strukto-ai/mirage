@@ -3,6 +3,7 @@
 //! never holds the host.
 
 use super::config::Config;
+use super::search::Pace;
 use super::typed::Mode;
 
 /// The bytes of a line one step reads.
@@ -21,8 +22,28 @@ fn is_white(byte: u8) -> bool {
 }
 
 /// Whether nothing of a line, its newline off, is left to compare.
-pub(super) fn blank(text: &[u8], config: &Config) -> bool {
-    text.is_empty() || (config.drops_end() && text.iter().all(|byte| is_white(*byte)))
+pub(super) async fn blank(text: &[u8], config: &Config, pace: &mut Pace) -> bool {
+    if !config.drops_end() {
+        return text.is_empty();
+    }
+    for part in text.chunks(PART) {
+        if !part.iter().all(|byte| is_white(*byte)) {
+            return false;
+        }
+        pace.spend(part.len()).await;
+    }
+    true
+}
+
+/// What is found of a line before any of it is written.
+struct Measure {
+    /// Where what is compared of it ends, once `trimmed` of the blanks that
+    /// are set aside.
+    end: usize,
+    trimmed: bool,
+    /// How far it was searched for a Σ to lower, and whether it holds one.
+    searched: usize,
+    sigma: bool,
 }
 
 /// The keys of lines read one after another, and how far into the next line
@@ -31,9 +52,7 @@ pub(super) fn blank(text: &[u8], config: &Config) -> bool {
 pub(super) struct Keys {
     pub(super) bytes: Vec<u8>,
     at: usize,
-    /// Where what is compared of the line ends, and whether it holds a Σ to
-    /// lower, once its first part was read.
-    line: Option<(usize, bool)>,
+    measure: Option<Measure>,
     /// Under `-b`, whether blanks came since the last other byte.
     spaced: bool,
     /// Under `-E`, how far past a tab stop the line is, and the blanks since
@@ -47,17 +66,9 @@ impl Keys {
     /// the call after which starts another line.
     pub(super) fn read(&mut self, line: &[u8], config: &Config) -> bool {
         let text = line.strip_suffix(b"\n").unwrap_or(line);
-        let (end, sigma) = *self.line.get_or_insert_with(|| {
-            let end = if config.drops_end() {
-                let last = text.iter().rposition(|byte| !is_white(*byte));
-                last.map_or(0, |last| last + 1)
-            } else {
-                text.len()
-            };
-            let lowered = config.ignore_case && end > PART;
-            let sigma = lowered && memchr::memmem::find(&text[..end], "Σ".as_bytes()).is_some();
-            (end, sigma)
-        });
+        let Some((end, sigma)) = self.measured(text, config) else {
+            return false;
+        };
         let to = part_end(&text[..end], self.at, sigma);
         self.add(&text[self.at..to], config);
         self.at = to;
@@ -73,6 +84,40 @@ impl Keys {
             ..Keys::default()
         };
         true
+    }
+
+    /// Where what is compared of a line ends, and whether it holds a Σ to
+    /// lower; None while a long line is still looked through, a part a call.
+    fn measured(&mut self, text: &[u8], config: &Config) -> Option<(usize, bool)> {
+        let lowered = config.ignore_case && text.len() > PART;
+        let found = self.measure.get_or_insert(Measure {
+            end: text.len(),
+            trimmed: !config.drops_end(),
+            searched: if lowered { 0 } else { text.len() },
+            sigma: false,
+        });
+        if !found.trimmed {
+            let from = found.end.saturating_sub(PART);
+            let last = text[from..found.end]
+                .iter()
+                .rposition(|byte| !is_white(*byte));
+            found.end = last.map_or(from, |last| from + last + 1);
+            found.trimmed = last.is_some() || from == 0;
+            if !found.trimmed {
+                return None;
+            }
+        }
+        if !found.sigma && found.searched < found.end {
+            // A Σ is two bytes, so one may lie across two parts.
+            let from = found.searched.saturating_sub(1);
+            found.searched = found.end.min(found.searched + PART);
+            let part = &text[from..found.searched];
+            found.sigma = memchr::memmem::find(part, "Σ".as_bytes()).is_some();
+            if !found.sigma && found.searched < found.end {
+                return None;
+            }
+        }
+        Some((found.end, found.sigma))
     }
 
     fn add(&mut self, part: &[u8], config: &Config) {
@@ -319,6 +364,21 @@ mod tests {
             assert!(calls >= line.len() / (2 * PART), "{calls} calls");
             assert!(longest <= 2 * PART, "{longest} bytes in one call");
         }
+    }
+
+    #[test]
+    fn the_blanks_that_end_a_long_line_are_found_a_part_at_a_time() {
+        let config = Config {
+            ignore_trailing_space: true,
+            ..Config::default()
+        };
+        let line = [b"x".as_slice(), &[b' '; 100 * PART], b"\n"].concat();
+        let mut keys = Keys::default();
+        let mut calls = 1;
+        while !keys.read(&line, &config) {
+            calls += 1;
+        }
+        assert_eq!((keys.bytes.as_slice(), calls), (b"x".as_slice(), 101));
     }
 
     #[test]

@@ -13,7 +13,7 @@ use crate::commands::builtin::generic::cmp::indexed;
 use crate::task::pause;
 use crate::utils::regex::{Regex, STEPS, Step};
 use crate::utils::width::char_width;
-use crate::{PIECE, Stream, StreamError, release_capacity};
+use crate::{PIECE, Stream, StreamError};
 use similar::{DiffOp, DiffTag, udiff::UnifiedHunkHeader};
 
 mod config;
@@ -115,7 +115,7 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             ended: [false; 2],
             lines,
             keys: Default::default(),
-            keyed: 0,
+            whole: [false; 2],
             paused: false,
             differ: None,
         }));
@@ -557,9 +557,15 @@ async fn changes(
 
 /// Whether `-B` or `-I` set a line aside: blank as the options compare it,
 /// or matched by a pattern.
-async fn set_aside(config: &Config, ignore: &mut [Regex], line: &[u8], budget: &mut u64) -> bool {
+async fn set_aside(
+    config: &Config,
+    ignore: &mut [Regex],
+    line: &[u8],
+    budget: &mut u64,
+    pace: &mut Pace,
+) -> bool {
     let text = line.strip_suffix(b"\n").unwrap_or(line);
-    if config.ignore_blank_lines && blank(text, config) {
+    if config.ignore_blank_lines && blank(text, config, pace).await {
         return true;
     }
     for regex in ignore {
@@ -675,7 +681,7 @@ async fn compare(
         if ignorable {
             let old = op.old_range().map(|line| lines[0].line(line));
             for line in old.chain(op.new_range().map(|line| lines[1].line(line))) {
-                ignorable = set_aside(&config, &mut ignore, line, &mut budget).await;
+                ignorable = set_aside(&config, &mut ignore, line, &mut budget, &mut pace).await;
                 if !ignorable {
                     break;
                 }
@@ -1272,10 +1278,10 @@ impl Diff {
     fn side_row(&self, left: Option<&[u8]>, mark: u8, right: Option<&[u8]>) -> Vec<u8> {
         let layout = &self.layout;
         let mut out = Vec::new();
-        let strip = |line: &[u8]| line.strip_suffix(b"\n").unwrap_or(line).to_vec();
         let mut column = 0;
         if let Some(line) = left {
-            column = self.half(&strip(line), 0, layout.half, &mut out);
+            let text = line.strip_suffix(b"\n").unwrap_or(line);
+            column = self.half(text, 0, layout.half, &mut out);
         }
         if mark == b' ' && self.config.left_column {
             self.pad(column, layout.mark, &mut out);
@@ -1290,10 +1296,10 @@ impl Diff {
             out.push(mark);
             column = layout.mark + 1;
         }
-        let right_text = right.map(strip).filter(|text| !text.is_empty());
-        if let Some(text) = right_text {
+        let right_text = right.map(|line| line.strip_suffix(b"\n").unwrap_or(line));
+        if let Some(text) = right_text.filter(|text| !text.is_empty()) {
             self.pad(column, layout.right, &mut out);
-            self.half(&text, layout.right, layout.right + layout.half, &mut out);
+            self.half(text, layout.right, layout.right + layout.half, &mut out);
         }
         if [left, right]
             .into_iter()
@@ -1624,10 +1630,10 @@ struct Brief {
     ended: [bool; 2],
     /// Whether lines' keys decide, None until the binary probe has run.
     lines: Option<bool>,
-    /// The key of the line each input is at, and how many of the two are
-    /// whole.
+    /// The key of the line each input is at, past what both of them hold,
+    /// and which of the two are whole.
     keys: [Keys; 2],
-    keyed: usize,
+    whole: [bool; 2],
     /// Whether a step ended before both were.
     paused: bool,
     differ: Option<bool>,
@@ -1657,9 +1663,9 @@ impl Brief {
 
     /// Go on as far as what is held allows.
     fn settle(&mut self) -> Result<(), StreamError> {
+        self.paused = false;
         self.decide();
-        let keys = self.keys.iter().map(|keys| keys.bytes.len());
-        Held::default().add(self.held.iter().map(Vec::len).chain(keys).sum())
+        Held::default().add(self.held.iter().map(Vec::len).sum())
     }
 
     fn decide(&mut self) {
@@ -1707,6 +1713,18 @@ impl Brief {
         }
     }
 
+    /// Whether the keys read so far already differ; what both hold is dropped.
+    fn parted(&mut self) -> bool {
+        let [old, new] = &mut self.keys;
+        let both = old.bytes.len().min(new.bytes.len());
+        if old.bytes[..both] != new.bytes[..both] {
+            return true;
+        }
+        old.bytes.drain(..both);
+        new.bytes.drain(..both);
+        (self.whole[0] && !new.bytes.is_empty()) || (self.whole[1] && !old.bytes.is_empty())
+    }
+
     /// Compare the keys of the lines both inputs have whole, a line of each
     /// at a time. After a part of a line that goes on it stops, `paused`.
     fn settle_lines(&mut self) -> Option<bool> {
@@ -1722,23 +1740,21 @@ impl Brief {
                 (Some(_), None) if self.ended[1] => return Some(true),
                 _ => return None,
             };
-            while self.keyed < 2 {
-                let index = self.keyed;
+            while self.whole != [true; 2] {
+                // The one whose key is behind, so that neither runs ahead.
+                let behind = self.keys[1].bytes.len() < self.keys[0].bytes.len();
+                let index = usize::from(self.whole[0] || (behind && !self.whole[1]));
                 let line = &self.held[index][self.at[index]..ends[index]];
-                if !self.keys[index].read(line, &self.config) {
+                self.whole[index] = self.keys[index].read(line, &self.config);
+                if self.parted() {
+                    return Some(true);
+                }
+                if !self.whole[index] {
                     self.paused = true;
                     return None;
                 }
-                self.keyed += 1;
             }
-            if self.keys[0].bytes != self.keys[1].bytes {
-                return Some(true);
-            }
-            for Keys { bytes, .. } in &mut self.keys {
-                bytes.clear();
-                release_capacity(bytes);
-            }
-            self.keyed = 0;
+            self.whole = [false; 2];
             self.at = ends;
         }
     }
@@ -1796,7 +1812,7 @@ impl Stream for Brief {
         self.paused
     }
     fn drain(&mut self, _: &mut Vec<u8>) -> Result<(), StreamError> {
-        if std::mem::take(&mut self.paused) {
+        if self.paused {
             self.settle()?;
         }
         Ok(())
@@ -2926,31 +2942,51 @@ mod brief_tests {
         }
     }
 
+    /// How many turns the host has until the first output or the end, and the
+    /// status after them.
+    fn turns(options: Value, inputs: [&[u8]; 2]) -> (usize, i32) {
+        let mut stream = crate::open("diff", options.to_string().as_bytes()).unwrap();
+        let mut out = Vec::new();
+        for (index, input) in inputs.into_iter().enumerate() {
+            stream.feed_input(index, input, &mut out).unwrap();
+            stream.end_input(index, &mut out).unwrap();
+        }
+        let mut turns = 0;
+        while stream.busy() && out.is_empty() {
+            stream.drain(&mut out).unwrap();
+            turns += 1;
+        }
+        (turns, stream.status())
+    }
+
     #[test]
     fn a_long_line_is_compared_over_many_turns() {
-        let line = |end: &[u8]| [b"One Long ".repeat(1 << 15).as_slice(), end].concat();
-        let (old, new) = (line(b"x\n"), line(b"y\n"));
-        for brief in [false, true] {
-            let options = json!({"ignore_case": true, "brief": brief}).to_string();
-            let mut stream = crate::open("diff", options.as_bytes()).unwrap();
-            let mut out = Vec::new();
-            for (index, input) in [&old, &new].into_iter().enumerate() {
-                if stream.wants() == Some(index) {
-                    stream.feed_input(index, input, &mut out).unwrap();
-                    stream.end_input(index, &mut out).unwrap();
-                }
-            }
-            let mut turns = 0;
-            while stream.busy() && out.is_empty() {
-                stream.drain(&mut out).unwrap();
-                turns += 1;
-            }
-            assert!(
-                turns > 2 * old.len() / (1 << 15),
-                "{turns} turns, -q {brief}"
-            );
-            assert_eq!(stream.status(), 1);
+        let line = |start: &[u8], end: &[u8]| {
+            [start, b"One Long ".repeat(1 << 15).as_slice(), end].concat()
+        };
+        let (old, new) = (line(b"", b"x\n"), line(b"", b"y\n"));
+        let blank = [b" \t".repeat(1 << 17).as_slice(), b"\n"].concat();
+        let slices = old.len() >> 14;
+        let brief = json!({"brief": true, "ignore_case": true});
+        for (options, inputs, status) in [
+            (json!({"ignore_case": true}), [&old, &new], 1),
+            (brief.clone(), [&old, &new], 1),
+            (brief, [&old, &old], 0),
+            (json!({"ignore_all_space": true}), [&blank, &old], 1),
+            (
+                json!({"ignore_all_space": true, "ignore_blank_lines": true}),
+                [&blank, &Vec::new()],
+                0,
+            ),
+        ] {
+            let (turns, found) = turns(options.clone(), inputs.map(Vec::as_slice));
+            assert!(turns >= slices, "{turns} turns of {slices}, {options}");
+            assert_eq!(found, status, "{options}");
         }
+        let blanks = json!({"brief": true, "ignore_all_space": true});
+        let (turns, status) = turns(blanks, [&line(b"a", b"\n"), &line(b"b", b"\n")]);
+        assert!(turns < 40, "{turns} turns to a difference at the start");
+        assert_eq!(status, 1);
     }
 
     #[test]
