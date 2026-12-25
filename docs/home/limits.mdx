@@ -190,7 +190,9 @@ the RAM files leave. It is 96 MB unless set; `null` lifts it. Commands running
 at once can each take close to what is left, so it bounds each object, not
 their sum. The read cache has its own [limit](/home/infrastructure/file-cache),
 and a RAM [index](/home/infrastructure/file-index) sheds rows past a quarter
-of `max_memory`, keeping the folder it is writing.
+of `max_memory`, keeping the folder it is writing. The answers a command keeps
+from a service such as Slack or Linear, so it asks each question once, stay
+within a quarter of what is left too, and within 8 MB.
 
 When a command runs out of memory, it fails with an error such as
 `grep: memory exhausted`, not an empty result. The `grep` family and `rg` exit

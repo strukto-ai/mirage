@@ -24,6 +24,7 @@ from typing import Literal
 
 import pytest
 
+from mirage.cache.file.config import CacheConfig
 from mirage.cache.index.store import IndexCacheStore
 from mirage.errors.fs import enoent
 from mirage.rs.stream import OpenStream
@@ -1058,6 +1059,29 @@ async def test_a_named_file_keeps_the_limit_of_its_folders_search(
     assert sorted(set(out.split())) == (found if beside else found[:3])
     assert "/db: stopped after 3 files (search_limit)" in err
     assert code == 2 and len(set(db.reads)) <= 4
+
+
+@pytest.mark.parametrize("name", ["grep -rl", "rg -l"])
+@pytest.mark.parametrize("body,listed", [("other\n", "b"), ("needle\n", "a")])
+async def test_a_cached_file_counts_as_a_hit_only_where_the_index_names_it(
+    name: str, body: str, listed: str
+) -> None:
+    db = NamingSQLiteVFS({"a": body, "b": "needle\n"})
+    db.caches_reads = True
+    db.search_limit = 1
+    with closing(db.db):
+        workspace = Workspace({"/db": db}, cache=CacheConfig())
+        try:
+            await workspace.shell("cat /db/a")
+            result = await workspace.shell(f"{name} needle /db")
+            assert await result.stdout_str() == f"/db/{listed}\n"
+            stopped = "search_limit" in await result.stderr_str()
+            assert (stopped, result.exit_code) == (
+                (True, 2) if listed == "a" else (False, 0)
+            )
+            assert db.reads.count("a") == 1
+        finally:
+            await workspace.close()
 
 
 @pytest.mark.parametrize("rule", [".ignore", ".rgignore", ".gitignore"])

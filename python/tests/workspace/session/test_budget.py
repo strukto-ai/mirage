@@ -1,8 +1,9 @@
-from collections.abc import Sequence
+import asyncio
+from collections.abc import AsyncIterator, Sequence
 
 import pytest
 
-from mirage.io.types import materialize
+from mirage.io.types import ByteSource, materialize
 from mirage.policy import ExecuteResultContext, Policy
 from mirage.shell.array import ShellArray
 from mirage.shell.constants import (
@@ -13,7 +14,7 @@ from mirage.shell.constants import (
     VERSION_PARTS,
     VERSION_TEXT,
 )
-from mirage.types import MountMode
+from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.session.budget import args_bytes, entry_bytes
@@ -115,8 +116,53 @@ async def test_a_substitution_ends_once_its_value_is_past_max_env(line):
 class _JudgesOutput(Policy):
     """One that looks at a line's output, which is held whole for it."""
 
+    def __init__(self) -> None:
+        self.seen: list[bytes] = []
+
     async def post_execute(self, ctx: ExecuteResultContext) -> None:
-        return None
+        self.seen.append(ctx.output)
+
+
+class _EndlessVFS(RAMVFS):
+    """A store whose files go on for ever."""
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> ByteSource:
+        async def chunks() -> AsyncIterator[bytes]:
+            while True:
+                await asyncio.sleep(0)
+                yield b"x" * 1024
+
+        return chunks()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policies", [(), (_JudgesOutput(),)])
+@pytest.mark.parametrize(
+    "line", ["x=$(<log)", "x=$(cat log)", "x=$(echo a; yes)"]
+)
+async def test_a_value_past_max_env_stops_what_it_is_made_from(line, policies):
+    far = _EndlessVFS()
+    far._store.files["/log"] = b"x"
+    ws = Workspace({"/far": far}, max_env=LIMIT, policies=policies)
+    try:
+        io = await ws.shell(f"cd /far; {line}; echo after")
+        assert (await io.stdout_str(), io.exit_code) == ("", 2)
+        assert "bash: xmalloc: cannot allocate" in await io.stderr_str()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line", ["x=$(echo a; echo b)", "printf 'a\nb\n' > /f; x=$(</f)"]
+)
+async def test_a_policy_sees_a_substitution_whole(line):
+    judge = _JudgesOutput()
+    out, _, _ = await run(f'{line}; echo "[$x]"', policies=[judge])
+    assert out == "[a\nb]\n"
+    assert judge.seen == [b"a\nb\n", b"[a\nb]\n"]
 
 
 @pytest.mark.asyncio

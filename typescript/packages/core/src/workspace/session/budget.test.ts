@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { materialize } from '../../io/types.ts'
+import { type ByteSource, materialize } from '../../io/types.ts'
 import type { Policy } from '../../policy/base.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
@@ -40,6 +40,20 @@ async function run(
     return [DEC.decode(io.stdout), DEC.decode(await materialize(io.stderr)), io.exitCode]
   } finally {
     await ws.close()
+  }
+}
+
+/** A store whose files go on for ever. */
+class EndlessVFS extends RAMVFS {
+  override read(): Promise<ByteSource> {
+    return Promise.resolve(
+      (async function* () {
+        for (;;) {
+          await new Promise((resolve) => setImmediate(resolve))
+          yield new Uint8Array(1024).fill(120)
+        }
+      })(),
+    )
   }
 }
 
@@ -98,6 +112,42 @@ describe('max_env', () => {
       `bash: xmalloc: cannot allocate ${String(LIMIT + 1)} bytes (past max_env of ${String(LIMIT)} bytes, a mirage workspace setting)\n`,
     )
   })
+
+  it.each<[string, Policy[]]>([
+    ['x=$(<log)', []],
+    ['x=$(cat log)', []],
+    ['x=$(echo a; yes)', []],
+    ['x=$(<log)', [{ postExecute: () => null }]],
+    ['x=$(cat log)', [{ postExecute: () => null }]],
+    ['x=$(echo a; yes)', [{ postExecute: () => null }]],
+  ])('stops what a value past it is made from: %s, policies %j', async (line, policies) => {
+    const far = new EndlessVFS()
+    far.store.files.set('/log', new Uint8Array([120]))
+    const ws = new Workspace({ '/far': far }, { maxEnv: LIMIT, policies })
+    try {
+      const io = await ws.shell(`cd /far; ${line}; echo after`)
+      expect([io.stdoutText, io.exitCode]).toEqual(['', 2])
+      expect(io.stderrText).toContain('bash: xmalloc: cannot allocate')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each(['x=$(echo a; echo b)', "printf 'a\\nb\\n' > /f; x=$(</f)"])(
+    'shows a policy a substitution whole: %s',
+    async (line) => {
+      const seen: string[] = []
+      const judge: Policy = {
+        postExecute: ({ output }) => {
+          seen.push(DEC.decode(output))
+          return null
+        },
+      }
+      const [out] = await run(`${line}; echo "[$x]"`, LIMIT, [judge])
+      expect(out).toBe('[a\nb]\n')
+      expect(seen).toEqual(['a\nb\n', '[a\nb]\n'])
+    },
+  )
 
   it.each<[string, Policy[]]>([
     ['as it runs', []],

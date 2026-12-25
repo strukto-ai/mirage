@@ -19,7 +19,7 @@ import type { OpRecord } from '../../../observe/record.ts'
 import { enoent, errorVirtualPath } from '../../../errors/fs.ts'
 import { materialize } from '../../../io/types.ts'
 import { yieldBytes } from '../../../io/stream.ts'
-import { FileType } from '../../../types.ts'
+import { FileChangeKind, FileType } from '../../../types.ts'
 import type { ObjectStoreDriver } from '../driver.ts'
 import type { FakeStore as Store } from '../../../../tests/core/object_store/fakes.ts'
 import {
@@ -297,6 +297,29 @@ describe('object_store write', () => {
       await mkdir(accessor, spec('/csv/'), true)
       expect((await stat(accessor, spec('/csv'))).type).toBe(FileType.FILE)
       await expect(mkdir(accessor, spec('/csv/sub'), true)).rejects.toMatchObject({
+        code: 'ENOTDIR',
+      })
+    })
+  })
+
+  it('makes no folder under a file the command wrote', async () => {
+    // An archive may hold a folder "a", then a file "a", then "a/sub".
+    const { driver, asked } = makeRememberingDriver(new FakeStore({ 'a/x': 'x' }))
+    const [stat, mkdir, write] = [makeStat(driver), makeMkdir(driver), makeWrite(driver)]
+    const found = driver.found?.(accessor)
+    await commandScope(async () => {
+      for (let time = 0; time < 2; time++) {
+        await mkdir(accessor, spec('/a'), true)
+        found?.changed('a', FileChangeKind.CREATE)
+      }
+      // Its own report leaves a folder known.
+      asked.length = 0
+      expect((await stat(accessor, spec('/a'))).type).toBe(FileType.DIRECTORY)
+      expect(asked).toEqual([])
+      await write(accessor, spec('/a'), new Uint8Array([120]))
+      found?.changed('a', FileChangeKind.CREATE)
+      expect((await stat(accessor, spec('/a'))).type).toBe(FileType.FILE)
+      await expect(mkdir(accessor, spec('/a/sub'), true)).rejects.toMatchObject({
         code: 'ENOTDIR',
       })
     })

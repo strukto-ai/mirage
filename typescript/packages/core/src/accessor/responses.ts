@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
+import { LISTING_TRUST_WINDOW, MEMORY_SHARE } from '../cache/index/constants.ts'
 import { commandKey } from '../cache/index/scope.ts'
 import {
   callerSignal,
@@ -21,6 +21,7 @@ import {
   type ListingRead,
 } from '../context/session_context.ts'
 import { isAborting } from '../errors/fs.ts'
+import { memoryRoom } from '../io/memory.ts'
 import { FileChangeKind, type PathSpec, ReadPolicy, type ReadSpec } from '../types.ts'
 import { abortable } from '../utils/abort.ts'
 import { parent } from '../utils/path.ts'
@@ -160,7 +161,8 @@ export abstract class CommandCache<V> extends ResponseCache<string, V> {
 
   /**
    * @param maxItems the most answers kept for a command.
-   * @param maxBytes the most they hold together.
+   * @param maxBytes the most they hold together, a `MEMORY_SHARE` of what the
+   *   workspace's `maxMemory` leaves at most.
    */
   constructor(
     private readonly maxItems: number,
@@ -213,8 +215,9 @@ export abstract class CommandCache<V> extends ResponseCache<string, V> {
     }
     held.drop(key)
     const size = this.sizeOf(value)
-    while (size <= this.maxBytes) {
-      if (held.answers.size < this.maxItems && held.size + size <= this.maxBytes) {
+    const most = Math.min(this.maxBytes, (memoryRoom() ?? Infinity) / MEMORY_SHARE)
+    while (size <= most) {
+      if (held.answers.size < this.maxItems && held.size + size <= most) {
         held.keep(key, value, this.ttl === null ? null : Date.now() + this.ttl * 1000)
         return
       }
@@ -405,6 +408,8 @@ const MAX_FOLDERS = 4096
 interface Found {
   readonly folders: Map<string, number>
   readonly absent: Map<string, number>
+  /** Folders the command made, until that is reported (`changed`). */
+  readonly made: Set<string>
 }
 
 /**
@@ -448,7 +453,7 @@ export class FoundPaths extends ResponseCache<string, boolean> {
     if (command === null || this.ttl === null || this.ttl === 0) return
     let found = this.found.get(command)
     if (found === undefined) {
-      found = { folders: new Map(), absent: new Map() }
+      found = { folders: new Map(), absent: new Map(), made: new Set() }
       this.found.set(command, found)
     }
     const now = Date.now()
@@ -487,6 +492,14 @@ export class FoundPaths extends ResponseCache<string, boolean> {
     return at !== undefined && Date.now() - at < (this.ttl ?? 0) * 1000
   }
 
+  /**
+   * Say that the command made a folder at `path`, which is reported next, as a
+   * file written there would be.
+   */
+  made(path: string): void {
+    this.ofCommand()?.made.add(path)
+  }
+
   override changed(path: string | null, kind: FileChangeKind): void {
     // What other commands found may be what this change took.
     const command = commandKey()
@@ -499,6 +512,7 @@ export class FoundPaths extends ResponseCache<string, boolean> {
       at = stripSlash(parent(`/${at}`))
       above.add(at)
     }
+    if (!found.made.delete(path)) found.folders.delete(path)
     // A path written makes the folders above it, and unmakes none.
     for (const known of made ? [found.absent] : [found.absent, found.folders]) {
       for (const at of [...known.keys()]) {

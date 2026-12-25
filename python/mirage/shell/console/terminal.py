@@ -309,17 +309,26 @@ class Capture(Terminal):
     async def put(self, channel: Channel, data: bytes, job: bool) -> None:
         if channel == Channel.STDOUT and self.limit is not None:
             if not self.over and self._grown(data) > self.limit:
-                self.over = True
-                self.chunks = deque(
-                    held for held in self.chunks if held[0] != Channel.STDOUT
-                )
-                self.held = sum(len(kept) for _, kept, _ in self.chunks)
-                self._full()
+                self._pass_limit()
                 # What was asked to end ends here, not where it waits next.
                 await asyncio.sleep(0)
             if self.over:
                 raise PipeClosed()
         await super().put(channel, data, job)
+
+    def aside(self) -> "Capture":
+        """A capture for a line that writes here whose output a policy
+        judges whole first. It has the same limit, past which this one is
+        too, and what the line says on stderr waits for no policy."""
+        return _Aside(self)
+
+    def _pass_limit(self) -> None:
+        self.over = True
+        self.chunks = deque(
+            held for held in self.chunks if held[0] != Channel.STDOUT
+        )
+        self.held = sum(len(kept) for _, kept, _ in self.chunks)
+        self._full()
 
     def _grown(self, data: bytes) -> int:
         """The value's size with a chunk at its end.
@@ -333,6 +342,24 @@ class Capture(Terminal):
             self._newlines = 0
         self._newlines += data.count(b"\n", end)
         return self._size
+
+
+class _Aside(Capture):
+    """What one line writes to a capture, held apart (``Capture.aside``).
+
+    Args:
+        of (Capture): the capture it is meant for.
+    """
+
+    def __init__(self, of: Capture) -> None:
+        super().__init__(of.limit, of._pass_limit)
+        self._of = of
+
+    async def put(self, channel: Channel, data: bytes, job: bool) -> None:
+        if channel == Channel.STDERR:
+            await self._of.put(channel, data, job)
+        else:
+            await super().put(channel, data, job)
 
 
 class JobSide(JobConsole):

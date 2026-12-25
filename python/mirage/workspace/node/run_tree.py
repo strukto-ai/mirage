@@ -172,6 +172,7 @@ async def run_command_tree(
                     context,
                     stdin,
                     capture_input=True,
+                    sink=sink,
                 )
             finally:
                 reset_caller(token)

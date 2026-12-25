@@ -20,10 +20,11 @@ from collections.abc import Awaitable, Callable, Hashable
 from typing import Any, Generic, Literal, TypeVar
 from weakref import WeakKeyDictionary
 
-from mirage.cache.index.constants import LISTING_TRUST_WINDOW
+from mirage.cache.index.constants import LISTING_TRUST_WINDOW, MEMORY_SHARE
 from mirage.cache.index.scope import command_key
 from mirage.concurrency.limiter import FirstDone
 from mirage.context.session_context import CommandKey, current_caller
+from mirage.io.memory import memory_room
 from mirage.types import (
     FileChangeKind,
     JsonValue,
@@ -175,7 +176,8 @@ class CommandCache(ResponseCache[str, T]):
 
     Args:
         max_items (int): the most answers kept for a command.
-        max_bytes (int): the most they hold together.
+        max_bytes (int): the most they hold together, a ``MEMORY_SHARE`` of
+            what the workspace's ``max_memory`` leaves at most.
     """
 
     longest = _ANSWER_SECONDS
@@ -226,10 +228,16 @@ class CommandCache(ResponseCache[str, T]):
         if held is None:
             held = self._held[command] = _Held()
         held.drop(key)
-        while len(value) <= self._max_bytes:
+        room = memory_room()
+        most = (
+            self._max_bytes
+            if room is None
+            else min(self._max_bytes, room // MEMORY_SHARE)
+        )
+        while len(value) <= most:
             if (
                 len(held.answers) < self._max_items
-                and held.size + len(value) <= self._max_bytes
+                and held.size + len(value) <= most
             ):
                 expires = (
                     None if self._ttl is None else time.monotonic() + self._ttl
@@ -413,6 +421,8 @@ class _Found:
     def __init__(self) -> None:
         self.folders: dict[str, float] = {}
         self.absent: dict[str, float] = {}
+        # Folders the command made, until that is reported (``changed``).
+        self.made: set[str] = set()
 
 
 class FoundPaths(ResponseCache[str, bool]):
@@ -502,6 +512,18 @@ class FoundPaths(ResponseCache[str, bool]):
         at = None if found is None else found.folders.get(path)
         return at is not None and time.monotonic() - at < (self._ttl or 0)
 
+    def made(self, path: str) -> None:
+        """Say that the command made a folder at ``path``, which is reported
+        next, as a file written there would be.
+
+        Args:
+            path (str): the path.
+        """
+        command = command_key()
+        found = None if command is None else self._found.get(command)
+        if found is not None:
+            found.made.add(path)
+
     def changed(self, path: str | None, kind: FileChangeKind) -> None:
         # What other commands found may be what this change took.
         command = command_key()
@@ -514,6 +536,10 @@ class FoundPaths(ResponseCache[str, bool]):
         while above[-1]:
             above.append(parent("/" + above[-1]).strip("/"))
         below = path + "/"
+        if path in found.made:
+            found.made.remove(path)
+        else:
+            found.folders.pop(path, None)
         # A path written makes the folders above it, and unmakes none.
         for known in (
             (found.absent,) if made else (found.absent, found.folders)

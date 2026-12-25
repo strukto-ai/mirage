@@ -31,6 +31,7 @@ from mirage.context.session_context import (
     current_caller,
     reset_caller,
 )
+from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.types import FileChangeKind, ReadPolicy, ReadSpec
 
 
@@ -253,6 +254,29 @@ async def test_a_command_asks_its_service_each_question_once():
     async with command_scope():
         assert await answers.ask(["b"], api.send) == 4
     assert api.asked == ["text"] * 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit,kept", [(1 << 20, 10), (8000, 2), (0, 0)])
+async def test_a_commands_answers_fit_a_share_of_what_memory_is_left(
+    limit, kept
+):
+    asked: list[int] = []
+
+    async def asks(answers: CommandAnswers) -> None:
+        for number in (*range(10), *reversed(range(10))):
+
+            async def send(read: str) -> str:
+                asked.append(number)
+                return "1" * 1000
+
+            await answers.ask([number], send)
+
+    async with command_scope():
+        await run_with_memory(
+            MemoryBudget(limit, lambda: 0), asks(_governed(CommandAnswers()))
+        )
+    assert len(asked) == 20 - kept
 
 
 @pytest.mark.asyncio
@@ -520,6 +544,20 @@ async def test_a_path_written_makes_the_folders_above_it_and_unmakes_none():
             None,
             False,
         ]
+
+
+@pytest.mark.asyncio
+async def test_a_file_written_ends_what_was_known_of_its_own_path():
+    found = _found()
+    async with command_scope():
+        for folder in ("a", "a/b"):
+            found.collector()(folder, True)
+        # A folder made and a file written are reported alike.
+        found.made("a/b")
+        found.changed("a/b", FileChangeKind.CREATE)
+        assert (found.folder("a"), found.folder("a/b")) == (True, True)
+        found.changed("a/b", FileChangeKind.CREATE)
+        assert (found.folder("a"), found.folder("a/b")) == (True, False)
 
 
 @pytest.mark.asyncio

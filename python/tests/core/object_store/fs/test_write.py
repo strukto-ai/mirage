@@ -38,7 +38,7 @@ from mirage.errors.fs import enoent
 from mirage.errors.types import OperationNotSupportedError
 from mirage.io.cooperative import chunks
 from mirage.observe.context import RecordingScope
-from mirage.types import ContentType, FileStat, FileType
+from mirage.types import ContentType, FileChangeKind, FileStat, FileType
 from tests.core.object_store.conftest import (
     FakeStore,
     make_driver,
@@ -256,6 +256,27 @@ async def test_a_slashed_mkdir_vouches_for_no_file_of_its_name(accessor):
         assert row.type is FileType.FILE
         with pytest.raises(NotADirectoryError):
             await mkdir(accessor, spec("/csv/sub"), parents=True)
+
+
+@pytest.mark.asyncio
+async def test_a_command_makes_no_folder_under_a_file_it_wrote(accessor):
+    # An archive may hold a folder "a", then a file "a", then "a/sub".
+    driver, asked = make_remembering_driver(FakeStore({"a/x": b"x"}))
+    stat, mkdir = make_stat(driver), make_mkdir(driver)
+    write, found = make_write(driver), driver.found(accessor)
+    async with command_scope():
+        for _ in range(2):
+            await mkdir(accessor, spec("/a"), parents=True)
+            found.changed("a", FileChangeKind.CREATE)
+        # Its own report leaves a folder known.
+        asked.clear()
+        assert (await stat(accessor, spec("/a"))).type is FileType.DIRECTORY
+        assert asked == []
+        await write(accessor, spec("/a"), b"x")
+        found.changed("a", FileChangeKind.CREATE)
+        assert (await stat(accessor, spec("/a"))).type is FileType.FILE
+        with pytest.raises(NotADirectoryError):
+            await mkdir(accessor, spec("/a/sub"), parents=True)
 
 
 def test_mkdir_refuses_a_parent_it_may_not_look_for(accessor):
