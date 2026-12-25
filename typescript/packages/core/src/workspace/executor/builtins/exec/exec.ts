@@ -46,7 +46,12 @@ import {
 } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import { Channel, type JobConsole, JobOutput } from '../../../../shell/console/index.ts'
+import {
+  Channel,
+  type JobConsole,
+  JobOutput,
+  type OwnedStream,
+} from '../../../../shell/console/index.ts'
 import {
   CANNOT_EXECUTE_STATUS,
   FD_BOTH,
@@ -247,6 +252,8 @@ export async function handleExecCommand(
   // signal that ends CMD ends it.
   const runner = currentCaller().process
   if (runner !== null && runner.record.parent !== null) runner.oneCommand = true
+  session.kept = []
+  settleHolds(session)
   const run = (): Promise<IOResult> =>
     executeFn(line, {
       sessionId: session.sessionId,
@@ -311,27 +318,36 @@ function identity(session: SessionState, fd: number): [string, boolean] {
  * held_stream.
  */
 export function heldStream(session: SessionState, fd: number): Inherited | null {
+  const stream = ownStream(session, fd) ?? session.descriptors.get(fd)?.stream ?? null
+  return stream?.origin ?? stream
+}
+
+/**
+ * The shell's own stdout or stderr as it was given them; null for another
+ * descriptor, or one a redirect or an `exec` pointed elsewhere. Mirrors
+ * Python's _own_stream.
+ */
+function ownStream(session: SessionState, fd: number): Inherited | null {
   const taken = session.levels.some((level) => level.shadowed.has(fd))
   for (const [channel, own] of OUTPUT_FDS)
     if (own === fd && !taken && session.moved(fd) === null)
       return new Inherited(session.terminal, channel)
-  const stream = session.descriptors.get(fd)?.stream ?? null
-  return stream?.origin ?? stream
+  return null
 }
 
 /**
  * Let go of each capture the shell holds open as a child once none of its
  * descriptors leads into it any more (`exec 2>/dev/null`): fd 0 too (`exec
- * 0>&1`), and the ones a running redirect shadows. Mirrors Python's
+ * 0>&1`), and the ones set aside for a redirect (`setAside`). Mirrors Python's
  * _settle_holds.
  */
 function settleHolds(session: SessionState): void {
   if (session.holds.length === 0) return
   const streams = [
+    ...session.setAside(),
     ...[...new Set([FD_STDOUT, FD_STDERR, ...session.descriptors.keys()])].map((fd) =>
       heldStream(session, fd),
     ),
-    ...session.levels.flatMap((level) => [...level.shadowed.values()].map((shadow) => shadow.held)),
   ]
   const held: Held[] = []
   for (const stream of streams)
@@ -386,6 +402,17 @@ export class ForkRoute extends JobOutput {
     )
       await super.emit(channel, data)
     else await super.emitTo(new Inherited(session.terminal, channel), data)
+  }
+
+  /** Which of the shell's streams the child's reach, as it was given them. */
+  override passes(streams: ReadonlySet<Channel | OwnedStream>): Set<Channel | OwnedStream> {
+    const reached = new Set<Channel | OwnedStream>()
+    for (const stream of streams) {
+      const given = typeof stream === 'string' ? (this.given.get(stream) ?? null) : null
+      if (given === null) reached.add(stream)
+      else if (given.stream != null) reached.add(given.stream)
+    }
+    return reached
   }
 }
 
@@ -459,7 +486,11 @@ function asGiven(session: SessionState, fd: number, bound: Descriptor): boolean 
   for (const { shadowed } of [...session.levels].reverse()) {
     const given = shadowed.get(fd)?.given
     if (given !== undefined)
-      return bound.file === given.file && (bound.stream ?? null) === (given.stream ?? null)
+      return (
+        bound.file === given.file &&
+        (bound.stream ?? null) === (given.stream ?? null) &&
+        bound.source === given.source
+      )
   }
   return (
     bound.stream?.owner === session.terminal &&
@@ -662,14 +693,14 @@ async function installDescriptor(
       target === FD_CLOSE ? ([CLOSED, false] as const) : identity(session, target)
     if (id === CLOSED && target !== FD_CLOSE) return badDescriptorLine(target)
     const original = session.descriptors.get(target)
+    let to = id
     let stream = original?.stream ?? null
-    if (
-      stream === null &&
-      (original?.file ?? null) === null &&
-      (id === TO_STDOUT || id === TO_STDERR)
-    )
-      stream = new Inherited(session.terminal, id === TO_STDOUT ? Channel.STDOUT : Channel.STDERR)
-    bind(session, fd, id, append, readEnd(session, target, stdin), original?.file ?? null, stream)
+    // A forked shell copies its stream as it has it, wherever the shell around
+    // it had moved that one.
+    if (id === TO_STDOUT || id === TO_STDERR) stream = ownStream(session, target) ?? stream
+    if (stream?.owner === session.terminal)
+      to = stream.channel === Channel.STDOUT ? TO_STDOUT : TO_STDERR
+    bind(session, fd, to, append, readEnd(session, target, stdin), original?.file ?? null, stream)
     return null
   }
   const scope = typeof target === 'string' ? toScope(target) : (target as PathSpec)

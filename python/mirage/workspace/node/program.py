@@ -135,6 +135,7 @@ async def recorded_launch(
         return launched, merged_io
     finally:
         leave()
+        recorder.let_go()
 
 
 async def execute_program(
@@ -427,6 +428,7 @@ async def _run_program(
             )
         finally:
             leave()
+            recorder.let_go()
     while i < len(children):
         child = children[i]
 
@@ -634,6 +636,7 @@ async def _run_program(
             break
         finally:
             leave()
+            recorder.let_go()
         if errexit_acts(child, io.exit_code, session):
             if not inline:
                 merged_io = await _exit_shell(

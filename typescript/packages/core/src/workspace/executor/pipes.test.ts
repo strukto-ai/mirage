@@ -908,6 +908,13 @@ describe('a stream copied outside a pipeline or a capture goes past its pipe', (
       '',
       0,
     ],
+    [
+      '{ until [ -e go ]; do sleep .01; done; exec > f; seq 1 100000; } | touch go; wc -l < f',
+      '100000\n',
+      '',
+      0,
+    ],
+    ['{ exec > f; seq 1 100000; } | true; wc -l < f', '100000\n', '', 0],
   ])(
     '%s',
     async (line, stdout, stderr, status) => {

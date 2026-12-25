@@ -35,7 +35,7 @@ import {
   IFS_DEFAULT,
   SHELL_ARGV0,
 } from '../../shell/constants.ts'
-import type { Descriptor, Level } from '../../shell/descriptors.ts'
+import type { Descriptor, Inherited, Level } from '../../shell/descriptors.ts'
 import type { JobTable, JobWaits } from '../../execution/job/index.ts'
 import type { Hold } from '../../execution/job/waits.ts'
 import { lineRow, sourceRow } from '../../shell/helpers.ts'
@@ -711,6 +711,11 @@ export class SessionState {
   // and stderr it was handed: that shell sends on what comes up to it there,
   // so this one passes it up like any stream it was given (`moved`).
   readonly lent = new Map<number, Descriptor>()
+  // The streams the shells around this one had set aside for the redirects it
+  // was forked under, which it holds open while it stays a shell, as bash's
+  // forked shell has a copy of each descriptor its parent saved
+  // (`{ { sleep 1; } & } >/dev/null | cat` takes a second).
+  kept: readonly Inherited[] = []
   execStdin: SharedInput | null = null
   execStdinUnreadable: UnreadableInput | null = null
   // What fd 0 holds when it is not its own read end: CLOSED after `exec
@@ -1074,6 +1079,7 @@ export class SessionState {
     child.getoptsOptind = null
     child.errexitIgnored = false
     this.lend(child)
+    child.kept = []
     return child
   }
 
@@ -1106,16 +1112,32 @@ export class SessionState {
 
   /**
    * Hand `child`, which this shell forks, its stdout and stderr as they are
-   * (`lent`). Mirrors Python's lend.
+   * (`lent`), and what its redirects set aside (`kept`). One that takes no
+   * write (`exec 1<f`) refuses the child's own, so the child has it like one it
+   * moved. Mirrors Python's lend.
    */
   lend(child: SessionState): void {
     for (const [fd, bound] of [
       [FD_STDOUT, this.execStdout],
       [FD_STDERR, this.execStderr],
     ] as const) {
-      const descriptor = this.descriptors.get(fd)
-      if (bound !== null && descriptor !== undefined) child.lent.set(fd, descriptor)
+      const held = bound === null ? undefined : this.descriptors.get(fd)
+      if (held !== undefined && (held.file ?? held.stream ?? null) !== null)
+        child.lent.set(fd, held)
     }
+    child.kept = this.setAside()
+  }
+
+  /**
+   * The streams this shell holds open under no descriptor of its own: what the
+   * redirects it runs a command under took over, and what the shells around it
+   * had set aside (`kept`). Mirrors Python's set_aside.
+   */
+  setAside(): Inherited[] {
+    const streams = [...this.kept]
+    for (const { shadowed } of this.levels)
+      for (const { held } of shadowed.values()) if (held !== null) streams.push(held)
+    return streams
   }
 
   /** The site recorded for this definition, if present. */

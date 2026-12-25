@@ -514,14 +514,15 @@ export class StatementRecorder extends Recorder {
       last instanceof Moved && last.channel === channel && last.descriptor === moved
         ? last
         : new Moved(this.session.terminal, channel, moved)
-    await this.record(key, data)
     if (moved.file !== null && moved.file.emit === null) {
       moved.file.emit = (more) => this.wait(channel, moved, more)
       this.taken.add(moved.file)
     }
+    await this.record(key, data)
   }
 
-  private letGo(): void {
+  /** Have the files an `exec` opened written straight again. Mirrors Python's let_go. */
+  letGo(): void {
     for (const file of this.taken) file.emit = null
     this.taken.clear()
   }
@@ -552,15 +553,16 @@ export function asWritten(stdout: ByteSource | null, stderr: Uint8Array | null):
 /**
  * What is around a pipe or a capture a shell starts a child on: the child
  * writes to the shell's terminal, and to the streams the shell's descriptors
- * copied, past it. `sink` is where the shell writes. Mirrors Python's
- * outside_of.
+ * copied, past it, and holds open the ones set aside for a redirect. `sink`
+ * is where the shell writes. Mirrors Python's outside_of.
  */
 export function outsideOf(session: SessionState, sink: JobConsole | null): Outside | null {
   const above = beyond(sink, currentCaller().enclosing)
   if (above === null) return null
   const owners = new Set([session.terminal])
-  for (const { stream } of session.descriptors.values())
-    if (stream != null) owners.add(stream.owner)
+  const streams = [...session.descriptors.values()].map(({ stream }) => stream ?? null)
+  for (const held of [...streams, ...session.setAside()])
+    for (let stream = held; stream !== null; stream = stream.origin) owners.add(stream.owner)
   return { console: above, owners }
 }
 

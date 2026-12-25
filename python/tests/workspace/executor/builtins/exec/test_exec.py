@@ -31,6 +31,7 @@ from mirage.shell.console import Channel, JobConsole, JobOutput
 from mirage.shell.descriptors import Descriptor, FileDescription, Recorder
 from mirage.shell.errors import ExitSignal
 from mirage.types import MountMode, PathSpec
+from mirage.utils.abort import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.exec import (
@@ -746,6 +747,27 @@ async def test_a_job_writing_once_its_statement_stopped_recording_waits():
     assert events == [("file", b"a\nb\n"), ("shell", b"c\n")]
 
 
+@pytest.mark.asyncio
+async def test_a_cancelled_line_lets_go_of_the_file_an_exec_opened():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    cancel = asyncio.Event()
+    try:
+        await ws.shell("cd /data; exec 3> f; exec >&3")
+        async with asyncio.timeout(10):
+            line = asyncio.ensure_future(
+                ws.shell("{ echo a; touch up; sleep 100; }", cancel=cancel)
+            )
+            while not await ws.vfs.exists("/data/up"):
+                await asyncio.sleep(0)
+            cancel.set()
+            with pytest.raises(MirageAbortError):
+                await line
+            await ws.shell("echo b >&3")
+        assert (await ws.vfs.read("/data/f")).endswith(b"b\n")
+    finally:
+        await ws.close()
+
+
 EXEC_IN_CHILDREN = [
     (
         'exec 3>&1 > f; n=$(echo a); echo "n=$n"; ( echo b ) | tr '
@@ -939,6 +961,25 @@ EXEC_IN_CHILDREN = [
         "exec >&3; cat f",
         "a\ne\nb\n",
         "",
+        0,
+    ),
+    (
+        "printf 'x\\n' > f; { exec 1< f; echo hi; echo rc=$? >&2; } 1>&-",
+        "",
+        "bash: line 1: echo: write error: Bad file descriptor\nrc=1\n",
+        0,
+    ),
+    (
+        "printf 'x\\n' > f; exec 5>&1; { exec 1< f; read l <&1; echo \"$l\" "
+        ">&5; } 1>&-",
+        "x\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' > f; exec 1< f; ( echo hi; echo rc=$? >&2 )",
+        "",
+        "bash: line 1: echo: write error: Bad file descriptor\nrc=1\n",
         0,
     ),
 ]

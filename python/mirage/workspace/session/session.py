@@ -49,7 +49,12 @@ from mirage.shell.constants import (
     IFS_DEFAULT,
     SHELL_ARGV0,
 )
-from mirage.shell.descriptors import Descriptor, Level, StreamOwner
+from mirage.shell.descriptors import (
+    Descriptor,
+    Inherited,
+    Level,
+    StreamOwner,
+)
 from mirage.shell.helpers import line_row, source_row
 from mirage.shell.types import AliasExpansion, TSNodeLike
 from mirage.shell.variable import (
@@ -665,6 +670,11 @@ class SessionState:
     # it there, so this one passes it up like any stream it was given
     # (`moved`).
     lent: dict[int, Descriptor] = field(default_factory=dict, repr=False)
+    # The streams the shells around this one had set aside for the
+    # redirects it was forked under, which it holds open while it stays a
+    # shell, as bash's forked shell has a copy of each descriptor its
+    # parent saved (`{ { sleep 1; } & } >/dev/null | cat` takes a second).
+    kept: tuple[Inherited, ...] = field(default=(), repr=False)
     exec_stdin: SharedInput | None = None
     exec_stdin_unreadable: UnreadableInput | None = None
     # What fd 0 holds when it is not its own read end: `CLOSED` after
@@ -790,7 +800,9 @@ class SessionState:
 
     def lend(self, child: "SessionState") -> None:
         """Hand ``child``, which this shell forks, its stdout and stderr
-        as they are (``lent``).
+        as they are (``lent``), and what its redirects set aside
+        (``kept``). One that takes no write (``exec 1<f``) refuses the
+        child's own, so the child has it like one it moved.
 
         Args:
             child (SessionState): the forked shell.
@@ -799,8 +811,24 @@ class SessionState:
             (FD_STDOUT, self.exec_stdout),
             (FD_STDERR, self.exec_stderr),
         ):
-            if bound is not None and fd in self.descriptors:
-                child.lent[fd] = self.descriptors[fd]
+            held = None if bound is None else self.descriptors.get(fd)
+            if held is not None and (held.file or held.stream):
+                child.lent[fd] = held
+        child.kept = self.set_aside()
+
+    def set_aside(self) -> tuple[Inherited, ...]:
+        """The streams this shell holds open under no descriptor of its
+        own: what the redirects it runs a command under took over, and
+        what the shells around it had set aside (``kept``)."""
+        return (
+            *self.kept,
+            *(
+                shadow.held
+                for level in self.levels
+                for shadow in level.shadowed.values()
+                if shadow.held is not None
+            ),
+        )
 
     def open_inputs(self) -> list[SharedInput]:
         return [
@@ -1735,6 +1763,7 @@ class SessionState:
             errexit_ignored=False,
         )
         self.lend(child)
+        child.kept = ()
         return child
 
     def function_site(self, name: str, body: str) -> FunctionSite | None:

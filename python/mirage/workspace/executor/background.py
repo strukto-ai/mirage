@@ -20,6 +20,7 @@ from collections.abc import (
     Awaitable,
     Callable,
     Coroutine,
+    Iterable,
     Sequence,
 )
 from contextlib import aclosing
@@ -334,6 +335,15 @@ async def _send_stderr(sink: JobConsole, io: IOResult) -> None:
         io.stderr = None
 
 
+def held_key(stream: OwnedStream) -> Held:
+    """How a child holds a stream of a shell around it (``Hold``).
+
+    Args:
+        stream (OwnedStream): the stream.
+    """
+    return stream.owner, stream.channel
+
+
 def job_streams(
     node: TSNodeLike, session: SessionState
 ) -> dict[int, tuple[Held, Channel | OwnedStream]]:
@@ -358,7 +368,7 @@ def job_streams(
         stream = descriptor.stream
         if fd > 2 and stream is not None:
             origin = stream.origin or stream
-            fds[fd] = ((origin.owner, origin.channel), stream)
+            fds[fd] = (held_key(origin), origin)
     if node_kind(node) == NodeKind.REDIRECT:
         for r in get_redirects(node)[1]:
             copied = fds.get(r.target) if isinstance(r.target, int) else None
@@ -369,10 +379,36 @@ def job_streams(
     return fds
 
 
+def stays_shell(node: TSNodeLike, session: SessionState) -> bool:
+    """Whether a job runs in a shell to its end, which holds what its
+    parent's redirects set aside (``SessionState.kept``). One program
+    does not, nor does a subshell whose last command is one, which bash
+    runs in the subshell's place.
+
+    Args:
+        node (TSNodeLike): the job's command.
+        session (SessionState): the shell that starts it.
+    """
+    if node.type in (NT.REDIRECTED_STATEMENT, NT.NEGATED_COMMAND):
+        body = node.named_children[0] if node.named_children else None
+        return body is not None and stays_shell(body, session)
+    if node.type == NT.PIPELINE:
+        return any(
+            stays_shell(stage, session)
+            for stage in get_pipeline_stages(node).commands
+        )
+    if node.type != NT.SUBSHELL:
+        return not forks(node, session)
+    last = node
+    while last.type in (NT.SUBSHELL, NT.LIST) and last.named_children:
+        last = last.named_children[-1]
+    return stays_shell(last, session)
+
+
 def capture_hold(
     waits: JobWaits,
     start: JobConsole,
-    streams: dict[int, tuple[Held, Channel | OwnedStream]],
+    streams: Iterable[tuple[Held, Channel | OwnedStream]],
     ended: Callable[[], Awaitable[None]],
 ) -> list[Hold]:
     """Count a child in each capture one of its streams leads into, held
@@ -381,12 +417,12 @@ def capture_hold(
     Args:
         waits (JobWaits): the waits of the innermost capture around it.
         start (JobConsole): where the child writes.
-        streams (dict[int, tuple[Held, Channel | OwnedStream]]): what it
-            writes, by descriptor (``job_streams``).
+        streams (Iterable[tuple[Held, Channel | OwnedStream]]): what it
+            holds open (``job_streams``).
         ended (Callable[[], Awaitable[None]]): returns once it has ended.
     """
     held: dict[JobWaits, set[Held]] = {}
-    for own, stream in streams.values():
+    for own, stream in streams:
         into = waits.reached(start, stream)
         if into is not None:
             held.setdefault(into, set()).add(own)
@@ -884,7 +920,7 @@ async def handle_background(
     )
     # A job is a shell of its own: what jobs it starts write into the
     # statement it runs, then where it writes.
-    bg_session.job_output = JobOutput(output)
+    bg_session.job_output = JobOutput(output, bg_session.terminal)
     # A job is a child shell outside every loop: `{ break; } &` in a
     # loop refuses, as bash's does.
     bg_call_stack = (call_stack or CallStack()).fork(
@@ -1120,11 +1156,16 @@ async def handle_background(
     ):
         await job.process.stages[-1].placed(RUN_START_WAIT_SECONDS)
     session.last_bg_job_id = job.last_pid
+    if not stays_shell(left, session):
+        bg_session.kept = ()
     if session.job_waits is not None:
         bg_session.holds += capture_hold(
             session.job_waits,
             output,
-            job_streams(left, session),
+            (
+                *job_streams(left, session).values(),
+                *((held_key(kept), kept) for kept in bg_session.kept),
+            ),
             job.console.wait_finished,
         )
     # The job runs first, up to its first wait, as a forked child runs

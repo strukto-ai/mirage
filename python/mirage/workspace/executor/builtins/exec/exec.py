@@ -45,6 +45,7 @@ from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole, JobOutput
+from mirage.shell.console.types import OwnedStream
 from mirage.shell.constants import (
     CANNOT_EXECUTE_STATUS,
     FD_BOTH,
@@ -275,6 +276,8 @@ async def handle_exec_command(
     runner = current_caller().process
     if runner is not None and runner.record.parent is not None:
         runner.one_command = True
+    session.kept = ()
+    _settle_holds(session)
     token = set_program_invocation(
         session, f"{shell_voice()}exec: {head}", "not found"
     )
@@ -460,14 +463,13 @@ async def _install_descriptor(
         source = _read_end(session, target, stdin)
         original = session.descriptors.get(target)
         stream = original.stream if original is not None else None
-        if (
-            stream is None
-            and (original is None or original.file is None)
-            and identity in (TO_STDOUT, TO_STDERR)
-        ):
-            stream = Inherited(
-                session.terminal,
-                Channel.STDOUT if identity == TO_STDOUT else Channel.STDERR,
+        if identity in (TO_STDOUT, TO_STDERR):
+            # A forked shell copies its stream as it has it, wherever the
+            # shell around it had moved that one.
+            stream = _own_stream(session, target) or stream
+        if stream is not None and stream.owner is session.terminal:
+            identity = (
+                TO_STDOUT if stream.channel == Channel.STDOUT else TO_STDERR
             )
         _bind(
             session,
@@ -682,19 +684,34 @@ def held_stream(session: SessionState, fd: int) -> Inherited | None:
         session (SessionState): the shell.
         fd (int): the descriptor.
     """
-    taken = any(fd in level.shadowed for level in session.levels)
-    for channel, own in OUTPUT_FDS.items():
-        if own == fd and not taken and session.moved(fd) is None:
-            return Inherited(session.terminal, channel)
+    own = _own_stream(session, fd)
+    if own is not None:
+        return own
     descriptor = session.descriptors.get(fd)
     stream = None if descriptor is None else descriptor.stream
     return stream if stream is None or stream.origin is None else stream.origin
 
 
+def _own_stream(session: SessionState, fd: int) -> Inherited | None:
+    """The shell's own stdout or stderr as it was given them; None for
+    another descriptor, or one a redirect or an ``exec`` pointed elsewhere.
+
+    Args:
+        session (SessionState): the shell.
+        fd (int): the descriptor.
+    """
+    taken = any(fd in level.shadowed for level in session.levels)
+    for channel, own in OUTPUT_FDS.items():
+        if own == fd and not taken and session.moved(fd) is None:
+            return Inherited(session.terminal, channel)
+    return None
+
+
 def _settle_holds(session: SessionState) -> None:
     """Let go of each capture the shell holds open as a child once none
     of its descriptors leads into it any more (``exec 2>/dev/null``): fd
-    0 too (``exec 0>&1``), and the ones a running redirect shadows.
+    0 too (``exec 0>&1``), and the ones set aside for a redirect
+    (``set_aside``).
 
     Args:
         session (SessionState): the shell, its descriptors just rebound.
@@ -702,14 +719,10 @@ def _settle_holds(session: SessionState) -> None:
     if not session.holds:
         return
     streams = [
+        *session.set_aside(),
         *(
             held_stream(session, fd)
             for fd in {FD_STDOUT, FD_STDERR, *session.descriptors}
-        ),
-        *(
-            shadow.held
-            for level in session.levels
-            for shadow in level.shadowed.values()
         ),
     ]
     held = {
@@ -778,6 +791,24 @@ class ForkRoute(JobOutput):
             await super().emit_to(
                 Inherited(self.session.terminal, channel), data
             )
+
+    def passes(
+        self, streams: set[Channel | OwnedStream]
+    ) -> set[Channel | OwnedStream]:
+        """Which of the shell's streams the child's reach, as it was given
+        them.
+
+        Args:
+            streams (set[Channel | OwnedStream]): what the child writes.
+        """
+        reached: set[Channel | OwnedStream] = set()
+        for stream in streams:
+            given = self.given[stream] if isinstance(stream, Channel) else None
+            if given is None:
+                reached.add(stream)
+            elif given.stream is not None:
+                reached.add(given.stream)
+        return reached
 
 
 def _read_end(
@@ -874,7 +905,11 @@ def _as_given(session: SessionState, fd: int, bound: Descriptor) -> bool:
     for level in reversed(session.levels):
         if fd in level.shadowed:
             given = level.shadowed[fd].given
-            return bound.file is given.file and bound.stream is given.stream
+            return (
+                bound.file is given.file
+                and bound.stream is given.stream
+                and bound.source is given.source
+            )
     own = Channel.STDOUT if fd == FD_STDOUT else Channel.STDERR
     return (
         bound.stream is not None

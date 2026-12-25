@@ -2133,6 +2133,111 @@
         "stdout": "x=\nlate\npiped\nlate\nx=in\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "a_job_holds_a_capture_by_a_copy_of_a_crossed_stream",
+      "seq": 1380047,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "x=$( exec 2>&1 > /dev/null; { sleep 0.2; exec 3>&2 2> /dev/null; sleep 0.2; echo late >&3; } & ); echo \"x=$x\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "x=late\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_capture_leaves_a_job_that_writes_past_it",
+      "seq": 1380048,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "{ x=$( exec 1>&2; { sleep 0.4; echo late; } & ); echo \"x=$x\"; sleep 0.6; x=$( y=$( { sleep 0.4; echo gone; } > /dev/null & ) 2>&1; echo \"y=$y\" ); echo \"$x\"; } 2>&1",
+      "expect": {
+        "exit": 0,
+        "stdout": "x=\nlate\ny=\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_job_shell_holds_what_its_parent_set_aside",
+      "seq": 1380049,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "{ { { sleep 0.3; echo end > /data/fd.done; } & } > /dev/null; } | { cat; cat /data/fd.done; rm /data/fd.done; }",
+      "expect": {
+        "exit": 0,
+        "stdout": "end\n",
+        "stderr": ""
+      }
     }
   ]
 }

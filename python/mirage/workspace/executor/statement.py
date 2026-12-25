@@ -656,22 +656,23 @@ class StatementRecorder(Recorder):
             and last.descriptor is moved
             else Moved(self.session.terminal, channel, descriptor=moved)
         )
-        await self._record(key, data)
         if moved.file is not None and moved.file.emit is None:
             moved.file.emit = partial(self._wait, channel, moved)
             self._taken.append(moved.file)
+        await self._record(key, data)
 
-    def _let_go(self) -> None:
+    def let_go(self) -> None:
+        """Have the files an ``exec`` opened written straight again."""
         for file in self._taken:
             file.emit = None
         self._taken.clear()
 
     async def take(self) -> list[tuple[Channel | Inherited, ByteSource]]:
-        self._let_go()
+        self.let_go()
         return await super().take()
 
     async def close(self) -> None:
-        self._let_go()
+        self.let_go()
         await super().close()
 
 
@@ -700,7 +701,8 @@ def outside_of(
 ) -> Outside | None:
     """What is around a pipe or a capture a shell starts a child on: the
     child writes to the shell's terminal, and to the streams the shell's
-    descriptors copied, past it.
+    descriptors copied, past it, and holds open the ones set aside for a
+    redirect.
 
     Args:
         session (SessionState): the shell.
@@ -709,12 +711,16 @@ def outside_of(
     console = beyond(sink, current_caller().enclosing)
     if console is None:
         return None
-    owners = [
-        descriptor.stream.owner
-        for descriptor in session.descriptors.values()
-        if descriptor.stream is not None
-    ]
-    return Outside(console, frozenset((session.terminal, *owners)))
+    streams = (
+        *(descriptor.stream for descriptor in session.descriptors.values()),
+        *session.set_aside(),
+    )
+    owners = {session.terminal}
+    for stream in streams:
+        while stream is not None:
+            owners.add(stream.owner)
+            stream = stream.origin
+    return Outside(console, frozenset(owners))
 
 
 @contextmanager

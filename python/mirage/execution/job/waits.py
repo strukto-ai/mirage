@@ -112,6 +112,7 @@ class JobWaits:
                     return waits
                 left = at.passes(left)
                 at = at.target
+            left = waits.output.passes(left)
             outside = waits.output.target.outside
             for reaching in left:
                 if (

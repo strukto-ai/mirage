@@ -95,6 +95,7 @@ export async function recordedLaunch(
     return [launched, landed]
   } finally {
     leave()
+    recorder.letGo()
   }
 }
 
@@ -350,6 +351,7 @@ async function runProgram(
       i = resumes ? nextLine(node, children, children.indexOf(ended)) : children.length
     } finally {
       leave()
+      recorder.letGo()
     }
   }
   while (i < children.length) {
@@ -544,6 +546,7 @@ async function runProgram(
       break
     } finally {
       leave()
+      recorder.letGo()
     }
     if (errexitActs(child, io.exitCode, session)) {
       if (!inline) {

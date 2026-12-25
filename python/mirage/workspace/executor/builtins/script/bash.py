@@ -291,7 +291,9 @@ async def handle_bash(
     async def run() -> IOResult:
         child_token = set_current_evaluation(context)
         clear_traps(session)
-        session.job_output = JobOutput(session.job_output or session.tty.jobs)
+        session.job_output = JobOutput(
+            session.job_output or session.tty.jobs, session.terminal
+        )
         session.script_name = script_name
         # A script file names its diagnostics, and the functions it
         # defines, as a sourced one does.

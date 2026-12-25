@@ -785,6 +785,76 @@
         "stdout": "copy\nback\nstill\nf\ncrossed\ncopied\ni\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "exec_output_reaches_its_file_after_the_reader_left",
+      "seq": 110000331,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/fd && cd /data/fd && { exec > f; seq 1 20000; } | true; wc -l < f; { sleep 0.2; exec > g; seq 1 20000; } | true; wc -l < g; rm -r /data/fd",
+      "expect": {
+        "exit": 0,
+        "stdout": "20000\n20000\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "exec_read_only_stdout_over_a_closed_one",
+      "seq": 110000332,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/fd && cd /data/fd && echo x > f; exec 5>&1; { exec 1< f; echo hi; echo rc=$? >&5; read l <&1; echo \"$l\" >&5; } 1>&-; rm -r /data/fd",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nx\n",
+        "stderr": "bash: line 1: echo: write error: Bad file descriptor\n"
+      }
     }
   ]
 }

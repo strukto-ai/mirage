@@ -105,6 +105,7 @@ export class JobWaits {
         left = at.passes(left)
         at = at.target
       }
+      left = waits.output.passes(left)
       const { outside } = waits.output.target
       for (const reaching of left)
         if (

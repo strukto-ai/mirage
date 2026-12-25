@@ -184,6 +184,7 @@ export async function forkedStatement(
   const forward = new Map([...OUTPUT_FDS.keys()].map((channel) => [channel, channel]))
   const recorder = new PipeRecorder(dispatch, new Map(), forward, sink, true)
   recorder.session = session
+  recorder.own = session.terminal
   return recording(recorder, async () => {
     try {
       const [stdout, io, ran] = await run(recorder)
@@ -316,7 +317,7 @@ export async function handlePipe(
       const waits =
         i < commands.length - 1
           ? new JobWaits(
-              new JobOutput(output),
+              new JobOutput(output, child.terminal),
               session.jobOutput ?? session.tty.jobs,
               session.jobWaits,
               new Set(
@@ -707,7 +708,7 @@ export async function handleSubshell(
   const handed = deps.handed ?? null
   const sink = deps.sink ?? null
   inheritTraps(session)
-  session.jobOutput = new JobOutput(session.jobOutput ?? session.tty.jobs)
+  session.jobOutput = new JobOutput(session.jobOutput ?? session.tty.jobs, session.terminal)
   session.lineOpen = true
   // A child shell: `shift` or `set --` in it leaves the caller's
   // parameters alone, and it runs in none of the caller's loops.
@@ -846,6 +847,7 @@ export async function handleSubshell(
       break
     } finally {
       leave()
+      recorder.letGo()
     }
     if (errexitActs(child, io.exitCode, session)) break
   }

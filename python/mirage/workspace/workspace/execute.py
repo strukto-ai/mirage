@@ -441,6 +441,7 @@ async def recurse(
         # A substitution reads its pipe until every writer has closed
         # it, so what a job it started writes is part of its value,
         # and it ends when its jobs do. They are its own jobs.
+        capture.jobs.own = session.terminal
         session.job_output = capture.jobs
         session.job_waits = waits
         opts["job_table"] = jobs.child(jobs)
@@ -612,7 +613,7 @@ def _beside(ws: ExecuteEnv, source: SessionState) -> SessionState:
     session.process_id = None
     session.job_table = ws.job_table.child()
     session.tty = source.tty
-    session.job_output = JobOutput(source.tty.jobs)
+    session.job_output = JobOutput(source.tty.jobs, session.terminal)
     return session
 
 

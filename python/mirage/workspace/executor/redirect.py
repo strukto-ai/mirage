@@ -89,6 +89,7 @@ from mirage.shell.descriptors import (
 )
 from mirage.shell.errors import ExitSignal
 from mirage.shell.helpers import get_text, literal_word
+from mirage.shell.types import NodeType as NT
 from mirage.shell.types import Redirect, RedirectKind, TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.types import FileStat, FileType, PathSpec
@@ -135,6 +136,16 @@ from mirage.workspace.session.shell_dirs import tilde_homes
 from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
+
+# The commands that are nothing but words to expand, which expand before
+# their redirects apply.
+EXPANDS_FIRST = frozenset(
+    {
+        NT.DECLARATION_COMMAND,
+        NT.VARIABLE_ASSIGNMENT,
+        NT.VARIABLE_ASSIGNMENTS,
+    }
+)
 
 # What these return streams into a redirect's file as it is read; a file
 # one reads or writes meanwhile (awk's `print > f`, sed's `w f`, tee's
@@ -251,6 +262,8 @@ class PipeRecorder(Recorder):
     redirects it runs the command under, this one the last (``depth``),
     where an ``exec`` had stdout and stderr as it began (``began``) and
     the shell's descriptors as the redirect found them (``before``).
+    ``own`` is the terminal of a shell forked for what is recorded, whose
+    streams are the ones it was given.
 
     Args:
         dispatch (DispatchFn): op dispatcher the pipe writes go through.
@@ -280,6 +293,7 @@ class PipeRecorder(Recorder):
         self.broken: set[int] = set()
         self.resumed: set[int] = set()
         self.session: SessionState | None = None
+        self.own: StreamOwner | None = None
         self.depth = 0
         self.began: dict[int, Descriptor | None] = {}
         self.before: dict[int, Descriptor] = {}
@@ -465,7 +479,7 @@ class PipeRecorder(Recorder):
         (``forward``), which a writer drains to keep pace with its reader
         as it does with no redirect at all (``cmd 2>/dev/null | head``);
         None for a channel that goes into a file, a copied stream or the
-        level's own record.
+        level's own record, or where an ``exec`` moved it.
 
         Args:
             channel (Channel): the stream written.
@@ -473,6 +487,7 @@ class PipeRecorder(Recorder):
         to = self.forward.get(channel)
         if (
             self.sink is None
+            or self._moved(channel)
             or not isinstance(to, Channel)
             or channel in self.bound
             or channel in self.claimed
@@ -480,6 +495,12 @@ class PipeRecorder(Recorder):
         ):
             return None
         return self.sink.pipe_for(to)
+
+    def _moved(self, channel: Channel) -> bool:
+        fd = OUTPUT_FDS[channel]
+        return self.session is not None and (
+            self.session.moved(fd, self.depth) is not self.began.get(fd)
+        )
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         # An `exec` the command runs moves a channel until the command ends
@@ -560,6 +581,9 @@ class PipeRecorder(Recorder):
         ):
             if stream.owner is self:
                 await self._emit_given(self.sink, stream.channel, data)
+                return
+            if stream.owner is self.own:
+                await self.sink.emit(stream.channel, data)
                 return
             if await deliver(
                 self.sink, stream, data, current_caller().enclosing
@@ -1766,8 +1790,11 @@ async def _handle_redirect(
         fd for r in redirects for fd in ([1, 2] if r.fd == FD_BOTH else [r.fd])
     }
     # What the claimed descriptors pointed at stays open under the
-    # redirect, unless the shell ends with the command (a job's own).
-    ending = command is not None and context.frame.ending == command.id
+    # redirect, unless the shell ends with the command (a job's own) or
+    # the command is a shell of its own, which applies it to itself.
+    ending = command is not None and (
+        command.type == NT.SUBSHELL or context.frame.ending == command.id
+    )
     moved = {fd: session.moved(fd) for fd in OUTPUT_FDS.values()}
     own = {
         channel: Inherited(recorder, channel, held_stream(session, fd))
@@ -1814,7 +1841,10 @@ async def _handle_redirect(
     session.terminal_output = terminal_output and outputs[1] is _TO_STDOUT
     recorder.route = route
     leave = route.record(recorder)
-    session.job_output = route
+    # An assignment expands before its redirects apply, so a job its
+    # substitution starts writes around them.
+    if command is None or command.type not in EXPANDS_FIRST:
+        session.job_output = route
     outer = current_caller()
     enclosing = bind_caller(
         outer.changed(

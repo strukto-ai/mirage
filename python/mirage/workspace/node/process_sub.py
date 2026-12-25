@@ -186,7 +186,7 @@ class ProcessSubScope:
             async def ended() -> None:
                 await asyncio.wait((task,))
 
-            holds += capture_hold(waits, jobs, streams, ended)
+            holds += capture_hold(waits, jobs, streams.values(), ended)
         # A `<( )` the command reads starts first, as bash forks it, so
         # the command's program knows the process writing the path; a
         # `>( )` starts after the command, so it cannot close its pipe

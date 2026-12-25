@@ -217,6 +217,24 @@ describe('landLate', () => {
   })
 })
 
+it('lets go of the file an exec opened when the line is cancelled', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  const stop = new AbortController()
+  try {
+    await ws.shell('cd /data; exec 3> f; exec >&3')
+    const line = ws.shell('{ echo a; touch up; sleep 100; }', { signal: stop.signal })
+    await vi.waitFor(async () => {
+      expect(await ws.vfs.exists('/data/up')).toBe(true)
+    })
+    stop.abort()
+    await expect(line).rejects.toThrow()
+    await ws.shell('echo b >&3')
+    expect(new TextDecoder().decode(await ws.vfs.read('/data/f'))).toMatch(/b\n$/)
+  } finally {
+    await ws.close()
+  }
+})
+
 // Outputs from bash 5.2 (debian:stable-slim); mirrors python's test_exec_moves_only_the_shell_that_runs_it.
 describe('what an exec moves stays with the shell that runs it', () => {
   it.each<[string, string, string, number]>([
@@ -327,6 +345,24 @@ describe('what an exec moves stays with the shell that runs it', () => {
       "exec 3>&1 > f; trap 'echo e' ERR; { echo a; false; echo b; }; exec >&3; cat f",
       'a\ne\nb\n',
       '',
+      0,
+    ],
+    [
+      "printf 'x\\n' > f; { exec 1< f; echo hi; echo rc=$? >&2; } 1>&-",
+      '',
+      'bash: line 1: echo: write error: Bad file descriptor\nrc=1\n',
+      0,
+    ],
+    [
+      'printf \'x\\n\' > f; exec 5>&1; { exec 1< f; read l <&1; echo "$l" >&5; } 1>&-',
+      'x\n',
+      '',
+      0,
+    ],
+    [
+      "printf 'x\\n' > f; exec 1< f; ( echo hi; echo rc=$? >&2 )",
+      '',
+      'bash: line 1: echo: write error: Bad file descriptor\nrc=1\n',
       0,
     ],
   ])(

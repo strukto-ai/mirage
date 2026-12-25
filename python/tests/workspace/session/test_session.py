@@ -64,6 +64,7 @@ TRANSIENT_FIELDS = (
     "_line_open",
     "terminal",
     "holds",
+    "kept",
     "levels",
     "lent",
     "_alias_expansion",

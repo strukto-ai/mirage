@@ -824,6 +824,14 @@ COPIED_STREAMS = [
         "",
         0,
     ),
+    (
+        "{ until [ -e go ]; do sleep .01; done; exec > f; seq 1 100000; } "
+        "| touch go; wc -l < f",
+        "100000\n",
+        "",
+        0,
+    ),
+    ("{ exec > f; seq 1 100000; } | true; wc -l < f", "100000\n", "", 0),
 ]
 
 

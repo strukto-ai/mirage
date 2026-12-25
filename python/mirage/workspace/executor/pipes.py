@@ -212,7 +212,7 @@ async def forked_statement(
     recorder = PipeRecorder(
         dispatch, {}, {channel: channel for channel in OUTPUT_FDS}, sink, True
     )
-    recorder.session = session
+    recorder.session, recorder.own = session, session.terminal
     with recording(recorder):
         try:
             stdout, io, ran = await run(recorder)
@@ -335,7 +335,7 @@ async def handle_pipe(
         if i < len(commands) - 1:
             piped = i < len(stderr_flags) and stderr_flags[i]
             waits = JobWaits(
-                JobOutput(output),
+                JobOutput(output, child.terminal),
                 session.job_output or session.tty.jobs,
                 session.job_waits,
                 frozenset({Channel.STDOUT, Channel.STDERR})
@@ -793,7 +793,9 @@ async def handle_subshell(
     execute_fn = deps.execute_fn
     session = context.session
     inherit_traps(session)
-    session.job_output = JobOutput(session.job_output or session.tty.jobs)
+    session.job_output = JobOutput(
+        session.job_output or session.tty.jobs, session.terminal
+    )
     session._line_open = True
     # A child shell: `shift` or `set --` in it leaves the caller's
     # parameters alone, and it runs in none of the caller's loops.
@@ -955,6 +957,7 @@ async def handle_subshell(
             raise
         finally:
             leave()
+            recorder.let_go()
         if errexit_acts(child, io.exit_code, session):
             break
     # The EXIT action writes as the subshell's statements do, as it runs.

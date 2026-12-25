@@ -87,7 +87,7 @@ import {
 import { ExitSignal } from '../../shell/errors.ts'
 import { getText, literalWord } from '../../shell/helpers.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
-import { RedirectKind, type Redirect } from '../../shell/types.ts'
+import { NodeType as NT, RedirectKind, type Redirect } from '../../shell/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { followedTarget } from '../../commands/builtin/utils/paths.ts'
 import { endsAtDot, ownerPrefix } from '../../utils/path.ts'
@@ -184,6 +184,13 @@ const STREAM_OUTPUT_BUILTINS = new Set([
   'tee',
 ])
 
+/** The commands that are nothing but words to expand, which expand before their redirects apply. */
+const EXPANDS_FIRST: ReadonlySet<string> = new Set([
+  NT.DECLARATION_COMMAND,
+  NT.VARIABLE_ASSIGNMENT,
+  NT.VARIABLE_ASSIGNMENTS,
+])
+
 /**
  * Send FIFO writes immediately; preserve ordinary redirect recording. While
  * `live`, terminal output goes out as it is written, through a copied
@@ -209,6 +216,9 @@ export class PipeRecorder extends Recorder {
   began: ReadonlyMap<number, Descriptor | null> = new Map()
   before: ReadonlyMap<number, Descriptor> = new Map()
   claimed: ReadonlySet<Channel> = new Set()
+  // The terminal of a shell forked for what is recorded, whose streams are
+  // the ones it was given.
+  own: StreamOwner | null = null
   file: FileDescription | null = null
   failure: unknown = null
   route: JobRoute | null = null
@@ -387,12 +397,14 @@ export class PipeRecorder extends Recorder {
    * through to the sink's own channel untouched (`forward`), which a writer
    * drains to keep pace with its reader as it does with no redirect at all
    * (`cmd 2>/dev/null | head`); null for a channel that goes into a file, a
-   * copied stream or the level's own record. Mirrors Python's pipe_for.
+   * copied stream or the level's own record, or where an `exec` moved it.
+   * Mirrors Python's pipe_for.
    */
   override pipeFor(channel: Channel): BytePipe | null {
     const to = this.forward.get(channel)
     if (
       this.sink === null ||
+      this.moved(channel) ||
       to === undefined ||
       to instanceof Inherited ||
       this.bound.has(channel) ||
@@ -402,6 +414,15 @@ export class PipeRecorder extends Recorder {
       return null
     }
     return this.sink.pipeFor(to)
+  }
+
+  private moved(channel: Channel): boolean {
+    const fd = OUTPUT_FDS.get(channel)
+    return (
+      this.session !== null &&
+      fd !== undefined &&
+      this.session.moved(fd, this.depth) !== (this.began.get(fd) ?? null)
+    )
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
@@ -472,6 +493,10 @@ export class PipeRecorder extends Recorder {
     if (this.live && this.sink !== null && stream instanceof Inherited) {
       if (stream.owner === this.owner) {
         await this.emitGiven(this.sink, stream.channel, data)
+        return
+      }
+      if (stream.owner === this.own) {
+        await this.sink.emit(stream.channel, data)
         return
       }
       if (await deliver(this.sink, stream, data, currentCaller().enclosing)) return
@@ -1403,8 +1428,10 @@ async function runRedirects(
   const saved = session.descriptors
   const claimed = new Set(redirects.flatMap((r) => (r.fd === FD_BOTH ? [1, 2] : [r.fd])))
   // What the claimed descriptors pointed at stays open under the redirect,
-  // unless the shell ends with the command (a job's own).
-  const ending = command !== null && context.frame.ending === command.id
+  // unless the shell ends with the command (a job's own) or the command is a
+  // shell of its own, which applies it to itself.
+  const ending =
+    command !== null && (command.type === NT.SUBSHELL || context.frame.ending === command.id)
   const moved = new Map([...OUTPUT_FDS.values()].map((fd) => [fd, session.moved(fd)]))
   const own = new Map(
     [...OUTPUT_FDS].map(([channel, fd]) => [
@@ -1450,7 +1477,9 @@ async function runRedirects(
   session.terminalOutput = terminalOutput && outputs.get(1) === TO_STDOUT
   recorder.route = route
   const leave = route.record(recorder)
-  session.jobOutput = route
+  // An assignment expands before its redirects apply, so a job its
+  // substitution starts writes around them.
+  if (command === null || !EXPANDS_FIRST.has(command.type)) session.jobOutput = route
   const unbound = {
     ...(claimed.has(1) ? EXEC_STREAM_UNBOUND[1] : {}),
     ...(claimed.has(2) ? EXEC_STREAM_UNBOUND[2] : {}),

@@ -349,7 +349,7 @@ function beside(env: ExecuteEnv, source: SessionState): SessionState {
   const session = source.fork()
   session.processId = null
   session.jobTable = env.jobTable.child()
-  session.jobOutput = new JobOutput(source.tty.jobs)
+  session.jobOutput = new JobOutput(source.tty.jobs, session.terminal)
   return session
 }
 
@@ -756,6 +756,7 @@ function recurse(
       // A substitution reads its pipe until every writer has closed
       // it, so what a job it started writes is part of its value,
       // and it ends when its jobs do. They are its own jobs.
+      capture.jobs.own = session.terminal
       session.jobOutput = capture.jobs
       session.jobWaits = waits
       const caller = innerOpts.jobTable ?? env.jobTable

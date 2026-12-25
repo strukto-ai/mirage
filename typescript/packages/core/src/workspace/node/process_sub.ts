@@ -173,7 +173,7 @@ export class ProcessSubScope {
     const streams = jobStreams(node, session)
     if (endpoint.readable) streams.delete(FD_STDOUT)
     if (session.jobWaits !== null)
-      holds.push(...captureHold(session.jobWaits, jobs, streams, () => child.task))
+      holds.push(...captureHold(session.jobWaits, jobs, streams.values(), () => child.task))
     // A `<( )` the command reads has started before the command does, as bash
     // forks it, so the command's program knows the process writing the path.
     if (endpoint.readable) await begun

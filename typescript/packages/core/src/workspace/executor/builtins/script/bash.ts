@@ -244,7 +244,7 @@ export async function handleBash(
   }
   session.shellNesting = cs.nesting + 1
   session.readsInput = parsed.script === null
-  session.jobOutput = new JobOutput(session.jobOutput ?? session.tty.jobs)
+  session.jobOutput = new JobOutput(session.jobOutput ?? session.tty.jobs, session.terminal)
   session.scriptName = scriptName
   // A script file names its diagnostics, and the functions it defines, as a
   // sourced one does.

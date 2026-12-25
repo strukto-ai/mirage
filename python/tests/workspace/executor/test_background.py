@@ -1591,6 +1591,70 @@ JOB_STREAMS = [
         "",
         0,
     ),
+    (
+        "v=$(exec 2>&1 > /dev/null; { exec 3>&2 2> /dev/null; until [ -e "
+        'go ]; do sleep .01; done; echo late >&3; } & touch go); echo "[$v]"',
+        "[late]\n",
+        "",
+        0,
+    ),
+    (
+        "v=$(exec 1>&2; { until [ -e go ]; do sleep .01; done; } &); echo "
+        "returned; touch go",
+        "returned\n",
+        "",
+        0,
+    ),
+    (
+        "v=$( w=$(exec 1>&2; { until [ -e go ]; do sleep .01; done; } &) "
+        '2>&1; echo in ); echo "$v"; touch go',
+        "in\n",
+        "",
+        0,
+    ),
+    (
+        "v=$( w=$({ until [ -e go ]; do sleep .01; done; } > /dev/null &) "
+        '2>&1; echo in ); echo "$v"; touch go',
+        "in\n",
+        "",
+        0,
+    ),
+    (
+        "{ ( exec 1>&2; { { until [ -e go ]; do sleep .01; done; exec "
+        "2>&1; echo t >&3; touch done; } > /dev/null & } 3>&1 1>&2 2>&3 ); "
+        "} 2>&1; touch go; until [ -e done ]; do sleep .01; done",
+        "t\n",
+        "",
+        0,
+    ),
+    (
+        "{ { { until [ -e go ]; do sleep .01; done; touch done; } & } > "
+        "/dev/null; } | { touch go; cat; [ -e done ] && echo after; }",
+        "after\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( :; bash -c 'until [ -e go ]; do sleep .01; done' ) & } > "
+        "/dev/null; } | cat; echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "{ { { exec bash -c 'until [ -e go ]; do sleep .01; done'; } & } > "
+        "/dev/null; } | cat; echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
+    (
+        "x=$( ( { until [ -e go ]; do sleep .01; done; } & ) > /dev/null "
+        "); echo closed; touch go",
+        "closed\n",
+        "",
+        0,
+    ),
 ]
 
 

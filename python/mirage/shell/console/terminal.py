@@ -24,7 +24,7 @@ from mirage.io.memory import check_memory
 from mirage.io.pipe import BytePipe
 from mirage.observe.observer import kept_output_bytes
 from mirage.shell.console.job_console import JobConsole, Outside
-from mirage.shell.console.types import Channel, OwnedStream
+from mirage.shell.console.types import Channel, OwnedStream, StreamOwner
 
 
 class Terminal(JobConsole):
@@ -376,11 +376,17 @@ class JobOutput(JobConsole):
 
     Args:
         target (JobConsole): where the shell writes.
+        own (StreamOwner | None): the terminal of a forked shell. Its
+            streams (``exec 3>&1``) are the ones the shell was given, so
+            past the shell they are its stdout and stderr.
     """
 
-    def __init__(self, target: JobConsole) -> None:
+    def __init__(
+        self, target: JobConsole, own: StreamOwner | None = None
+    ) -> None:
         super().__init__()
         self.target = target
+        self.own = own
         self.recorder: JobConsole | None = None
         self._taken: list[JobConsole] = []
         self._tail: asyncio.Future[Any] | None = None
@@ -475,24 +481,33 @@ class JobOutput(JobConsole):
             data (bytes): the bytes.
         """
         if self._tail is None:
-            await self._destination().emit_to(stream, data)
+            await self._send(stream, data)
         else:
-            await self._in_turn(
-                lambda: self._destination().emit_to(stream, data)
-            )
+            await self._in_turn(lambda: self._send(stream, data))
+
+    async def _send(self, stream: OwnedStream, data: bytes) -> None:
+        if self.recorder is None and stream.owner is self.own:
+            await self.target.emit(stream.channel, data)
+        else:
+            await self._destination().emit_to(stream, data)
 
     def passes(
         self, streams: set[Channel | OwnedStream]
     ) -> set[Channel | OwnedStream]:
         """Which of the writes of the shell this leads to (``target``),
         or the streams above it, a job's streams reach: a shell passes
-        them on as they are, a redirect (``JobRoute``) through its
-        descriptors.
+        them on, its own (``own``) on their channel, a redirect
+        (``JobRoute``) through its descriptors.
 
         Args:
             streams (set[Channel | OwnedStream]): what the job writes.
         """
-        return set(streams)
+        return {
+            stream.channel
+            if not isinstance(stream, Channel) and stream.owner is self.own
+            else stream
+            for stream in streams
+        }
 
 
 class Tee(JobConsole):

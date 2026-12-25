@@ -266,6 +266,11 @@ export class JobCopy extends JobConsole {
   }
 }
 
+/** How a child holds a stream of a shell around it (`Hold`). Mirrors Python's held_key. */
+function heldKey({ owner, channel }: OwnedStream): Held {
+  return [owner, channel]
+}
+
 /**
  * The streams a job started from `node` writes, by descriptor, each as the job
  * has it and as its shell hands it on: its stdout and stderr where an `exec`
@@ -285,8 +290,8 @@ export function jobStreams(
   }
   for (const [fd, { stream }] of session.descriptors) {
     if (fd <= 2 || stream == null) continue
-    const { owner, channel } = stream.origin ?? stream
-    fds.set(fd, [[owner, channel], stream])
+    const origin = stream.origin ?? stream
+    fds.set(fd, [heldKey(origin), origin])
   }
   if (nodeKind(node) === NodeKind.REDIRECT)
     for (const r of getRedirects(node)[1]) {
@@ -300,18 +305,41 @@ export function jobStreams(
 }
 
 /**
- * Count a child in each capture one of its streams leads into, held by those
- * streams. `waits` is the innermost capture around it. Mirrors Python's
- * capture_hold.
+ * Whether a job runs in a shell to its end, which holds what its parent's
+ * redirects set aside (`SessionState.kept`). One program does not, nor does a
+ * subshell whose last command is one, which bash runs in the subshell's place.
+ * Mirrors Python's stays_shell.
+ */
+function staysShell(node: TSNodeLike, session: SessionState): boolean {
+  if (node.type === NT.REDIRECTED_STATEMENT || node.type === NT.NEGATED_COMMAND) {
+    const body = node.namedChildren[0]
+    return body !== undefined && staysShell(body, session)
+  }
+  if (node.type === NT.PIPELINE)
+    return getPipelineStages(node).commands.some((stage) => staysShell(stage, session))
+  if (node.type !== NT.SUBSHELL) return !forks(node, session)
+  let last = node
+  while (last.type === NT.SUBSHELL || last.type === NT.LIST) {
+    const inner = last.namedChildren.at(-1)
+    if (inner === undefined) break
+    last = inner
+  }
+  return staysShell(last, session)
+}
+
+/**
+ * Count a child in each capture one of the streams it holds open leads into,
+ * held by those streams. `waits` is the innermost capture around it. Mirrors
+ * Python's capture_hold.
  */
 export function captureHold(
   waits: JobWaits,
   start: JobConsole,
-  streams: ReadonlyMap<number, [Held, Channel | OwnedStream]>,
+  streams: Iterable<[Held, Channel | OwnedStream]>,
   ended: () => Promise<void>,
 ): Hold[] {
   const held = new Map<JobWaits, Held[]>()
-  for (const [own, stream] of streams.values()) {
+  for (const [own, stream] of streams) {
     const into = waits.reached(start, stream)
     if (into !== null) held.set(into, [...(held.get(into) ?? []), own])
   }
@@ -711,7 +739,7 @@ export async function handleBackground(
   const output = new ForkRoute(session.jobOutput ?? session.tty.jobs, session, dispatch)
   // A job is a shell of its own: what jobs it starts write into the
   // statement it runs, then where it writes.
-  bgSession.jobOutput = new JobOutput(output)
+  bgSession.jobOutput = new JobOutput(output, bgSession.terminal)
   // A job is a child shell outside every loop: `{ break; } &` in a loop
   // refuses, as bash's does.
   const bgCallStack = (callStack ?? new CallStack()).fork(false, simpleCommand(left) ? null : true)
@@ -949,10 +977,17 @@ export async function handleBackground(
   if (lastStage !== undefined && lastCommand !== undefined && onAMachine(lastCommand, context))
     await lastStage.placed(RUN_START_WAIT_SECONDS)
   session.lastBgJobId = job.lastPid
+  if (!staysShell(left, session)) bgSession.kept = []
   if (session.jobWaits !== null)
     bgSession.holds.push(
-      ...captureHold(session.jobWaits, output, jobStreams(left, session), () =>
-        job.console.waitFinished(),
+      ...captureHold(
+        session.jobWaits,
+        output,
+        [
+          ...jobStreams(left, session).values(),
+          ...bgSession.kept.map((kept): [Held, OwnedStream] => [heldKey(kept), kept]),
+        ],
+        () => job.console.waitFinished(),
       ),
     )
   // The job runs first, up to its first wait, as a forked child runs before
