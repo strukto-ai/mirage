@@ -48,6 +48,7 @@ from mirage.commands.spec.types import (
     Argument,
     Attached,
     CommandSpec,
+    NegativeNumberArgument,
     ParsedFlagValue,
     UsageStyle,
     ValueType,
@@ -494,6 +495,24 @@ def _set_bool_flag(
         flags[name] = True
 
 
+def _accepts_negative_number(
+    cs: CompiledSpec, spelling: str, value: str
+) -> bool:
+    """Clap's allow_negative_numbers requires a digit after the dash.
+
+    Args:
+        cs (CompiledSpec): compiled grammar.
+        spelling (str): option as typed.
+        value (str): following dashed word.
+    """
+    if value.startswith("-.") or not FLOAT_VALUE.match(value):
+        return False
+    return any(
+        isinstance(opt, NegativeNumberArgument) and spelling in opt.names
+        for opt in cs.options
+    )
+
+
 def _attached(value: str, equals: bool) -> str:
     """An attached short-option value, one leading ``=`` dropped for a
     program that reads ``-x=VALUE`` as ``VALUE`` (EQUALS_SHORT_VALUES).
@@ -909,6 +928,7 @@ def parse_command(
             and scan_argv[i + 1].startswith("-")
             and scan_argv[i + 1] != "-"
             and (tok in cs.long_value_spellings or tok in cs.value_spellings)
+            and not _accepts_negative_number(cs, tok, scan_argv[i + 1])
         ):
             following = scan_argv[i + 1]
             option = (

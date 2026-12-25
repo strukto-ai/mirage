@@ -1265,9 +1265,21 @@ describe('clap leaf parsing', () => {
     [NTN, 'pages get --jso', '--jso'],
     [NTN, 'api --meth', '--meth'],
     [LINEAR, 'issue view PLAT-1 --jso', '--jso'],
+    [LINEAR, 'issue list --limit -1', '1'],
+    [LINEAR, 'issue list --cycle -x', 'x'],
+    [LINEAR, 'issue list --cycle -.5', '.'],
   ] as const)('rejects an undeclared option before dispatch (#%#)', (cli, line, invalid) => {
     const result = walk(cli.spec.name, cli.spec, line.split(' '), '/')
     expect(parseLeaf(cli, result, '/', cli.spec.name).invalidOptions).toEqual([invalid])
+  })
+
+  it.each(['-1', '-1.5'])('preserves cycle %s for policy and dispatch', (value) => {
+    const argv = ['issue', 'list', '--team', 'PLAT', '--cycle', value]
+    const result = walk('linear', LINEAR.spec, argv, '/')
+    const parsed = parseLeaf(LINEAR, result, '/', 'linear issue list')
+    expect(parsed.invalidOptions).toEqual([])
+    expect(parsed.flags['--cycle']).toBe(value)
+    expect(leafOptions(LINEAR, result, '/')).toContainEqual({ name: '--cycle', values: [value] })
   })
 
   it.each([

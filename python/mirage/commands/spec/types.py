@@ -209,6 +209,10 @@ class Argument:
             object.__setattr__(self, name, values[name])
 
 
+class NegativeNumberArgument(Argument):
+    """A clap option that accepts a detached negative number as its value."""
+
+
 @dataclass(frozen=True)
 class CommandSpec:
     arguments: tuple[Argument, ...] = ()
