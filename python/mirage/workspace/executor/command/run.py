@@ -456,7 +456,6 @@ async def run_on_mount(
             texts,
             flag_kwargs,
             Context(
-                diff=registry.diff,
                 ids=registry.ids,
                 stdin=stdin,
                 cwd=PathSpec.from_str_path(session.cwd),

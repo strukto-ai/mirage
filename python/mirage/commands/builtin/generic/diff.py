@@ -53,9 +53,8 @@ from mirage.io.types import (
     IOResult,
     materialize,
 )
-from mirage.rs.diff_pool import DiffPool
+from mirage.rs.diff import compare_pair
 from mirage.rs.diff_types import (
-    DiffComputer,
     DiffMode,
     DiffOptions,
     PairResult,
@@ -133,7 +132,6 @@ class _Walk:
     flags: DiffFlags
     excluded: tuple[tuple[str, bool], ...]
     switches: str
-    computer: DiffComputer
     stat_path: StatPath | None = None
     zone: tzinfo | None = None
     # An entry diff could not compare, reported as it goes on (exit 2).
@@ -482,7 +480,7 @@ async def _diff_pair(
     ):
         result = PairResult("different", (), 1, ())
     else:
-        result = await walk.computer.compare(
+        result = await compare_pair(
             options,
             partial(_side, walk, path1, absent[0]),
             partial(_side, walk, path2, absent[1]),
@@ -942,7 +940,6 @@ async def diff(
     zone: tzinfo | None = None,
     dispatch: DispatchFn | None = None,
     links: LinkView | None = None,
-    computer: DiffComputer | None = None,
     size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Compare two operands, or, under ``--from-file`` or ``--to-file``,
@@ -961,7 +958,6 @@ async def diff(
         zone (tzinfo | None): the zone header times are written in.
         dispatch (DispatchFn | None): the op dispatcher.
         links (LinkView | None): the session's links.
-        computer (DiffComputer | None): the diff engine; None owns one.
         size_of (Callable[[PathSpec], Awaitable[int | None]] | None): a
             regular file's size, for ``-q`` to answer unread.
     """
@@ -977,7 +973,6 @@ async def diff(
         zone=zone,
         dispatch=dispatch,
         links=links,
-        computer=computer,
         size_of=size_of,
     )
     if flags.from_file is None and flags.to_file is None:
@@ -1062,7 +1057,6 @@ async def _compare(
     zone: tzinfo | None = None,
     dispatch: DispatchFn | None = None,
     links: LinkView | None = None,
-    computer: DiffComputer | None = None,
     size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     if len(paths) > 2:
@@ -1080,12 +1074,8 @@ async def _compare(
     stat_fn = stdin_stat(stat_fn)
     dashes = [p.raw_path == "-" for p in paths]
     walk: _Walk | None = None
-    owned = DiffPool() if computer is None else None
-    service = owned if owned is not None else computer
-    assert service is not None
     try:
         walk = _Walk(
-            computer=service,
             stream=stream,
             readdir_fn=readdir_fn,
             # diff compares what each link leads to (its default
@@ -1258,9 +1248,6 @@ async def _compare(
                 [*paths, *(path for path, _ in flags.exclude_from)],
             ),
         )
-    finally:
-        if owned is not None:
-            await owned.close()
     assert walk is not None
     if walk.status == 2 or walk.trouble:
         return _output(output), IOResult(
@@ -1696,6 +1683,5 @@ async def diff_generic(
         zone=zone_from_env(ctx.env),
         dispatch=dispatch_of(ctx),
         links=links_of(ctx),
-        computer=ctx.diff,
         size_of=size_of,
     )

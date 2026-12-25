@@ -14,7 +14,7 @@
 // diff's stdin operands and as-typed names, pinned on GNU diffutils 3.10.
 // Mirrors python/tests/commands/builtin/generic/test_diff.py.
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   diffGeneric,
   parseFlags,
@@ -40,10 +40,20 @@ import { enoent, enotdir } from '../../../errors/fs.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
-import type { DiffComputer, DiffOptions, PairOutcome } from '../../../rs/diff_types.ts'
-import { DiffPool } from '../../../rs/diff_pool.ts'
+import type * as RsDiff from '../../../rs/diff.ts'
+import { comparePair } from '../../../rs/diff.ts'
+import type { DiffOptions, PairOutcome } from '../../../rs/diff_types.ts'
 import { eacces } from '../../../errors/fs.ts'
 import { FaultRAM } from '../../../test-utils.ts'
+
+vi.mock('../../../rs/diff.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof RsDiff>()
+  return { ...actual, comparePair: vi.fn(actual.comparePair) }
+})
+
+afterEach(() => {
+  vi.mocked(comparePair).mockReset()
+})
 
 type Rest = Parameters<typeof diffGeneric> extends [unknown, ...infer R] ? R : never
 
@@ -357,23 +367,18 @@ it('reports a read failing mid-stream as trouble and closes its input', async ()
       closed.push(p.virtual)
     }
   }
-  const pool = new DiffPool()
-  const ctx: Context = { flags: {}, stdin: null, cwd: PathSpec.fromStrPath('/'), diff: pool }
-  try {
-    const failed = [operand('a', '/d/a'), operand('b', '/d/b')]
-    const [out, io] = await diffRun(failed, ctx, read, readdir, stat)
-    expect([out, io.exitCode]).toEqual([null, 2])
-    expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
-      'diff: a: Permission denied\n',
-    )
-    expect(closed).toEqual(['/d/a'])
-    const same = [operand('b', '/d/b'), operand('c', '/d/c')]
-    const [, again] = await diffRun(same, ctx, read, readdir, stat)
-    expect(again.exitCode).toBe(0)
-    expect(closed).toEqual(['/d/a', '/d/b', '/d/c'])
-  } finally {
-    await pool.close()
-  }
+  const ctx: Context = { flags: {}, stdin: null, cwd: PathSpec.fromStrPath('/') }
+  const failed = [operand('a', '/d/a'), operand('b', '/d/b')]
+  const [out, io] = await diffRun(failed, ctx, read, readdir, stat)
+  expect([out, io.exitCode]).toEqual([null, 2])
+  expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
+    'diff: a: Permission denied\n',
+  )
+  expect(closed).toEqual(['/d/a'])
+  const same = [operand('b', '/d/b'), operand('c', '/d/c')]
+  const [, again] = await diffRun(same, ctx, read, readdir, stat)
+  expect(again.exitCode).toBe(0)
+  expect(closed).toEqual(['/d/a', '/d/b', '/d/c'])
 })
 
 it.each([
@@ -413,16 +418,13 @@ describe('diff with many output chunks', () => {
   it.each<PairOutcome>(['equal', 'different'])(
     'preserves %s output through nested directories',
     async (outcome) => {
-      const computer: DiffComputer = {
-        compare: () =>
-          Promise.resolve({ outcome, status: outcome === 'equal' ? 0 : 1, output, stderr: [] }),
-      }
+      const status = outcome === 'equal' ? 0 : 1
+      vi.mocked(comparePair).mockResolvedValue({ outcome, status, output, stderr: [] })
       const ctx: Context = {
         flags: { recursive: true },
         argv: ['-r', 'a', 'b'],
         stdin: null,
         cwd: PathSpec.fromStrPath('/'),
-        diff: computer,
       }
       const [out, io] = await diffRun(
         [operand('a', '/d/a'), operand('b', '/d/b')],
@@ -439,15 +441,16 @@ describe('diff with many output chunks', () => {
   )
 
   it.each([false, true])('preserves diagnostics with recursive=%s', async (recursive) => {
-    const computer: DiffComputer = {
-      compare: () =>
-        Promise.resolve({ outcome: 'different', status: 2, output: [], stderr: output }),
-    }
+    vi.mocked(comparePair).mockResolvedValue({
+      outcome: 'different',
+      status: 2,
+      output: [],
+      stderr: output,
+    })
     const ctx: Context = {
       flags: { recursive },
       stdin: null,
       cwd: PathSpec.fromStrPath('/'),
-      diff: computer,
     }
     const [out, io] = await diffRun(
       [operand('a', '/d/a'), operand('b', '/d/b')],
@@ -483,21 +486,18 @@ async function* aAndB(): AsyncGenerator<Uint8Array> {
 }
 
 describe('--from-file and --to-file', () => {
-  it('keeps labels, headers and writable pattern lists local to each pair', async () => {
+  it('keeps labels and headers local to each pair', async () => {
     const pairs: DiffOptions[] = []
-    const computer: DiffComputer = {
-      compare: (options) => {
-        pairs.push(options)
-        if (pairs.length === 1) options.ignore_lines.push('first only')
-        return Promise.resolve({ outcome: 'equal', status: 0, output: [], stderr: [] })
-      },
-    }
+    vi.mocked(comparePair).mockImplementation((options) => {
+      pairs.push(options)
+      return Promise.resolve({ outcome: 'equal', status: 0, output: [], stderr: [] })
+    })
     const parsed = lineFlags(['--from-file=x', '-u', '-I', '^skip'])
     if (parsed instanceof IOResult) throw new Error('diff refused its flags')
     const [out, io] = await diffGeneric(
       parsed,
       [operand('y', '/d/y'), operand('z', '/d/z')],
-      { flags: {}, stdin: null, cwd: PathSpec.fromStrPath('/'), diff: computer },
+      { flags: {}, stdin: null, cwd: PathSpec.fromStrPath('/') },
       oneEmptyChunk,
       readdir,
       stat,
@@ -507,7 +507,7 @@ describe('--from-file and --to-file', () => {
     expect(
       pairs.map((p) => [p.old_label, p.new_label, p.new_header.split('\t')[0], p.ignore_lines]),
     ).toEqual([
-      ['x', 'y', 'y', ['^skip', 'first only']],
+      ['x', 'y', 'y', ['^skip']],
       ['x', 'z', 'z', ['^skip']],
     ])
     expect(parsed.options.ignore_lines).toEqual(['^skip'])
@@ -536,17 +536,15 @@ describe('--from-file and --to-file', () => {
   it('closes the comparisons before one that fails', async () => {
     let closed = 0
     let calls = 0
-    const computer: DiffComputer = {
-      compare: () => {
-        calls += 1
-        if (calls > 1) return Promise.reject(new PipeClosed())
-        const kept = new OutputStream(oneEmptyChunk(), () => {
-          closed += 1
-          return Promise.resolve()
-        })
-        return Promise.resolve({ outcome: 'different', status: 1, output: [kept], stderr: [] })
-      },
-    }
+    vi.mocked(comparePair).mockImplementation(() => {
+      calls += 1
+      if (calls > 1) return Promise.reject(new PipeClosed())
+      const kept = new OutputStream(oneEmptyChunk(), () => {
+        closed += 1
+        return Promise.resolve()
+      })
+      return Promise.resolve({ outcome: 'different', status: 1, output: [kept], stderr: [] })
+    })
     await expect(
       diffRun(
         [operand('y', '/d/y'), operand('z', '/d/z')],
@@ -554,7 +552,6 @@ describe('--from-file and --to-file', () => {
           flags: { from_file: [operand('x', '/d/x')] },
           stdin: null,
           cwd: PathSpec.fromStrPath('/'),
-          diff: computer,
         },
         () => oneEmptyChunk(),
         readdir,
@@ -733,17 +730,15 @@ it('closes the output a failed walk kept', async () => {
     await Promise.resolve()
     yield new Uint8Array()
   }
-  const computer: DiffComputer = {
-    compare: () => {
-      calls += 1
-      if (calls > 1) return Promise.reject(enoent(operand('b', '/d/b')))
-      const kept = new OutputStream(oneChunk(), () => {
-        closed += 1
-        return Promise.resolve()
-      })
-      return Promise.resolve({ outcome: 'different', status: 1, output: [kept], stderr: [] })
-    },
-  }
+  vi.mocked(comparePair).mockImplementation(() => {
+    calls += 1
+    if (calls > 1) return Promise.reject(enoent(operand('b', '/d/b')))
+    const kept = new OutputStream(oneChunk(), () => {
+      closed += 1
+      return Promise.resolve()
+    })
+    return Promise.resolve({ outcome: 'different', status: 1, output: [kept], stderr: [] })
+  })
   const directories = new Set(['/d/a', '/d/b'])
   const [out, io] = await diffRun(
     [operand('a', '/d/a'), operand('b', '/d/b')],
@@ -752,7 +747,6 @@ it('closes the output a failed walk kept', async () => {
       argv: ['-r', 'a', 'b'],
       stdin: null,
       cwd: PathSpec.fromStrPath('/'),
-      diff: computer,
     },
     () => oneChunk(),
     (p: PathSpec) => Promise.resolve([`${p.virtual}/1`, `${p.virtual}/2`]),

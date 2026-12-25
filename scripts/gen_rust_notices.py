@@ -27,6 +27,7 @@ ADAPTED = [
     ROOT / "licenses/third_party/uutils-coreutils.txt",
     ROOT / "licenses/third_party/regex-automata.txt",
     ROOT / "licenses/third_party/ripgrep.txt",
+    ROOT / "licenses/third_party/similar.txt",
     ROOT / "licenses/third_party/unicode-data.txt",
     ROOT / "licenses/third_party/xxd.txt",
     ROOT / "licenses/third_party/xz.txt",

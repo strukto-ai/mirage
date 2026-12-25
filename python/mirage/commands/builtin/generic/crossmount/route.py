@@ -50,7 +50,6 @@ from mirage.errors.render import format_fs_error
 from mirage.io import IOResult
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, DeviceInput
-from mirage.rs.diff_types import DiffComputer
 from mirage.runtime.types import DispatchFn, ShellFn
 from mirage.shell.bytes import encode_text, utf8_locale
 from mirage.types import CheckFn, PathSpec
@@ -102,7 +101,6 @@ async def handle_cross_mount(
     aggregate: AggregateFn | None = None,
     check_unlink: CheckFn | None = None,
     follow: FollowOperands | None = None,
-    diff: DiffComputer | None = None,
     ids: IdSource | None = None,
     shell: ShellFn | None = None,
     requires_file_scopes: Callable[[str], bool] | None = None,
@@ -240,7 +238,6 @@ async def handle_cross_mount(
                     cwd,
                     argv,
                     check_unlink,
-                    diff=diff,
                     ids=ids,
                     shell=shell,
                 )

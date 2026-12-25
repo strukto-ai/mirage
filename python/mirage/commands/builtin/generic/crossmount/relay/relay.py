@@ -37,7 +37,6 @@ from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
 from mirage.commands.builtin.generic_bind.files import ReadAhead
 from mirage.commands.spec.types import FlagValue
 from mirage.io.types import ByteSource
-from mirage.rs.diff_types import DiffComputer
 from mirage.runtime.types import DispatchFn, ShellFn
 from mirage.types import CheckFn, PathSpec
 from mirage.utils.ids import IdSource
@@ -59,7 +58,6 @@ async def run_relay(
     cwd: str = "/",
     argv: tuple[str, ...] = (),
     check_unlink: CheckFn | None = None,
-    diff: DiffComputer | None = None,
     ids: IdSource | None = None,
     shell: ShellFn | None = None,
 ) -> CrossResult:
@@ -217,7 +215,6 @@ async def run_relay(
             vfs,
             stdin,
             argv,
-            diff=diff,
             ids=ids,
             env=session_view.snapshot() if session_view is not None else None,
             shell=shell,

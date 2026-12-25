@@ -44,11 +44,3 @@ export interface PairResult {
   readonly stderr: readonly Uint8Array[]
 }
 export type InputFactory = () => Promise<ByteSource> | ByteSource
-export interface DiffComputer {
-  compare(
-    options: DiffOptions,
-    old: InputFactory,
-    next: InputFactory,
-    signal?: AbortSignal,
-  ): Promise<PairResult>
-}

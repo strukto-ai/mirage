@@ -1629,37 +1629,19 @@ async def test_a_write_from_outside_a_line_waits_for_a_capture():
         await ws.close()
 
 
-@pytest.mark.asyncio
-async def test_diff_worker_is_workspace_owned_for_single_and_cross_mount_commands():
-    ws = Workspace(
-        {"/left": RAMVFS(), "/right": RAMVFS()}, mode=MountMode.WRITE
-    )
-    try:
-        assert not ws._diff_pool._entries
-        await ws.shell(
-            "printf 'a\\n' > /left/a; printf 'b\\n' > /left/b; printf 'c\\n' > /right/c"
-        )
-        single = await ws.shell("diff /left/a /left/b")
-        assert single.exit_code == 1
-        entry = next(iter(ws._diff_pool._entries))
-        process = entry.worker._process
-        cross = await ws.shell("diff /left/a /right/c")
-        assert cross.exit_code == 1
-        assert next(iter(ws._diff_pool._entries)).worker._process is process
-        assert await cross.materialize_stdout() == b"1c1\n< a\n---\n> c\n"
-    finally:
-        await ws.close()
-    assert process is not None and process.returncode is not None
-    assert not ws._diff_pool._entries
+def test_diff_answers_a_program_that_gives_each_line_its_own_event_loop():
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    asyncio.run(ws.shell("echo a > /a; echo b > /b"))
+    lines = [asyncio.run(ws.shell("diff /a /b")) for _ in range(3)]
+    asyncio.run(ws.close())
+    assert [(line.exit_code, line.stderr) for line in lines] == [(1, None)] * 3
 
 
 @pytest.mark.asyncio
-async def test_execution_cleanup_failure_still_stops_diff_pool_and_other_resources(
+async def test_execution_cleanup_failure_still_closes_the_runtimes(
     monkeypatch,
 ):
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
-    await ws.shell("printf 'a\\n' > /a; printf 'b\\n' > /b; diff /a /b")
-    process = next(iter(ws._diff_pool._entries)).worker._process
     closed = []
 
     class FailedExecution:
@@ -1667,7 +1649,6 @@ async def test_execution_cleanup_failure_still_stops_diff_pool_and_other_resourc
             closed.append("cancel")
 
         async def aclose(self):
-            assert ws._diff_pool._stopped
             raise ValueError("execution cleanup failed")
 
     async def close_runtimes():
@@ -1679,8 +1660,6 @@ async def test_execution_cleanup_failure_still_stops_diff_pool_and_other_resourc
     with pytest.raises(ValueError, match="execution cleanup failed"):
         await ws.close()
     assert closed == ["cancel", "runtimes"]
-    assert process is not None and process.returncode is not None
-    assert not ws._diff_pool._entries
 
 
 class _Napper(MachineHandle):

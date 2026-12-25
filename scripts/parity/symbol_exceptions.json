@@ -192,34 +192,6 @@
     "nameMatchers": "The matcher kept for each list of .gitignore rules; Python's any_tail_matcher cache holds the same entries."
    }
   },
-  "rs/diff_worker": {
-   "python_only": {
-    "_STREAM": "Python subprocess dispatch resolves importable callables and keeps a native stream; TypeScript validates tagged structured-clone requests in diffDispatcher.",
-    "drain": "Python subprocess dispatch resolves importable callables and keeps a native stream; TypeScript validates tagged structured-clone requests in diffDispatcher.",
-    "drop_pair": "Python subprocess dispatch resolves importable callables and keeps a native stream; TypeScript validates tagged structured-clone requests in diffDispatcher.",
-    "end": "Python subprocess dispatch resolves importable callables and keeps a native stream; TypeScript validates tagged structured-clone requests in diffDispatcher.",
-    "feed": "Python subprocess dispatch resolves importable callables and keeps a native stream; TypeScript validates tagged structured-clone requests in diffDispatcher.",
-    "inspect_pair": "Python subprocess dispatch resolves importable callables and keeps a native stream; TypeScript validates tagged structured-clone requests in diffDispatcher.",
-    "open_pair": "Python subprocess dispatch resolves importable callables and keeps a native stream; TypeScript validates tagged structured-clone requests in diffDispatcher."
-   },
-   "typescript_only": {
-    "Bytes": "TypeScript validates tagged structured-clone request/reply bytes and metadata at the worker boundary; Python dispatches importable callables over its framed process transport.",
-    "DiffOutcome": "TypeScript validates tagged structured-clone request/reply bytes and metadata at the worker boundary; Python dispatches importable callables over its framed process transport.",
-    "DiffReply": "TypeScript validates tagged structured-clone request/reply bytes and metadata at the worker boundary; Python dispatches importable callables over its framed process transport.",
-    "DiffRequest": "TypeScript validates tagged structured-clone request/reply bytes and metadata at the worker boundary; Python dispatches importable callables over its framed process transport.",
-    "Options": "TypeScript validates tagged structured-clone request/reply bytes and metadata at the worker boundary; Python dispatches importable callables over its framed process transport.",
-    "refusalReply": "TypeScript validates tagged structured-clone request/reply bytes and metadata at the worker boundary; Python dispatches importable callables over its framed process transport.",
-    "diffDispatcher": "TypeScript validates tagged structured-clone request/reply bytes and metadata at the worker boundary; Python dispatches importable callables over its framed process transport; each worker makes its own dispatcher, which holds its stream."
-   }
-  },
-  "rs/diff_pool": {
-   "python_only": {
-    "_Lease": "Python records the owning asyncio task and pending call for task cancellation; TypeScript combines AbortSignals on its leased entry."
-   },
-   "typescript_only": {
-    "Pending": "TypeScript stores resolve/reject callbacks and abort-listener cleanup for FIFO admission; Python queues asyncio futures."
-   }
-  },
   "core/api/client": {
    "python_only": {
     "_TRANSPORT": "The aiohttp exception types a transport failure raises, shared by api_request and api_stream; fetch rejects with one error shape, so TypeScript has no list to name."
@@ -247,27 +219,6 @@
     "ecma_json_text": "TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
     "_ecma_text": "The recursive half of ecma_json_text. TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
     "_SURROGATE": "The lone surrogates ecma_json_text escapes, as JSON.stringify does."
-   }
-  },
-  "concurrency/worker": {
-   "python_only": {
-    "HEADER": "Python frames pickle requests over process pipes; Web Workers use structured messages.",
-    "_reap": "A sync `with` can close the worker on another event loop than the one that spawned its subprocess, whose pipes answer only there, so the drain is handed back to that loop; a TypeScript worker lives on its host's one event loop."
-   },
-   "typescript_only": {
-    "Port": "Browser and Node worker transports share this private typed interface.",
-    "Reply": "Structured-clone reply shape; Python unpickles a tuple from its private pipe.",
-    "createPort": "Selects browser Worker or Node worker_threads; Python always uses an owned subprocess.",
-    "inThread": "A port that runs each computation in this thread, for a host with no threads (an edge isolate); Python always starts a subprocess."
-   }
-  },
-  "concurrency/worker_entry": {
-   "python_only": {
-    "main": "Python subprocess entry point reads framed requests synchronously."
-   },
-   "typescript_only": {
-    "node": "Selects the Node worker port or browser message handler.",
-    "made": "The thread's own computations, made on first call; the table and execute live in concurrency/computations."
    }
   },
   "rs/glob": {

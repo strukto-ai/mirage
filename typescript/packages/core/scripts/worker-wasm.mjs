@@ -3,7 +3,7 @@
 import { workerData } from 'node:worker_threads'
 
 const defaults = new Map()
-const roles = new Set(['wasi', 'diff', 'pyodide', 'server'])
+const roles = new Set(['wasi', 'pyodide', 'server'])
 const supported = process.release.name === 'node' && !process.versions.bun && !process.versions.deno
 
 function needs(role, name) {

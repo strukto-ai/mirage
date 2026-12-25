@@ -698,6 +698,21 @@ describe('closeWorkspace surfaces closer failures', () => {
     await expect(ws.close()).rejects.toBe(err)
   }, 30_000)
 
+  it('closes its mounts though a running line fails to settle', async () => {
+    const vfs = new RAMVFS()
+    const ws = new Workspace({ '/m': [vfs, MountMode.WRITE] }, { mode: MountMode.WRITE })
+    const line = await ws.shell('sleep 10', { stream: true })
+    const settle = vi.spyOn(line, 'close').mockRejectedValue(new Error('execution close failed'))
+    const closeVfs = vi.spyOn(vfs, 'close')
+    try {
+      await expect(ws.close()).rejects.toThrow('shell execution cleanup failed')
+      expect(closeVfs).toHaveBeenCalledOnce()
+    } finally {
+      settle.mockRestore()
+      await line.close()
+    }
+  })
+
   it('aggregates when more than one closer fails', async () => {
     const { ws, order, ready } = wsWithFailingClosers(['first gone', 'second gone'])
     await ready

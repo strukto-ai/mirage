@@ -35,7 +35,6 @@ from mirage.commands.spec.types import FlagValue
 from mirage.execution.process.session import SessionProcesses
 from mirage.io.stream import yield_bytes
 from mirage.io.types import ByteSource, CommandOutput, IOResult
-from mirage.rs.diff_types import DiffComputer
 from mirage.rs.find import FindExpr
 from mirage.runtime.types import CommandRuntime, ShellFn
 from mirage.types import Limit, PathSpec
@@ -81,7 +80,6 @@ class Context:
         processes (SessionProcesses | None): The session's processes.
         shell (ShellFn | None): Run a nested line in the calling
             session, as ``sh -c`` would (awk's pipes and ``system()``).
-        diff (DiffComputer | None): The workspace's shared diff computation service.
         ids (IdSource): Where the command draws generated names and
             random values (``mktemp``, ``shuf``): the workspace's
             source, so a seeded workspace replays them.
@@ -112,7 +110,6 @@ class Context:
     processes: SessionProcesses | None = None
     shell: ShellFn | None = None
     runtime: CommandRuntime | None = None
-    diff: DiffComputer | None = None
     ids: IdSource = field(default_factory=SystemIdSource)
     find: FindExpr | None = None
     cli_name: str | None = None

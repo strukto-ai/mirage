@@ -25,6 +25,19 @@ struct Slot {
     err: Vec<u8>,
 }
 
+/// End this poll; the next one goes on from here.
+pub(crate) async fn pause() {
+    let mut paused = false;
+    poll_fn(|_| {
+        if std::mem::replace(&mut paused, true) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
+}
+
 /// The task's side of its host: the requests it awaits and what it writes.
 #[derive(Clone, Default)]
 pub(crate) struct Host(Arc<Mutex<Slot>>);
@@ -109,15 +122,7 @@ impl Host {
 
     /// Hand the host the output so far before going on.
     pub(crate) async fn pause(&self) {
-        let mut paused = false;
-        poll_fn(|_| {
-            if std::mem::replace(&mut paused, true) {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
-        })
-        .await;
+        pause().await;
     }
 
     pub(crate) fn print(&self, data: &[u8]) {

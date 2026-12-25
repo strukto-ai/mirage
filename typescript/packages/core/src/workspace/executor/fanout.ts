@@ -103,7 +103,6 @@ function ownPart(
         opts?.signal,
         [],
         follow,
-        registry.diff,
         registry.ids,
         opts?.find ?? find,
       )
@@ -216,7 +215,6 @@ export async function fanOutTraversal(
         null,
         undefined,
         follow,
-        registry.diff,
         registry.ids,
         signal,
         undefined,

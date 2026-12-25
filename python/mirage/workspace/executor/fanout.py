@@ -121,7 +121,6 @@ async def _own_part(
             vfs,
             options.get("stdin"),
             follow=follow,
-            diff=registry.diff,
             ids=registry.ids,
             find=options.get("find"),
         )
@@ -239,7 +238,6 @@ async def _fan_out_traversal(
                 stdin=stdin,
                 vfs=vfs,
                 session_view=session_view,
-                diff=registry.diff,
                 ids=registry.ids,
                 cwd=cwd,
                 follow=follow,

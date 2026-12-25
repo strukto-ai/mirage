@@ -1,4 +1,3 @@
-import type { DiffComputer } from '../../../../../rs/diff_types.ts'
 import type { IdSource } from '../../../../../utils/ids.ts'
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -67,7 +66,6 @@ export async function runRelay(
   cwd = '/',
   argv: readonly string[] = [],
   checkUnlink?: (path: PathSpec) => void,
-  diff?: DiffComputer,
   ids?: IdSource,
   signal?: AbortSignal,
   // Runs a nested line in the session, for a generic that runs commands
@@ -145,7 +143,6 @@ export async function runRelay(
       signal,
       argv,
       undefined,
-      diff,
       ids,
       undefined,
       sessionView?.snapshot(),

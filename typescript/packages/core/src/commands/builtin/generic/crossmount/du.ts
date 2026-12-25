@@ -132,7 +132,6 @@ export async function runDu(
       follow,
       undefined,
       undefined,
-      undefined,
       env,
     )
   }

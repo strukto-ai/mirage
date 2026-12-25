@@ -9,7 +9,6 @@ from collections.abc import Mapping
 import pytest
 
 from mirage._rs import Stream, StreamError
-from mirage.concurrency.worker import Worker
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.spool import ByteSpool
 from mirage.rs.errors import StreamRefusal
@@ -156,26 +155,6 @@ def test_a_stream_may_be_freed_on_another_thread(monkeypatch):
     thread.start()
     thread.join()
     assert held == [] and raised == []
-
-
-@pytest.mark.asyncio
-async def test_native_refusal_keeps_message_and_partial_output_through_worker():
-    worker = Worker()
-    try:
-        with pytest.raises(StreamRefusal) as refused:
-            await worker.call(
-                exec,
-                "from mirage.rs.stream import open_stream\n"
-                "stream = open_stream('base64', "
-                "{'mode': 'decode', 'ignore_garbage': False})\n"
-                "stream.feed(b'YQ==*')",
-            )
-        assert refused.value.message == "base64: invalid input"
-        assert str(refused.value) == "base64: invalid input"
-        assert refused.value.output == b"a"
-        assert await worker.call(len, b"healthy") == 7
-    finally:
-        await worker.close()
 
 
 class _Errors(ByteSpool):
