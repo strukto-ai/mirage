@@ -16,7 +16,7 @@ import { CLAP_VERSION_OPTION } from '../../constants.ts'
 import { LinearAccessor } from '../../../../accessor/linear.ts'
 import { HttpLinearTransport } from '../../../../core/linear/graphql.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
-import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
+import { Argument, CommandSpec, NegativeNumberArgument, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
 const TEAM_OPTION = new Argument('--team', { required: true, help: 'Team key, name, or ID' })
@@ -106,7 +106,7 @@ export const LINEAR = new CLI({
                 metavar: 'PROJECT',
                 help: 'Filter by project name or ID',
               }),
-              new Argument('--cycle', {
+              new NegativeNumberArgument('--cycle', {
                 metavar: 'CYCLE',
                 help: 'Filter by cycle name, number, active, next, previous or offset',
               }),

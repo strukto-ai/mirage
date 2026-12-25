@@ -186,6 +186,9 @@ export class Argument {
   }
 }
 
+/** A clap option that accepts a detached negative number as its value. */
+export class NegativeNumberArgument extends Argument {}
+
 export interface CommandSpecInit {
   name?: string
   aliases?: readonly string[]

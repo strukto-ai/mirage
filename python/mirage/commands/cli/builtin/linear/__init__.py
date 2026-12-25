@@ -23,7 +23,12 @@ from mirage.commands.cli.builtin.linear.issue.create import create
 from mirage.commands.cli.builtin.linear.issue.update import update
 from mirage.commands.cli.constants import CLAP_VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.commands.spec.types import (
+    Argument,
+    CommandSpec,
+    NegativeNumberArgument,
+    UsageStyle,
+)
 from mirage.core.linear.config import LinearConfig
 
 TEAM_OPTION = Argument("--team", required=True, help="Team key, name, or ID")
@@ -132,7 +137,7 @@ LINEAR = CLI(
                                 metavar="PROJECT",
                                 help="Filter by project name or ID",
                             ),
-                            Argument(
+                            NegativeNumberArgument(
                                 "--cycle",
                                 metavar="CYCLE",
                                 help=(

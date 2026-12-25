@@ -1,6 +1,13 @@
 {
   "cases": [
     {
+      "id": "ln_issue_list_previous_cycle_offset",
+      "seq": 566994,
+      "targets": ["cli-linear"],
+      "command": "linear issue list --team PLAT --cycle -1 -A --all-states --json",
+      "expect": { "exit": 0, "stdout": "[]\n", "stderr": "" }
+    },
+    {
       "id": "ln_issue_list_state_assignee_label_project_cycle",
       "seq": 566995,
       "targets": ["cli-linear"],

@@ -1306,12 +1306,28 @@ def test_leaf_parse_refuses_an_abbreviation_under_cobra():
         (NTN, "pages get --jso", "--jso"),
         (NTN, "api --meth", "--meth"),
         (LINEAR, "issue view PLAT-1 --jso", "--jso"),
+        (LINEAR, "issue list --limit -1", "1"),
+        (LINEAR, "issue list --cycle -x", "x"),
+        (LINEAR, "issue list --cycle -.5", "."),
     ],
 )
 def test_clap_rejects_undeclared_options_before_dispatch(cli, line, invalid):
     result = walk(cli.spec.name, cli.spec, line.split(), "/")
     parsed = parse_leaf(cli, result, "/", cli.spec.name)
     assert parsed.invalid_options == [invalid]
+
+
+@pytest.mark.parametrize("value", ["-1", "-1.5"])
+def test_clap_preserves_a_negative_cycle_value_for_policy_and_dispatch(value):
+    argv = ["issue", "list", "--team", "PLAT", "--cycle", value]
+    result = walk("linear", LINEAR.spec, argv, "/")
+    parsed = parse_leaf(LINEAR, result, "/", "linear issue list")
+    assert parsed.invalid_options == []
+    assert parsed.flags["--cycle"] == value
+    options = leaf_options(LINEAR, result, "/")
+    assert next(opt.values for opt in options if opt.name == "--cycle") == (
+        value,
+    )
 
 
 @pytest.mark.parametrize(

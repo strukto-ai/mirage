@@ -63,6 +63,7 @@ import {
   type Argument,
   type Attached,
   type CommandSpec,
+  NegativeNumberArgument,
   type ParsedFlagValue,
   UsageStyle,
   type ValueType,
@@ -476,6 +477,14 @@ function setBoolFlag(
   }
 }
 
+/** Clap's allow_negative_numbers requires a digit after the dash. */
+function acceptsNegativeNumber(cs: CompiledSpec, spelling: string, value: string): boolean {
+  if (value.startsWith('-.') || !FLOAT_VALUE.test(value)) return false
+  return cs.options.some(
+    (opt) => opt instanceof NegativeNumberArgument && opt.names.includes(spelling),
+  )
+}
+
 // getopt-style cluster of bool flags ending in a value flag, e.g. -ne / -nepat.
 // An optional-value short (getopt's `x::`) takes whatever follows it in the
 // cluster as its value, as getopt does, so `date -uIs` is `-u -Is`; with
@@ -850,7 +859,8 @@ export function parseCommand(
       clap &&
       scanArgv[i + 1]?.startsWith('-') === true &&
       scanArgv[i + 1] !== '-' &&
-      (cs.longValueSpellings.has(tok) || cs.valueSpellings.includes(tok))
+      (cs.longValueSpellings.has(tok) || cs.valueSpellings.includes(tok)) &&
+      !acceptsNegativeNumber(cs, tok, scanArgv[i + 1] ?? '')
     ) {
       const following = scanArgv[i + 1] ?? ''
       const option = following.startsWith('--')
