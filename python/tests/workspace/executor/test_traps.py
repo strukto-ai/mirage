@@ -365,6 +365,19 @@ async def test_an_exit_or_signal_action_counts_its_own_lines():
             "echo hi | { trap 'cat; trap - RETURN' RETURN; source ./s; }",
             "file\n",
         ),
+        # A pipeline stage's action gets what its commands left.
+        (
+            "printf '1\\n2\\n' | { trap cat EXIT; read q; echo $q; }",
+            "1\n2\n",
+        ),
+        (
+            "g() { trap cat EXIT; read q; echo $q; }; printf '1\\n2\\n' | g",
+            "1\n2\n",
+        ),
+        (
+            "printf '1\\n2\\n' | awk 'BEGIN{system(\"read x; echo $x\")} 1'",
+            "1\n2\n",
+        ),
         # A pipe attached after the `exec` still wins.
         ("exec < f; echo hi | { trap cat ERR; false; }", "hi\n"),
     ],

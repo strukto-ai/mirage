@@ -982,7 +982,7 @@ Mirage runs a supported subset of Bash, not a full Bash installation.
 - Background jobs do not inherit stdin. A command substitution reads the
   stdin of its shell, except that a CLI or a program a runtime runs inside
   one gets only what the line hands it (`$(cmd | program)`,
-  `$(program < file)`).
+  `$(program < file)`) or what `exec <` opened.
 - A write through an already open output descriptor appends rather than
   tracking an offset.
 - A process substitution's `/dev/fd/N` belongs to the command that opened

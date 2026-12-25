@@ -28,6 +28,7 @@ from mirage.execution.job import JobWaits
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
+from mirage.io.async_line_iterator import share
 from mirage.io.errors import LineEnded, PipeClosed
 from mirage.io.pipe import CAPACITY
 from mirage.io.stream import (
@@ -266,6 +267,11 @@ async def handle_pipe(
         if i > 0:
             child_evaluation.frame.stdin = input_stream
             child_evaluation.frame.stdin_writer = writers[i]
+        # A stage that is a shell reads one descriptor with its EXIT action;
+        # a program's input reaches it as its producer cut it.
+        stage_input = (
+            input_stream if one_program(cmd, child) else share(input_stream)
+        )
         io = IOResult()
         child_exec = ExecutionNode()
         stage_stack = (
@@ -309,7 +315,7 @@ async def handle_pipe(
             ByteSource | None, IOResult, ExecutionNode
         ]:
             stdout, io, ran = await execute_node(
-                cmd, child_evaluation, input_stream, stage_stack, sink=output
+                cmd, child_evaluation, stage_input, stage_stack, sink=output
             )
             await pump(output, Channel.STDOUT, stdout, io)
             return None, io, ran
@@ -321,7 +327,7 @@ async def handle_pipe(
                 stdout, io, child_exec = await end_shell(
                     execute_fn,
                     child,
-                    input_stream,
+                    stage_input,
                     stage_stack,
                     run_program(cmd, child_evaluation, statement),
                     output,

@@ -14,6 +14,7 @@
 
 import type { RedirectResult } from '../../context/session_context.ts'
 import { currentCaller, setCurrentEvaluation, whilePaused } from '../../context/session_context.ts'
+import { share } from '../../io/async_line_iterator.ts'
 import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import { CAPACITY } from '../../io/pipe.ts'
 import { asyncChain, closeQuietly, discardIo, discardStreams } from '../../io/stream.ts'
@@ -289,9 +290,12 @@ export async function handlePipe(
       const borrowed = session.borrowed
       if (inParent && session.execStdin !== null)
         session.borrowed = [...borrowed, session.execStdin]
+      // A stage that is a shell reads one descriptor with its EXIT action; a
+      // program's input reaches it as its producer cut it.
+      const stageInput = oneProgram(cmd, child) ? input : share(input)
       try {
         const statement = async (): Promise<RedirectResult> => {
-          const [out, ran, node] = await executeNode(cmd, childEvaluation, input, stageStack, {
+          const [out, ran, node] = await executeNode(cmd, childEvaluation, stageInput, stageStack, {
             sink: output,
             signal: stops,
           })
@@ -303,7 +307,7 @@ export async function handlePipe(
           : await endShell(
               executeFn,
               child,
-              input,
+              stageInput,
               stageStack,
               () => runProgram(cmd, childEvaluation, statement),
               output,

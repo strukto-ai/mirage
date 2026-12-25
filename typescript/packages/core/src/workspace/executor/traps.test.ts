@@ -345,6 +345,10 @@ it.each([
   [`echo hi | bash -c 'trap cat ERR; exec < f; false'`, 'file\n'],
   [`echo hi | { g() { trap 'echo "[$(cat)]"' RETURN; exec < f; }; g; }`, '[file]\n'],
   [`echo hi | { trap 'cat; trap - RETURN' RETURN; source ./s; }`, 'file\n'],
+  // A pipeline stage's action gets what its commands left.
+  ["printf '1\\n2\\n' | { trap cat EXIT; read q; echo $q; }", '1\n2\n'],
+  ["g() { trap cat EXIT; read q; echo $q; }; printf '1\\n2\\n' | g", '1\n2\n'],
+  [`printf '1\\n2\\n' | awk 'BEGIN{system("read x; echo $x")} 1'`, '1\n2\n'],
   // A pipe attached after the `exec` still wins.
   ['exec < f; echo hi | { trap cat ERR; false; }', 'hi\n'],
 ])('reads what `exec <` opened in an action: %s', async (line, expected) => {

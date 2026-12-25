@@ -629,6 +629,41 @@
         "stdout": "[moved]\nmoved\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "cmdsub_stdin_stage_leftover",
+      "seq": 1346218,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\nb\\n' | { trap cat EXIT; read q; echo \"$q\"; }; printf 'a\\nb\\n' | awk 'BEGIN{system(\"read x; echo $x\")} {print \"M \" $0}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nb\na\nM b\n",
+        "stderr": ""
+      }
     }
   ]
 }

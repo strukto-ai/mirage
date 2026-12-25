@@ -19,6 +19,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.fs import fs_strerror
+from mirage.io.async_line_iterator import share
 from mirage.io.memory import memory_room
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.stream import (
@@ -233,7 +234,8 @@ async def awk_generic(
     host = StreamHost(
         paths,
         stream,
-        stdin,
+        # The commands it runs read on from where it stands.
+        share(stdin),
         dispatch,
         cwd,
         shell,
