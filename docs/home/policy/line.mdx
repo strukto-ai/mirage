@@ -82,6 +82,28 @@ A longer output stops at 100 lines, and stderr says
 `output truncated at limit (100 lines); ...`. A Deny here drops the
 output: exit 126 and a decision record.
 
+### Lines that stop early
+
+`post_execute` answers for every line that ran, however it ends. For a line
+that stops early, `output` is what it printed until then and `exit_code` is
+the status it ended with:
+
+| The line | `exit_code` |
+| --- | --- |
+| stopped by a signal, as `kill $$` stops it | 128 plus the signal, such as 143 |
+| past its [time limit](/home/limits#line-time) | 124 |
+| out of [memory](/home/limits#memory) | 1 |
+
+- The policy has the line's time limit once more to answer in. If it fails or
+  takes longer, Mirage drops the output.
+- `results` holds a single node, the line itself.
+- A line its caller aborts returns no output, so Mirage doesn't ask about it.
+- A line that another line runs (`eval`, `xargs`, `bash -c`, `$( )`) is judged
+  first. The outer line gets only what the policy lets through. What the inner
+  line writes to a file or to a stream of the outer one (`>&3`) is judged with
+  the outer line. When both are stopped at once, the policy has 10 seconds for
+  the inner line.
+
 ### Select terminal lines
 
 A host policy can register a callback in `post_execute` to reorder or

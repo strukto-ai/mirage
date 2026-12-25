@@ -23,8 +23,14 @@ import { currentProcessId } from '../../context/session_context.ts'
 import { LineHandle } from '../../execution/line/handle.ts'
 import { LineId } from '../../execution/types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { MountMode, VFSName } from '../../types.ts'
-import type { Action, CommandContext, Policy } from '../../policy/index.ts'
+import { Limit, MountMode, VFSName } from '../../types.ts'
+import {
+  Outcome,
+  type Action,
+  type CommandContext,
+  type ExecuteResultContext,
+  type Policy,
+} from '../../policy/index.ts'
 import {
   cachingRamWorkspace,
   captureMarks,
@@ -33,10 +39,12 @@ import {
   stdoutStr,
 } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { SessionProfile } from '../../policy/profile.ts'
+import { ABORT_JOIN_MS, sleep } from '../../utils/abort.ts'
 import { Workspace } from './workspace.ts'
 import { onLog } from '../../test-utils.ts'
 
 const ENC = new TextEncoder()
+const DEC = new TextDecoder()
 
 const PROBE_SPEC = new CommandSpec({})
 
@@ -643,4 +651,321 @@ it('applies policy to the whole script after parse pauses', async () => {
   const paths = await ws.vfs.readdir('/ram')
   expect(paths).toContain('/ram/script')
   expect(paths).not.toContain('/ram/marker')
+})
+
+type Answer = Action | null | ((ctx: ExecuteResultContext) => Promise<Action | null>)
+
+/**
+ * One that notes what it is asked about a line's output, and gives `answer`,
+ * or what it resolves to when it is a function.
+ */
+class Judge implements Policy {
+  readonly asked: [string, number, string][] = []
+
+  constructor(public answer: Answer = null) {}
+
+  postExecute(ctx: ExecuteResultContext): Action | null | Promise<Action | null> {
+    this.asked.push([ctx.line, ctx.exitCode, DEC.decode(ctx.output)])
+    return typeof this.answer === 'function' ? this.answer(ctx) : this.answer
+  }
+}
+
+const DENY: Action = { kind: 'deny', reason: 'no' }
+
+const broken = (): Promise<Action | null> => Promise.reject(new Error('broken policy'))
+const never = (): Promise<Action | null> => new Promise(() => undefined)
+
+function judgedWs(...policies: Policy[]): Workspace {
+  const ws = new Workspace(
+    { '/ram': new RAMVFS() },
+    {
+      mode: MountMode.WRITE,
+      policies,
+      maxMemory: 1 << 20,
+      commandLimits: { '@line': new Limit({ timeoutSeconds: 0.5 }) },
+    },
+  )
+  open.push(ws)
+  return ws
+}
+
+async function answered(ws: Workspace, line: string): Promise<[number, string, string]> {
+  const result = await ws.shell(line)
+  return [result.exitCode, result.stdoutText, result.stderrText]
+}
+
+async function results(ws: Workspace): Promise<unknown[]> {
+  return (await ws.history())
+    .filter((e) => e.type === 'result')
+    .map((e) => [e.exit_code, e.stdout ?? ''])
+}
+
+// A job that waits for the line to print, then acts on it.
+const ONCE_PRINTED = 'until [ -e /ram/go ]; do sleep 0.01; done'
+
+describe('a line that ends before its tree does', () => {
+  // Each with its status and what the line says about it.
+  it.each([
+    ['echo secret; kill $$', 143, ''],
+    ['echo secret; kill -9 $$', 137, ''],
+    [`(${ONCE_PRINTED}; kill $$) & echo secret; : > /ram/go; sleep 9`, 143, ''],
+    ['echo secret; sleep 9', 124, 'line: timed out after 0.5s\n'],
+    ['echo secret; yes', 1, 'line: memory exhausted\n'],
+  ])('is judged by its policies: %s', async (line, status, said) => {
+    for (const answer of [null, DENY]) {
+      const judge = new Judge(answer)
+      const ws = judgedWs(judge)
+      const got = await answered(ws, line)
+      expect(judge.asked).toHaveLength(1)
+      const [asked, heard, output] = judge.asked[0] ?? ['', 0, '']
+      expect([asked, heard]).toEqual([line, status])
+      expect(output.startsWith('secret\n')).toBe(true)
+      if (answer === null) {
+        expect([got[0], got[2]]).toEqual([status, said])
+        expect(got[1] === output).toBe(true)
+      } else {
+        expect(got).toEqual([126, '', `${said}line: Permission denied\n`])
+        expect(await results(ws)).toEqual([[126, '']])
+      }
+      expect((await answered(ws, 'echo next'))[0]).toBe(answer === null ? 0 : 126)
+      expect(judge.asked.slice(1)).toEqual([['echo next', 0, 'next\n']])
+    }
+  })
+
+  it('names its command when it is one', async () => {
+    const named: unknown[] = []
+    const ws = judgedWs(
+      new Judge((ctx) => {
+        named.push([ctx.producer.command, ctx.producer.prefixes])
+        return Promise.resolve(DENY)
+      }),
+    )
+    await ws.vfs.write('/ram/f', ENC.encode('secret\n'))
+    expect((await answered(ws, 'tail -f /ram/f'))[2]).toMatch(/\ntail: Permission denied\n$/)
+    await ws.shell('cat /ram/f; kill $$')
+    expect(named).toEqual([
+      ['tail', ['/ram/']],
+      ['', []],
+    ])
+  })
+
+  it('streams only what its policies let through', async () => {
+    const shown: [string, number][] = []
+    for (const answer of [null, new Limit({ maxBytes: 4 }), DENY]) {
+      const ws = judgedWs(new Judge(answer))
+      const execution = await ws.shell('echo secret; kill $$', { stream: true })
+      let data = ''
+      for await (const event of execution.events) data += DEC.decode(event.data)
+      shown.push([data.slice(0, 7), (await execution.wait()).exitCode])
+      await execution.close()
+    }
+    expect(shown).toEqual([
+      ['secret\n', 143],
+      ['secrout', 143],
+      ['line: P', 126],
+    ])
+  })
+
+  it.each([
+    ['echo secret; kill $$', 'fails', broken, 126],
+    ['echo secret; kill $$', 'never answers', never, 124],
+    ['echo secret', 'fails', broken, 126],
+    ['echo secret', 'never answers', never, 124],
+  ])('is refused: %s, by a policy that %s', async (line, _, answer, status) => {
+    const ws = judgedWs(new Judge(answer))
+    expect((await answered(ws, line)).slice(0, 2)).toEqual([status, ''])
+    expect(await results(ws)).toEqual([[status, '']])
+  })
+
+  it('takes no answer given once it was refused', async () => {
+    let answer: (action: Action | null) => void = () => undefined
+    const late = new Promise<Action | null>((resolve) => {
+      answer = resolve
+    })
+    const judge = new Judge(() => late)
+    const ws = judgedWs(judge)
+    const result = await ws.shell('echo secret; kill $$')
+    answer(null)
+    await late
+    expect([result.exitCode, result.stdoutText]).toEqual([124, ''])
+    judge.answer = null
+    expect((await answered(ws, 'echo next'))[1]).toBe('next\n')
+    expect(await results(ws)).toEqual([
+      [124, ''],
+      [0, 'next\n'],
+    ])
+  })
+
+  it('returns what it printed once approved, once', async () => {
+    const ws = judgedWs(new Judge({ kind: 'ask', reason: 'look' }))
+    const line = 'echo secret; kill $$'
+    expect((await answered(ws, line)).slice(0, 2)).toEqual([126, ''])
+    const [asked] = ws.decisions.pending()
+    await ws.decisions.answer(asked?.id ?? '', Outcome.ALLOW)
+    expect((await answered(ws, line)).slice(0, 2)).toEqual([143, 'secret\n'])
+    expect((await answered(ws, line)).slice(0, 2)).toEqual([126, ''])
+    expect(ws.decisions.pending().map((a) => a.reason)).toEqual(['look'])
+  })
+
+  it.each(['echo secret; kill $$', 'echo secret; sleep 9', 'echo secret; yes'])(
+    'stops nothing its policies do: %s',
+    async (line) => {
+      const ws: Workspace = judgedWs(
+        new Judge(async (ctx) => {
+          if (ctx.line === 'cat /ram/words') return null
+          const words = DEC.decode(await ctx.vfs?.read('/ram/words'))
+          expect((await ws.shell('cat /ram/words')).stdoutText).toBe(words)
+          return DEC.decode(ctx.output).includes(words) ? { kind: 'deny', reason: 'listed' } : null
+        }),
+      )
+      await ws.vfs.write('/ram/words', ENC.encode('secret\n'))
+      const result = await ws.shell(line)
+      expect([result.exitCode, result.stdoutText]).toEqual([126, ''])
+      expect(result.decision?.reason).toBe('listed')
+    },
+  )
+
+  it.each([
+    ['running', 'echo secret; : > /ram/go; sleep 9', []],
+    ['judged', 'echo secret; kill $$', [['echo secret; kill $$', 143, 'secret\n']]],
+    [
+      'judged in another',
+      "eval 'echo secret; kill $$'",
+      [['echo secret; kill $$', 143, 'secret\n']],
+    ],
+  ])('returns and records nothing it printed when aborted, %s', async (_, line, heard) => {
+    const judge = new Judge(never)
+    const ws = judgedWs(judge)
+    const controller = new AbortController()
+    let ended = false as boolean
+    const running = ws.shell(line, { signal: controller.signal }).finally(() => {
+      ended = true
+    })
+    const aborted = expect(running).rejects.toMatchObject({ name: 'AbortError' })
+    while (judge.asked.length === 0 && !ended && !(await ws.vfs.exists('/ram/go')))
+      await new Promise((resolve) => setImmediate(resolve))
+    controller.abort()
+    await aborted
+    expect(judge.asked).toEqual(heard)
+    expect(await results(ws)).toEqual([[130, '']])
+    judge.answer = null
+    expect(await answered(ws, 'echo next')).toEqual([0, 'next\n', ''])
+  })
+})
+
+it("leaves a job's output for a line its policies judge", async () => {
+  let decide: () => void = () => undefined
+  const deciding = new Promise<void>((resolve) => {
+    decide = resolve
+  })
+  const judge = new Judge(async () => {
+    decide()
+    while (!ws.getSession(ws.defaultSessionId).tty.hasJobStdout)
+      await new Promise((resolve) => setImmediate(resolve))
+    return null
+  })
+  const ws: Workspace = judgedWs(judge)
+  // The job prints while the policy answers for the line it started in.
+  const running = answered(ws, `(${ONCE_PRINTED}; echo secret) & echo hi`)
+  await deciding
+  await ws.vfs.write('/ram/go', new Uint8Array())
+  expect((await running).slice(0, 2)).toEqual([0, 'hi\n'])
+  // Nor does a line that never ran answer with it.
+  expect((await answered(ws, 'echo (')).slice(0, 2)).toEqual([2, ''])
+  judge.answer = DENY
+  expect((await answered(ws, 'echo next')).slice(0, 2)).toEqual([126, ''])
+  expect(judge.asked.map(([, , out]) => out)).toEqual(['hi\n', 'secret\nnext\n'])
+})
+
+it('has its policies judge a spawned child however it ends', async () => {
+  for (const [answer, shown] of [
+    [null, 'secret\n'],
+    [DENY, ''],
+  ] as const) {
+    const judge = new Judge(answer)
+    const ws = judgedWs(judge)
+    const child = ws.spawn({ argv: ['sh', '-c', 'echo secret; kill $$'] })
+    expect(DEC.decode((await child.communicate()).stdout)).toBe(shown)
+    expect(judge.asked[0]).toEqual(['echo secret; kill $$', 143, 'secret\n'])
+  }
+})
+
+describe('a nested line under a postExecute policy', () => {
+  // Lines that run others, each ending early, print under a policy that allows
+  // it what they print without one.
+  it.each([
+    "eval 'echo hi; exit 3'; echo no",
+    "eval 'echo hi; kill $$'; echo no",
+    "eval 'echo hi; sleep 9'",
+    "(eval 'echo hi; exit 3' > /ram/o); echo $?; cat /ram/o",
+    "f() { eval 'echo hi; return 5'; echo no; }; f; echo $?",
+    "for i in 1 2; do eval 'echo hi; break'; echo no; done; echo $?",
+    "bash -c 'echo hi; exit 3'; echo $?",
+    "bash -c 'echo hi; kill $$'; echo $?",
+    "timeout 0.1 sh -c 'echo hi; sleep 9'; echo $?",
+    "timeout 0.1 sh -c 'echo hi; sleep 9' | cat; echo $?",
+    "printf 'a\\nb\\n' | xargs -n1 sh -c 'echo $0; exit 255'; echo $?",
+    'x=$(eval \'echo hi; exit 3\'); echo "$x $?"',
+    'cat <(echo hi; exit 3)',
+    "nohup sh -c 'echo hi; exit 2'; echo $?",
+  ])('loses no output to one that allows it: %s', async (line) => {
+    expect(await answered(judgedWs(new Judge()), line)).toEqual(await answered(judgedWs(), line))
+  })
+
+  it.each([
+    ["eval 'echo secret; exit 3'", 3],
+    ["eval 'echo secret; kill $$'", 143],
+    ["eval 'echo secret; sleep 9'", 124],
+    ["bash -c 'echo secret; kill $$'", 143],
+    ['x=$(echo secret; exit 3)', 3],
+    ["timeout 0.1 sh -c 'echo secret; sleep 9'", 143],
+    // A shell above it takes the signal.
+    [`(${ONCE_PRINTED}; kill -9 $$) & bash -c 'echo secret; : > /ram/go; sleep 9'`, 137],
+  ])('is judged however it ends: %s', async (line, nested) => {
+    const judge = new Judge(DENY)
+    const result = await judgedWs(judge).shell(line)
+    expect(result.stdoutText).not.toContain('secret')
+    expect(result.decision?.reason).toBe('no')
+    expect(judge.asked[0]?.slice(1)).toEqual([nested, 'secret\n'])
+    // The line that ran it prints none of what was refused.
+    expect(judge.asked.slice(1).map(([, , out]) => out)).toEqual(judge.asked.slice(1).map(() => ''))
+  })
+
+  it('waits to be judged when its outer line stops with it', async () => {
+    const slowly = async (): Promise<null> => {
+      await sleep(ABORT_JOIN_MS + 50)
+      return null
+    }
+    const [code, out] = await answered(judgedWs(new Judge(slowly)), "eval 'echo hi; kill $$'")
+    expect([code, out]).toEqual([143, 'hi\n'])
+  })
+
+  it.each(['eval yes', 'echo a | xargs yes', 'bash -c yes'])(
+    'is held within maxMemory: %s',
+    async (line) => {
+      const judge = new Judge()
+      const [code, out, err] = await answered(judgedWs(judge), line)
+      expect([code, err]).toEqual([1, 'line: memory exhausted\n'])
+      const held = judge.asked[0]?.[2].length ?? 0
+      expect(held > 0 && held <= 1 << 20 && out.length <= 1 << 20).toBe(true)
+    },
+  )
+
+  it('is not one whose lines are selected', async () => {
+    const offered: [string, boolean][] = []
+    const ws = judgedWs(
+      new Judge((ctx) => {
+        offered.push([ctx.line, ctx.selectLines !== undefined])
+        return Promise.resolve(null)
+      }),
+    )
+    for (const line of ['echo hi', "eval 'echo hi'", 'x=$(echo hi)']) await ws.shell(line)
+    expect(offered).toEqual([
+      ['echo hi', true],
+      ['echo hi', false],
+      ["eval 'echo hi'", false],
+      ['echo hi', false],
+      ['x=$(echo hi)', false],
+    ])
+  })
 })

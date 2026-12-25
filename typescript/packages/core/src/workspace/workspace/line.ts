@@ -14,37 +14,28 @@
 
 import { expireCaller } from '../../context/session_context.ts'
 import { runOutput } from '../../commands/builtin/general/interpreter.ts'
-import { guardIO, guardOutput, runWithTimeout } from '../../commands/builtin/utils/limit.ts'
+import { guardIO, runWithTimeout } from '../../commands/builtin/utils/limit.ts'
 import type { Context } from '../../commands/config.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import type { ByteSource } from '../../io/types.ts'
-import { materialize } from '../../io/types.ts'
+import { IOResult, materialize } from '../../io/types.ts'
 import { LINE_NAME } from '../../policy/builtin/output_cap.ts'
-import {
-  type Claimant,
-  LineSelection,
-  postExecuteGate,
-  decisionOf,
-  renderDeny,
-  resolveLimit,
-} from '../../policy/index.ts'
 import type { RouteContext } from '../../policy/types.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import type { LineExecutorMixin } from '../../runtime/mixin.ts'
 import type { OutputFn, RunResult } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
-import { Channel, type JobConsole, Terminal } from '../../shell/console/index.ts'
+import { Channel, type JobConsole } from '../../shell/console/index.ts'
 import { TIMEOUT_STATUS } from '../../shell/constants.ts'
 import { isTerminalCommand } from '../../shell/parse/names.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
-import { Limit, PathSpec } from '../../types.ts'
+import { type Limit, PathSpec } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
 import { pump } from '../executor/background.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { envSnapshot } from '../session/state.ts'
-import { ExecutionNode } from '../types.ts'
 import { isControlFlowError } from './failure.ts'
 import { commandName } from './utils.ts'
 
@@ -52,15 +43,12 @@ import { commandName } from './utils.ts'
  * Hand the raw line to one runtime instead of walking its tree.
  * Mirrors the Python `run_whole_line` in `workspace/line.py`.
  *
- * A whole line is a command like any other: the same limit
- * resolution and boundary rule as the tree, so its deadline answers 124
- * and `maxBytes`/`maxLines` cap the output. `registry` holds the
- * workspace's mounts, every one of which the line may span (a whole-line
- * runtime sees the full workspace), its policies and its command
- * defaults; it settles the line when it ends (`MountRegistry.settle`).
+ * A whole line is a command like any other, so its deadline answers 124 and
+ * `maxBytes`/`maxLines` cap the output. `registry` holds the workspace's
+ * mounts, every one of which the line may span (a whole-line runtime sees the
+ * full workspace); it settles the line when it ends (`MountRegistry.settle`).
  * Its output is handed over as the runtime writes it (`runOutput`): into
- * `sink` as it comes, unless a `postExecute` policy must see it whole
- * before any of it escapes, and back in the result without one.
+ * `sink` as it comes, and back in the result without one.
  */
 export async function runWholeLine(
   runtime: Runtime & LineExecutorMixin,
@@ -70,9 +58,11 @@ export async function runWholeLine(
   session: SessionState,
   registry: MountRegistry,
   signal?: AbortSignal,
-  claimant: Claimant | null = null,
-  // What `preExecute` saw of the line, which `postExecute` sees with what
-  // came back; null when no policy reads `postExecute`.
+  // What bounds its output as it writes it; null for no bound, or for one its
+  // policies judge whole first (`judgeLine`), which that applies.
+  limit: Limit | null = null,
+  // What `preExecute` saw of the line when its policies judge it, which names
+  // the command it ran; null when no policy reads `postExecute`.
   route: RouteContext | null = null,
   // Where the line writes; absent returns its output in the result.
   sink?: JobConsole,
@@ -81,17 +71,7 @@ export async function runWholeLine(
   timeout: number | null = null,
   // When the line's budget began (`performance.now()`).
   start = performance.now(),
-) {
-  const name = commandName(command)
-  const mounts = registry.allMounts()
-  const guard = resolveLimit(
-    name,
-    mounts,
-    null,
-    null,
-    registry.commandLimits,
-    session.commandLimits,
-  )
+): Promise<IOResult> {
   const ctx: Context = {
     flags: { c: command },
     stdin,
@@ -129,33 +109,27 @@ export async function runWholeLine(
       ? route.commands[0]?.command
       : undefined
   const producer = {
-    command: admitted ?? name,
-    prefixes: mounts.map((m) => m.prefix),
+    command: admitted ?? commandName(command),
+    prefixes: registry.allMounts().map((m) => m.prefix),
     declared: null,
   }
-  const shown = route === null ? sink : undefined
   const [stdout, io] = runOutput(
     run,
     producer,
-    shown === undefined ? undefined : (chunk) => shown.emit(Channel.STDERR, chunk),
+    sink === undefined ? undefined : (chunk) => sink.emit(Channel.STDERR, chunk),
     stdin,
     signal,
   )
-  let data: Uint8Array = new Uint8Array()
+  let data: Uint8Array | null = null
   try {
-    if (route === null) {
-      const out = guardIO(stdout, io, session.terminalOutput ? guard : null)
-      if (shown === undefined) data = await materialize(out)
-      else await pump(shown, Channel.STDOUT, out)
-    } else {
-      data = await materialize(stdout)
-    }
+    const out = guardIO(stdout, io, limit)
+    if (sink === undefined) data = await materialize(out)
+    else await pump(sink, Channel.STDOUT, out)
   } catch (err) {
     if (signal?.aborted) throw makeAbortError()
-    if (isControlFlowError(err)) throw err
-    // A failed run is still a result, which post_execute sees, after the
-    // stderr it had written.
-    data = new Uint8Array()
+    // A failed run is still a result, after the stderr it had written; one its
+    // policies judge is failed where they are asked (`runJudged`).
+    if (route !== null || isControlFlowError(err)) throw err
     const said = await materialize(io.stderr)
     if (err instanceof CommandTimeoutError) {
       io.stderr = concat([said, encodeText(`${err.message}\n`)])
@@ -166,77 +140,10 @@ export async function runWholeLine(
     }
   }
   const stderr = await io.materializeStderr()
-  if (route === null) {
-    return {
-      stdout: data,
-      stderr: stderr.length > 0 ? stderr : null,
-      exitCode: io.exitCode,
-      decision: null,
-    }
-  }
-  const judged = {
-    ...route,
-    producer,
+  return new IOResult({
+    stdout: data,
+    stderr: stderr.byteLength > 0 ? stderr : null,
     exitCode: io.exitCode,
-    output: data,
-    results: new ExecutionNode({ command, stderr, exitCode: io.exitCode }).toDict(),
-  }
-  const selection =
-    session.terminalOutput && sink instanceof Terminal && sink.reader === null
-      ? LineSelection.forResult(judged, admitted !== undefined)
-      : null
-  const [decision, bound] = await postExecuteGate(
-    registry.policies,
-    selection === null
-      ? judged
-      : { ...judged, output: new Uint8Array(data), selectLines: selection.register },
-    claimant,
-    signal,
-  )
-  let refused = decision
-  let errors = stderr
-  if (refused === null) {
-    const [capped, cappedErr, cappedCode] = await guardOutput(
-      data,
-      stderr.length > 0 ? stderr : null,
-      io.exitCode,
-      Limit.aggr([session.terminalOutput ? guard : null, bound]),
-    )
-    data = capped !== null ? await materialize(capped) : new Uint8Array()
-    const err = cappedErr !== null ? await materialize(cappedErr) : null
-    if (selection !== null && cappedCode === 0 && data.length > 0) {
-      try {
-        const selected = await runWithTimeout(
-          selection.apply(data, timeout, start),
-          timeout,
-          LINE_NAME,
-          start,
-        )
-        if (selected instanceof Uint8Array) data = selected
-        else {
-          refused = selected
-          errors = err ?? new Uint8Array()
-        }
-      } catch (error) {
-        if (!(error instanceof CommandTimeoutError)) throw error
-        expireCaller()
-        return {
-          stdout: new Uint8Array(),
-          stderr: concat([err ?? new Uint8Array(), encodeText(`${error.message}\n`)]),
-          exitCode: TIMEOUT_STATUS,
-          decision: null,
-        }
-      }
-    }
-    if (refused === null) {
-      return { stdout: data, stderr: err, exitCode: cappedCode, decision: null }
-    }
-  }
-  const [denyBytes, exitCode] = renderDeny(name, refused)
-  return {
-    stdout: new Uint8Array(),
-    stderr: concat([errors, denyBytes]),
-    exitCode,
-    decision: decisionOf(refused),
-  }
+    producer,
+  })
 }

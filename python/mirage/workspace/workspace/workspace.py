@@ -351,6 +351,7 @@ from mirage.workspace.workspace.execute import (
     LineFrame,
     drain_to_sink,
     execute_line,
+    join_grace,
 )
 from mirage.workspace.workspace.explainer import Explainer
 from mirage.workspace.workspace.failure import placement_refused
@@ -5047,7 +5048,9 @@ class Workspace:
         try:
             if handed is None:
                 return await self._run_top_level(session_id, cancel, line)
-            return await run_cancellable(line(), cancel)
+            return await run_cancellable(
+                line(), cancel, grace=partial(join_grace, frame, cancel)
+            )
         except (MirageAbortError, asyncio.CancelledError):
             # An abandoned invocation is the caller's outcome, not the
             # shell's, whether it arrived on the event or as a cancel

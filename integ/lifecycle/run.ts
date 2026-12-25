@@ -90,6 +90,8 @@ interface Case {
     // The workspace's file cache, as `cache:` in a config; a case whose steps
     // read what a cache kept names one, as a workspace keeps none unasked.
     cache?: { type: 'ram'; limit?: string | number }
+    max_memory?: string | number
+    command_limits?: Record<string, Record<string, unknown>>
   }
   steps: Step[]
 }
@@ -909,6 +911,12 @@ async function run(host: Host, testCase: Case): Promise<number> {
       : {}),
     ...(testCase.settings.machines !== undefined ? { machines: testCase.settings.machines } : {}),
     ...(testCase.settings.cache !== undefined ? { cache: testCase.settings.cache } : {}),
+    ...(testCase.settings.max_memory !== undefined
+      ? { maxMemory: testCase.settings.max_memory }
+      : {}),
+    ...(testCase.settings.command_limits !== undefined
+      ? { commandLimits: parseCommandLimits(testCase.settings.command_limits) }
+      : {}),
   })
   for (const [name, block] of Object.entries(testCase.settings.tools ?? {})) {
     const config = block.config === undefined ? null : normalizeFields(block.config)

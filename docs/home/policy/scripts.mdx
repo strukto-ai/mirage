@@ -187,7 +187,9 @@ Asked once the line ends. It adds:
 | `exit_code`, `output` | how the line ended and what it printed |
 | `results` | the line as a tree: each node's exit code and stderr, and each command's `records` |
 
-A deny drops the output: exit 126 and a refusal record.
+A deny drops the output: exit 126 and a refusal record. A line that
+[stops early](/home/policy/line#lines-that-stop-early) is asked about too, with
+a single node in `results`.
 
 ## pre_command
 

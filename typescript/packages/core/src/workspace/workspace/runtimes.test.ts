@@ -341,6 +341,57 @@ it.each([
   }
 })
 
+/** One that prints, then fails or never ends. */
+class Unfinished extends Box {
+  constructor(readonly fails: boolean) {
+    super('box', '@line')
+  }
+
+  override async runLine(...args: Parameters<Box['runLine']>): Promise<RunResult> {
+    await super.runLine(...args)
+    if (this.fails) throw new Error('box broke')
+    return await new Promise<never>(() => undefined)
+  }
+}
+
+it.each([
+  [true, 1, 'box broke\n'],
+  [false, 124, 'line: timed out after 0.2s\n'],
+])(
+  'has its policies judge a whole line its runtime does not finish: fails %s',
+  async (fails, status, said) => {
+    for (const answer of [null, { kind: 'deny', reason: 'no' }] as const) {
+      const asked: [number, string][] = []
+      const ws = new Workspace(
+        { '/': new RAMVFS() },
+        {
+          mode: MountMode.EXEC,
+          machines: [new Unfinished(fails)],
+          policies: [
+            {
+              postExecute(ctx) {
+                asked.push([ctx.exitCode, DEC.decode(ctx.output)])
+                return answer
+              },
+            },
+          ],
+          commandLimits: { '@line': new Limit({ timeoutSeconds: 0.2 }) },
+        },
+      )
+      try {
+        expect(await python3(ws)).toEqual(
+          answer === null
+            ? [status, 'box\n', said]
+            : [126, '', `${said}python3: Permission denied\n`],
+        )
+        expect(asked).toEqual([[status, 'box\n']])
+      } finally {
+        await ws.close()
+      }
+    }
+  },
+)
+
 describe('addMachine', () => {
   it.each([
     [() => [new Engine('a')], () => [new Box('b1'), new Box('b2')], ['b1', 'b2', 'a']],

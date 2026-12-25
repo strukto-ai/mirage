@@ -97,6 +97,11 @@ export interface LineAbortFrame {
    * deadline past stops the tree, not the line's own status write.
    */
   stop?: AbortSignal
+  /**
+   * What whoever runs the typed line aborts it by, which a nested line
+   * inherits: `signal` fires for a kill of its shell too.
+   */
+  caller?: AbortSignal
 }
 
 /**

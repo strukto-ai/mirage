@@ -19,12 +19,12 @@ from typing import Any
 
 from mirage.commands.builtin.utils.limit import guard_output
 from mirage.context import reset_caller, set_admission
-from mirage.errors.types import CommandTimeoutError
 from mirage.execution.context import new_line_id
 from mirage.execution.line.handle import LineHandle
 from mirage.io import IOResult
-from mirage.io.types import materialize
+from mirage.io.types import ByteSource, materialize
 from mirage.policy import (
+    Claimant,
     ExecuteResultContext,
     LineSelection,
     decision_of,
@@ -34,15 +34,15 @@ from mirage.policy import (
 from mirage.policy.types import RouteContext
 from mirage.shell.barrier import BarrierPolicy, apply_barrier
 from mirage.shell.call_stack import CallStack
-from mirage.shell.console import Terminal
+from mirage.shell.console import Channel, Terminal
 from mirage.shell.helpers import get_text, input_substitution_redirect
-from mirage.shell.parse.names import is_terminal_command
-from mirage.types import PathSpec, Producer
+from mirage.types import Limit, PathSpec, Producer
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.scope import _to_scope
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.executor.redirect import handle_redirect
 from mirage.workspace.expand.redirects import expand_redirect
+from mirage.workspace.mount import MountRegistry
 from mirage.workspace.node.admission import Refused, admit
 from mirage.workspace.node.execute_node import execute_node
 from mirage.workspace.node.occurrence import claimant_for
@@ -57,19 +57,15 @@ async def run_command_tree(
     command_substitution: bool = False,
     read: list[str] | None = None,
     call_stack: CallStack | None = None,
-    route: RouteContext | None = None,
-    budget_start: float | None = None,
 ) -> tuple[IOResult, ExecutionNode]:
     """Run a parsed command tree and finalize its output stream.
 
-    Executes the AST root, then applies the value barrier and the
-    command limit, folding the limit's stderr and exit code
-    into the result. This is the seam between the Workspace shell
-    (sessions, drift, recording) and the command executor: a caller
-    hands in a parsed tree plus its dependencies and gets back the
-    resolved result. Byte recording is the caller's responsibility, so
-    the active recorder spans the stream consumption that happens
-    inside the barrier here.
+    Executes the AST root, then applies the value barrier. This is the
+    seam between the Workspace shell (sessions, drift, recording) and the
+    command executor: a caller hands in a parsed tree plus its
+    dependencies and gets back the resolved result. Byte recording is the
+    caller's responsibility, so the active recorder spans the stream
+    consumption that happens inside the barrier here.
 
     Args:
         deps (ExecuteNodeDeps): what the tree runs against: the line's
@@ -85,15 +81,11 @@ async def run_command_tree(
             glob marks kept; None expands the redirect's own.
         call_stack (CallStack | None): the frames of the caller the tree
             runs in place of (``eval``), None for a line of its own.
-        route (RouteContext | None): what ``pre_execute`` saw of the
-            line, which ``post_execute`` sees with what came back; None
-            when no policy reads ``post_execute``.
-        budget_start (float | None): loop time when this line's timeout began.
 
     Returns:
         tuple[IOResult, ExecutionNode]: the finalized result (with
-        ``io.stdout`` set to the barrier-resolved value) and the
-        execution node.
+        ``io.stdout`` set to the barrier-resolved value, None once it
+        went to the terminal the tree writes to) and the execution node.
     """
     session = context.session
     registry = deps.registry
@@ -177,84 +169,93 @@ async def run_command_tree(
             finally:
                 reset_caller(token)
     stdout = await apply_barrier(stdout, io, BarrierPolicy.VALUE)
-    # A line written to a terminal (a typed line's, a substitution's)
-    # is bounded as what reached it, its jobs' output included, and
-    # what the bound leaves goes back ahead of anything later.
-    screen = (
-        sink if isinstance(sink, Terminal) and sink.reader is None else None
-    )
-    selectable = (
-        route is not None
-        and screen is not None
-        and session.terminal_output
-        and not command_substitution
-        and not screen.has_job_stdout
-    )
-    if screen is not None:
-        out, err = screen.drain()
-        stdout = out + (await materialize(stdout))
-        io.stderr = err + (await materialize(io.stderr)) or None
-    # The boundary consultation: what pre_execute saw, the envelope's
-    # producer facts, the output and each command's result become the
-    # post_execute context; the built-in cap and any user policies
-    # answer with Limits (tightest merged), enforced by guard_output. A
-    # Deny or an Ask the host has not approved drops the output; an Ask
-    # is claimed on the line's hand-off as a pre_execute one is.
-    refused, bound = None, None
+    if isinstance(sink, Terminal) and sink.reader is None:
+        # A line written to a terminal (a typed line's, a substitution's)
+        # answers with what reached it, its jobs' output included.
+        await sink.emit(Channel.STDERR, await materialize(io.stderr))
+        await sink.emit(Channel.STDOUT, await materialize(stdout))
+        stdout = io.stderr = None
+    io.stdout = stdout
+    return io, exec_node
+
+
+async def judge_line(
+    registry: MountRegistry,
+    route: RouteContext,
+    io: IOResult,
+    exec_node: ExecutionNode,
+    claimant: Claimant | None = None,
+    cancel: asyncio.Event | None = None,
+    limit: Limit | None = None,
+    selects: bool = False,
+    timeout: float | None = None,
+    budget_start: float | None = None,
+) -> IOResult:
+    """Put what a line printed to its ``post_execute`` policies and answer
+    with what they let through.
+
+    The boundary consultation, the one way a line's output leaves under
+    such a policy: what pre_execute saw, the envelope's producer facts,
+    the output and each command's result become the post_execute context;
+    the policies answer with Limits (tightest merged), enforced by
+    guard_output. A Deny or an Ask the host has not approved drops the
+    output; an Ask is claimed on the line's hand-off as a pre_execute one
+    is.
+
+    Args:
+        registry (MountRegistry): the workspace's policies and decisions.
+        route (RouteContext): what ``pre_execute`` saw of the line.
+        io (IOResult): how the line ended and what it printed.
+        exec_node (ExecutionNode): what each command of it returned.
+        claimant (Claimant | None): the line on its hand-off, where an
+            approval is claimed.
+        cancel (asyncio.Event | None): the run's kill channel.
+        limit (Limit | None): the output bound the line has besides the
+            policies' (a line a runtime runs whole).
+        selects (bool): the line is one command on its session's own
+            terminal, whose lines a policy may select.
+        timeout (float | None): the line's deadline, a selection's too.
+        budget_start (float | None): loop time when that deadline began.
+    """
     producer = io.producer or Producer(command="")
-    selection = None
-    if route is not None:
-        stdout = await materialize(stdout)
-        result = ExecuteResultContext(
-            **{f.name: getattr(route, f.name) for f in fields(route)},
-            producer=producer,
-            exit_code=io.exit_code,
-            output=stdout or b"",
-            results=exec_node.to_dict(),
-        )
-        if selectable:
-            selection = LineSelection.for_result(
-                result, is_terminal_command(ast)
-            )
-            if selection:
-                result = replace(result, select_lines=selection.register)
-        refused, bound = await post_execute_gate(
-            registry.policies, result, claimant_for(ast, handed), cancel
-        )
+    output = await io.materialize_stdout()
+    result = ExecuteResultContext(
+        **{f.name: getattr(route, f.name) for f in fields(route)},
+        producer=producer,
+        exit_code=io.exit_code,
+        output=output,
+        results=exec_node.to_dict(),
+    )
+    selection = LineSelection.for_result(result, selects)
+    if selection:
+        result = replace(result, select_lines=selection.register)
+    refused, bound = await post_execute_gate(
+        registry.policies, result, claimant, cancel
+    )
+    stdout: ByteSource | None = None
+    stderr, exit_code = io.stderr, io.exit_code
     if refused is None:
-        stdout, io.stderr, io.exit_code = await guard_output(
-            stdout, io.stderr, io.exit_code, bound
+        stdout, stderr, exit_code = await guard_output(
+            output, stderr, exit_code, Limit.aggr([limit, bound])
         )
-        if selection and not io.exit_code and isinstance(stdout, bytes):
-            try:
-                selected = await selection.apply(
-                    stdout, context.frame.line_timeout, budget_start
-                )
-            except (asyncio.CancelledError, CommandTimeoutError):
-                if screen is not None and isinstance(io.stderr, bytes):
-                    screen.put_back(b"", io.stderr)
-                raise
+        if selection and not exit_code and isinstance(stdout, bytes):
+            selected = await selection.apply(stdout, timeout, budget_start)
             if isinstance(selected, bytes):
                 stdout = selected
             else:
                 refused = selected
     if refused is not None:
-        existing = await materialize(io.stderr) if io.stderr else b""
-        subject = producer.command or "line"
-        err, code = render_deny(subject, refused)
-        io.stderr = existing + err
-        io.exit_code = code
-        io.stdout = None
-        io.decision = decision_of(refused)
-        if screen is not None:
-            screen.put_back(b"", io.stderr)
-            io.stderr = None
-        return io, exec_node
-    if screen is not None:
-        screen.put_back(
-            await materialize(stdout),
-            await materialize(io.stderr),
+        err, exit_code = render_deny(producer.command or "line", refused)
+        return IOResult(
+            exit_code=exit_code,
+            stderr=await materialize(stderr) + err,
+            producer=io.producer,
+            decision=decision_of(refused),
         )
-        stdout = io.stderr = None
-    io.stdout = stdout
-    return io, exec_node
+    return IOResult(
+        exit_code=exit_code,
+        stdout=stdout,
+        stderr=stderr,
+        producer=io.producer,
+        decision=io.decision,
+    )

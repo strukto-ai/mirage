@@ -305,6 +305,9 @@ interface Supervision {
   ownsJob: () => boolean
   // bash's report of timeout dying of a signal.
   killed: (number: number) => string
+  // The command's line is one its `postExecute` policies judge: what they let
+  // through reaches the pipe once it has ended, and nothing before.
+  judged: boolean
   preserve: boolean
   verbose: boolean
   name: string
@@ -412,6 +415,8 @@ export async function handleTimeout(
   }
 
   const nested = shellProgram(name, session, registry, links)
+  const judged =
+    registry !== null && (await registry.policies.wantsFor('postExecute', session.sessionId))
   const sink = new PipeConsole(
     CAPACITY,
     null,
@@ -504,6 +509,7 @@ export async function handleTimeout(
     },
     ownsJob: () => ownJob(processes, process, syntax, session) !== null,
     killed: (number) => killedReport(context, syntax, process, number, foreground),
+    judged,
     preserve: parse.flags.p === true,
     verbose: parse.flags.v === true,
     name,
@@ -687,7 +693,7 @@ async function supervise(
   // guest wrote there as the run ends. One that will not end is let go
   // after a stop's grace.
   const stop = async (said: readonly string[], exitCode: number): Promise<RedirectResult> => {
-    sink.mute()
+    if (!how.judged) sink.mute()
     try {
       await runCancellable(run, aborted, STOP_WAIT_SECONDS * 1000)
     } catch (err) {

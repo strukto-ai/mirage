@@ -19,7 +19,7 @@ import pytest
 
 from mirage import RAMVFS, Limit, MountMode, Policy, Workspace
 from mirage.io.types import materialize
-from mirage.policy import ExecuteResultContext
+from mirage.policy import Action, Deny, ExecuteResultContext
 from mirage.runtime.base import Runtime
 from mirage.runtime.mixin import LineExecutorMixin
 from mirage.runtime.python.base import PythonRuntime
@@ -427,5 +427,55 @@ async def test_selector_has_only_the_remaining_line_budget(
             await result.stderr_str()
             == "runtime warning\nline: timed out after 1s\n"
         )
+    finally:
+        await ws.close()
+
+
+class Unfinished(Box):
+    """One that prints, then fails or never ends."""
+
+    def __init__(self, fails: bool) -> None:
+        super().__init__("box", "@line")
+        self.fails = fails
+
+    async def run_line(self, engine, paths, texts, ctx, output, errors):
+        await super().run_line(engine, paths, texts, ctx, output, errors)
+        if self.fails:
+            raise RuntimeError("box broke")
+        await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [None, Deny(reason="no")])
+@pytest.mark.parametrize(
+    "fails,status,said",
+    [(True, 1, b"box broke\n"), (False, 124, b"line: timed out after 0.2s\n")],
+)
+async def test_policies_judge_a_whole_line_its_runtime_does_not_finish(
+    fails, status, said, answer
+) -> None:
+    asked = []
+
+    class Judge(Policy):
+        async def post_execute(
+            self, ctx: ExecuteResultContext
+        ) -> Action | None:
+            asked.append((ctx.exit_code, ctx.output))
+            return answer
+
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[Unfinished(fails)],
+        policies=[Judge()],
+        command_limits={"@line": Limit(timeout_seconds=0.2)},
+    )
+    try:
+        assert await python3(ws) == (
+            (status, b"box\n", said)
+            if answer is None
+            else (126, b"", said + b"python3: Permission denied\n")
+        )
+        assert asked == [(status, b"box\n")]
     finally:
         await ws.close()

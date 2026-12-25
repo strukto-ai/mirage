@@ -38,11 +38,18 @@ export function runWithLineAbort<T>(
   writer: StatusWriter,
   fn: () => Promise<T>,
   stop?: AbortSignal,
+  caller?: AbortSignal,
 ): Promise<T> {
   return bindCaller(
     {
       ...currentCaller(),
-      lineAbort: { signal, sessions, writer, ...(stop === undefined ? {} : { stop }) },
+      lineAbort: {
+        signal,
+        sessions,
+        writer,
+        ...(stop === undefined ? {} : { stop }),
+        ...(caller === undefined ? {} : { caller }),
+      },
     },
     fn,
   )

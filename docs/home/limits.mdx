@@ -187,6 +187,7 @@ A workspace's `max_memory`, a [size](/home/configuration/workspace#sizes),
 bounds the files in its RAM mounts and each object a command builds while it
 runs: a `$( )` capture, a `read` value, a file read whole, a `jq -s` input,
 what `awk`'s arrays hold,
+what a line prints until a [`post_execute`](/home/policy/line#post_execute) policy has judged it,
 the parts an `officecli` document links to (and, in a Word document or a deck,
 their parsed elements), a stream `pdftotext` decodes, a Monty, Pyodide or QuickJS program's memory, or what a Monty program has printed and its reader has not taken. Such an object must fit in what
 the RAM files leave. It is 96 MB unless set; `null` lifts it. Commands running
