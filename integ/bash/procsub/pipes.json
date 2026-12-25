@@ -237,9 +237,9 @@
       "expect": {
         "exit": 0,
         "stdout": "sub:141\nafter\n",
-        "stderr": ""
+        "stderr": "g-after\n"
       },
-      "note": "Divergence: GNU bash 5.2.37 prints \"sub:0\\nafter\" with \"g-after\\nst:0\" on stderr, because only head dies of SIGPIPE. Mirage delivers what an exec redirect sends into a pipe as each of the subshell's statements ends, so the closed reader is met by the function call g, a write of the shell's own, and the subshell ends with 141."
+      "note": "Divergence: GNU bash 5.2.37 prints \"sub:0\\nafter\" with \"g-after\\nst:0\" on stderr, because only head dies of SIGPIPE. Mirage delivers what an exec redirect sends into a pipe as each of the subshell's statements ends, so the closed reader is met by the function call g, a write of the shell's own, and the subshell ends with 141 before it prints st."
     },
     {
       "id": "procsub_closed_output_ends_the_shell_for_an_expanded_builtin",

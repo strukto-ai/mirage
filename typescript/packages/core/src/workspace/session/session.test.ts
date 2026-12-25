@@ -17,12 +17,14 @@ import { seedVar, setAttr } from './state.ts'
 import { varsFromEntries, varsFromEnv, varsFromFields, varsToFields } from './session.ts'
 import { describe, expect, it } from 'vitest'
 import { SessionState } from './session.ts'
-import { MountMode } from '../../types.ts'
+import { MountMode, PathSpec } from '../../types.ts'
 import type { Decision } from '../../policy/types.ts'
 import { trees } from '../../test-utils.ts'
 import { Outcome, Scope } from '../../policy/types.ts'
 import { makeArray } from '../../shell/array.ts'
-import { DEFAULT_PATH } from '../../shell/constants.ts'
+import { Channel } from '../../shell/console/index.ts'
+import { DEFAULT_PATH, FD_STDERR, FD_STDOUT } from '../../shell/constants.ts'
+import { type Descriptor, FileDescription, Inherited } from '../../shell/descriptors.ts'
 
 describe('SessionState', () => {
   it('defaults cwd=/ and an env holding only the seeded $PWD', () => {
@@ -656,5 +658,68 @@ describe('SessionState.newShell HOME', () => {
     const parent = new SessionState({ sessionId: 's', vars: { HOME: makeVar('/root') } })
     expect(parent.newShell().vars.get('HOME')).toEqual(makeVar('/root'))
     expect(new SessionState({ sessionId: 's' }).newShell().vars.has('HOME')).toBe(false)
+  })
+})
+
+describe('the streams an exec moved', () => {
+  /** Point a session's stdout at a file, as `exec > path` does. */
+  const execStdout = (session: SessionState, path: string): Descriptor => {
+    const file = new FileDescription(PathSpec.fromStrPath(path))
+    const bound: Descriptor = { identity: path, append: false, source: null, file }
+    session.execStdout = path
+    session.descriptors.set(FD_STDOUT, bound)
+    return bound
+  }
+
+  it('moved is where an exec put a stream beneath the redirects run', () => {
+    const session = new SessionState({ sessionId: 't' })
+    expect(session.moved(FD_STDOUT)).toBeNull()
+    const log = execStdout(session, '/data/log')
+    expect(session.moved(FD_STDOUT)).toBe(log)
+    expect(session.moved(FD_STDERR)).toBeNull()
+    // `cmd >f` takes fd 1 over: what runs under it finds it as given, and an
+    // asker around it still finds the log.
+    const held = new Inherited(session.terminal, Channel.STDOUT)
+    const given: Descriptor = { identity: '/data/f', append: false, source: null, file: null }
+    session.levels.push({
+      shadowed: new Map([[FD_STDOUT, { held, moved: log, given }]]),
+      began: new Map(),
+    })
+    session.execStdout = null
+    session.descriptors.set(FD_STDOUT, given)
+    expect(session.moved(FD_STDOUT)).toBeNull()
+    expect(session.moved(FD_STDOUT, 0)).toBe(log)
+    expect(session.rebound(FD_STDOUT)).toBeNull()
+    const inner = execStdout(session, '/data/g')
+    expect(session.moved(FD_STDOUT)).toBe(inner)
+    expect(session.moved(FD_STDOUT, 0)).toBe(log)
+    expect(session.rebound(FD_STDOUT)).toBe(inner)
+  })
+
+  it('rebound starts from the innermost redirect', () => {
+    const session = new SessionState({ sessionId: 't' })
+    const log = execStdout(session, '/data/log')
+    expect(session.rebound(FD_STDOUT)).toBe(log)
+    session.levels.push({ shadowed: new Map(), began: new Map([[FD_STDOUT, log]]) })
+    expect(session.rebound(FD_STDOUT)).toBeNull()
+    const stream = new Inherited(session.terminal, Channel.STDOUT)
+    const back: Descriptor = { identity: '&1', append: false, source: null, file: null, stream }
+    session.execStdout = null
+    session.descriptors.set(FD_STDOUT, back)
+    expect(session.rebound(FD_STDOUT)).toBe(back)
+  })
+
+  it('gives a child shell the streams its parent moved', () => {
+    const session = new SessionState({ sessionId: 't' })
+    const log = execStdout(session, '/data/log')
+    for (const child of [session.subshell(), session.newShell()]) {
+      // It passes them up to the parent, which sends them on to the log.
+      expect(child.descriptors.get(FD_STDOUT)).toBe(log)
+      expect(child.moved(FD_STDOUT)).toBeNull()
+      expect(child.rebound(FD_STDOUT)).toBeNull()
+      const inner = execStdout(child, '/data/inner')
+      expect(child.moved(FD_STDOUT)).toBe(inner)
+    }
+    expect(session.moved(FD_STDOUT)).toBe(log)
   })
 })

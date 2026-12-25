@@ -54,13 +54,20 @@ from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.shell.call_stack import CallStack
-from mirage.shell.console import Channel, JobConsole, JobOutput, OwnedStream
+from mirage.shell.console import (
+    Channel,
+    JobConsole,
+    JobOutput,
+    OwnedStream,
+    StreamOwner,
+)
 from mirage.shell.constants import (
     FD_BOTH,
     FD_CLOSE,
     FD_STDERR,
     FD_STDIN,
     FD_STDOUT,
+    OUTPUT_FDS,
     OUTPUT_ONLY_BUILTINS,
     SIGPIPE_STATUS,
 )
@@ -69,8 +76,9 @@ from mirage.shell.descriptors import (
     FileDescription,
     FileInput,
     Inherited,
+    Level,
     Recorder,
-    StreamOwner,
+    Shadowed,
     bad_descriptor_line,
     deliver,
     descriptor_of,
@@ -91,8 +99,9 @@ from mirage.workspace.executor.background import drained, pump
 from mirage.workspace.executor.broken_pipe import broken_pipe
 from mirage.workspace.executor.builtins import _to_scope
 from mirage.workspace.executor.builtins.exec import (
-    descriptor_name,
-    route_rebound,
+    ForkRoute,
+    held_stream,
+    write_moved,
 )
 from mirage.workspace.executor.builtins.exec.constants import (
     CLOSED,
@@ -238,6 +247,10 @@ class PipeRecorder(Recorder):
     A channel ``stream_to`` binds goes into its file as it is written;
     two channels bound to one description share its writer, so they keep
     their order (``> f 2>&1``).
+    ``session`` is the shell whose ``exec`` may move a channel: how many
+    redirects it runs the command under, this one the last (``depth``),
+    where an ``exec`` had stdout and stderr as it began (``began``) and
+    the shell's descriptors as the redirect found them (``before``).
 
     Args:
         dispatch (DispatchFn): op dispatcher the pipe writes go through.
@@ -267,6 +280,9 @@ class PipeRecorder(Recorder):
         self.broken: set[int] = set()
         self.resumed: set[int] = set()
         self.session: SessionState | None = None
+        self.depth = 0
+        self.began: dict[int, Descriptor | None] = {}
+        self.before: dict[int, Descriptor] = {}
         self.claimed: frozenset[Channel] = frozenset()
         self.file: FileDescription | None = None
         self.failure: Exception | None = None
@@ -466,22 +482,19 @@ class PipeRecorder(Recorder):
         return self.sink.pipe_for(to)
 
     async def emit(self, channel: Channel, data: bytes) -> None:
-        # An `exec` the command runs points a channel the redirect claimed
-        # elsewhere until the command ends (`{ exec >g; echo B; } > f`).
-        if channel in self.claimed and self.session is not None:
-            routed = await route_rebound(
-                self.dispatch, self.session, channel, data
-            )
-            if routed is not None:
-                out, err, refused = routed
-                self.refused = self.refused or (
-                    refused and channel == Channel.STDOUT
-                )
-                for to, part in ((Channel.STDOUT, out), (Channel.STDERR, err)):
-                    if part:
-                        await self.emit_level(to, await materialize(part))
-                return
-        await self.emit_level(channel, data)
+        # An `exec` the command runs moves a channel until the command ends
+        # (`{ exec >g; echo B; } > f`), or for the shell when the redirect
+        # does not hold the channel (`{ exec 2>&1; cmd; } > f`).
+        session, fd = self.session, OUTPUT_FDS[channel]
+        moved = None if session is None else session.moved(fd, self.depth)
+        if session is None or moved is self.began.get(fd):
+            await self.emit_level(channel, data)
+        elif moved is None:
+            await self.emit_to(Inherited(session.terminal, channel), data)
+        elif moved.stream is not None:
+            await self.emit_to(moved.stream, data)
+        elif not await write_moved(self.dispatch, session, moved, data):
+            self.refused = self.refused or channel == Channel.STDOUT
 
     async def emit_level(self, channel: Channel, data: bytes) -> None:
         """Write bytes through the level's own descriptors, as a write
@@ -509,9 +522,35 @@ class PipeRecorder(Recorder):
             elif isinstance(to, Inherited):
                 await self.emit_to(to, data)
             else:
-                await self.sink.emit(to, data)
+                await self._emit_given(self.sink, to, data)
         elif data:
             await self.dispatch("append", scope, data=data)
+
+    async def _emit_given(
+        self, sink: JobConsole, channel: Channel, data: bytes
+    ) -> None:
+        """Write on the stdout or stderr the level was given, which a copy
+        it made goes on naming once an ``exec`` it runs moves the shell's
+        own (``{ exec >f; echo a >&2; } 2>&1``).
+
+        Args:
+            sink (JobConsole): where the level writes.
+            channel (Channel): stdout or stderr.
+            data (bytes): the bytes.
+        """
+        session, fd = self.session, OUTPUT_FDS[channel]
+        if session is None or (
+            session.moved(fd, self.depth) is self.began.get(fd)
+        ):
+            await sink.emit(channel, data)
+            return
+        before = self.before.get(fd)
+        if before is None:
+            await self.emit_to(Inherited(session.terminal, channel), data)
+        elif before.stream is not None:
+            await self.emit_to(before.stream, data)
+        else:
+            await write_moved(self.dispatch, session, before, data)
 
     async def emit_to(self, stream: OwnedStream, data: bytes) -> None:
         if (
@@ -520,7 +559,7 @@ class PipeRecorder(Recorder):
             and isinstance(stream, Inherited)
         ):
             if stream.owner is self:
-                await self.sink.emit(stream.channel, data)
+                await self._emit_given(self.sink, stream.channel, data)
                 return
             if await deliver(
                 self.sink, stream, data, current_caller().enclosing
@@ -864,8 +903,11 @@ def _open_descriptors(
         if isinstance(stdin_dest, str)
         else stdin_dest
     )
-    if 0 in session.descriptors and session.descriptors[0].file is not None:
-        outputs[0] = session.descriptors[0].file
+    bound = session.descriptors.get(FD_STDIN)
+    if bound is not None and bound.file is not None:
+        outputs[0] = bound.file
+    elif bound is not None and bound.stream is not None:
+        outputs[0] = bound.stream
     if isinstance(stdin, FileInput):
         outputs[0] = stdin.description
     if isinstance(session.exec_stdin, FileInput):
@@ -1725,23 +1767,44 @@ async def _handle_redirect(
     }
     # What the claimed descriptors pointed at stays open under the
     # redirect, unless the shell ends with the command (a job's own).
-    shadowed = (
-        []
-        if command is not None and context.frame.ending == command.id
-        else [descriptor_name(session, fd) for fd in claimed]
+    ending = command is not None and context.frame.ending == command.id
+    moved = {fd: session.moved(fd) for fd in OUTPUT_FDS.values()}
+    own = {
+        channel: Inherited(recorder, channel, held_stream(session, fd))
+        for channel, fd in OUTPUT_FDS.items()
+    }
+    level = Level(
+        {
+            fd: Shadowed(
+                None if ending else held_stream(session, fd),
+                moved.get(fd),
+                _describe(outputs[fd], inputs[fd], own),
+            )
+            for fd in claimed
+        },
+        {fd: None if fd in claimed else to for fd, to in moved.items()},
+    )
+    job_output = session.job_output
+    route = JobRoute(
+        recorder,
+        outputs,
+        ForkRoute(job_output or session.tty.jobs, session, dispatch),
+        dispatch,
+        context,
     )
     session.descriptors = dict(saved)
     recorder.session = session
+    recorder.began, recorder.before = level.began, saved
     recorder.claimed = frozenset(
         Channel.STDOUT if fd == 1 else Channel.STDERR
         for fd in claimed
         if fd in (1, 2)
     )
     for fd in outputs:
-        if fd > 2 or fd in claimed:
-            session.descriptors[fd] = _describe(
-                outputs[fd], inputs[fd], recorder if fd > 2 else None
-            )
+        if fd > 2:
+            session.descriptors[fd] = _describe(outputs[fd], inputs[fd], own)
+    for fd, shadow in level.shadowed.items():
+        session.descriptors[fd] = shadow.given
     token = (
         set_redirect_paths(command.id, targets)
         if command is not None
@@ -1749,14 +1812,6 @@ async def _handle_redirect(
     )
     terminal_output = session.terminal_output
     session.terminal_output = terminal_output and outputs[1] is _TO_STDOUT
-    job_output = session.job_output
-    route = JobRoute(
-        recorder,
-        outputs,
-        job_output or session.tty.jobs,
-        dispatch,
-        context,
-    )
     recorder.route = route
     leave = route.record(recorder)
     session.job_output = route
@@ -1795,8 +1850,9 @@ async def _handle_redirect(
     for field, value in unbound.items():
         setattr(session, field, value)
     recorder.exec_streams = (session.exec_stdout, session.exec_stderr)
-    depth = len(session.shadowed)
-    session.shadowed.extend(shadowed)
+    depth = len(session.levels)
+    session.levels.append(level)
+    recorder.depth = depth + 1
     cancelled: (
         asyncio.CancelledError | CommandTimeoutError | MirageAbortError | None
     ) = None
@@ -1896,7 +1952,7 @@ async def _handle_redirect(
             await recorder.abort()
         for field, value in held.items():
             setattr(session, field, value)
-        del session.shadowed[depth:]
+        del session.levels[depth:]
         reset_caller(enclosing)
         leave()
         session.job_output = job_output
@@ -2028,32 +2084,27 @@ def _descriptor_output(descriptor: Descriptor) -> _FdDest:
 
 
 def _describe(
-    output: _FdDest,
-    source: _Input,
-    owner: Recorder | None = None,
+    output: _FdDest, source: _Input, own: dict[Channel, Inherited]
 ) -> Descriptor:
     """The binding a descriptor holds for the command a level runs.
-
-    A copy of the level's own stdout or stderr (``3>&1``) names it
-    through ``owner``, the level, so it keeps reaching that stream when
-    the command rebinds its own (``>f``); fds 1 and 2 stay the command's.
 
     Args:
         output (_FdDest): where it writes.
         source (_Input): what it reads.
-        owner (Recorder | None): the level, for a descriptor above 2.
+        own (dict[Channel, Inherited]): the level's own stdout and
+            stderr, which a copy of one (``3>&1``) names, so it keeps
+            reaching that stream when the command rebinds its own
+            (``>f``).
     """
     if isinstance(output, Inherited):
         return Descriptor(
             TO_STDOUT if output.channel == Channel.STDOUT else TO_STDERR,
             stream=output,
         )
-    if owner is not None and output in (_TO_STDOUT, _TO_STDERR):
-        channel = Channel.STDOUT if output is _TO_STDOUT else Channel.STDERR
-        return Descriptor(
-            TO_STDOUT if output is _TO_STDOUT else TO_STDERR,
-            stream=Inherited(owner, channel),
-        )
+    if output is _TO_STDOUT:
+        return Descriptor(TO_STDOUT, stream=own[Channel.STDOUT])
+    if output is _TO_STDERR:
+        return Descriptor(TO_STDERR, stream=own[Channel.STDERR])
     if isinstance(output, FileDescription):
         return Descriptor(
             (OPEN_FOR_READ_WRITE if isinstance(source, FileInput) else "")
@@ -2062,18 +2113,9 @@ def _describe(
             source if isinstance(source, SharedInput) else None,
             output,
         )
-    identity = (
-        TO_STDOUT
-        if output is _TO_STDOUT
-        else TO_STDERR
-        if output is _TO_STDERR
-        else CLOSED
-    )
-    if isinstance(source, SharedInput) and output is _CLOSED:
-        identity = OPEN_FOR_READING
-    return Descriptor(
-        identity, source=source if isinstance(source, SharedInput) else None
-    )
+    if isinstance(source, SharedInput):
+        return Descriptor(OPEN_FOR_READING, source=source)
+    return Descriptor(CLOSED)
 
 
 def _redirect_error_line(scope: PathSpec, exc: Exception) -> bytes:

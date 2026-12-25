@@ -124,6 +124,22 @@ describe('PipeConsole', () => {
     expect(before.closedReader).toBe(false)
   })
 
+  it('sends a stream from outside past the pipe', async () => {
+    // A stage's own copy of its stdout stays in the pipe; a copy its shell was
+    // handed from around the pipeline (`3>&1` there) goes on past it.
+    const around = new JobConsole()
+    const shell = Symbol('shell')
+    const outside = { console: around, owners: new Set([shell]) }
+    const pipe = new PipeConsole(false, undefined, null, undefined, false, outside)
+    await pipe.emitTo({ owner: shell, channel: Channel.STDOUT }, enc('past\n'))
+    await pipe.emitTo({ owner: Symbol('stage'), channel: Channel.STDOUT }, enc('in\n'))
+    pipe.end()
+    const read: string[] = []
+    for await (const chunk of pipe.stream()) read.push(dec(chunk))
+    expect(read).toEqual(['in\n'])
+    expect(dec(await around.snapshot(Channel.STDOUT))).toBe('past\n')
+  })
+
   it('counts the stderr it keeps against the memory budget', async () => {
     const pipe = new PipeConsole()
     await expect(

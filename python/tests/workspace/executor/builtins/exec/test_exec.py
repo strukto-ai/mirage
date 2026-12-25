@@ -27,12 +27,22 @@ import pytest
 
 from mirage.io import IOResult
 from mirage.io.types import materialize
-from mirage.shell.console import JobConsole
+from mirage.shell.console import Channel, JobConsole, JobOutput
+from mirage.shell.descriptors import Descriptor, FileDescription, Recorder
 from mirage.shell.errors import ExitSignal
-from mirage.types import MountMode
+from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.executor.builtins.exec import handle_exec_command
+from mirage.workspace.executor.builtins.exec import (
+    handle_exec_command,
+    land_late,
+)
+from mirage.workspace.executor.statement import (
+    StatementRecorder,
+    land,
+    record_jobs,
+    statement_output,
+)
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import SessionState
 
@@ -655,6 +665,300 @@ async def test_exec_gives_the_shell_what_the_redirect_opened(
     try:
         await ws.shell("cd /data")
         io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+async def _no_dispatch(*_args, **_kwargs):
+    raise AssertionError("dispatch should not have been called")
+
+
+@pytest.mark.asyncio
+async def test_statements_without_late_output_leave_no_job_writes_queued():
+    session = SessionState(session_id="t")
+    jobs = session.tty.jobs
+    merged = IOResult()
+    for _ in range(32):
+        recorder = StatementRecorder(session, None, None, _no_dispatch)
+        leave = record_jobs(session, recorder)
+        await land_late(recorder, leave, [], merged)
+    assert jobs.recorder is None
+    assert jobs._turns == 0
+
+
+@pytest.mark.asyncio
+async def test_a_job_writing_before_its_statement_lands_follows_it():
+    # A job that writes after the statement's output was taken but before
+    # it landed lands after it; one that writes once the recording ended
+    # goes straight on to the shell.
+    session = SessionState(session_id="t")
+    shell = Recorder()
+    session.job_output = jobs = JobOutput(shell)
+    recorder = StatementRecorder(session, None, None, _no_dispatch)
+    leave = record_jobs(session, recorder)
+    await jobs.emit(Channel.STDOUT, b"statement\n")
+    written = await statement_output(recorder, None, IOResult())
+    await jobs.emit(Channel.STDOUT, b"late\n")
+    landed: list = []
+    merged = await land(written, None, landed, IOResult())
+    await land_late(recorder, leave, landed, merged)
+    await jobs.emit(Channel.STDOUT, b"after\n")
+    assert landed == [b"statement\n", b"late\n"]
+    assert [data for _, data in await shell.take()] == [b"after\n"]
+
+
+@pytest.mark.asyncio
+async def test_a_job_writing_once_its_statement_stopped_recording_waits():
+    # What a job writes once the recording ended waits until what waited
+    # for the file an exec moved stdout to is there, so it cannot
+    # overtake it.
+    events: list[tuple[str, bytes]] = []
+
+    async def dispatch(op, _path, data=b"", **_kwargs):
+        if op == "stat":
+            raise FileNotFoundError
+        written = await materialize(data)
+        await asyncio.sleep(0)
+        events.append(("file", written))
+
+    class Shell(JobConsole):
+        async def emit(self, channel, data):
+            events.append(("shell", data))
+
+    session = SessionState(session_id="t")
+    session.job_output = jobs = JobOutput(Shell())
+    file = FileDescription(PathSpec.from_str_path("/data/f"), append=True)
+    session.exec_stdout = "/data/f"
+    session.descriptors[1] = Descriptor("/data/f", file=file)
+    recorder = StatementRecorder(session, Shell(), None, dispatch)
+    leave = record_jobs(session, recorder)
+    await jobs.emit(Channel.STDOUT, b"a\n")
+    await jobs.emit(Channel.STDOUT, b"b\n")
+    landing = asyncio.ensure_future(land_late(recorder, leave, [], IOResult()))
+    await asyncio.sleep(0)
+    await jobs.emit(Channel.STDOUT, b"c\n")
+    await landing
+    assert events == [("file", b"a\nb\n"), ("shell", b"c\n")]
+
+
+EXEC_IN_CHILDREN = [
+    (
+        'exec 3>&1 > f; n=$(echo a); echo "n=$n"; ( echo b ) | tr '
+        "a-z A-Z; bash -c 'echo c' | cat; exec >&3; cat f",
+        "n=a\nB\nc\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; read r < <(echo a); mapfile -t m < <(echo "
+        "b); echo \"$r ${m[0]}\"; cat <(echo c); eval 'echo d' | cat; "
+        "exec >&3; cat f",
+        "a b\nc\nd\n",
+        "",
+        0,
+    ),
+    (
+        'exec 2>&1; x=$(ls /missing); echo "x=$x"; ls /missing | '
+        "cat > /dev/null",
+        "ls: cannot access '/missing': No such file or "
+        "directory\nx=\nls: cannot access '/missing': No such file or "
+        "directory\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&2 2> f; x=$(ls /missing); ( ls /missing2 ) | cat; "
+        "exec 2>&3; cat f",
+        "ls: cannot access '/missing': No such file or "
+        "directory\nls: cannot access '/missing2': No such file or "
+        "directory\n",
+        "",
+        0,
+    ),
+    (
+        "{ exec > f; echo a; ls /missing; } 2>&1 | sed 's/^/P:/'; cat f",
+        "P:ls: cannot access '/missing': No such file or directory\na\n",
+        "",
+        0,
+    ),
+    (
+        "f() { exec > f; echo a; }; f | sed 's/^/P:/'; cat f",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "while true; do exec > f; echo a; break; done | sed 's/^/P:/'; cat f",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "{ exec 3>&1 > f; echo a; echo b >&3; exec >&3 3>&-; echo "
+        "c; } | sed 's/^/P:/'; cat f",
+        "P:b\nP:c\na\n",
+        "",
+        0,
+    ),
+    (
+        "{ exec >&2; echo a; } | sed 's/^/P:/'",
+        "",
+        "a\n",
+        0,
+    ),
+    (
+        "( trap 'echo bye' EXIT; exec > f; echo a ) | sed 's/^/P:/'; cat f",
+        "a\nbye\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; { echo a; ( echo b ); echo c | cat; echo d; "
+        "}; exec >&3; cat f",
+        "a\nb\nc\nd\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f 4>&1; { echo a; echo b >&4; echo c; }; exec >&3; cat f",
+        "a\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "for i in 1 2 3; do exec > f; echo $i; done; cat f >&2",
+        "",
+        "3\n",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; { echo a >&2; echo b; } 2>&1; exec >&3; cat f",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "{ exec > f; echo a >&2; echo b; } 2>&1; cat f >&2",
+        "a\n",
+        "b\n",
+        0,
+    ),
+    (
+        "{ exec > g; echo a; echo b >&2; } > f 2>&1; cat f; echo -; cat g",
+        "b\n-\na\n",
+        "",
+        0,
+    ),
+    (
+        "exec 5>&1 > f; { exec >&5; echo a; } 2> g; echo b; cat f",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "exec 5>&1 > f; ( exec >&5; echo a; ( echo b ); echo c | "
+        "cat ); echo d; exec >&5; cat f",
+        "a\nb\nc\nd\n",
+        "",
+        0,
+    ),
+    (
+        "exec 5>&1 > f; { { exec >&5; echo a; } 2> g; echo b; } 2> "
+        "h; echo c; cat f",
+        "a\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "exec 5>&1 > f; { exec >&5; echo a; exec > g; echo b; } 2> "
+        "h; echo c; exec >&5; cat f; echo -; cat g",
+        "a\n-\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "( exec 2> f; echo ${unset?no value} ); cat f",
+        "bash: line 1: unset: no value\n",
+        "",
+        0,
+    ),
+    (
+        "( exec > f; { echo a; exit 3; } ); echo $?; cat f",
+        "3\na\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&2 2> f; { exec 2> g < /missing; } 2> h; echo a "
+        ">&2; exec 2>&3; cat f; echo -; cat g; echo -; cat h",
+        "a\n-\nbash: line 1: /missing: No such file or directory\n-\n",
+        "",
+        0,
+    ),
+    (
+        "{ exec 3>&1; echo a >&3; } 1>&-; echo b",
+        "b\n",
+        "bash: line 1: 1: Bad file descriptor\nbash: line 1: 3: Bad "
+        "file descriptor\n",
+        0,
+    ),
+    (
+        "bash -c 'exec 3>&1 > f; echo a; echo b >&3' | sed 's/^/P:/'; cat f",
+        "P:b\na\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'exec 3>&1 > f\\necho a\\necho b >&3\\n' > s; { . ./s; "
+        "echo c; } | sed 's/^/P:/'; cat f",
+        "P:b\na\nc\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; { echo a; eval 'echo b; echo c >&2' 2>&1; echo d; }; "
+        "exec >&3; cat f",
+        "a\nb\nc\nd\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; for i in 1 2; do echo $i; eval 'echo x$i'; done; "
+        "exec >&3; cat f",
+        "1\nx1\n2\nx2\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; trap 'echo e' ERR; { echo a; false; echo b; }; "
+        "exec >&3; cat f",
+        "a\ne\nb\n",
+        "",
+        0,
+    ),
+]
+
+
+# What an `exec` moves stays with the shell that runs it: a child's own
+# pipe or capture, a stage, a redirected group and its copies.
+# Outputs from bash 5.2 (debian:stable-slim).
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), EXEC_IN_CHILDREN
+)
+async def test_exec_moves_only_the_shell_that_runs_it(
+    line, stdout, stderr, status
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        async with asyncio.timeout(10):
+            io = await ws.shell(line)
         assert (
             await io.stdout_str(),
             await io.stderr_str(),

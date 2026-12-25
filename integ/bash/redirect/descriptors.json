@@ -2063,6 +2063,76 @@
         "stdout": "hi\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "a_stage_writes_a_copied_stream_past_its_pipe",
+      "seq": 1380045,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "{ echo group >&3 | sed 's/^/P:/'; } 3>&1; ( echo subshell >&3 | sed 's/^/P:/' ) 3>&1; f() { echo function >&3 | sed 's/^/P:/'; }; f 3>&1; ( exec 3>&1; echo exec >&3 | sed 's/^/P:/' ); { echo stderr >&3 | sed 's/^/P:/'; } 3>&2; { { echo copy >&4 | sed 's/^/P:/'; } 4>&3; } 3>&1; { echo x | cat <(echo substitution >&3) | sed 's/^/P:/'; } 3>&1; { v=$(echo captured >&3); echo \"v=$v\"; } 3>&1; { echo xargs | xargs -I{} sh -c 'echo {} >&3' | sed 's/^/P:/'; } 3>&1; { timeout 5 sh -c 'echo timeout >&3' | sed 's/^/P:/'; } 3>&1; { find . . . -maxdepth 0 -exec sh -c 'echo found >&3; echo out' \\; | true; } 3>&1 2>/dev/null; { echo closed >&3 | sed 's/^/P:/'; } 3>&-; { { echo piped >&3; } 3>&1 | sed 's/^/P:/'; } 3>&2; { ls /missing; echo out; } 3>&1 1>&2 2>&3 3>&- | sed 's/^/ERR:/'",
+      "expect": {
+        "exit": 0,
+        "stdout": "group\nsubshell\nfunction\nexec\ncopy\nsubstitution\ncaptured\nv=\nxargs\ntimeout\nfound\nfound\nfound\nP:piped\nERR:ls: cannot access '/missing': No such file or directory\n",
+        "stderr": "stderr\nbash: line 1: 3: Bad file descriptor\nout\n"
+      }
+    },
+    {
+      "id": "a_capture_waits_for_a_job_only_through_its_own_stream",
+      "seq": 1380046,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( exec 3>&1; x=$( { sleep 0.4; echo late >&3; } >/dev/null & ); echo \"x=$x\"; sleep 0.6; { { sleep 0.4; echo late >&3; } >/dev/null & } | cat; echo piped; sleep 0.6; x=$( { { { sleep 0.2; echo in >&3; } >/dev/null & } | cat; } 3>&1 ); echo \"x=$x\" )",
+      "expect": {
+        "exit": 0,
+        "stdout": "x=\nlate\npiped\nlate\nx=in\n",
+        "stderr": ""
+      }
     }
   ]
 }

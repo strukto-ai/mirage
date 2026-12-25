@@ -62,7 +62,7 @@ from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.console.job_console import JobConsole
 from mirage.shell.console.pipe import PipeConsole
-from mirage.shell.console.types import Channel
+from mirage.shell.console.types import Channel, OwnedStream
 from mirage.shell.constants import (
     CANNOT_EXECUTE_STATUS,
     NOT_FOUND_STATUS,
@@ -89,6 +89,7 @@ from mirage.workspace.executor.builtins.shared import (
 )
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.fork import fork_command
+from mirage.workspace.executor.statement import outside_of
 from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.lookup.lookup import execs, shell_program
 from mirage.workspace.lookup.search import exec_failure, executable, stat_by
@@ -1034,6 +1035,9 @@ class _ChildConsole(JobConsole):
             self.refused = self.refused or channel != Channel.STDOUT
             raise
 
+    async def emit_to(self, stream: OwnedStream, data: bytes) -> None:
+        await self._out.emit_to(stream, data)
+
     def pipe_for(self, channel: Channel) -> BytePipe | None:
         return self._out.pipe_for(channel)
 
@@ -1544,6 +1548,8 @@ async def handle_xargs(
     merged.output = state = OutputState()
     node = ExecutionNode(command="xargs")
 
+    outside = outside_of(context.session, statement)
+
     async def said(data: bytes) -> None:
         merged.add_stderr(data)
 
@@ -1556,6 +1562,7 @@ async def handle_xargs(
         out = PipeConsole(
             errors=Relay(said, said) if statement is None else statement,
             ordered=True,
+            outside=outside,
         )
 
         async def drive() -> tuple[int | None, bool]:

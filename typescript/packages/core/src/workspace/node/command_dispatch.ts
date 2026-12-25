@@ -86,6 +86,7 @@ import type { CLIInstall } from '../tools/types.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { aliasCommandText, aliasMark, expandingAliases } from '../executor/builtins/alias/index.ts'
 import { divertedFile } from '../executor/builtins/exec/index.ts'
+import { outsideOf } from '../executor/statement.ts'
 import { flagHelp } from '../executor/builtins/help/index.ts'
 import {
   acceptsLine,
@@ -1063,6 +1064,7 @@ async function runArgv(
               chunks.push(chunk)
               return output.emit(Channel.STDERR, chunk)
             },
+            outsideOf(session, output),
           )
         }
         return await runResolved(

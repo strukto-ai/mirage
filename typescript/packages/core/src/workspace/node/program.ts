@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { PipeClosed } from '../../io/errors.ts'
-import type { BytePipe } from '../../io/pipe.ts'
 import { currentCaller, type RedirectResult, bindCaller } from '../../context/session_context.ts'
 import { isFsError } from '../../errors/fs.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
@@ -22,8 +21,7 @@ import { activeRecords } from '../../observe/context.ts'
 import { type ByteSource, IOResult, materialize } from '../../io/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
-import { Channel, type JobConsole } from '../../shell/console/index.ts'
-import { Recorder, type StreamOwner } from '../../shell/descriptors.ts'
+import { Channel, type JobConsole, type StreamOwner } from '../../shell/console/index.ts'
 import { SIGPIPE_STATUS } from '../../shell/constants.ts'
 import { DiscardSignal, ExitSignal } from '../../shell/errors.ts'
 import { getText, isBackgrounded, sameLine, sourceRow } from '../../shell/helpers.ts'
@@ -35,7 +33,7 @@ import { concat } from '../../utils/bytes.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { expandingAliases } from '../executor/builtins/alias/alias.ts'
-import { divertStatement, divertedFile } from '../executor/builtins/exec/index.ts'
+import { divertStatement, divertedFile, landLate } from '../executor/builtins/exec/index.ts'
 import type { ExecuteNodeFn } from '../executor/command/types.ts'
 import type { ExecuteNodeDeps } from '../executor/deps.ts'
 import { carried, isUnwinding, LoopSignal, quickLine, type Unwinding } from '../executor/control.ts'
@@ -46,11 +44,11 @@ import {
   failedRead,
   fd0Binding,
   land,
-  landLate,
   recording,
   recordJobs,
   recordStatus,
   statementOutput,
+  StatementRecorder,
   statementStdin,
 } from '../executor/statement.ts'
 import { errTrapArmed, runErrTrap, runExitTrap, runSignalTraps } from '../executor/traps.ts'
@@ -64,34 +62,6 @@ import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.node.program')
 
-/** Forward ordinary output while retaining chunks needing descriptor routing. */
-export class StatementRecorder extends Recorder {
-  constructor(
-    private readonly session: SessionState,
-    private readonly sink: JobConsole | null,
-  ) {
-    super()
-  }
-
-  private forward(): JobConsole | null {
-    return this.chunks.length === 0 &&
-      this.session.execStdout === null &&
-      this.session.execStderr === null
-      ? this.sink
-      : null
-  }
-
-  override pipeFor(channel: Channel): BytePipe | null {
-    return this.forward()?.pipeFor(channel) ?? null
-  }
-
-  override async emit(channel: Channel, data: Uint8Array): Promise<void> {
-    const sink = this.forward()
-    if (sink !== null) await sink.emit(channel, data)
-    else await super.emit(channel, data)
-  }
-}
-
 /**
  * Launch a job as the statement it is: what jobs write meanwhile, the job
  * itself as it runs first (`handleBackground`) included, goes into a recorder
@@ -99,19 +69,16 @@ export class StatementRecorder extends Recorder {
  * any statement's does (`recordJobs`), behind what they wrote before it. A
  * closed pipe ends the job that wrote to it, so the shell goes on. A shell that
  * cannot fork the job gives the signal that ends it in place of the launch's
- * result.
+ * result. `recorder` is the launch's.
  */
 export async function recordedLaunch(
-  session: SessionState,
-  sink: JobConsole | null,
-  own: StreamOwner | null,
+  recorder: StatementRecorder,
   allStdout: (ByteSource | null)[],
   mergedIo: IOResult,
   launch: () => Promise<RedirectResult>,
 ): Promise<[RedirectResult | ExitSignal, IOResult]> {
-  const recorder = new StatementRecorder(session, sink)
-  recorder.outputFile = divertedFile(session, sink)
-  const leave = recordJobs(session, recorder)
+  recorder.outputFile = divertedFile(recorder.session, recorder.sink)
+  const leave = recordJobs(recorder.session, recorder)
   try {
     const launched = await launch().catch((err: unknown) => {
       if (err instanceof ExitSignal) return err
@@ -119,7 +86,7 @@ export async function recordedLaunch(
     })
     let landed = mergedIo
     try {
-      landed = await landLate(recorder, leave, own, sink, allStdout, mergedIo)
+      landed = await landLate(recorder, leave, allStdout, mergedIo)
     } catch (err) {
       if (!(err instanceof PipeClosed)) throw err
       logger.debug?.('job: its output found a closed pipe')
@@ -311,7 +278,7 @@ async function runProgram(
     !(await commandsHeld(session, deps.registry, context.frame.routing))
   ) {
     let ended = first
-    const recorder = new StatementRecorder(session, sink)
+    const recorder = new StatementRecorder(session, sink, own, dispatch)
     recorder.outputFile = divertedFile(session, sink)
     const leave = recordJobs(session, recorder)
     try {
@@ -327,9 +294,8 @@ async function runProgram(
         ran.push(walked)
         if (rest === null) recordStatus(session, io.exitCode, true)
         const written = await divertStatement(
-          dispatch,
-          session,
-          await statementOutput(recorder, stdout, io, own, sink),
+          recorder,
+          await statementOutput(recorder, stdout, io),
           io,
           first,
           '',
@@ -337,7 +303,7 @@ async function runProgram(
         mergedIo = await land(written, sink, allStdout, mergedIo)
         mergedIo = await mergedIo.merge(io)
       }
-      mergedIo = await landLate(recorder, leave, own, sink, allStdout, mergedIo)
+      mergedIo = await landLate(recorder, leave, allStdout, mergedIo)
       if (rest !== 0) {
         mergedIo = await land(
           await runSignalTraps(
@@ -355,12 +321,18 @@ async function runProgram(
     } catch (err) {
       if (!isUnwinding(err)) throw err
       mergedIo = await land(
-        await statementOutput(recorder, null, new IOResult(), own, sink),
+        await divertStatement(
+          recorder,
+          await statementOutput(recorder, null, new IOResult()),
+          new IOResult(),
+          ended,
+          '',
+        ),
         sink,
         allStdout,
         mergedIo,
       )
-      mergedIo = await landLate(recorder, leave, own, sink, allStdout, mergedIo)
+      mergedIo = await landLate(recorder, leave, allStdout, mergedIo)
       let resumes: boolean
       ;[resumes, mergedIo, lastExec] = await unwound(
         err,
@@ -368,7 +340,7 @@ async function runProgram(
         context,
         stdin,
         callStack,
-        sink,
+        recorder,
         inline,
         executeFn,
         allStdout,
@@ -417,18 +389,23 @@ async function runProgram(
 
     lastRow = endRow
     if (!reread && isBackgrounded(child)) {
-      const [launched, landed] = await recordedLaunch(session, sink, own, allStdout, mergedIo, () =>
-        handleBackground(
-          recurse,
-          child,
-          null,
-          context,
-          jobTable,
-          stdin,
-          callStack,
-          handed,
-          decisions,
-        ),
+      const [launched, landed] = await recordedLaunch(
+        new StatementRecorder(session, sink, own, dispatch),
+        allStdout,
+        mergedIo,
+        () =>
+          handleBackground(
+            recurse,
+            child,
+            null,
+            context,
+            jobTable,
+            dispatch,
+            stdin,
+            callStack,
+            handed,
+            decisions,
+          ),
       )
       mergedIo = landed
       if (launched instanceof ExitSignal) {
@@ -462,9 +439,9 @@ async function runProgram(
     const at = i
     i += 1
     const armed = errTrapArmed(session)
-    // Ordinary output progresses while the statement runs. Descriptor
-    // copies and exec diversions retain their order for routing below.
-    const recorder = new StatementRecorder(session, sink)
+    // What stays with the shell goes on as the statement runs; what an exec
+    // moved to a file waits, in order, for the routing below.
+    const recorder = new StatementRecorder(session, sink, own, dispatch)
     recorder.outputFile = divertedFile(session, sink)
     const leave = recordJobs(session, recorder)
     let io: IOResult
@@ -493,9 +470,8 @@ async function runProgram(
       // statement after the `exec` diverts here, so nothing bubbles to the
       // terminal and stderr lands in its own target.
       const written = await divertStatement(
-        dispatch,
-        session,
-        await statementOutput(recorder, stdout, io, own, sink),
+        recorder,
+        await statementOutput(recorder, stdout, io),
         io,
         child,
         lastExec.command ?? '',
@@ -517,7 +493,7 @@ async function runProgram(
         allStdout,
         mergedIo,
       )
-      mergedIo = await landLate(recorder, leave, own, sink, allStdout, mergedIo)
+      mergedIo = await landLate(recorder, leave, allStdout, mergedIo)
       mergedIo = await land(
         await runSignalTraps(
           executeFn,
@@ -535,12 +511,18 @@ async function runProgram(
       // What it wrote before it left; the ERR action answering it left
       // after that was landed.
       mergedIo = await land(
-        await statementOutput(recorder, null, new IOResult(), own, sink),
+        await divertStatement(
+          recorder,
+          await statementOutput(recorder, null, new IOResult()),
+          new IOResult(),
+          child,
+          '',
+        ),
         sink,
         allStdout,
         mergedIo,
       )
-      mergedIo = await landLate(recorder, leave, own, sink, allStdout, mergedIo)
+      mergedIo = await landLate(recorder, leave, allStdout, mergedIo)
       let resumes: boolean
       ;[resumes, mergedIo, lastExec] = await unwound(
         err,
@@ -548,7 +530,7 @@ async function runProgram(
         context,
         stdin,
         callStack,
-        sink,
+        recorder,
         inline,
         executeFn,
         allStdout,
@@ -623,7 +605,8 @@ function nextLine(node: TSNodeLike, children: readonly TSNodeLike[], i: number):
  * that answered it. bash's DISCARD resumes the loop at the next line with
  * `$?` at 1. An inline program carries anything else on into
  * its caller, after what it wrote; any other program ends its shell there:
- * `exit`, or an error bash treats as one. Mirrors Python's _unwound.
+ * `exit`, or an error bash treats as one. `recorder` is where the statement
+ * wrote. Mirrors Python's _unwound.
  */
 async function unwound(
   err: Unwinding,
@@ -631,19 +614,25 @@ async function unwound(
   context: EvaluationContext,
   stdin: ByteSource | null,
   callStack: CallStack | null,
-  sink: JobConsole | null,
+  recorder: StatementRecorder,
   inline: boolean,
   executeFn: ExecuteFn | null,
   allStdout: (ByteSource | null)[],
   mergedIo: IOResult,
 ): Promise<[boolean, IOResult, ExecutionNode]> {
   const session = context.session
+  const { sink } = recorder
   if (
     err instanceof DiscardSignal &&
     callStack?.subshell !== true &&
     session.shellOptions.errexit !== true
   ) {
-    mergedIo = await land(asWritten(err.stdout, err.stderr), sink, allStdout, mergedIo)
+    mergedIo = await land(
+      await divertStatement(recorder, asWritten(err.stdout, err.stderr), new IOResult(), child, ''),
+      sink,
+      allStdout,
+      mergedIo,
+    )
     mergedIo.exitCode = err.exitCode
     recordStatus(session, err.exitCode)
     return [
@@ -670,7 +659,12 @@ async function unwound(
   // meets a closed pipe ends the shell with SIGPIPE, which runs the EXIT
   // action before it dies of it.
   try {
-    mergedIo = await land(asWritten(err.stdout, stderr), sink, allStdout, mergedIo)
+    mergedIo = await land(
+      await divertStatement(recorder, asWritten(err.stdout, stderr), new IOResult(), child, ''),
+      sink,
+      allStdout,
+      mergedIo,
+    )
   } catch (landing) {
     if (!(landing instanceof PipeClosed)) throw landing
     await exitShell(executeFn, context, SIGPIPE_STATUS, stdin, callStack, sink, allStdout, mergedIo)

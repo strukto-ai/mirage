@@ -45,10 +45,8 @@ OPEN_FOR_READ_WRITE = "<>"
 # unit when a later redirect on the line fails.
 EXEC_STREAM_FIELDS = (
     "exec_stdout",
-    "exec_stdout_append",
     "exec_stdout_input",
     "exec_stderr",
-    "exec_stderr_append",
     "exec_stderr_input",
     "exec_stdin",
     "exec_stdin_unreadable",
@@ -61,12 +59,10 @@ EXEC_STREAM_FIELDS = (
 EXEC_STREAM_UNBOUND: dict[int, dict[str, bool | None]] = {
     1: {
         "exec_stdout": None,
-        "exec_stdout_append": False,
         "exec_stdout_input": None,
     },
     2: {
         "exec_stderr": None,
-        "exec_stderr_append": False,
         "exec_stderr_input": None,
     },
 }

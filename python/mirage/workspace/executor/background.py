@@ -40,7 +40,7 @@ from mirage.execution.job.constants import (
     ENDING_SIGNALS,
     STOP_WAIT_SECONDS,
 )
-from mirage.execution.job.waits import Hold
+from mirage.execution.job.waits import Held, Hold
 from mirage.execution.line.handle import LineHandle
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.table import ProcessTable
@@ -56,6 +56,7 @@ from mirage.machine.constants import RUN_START_WAIT_SECONDS
 from mirage.policy.builtin.output_cap import LINE_NAME
 from mirage.policy.decisions import Decisions, is_pending
 from mirage.policy.types import HandOff
+from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import (
@@ -68,9 +69,9 @@ from mirage.shell.console import (
 from mirage.shell.console.utils import interleaved
 from mirage.shell.constants import (
     FD_BOTH,
-    FD_CLOSE,
     FORK_FAILED,
     FORK_FAILED_STATUS,
+    OUTPUT_FDS,
     SHELL_IGNORED_SIGNALS,
     SIGTERM,
     TIMEOUT_STATUS,
@@ -102,12 +103,6 @@ from mirage.types import PathSpec, PolicyDecision
 from mirage.workspace.evaluation import EvaluationContext, child_context
 from mirage.workspace.executor.builtins.exec import (
     ForkRoute,
-    descriptor_name,
-)
-from mirage.workspace.executor.builtins.exec.constants import (
-    CLOSED,
-    TO_STDERR,
-    TO_STDOUT,
 )
 from mirage.workspace.executor.builtins.jobspec import session_of
 from mirage.workspace.executor.statement import (
@@ -341,66 +336,61 @@ async def _send_stderr(sink: JobConsole, io: IOResult) -> None:
 
 def job_streams(
     node: TSNodeLike, session: SessionState
-) -> dict[int, tuple[str, Channel | OwnedStream]]:
-    """The streams a job started from ``node`` writes, by descriptor, as
-    its shell hands them on, each with what its descriptor names
-    (``descriptor_name``): its stdout and stderr where an ``exec`` left
-    them (``exec 2>&1`` crosses stderr over) and the copies the shell
-    holds (``3>&1``), after the job's own redirects (``sleep 9 >/dev/null
-    &``), a copy naming what it copies. A stream sent to a file or closed
-    is gone.
+) -> dict[int, tuple[Held, Channel | OwnedStream]]:
+    """The streams a job started from ``node`` writes, by descriptor, each
+    as the job has it and as its shell hands it on: its stdout and stderr
+    where an ``exec`` left them (``exec 2>&1`` crosses stderr over) and
+    the copies the shell holds (``3>&1``), after the job's own redirects
+    (``sleep 9 >/dev/null &``). A stream sent to a file or closed is gone.
 
     Args:
         node (TSNodeLike): the backgrounded command.
         session (SessionState): the shell that starts it.
     """
-    terminal = {TO_STDOUT: Channel.STDOUT, TO_STDERR: Channel.STDERR}
-    fds: dict[int, tuple[str, Channel | OwnedStream | None]] = {}
-    for fd in (1, 2):
-        name = descriptor_name(session, fd)
-        fds[fd] = (name, terminal.get(name))
+    fds: dict[int, tuple[Held, Channel | OwnedStream]] = {}
+    for channel, fd in OUTPUT_FDS.items():
+        moved = session.moved(fd)
+        if moved is None:
+            fds[fd] = ((None, channel), channel)
+        elif moved.stream is not None:
+            fds[fd] = ((None, channel), moved.stream)
     for fd, descriptor in session.descriptors.items():
-        if fd > 2:
-            fds[fd] = (descriptor.identity, descriptor.stream)
+        stream = descriptor.stream
+        if fd > 2 and stream is not None:
+            origin = stream.origin or stream
+            fds[fd] = ((origin.owner, origin.channel), stream)
     if node_kind(node) == NodeKind.REDIRECT:
         for r in get_redirects(node)[1]:
-            if r.target == FD_CLOSE:
-                fds.pop(r.fd, None)
-            elif isinstance(r.target, int):
-                fds[r.fd] = fds.get(r.target, (CLOSED, None))
-            else:
-                for fd in (1, 2) if r.fd == FD_BOTH else (r.fd,):
-                    fds[fd] = (CLOSED, None)
-    return {
-        fd: (name, stream)
-        for fd, (name, stream) in fds.items()
-        if stream is not None
-    }
+            copied = fds.get(r.target) if isinstance(r.target, int) else None
+            for fd in (1, 2) if r.fd == FD_BOTH else (r.fd,):
+                fds.pop(fd, None)
+                if copied is not None:
+                    fds[fd] = copied
+    return fds
 
 
 def capture_hold(
     waits: JobWaits,
     start: JobConsole,
-    streams: dict[int, tuple[str, Channel | OwnedStream]],
+    streams: dict[int, tuple[Held, Channel | OwnedStream]],
     ended: Callable[[], Awaitable[None]],
-) -> Hold | None:
-    """Count a child in the capture one of its streams leads into, held
-    by what those descriptors named as it started; None when none leads
-    there.
+) -> list[Hold]:
+    """Count a child in each capture one of its streams leads into, held
+    by those streams.
 
     Args:
-        waits (JobWaits): the capture's waits.
+        waits (JobWaits): the waits of the innermost capture around it.
         start (JobConsole): where the child writes.
-        streams (dict[int, tuple[str, Channel | OwnedStream]]): what it
-            writes, by descriptor, with what each names (``job_streams``).
+        streams (dict[int, tuple[Held, Channel | OwnedStream]]): what it
+            writes, by descriptor (``job_streams``).
         ended (Callable[[], Awaitable[None]]): returns once it has ended.
     """
-    named = frozenset(
-        name
-        for name, stream in streams.values()
-        if waits.reaches(start, {stream})
-    )
-    return waits.add(ended, named) if named else None
+    held: dict[JobWaits, set[Held]] = {}
+    for own, stream in streams.values():
+        into = waits.reached(start, stream)
+        if into is not None:
+            held.setdefault(into, set()).add(own)
+    return [into.add(ended, streams) for into, streams in held.items()]
 
 
 def one_program(left: TSNodeLike, session: SessionState) -> bool:
@@ -835,6 +825,7 @@ async def handle_background(
     right: TSNodeLike | None,
     context: EvaluationContext,
     job_table: JobTable,
+    dispatch: DispatchFn,
     stdin: ByteSource | None = None,
     call_stack: CallStack | None = None,
     handed: HandOff | None = None,
@@ -888,7 +879,9 @@ async def handle_background(
         else left
     )
     start_job_traps(bg_session, not simple_command(body))
-    output = ForkRoute(session.job_output or session.tty.jobs, session)
+    output = ForkRoute(
+        session.job_output or session.tty.jobs, session, dispatch
+    )
     # A job is a shell of its own: what jobs it starts write into the
     # statement it runs, then where it writes.
     bg_session.job_output = JobOutput(output)
@@ -1127,19 +1120,13 @@ async def handle_background(
     ):
         await job.process.stages[-1].placed(RUN_START_WAIT_SECONDS)
     session.last_bg_job_id = job.last_pid
-    waits = session.job_waits
-    hold = (
-        None
-        if waits is None
-        else capture_hold(
-            waits,
+    if session.job_waits is not None:
+        bg_session.holds += capture_hold(
+            session.job_waits,
             output,
             job_streams(left, session),
             job.console.wait_finished,
         )
-    )
-    if hold is not None:
-        bg_session.holds.append(hold)
     # The job runs first, up to its first wait, as a forked child runs
     # before its shell goes on: what it writes on the way is there for
     # what the line runs next, a subshell, a substitution or the next line.
@@ -1180,6 +1167,7 @@ async def run_statement(
     bound: tuple[SharedInput | None, UnreadableInput | None],
     call_stack: CallStack | None,
     job_table: JobTable | None,
+    dispatch: DispatchFn,
     handed: HandOff | None = None,
     decisions: Decisions | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
@@ -1205,6 +1193,7 @@ async def run_statement(
         job_table (JobTable | None): where the job lives. None means
             the caller wired no job plane, which is a programming
             error once a ``&`` shows up, not a reason to run inline.
+        dispatch (DispatchFn): op dispatcher, for a job's output.
         handed (HandOff | None): approval claims inherited by a job.
         decisions (Decisions | None): the decisions that hold those claims.
     """
@@ -1223,6 +1212,7 @@ async def run_statement(
         None,
         context,
         job_table,
+        dispatch,
         stdin,
         call_stack,
         handed,

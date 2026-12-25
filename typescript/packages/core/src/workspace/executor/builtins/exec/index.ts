@@ -14,11 +14,13 @@
 
 export { CLOSED } from './constants.ts'
 export {
-  descriptorName,
   divertStatement,
   divertedFile,
   handleExecCommand,
+  heldStream,
   installExecRedirects,
   ForkRoute,
-  routeRebound,
+  landLate,
+  ownOutput,
+  writeMoved,
 } from './exec.ts'

@@ -968,7 +968,115 @@ describe('a statement ending in &', () => {
         [null, null],
         null,
         null,
+        () => Promise.reject(new Error('nothing is written')),
       ),
     ).toThrow(/job table/)
   })
+})
+
+// Outputs from bash 5.2 (debian:stable-slim); mirrors python's test_a_job_writes_and_holds_the_streams_it_was_given.
+describe('a job writes and holds the streams it was given', () => {
+  it.each<[string, string, string, number]>([
+    ['exec > f; echo a & wait; echo b; cat f >&2', '', 'a\nb\n', 0],
+    [
+      '{ until [ -e go ]; do sleep .01; done; echo a; } & exec 3>&1 > f; touch go; wait; echo b; exec >&3; cat f',
+      'a\nb\n',
+      '',
+      0,
+    ],
+    ['{ exec > g; echo a & wait; } > f; cat f; echo -; cat g', '-\na\n', '', 0],
+    ['{ echo a & exec > g; wait; echo b; } > f; cat f; echo -; cat g', 'a\n-\nb\n', '', 0],
+    ['exec 5>&1 > f; { exec >&5; echo a & wait; } 2> g; echo b; exec >&5; cat f', 'a\nb\n', '', 0],
+    [
+      'exec 5>&1 > f; { { echo a & wait; } 2> g; exec >&5; echo b & wait; } 2> h; echo c; cat f',
+      'b\nc\na\n',
+      '',
+      0,
+    ],
+    [
+      "{ exec > f; { echo a >&2 & wait; } 2>&1; echo b & wait; } | sed 's/^/P:/'; cat f",
+      'a\nb\n',
+      '',
+      0,
+    ],
+    [
+      '{ { until [ -e go ]; do sleep .01; done; echo a >&2; } & } 2>&1; exec 3>&1 > f; touch go; wait; exec >&3; cat f',
+      'a\n',
+      '',
+      0,
+    ],
+    [
+      "exec 3>&1 > f; echo a > >(sed 's/^/S:/'; touch done); until [ -e done ]; do sleep .01; done; exec >&3; cat f",
+      'S:a\n',
+      '',
+      0,
+    ],
+    [
+      "exec 5>&1 > f; { exec >&5; echo a > >(sed 's/^/S:/'; touch done); until [ -e done ]; do sleep .01; done; } 2> g; cat f",
+      'S:a\n',
+      '',
+      0,
+    ],
+    [
+      'exec 3>&2; x=$( { until [ -e go ]; do sleep .01; done; echo a >&3; touch done; } > /dev/null & ); echo "x=$x"; touch go; until [ -e done ]; do sleep .01; done',
+      'x=\n',
+      'a\n',
+      0,
+    ],
+    [
+      '{ x=$( { { until [ -e go ]; do sleep .01; done; echo a >&3; touch done; } > /dev/null & } | cat ); } 3>&2; echo "x=$x"; touch go; until [ -e done ]; do sleep .01; done',
+      'x=\n',
+      'a\n',
+      0,
+    ],
+    [
+      'x=$( { { { sleep .1; echo a >&3; } > /dev/null & } | cat; } 3>&1 ); echo "x=$x"',
+      'x=a\n',
+      '',
+      0,
+    ],
+    [
+      'x=$( { { { sleep .1; echo a >&2; } > /dev/null & } | cat; } 2>&1 ); echo "x=$x"',
+      'x=a\n',
+      '',
+      0,
+    ],
+    [
+      'x=$( { { { exec 3>&-; until [ -e go ]; do sleep .01; done; } > /dev/null & } | cat; } 3>&1 ); echo closed; touch go',
+      'closed\n',
+      '',
+      0,
+    ],
+    [
+      'exec 3>&2; { { exec > /dev/null; until [ -e go ]; do sleep .01; done; } & } | cat; echo closed; touch go',
+      'closed\n',
+      '',
+      0,
+    ],
+    [
+      'x=$( { : <(exec 2> /dev/null; until [ -e go ]; do sleep .01; done); } 2>&1 ); echo "x=$x"; touch go',
+      'x=\n',
+      '',
+      0,
+    ],
+    [
+      'x=$( { : <(exec 2> /dev/null 3>&-; until [ -e go ]; do sleep .01; done); } 3>&1 ); echo "x=$x"; touch go',
+      'x=\n',
+      '',
+      0,
+    ],
+  ])(
+    '%s',
+    async (line, stdout, stderr, status) => {
+      const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+      try {
+        await ws.shell('cd /data')
+        const io = await ws.shell(line)
+        expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([stdout, stderr, status])
+      } finally {
+        await ws.close()
+      }
+    },
+    10_000,
+  )
 })

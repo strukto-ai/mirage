@@ -29,7 +29,13 @@ from mirage.io.types import (
     OpenedStat,
 )
 from mirage.shell.bytes import encode_text
-from mirage.shell.console import Channel, JobConsole, OwnedStream, Terminal
+from mirage.shell.console import (
+    Channel,
+    JobConsole,
+    OwnedStream,
+    StreamOwner,
+    Terminal,
+)
 from mirage.shell.constants import (
     DESCRIPTOR_FOLDER,
     DESCRIPTOR_PATHS,
@@ -265,22 +271,28 @@ def output_target(output: str | FileDescription | None) -> str | None:
     return None if output.lost else output.where.virtual
 
 
-class StreamOwner:
-    """Who a stream a level was given belongs to: a redirect level's
-    recorder, or a session, whose own line its terminal streams are."""
-
-
 @dataclass(frozen=True, eq=False)
 class Inherited:
     """The stdout or stderr a level was given rather than opened.
 
     A descriptor copied from it (``3>&1``, ``exec 3>&1``) keeps naming it
     after the level rebinds its own (``3>&1 >f``), as bash's copy keeps
-    the open file description.
+    the open file description. ``origin`` is the stream of a shell that a
+    redirect's own was as it began.
     """
 
     owner: StreamOwner
     channel: Channel
+    origin: "Inherited | None" = None
+
+
+@dataclass(frozen=True, eq=False, kw_only=True)
+class Moved(Inherited):
+    """A shell's own stdout or stderr where an ``exec`` had moved it
+    (``descriptor``) as something was written on it, wherever a later
+    ``exec`` moves it."""
+
+    descriptor: "Descriptor"
 
 
 class Recorder(JobConsole, StreamOwner):
@@ -373,19 +385,35 @@ class Recorder(JobConsole, StreamOwner):
         ]
 
 
+def beyond(
+    sink: JobConsole | None, enclosing: JobConsole | None
+) -> JobConsole | None:
+    """The console a level's writes to a stream above it go on to: its
+    sink, or the enclosing level's recorder when the level returns its
+    output as a value or writes to a terminal of its own (a line's, a
+    substitution's), which owns no stream above it.
+
+    Args:
+        sink (JobConsole | None): where the level writes.
+        enclosing (JobConsole | None): the enclosing level's recorder,
+            its caller's ``enclosing``.
+    """
+    return (
+        sink
+        if sink is not None and not isinstance(sink, Terminal)
+        else enclosing
+    )
+
+
 async def deliver(
     sink: JobConsole | None,
     stream: Inherited,
     data: ByteSource,
     enclosing: JobConsole | None,
 ) -> bool:
-    """Send bytes written to a stream another level owns toward it.
-
-    They go up through the sink, or the enclosing level's recorder when
-    the level returns its output as a value or writes to a terminal of
-    its own (a line's, a substitution's), which owns no stream above
-    it. A console that keeps no streams takes them on their channel.
-    False when there is nowhere above.
+    """Send bytes written to a stream another level owns toward it
+    (``beyond``). A console that keeps no streams takes them on their
+    channel. False when there is nowhere above.
 
     Args:
         sink (JobConsole | None): where the level writes.
@@ -394,11 +422,7 @@ async def deliver(
         enclosing (JobConsole | None): the enclosing level's recorder,
             its caller's ``enclosing``.
     """
-    target = (
-        sink
-        if sink is not None and not isinstance(sink, Terminal)
-        else enclosing
-    )
+    target = beyond(sink, enclosing)
     if target is None:
         return False
     async with aclosing(chunks(data)) as source:
@@ -414,3 +438,36 @@ class Descriptor:
     source: SharedInput | None = None
     file: FileDescription | None = None
     stream: Inherited | None = None
+
+
+@dataclass(frozen=True)
+class Shadowed:
+    """A descriptor a running redirect took over, which it puts back as it
+    ends.
+
+    Args:
+        held (Inherited | None): the stream it writes, which stays open
+            meanwhile, as bash keeps a copy; None when it writes none, or
+            the shell ends with the redirect, which keeps none.
+        moved (Descriptor | None): where an ``exec`` had moved it
+            (``SessionState.moved``).
+        given (Descriptor): what the redirect points it at.
+    """
+
+    held: Inherited | None
+    moved: Descriptor | None
+    given: Descriptor
+
+
+@dataclass(frozen=True)
+class Level:
+    """A redirect a shell runs a command under.
+
+    Args:
+        shadowed (dict[int, Shadowed]): the descriptors it took over.
+        began (dict[int, Descriptor | None]): where an ``exec`` had stdout
+            and stderr (``SessionState.moved``) as its command began.
+    """
+
+    shadowed: dict[int, Shadowed]
+    began: dict[int, Descriptor | None]

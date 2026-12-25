@@ -67,6 +67,7 @@ from mirage.shell.console import (
     Terminal,
 )
 from mirage.shell.constants import (
+    FD_STDOUT,
     FORK_FAILED,
     FORK_FAILED_STATUS,
     INTERRUPTED_STATUS,
@@ -76,12 +77,15 @@ from mirage.shell.constants import (
     SIGPIPE_STATUS,
 )
 from mirage.shell.errors import DiscardSignal, ExitSignal
-from mirage.shell.helpers import input_substitution_redirect
+from mirage.shell.helpers import (
+    get_process_sub_direction,
+    input_substitution_redirect,
+)
 from mirage.shell.literal import literal_tree
 from mirage.shell.parse.parse import syntax_refusal
 from mirage.shell.parse.scope import ParseScope
 from mirage.shell.types import NodeType as NT
-from mirage.shell.types import TSNodeLike
+from mirage.shell.types import ProcessSubDirection, TSNodeLike
 from mirage.types import PathSpec, PolicyDecision, under_ceiling
 from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import run_with_system_clock
@@ -90,10 +94,12 @@ from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.evaluation import EvaluationContext, child_context
 from mirage.workspace.executor.background import pump, start_shell
 from mirage.workspace.executor.builtins.alias import expanding_aliases
+from mirage.workspace.executor.builtins.exec import own_output
 from mirage.workspace.executor.control import Unwinding, ended
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.executor.statement import (
     StatusSnapshot,
+    outside_of,
     record_status,
     snapshot_status,
 )
@@ -387,7 +393,9 @@ async def recurse(
         finally:
             parser.release()
     child_token = None
+    outside = None
     if substitution:
+        outside = outside_of(session, None)
         context = child_context(context, records)
         context.frame.substitution = True
         session = context.session
@@ -401,6 +409,13 @@ async def recurse(
             and span is None
             and not (node.text or b"").startswith(b"`")
         )
+        # A `>( )` writes where its shell does; what else runs here writes
+        # into a pipe or a capture of its own.
+        if (
+            node is None
+            or get_process_sub_direction(node) != ProcessSubDirection.OUTPUT
+        ):
+            own_output(session, (FD_STDOUT,))
         child_token = set_current_evaluation(context, owner=ws.sessions)
     child: ProcessHandle | None = None
 
@@ -408,9 +423,12 @@ async def recurse(
         if child is not None:
             child.terminate()
 
-    capture = Capture(limit, full)
-    waits = JobWaits(capture.jobs)
-    rest = session.job_output or session.tty.jobs
+    capture = Capture(limit, full, outside)
+    waits = JobWaits(
+        capture.jobs,
+        session.job_output or session.tty.jobs,
+        session.job_waits,
+    )
     if substitution:
         session.terminal_output = False
         # bash runs a substitution without `set -e` unless
@@ -514,7 +532,7 @@ async def recurse(
             )
             code = await process.reap()
             io = done[0] if done else IOResult(exit_code=code)
-            await waits.join(rest)
+            await waits.join()
             out, err = _captured(capture)
             io.stdout = out or None
             io.stderr = err or None

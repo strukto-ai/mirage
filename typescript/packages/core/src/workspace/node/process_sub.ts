@@ -15,6 +15,7 @@
 import type { JobTable } from '../../execution/job/table.ts'
 import type { Hold } from '../../execution/job/waits.ts'
 import { DevicePipe } from '../../core/dev/pipe.ts'
+import type { DispatchFn } from '../../runtime/types.ts'
 import { FD_STDOUT } from '../../shell/constants.ts'
 import type { BytePipe } from '../../io/pipe.ts'
 import { PipeClosed } from '../../io/errors.ts'
@@ -74,6 +75,7 @@ export class ProcessSubScope {
     private readonly context: EvaluationContext,
     private readonly registry: MountRegistry,
     private readonly jobs: JobTable,
+    private readonly dispatch: DispatchFn,
     private readonly signal?: AbortSignal,
     private readonly sink?: JobConsole,
   ) {}
@@ -112,7 +114,7 @@ export class ProcessSubScope {
     // A producer is a child of the shell, as bash forks it: what it writes
     // past its pipe goes where that shell's jobs write, into the statement
     // running then or, once that has ended, on out.
-    const jobs = new ForkRoute(session.jobOutput ?? session.tty.jobs, session)
+    const jobs = new ForkRoute(session.jobOutput ?? session.tty.jobs, session, this.dispatch)
     const output = new SubstitutionConsole(endpoint, new JobCopy(jobs, abort.signal), abort)
     const writers = this.context.frame.writers
     const holds: Hold[] = []
@@ -170,11 +172,8 @@ export class ProcessSubScope {
     // points them elsewhere.
     const streams = jobStreams(node, session)
     if (endpoint.readable) streams.delete(FD_STDOUT)
-    const hold =
-      session.jobWaits === null
-        ? null
-        : captureHold(session.jobWaits, jobs, streams, () => child.task)
-    if (hold !== null) holds.push(hold)
+    if (session.jobWaits !== null)
+      holds.push(...captureHold(session.jobWaits, jobs, streams, () => child.task))
     // A `<( )` the command reads has started before the command does, as bash
     // forks it, so the command's program knows the process writing the path.
     if (endpoint.readable) await begun

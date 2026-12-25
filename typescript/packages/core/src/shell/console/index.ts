@@ -14,9 +14,10 @@
 
 export { EXIT_OUTCOME, KILLED_OUTCOME } from './constants.ts'
 export { Channel } from './types.ts'
-export type { ConsoleChunk, OwnedStream, ReadResult } from './types.ts'
+export type { ConsoleChunk, OwnedStream, ReadResult, StreamOwner } from './types.ts'
 export { exitOutcome, killedOutcome } from './utils.ts'
 export { JobConsole } from './job_console.ts'
+export type { Outside } from './job_console.ts'
 export { Capture, JobOutput, JobSide, Tee, Terminal } from './terminal.ts'
 export { RAMConsoleStore } from './ram.ts'
 export type { ConsoleStore } from './store.ts'

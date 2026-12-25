@@ -52,13 +52,19 @@ import type { DispatchFn } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
 import type { JobConsole } from '../../shell/console/index.ts'
-import { Channel, JobOutput, type OwnedStream } from '../../shell/console/index.ts'
+import {
+  Channel,
+  JobOutput,
+  type OwnedStream,
+  type StreamOwner,
+} from '../../shell/console/index.ts'
 import {
   FD_BOTH,
   FD_CLOSE,
   FD_STDERR,
   FD_STDIN,
   FD_STDOUT,
+  OUTPUT_FDS,
   OUTPUT_ONLY_BUILTINS,
   SIGPIPE_STATUS,
 } from '../../shell/constants.ts'
@@ -75,7 +81,8 @@ import {
   redirectOperations,
   unsupportedDescriptor,
   type Descriptor,
-  type StreamOwner,
+  type Level,
+  type Shadowed,
 } from '../../shell/descriptors.ts'
 import { ExitSignal } from '../../shell/errors.ts'
 import { getText, literalWord } from '../../shell/helpers.ts'
@@ -98,7 +105,7 @@ import {
   OPEN_FOR_READ_WRITE,
   OPEN_FOR_READING,
 } from './builtins/exec/constants.ts'
-import { descriptorName, routeRebound } from './builtins/exec/index.ts'
+import { ForkRoute, heldStream, writeMoved } from './builtins/exec/index.ts'
 import { toScope } from './builtins/scope.ts'
 import type { ExecuteNodeFn } from './command/types.ts'
 import { carried, isUnwinding, takeStderr, takeStdout, type Unwinding } from './control.ts'
@@ -194,8 +201,13 @@ export class PipeRecorder extends Recorder {
   // Descriptions an op reached: what they get next lands at their offset.
   private readonly resumed = new Set<FileDescription>()
   private streaming: Promise<void> = Promise.resolve()
-  // The shell whose `exec` may point a channel the redirect claimed elsewhere.
+  // The shell whose `exec` may move a channel, how many redirects it runs
+  // the command under, this one the last, where one had stdout and stderr as
+  // it began, and the shell's descriptors as the redirect found them.
   session: SessionState | null = null
+  depth = 0
+  began: ReadonlyMap<number, Descriptor | null> = new Map()
+  before: ReadonlyMap<number, Descriptor> = new Map()
   claimed: ReadonlySet<Channel> = new Set()
   file: FileDescription | null = null
   failure: unknown = null
@@ -393,19 +405,18 @@ export class PipeRecorder extends Recorder {
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
-    // An `exec` the command runs points a channel the redirect claimed
-    // elsewhere until the command ends (`{ exec >g; echo B; } > f`).
-    if (this.claimed.has(channel) && this.session !== null) {
-      const routed = await routeRebound(this.dispatch, this.session, channel, data)
-      if (routed !== null) {
-        const [out, err, refused] = routed
-        this.refused ||= refused && channel === Channel.STDOUT
-        if (out !== null) await this.emitLevel(Channel.STDOUT, await materialize(out))
-        if (err !== null) await this.emitLevel(Channel.STDERR, await materialize(err))
-        return
-      }
-    }
-    await this.emitLevel(channel, data)
+    // An `exec` the command runs moves a channel until the command ends
+    // (`{ exec >g; echo B; } > f`), or for the shell when the redirect does
+    // not hold the channel (`{ exec 2>&1; cmd; } > f`).
+    const { session } = this
+    const fd = OUTPUT_FDS.get(channel)
+    const moved = fd === undefined ? null : (session?.moved(fd, this.depth) ?? null)
+    if (session === null || fd === undefined || moved === (this.began.get(fd) ?? null))
+      await this.emitLevel(channel, data)
+    else if (moved === null) await this.emitTo(new Inherited(session.terminal, channel), data)
+    else if (moved.stream != null) await this.emitTo(moved.stream, data)
+    else if (!(await writeMoved(this.dispatch, session, moved, data)))
+      this.refused ||= channel === Channel.STDOUT
   }
 
   /**
@@ -428,15 +439,39 @@ export class PipeRecorder extends Recorder {
       const to = this.forward.get(channel)
       if (this.sink === null || to === undefined) await super.emit(channel, data)
       else if (to instanceof Inherited) await this.emitTo(to, data)
-      else await this.sink.emit(to, data)
+      else await this.emitGiven(this.sink, to, data)
     } else if (data.byteLength > 0) {
       await this.dispatch('append', scope, [data])
     }
   }
+
+  /**
+   * Write on the stdout or stderr the level was given, which a copy it made
+   * goes on naming once an `exec` it runs moves the shell's own (`{ exec >f;
+   * echo a >&2; } 2>&1`). `sink` is where the level writes. Mirrors Python's
+   * _emit_given.
+   */
+  private async emitGiven(sink: JobConsole, channel: Channel, data: Uint8Array): Promise<void> {
+    const { session } = this
+    const fd = OUTPUT_FDS.get(channel)
+    if (
+      session === null ||
+      fd === undefined ||
+      session.moved(fd, this.depth) === (this.began.get(fd) ?? null)
+    ) {
+      await sink.emit(channel, data)
+      return
+    }
+    const before = this.before.get(fd)
+    if (before === undefined) await this.emitTo(new Inherited(session.terminal, channel), data)
+    else if (before.stream != null) await this.emitTo(before.stream, data)
+    else await writeMoved(this.dispatch, session, before, data)
+  }
+
   override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
     if (this.live && this.sink !== null && stream instanceof Inherited) {
       if (stream.owner === this.owner) {
-        await this.sink.emit(stream.channel, data)
+        await this.emitGiven(this.sink, stream.channel, data)
         return
       }
       if (await deliver(this.sink, stream, data, currentCaller().enclosing)) return
@@ -672,8 +707,9 @@ function openDescriptors(
     file.opened = true
     outputs.set(0, file)
   } else outputs.set(0, inputDest)
-  const boundInput = session.descriptors.get(0)?.file
-  if (boundInput != null) outputs.set(0, boundInput)
+  const bound = session.descriptors.get(FD_STDIN)
+  if (bound?.file != null) outputs.set(0, bound.file)
+  else if (bound?.stream != null) outputs.set(0, bound.stream)
   if (stdin instanceof FileInput) outputs.set(0, stdin.description)
   if (session.execStdin instanceof FileInput) outputs.set(0, session.execStdin.description)
   for (const [fd, binding, source] of [
@@ -1368,27 +1404,50 @@ async function runRedirects(
   const claimed = new Set(redirects.flatMap((r) => (r.fd === FD_BOTH ? [1, 2] : [r.fd])))
   // What the claimed descriptors pointed at stays open under the redirect,
   // unless the shell ends with the command (a job's own).
-  const shadowed =
-    command !== null && context.frame.ending === command.id
-      ? []
-      : [...claimed].map((fd) => descriptorName(session, fd))
+  const ending = command !== null && context.frame.ending === command.id
+  const moved = new Map([...OUTPUT_FDS.values()].map((fd) => [fd, session.moved(fd)]))
+  const own = new Map(
+    [...OUTPUT_FDS].map(([channel, fd]) => [
+      channel,
+      new Inherited(recorder.owner, channel, heldStream(session, fd)),
+    ]),
+  )
+  const level: Level = {
+    shadowed: new Map<number, Shadowed>(
+      [...claimed].map((fd) => [
+        fd,
+        {
+          held: ending ? null : heldStream(session, fd),
+          moved: moved.get(fd) ?? null,
+          given: describe(outputs.get(fd) ?? CLOSED, inputs.get(fd) ?? null, own),
+        },
+      ]),
+    ),
+    began: new Map([...moved].map(([fd, to]) => [fd, claimed.has(fd) ? null : to])),
+  }
+  const jobOutput = session.jobOutput
+  const route = new JobRoute(
+    recorder,
+    outputs,
+    new ForkRoute(jobOutput ?? session.tty.jobs, session, dispatch),
+    dispatch,
+    session,
+  )
   recorder.session = session
+  recorder.began = level.began
+  recorder.before = saved
   recorder.claimed = new Set(
     [...claimed].flatMap((fd) => (fd === 1 ? [Channel.STDOUT] : fd === 2 ? [Channel.STDERR] : [])),
   )
   session.descriptors = new Map([
     ...saved,
     ...[...outputs]
-      .filter(([fd]) => fd > 2 || claimed.has(fd))
-      .map(
-        ([fd, output]) =>
-          [fd, describe(output, inputs.get(fd) ?? null, fd > 2 ? recorder : null)] as const,
-      ),
+      .filter(([fd]) => fd > 2)
+      .map(([fd, output]) => [fd, describe(output, inputs.get(fd) ?? null, own)] as const),
+    ...[...level.shadowed].map(([fd, shadow]) => [fd, shadow.given] as const),
   ])
   const terminalOutput = session.terminalOutput
   session.terminalOutput = terminalOutput && outputs.get(1) === TO_STDOUT
-  const jobOutput = session.jobOutput
-  const route = new JobRoute(recorder, outputs, jobOutput ?? session.tty.jobs, dispatch, session)
   recorder.route = route
   const leave = route.record(recorder)
   session.jobOutput = route
@@ -1401,8 +1460,9 @@ async function runRedirects(
   )
   Object.assign(session, unbound)
   recorder.execStreams = [session.execStdout, session.execStderr]
-  const depth = session.shadowed.length
-  session.shadowed.push(...shadowed)
+  const depth = session.levels.length
+  session.levels.push(level)
+  recorder.depth = depth + 1
   try {
     const given = inputs.get(0) ?? null
     if (command === null) {
@@ -1490,7 +1550,7 @@ async function runRedirects(
   } finally {
     if (cancelled === null) await recorder.abort()
     Object.assign(session, held)
-    session.shadowed.length = depth
+    session.levels.length = depth
     leave()
     session.jobOutput = jobOutput
     for (const file of files) file.emit = null
@@ -1570,28 +1630,28 @@ function descriptorOutput(descriptor: Descriptor): FdDest {
 }
 
 /**
- * The binding a descriptor holds for the command a level runs. A copy of the
- * level's own stdout or stderr (`3>&1`) names it through `owner`, the level,
- * so it keeps reaching that stream when the command rebinds its own (`>f`);
- * fds 1 and 2 stay the command's. Mirrors Python's _describe.
+ * The binding a descriptor holds for the command a level runs. `own` is the
+ * level's own stdout and stderr, which a copy of one (`3>&1`) names, so it
+ * keeps reaching that stream when the command rebinds its own (`>f`). Mirrors
+ * Python's _describe.
  */
-function describe(output: FdDest, source: Input, owner: Recorder | null): Descriptor {
+function describe(output: FdDest, source: Input, own: ReadonlyMap<Channel, Inherited>): Descriptor {
   const input = source instanceof SharedInput ? source : null
-  if (output instanceof Inherited)
+  const stream =
+    output instanceof Inherited
+      ? output
+      : output === TO_STDOUT
+        ? own.get(Channel.STDOUT)
+        : output === TO_STDERR
+          ? own.get(Channel.STDERR)
+          : undefined
+  if (stream !== undefined)
     return {
-      identity: output.channel === Channel.STDOUT ? EXEC_TO_STDOUT : EXEC_TO_STDERR,
+      identity: stream.channel === Channel.STDOUT ? EXEC_TO_STDOUT : EXEC_TO_STDERR,
       append: false,
       source: null,
       file: null,
-      stream: output,
-    }
-  if (owner !== null && (output === TO_STDOUT || output === TO_STDERR))
-    return {
-      identity: output === TO_STDOUT ? EXEC_TO_STDOUT : EXEC_TO_STDERR,
-      append: false,
-      source: null,
-      file: null,
-      stream: new Inherited(owner.owner, output === TO_STDOUT ? Channel.STDOUT : Channel.STDERR),
+      stream,
     }
   if (output instanceof FileDescription)
     return {
@@ -1600,15 +1660,12 @@ function describe(output: FdDest, source: Input, owner: Recorder | null): Descri
       source: input,
       file: output,
     }
-  const identity =
-    output === TO_STDOUT
-      ? EXEC_TO_STDOUT
-      : output === TO_STDERR
-        ? EXEC_TO_STDERR
-        : input !== null
-          ? OPEN_FOR_READING
-          : EXEC_CLOSED
-  return { identity, append: false, source: input, file: null }
+  return {
+    identity: input !== null ? OPEN_FOR_READING : EXEC_CLOSED,
+    append: false,
+    source: input,
+    file: null,
+  }
 }
 
 /**

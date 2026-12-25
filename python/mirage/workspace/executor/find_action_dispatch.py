@@ -92,6 +92,7 @@ from mirage.workspace.executor.builtins.constants import (
 )
 from mirage.workspace.executor.builtins.shared import environment_bytes
 from mirage.workspace.executor.fork import fork_command
+from mirage.workspace.executor.statement import outside_of
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.lookup.constants import SHELL_ONLY_BUILTINS
@@ -493,15 +494,16 @@ async def _run_exec(
             )
         return io
 
+    outside = None if session is None else outside_of(session, sink)
     if closed:
-        pipe = PipeConsole()
+        pipe = PipeConsole(outside=outside)
         pipe.close_reader()
         io = await run(pipe)
         said = await pipe.snapshot(Channel.STDERR)
         io.stderr = said + await materialize(io.stderr) or None
         io.stdout = None
         return io
-    stdout, io = line_output(run, sink=sink, stops=False)
+    stdout, io = line_output(run, sink=sink, stops=False, outside=outside)
     io.stdout = stdout
     return io
 
@@ -902,13 +904,20 @@ async def run_listed_find(
             line, session_id=session_id, stdin=given, sink=relay
         )
 
+    session = current_caller().session
     status = 1 if refused else 0
     if refused and sink is not None:
         await sink.emit(Channel.STDERR, encode_text(refused))
         refused = ""
     # The line is find itself: one that runs commands goes on past a reader
     # that left, as the walk's own output decides (``_apply_find_actions``).
-    stdout, io = line_output(run, status, sink, stops=not expr.execs)
+    stdout, io = line_output(
+        run,
+        status,
+        sink,
+        stops=not expr.execs,
+        outside=None if session is None else outside_of(session, sink),
+    )
     io.stdout = stdout
     io.stderr = encode_text(refused) or None
     return io

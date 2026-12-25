@@ -13,34 +13,44 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Set
 
-from mirage.shell.console import Channel, JobConsole, JobOutput, OwnedStream
+from mirage.shell.console import (
+    Channel,
+    JobConsole,
+    JobOutput,
+    OwnedStream,
+    StreamOwner,
+)
+
+# A stream a child's descriptor writes: whose it is, None for its own stdout
+# or stderr as it was given them, and which.
+Held = tuple[StreamOwner | None, Channel]
 
 
 class Hold:
-    """What a child holds open of a capture: what its descriptors that
-    lead into the capture named as it started (``&1``, ``&2``, a copy),
-    until its shell points every descriptor elsewhere (``exec
-    2>/dev/null``), as bash's capture ends once each writer has closed
-    the pipe.
+    """What a child holds open of a capture: the streams its descriptors
+    wrote into the capture as it started, until its shell points every
+    descriptor elsewhere (``exec 2>/dev/null``), as bash's capture ends
+    once each writer has closed the pipe.
 
     Args:
-        named (frozenset[str]): what those descriptors named.
+        streams (Set[Held]): those streams.
     """
 
-    def __init__(self, named: frozenset[str]) -> None:
-        self.named = named
+    def __init__(self, streams: Set[Held]) -> None:
+        self.streams = streams
         self.released = asyncio.Event()
 
-    def settle(self, named: set[str]) -> None:
+    def settle(self, held: Set[Held]) -> None:
         """Let go of the capture once none of the shell's descriptors
-        names what led into it.
+        writes a stream that led into it.
 
         Args:
-            named (set[str]): what the shell's descriptors name now.
+            held (Set[Held]): the streams the shell's descriptors write
+                now.
         """
-        if self.named.isdisjoint(named):
+        if self.streams.isdisjoint(held):
             self.released.set()
 
 
@@ -52,6 +62,9 @@ class JobWaits:
 
     Args:
         output (JobOutput): where the capture's jobs write, at its edge.
+        rest (JobConsole): where the jobs of the shell the capture was
+            made for write.
+        outer (JobWaits | None): the capture that shell runs in.
         channels (frozenset[Channel]): what the capture reads there:
             stdout, and stderr too for a stage piped with ``|&``.
         gone (Callable[[], Awaitable[None]] | None): returns once the
@@ -62,42 +75,57 @@ class JobWaits:
     def __init__(
         self,
         output: JobOutput,
+        rest: JobConsole,
+        outer: "JobWaits | None" = None,
         channels: frozenset[Channel] = frozenset({Channel.STDOUT}),
         gone: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.ends: list[Callable[[], Awaitable[None]]] = []
         self.output = output
+        self.rest = rest
+        self.outer = outer
         self.channels = channels
         self._gone = gone
 
-    def reaches(
-        self, start: JobConsole, streams: set[Channel | OwnedStream]
-    ) -> bool:
-        """Whether a job writing ``streams`` where ``start`` leads writes
-        into the capture.
+    def reached(
+        self, start: JobConsole, stream: Channel | OwnedStream
+    ) -> "JobWaits | None":
+        """The capture a job writing ``stream`` where ``start`` leads
+        writes into: this one, or one it runs in (``outer``) for a stream
+        this one does not read, stderr or a stream of the shell outside
+        (``Outside``); None when it is neither.
 
-        A redirect on the way (``JobRoute``) may send them elsewhere; a
+        A redirect on the way (``JobRoute``) may send it elsewhere; a
         stream that no level on the way owns is counted, as it may be the
         capture's.
 
         Args:
             start (JobConsole): where the job's shell writes.
-            streams (set[Channel | OwnedStream]): what the job writes.
+            stream (Channel | OwnedStream): what the job writes.
         """
+        waits: JobWaits | None = self
         at = start
-        left = set(streams)
-        while at is not self.output:
-            if not isinstance(at, JobOutput):
-                return True
-            left = at.passes(left)
-            at = at.target
-        return any(
-            not isinstance(stream, Channel) or stream in self.channels
-            for stream in left
-        )
+        left = {stream}
+        while waits is not None and left:
+            while at is not waits.output:
+                if not isinstance(at, JobOutput):
+                    return waits
+                left = at.passes(left)
+                at = at.target
+            outside = waits.output.target.outside
+            for reaching in left:
+                if (
+                    reaching in waits.channels
+                    if isinstance(reaching, Channel)
+                    else outside is None
+                    or reaching.owner not in outside.owners
+                ):
+                    return waits
+            at, waits = waits.rest, waits.outer
+        return None
 
     def add(
-        self, ended: Callable[[], Awaitable[None]], named: frozenset[str]
+        self, ended: Callable[[], Awaitable[None]], streams: Set[Held]
     ) -> Hold:
         """Count a child the capture has to outlast, until it ends or
         lets go of the capture (``Hold``).
@@ -105,10 +133,10 @@ class JobWaits:
         Args:
             ended (Callable[[], Awaitable[None]]): returns once the child
                 has ended.
-            named (frozenset[str]): what the child's descriptors that lead
-                into the capture named as it started.
+            streams (Set[Held]): the streams the child's descriptors
+                write into the capture as it starts.
         """
-        hold = Hold(named)
+        hold = Hold(streams)
 
         async def held() -> None:
             finished = asyncio.ensure_future(ended())
@@ -128,18 +156,13 @@ class JobWaits:
         self.ends.append(held)
         return hold
 
-    async def join(self, rest: JobConsole) -> None:
+    async def join(self) -> None:
         """Return once every child writing into the capture has ended;
         what the capture's other children write from then on goes to
-        ``rest``, where the capture's caller writes. Once its reader has
-        gone nobody waits for the end of what it reads, as bash's
-        pipeline does not wait for a job a stage left behind, so this
-        returns then and leaves the children writing where they did: a
-        write past a reader gone fails.
-
-        Args:
-            rest (JobConsole): where the capture's caller writes.
-        """
+        ``rest``. Once its reader has gone nobody waits for the end of
+        what it reads, as bash's pipeline does not wait for a job a stage
+        left behind, so this returns then and leaves the children writing
+        where they did: a write past a reader gone fails."""
         gone = (
             None if self._gone is None else asyncio.ensure_future(self._gone())
         )
@@ -165,4 +188,4 @@ class JobWaits:
         finally:
             if gone is not None:
                 gone.cancel()
-        self.output.target = rest
+        self.output.target = self.rest

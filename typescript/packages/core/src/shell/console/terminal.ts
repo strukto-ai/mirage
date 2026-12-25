@@ -17,7 +17,7 @@ import type { BytePipe } from '../../io/pipe.ts'
 import { concat } from '../../utils/bytes.ts'
 import { keptOutputBytes } from '../../observe/observer.ts'
 import { checkMemory } from '../../io/memory.ts'
-import { JobConsole } from './job_console.ts'
+import { JobConsole, type Outside } from './job_console.ts'
 import { Channel, type OwnedStream } from './types.ts'
 
 /**
@@ -30,13 +30,13 @@ import { Channel, type OwnedStream } from './types.ts'
  * terminal whenever it likes. With a reader attached (a caller streaming
  * the line), every chunk goes straight on to it; what it keeps must fit in
  * what the workspace's `max_memory` has left. A session has one (`tty`),
- * shared by every fork of it.
+ * shared by every fork of it. `outside` is for a capture (`Capture`).
  */
 export class Terminal extends JobConsole {
   chunks: [Channel, Uint8Array, boolean][] = []
   held = 0
   reader: JobConsole | null = null
-  readonly jobs: JobOutput = new JobOutput(new JobSide(this))
+  readonly jobs: JobOutput
   ended = 0
   attaching: Promise<void> | null = null
   private attached: () => void = () => undefined
@@ -51,6 +51,12 @@ export class Terminal extends JobConsole {
   // and the bytes of each channel they took in all.
   private taken = 0
   private marked: [number, number] = [0, 0]
+
+  constructor(outside: Outside | null = null) {
+    super()
+    this.outside = outside
+    this.jobs = new JobOutput(new JobSide(this))
+  }
 
   /** A bounded prefix of stdout handed to the current line's reader. */
   get stdoutPrefix(): Uint8Array {
@@ -286,7 +292,8 @@ export class Terminal extends JobConsole {
  * A value that goes whole into a variable may hold `limit` bytes, null for no
  * limit. Past them the variable would refuse it, so nothing more is kept: `full`
  * ends the substitution, as bash's ends once bash fails to allocate its value,
- * and what writes on finds its reader gone.
+ * and what writes on finds its reader gone. `outside` is the streams the
+ * substitution's shell was handed from around it, and where they go on.
  */
 export class Capture extends Terminal {
   /** Whether the value passed `limit`. */
@@ -299,8 +306,9 @@ export class Capture extends Terminal {
   constructor(
     readonly limit: number | null = null,
     private readonly full: () => void = () => undefined,
+    outside: Outside | null = null,
   ) {
-    super()
+    super(outside)
   }
 
   override async put(channel: Channel, data: Uint8Array, job: boolean): Promise<void> {
@@ -340,6 +348,7 @@ export class Capture extends Terminal {
 export class JobSide extends JobConsole {
   constructor(readonly terminal: Terminal) {
     super()
+    this.outside = terminal.outside
   }
 
   /** Take what a job wrote. */

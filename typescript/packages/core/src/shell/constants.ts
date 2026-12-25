@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { compareCodePoints } from '../utils/sort.ts'
+import { Channel } from './console/types.ts'
 import { BuiltinGroup, NodeType, ShellBuiltin } from './types.ts'
 
 // A word that reads as itself in an argument list: no quoting, expansion,
@@ -46,6 +47,12 @@ export const FD_STDOUT = 1
 export const FD_STDERR = 2
 export const FD_BOTH = -1
 export const FD_CLOSE = -1
+
+// The descriptor behind each channel a command writes on.
+export const OUTPUT_FDS = new Map<Channel, number>([
+  [Channel.STDOUT, FD_STDOUT],
+  [Channel.STDERR, FD_STDERR],
+])
 
 // The paths that name a standard descriptor, as Linux gives them, and the
 // folder whose entries name each descriptor by its number: bash opens a

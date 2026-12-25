@@ -97,7 +97,7 @@ import {
   type CommandAdmit,
 } from '../executor/control.ts'
 import { drained, reportJobs, reportReaped, startShell, tell } from '../executor/background.ts'
-import { handleConnection, handlePipe, handleSubshell } from '../executor/pipes.ts'
+import { forkedStatement, handleConnection, handlePipe, handleSubshell } from '../executor/pipes.ts'
 import { handleRedirect } from '../executor/redirect.ts'
 import {
   assignmentStatus,
@@ -328,6 +328,7 @@ async function runPipeline(
       stages.commands,
       stages.stderrFlags,
       context,
+      deps.dispatch,
       stdin,
       callStack,
       deps.signal,
@@ -701,12 +702,21 @@ export async function executeNode(
         ...(lineHandle !== undefined ? { lineHandle } : {}),
         ...opts,
       })
+    const run = (sink?: JobConsole): Promise<RedirectResult> =>
+      executeNode(
+        sink === undefined ? deps : withOpts(deps, { sink }),
+        node,
+        context,
+        stdin,
+        callStack,
+        ownDiagnostics,
+      )
     return endShell(
       executeFn,
       session,
       stdin,
       callStack,
-      executeNode(deps, node, context, stdin, callStack, ownDiagnostics),
+      deps.sink === undefined ? run() : forkedStatement(run, session, deps.dispatch, deps.sink),
     )
   }
   const lineHandle =
@@ -719,6 +729,7 @@ export async function executeNode(
     context,
     deps.registry,
     deps.jobTable,
+    deps.dispatch,
     deps.signal,
     deps.sink,
   )

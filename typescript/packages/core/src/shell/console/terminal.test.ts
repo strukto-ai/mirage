@@ -296,3 +296,19 @@ it('keeps only what was said of a capture past its limit', async () => {
   expect([capture.over, ended]).toEqual([true, 1])
   expect(capture.take()).toEqual([new Uint8Array(), enc('why\n')])
 })
+
+it('sends a stream from outside a capture on', async () => {
+  // A capture (`$( )`) keeps what its shell and its jobs write, except to a
+  // stream they were handed from around it.
+  const around = new JobConsole()
+  const shell = Symbol('shell')
+  const outside = { console: around, owners: new Set([shell]) }
+  const capture = new Capture(null, () => undefined, outside)
+  const copied = { owner: shell, channel: Channel.STDOUT }
+  await capture.emitTo(copied, enc('line\n'))
+  await capture.jobs.emitTo(copied, enc('job\n'))
+  await capture.emitTo({ owner: Symbol('own'), channel: Channel.STDOUT }, enc('kept\n'))
+  const text = (data: Uint8Array): string => new TextDecoder().decode(data)
+  expect(text(await around.snapshot(Channel.STDOUT))).toBe('line\njob\n')
+  expect(capture.chunks.map(([, data]) => text(data))).toEqual(['kept\n'])
+})

@@ -25,7 +25,12 @@ import { MontyUnavailableError } from '../../../runtime/python/monty/errors.ts'
 import { PyodideUnavailableError } from '../../../runtime/python/pyodide/errors.ts'
 import type { CommandRuntime, OutputFn, RunResult } from '../../../runtime/types.ts'
 import { encodeText } from '../../../shell/bytes.ts'
-import { Channel, JobConsole } from '../../../shell/console/index.ts'
+import {
+  Channel,
+  JobConsole,
+  type Outside,
+  type OwnedStream,
+} from '../../../shell/console/index.ts'
 import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
 import type { PathSpec, Producer } from '../../../types.ts'
 import { errorVirtualPath, isFsError } from '../../../errors/fs.ts'
@@ -101,7 +106,7 @@ export function runOutput(
   // keep the order the program wrote them in (`2>&1`).
   const ordered = async (chunk: Uint8Array): Promise<void> => {
     await pipe.drain()
-    await errors?.(chunk)
+    if (chunk.byteLength > 0) await errors?.(chunk)
   }
   let held = 0
   const keep = (chunk: Uint8Array): Promise<void> => {
@@ -187,13 +192,19 @@ export function runOutput(
   return [new OutputStream(withCaller(output(), caller), close, false, true), io]
 }
 
-/** A console that hands each chunk a line writes on as it comes. */
+/**
+ * A console that hands each chunk a line writes on as it comes. `outside` is
+ * the streams the line was handed from around the command, and where they go
+ * on.
+ */
 export class Relay extends JobConsole {
   constructor(
     private readonly output: OutputFn,
     private readonly errors: OutputFn,
+    outside: Outside | null = null,
   ) {
     super()
+    this.outside = outside
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
@@ -202,6 +213,12 @@ export class Relay extends JobConsole {
       return
     }
     await this.output(data)
+  }
+
+  override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
+    // Behind the stdout written before it, as stderr goes.
+    if (this.outside?.owners.has(stream.owner) === true) await this.errors(new Uint8Array())
+    await super.emitTo(stream, data)
   }
 }
 
@@ -223,6 +240,8 @@ export class Relay extends JobConsole {
  *   when its reader stops early.
  * @param stops a reader that stops early stops the line; false for one that
  *   answers the closed pipe itself (`runOutput`).
+ * @param outside the streams the line was handed from around the command, and
+ *   where they go on.
  */
 export function lineOutput(
   run: (sink: Relay, signal: AbortSignal) => Promise<IOResult>,
@@ -230,10 +249,11 @@ export function lineOutput(
   sink?: JobConsole,
   broken: [Uint8Array, number] | null = null,
   stops = true,
+  outside: Outside | null = null,
 ): [OutputStream, IOResult] {
   return runOutput(
     async (output, errors, signal) => {
-      const ran = await run(new Relay(output, errors), signal)
+      const ran = await run(new Relay(output, errors, outside), signal)
       if (ran.stdout !== null) for await (const chunk of chunks(ran.stdout)) await output(chunk)
       if (ran.stderr !== null) for await (const chunk of chunks(ran.stderr)) await errors(chunk)
       return { exitCode: Math.max(ran.exitCode, least) }

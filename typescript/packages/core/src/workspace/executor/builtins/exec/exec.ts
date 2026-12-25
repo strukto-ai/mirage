@@ -28,6 +28,7 @@ import {
   isMissingPath,
   strerrorOf,
 } from '../../../../errors/fs.ts'
+import type { Held } from '../../../../execution/job/waits.ts'
 import { SyncModeNotImplementedError } from '../../../../machine/sync/errors.ts'
 import { PipeInput, share, SharedInput } from '../../../../io/async_line_iterator.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
@@ -45,12 +46,7 @@ import {
 } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import {
-  Channel,
-  type JobConsole,
-  JobOutput,
-  type OwnedStream,
-} from '../../../../shell/console/index.ts'
+import { Channel, type JobConsole, JobOutput } from '../../../../shell/console/index.ts'
 import {
   CANNOT_EXECUTE_STATUS,
   FD_BOTH,
@@ -59,13 +55,17 @@ import {
   FD_STDIN,
   FD_STDOUT,
   NOT_FOUND_STATUS,
+  OUTPUT_FDS,
   SIGPIPE_STATUS,
 } from '../../../../shell/constants.ts'
 import {
   badDescriptorLine,
+  deliver,
+  type Descriptor,
   FileDescription,
   FileInput,
   Inherited,
+  Moved,
   namedDescriptor,
   Recorder,
   redirectOperations,
@@ -92,7 +92,10 @@ import { statBy } from '../../../lookup/search.ts'
 import type { NamespaceLinks, StatPath } from '../../../../view/types.ts'
 import {
   answerClosed,
+  land,
   recordStatus,
+  statementOutput,
+  type StatementRecorder,
   writeErrorLine,
   writerForks,
   type Written,
@@ -105,6 +108,7 @@ import type { BuiltinCall } from '../types.ts'
 import type { EXEC_STREAM_FIELDS } from './constants.ts'
 import {
   CLOSED,
+  EXEC_STREAM_UNBOUND,
   OPEN_FOR_READ_WRITE,
   OPEN_FOR_READING,
   OPENS_NO_FILE,
@@ -294,22 +298,25 @@ function execFailure(line: Uint8Array | null, out: Uint8Array | null = null): Re
  * from fd 0 copies.
  */
 function identity(session: SessionState, fd: number): [string, boolean] {
-  if (fd > FD_STDERR) {
-    const descriptor = session.descriptors.get(fd)
-    return descriptor === undefined ? [CLOSED, false] : [descriptor.identity, descriptor.append]
-  }
   if (fd === FD_STDIN) return [session.execStdinIdentity ?? TO_STDIN, false]
-  if (fd === FD_STDERR) return [session.execStderr ?? TO_STDERR, session.execStderrAppend]
-  return [session.execStdout ?? TO_STDOUT, session.execStdoutAppend]
+  const descriptor = session.descriptors.get(fd)
+  if (descriptor !== undefined) return [descriptor.identity, descriptor.append]
+  return [fd === FD_STDOUT ? TO_STDOUT : fd === FD_STDERR ? TO_STDERR : CLOSED, false]
 }
 
 /**
- * What a writing descriptor of a shell points at, named as a dup copies it
- * (`identity`): `&1` or `&2` for the terminal's own streams, a path, or
- * `CLOSED`. Mirrors Python's descriptor_name.
+ * The stream a descriptor of a shell writes, whatever redirects it was copied
+ * under (`Inherited.origin`): the shell's own stdout or stderr as it was given
+ * them, or another shell's; null for a file or a closed one. Mirrors Python's
+ * held_stream.
  */
-export function descriptorName(session: SessionState, fd: number): string {
-  return identity(session, fd)[0]
+export function heldStream(session: SessionState, fd: number): Inherited | null {
+  const taken = session.levels.some((level) => level.shadowed.has(fd))
+  for (const [channel, own] of OUTPUT_FDS)
+    if (own === fd && !taken && session.moved(fd) === null)
+      return new Inherited(session.terminal, channel)
+  const stream = session.descriptors.get(fd)?.stream ?? null
+  return stream?.origin ?? stream
 }
 
 /**
@@ -320,77 +327,65 @@ export function descriptorName(session: SessionState, fd: number): string {
  */
 function settleHolds(session: SessionState): void {
   if (session.holds.length === 0) return
-  const named = new Set<string>(session.shadowed)
-  for (const fd of new Set([FD_STDIN, FD_STDOUT, FD_STDERR, ...session.descriptors.keys()]))
-    named.add(descriptorName(session, fd))
-  for (const hold of session.holds) hold.settle(named)
+  const streams = [
+    ...[...new Set([FD_STDOUT, FD_STDERR, ...session.descriptors.keys()])].map((fd) =>
+      heldStream(session, fd),
+    ),
+    ...session.levels.flatMap((level) => [...level.shadowed.values()].map((shadow) => shadow.held)),
+  ]
+  const held: Held[] = []
+  for (const stream of streams)
+    if (stream !== null)
+      held.push([stream.owner === session.terminal ? null : stream.owner, stream.channel])
+  for (const hold of session.holds) hold.settle(held)
 }
 
 /**
- * Whether every level on the way from `at` passes `channel` on as it is, so
- * no redirect between a child and its shell's terminal routes it. Mirrors
- * Python's _passed.
- */
-function passed(at: JobConsole, channel: Channel): boolean {
-  let left = new Set<Channel | OwnedStream>([channel])
-  let level: JobConsole = at
-  while (level instanceof JobOutput) {
-    left = level.passes(left)
-    level = level.target
-  }
-  return left.size === 1 && left.has(channel)
-}
-
-/**
- * Where a child a shell starts (a job, a process substitution) writes: the
- * shell's stdout and stderr as they stood then. A later `exec` moves the
- * shell's own streams, not the child's, which goes on writing the terminal
- * stream it was given (`cmd & exec 2>log` leaves the job's stderr on the
- * terminal), as a forked child keeps its descriptors. A channel a redirect
- * on the way routes (`JobRoute`) is left to it. Mirrors Python's ForkRoute.
+ * Where a child a shell starts (a job, a process substitution), or a redirect
+ * it runs, writes: the shell's stdout and stderr as they stood then. A later
+ * `exec` moves the shell's own streams, not the child's, which goes on writing
+ * the stream it was given (`cmd & exec 2>log` leaves the job's stderr on the
+ * terminal), as a forked child keeps its descriptors. What stands as the
+ * redirect running the shell left it goes on to that (`JobRoute`). `dispatch`
+ * is for a file an `exec` of the shell had moved a stream to. Mirrors Python's
+ * ForkRoute.
  */
 export class ForkRoute extends JobOutput {
-  private readonly given = new Map<Channel, string>()
+  private readonly under: boolean
+  private readonly given = new Map<Channel, Descriptor | null>()
 
   constructor(
     target: JobConsole,
     private readonly session: SessionState,
+    private readonly dispatch: DispatchFn,
   ) {
     super(target)
-    for (const [fd, channel] of [
-      [FD_STDOUT, Channel.STDOUT],
-      [FD_STDERR, Channel.STDERR],
-    ] as const)
-      if (passed(target, channel)) this.given.set(channel, descriptorName(session, fd))
+    this.under = session.levels.length > 0
+    for (const [channel, fd] of OUTPUT_FDS) this.given.set(channel, session.rebound(fd))
   }
 
   /**
-   * The terminal stream the child was given on `channel` once the shell has
-   * pointed its own elsewhere; null while it has not, once it has ended, or
-   * when the child was given no terminal stream there. Between the shell's
-   * lines no program routes its terminal, which is then where its jobs write
-   * (`bash -c 'exec > >(cat); echo b'` draining once its last line ended).
+   * Write what the child wrote on the stream it was given: with the shell's
+   * own output while the shell still has it there, among what its statement
+   * writes. Between the shell's lines no program routes its terminal, which
+   * is then where its jobs write (`bash -c 'exec > >(cat); echo b'` draining
+   * once its last line ended).
    */
-  private moved(channel: Channel): Inherited | null {
-    const name = this.given.get(channel)
-    const fd = channel === Channel.STDOUT ? FD_STDOUT : FD_STDERR
-    if (
-      name === undefined ||
-      this.session.closed ||
-      !this.session.lineOpen ||
-      descriptorName(this.session, fd) === name
-    )
-      return null
-    if (name === TO_STDOUT) return new Inherited(this.session.terminal, Channel.STDOUT)
-    if (name === TO_STDERR) return new Inherited(this.session.terminal, Channel.STDERR)
-    return null
-  }
-
-  /** Write what the child wrote on the stream it was given. */
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
-    const stream = this.moved(channel)
-    if (stream === null) await super.emit(channel, data)
-    else await super.emitTo(stream, data)
+    const { session } = this
+    const fd = OUTPUT_FDS.get(channel)
+    const given = this.given.get(channel) ?? null
+    if (given?.stream != null) await super.emitTo(given.stream, data)
+    else if (given !== null) await writeMoved(this.dispatch, session, given, data)
+    else if (
+      fd === undefined ||
+      this.under ||
+      session.closed ||
+      !session.lineOpen ||
+      session.moved(fd, 0) === null
+    )
+      await super.emit(channel, data)
+    else await super.emitTo(new Inherited(session.terminal, channel), data)
   }
 }
 
@@ -416,10 +411,13 @@ function readEnd(
   return held?.dup() ?? null
 }
 
-/** Point a writing stream at an identity. A stream on its own terminal
- * end is stored as null, the undiverted state every reader of
- * `execStdout`/`execStderr` already knows. `input` is the file's read
- * end, for an `OPEN_FOR_READING` identity. */
+/**
+ * Point a writing stream at an identity. Stdout or stderr back where the
+ * shell, or the redirect running it, has it (`asGiven`) is stored as null, the
+ * undiverted state every reader of `execStdout`/`execStderr` already knows.
+ * `input` is the file's read end, for an `OPEN_FOR_READING` identity, and
+ * `stream` the terminal stream it copies.
+ */
 function bind(
   session: SessionState,
   fd: number,
@@ -429,13 +427,14 @@ function bind(
   file: FileDescription | null = null,
   stream: Inherited | null = null,
 ): void {
-  session.descriptors.set(fd, {
+  const bound: Descriptor = {
     identity: id,
     append,
     source: input,
     file: input instanceof FileInput ? input.description : file,
     stream,
-  })
+  }
+  session.descriptors.set(fd, bound)
   if (fd > FD_STDERR) return
   if (fd === FD_STDIN) {
     session.execStdin = input
@@ -443,70 +442,61 @@ function bind(
     session.execStdinUnreadable =
       input === null && id !== TO_STDIN ? new UnreadableInput(id === CLOSED) : null
   } else if (fd === FD_STDERR) {
-    session.execStderr = id === TO_STDERR ? null : id
-    session.execStderrAppend = append
+    session.execStderr = asGiven(session, fd, bound) ? null : id
     session.execStderrInput = input
   } else {
-    session.execStdout = id === TO_STDOUT ? null : id
-    session.execStdoutAppend = append
+    session.execStdout = asGiven(session, fd, bound) ? null : id
     session.execStdoutInput = input
   }
 }
 
 /**
- * Deliver one stream's bytes where its binding points: to the terminal's
- * stdout, to the terminal's stderr, into a file, or nowhere. Returns the
- * bytes for each terminal stream and whether the write failed: a stream
- * bound to stdin (`exec 1>&0`) or to a file's read end (`exec 1<f`) cannot
- * be written, which is bash's `write error: Bad file descriptor`.
+ * Whether a binding of stdout or stderr is what the innermost running redirect
+ * that took it over points it at, or the shell's own terminal where none did
+ * (`exec 3>&1 >f; exec >&3`). Mirrors Python's _as_given.
  */
-async function route(
-  dispatch: DispatchFn,
-  session: SessionState,
-  binding: string | null,
-  data: ByteSource,
-  own: string,
-): Promise<[ByteSource | null, ByteSource | null, boolean]> {
-  const target = binding ?? own
-  const descriptor = session.descriptors.get(own === TO_STDOUT ? 1 : 2)
-  if (descriptor?.file != null && descriptor.identity === target) {
-    await writeDescription(dispatch, session, descriptor.file, data)
-    return [null, null, false]
+function asGiven(session: SessionState, fd: number, bound: Descriptor): boolean {
+  for (const { shadowed } of [...session.levels].reverse()) {
+    const given = shadowed.get(fd)?.given
+    if (given !== undefined)
+      return bound.file === given.file && (bound.stream ?? null) === (given.stream ?? null)
   }
-  if (target.startsWith(OPEN_FOR_READ_WRITE)) {
-    const source = own === TO_STDOUT ? session.execStdoutInput : session.execStderrInput
-    if (source instanceof FileInput) {
-      await writeDescription(dispatch, session, source.description, data)
-      return [null, null, false]
-    }
-  }
-  if (target === TO_STDOUT) return [data, null, false]
-  if (target === TO_STDERR) return [null, data, false]
-  if (target === TO_STDIN || target.startsWith(OPEN_FOR_READING)) {
-    await discardStreams(data)
-    return [null, null, true]
-  }
-  if (target === CLOSED) await discardStreams(data)
-  else await append(dispatch, target, data)
-  return [null, null, false]
+  return (
+    bound.stream?.owner === session.terminal &&
+    bound.stream.channel === (fd === FD_STDOUT ? Channel.STDOUT : Channel.STDERR)
+  )
 }
 
 /**
- * Send one write where an `exec` binding points its channel, for a redirect
- * level whose own descriptor the binding shadows: null while the channel is
- * unbound, else what is left for the level's stdout and stderr (`exec >&2`
- * crosses over, a file takes it all). Mirrors Python's route_rebound.
+ * Point a forked shell's stdout, or stderr, at the pipe or the capture it was
+ * forked onto, in place of what the shell around it had there. Mirrors
+ * Python's own_output.
  */
-export async function routeRebound(
+export function ownOutput(session: SessionState, fds: Iterable<1 | 2>): void {
+  for (const fd of fds) {
+    Object.assign(session, EXEC_STREAM_UNBOUND[fd])
+    session.descriptors.delete(fd)
+  }
+}
+
+/**
+ * Write what went to a stream an `exec` moved to a file or away; false when
+ * the descriptor takes no write: one bound to stdin (`exec 1>&0`) or to a
+ * file's read end (`exec 1<f`), which is bash's `write error: Bad file
+ * descriptor`. Mirrors Python's write_moved.
+ */
+export async function writeMoved(
   dispatch: DispatchFn,
   session: SessionState,
-  channel: Channel,
-  data: Uint8Array,
-): Promise<[ByteSource | null, ByteSource | null, boolean] | null> {
-  const stdout = channel === Channel.STDOUT
-  const binding = stdout ? session.execStdout : session.execStderr
-  if (binding === null) return null
-  return route(dispatch, session, binding, data, stdout ? TO_STDOUT : TO_STDERR)
+  moved: Descriptor,
+  data: ByteSource,
+): Promise<boolean> {
+  if (moved.file !== null) {
+    await writeDescription(dispatch, session, moved.file, data)
+    return true
+  }
+  await discardStreams(data)
+  return moved.identity === CLOSED
 }
 
 /**
@@ -524,10 +514,24 @@ async function rollBack(
   saved: Partial<SessionState>,
   err: Uint8Array,
 ): Promise<RedirectResult> {
-  const partial = session.execStderr
+  const moved = session.rebound(FD_STDERR)
   Object.assign(session, saved)
-  const [out, errBytes] = await route(dispatch, session, partial, err, TO_STDERR)
-  return execFailure(await materialize(errBytes), await materialize(out))
+  if (moved === null) return execFailure(err)
+  if (moved.stream == null) {
+    try {
+      await writeMoved(dispatch, session, moved, err)
+    } catch (error) {
+      if (
+        error instanceof PipeClosed ||
+        isAborting(error) ||
+        error instanceof SyncModeNotImplementedError
+      )
+        throw error
+      logger.debug?.(`exec write failed for ${moved.identity}: ${String(error)}`)
+    }
+  } else if (!(await deliver(null, moved.stream, err, currentCaller().enclosing)))
+    return moved.stream.channel === Channel.STDOUT ? execFailure(null, err) : execFailure(err)
+  return execFailure(null)
 }
 
 /**
@@ -558,10 +562,8 @@ export async function installExecRedirects(
   const saved: Pick<SessionState, (typeof EXEC_STREAM_FIELDS)[number] | 'descriptors'> = {
     descriptors: new Map(session.descriptors),
     execStdout: session.execStdout,
-    execStdoutAppend: session.execStdoutAppend,
     execStdoutInput: session.execStdoutInput,
     execStderr: session.execStderr,
-    execStderrAppend: session.execStderrAppend,
     execStderrInput: session.execStderrInput,
     execStdin: session.execStdin,
     execStdinUnreadable: session.execStdinUnreadable,
@@ -663,7 +665,6 @@ async function installDescriptor(
     let stream = original?.stream ?? null
     if (
       stream === null &&
-      fd > FD_STDERR &&
       (original?.file ?? null) === null &&
       (id === TO_STDOUT || id === TO_STDERR)
     )
@@ -767,32 +768,36 @@ export function divertedFile(
 
 /**
  * Send one statement's output where the shell's `exec` bindings point.
- * Called after each statement of a shell's own loop; with no `exec`
- * redirect in force (or no dispatcher) the output passes through. A
- * stream bound to a file is appended to it (the first write to each
- * target having truncated it at `exec` time), one bound to the other
- * terminal stream crosses over (`exec 2>&1` puts stderr on stdout), a
- * closed one is dropped, and one bound to stdin fails with bash's `write
- * error: Bad file descriptor`, which is reported on stderr through
- * stderr's own binding and makes the statement's status 1, which `$?`
- * shows. An unwritable stderr fails only a statement that sent its own
- * stdout there (`>&2`); a lost diagnostic leaves the status the command
+ * Called after each statement of a shell's own loop; with no `exec` redirect
+ * in force the output passes through. What was written on a stream bound to a
+ * file is written there (the file was truncated at `exec` time), as the stream
+ * was bound when it was written; what the statement returned goes as the
+ * stream is bound now. One bound to another stream crosses over (`exec 2>&1`
+ * puts stderr on stdout), a closed one is dropped, and one bound to stdin
+ * fails with bash's `write error: Bad file descriptor`, which is reported on
+ * stderr through stderr's own binding and makes the statement's status 1,
+ * which `$?` shows. An unwritable stderr fails only a statement that sent its
+ * own stdout there (`>&2`); a lost diagnostic leaves the status the command
  * earned. A closed pipe is SIGPIPE for the writer: a program or subshell ends
- * with 141, the shell's own write ends the shell. `command` is the statement's recorded
- * line; its first word names the writer in a write error. `written` is the
- * statement's output in order; what went to the terminal through a copy
- * keeps its place. Returns what is left for the terminal, in the order it
- * was written. Mirrors Python's divert_statement.
+ * with 141, the shell's own write ends the shell. `recorder` is what the
+ * statement wrote into, `written` its output in order, and `command` its
+ * recorded line, whose first word names the writer in a write error. Returns
+ * what is left for the terminal, in the order it was written. Mirrors Python's
+ * divert_statement.
  */
 export async function divertStatement(
-  dispatch: DispatchFn | undefined,
-  session: SessionState,
+  recorder: StatementRecorder,
   written: readonly Written[],
   io: IOResult,
   statement: TSNodeLike,
   command: string,
 ): Promise<readonly Written[]> {
-  if (dispatch === undefined || (session.execStdout === null && session.execStderr === null))
+  const { session } = recorder
+  if (
+    session.execStdout === null &&
+    session.execStderr === null &&
+    !written.some(([key]) => key instanceof Moved)
+  )
     return written
   const earned = io.exitCode
   const rest: Written[] = []
@@ -800,31 +805,26 @@ export async function divertStatement(
   let unwritable = false
   // Adjacent chunks of one stream and one kind joined, in order.
   const grouped: Written[] = []
-  for (const [channel, data, kept] of written) {
+  for (const [key, data, settled] of written) {
     const last = grouped[grouped.length - 1]
-    if (last?.[0] === channel && last[2] === kept)
-      grouped[grouped.length - 1] = [channel, asyncChain([last[1], data]), kept]
-    else grouped.push([channel, data, kept])
+    if (last?.[0] === key && last[2] === settled)
+      grouped[grouped.length - 1] = [key, asyncChain([last[1], data]), settled]
+    else grouped.push([key, data, settled])
   }
-  for (const [index, [channel, data, kept]] of grouped.entries()) {
-    if (kept) {
-      rest.push([channel, data, true])
-      continue
-    }
+  for (const [index, [key, data, settled]] of grouped.entries()) {
+    const channel = key instanceof Moved ? key.channel : key
     let refused: boolean
     try {
-      refused = await routed(dispatch, session, channel, data, rest)
+      refused = await routed(recorder, key, data, settled, rest)
     } catch (err) {
       if (!(err instanceof PipeClosed)) throw err
       // SIGPIPE keeps what the writer already said on stderr.
-      for (const [later, more, keptLater] of grouped.slice(index + 1)) {
-        if (later !== Channel.STDERR) continue
-        if (keptLater) rest.push([later, more, true])
-        else await routed(dispatch, session, later, more, rest)
-      }
+      for (const [later, more, fixed] of grouped.slice(index + 1))
+        if ((later instanceof Moved ? later.channel : later) === Channel.STDERR)
+          await routed(recorder, later, more, fixed, rest)
       if (
         channel === Channel.STDOUT &&
-        (await answerClosed(io, (said, more) => routed(dispatch, session, said, more, rest)))
+        (await answerClosed(io, (said, more) => routed(recorder, said, more, false, rest)))
       )
         break
       if (!writerForks(statement, session, io)) throw new ExitSignal(SIGPIPE_STATUS)
@@ -838,8 +838,7 @@ export async function divertStatement(
   }
   if (failed) {
     io.exitCode = 1
-    const line = writeErrorLine(command)
-    await routed(dispatch, session, Channel.STDERR, line, rest)
+    await routed(recorder, Channel.STDERR, writeErrorLine(command), false, rest)
   } else if (unwritable && io.exitCode === 0 && stdoutToStderr(statement)) {
     io.exitCode = 1
   }
@@ -847,40 +846,66 @@ export async function divertStatement(
   return rest
 }
 
-/** Route one run of output through its stream's binding, adding what
- * reaches the terminal to `rest`; true when the write failed. Mirrors
- * Python's _routed. */
+/**
+ * Send one run of output where its stream pointed, adding what reaches the
+ * terminal to `rest`; true when the write failed. One `settled` stays on its
+ * channel. Mirrors Python's _routed.
+ */
 async function routed(
-  dispatch: DispatchFn,
-  session: SessionState,
-  channel: Channel,
+  recorder: StatementRecorder,
+  key: Channel | Moved,
   data: ByteSource,
+  settled: boolean,
   rest: Written[],
 ): Promise<boolean> {
-  const stdout = channel === Channel.STDOUT
-  const binding = stdout ? session.execStdout : session.execStderr
-  const [out, err, failed] = await route(
-    dispatch,
-    session,
-    binding,
-    data,
-    stdout ? TO_STDOUT : TO_STDERR,
-  )
-  if (out !== null) rest.push([Channel.STDOUT, out, false])
-  if (err !== null) rest.push([Channel.STDERR, err, false])
-  return failed
+  const channel = key instanceof Moved ? key.channel : key
+  const moved = key instanceof Moved ? key.descriptor : settled ? null : recorder.moved(channel)
+  if (moved === null) {
+    rest.push([channel, data, true])
+    return false
+  }
+  if (moved.stream != null) {
+    if (!(await recorder.send(moved.stream, data))) rest.push([moved.stream.channel, data, true])
+    return false
+  }
+  return !(await writeMoved(recorder.dispatch, recorder.session, moved, data))
 }
 
-async function append(dispatch: DispatchFn, target: string, data: ByteSource): Promise<void> {
-  if (target === CLOSED) return
-  const scope = toScope(target)
-  try {
-    await dispatch('append', scope, [data])
-  } catch (err) {
-    if (err instanceof PipeClosed || isAborting(err) || err instanceof SyncModeNotImplementedError)
-      throw err
-    logger.debug?.(`exec write failed for ${target}: ${String(err)}`)
+/**
+ * Land what jobs wrote into `recorder` once the statement's output was taken,
+ * and end the recording (`recordJobs`). What jobs write from the end on waits
+ * until what was recorded has landed, so nothing written later overtakes it,
+ * and nothing is left in `recorder` unread. Mirrors Python's land_late.
+ */
+export async function landLate(
+  recorder: StatementRecorder,
+  leave: (after?: Promise<void>) => void,
+  allStdout: (ByteSource | null)[],
+  mergedIo: IOResult,
+): Promise<IOResult> {
+  const { busy } = recorder
+  if (!busy) {
+    leave()
+    return mergedIo
   }
+
+  let landed = (): void => undefined
+  leave(
+    new Promise<void>((resolve) => {
+      landed = resolve
+    }),
+  )
+  try {
+    while (recorder.busy) {
+      const rest: Written[] = []
+      for (const [key, data, settled] of await statementOutput(recorder, null, new IOResult()))
+        await routed(recorder, key, data, settled, rest)
+      mergedIo = await land(rest, recorder.sink, allStdout, mergedIo)
+    }
+  } finally {
+    landed()
+  }
+  return mergedIo
 }
 
 /**

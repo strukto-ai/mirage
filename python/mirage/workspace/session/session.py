@@ -44,10 +44,12 @@ from mirage.shell.array import ShellArray
 from mirage.shell.console import JobOutput, Terminal
 from mirage.shell.constants import (
     DEFAULT_PATH,
+    FD_STDERR,
+    FD_STDOUT,
     IFS_DEFAULT,
     SHELL_ARGV0,
 )
-from mirage.shell.descriptors import Descriptor, StreamOwner
+from mirage.shell.descriptors import Descriptor, Level, StreamOwner
 from mirage.shell.helpers import line_row, source_row
 from mirage.shell.types import AliasExpansion, TSNodeLike
 from mirage.shell.variable import (
@@ -586,10 +588,9 @@ class SessionState:
     # The captures this shell holds open as a child of the shell that
     # started it, which its `exec` lets go of; a fork starts with none.
     holds: list[Hold] = field(default_factory=list, repr=False)
-    # What the descriptors a running redirect of this shell shadows point
-    # at, which it puts back when it ends: they stay open meanwhile, as
-    # bash keeps a copy of each, so a capture they lead into stays held.
-    shadowed: list[str] = field(default_factory=list, repr=False)
+    # The redirects this shell is running a command under, the outermost
+    # first.
+    levels: list[Level] = field(default_factory=list, repr=False)
     # A per-call line's jobs, which a callback in it reaches; None otherwise.
     job_table: JobTable | None = field(default=None, repr=False)
     # Transient `set -e` marker: True when the failure just returned
@@ -656,11 +657,14 @@ class SessionState:
     # the offset of.
     descriptors: dict[int, Descriptor] = field(default_factory=dict)
     exec_stdout: str | None = None
-    exec_stdout_append: bool = False
     exec_stdout_input: SharedInput | None = None
     exec_stderr: str | None = None
-    exec_stderr_append: bool = False
     exec_stderr_input: SharedInput | None = None
+    # Where the `exec` of the shell that forked this one had moved the
+    # stdout and stderr it was handed: that shell sends on what comes up to
+    # it there, so this one passes it up like any stream it was given
+    # (`moved`).
+    lent: dict[int, Descriptor] = field(default_factory=dict, repr=False)
     exec_stdin: SharedInput | None = None
     exec_stdin_unreadable: UnreadableInput | None = None
     # What fd 0 holds when it is not its own read end: `CLOSED` after
@@ -751,6 +755,52 @@ class SessionState:
     # those each session makes its own; set once the class exists.
     _started: ClassVar[dict[str, Any]]
     _made: ClassVar[tuple[tuple[str, Callable[[], Any]], ...]]
+
+    def moved(self, fd: int, depth: int | None = None) -> Descriptor | None:
+        """Where an ``exec`` of this shell moved its stdout or stderr;
+        None while it still is what the shell, or the redirect running it,
+        was given there.
+
+        Args:
+            fd (int): the descriptor, 1 or 2.
+            depth (int | None): how many running redirects (``levels``)
+                the asker runs under, the ones past it being looked
+                beneath; None for all of them.
+        """
+        if depth is not None:
+            for level in self.levels[depth:]:
+                if fd in level.shadowed:
+                    return level.shadowed[fd].moved
+        bound = self.exec_stdout if fd == FD_STDOUT else self.exec_stderr
+        if bound is None:
+            return None
+        descriptor = self.descriptors.get(fd)
+        return None if descriptor is self.lent.get(fd) else descriptor
+
+    def rebound(self, fd: int) -> Descriptor | None:
+        """What an ``exec`` pointed stdout or stderr at since the innermost
+        running redirect began, or the shell did; None while it stands as
+        it did then.
+
+        Args:
+            fd (int): the descriptor, 1 or 2.
+        """
+        began = self.levels[-1].began[fd] if self.levels else None
+        return None if self.moved(fd) is began else self.descriptors[fd]
+
+    def lend(self, child: "SessionState") -> None:
+        """Hand ``child``, which this shell forks, its stdout and stderr
+        as they are (``lent``).
+
+        Args:
+            child (SessionState): the forked shell.
+        """
+        for fd, bound in (
+            (FD_STDOUT, self.exec_stdout),
+            (FD_STDERR, self.exec_stderr),
+        ):
+            if bound is not None and fd in self.descriptors:
+                child.lent[fd] = self.descriptors[fd]
 
     def open_inputs(self) -> list[SharedInput]:
         return [
@@ -1612,6 +1662,7 @@ class SessionState:
         child._line_node = self._line_node
         child._alias_expansion = self._alias_expansion
         child.signal_traps_inherited = any(child.signal_traps.values())
+        self.lend(child)
         return child
 
     def new_shell(self) -> "SessionState":
@@ -1683,6 +1734,7 @@ class SessionState:
             _getopts_optind=None,
             errexit_ignored=False,
         )
+        self.lend(child)
         return child
 
     def function_site(self, name: str, body: str) -> FunctionSite | None:

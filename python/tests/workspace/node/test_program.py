@@ -22,8 +22,13 @@ from mirage.shell.errors import ExitSignal
 from mirage.shell.parse.parse import parse
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor import control
+from mirage.workspace.executor.statement import StatementRecorder
 from mirage.workspace.node import execute_node, program
 from mirage.workspace.session import SessionState
+
+
+async def _no_dispatch(*_args, **_kwargs):
+    raise AssertionError("dispatch should not have been called")
 
 
 async def _workspace() -> Workspace:
@@ -230,7 +235,7 @@ async def test_an_exit_whose_output_meets_a_closed_pipe_runs_the_exit_action():
             EvaluationContext(session),
             None,
             None,
-            _StdoutGone(),
+            StatementRecorder(session, _StdoutGone(), None, _no_dispatch),
             False,
             run,
             [],

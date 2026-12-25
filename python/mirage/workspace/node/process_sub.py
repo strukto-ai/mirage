@@ -24,6 +24,7 @@ from mirage.execution.process.handle import ProcessHandle
 from mirage.io.errors import PipeClosed
 from mirage.io.pipe import BytePipe
 from mirage.io.types import ByteSource, materialize
+from mirage.runtime.types import DispatchFn
 from mirage.shell.console import Channel, JobConsole
 from mirage.shell.constants import FD_STDOUT
 from mirage.shell.helpers import (
@@ -75,6 +76,7 @@ class ProcessSubScope:
         registry (MountRegistry): the mounts, whose ``/dev`` allocates
             the descriptors.
         jobs (JobTable): where the children are tracked.
+        dispatch (DispatchFn): op dispatcher, for the children's output.
         sink (JobConsole | None): where the node writes; a ``<( )`` it
             reads feeds that console's pipe while the node runs
             (``BytePipe.feeders``), and every pipe made while it runs
@@ -86,9 +88,11 @@ class ProcessSubScope:
         context: EvaluationContext,
         registry: MountRegistry,
         jobs: JobTable,
+        dispatch: DispatchFn,
         sink: JobConsole | None = None,
     ) -> None:
         self.jobs = jobs
+        self.dispatch = dispatch
         self.context = context
         self.registry = registry
         self.sink = sink
@@ -118,7 +122,9 @@ class ProcessSubScope:
         # A producer is a child of the shell, as bash forks it: what it
         # writes past its pipe goes where that shell's jobs write, into
         # the statement running then or, once that has ended, on out.
-        jobs = ForkRoute(session.job_output or session.tty.jobs, session)
+        jobs = ForkRoute(
+            session.job_output or session.tty.jobs, session, self.dispatch
+        )
         output = SubstitutionConsole(endpoint, JobCopy(jobs))
         writers = self.context.frame.writers
         begun: asyncio.Future[None] = (
@@ -180,9 +186,7 @@ class ProcessSubScope:
             async def ended() -> None:
                 await asyncio.wait((task,))
 
-            hold = capture_hold(waits, jobs, streams, ended)
-            if hold is not None:
-                holds.append(hold)
+            holds += capture_hold(waits, jobs, streams, ended)
         # A `<( )` the command reads starts first, as bash forks it, so
         # the command's program knows the process writing the path; a
         # `>( )` starts after the command, so it cannot close its pipe

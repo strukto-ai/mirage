@@ -90,6 +90,7 @@ from mirage.workspace.executor.builtins.timeout.constants import (
 )
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.statement import (
+    outside_of,
     redirected_body,
     reported_command,
 )
@@ -448,7 +449,11 @@ async def _supervise(
     preserve = flags.get("p") is True
     verbose = flags.get("v") is True
     session = context.session
-    console = PipeConsole(errors=sink, ordered=sink is not None)
+    console = PipeConsole(
+        errors=sink,
+        ordered=sink is not None,
+        outside=outside_of(session, sink),
+    )
     held: list[IOResult] = []
     ran: list[tuple[bytes | None, IOResult]] = []
     child = child_context(context)

@@ -18,9 +18,10 @@ import pytest
 
 from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.memory import MemoryBudget, run_with_memory
-from mirage.shell.console.job_console import JobConsole
+from mirage.shell.console.job_console import JobConsole, Outside
 from mirage.shell.console.pipe import PipeConsole
-from mirage.shell.console.types import Channel
+from mirage.shell.console.types import Channel, StreamOwner
+from mirage.shell.descriptors import Inherited
 
 
 @pytest.mark.asyncio
@@ -108,3 +109,16 @@ async def _emit_stderr() -> None:
     pipe = PipeConsole()
     for _ in range(3):
         await pipe.emit(Channel.STDERR, b"abcd")
+
+
+# A stage's own copy of its stdout stays in the pipe; a copy its shell was
+# handed from around the pipeline (`3>&1` there) goes on past it.
+@pytest.mark.asyncio
+async def test_a_stream_from_outside_goes_past_the_pipe():
+    around, shell = JobConsole(), StreamOwner()
+    pipe = PipeConsole(outside=Outside(around, frozenset({shell})))
+    await pipe.emit_to(Inherited(shell, Channel.STDOUT), b"past\n")
+    await pipe.emit_to(Inherited(StreamOwner(), Channel.STDOUT), b"in\n")
+    pipe.end()
+    assert [chunk async for chunk in pipe.stream()] == [b"in\n"]
+    assert await around.snapshot(Channel.STDOUT) == b"past\n"

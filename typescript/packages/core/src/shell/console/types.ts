@@ -21,12 +21,20 @@ export const Channel = Object.freeze({
 export type Channel = (typeof Channel)[keyof typeof Channel]
 
 /**
+ * Who a stream a level was given belongs to: a redirect level's recorder,
+ * or a session, whose own line its terminal streams are. Mirrors Python's
+ * StreamOwner.
+ */
+export type StreamOwner = symbol
+
+/**
  * A stream a level owns, written by name rather than by channel: a copy
  * of a level's stdout or stderr (`3>&1`) keeps naming it after the level
  * rebinds its own. A console that keeps no streams writes it on its
- * channel.
+ * channel, unless the stream is of the shell outside (`Outside`).
  */
 export interface OwnedStream {
+  readonly owner: StreamOwner
   readonly channel: Channel
 }
 

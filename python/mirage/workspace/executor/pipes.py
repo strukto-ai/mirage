@@ -37,17 +37,20 @@ from mirage.io.stream import (
     discard_streams,
 )
 from mirage.io.types import ByteSource, materialize
+from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import decode_text
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole, JobOutput
 from mirage.shell.console.pipe import PipeConsole
 from mirage.shell.console.types import Channel
 from mirage.shell.constants import (
+    FD_STDERR,
     FD_STDIN,
+    FD_STDOUT,
+    OUTPUT_FDS,
     SIGPIPE,
     SIGPIPE_STATUS,
 )
-from mirage.shell.descriptors import Recorder
 from mirage.shell.errors import ExitSignal, ReturnSignal
 from mirage.shell.helpers import is_backgrounded
 from mirage.shell.node_kind import (
@@ -72,15 +75,20 @@ from mirage.workspace.executor.background import (
 from mirage.workspace.executor.builtins.exec import (
     divert_statement,
     diverted_file,
+    land_late,
+    own_output,
 )
 from mirage.workspace.executor.control import (
     LoopSignal,
     Unwinding,
     carried,
     ended,
+    take_stderr,
 )
 from mirage.workspace.executor.deps import ExecuteNodeDeps
+from mirage.workspace.executor.redirect import PipeRecorder
 from mirage.workspace.executor.statement import (
+    StatementRecorder,
     answer_closed,
     as_written,
     carry_status,
@@ -89,8 +97,8 @@ from mirage.workspace.executor.statement import (
     finish_statement,
     ignoring_errexit,
     land,
-    land_late,
     nested_shell,
+    outside_of,
     record_jobs,
     record_status,
     recording,
@@ -108,10 +116,7 @@ from mirage.workspace.executor.traps import (
     start_job_traps,
 )
 from mirage.workspace.frame import PipeWriter
-from mirage.workspace.node.program import (
-    StatementRecorder,
-    recorded_launch,
-)
+from mirage.workspace.node.program import recorded_launch
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
 
@@ -184,6 +189,44 @@ def _stage_writers(
     return writers
 
 
+async def forked_statement(
+    run: Callable[
+        [JobConsole],
+        Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode]],
+    ],
+    session: SessionState,
+    dispatch: DispatchFn,
+    sink: JobConsole,
+) -> tuple[None, IOResult, ExecutionNode]:
+    """Run the one statement a shell was forked for, a pipeline stage or a
+    job, sending what it writes where the shell's own ``exec`` moves it
+    (``{ exec >f; echo a; } | cat``), as a subshell's loop does.
+
+    Args:
+        run (Callable): runs the statement, given where it writes.
+        session (SessionState): the forked shell.
+        dispatch (DispatchFn): op dispatcher, for the files.
+        sink (JobConsole): where the shell writes.
+    """
+    session._line_open = True
+    recorder = PipeRecorder(
+        dispatch, {}, {channel: channel for channel in OUTPUT_FDS}, sink, True
+    )
+    recorder.session = session
+    with recording(recorder):
+        try:
+            stdout, io, ran = await run(recorder)
+            await pump(recorder, Channel.STDOUT, stdout, io)
+            await pump(recorder, Channel.STDERR, io.stderr)
+            io.stderr = None
+        except Unwinding as sig:
+            stdout, sig.stdout = sig.stdout, None
+            await pump(recorder, Channel.STDOUT, stdout)
+            await pump(recorder, Channel.STDERR, await take_stderr(sig))
+            raise
+    return None, io, ran
+
+
 async def handle_pipe(
     execute_node: Callable[
         ..., Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode]]
@@ -191,6 +234,7 @@ async def handle_pipe(
     commands: list[TSNodeLike],
     stderr_flags: list[bool],
     context: EvaluationContext,
+    dispatch: DispatchFn,
     stdin: ByteSource | None = None,
     call_stack: CallStack | None = None,
     processes: ProcessTable | None = None,
@@ -202,13 +246,16 @@ async def handle_pipe(
 
     Each stage is a child shell, which runs its own EXIT action through
     ``execute_fn`` when it ends. With a ``sink`` the last stage streams
-    into it as it runs instead of being collected first.
+    into it as it runs instead of being collected first. What a stage
+    writes to a stream from outside the pipeline (``3>&1`` around it)
+    goes past its pipe.
     """
     session = context.session
     # Reassociated pipelines can enter here without execute_node resetting
     # the parent. An exemption belongs to the preceding statement only;
     # the caller applies this pipeline's own negation after it finishes.
     session.errexit_immune = False
+    outside = outside_of(session, sink)
     pipes = [
         PipeConsole(
             i < len(stderr_flags) and stderr_flags[i],
@@ -216,6 +263,7 @@ async def handle_pipe(
             while_paused,
             sink,
             ordered=i == len(commands) - 1,
+            outside=outside,
         )
         for i in range(len(commands))
     ]
@@ -259,6 +307,11 @@ async def handle_pipe(
             child.terminal_output = (
                 session.terminal_output and i == len(commands) - 1
             )
+            if i < len(commands) - 1:
+                piped = i < len(stderr_flags) and stderr_flags[i]
+                own_output(
+                    child, (FD_STDOUT, FD_STDERR) if piped else (FD_STDOUT,)
+                )
         token = set_current_evaluation(child_evaluation)
         output = pipes[i]
         input_stream = inputs[i]
@@ -283,6 +336,8 @@ async def handle_pipe(
             piped = i < len(stderr_flags) and stderr_flags[i]
             waits = JobWaits(
                 JobOutput(output),
+                session.job_output or session.tty.jobs,
+                session.job_waits,
                 frozenset({Channel.STDOUT, Channel.STDERR})
                 if piped
                 else frozenset({Channel.STDOUT}),
@@ -290,7 +345,6 @@ async def handle_pipe(
             )
             child.job_output = waits.output
             child.job_waits = waits
-        rest = session.job_output or session.tty.jobs
         if in_parent:
             # bash dups the pipe onto its own fd 0 for the stage it runs
             # itself and puts fd 0 back after, so an `exec <` there ends
@@ -308,6 +362,19 @@ async def handle_pipe(
         async def statement() -> tuple[
             ByteSource | None, IOResult, ExecutionNode
         ]:
+            if not in_parent:
+                return await forked_statement(
+                    lambda console: execute_node(
+                        cmd,
+                        child_evaluation,
+                        input_stream,
+                        stage_stack,
+                        sink=console,
+                    ),
+                    child,
+                    dispatch,
+                    output,
+                )
             stdout, io, ran = await execute_node(
                 cmd, child_evaluation, input_stream, stage_stack, sink=output
             )
@@ -329,7 +396,7 @@ async def handle_pipe(
             await pump(output, Channel.STDOUT, stdout, io)
             await pump(output, Channel.STDERR, io.stderr)
             if waits is not None:
-                await waits.join(rest)
+                await waits.join()
         except PipeClosed:
             if in_parent and not writer_forks(cmd, child, io):
                 # The stage the shell runs itself (`lastpipe`) writes as the
@@ -351,7 +418,7 @@ async def handle_pipe(
                 await pump(output, Channel.STDOUT, unwound.stdout)
                 await pump(output, Channel.STDERR, unwound.stderr)
                 if waits is not None:
-                    await waits.join(rest)
+                    await waits.join()
         except BaseException as error:
             # One a signal stopped closes its pipe as a killed child does:
             # the reader sees the end, not the stop.
@@ -640,9 +707,8 @@ async def handle_connection(
 
 async def _subshell_ended(
     sig: ExitSignal | ReturnSignal,
-    recorder: Recorder,
-    session: SessionState,
-    sink: JobConsole | None,
+    recorder: StatementRecorder,
+    statement: TSNodeLike,
     all_stdout: list[Any],
     merged_io: IOResult,
 ) -> tuple[IOResult, ExecutionNode]:
@@ -653,30 +719,34 @@ async def _subshell_ended(
 
     Args:
         sig (ExitSignal | ReturnSignal): the signal.
-        recorder (Recorder): what the statement wrote before it left.
-        session (SessionState): the subshell.
-        sink (JobConsole | None): where its output goes as it is written.
+        recorder (StatementRecorder): what the statement wrote before it
+            left.
+        statement (TSNodeLike): the statement.
         all_stdout (list[Any]): what the subshell wrote so far.
         merged_io (IOResult): its result so far.
     """
     # What the exit wrote, its diagnostic included, goes out before the
     # EXIT action writes.
     merged_io = await land(
-        await statement_output(
+        await divert_statement(
             recorder,
-            sig.stdout or None,
-            IOResult(stderr=sig.stderr or None),
-            session.terminal,
-            sink,
+            await statement_output(
+                recorder,
+                sig.stdout or None,
+                IOResult(stderr=sig.stderr or None),
+            ),
+            IOResult(),
+            statement,
+            "",
         ),
-        sink,
+        recorder.sink,
         all_stdout,
         merged_io,
     )
     status = ended(sig).exit_code
     merged_io = await merged_io.merge(IOResult(exit_code=status))
     merged_io.exit_code = status
-    record_status(session, status)
+    record_status(recorder.session, status)
     return merged_io, ExecutionNode(
         command="()", exit_code=status, stderr=sig.stderr
     )
@@ -748,9 +818,7 @@ async def handle_subshell(
         armed = err_trap_armed(session)
         if is_bg:
             launched, merged_io = await recorded_launch(
-                session,
-                sink,
-                session.terminal,
+                StatementRecorder(session, sink, session.terminal, dispatch),
                 all_stdout,
                 merged_io,
                 partial(
@@ -760,6 +828,7 @@ async def handle_subshell(
                     None,
                     context,
                     job_table,
+                    dispatch,
                     stdin,
                     call_stack,
                     handed,
@@ -792,7 +861,7 @@ async def handle_subshell(
             i += 2
             continue
         i += 1
-        recorder = StatementRecorder(session, sink)
+        recorder = StatementRecorder(session, sink, session.terminal, dispatch)
         recorder.output_file = diverted_file(session, sink)
         leave = record_jobs(session, recorder)
 
@@ -818,11 +887,8 @@ async def handle_subshell(
                 child, context, statement
             )
             written = await divert_statement(
-                dispatch,
-                session,
-                await statement_output(
-                    recorder, stdout, io, session.terminal, sink
-                ),
+                recorder,
+                await statement_output(recorder, stdout, io),
                 io,
                 child,
                 last_exec.command or "",
@@ -854,9 +920,7 @@ async def handle_subshell(
                 all_stdout,
                 merged_io,
             )
-            merged_io = await land_late(
-                recorder, leave, session.terminal, sink, all_stdout, merged_io
-            )
+            merged_io = await land_late(recorder, leave, all_stdout, merged_io)
             merged_io = await land(
                 await run_signal_traps(
                     execute_fn,
@@ -871,11 +935,9 @@ async def handle_subshell(
             )
         except (ExitSignal, ReturnSignal) as sig:
             merged_io, last_exec = await _subshell_ended(
-                sig, recorder, session, sink, all_stdout, merged_io
+                sig, recorder, child, all_stdout, merged_io
             )
-            merged_io = await land_late(
-                recorder, leave, session.terminal, sink, all_stdout, merged_io
-            )
+            merged_io = await land_late(recorder, leave, all_stdout, merged_io)
             break
         except PipeClosed:
             # The subshell's own write met a closed pipe: SIGPIPE ends it.
@@ -883,8 +945,7 @@ async def handle_subshell(
             merged_io, last_exec = await _subshell_ended(
                 ExitSignal(SIGPIPE_STATUS),
                 recorder,
-                session,
-                sink,
+                child,
                 all_stdout,
                 merged_io,
             )

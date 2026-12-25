@@ -101,6 +101,7 @@ async def test_handle_pipe_passes_empty_stdin_when_left_returns_none():
         [FakeNode("left"), FakeNode("right")],
         [False],
         EvaluationContext(SessionState(session_id="t")),
+        no_dispatch,
         None,
     )
     right = next(c for c in calls if c["text"] == "right")
@@ -125,6 +126,7 @@ async def test_handle_pipe_threads_stdout_to_next_stdin():
         [FakeNode("a"), FakeNode("b")],
         [False],
         EvaluationContext(SessionState(session_id="t")),
+        no_dispatch,
         None,
     )
     assert seen[0] == b""
@@ -178,6 +180,7 @@ async def test_each_segment_sees_the_status_the_pipeline_started_with():
         [FakeNode("a"), FakeNode("b")],
         [False],
         EvaluationContext(session),
+        no_dispatch,
         None,
     )
     assert seen == [1, 1]
@@ -394,6 +397,7 @@ async def test_a_reader_that_left_drops_what_the_last_stage_wrote():
         [FakeNode("a"), FakeNode("b")],
         [False],
         EvaluationContext(SessionState(session_id="t")),
+        no_dispatch,
         None,
         sink=_LeftBeforeTaking(PipeClosed()),
     )
@@ -404,6 +408,7 @@ async def test_a_reader_that_left_drops_what_the_last_stage_wrote():
             [FakeNode("a"), FakeNode("b")],
             [False],
             EvaluationContext(SessionState(session_id="t")),
+            no_dispatch,
             None,
             sink=_LeftBeforeTaking(LineEnded()),
         )
@@ -624,5 +629,222 @@ async def test_a_writer_running_a_second_command_runs_on_no_more():
                 '>/dev/null; echo "${PIPESTATUS[*]}"'
             )
         assert (looped.stdout, echoed.stdout) == (b"141 0\n", b"141 141 0\n")
+    finally:
+        await ws.close()
+
+
+class _Seen(JobConsole):
+    """Where a line writes, telling of its first write."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.first = asyncio.Event()
+
+    async def emit(self, channel: Channel, data: bytes) -> None:
+        await super().emit(channel, data)
+        self.first.set()
+
+
+@pytest.mark.asyncio
+async def test_a_copied_stream_streams_while_the_stage_runs():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    ws._session_mgr.create("other")
+    seen = _Seen()
+    try:
+        async with asyncio.timeout(10):
+            line = asyncio.create_task(
+                ws.shell(
+                    "{ { echo w >&3; until [ -e /data/go ]; do sleep .01; "
+                    "done; echo a; } | sed 's/^/P:/'; } 3>&1",
+                    sink=seen,
+                )
+            )
+            await seen.first.wait()
+            assert await seen.snapshot(Channel.STDOUT) == b"w\n"
+            assert not line.done()
+            await ws.shell("touch /data/go", session_id="other")
+            await line
+        assert await seen.snapshot(Channel.STDOUT) == b"w\nP:a\n"
+    finally:
+        await ws.close()
+
+
+COPIED_STREAMS = [
+    (
+        "{ true | { echo 1; echo 2 >&3; echo 3; echo 4 >&3; echo 5; }; } 3>&1",
+        "1\n2\n3\n4\n5\n",
+        "",
+        0,
+    ),
+    (
+        "{ { echo a; echo w >&3; } | sed 's/^/P:/'; } 3>&2",
+        "P:a\n",
+        "w\n",
+        0,
+    ),
+    (
+        "{ { ls /missing; echo w >&3; echo a; } |& sed 's/^/P:/'; } 3>&2",
+        "P:ls: cannot access '/missing': No such file or directory\nP:a\n",
+        "w\n",
+        0,
+    ),
+    (
+        "{ { { echo w >&3; echo v >&4; echo u; } | sed 's/^/A:/'; } "
+        "4>&1 | sed 's/^/B:/' | sort; } 3>&2",
+        "B:A:u\nB:v\n",
+        "w\n",
+        0,
+    ),
+    (
+        "{ { echo w >&4; echo a; } 4>&3 3>&- | sed 's/^/P:/'; } 3>&2",
+        "P:a\n",
+        "w\n",
+        0,
+    ),
+    (
+        "{ { exec 1>&3 3>&-; echo w; echo a >&2; } 2>&1 | sed "
+        "'s/^/P:/'; } 3>&2",
+        "P:a\n",
+        "w\n",
+        0,
+    ),
+    (
+        "{ ls /missing; echo out; } 3>&1 1>&2 2>&3 3>&- | sed 's/^/E:/'",
+        "E:ls: cannot access '/missing': No such file or directory\n",
+        "out\n",
+        0,
+    ),
+    (
+        "exec 3>&1; e=$( { echo out; echo err >&2; } 2>&1 1>&3 | tr "
+        'a-z A-Z ); echo "e=$e"',
+        "out\ne=ERR\n",
+        "",
+        0,
+    ),
+    (
+        '{ v=$(echo w >&3 | cat); echo "v=$v"; } 3>&2',
+        "v=\n",
+        "w\n",
+        0,
+    ),
+    (
+        "exec 3>&2; g() { echo w >&3; echo v; }; g | sed 's/^/P:/'; "
+        'x=$(g); echo "x=$x"; g > f; cat f',
+        "P:v\nx=v\nv\n",
+        "w\nw\nw\n",
+        0,
+    ),
+    (
+        "{ cat <(echo w >&3; echo a) | sed 's/^/P:/'; } 3>&2",
+        "P:a\n",
+        "w\n",
+        0,
+    ),
+    (
+        "{ echo a | tee >(cat >&3; touch done) | sed 's/^/P:/'; "
+        "until [ -e done ]; do sleep .01; done; } 3>&2",
+        "P:a\n",
+        "a\n",
+        0,
+    ),
+    (
+        "{ ( trap 'echo w >&3' EXIT; echo a ) | sed 's/^/P:/'; } 3>&2",
+        "P:a\n",
+        "w\n",
+        0,
+    ),
+    (
+        "{ printf '1\\n2\\n' | while read x; do echo \"$x\" >&3; echo "
+        "\"b$x\"; done | sed 's/^/P:/'; } 3>&2",
+        "P:b1\nP:b2\n",
+        "1\n2\n",
+        0,
+    ),
+    (
+        "{ echo a b | xargs -n1 sh -c 'echo $0 >&3; echo o$0' | sed "
+        "'s/^/P:/'; } 3>&2",
+        "P:oa\nP:ob\n",
+        "a\nb\n",
+        0,
+    ),
+    (
+        "{ find . -maxdepth 0 -exec sh -c 'echo w >&3; echo a' \\; | "
+        "sed 's/^/P:/'; } 3>&2",
+        "P:a\n",
+        "w\n",
+        0,
+    ),
+    (
+        "{ timeout 5 sh -c 'echo w >&3; echo a' | sed 's/^/P:/'; } 3>&2",
+        "P:a\n",
+        "w\n",
+        0,
+    ),
+    (
+        "{ nice env A=1 sh -c 'echo w$A >&3; echo a' | sed 's/^/P:/'; } 3>&2",
+        "P:a\n",
+        "w1\n",
+        0,
+    ),
+    (
+        '{ shopt -s lastpipe; echo a | { read x; echo "x=$x" >&3; '
+        '}; echo "$x"; } 3>&2',
+        "a\n",
+        "x=a\n",
+        0,
+    ),
+    (
+        "{ { echo w >&3; exit 3; } | cat; echo ${PIPESTATUS[0]}; } 3>&2",
+        "3\n",
+        "w\n",
+        0,
+    ),
+    (
+        "{ echo w >&3 | cat; } 3>&-",
+        "",
+        "bash: line 1: 3: Bad file descriptor\n",
+        0,
+    ),
+    (
+        "{ { echo piped >&3; } 3>&1 | sed 's/^/P:/'; } 3>&2",
+        "P:piped\n",
+        "",
+        0,
+    ),
+    (
+        "{ yes >&3 | true; } 3>&1 | head -n 2",
+        "y\ny\n",
+        "",
+        0,
+    ),
+    (
+        "{ find . . . -maxdepth 0 -exec sh -c 'echo found >&3; echo out' \\; "
+        "| true; } 3>&1 2>/dev/null",
+        "found\nfound\nfound\n",
+        "",
+        0,
+    ),
+]
+
+
+# A stream copied outside a pipeline or a capture goes past its pipe.
+# Outputs from bash 5.2 (debian:stable-slim).
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), COPIED_STREAMS
+)
+async def test_a_stage_writes_a_copied_stream_where_bash_does(
+    line, stdout, stderr, status
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        async with asyncio.timeout(10):
+            io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
     finally:
         await ws.close()

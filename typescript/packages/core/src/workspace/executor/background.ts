@@ -27,6 +27,7 @@ import { runFirst } from '../../io/yield_budget.ts'
 import { LINE_NAME } from '../../policy/builtin/output_cap.ts'
 import { type Decisions, isPending } from '../../policy/decisions.ts'
 import type { HandOff } from '../../policy/types.ts'
+import type { DispatchFn } from '../../runtime/types.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
 import type { ProcessRunner } from '../../execution/process/types.ts'
@@ -37,9 +38,9 @@ import { Channel, JobConsole, JobOutput, type OwnedStream, Tee } from '../../she
 import { interleaved } from '../../shell/console/utils.ts'
 import {
   FD_BOTH,
-  FD_CLOSE,
   FORK_FAILED,
   FORK_FAILED_STATUS,
+  OUTPUT_FDS,
   SHELL_IGNORED_SIGNALS,
   SIGTERM,
   TIMEOUT_STATUS,
@@ -54,7 +55,7 @@ import {
 } from '../../shell/helpers.ts'
 import { ENDING_SIGNALS, STOP_WAIT_SECONDS } from '../../execution/job/constants.ts'
 import type { JobHandle, JobTable, JobWaits } from '../../execution/job/index.ts'
-import type { Hold } from '../../execution/job/waits.ts'
+import type { Held, Hold } from '../../execution/job/waits.ts'
 import { backgroundPipeline, NodeKind, nodeKind, simpleCommand } from '../../shell/node_kind.ts'
 import { commandArgs, commandInvocations } from '../../shell/parse/names.ts'
 import { retainPrograms } from '../../shell/parse/program.ts'
@@ -81,8 +82,7 @@ import {
   statementStdin,
 } from './statement.ts'
 import { armSignals, ignoredSignals, inheritTraps, ownAction, startJobTraps } from './traps.ts'
-import { descriptorName, ForkRoute } from './builtins/exec/index.ts'
-import { CLOSED, TO_STDERR, TO_STDOUT } from './builtins/exec/constants.ts'
+import { ForkRoute } from './builtins/exec/index.ts'
 import { sessionOf } from './builtins/jobspec.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -267,54 +267,55 @@ export class JobCopy extends JobConsole {
 }
 
 /**
- * The streams a job started from `node` writes, by descriptor, as its shell
- * hands them on, each with what its descriptor names (`descriptorName`): its
- * stdout and stderr where an `exec` left them (`exec 2>&1` crosses stderr
- * over) and the copies the shell holds (`3>&1`), after the job's own
- * redirects (`sleep 9 >/dev/null &`), a copy naming what it copies. A stream
+ * The streams a job started from `node` writes, by descriptor, each as the job
+ * has it and as its shell hands it on: its stdout and stderr where an `exec`
+ * left them (`exec 2>&1` crosses stderr over) and the copies the shell holds
+ * (`3>&1`), after the job's own redirects (`sleep 9 >/dev/null &`). A stream
  * sent to a file or closed is gone.
  */
 export function jobStreams(
   node: TSNodeLike,
   session: SessionState,
-): Map<number, [string, Channel | OwnedStream]> {
-  const terminal = new Map<string, Channel>([
-    [TO_STDOUT, Channel.STDOUT],
-    [TO_STDERR, Channel.STDERR],
-  ])
-  const fds = new Map<number, [string, Channel | OwnedStream | null]>()
-  for (const fd of [1, 2]) {
-    const name = descriptorName(session, fd)
-    fds.set(fd, [name, terminal.get(name) ?? null])
+): Map<number, [Held, Channel | OwnedStream]> {
+  const fds = new Map<number, [Held, Channel | OwnedStream]>()
+  for (const [channel, fd] of OUTPUT_FDS) {
+    const moved = session.moved(fd)
+    const stream = moved === null ? channel : moved.stream
+    if (stream != null) fds.set(fd, [[null, channel], stream])
   }
-  for (const [fd, descriptor] of session.descriptors)
-    if (fd > 2) fds.set(fd, [descriptor.identity, descriptor.stream ?? null])
+  for (const [fd, { stream }] of session.descriptors) {
+    if (fd <= 2 || stream == null) continue
+    const { owner, channel } = stream.origin ?? stream
+    fds.set(fd, [[owner, channel], stream])
+  }
   if (nodeKind(node) === NodeKind.REDIRECT)
     for (const r of getRedirects(node)[1]) {
-      if (r.target === FD_CLOSE) fds.delete(r.fd)
-      else if (typeof r.target === 'number') fds.set(r.fd, fds.get(r.target) ?? [CLOSED, null])
-      else for (const fd of r.fd === FD_BOTH ? [1, 2] : [r.fd]) fds.set(fd, [CLOSED, null])
+      const copied = typeof r.target === 'number' ? fds.get(r.target) : undefined
+      for (const fd of r.fd === FD_BOTH ? [1, 2] : [r.fd]) {
+        fds.delete(fd)
+        if (copied !== undefined) fds.set(fd, copied)
+      }
     }
-  const streams = new Map<number, [string, Channel | OwnedStream]>()
-  for (const [fd, [name, stream]] of fds) if (stream !== null) streams.set(fd, [name, stream])
-  return streams
+  return fds
 }
 
 /**
- * Count a child in the capture one of its streams leads into, held by what
- * those descriptors named as it started; null when none leads there.
- * Mirrors Python's capture_hold.
+ * Count a child in each capture one of its streams leads into, held by those
+ * streams. `waits` is the innermost capture around it. Mirrors Python's
+ * capture_hold.
  */
 export function captureHold(
   waits: JobWaits,
   start: JobConsole,
-  streams: ReadonlyMap<number, [string, Channel | OwnedStream]>,
+  streams: ReadonlyMap<number, [Held, Channel | OwnedStream]>,
   ended: () => Promise<void>,
-): Hold | null {
-  const named = new Set<string>()
-  for (const [name, stream] of streams.values())
-    if (waits.reaches(start, new Set([stream]))) named.add(name)
-  return named.size === 0 ? null : waits.add(ended, named)
+): Hold[] {
+  const held = new Map<JobWaits, Held[]>()
+  for (const [own, stream] of streams.values()) {
+    const into = waits.reached(start, stream)
+    if (into !== null) held.set(into, [...(held.get(into) ?? []), own])
+  }
+  return [...held].map(([into, owned]) => into.add(ended, owned))
 }
 
 /**
@@ -659,6 +660,8 @@ export async function handleBackground(
   right: TSNodeLike | null,
   context: EvaluationContext,
   jobTable: JobTable,
+  // For the job's output.
+  dispatch: DispatchFn,
   stdin: ByteSource | null = null,
   callStack: CallStack | null = null,
   // The line's hand-off and the decisions it lives in. The claims the
@@ -705,7 +708,7 @@ export async function handleBackground(
   inheritTraps(bgSession)
   const body = left.type === NT.NEGATED_COMMAND ? (left.namedChildren[0] ?? left) : left
   startJobTraps(bgSession, !simpleCommand(body))
-  const output = new ForkRoute(session.jobOutput ?? session.tty.jobs, session)
+  const output = new ForkRoute(session.jobOutput ?? session.tty.jobs, session, dispatch)
   // A job is a shell of its own: what jobs it starts write into the
   // statement it runs, then where it writes.
   bgSession.jobOutput = new JobOutput(output)
@@ -946,13 +949,12 @@ export async function handleBackground(
   if (lastStage !== undefined && lastCommand !== undefined && onAMachine(lastCommand, context))
     await lastStage.placed(RUN_START_WAIT_SECONDS)
   session.lastBgJobId = job.lastPid
-  const hold =
-    session.jobWaits === null
-      ? null
-      : captureHold(session.jobWaits, output, jobStreams(left, session), () =>
-          job.console.waitFinished(),
-        )
-  if (hold !== null) bgSession.holds.push(hold)
+  if (session.jobWaits !== null)
+    bgSession.holds.push(
+      ...captureHold(session.jobWaits, output, jobStreams(left, session), () =>
+        job.console.waitFinished(),
+      ),
+    )
   // The job runs first, up to its first wait, as a forked child runs before
   // its shell goes on: what it writes on the way is there for what the line
   // runs next, a subshell, a substitution or the next line.
@@ -989,7 +991,7 @@ export async function handleBackground(
  * job plane, which is a programming error once a `&` shows up, not a
  * reason to run it inline. `bound` is `fd0Binding` as the body started,
  * so an `exec <` in it replaces `stdin` for the statements after it; a
- * job still gets the body's own stdin.
+ * job still gets the body's own stdin. `dispatch` is for a job's output.
  */
 export function runStatement(
   executeNode: ExecuteNodeFn,
@@ -999,6 +1001,7 @@ export function runStatement(
   bound: readonly [SharedInput | null, UnreadableInput | null],
   callStack: CallStack | null,
   jobTable: JobTable | null,
+  dispatch: DispatchFn,
   handed: HandOff | null = null,
   decisions: Decisions | null = null,
 ): Promise<RedirectResult> {
@@ -1015,6 +1018,7 @@ export function runStatement(
     null,
     context,
     jobTable,
+    dispatch,
     stdin,
     callStack,
     handed,

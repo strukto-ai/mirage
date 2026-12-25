@@ -23,7 +23,7 @@ from mirage.io.errors import LineEnded, PipeClosed
 from mirage.io.memory import check_memory
 from mirage.io.pipe import BytePipe
 from mirage.observe.observer import kept_output_bytes
-from mirage.shell.console.job_console import JobConsole
+from mirage.shell.console.job_console import JobConsole, Outside
 from mirage.shell.console.types import Channel, OwnedStream
 
 
@@ -38,10 +38,14 @@ class Terminal(JobConsole):
     streaming the line), every chunk goes straight on to it; what it
     keeps must fit in what the workspace's ``max_memory`` has left. A
     session has one (``tty``), shared by every fork of it.
+
+    Args:
+        outside (Outside | None): for a capture (``Capture``).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, outside: Outside | None = None) -> None:
         super().__init__()
+        self.outside = outside
         self.chunks: deque[tuple[Channel, bytes, bool]] = deque()
         self.held = 0
         self.reader: JobConsole | None = None
@@ -290,14 +294,17 @@ class Capture(Terminal):
         limit (int | None): the most bytes the value may hold, None for
             no limit.
         full (Callable[[], None]): called once the value passes it.
+        outside (Outside | None): the streams the substitution's shell was
+            handed from around it, and where they go on.
     """
 
     def __init__(
         self,
         limit: int | None = None,
         full: Callable[[], None] = lambda: None,
+        outside: Outside | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(outside)
         self.limit = limit
         self.over = False
         self._full = full
@@ -345,6 +352,7 @@ class JobSide(JobConsole):
     def __init__(self, terminal: Terminal) -> None:
         super().__init__()
         self.terminal = terminal
+        self.outside = terminal.outside
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         """Take what a job wrote.

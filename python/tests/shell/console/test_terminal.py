@@ -19,8 +19,16 @@ import pytest
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.memory import MemoryBudget, run_with_memory
-from mirage.shell.console import Capture, Channel, JobConsole, Tee, Terminal
-from mirage.shell.descriptors import Recorder
+from mirage.shell.console import (
+    Capture,
+    Channel,
+    JobConsole,
+    Outside,
+    StreamOwner,
+    Tee,
+    Terminal,
+)
+from mirage.shell.descriptors import Inherited, Recorder
 
 
 class _Paced(JobConsole):
@@ -305,3 +313,17 @@ async def test_a_capture_past_its_limit_keeps_only_what_was_said():
     await capture.emit(Channel.STDERR, b"why\n")
     assert (capture.over, ended) == (True, [True])
     assert capture.take() == (b"", b"why\n")
+
+
+# A capture (`$( )`) keeps what its shell and its jobs write, except to a
+# stream they were handed from around it.
+@pytest.mark.asyncio
+async def test_a_capture_sends_a_stream_from_outside_on():
+    around, shell = JobConsole(), StreamOwner()
+    capture = Capture(outside=Outside(around, frozenset({shell})))
+    copied = Inherited(shell, Channel.STDOUT)
+    await capture.emit_to(copied, b"line\n")
+    await capture.jobs.emit_to(copied, b"job\n")
+    await capture.emit_to(Inherited(StreamOwner(), Channel.STDOUT), b"kept\n")
+    assert await around.snapshot(Channel.STDOUT) == b"line\njob\n"
+    assert [data for _, data, _ in capture.chunks] == [b"kept\n"]

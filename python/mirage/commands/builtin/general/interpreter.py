@@ -39,7 +39,12 @@ from mirage.io.types import (
 )
 from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.types import CommandRuntime, OutputFn, RunResult
-from mirage.shell.console import Channel, JobConsole
+from mirage.shell.console import (
+    Channel,
+    JobConsole,
+    Outside,
+    OwnedStream,
+)
 from mirage.shell.constants import (
     CANNOT_EXECUTE_STATUS,
     NOT_FOUND_STATUS,
@@ -109,7 +114,8 @@ def run_output(
         # the two keep the order the program wrote them in (`2>&1`).
         assert errors is not None
         await pipe.drain()
-        await errors(chunk)
+        if chunk:
+            await errors(chunk)
 
     async def keep(chunk: bytes) -> None:
         nonlocal held
@@ -193,18 +199,32 @@ class Relay(JobConsole):
     Args:
         output (OutputFn): takes stdout.
         errors (OutputFn): takes stderr.
+        outside (Outside | None): the streams the line was handed from
+            around the command, and where they go on.
     """
 
-    def __init__(self, output: OutputFn, errors: OutputFn) -> None:
+    def __init__(
+        self,
+        output: OutputFn,
+        errors: OutputFn,
+        outside: Outside | None = None,
+    ) -> None:
         super().__init__()
         self._output = output
         self._errors = errors
+        self.outside = outside
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         if channel != Channel.STDOUT:
             await self._errors(data)
             return
         await self._output(data)
+
+    async def emit_to(self, stream: OwnedStream, data: bytes) -> None:
+        if self.outside is not None and stream.owner in self.outside.owners:
+            # Behind the stdout written before it, as stderr goes.
+            await self._errors(b"")
+        await super().emit_to(stream, data)
 
 
 def line_output(
@@ -213,6 +233,7 @@ def line_output(
     sink: JobConsole | None = None,
     broken: tuple[bytes, int] | None = None,
     stops: bool = True,
+    outside: Outside | None = None,
 ) -> CommandOutput:
     """A nested line run as a command's output, through ``run_output``:
     the line writes into a ``Relay`` as it runs, what it returned rather
@@ -232,10 +253,12 @@ def line_output(
             that ignores SIGPIPE ends with when its reader stops early.
         stops (bool): a reader that stops early stops the line; False
             for one that answers the closed pipe itself (``run_output``).
+        outside (Outside | None): the streams the line was handed from
+            around the command, and where they go on.
     """
 
     async def program(output: OutputFn, errors: OutputFn) -> RunResult:
-        ran = await run(Relay(output, errors))
+        ran = await run(Relay(output, errors, outside))
         if ran.stdout:
             async with aclosing(chunks(ran.stdout)) as returned:
                 async for chunk in returned:

@@ -21,6 +21,7 @@ from collections.abc import (
 )
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
+from functools import partial
 
 from mirage.commands.spec.usage import read_fail_exit_code
 from mirage.context.session_context import (
@@ -33,18 +34,33 @@ from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import chunks
 from mirage.io.errors import PipeClosed
+from mirage.io.pipe import BytePipe
 from mirage.io.spool import spooled_pair
 from mirage.io.stream import async_chain, close_quietly, discard_streams
 from mirage.io.types import ByteSource, UnreadableInput, materialize
+from mirage.runtime.types import DispatchFn
 from mirage.shell.barrier import BarrierPolicy, apply_barrier
 from mirage.shell.bytes import encode_text
-from mirage.shell.console import Channel, JobConsole
-from mirage.shell.console.utils import interleaved
-from mirage.shell.constants import ERREXIT_EXEMPT_TYPES, NESTED_SHELLS
-from mirage.shell.descriptors import (
-    Inherited,
-    Recorder,
+from mirage.shell.console import (
+    Channel,
+    JobConsole,
+    Outside,
+    OwnedStream,
     StreamOwner,
+)
+from mirage.shell.console.utils import interleaved
+from mirage.shell.constants import (
+    ERREXIT_EXEMPT_TYPES,
+    NESTED_SHELLS,
+    OUTPUT_FDS,
+)
+from mirage.shell.descriptors import (
+    Descriptor,
+    FileDescription,
+    Inherited,
+    Moved,
+    Recorder,
+    beyond,
     deliver,
 )
 from mirage.shell.helpers import (
@@ -539,10 +555,124 @@ def assignment_status(frame: ExecutionFrame, seq_before: int) -> int:
     return 0
 
 
-# One piece of what a statement wrote, in order: its channel, its
-# bytes, and whether it went to the terminal through a copy, which an
-# `exec` diversion of the shell's own output leaves where it is.
-Written = tuple[Channel, ByteSource, bool]
+# One piece of what a statement wrote, in order: its channel, as an
+# `exec` had moved it when it did (`Moved`), its bytes, and whether it is
+# settled on the channel, wherever an `exec` moves that one.
+Written = tuple[Channel | Moved, ByteSource, bool]
+
+
+class StatementRecorder(Recorder):
+    """What one statement of a shell writes, sent on as it is written.
+
+    What an ``exec`` of the shell moved to a file waits with the
+    descriptor it was written on, in order, for ``divert_statement`` to
+    write once the statement ends; a write another descriptor of that
+    file, or a program loop inside the statement (``eval``), makes
+    meanwhile waits in its place among them. Everything else goes to
+    ``sink`` at once, or waits too when there is none.
+
+    Args:
+        session (SessionState): the shell.
+        sink (JobConsole | None): where it writes, if anywhere.
+        own (StreamOwner | None): the shell's terminal, None for a nested
+            program of the same shell, whose own loop settles what goes
+            there.
+        dispatch (DispatchFn): op dispatcher, for the files.
+    """
+
+    def __init__(
+        self,
+        session: SessionState,
+        sink: JobConsole | None,
+        own: StreamOwner | None,
+        dispatch: DispatchFn,
+    ) -> None:
+        super().__init__()
+        self.session = session
+        self.sink = sink
+        self.own = own
+        self.dispatch = dispatch
+        self._enclosing = current_caller().enclosing
+        self._depth = len(session.levels)
+        self._taken: list[FileDescription] = []
+
+    def moved(self, channel: Channel) -> Descriptor | None:
+        """Where the shell's own ``exec`` has the channel now
+        (``SessionState.moved``), beneath the redirects the statement
+        runs.
+
+        Args:
+            channel (Channel): stdout or stderr.
+        """
+        return self.session.moved(OUTPUT_FDS[channel], self._depth)
+
+    def pipe_for(self, channel: Channel) -> BytePipe | None:
+        if self.sink is None or self.moved(channel) is not None:
+            return None
+        return self.sink.pipe_for(channel)
+
+    async def emit(self, channel: Channel, data: bytes) -> None:
+        moved = self.moved(channel)
+        if moved is None:
+            await self._settle(channel, data)
+        elif moved.stream is not None:
+            await self.emit_to(moved.stream, data)
+        else:
+            await self._wait(channel, moved, data)
+
+    async def emit_to(self, stream: OwnedStream, data: bytes) -> None:
+        if self.sink is None or not isinstance(stream, Inherited):
+            await super().emit_to(stream, data)
+        elif not await self.send(stream, data):
+            await self.sink.emit(stream.channel, data)
+
+    async def send(self, stream: Inherited, data: ByteSource) -> bool:
+        """Send bytes on to a stream of a shell or a level around this
+        one; False when the stream is this shell's own, or there is
+        nothing around it.
+
+        Args:
+            stream (Inherited): the stream.
+            data (ByteSource): the bytes.
+        """
+        return stream.owner is not self.own and await deliver(
+            self.sink, stream, data, self._enclosing
+        )
+
+    async def _settle(self, channel: Channel, data: bytes) -> None:
+        if self.sink is None:
+            await self._record(channel, data)
+        else:
+            await self.sink.emit(channel, data)
+
+    async def _wait(
+        self, channel: Channel, moved: Descriptor, data: bytes
+    ) -> None:
+        last = self.chunks[-1][0] if self.chunks else None
+        key = (
+            last
+            if isinstance(last, Moved)
+            and last.channel == channel
+            and last.descriptor is moved
+            else Moved(self.session.terminal, channel, descriptor=moved)
+        )
+        await self._record(key, data)
+        if moved.file is not None and moved.file.emit is None:
+            moved.file.emit = partial(self._wait, channel, moved)
+            self._taken.append(moved.file)
+
+    def _let_go(self) -> None:
+        for file in self._taken:
+            file.emit = None
+        self._taken.clear()
+
+    async def take(self) -> list[tuple[Channel | Inherited, ByteSource]]:
+        self._let_go()
+        return await super().take()
+
+    async def close(self) -> None:
+        self._let_go()
+        await super().close()
 
 
 def as_written(
@@ -563,6 +693,28 @@ def as_written(
         )
         if data
     ]
+
+
+def outside_of(
+    session: SessionState, sink: JobConsole | None
+) -> Outside | None:
+    """What is around a pipe or a capture a shell starts a child on: the
+    child writes to the shell's terminal, and to the streams the shell's
+    descriptors copied, past it.
+
+    Args:
+        session (SessionState): the shell.
+        sink (JobConsole | None): where the shell writes.
+    """
+    console = beyond(sink, current_caller().enclosing)
+    if console is None:
+        return None
+    owners = [
+        descriptor.stream.owner
+        for descriptor in session.descriptors.values()
+        if descriptor.stream is not None
+    ]
+    return Outside(console, frozenset((session.terminal, *owners)))
 
 
 @contextmanager
@@ -602,73 +754,31 @@ def record_jobs(
     return end
 
 
-async def land_late(
-    recorder: Recorder,
-    leave: Callable[..., None],
-    own: StreamOwner | None,
-    sink: JobConsole | None,
-    all_stdout: list[ByteSource | None],
-    merged_io: IOResult,
-) -> IOResult:
-    """Drain late job output in order. Only pending writes need a barrier.
-
-    Args:
-        recorder (Recorder): the statement's recorder.
-        leave (Callable[..., None]): ends the recording.
-        own (StreamOwner | None): the stream owner of the shell's terminal.
-        sink (JobConsole | None): the shell's sink, if it has one.
-        all_stdout (list[ByteSource | None]): stdout the shell returns.
-        merged_io (IOResult): the shell's result so far.
-    """
-    if not recorder.busy:
-        leave()
-        return merged_io
-
-    landed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-    leave(landed)
-    try:
-        while recorder.busy:
-            merged_io = await land(
-                await statement_output(recorder, None, IOResult(), own, sink),
-                sink,
-                all_stdout,
-                merged_io,
-            )
-    finally:
-        landed.set_result(None)
-    return merged_io
-
-
 async def statement_output(
-    recorder: Recorder,
+    recorder: StatementRecorder,
     stdout: ByteSource | None,
     io: IOResult,
-    own: StreamOwner | None,
-    sink: JobConsole | None,
 ) -> list[Written]:
     """What a statement wrote that stays with the shell running it,
     taken off ``recorder``.
 
-    Bytes written to the shell's terminal through a copy (``exec 3>&1``,
-    whose owner is ``own``) stay, flagged; bytes written to an enclosing
-    level's stream go on there. What the statement returned rather than
-    wrote comes last, its stderr taken off ``io``.
+    Bytes written to the shell's terminal through a copy (``exec 3>&1``)
+    stay, settled there; bytes written to an enclosing level's stream go
+    on there. What the statement returned rather than wrote comes last,
+    its stderr taken off ``io``.
 
     Args:
-        recorder (Recorder): what the statement wrote.
+        recorder (StatementRecorder): what the statement wrote.
         stdout (ByteSource | None): what it returned.
         io (IOResult): its result.
-        own (StreamOwner | None): the terminal of the shell this loop
-            runs, None for a nested program of the same shell.
-        sink (JobConsole | None): where the loop writes, if anywhere.
     """
     written: list[Written] = []
     for key, data in await recorder.take():
-        if not isinstance(key, Inherited):
+        if isinstance(key, Moved):
             written.append((key, data, False))
-        elif key.owner is own or not await deliver(
-            sink, key, data, current_caller().enclosing
-        ):
+        elif not isinstance(key, Inherited):
+            written.append((key, data, True))
+        elif not await recorder.send(key, data):
             written.append((key.channel, data, True))
     returned: list[tuple[Channel | Inherited, ByteSource | None]]
     try:
@@ -732,15 +842,19 @@ async def land(
         all_stdout (list[ByteSource | None]): stdout so far, extended.
         merged_io (IOResult): the result so far.
     """
+    pieces = [
+        (key.channel if isinstance(key, Moved) else key, data)
+        for key, data, _ in written
+    ]
     if sink is not None:
-        for index, (channel, data, _) in enumerate(written):
+        for index, (channel, data) in enumerate(pieces):
             try:
                 async with aclosing(chunks(data)) as source:
                     async for part in source:
                         await sink.emit(channel, part)
             except PipeClosed:
                 # SIGPIPE keeps what the writer already said on stderr.
-                for later, more, _ in written[index + 1 :]:
+                for later, more in pieces[index + 1 :]:
                     if later != Channel.STDERR:
                         await discard_streams(more)
                         continue
@@ -749,8 +863,8 @@ async def land(
                             await sink.emit(later, part)
                 raise
         return merged_io
-    all_stdout.extend(d for c, d, _ in written if c == Channel.STDOUT)
-    errors = [d for c, d, _ in written if c == Channel.STDERR]
+    all_stdout.extend(d for c, d in pieces if c == Channel.STDOUT)
+    errors = [d for c, d in pieces if c == Channel.STDERR]
     if errors:
         merged_io.stderr = async_chain([merged_io.stderr, *errors])
     return merged_io

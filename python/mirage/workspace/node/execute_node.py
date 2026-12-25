@@ -126,6 +126,7 @@ from mirage.workspace.executor.control import (
 )
 from mirage.workspace.executor.deps import ExecuteNodeDeps, with_opts
 from mirage.workspace.executor.pipes import (
+    forked_statement,
     handle_connection,
     handle_pipe,
     handle_subshell,
@@ -448,6 +449,7 @@ async def _run_pipeline(
             commands,
             stderr_flags,
             context,
+            deps.dispatch,
             stdin,
             call_stack,
             processes,
@@ -860,12 +862,20 @@ async def execute_node(
         if node.type == NT.REDIRECTED_STATEMENT:
             whole = get_redirects(node)[0]
             context.frame.ending = None if whole is None else whole.id
+        run = partial(execute_node, deps, node, context, stdin, call_stack)
         return await end_shell(
             deps.execute_fn,
             session,
             stdin,
             call_stack,
-            execute_node(deps, node, context, stdin, call_stack),
+            run()
+            if deps.sink is None
+            else forked_statement(
+                lambda console: run(sink=console),
+                session,
+                deps.dispatch,
+                deps.sink,
+            ),
         )
     await line_handle.checkpoint(deps.cancel)
     job_table = deps.job_table
@@ -873,7 +883,9 @@ async def execute_node(
     run = partial(_execute_node_body, deps, node, context, stdin, call_stack)
     # The node's own `<(...)` files go when it ends, so a command still
     # reading one is read out first.
-    process_subs = ProcessSubScope(context, deps.registry, job_table, sink)
+    process_subs = ProcessSubScope(
+        context, deps.registry, job_table, deps.dispatch, sink
+    )
     previous = context.frame.process_sub
     context.frame.process_sub = process_subs.open
     writers = context.frame.writers

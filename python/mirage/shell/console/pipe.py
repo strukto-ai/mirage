@@ -20,8 +20,8 @@ from mirage.io.async_line_iterator import SharedInput
 from mirage.io.memory import check_memory
 from mirage.io.pipe import CAPACITY, BytePipe
 from mirage.io.types import ByteSource
-from mirage.shell.console.job_console import JobConsole
-from mirage.shell.console.types import Channel
+from mirage.shell.console.job_console import JobConsole, Outside
+from mirage.shell.console.types import Channel, OwnedStream
 
 _READERS: WeakKeyDictionary[AsyncIterator[bytes], BytePipe] = (
     WeakKeyDictionary()
@@ -91,6 +91,8 @@ class PipeConsole(JobConsole):
             (``{ a | b; } 2>&1``), never until a reader downstream asks
             for more; and once that fd's reader has left, a write of
             stdout is refused, as bash's is.
+        outside (Outside | None): the streams a writer here was handed
+            from around the pipe, and where they go on.
     """
 
     def __init__(
@@ -100,8 +102,10 @@ class PipeConsole(JobConsole):
         gate: Callable[[], Awaitable[None]] | None = None,
         errors: JobConsole | None = None,
         ordered: bool = False,
+        outside: Outside | None = None,
     ) -> None:
         super().__init__()
+        self.outside = outside
         self._pipe_stderr = pipe_stderr
         self._pipe = BytePipe(buffer_bytes, gate, shell=True)
         self._errors = errors
@@ -137,10 +141,21 @@ class PipeConsole(JobConsole):
                 check_memory(self._held)
             await super().emit(channel, data)
 
+    async def emit_to(self, stream: OwnedStream, data: bytes) -> None:
+        if (
+            self._ordered
+            and self.outside is not None
+            and stream.owner in self.outside.owners
+        ):
+            # Behind the stdout written before it, as stderr goes.
+            await self._pipe.handed()
+        await super().emit_to(stream, data)
+
     def quiet(self) -> None:
         """Keep stderr here from now on, for a pipeline that is failing:
         what its stages say after it fails goes with it, as before."""
         self._errors = None
+        self.outside = None
 
     def pipe_for(self, channel: Channel) -> BytePipe | None:
         return (

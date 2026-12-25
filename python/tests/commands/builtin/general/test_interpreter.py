@@ -31,7 +31,8 @@ from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import IOResult, materialize
 from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.types import CommandRuntime, Program, RunResult
-from mirage.shell.console import Channel
+from mirage.shell.console import Channel, JobConsole, Outside, StreamOwner
+from mirage.shell.descriptors import Inherited
 from mirage.types import PathSpec
 
 
@@ -256,6 +257,33 @@ async def test_relay_passes_a_refused_stdout_write_on():
     with pytest.raises(PipeClosed):
         await relay.emit(Channel.STDOUT, b"o1")
     assert said == [b"e1"]
+
+
+# A line `find -exec` or a wrapper runs writes a stream it was handed from
+# around the command there, behind the stdout it wrote before it.
+@pytest.mark.asyncio
+async def test_line_output_sends_a_stream_from_outside_on_in_order():
+    seen: list[tuple[str, bytes]] = []
+    shell = StreamOwner()
+
+    class Around(JobConsole):
+        async def emit(self, channel, data):
+            seen.append(("past", data))
+
+    async def run(console) -> IOResult:
+        await console.emit(Channel.STDOUT, b"o1")
+        await console.emit_to(Inherited(shell, Channel.STDOUT), b"w")
+        await console.emit(Channel.STDOUT, b"o2")
+        return IOResult()
+
+    stdout, _ = line_output(
+        run,
+        sink=Relay(_unused, _unused),
+        outside=Outside(Around(), frozenset({shell})),
+    )
+    async for chunk in stdout:
+        seen.append(("out", chunk))
+    assert seen == [("out", b"o1"), ("past", b"w"), ("out", b"o2")]
 
 
 async def _refuse(chunk):

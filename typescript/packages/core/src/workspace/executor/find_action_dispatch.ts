@@ -78,6 +78,7 @@ import { executable, onPath } from '../lookup/search.ts'
 import { Consumer, OffPath } from '../lookup/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
+import { outsideOf } from './statement.ts'
 import { envSnapshot } from '../session/state.ts'
 import { zoneFromEnv, type Zone } from '../../utils/timezone.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -384,8 +385,9 @@ async function runExec(
     }
     return ran
   }
+  const outside = session === null ? null : outsideOf(session, sink ?? null)
   if (closed) {
-    const pipe = new PipeConsole()
+    const pipe = new PipeConsole(false, undefined, null, undefined, false, outside)
     pipe.closeReader()
     const ran = await runIn(pipe)
     const said = concat([await pipe.snapshot(Channel.STDERR), await materialize(ran.stderr)])
@@ -393,7 +395,7 @@ async function runExec(
     ran.stdout = null
     return ran
   }
-  const [stdout, io] = lineOutput(runIn, 0, sink, null, false)
+  const [stdout, io] = lineOutput(runIn, 0, sink, null, false, outside)
   io.stdout = stdout
   return io
 }
@@ -704,12 +706,14 @@ export async function runListedFind(
   }
   // The line is find itself: one that runs commands goes on past a reader
   // that left, as the walk's own output decides (`applyFindActions`).
+  const { session } = currentCaller()
   const [stdout, io] = lineOutput(
     (relay, signal) => execute(line, { sessionId, stdin: given, sink: relay, signal }),
     status,
     sink,
     null,
     !expr.actions.some((a) => a.kind === 'exec'),
+    session === null ? null : outsideOf(session, sink ?? null),
   )
   io.stdout = stdout
   if (said !== '') io.stderr = encodeText(said)

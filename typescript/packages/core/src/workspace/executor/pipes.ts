@@ -19,6 +19,7 @@ import { CAPACITY } from '../../io/pipe.ts'
 import { asyncChain, closeQuietly, discardIo, discardStreams } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
+import type { DispatchFn } from '../../runtime/types.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
 import { isAborting } from '../../errors/fs.ts'
@@ -26,8 +27,14 @@ import { CallStack } from '../../shell/call_stack.ts'
 import { type JobConsole, JobOutput } from '../../shell/console/index.ts'
 import { PipeConsole } from '../../shell/console/pipe.ts'
 import { Channel } from '../../shell/console/types.ts'
-import { FD_STDIN, SIGPIPE, SIGPIPE_STATUS } from '../../shell/constants.ts'
-import type { Recorder } from '../../shell/descriptors.ts'
+import {
+  FD_STDERR,
+  FD_STDIN,
+  FD_STDOUT,
+  OUTPUT_FDS,
+  SIGPIPE,
+  SIGPIPE_STATUS,
+} from '../../shell/constants.ts'
 import { ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import { isBackgrounded } from '../../shell/helpers.ts'
 import { JobWaits } from '../../execution/job/index.ts'
@@ -43,10 +50,11 @@ import type { ExecuteNodeDeps } from './deps.ts'
 import type { PipeWriter } from '../frame.ts'
 import type { SessionState } from '../session/session.ts'
 import { ExecutionNode } from '../types.ts'
-import { recordedLaunch, StatementRecorder } from '../node/program.ts'
-import { divertStatement, divertedFile } from './builtins/exec/index.ts'
+import { recordedLaunch } from '../node/program.ts'
+import { divertStatement, divertedFile, landLate, ownOutput } from './builtins/exec/index.ts'
 import type { ExecuteNodeFn } from './command/types.ts'
-import { carried, ended, isUnwinding, LoopSignal } from './control.ts'
+import { carried, ended, isUnwinding, LoopSignal, takeStderr, takeStdout } from './control.ts'
+import { PipeRecorder } from './redirect.ts'
 import {
   handleBackground,
   oneProgram,
@@ -66,12 +74,13 @@ import {
   finishStatement,
   ignoringErrexit,
   land,
-  landLate,
   nestedShell,
+  outsideOf,
   recording,
   recordJobs,
   recordStatus,
   statementOutput,
+  StatementRecorder,
   statementStdin,
   writerForks,
 } from './statement.ts'
@@ -158,11 +167,49 @@ function stageWriters(
   return writers
 }
 
+/**
+ * Run the one statement a shell was forked for, a pipeline stage or a job,
+ * sending what it writes where the shell's own `exec` moves it (`{ exec >f;
+ * echo a; } | cat`), as a subshell's loop does. `run` runs the statement,
+ * given where it writes, and `sink` is where the shell writes. Mirrors
+ * Python's forked_statement.
+ */
+export async function forkedStatement(
+  run: (console: JobConsole) => Promise<RedirectResult>,
+  session: SessionState,
+  dispatch: DispatchFn,
+  sink: JobConsole,
+): Promise<RedirectResult> {
+  session.lineOpen = true
+  const forward = new Map([...OUTPUT_FDS.keys()].map((channel) => [channel, channel]))
+  const recorder = new PipeRecorder(dispatch, new Map(), forward, sink, true)
+  recorder.session = session
+  return recording(recorder, async () => {
+    try {
+      const [stdout, io, ran] = await run(recorder)
+      await pump(recorder, Channel.STDOUT, stdout, io)
+      await pump(recorder, Channel.STDERR, io.stderr)
+      io.stderr = null
+      return [null, io, ran]
+    } catch (error) {
+      if (!isUnwinding(error)) throw error
+      await pump(recorder, Channel.STDOUT, await takeStdout(error))
+      await pump(recorder, Channel.STDERR, await takeStderr(error))
+      throw error
+    }
+  })
+}
+
+/**
+ * Run a pipeline, each stage a child shell. What a stage writes to a stream
+ * from outside the pipeline (`3>&1` around it) goes past its pipe.
+ */
 export async function handlePipe(
   executeNode: ExecuteNodeFn,
   commands: readonly TSNodeLike[],
   stderrFlags: readonly boolean[],
   context: EvaluationContext,
+  dispatch: DispatchFn,
   stdin: ByteSource | null = null,
   callStack: CallStack | null = null,
   signal?: AbortSignal,
@@ -180,6 +227,7 @@ export async function handlePipe(
   // the parent. An exemption belongs to the preceding statement only;
   // the caller applies this pipeline's own negation after it finishes.
   session.errexitImmune = false
+  const outside = outsideOf(session, sink ?? null)
   const pipes = commands.map(
     (_, i) =>
       new PipeConsole(
@@ -188,6 +236,7 @@ export async function handlePipe(
         whilePaused,
         sink,
         i === commands.length - 1,
+        outside,
       ),
   )
   const ios: IOResult[] = commands.map(() => new IOResult())
@@ -242,6 +291,8 @@ export async function handlePipe(
       inheritTraps(child)
       startJobTraps(child, backgroundPipeline && !simpleCommand(cmd))
       child.terminalOutput = session.terminalOutput && i === commands.length - 1
+      if (i < commands.length - 1)
+        ownOutput(child, stderrFlags[i] === true ? [FD_STDOUT, FD_STDERR] : [FD_STDOUT])
       childEvaluation.frame.abortSignal = mergeSignals(context.frame.abortSignal, stops) ?? stops
     }
     const output = pipes[i]
@@ -266,6 +317,8 @@ export async function handlePipe(
         i < commands.length - 1
           ? new JobWaits(
               new JobOutput(output),
+              session.jobOutput ?? session.tty.jobs,
+              session.jobWaits,
               new Set(
                 stderrFlags[i] === true ? [Channel.STDOUT, Channel.STDERR] : [Channel.STDOUT],
               ),
@@ -276,7 +329,6 @@ export async function handlePipe(
         child.jobOutput = waits.output
         child.jobWaits = waits
       }
-      const rest = session.jobOutput ?? session.tty.jobs
       // bash dups the pipe onto its own fd 0 for the stage it runs itself and
       // puts fd 0 back after, so an `exec <` there ends with the stage; the
       // input it replaced stays open till then.
@@ -291,10 +343,10 @@ export async function handlePipe(
         session.borrowed = [...borrowed, session.execStdin]
       try {
         const statement = async (): Promise<RedirectResult> => {
-          const [out, ran, node] = await executeNode(cmd, childEvaluation, input, stageStack, {
-            sink: output,
-            signal: stops,
-          })
+          const running = (sink: JobConsole): Promise<RedirectResult> =>
+            executeNode(cmd, childEvaluation, input, stageStack, { sink, signal: stops })
+          if (!inParent) return forkedStatement(running, child, dispatch, output)
+          const [out, ran, node] = await running(output)
           await pump(output, Channel.STDOUT, out, ran)
           return [null, ran, node]
         }
@@ -312,7 +364,7 @@ export async function handlePipe(
         childExec = execution
         await pump(output, Channel.STDOUT, stdout, io)
         await pump(output, Channel.STDERR, io.stderr)
-        await waits?.join(rest)
+        await waits?.join()
       } catch (error) {
         if (error instanceof PipeClosed) {
           // The stage the shell runs itself (`lastpipe`) writes as the shell,
@@ -332,7 +384,7 @@ export async function handlePipe(
           io.exitCode = unwound.exitCode
           await pump(output, Channel.STDOUT, unwound.stdout)
           await pump(output, Channel.STDERR, unwound.stderr)
-          await waits?.join(rest)
+          await waits?.join()
         } else {
           // One a signal stopped closes its pipe as a killed child does: the
           // reader sees the end, not the stop.
@@ -592,34 +644,34 @@ export async function handleConnection(
  * End a subshell on an `exit` (or `${var:?}`), or the `return` of a
  * function it runs in, that left a statement or the ERR action answering
  * one: a subshell is its own shell, and the signal's status is the
- * subshell's. Mirrors Python's _subshell_ended.
+ * subshell's. `recorder` holds what the statement wrote before it left.
+ * Mirrors Python's _subshell_ended.
  */
 async function subshellEnded(
   err: ExitSignal | ReturnSignal,
-  recorder: Recorder,
-  session: SessionState,
-  sink: JobConsole | null,
+  recorder: StatementRecorder,
+  statement: TSNodeLike,
   allStdout: (ByteSource | null)[],
   mergedIo: IOResult,
 ): Promise<[IOResult, ExecutionNode]> {
   // What the exit wrote, its diagnostic included, goes out before the EXIT
   // action writes.
   mergedIo = await land(
-    await statementOutput(
+    await divertStatement(
       recorder,
-      err.stdout,
-      new IOResult({ stderr: err.stderr }),
-      session.terminal,
-      sink,
+      await statementOutput(recorder, err.stdout, new IOResult({ stderr: err.stderr })),
+      new IOResult(),
+      statement,
+      '',
     ),
-    sink,
+    recorder.sink,
     allStdout,
     mergedIo,
   )
   const status = ended(err).exitCode
   mergedIo = await mergedIo.merge(new IOResult({ exitCode: status }))
   mergedIo.exitCode = status
-  recordStatus(session, status)
+  recordStatus(recorder.session, status)
   return [mergedIo, new ExecutionNode({ command: '()', exitCode: status, stderr: err.stderr })]
 }
 
@@ -680,9 +732,7 @@ export async function handleSubshell(
     const armed = errTrapArmed(session)
     if (isBg) {
       const [launched, landed] = await recordedLaunch(
-        session,
-        sink,
-        session.terminal,
+        new StatementRecorder(session, sink, session.terminal, dispatch),
         allStdout,
         mergedIo,
         () =>
@@ -692,6 +742,7 @@ export async function handleSubshell(
             null,
             context,
             jobTable,
+            dispatch,
             stdin,
             callStack,
             handed,
@@ -724,7 +775,7 @@ export async function handleSubshell(
       continue
     }
     i += 1
-    const recorder = new StatementRecorder(session, sink)
+    const recorder = new StatementRecorder(session, sink, session.terminal, dispatch)
     recorder.outputFile = divertedFile(session, sink)
     const leave = recordJobs(session, recorder)
     let io: IOResult
@@ -738,9 +789,8 @@ export async function handleSubshell(
         return [await finishStatement(out, ranIo, session, child, ran), ranIo, ran]
       })
       const written = await divertStatement(
-        dispatch,
-        session,
-        await statementOutput(recorder, stdout, io, session.terminal, sink),
+        recorder,
+        await statementOutput(recorder, stdout, io),
         io,
         child,
         lastExec.command ?? '',
@@ -767,7 +817,7 @@ export async function handleSubshell(
         allStdout,
         mergedIo,
       )
-      mergedIo = await landLate(recorder, leave, session.terminal, sink, allStdout, mergedIo)
+      mergedIo = await landLate(recorder, leave, allStdout, mergedIo)
       mergedIo = await land(
         await runSignalTraps(
           runAction,
@@ -788,11 +838,11 @@ export async function handleSubshell(
         throw err
       }
       died = err instanceof PipeClosed
-      ;[mergedIo, lastExec] = await subshellEnded(sig, recorder, session, sink, allStdout, mergedIo)
+      ;[mergedIo, lastExec] = await subshellEnded(sig, recorder, child, allStdout, mergedIo)
       // A closed pipe takes nothing more; anything else drains what jobs
       // wrote meanwhile.
       if (!(err instanceof PipeClosed))
-        mergedIo = await landLate(recorder, leave, session.terminal, sink, allStdout, mergedIo)
+        mergedIo = await landLate(recorder, leave, allStdout, mergedIo)
       break
     } finally {
       leave()

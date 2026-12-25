@@ -164,6 +164,7 @@ from mirage.workspace.executor.command.resolved import (
     WorkerTarget,
 )
 from mirage.workspace.executor.deps import ExecuteNodeDeps, with_opts
+from mirage.workspace.executor.statement import outside_of
 from mirage.workspace.expand import expand_assignment
 from mirage.workspace.expand.argv import Argv, expand_argv
 from mirage.workspace.expand.globs import (
@@ -1325,7 +1326,9 @@ async def _run_argv(
                         await output.emit(Channel.STDERR, chunk)
 
                     relay = Relay(
-                        partial(output.emit, Channel.STDOUT), record_stderr
+                        partial(output.emit, Channel.STDOUT),
+                        record_stderr,
+                        outside_of(session, output),
                     )
                     routed_deps = with_opts(routed_deps, {"sink": relay})
                 result = await run_resolved(

@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { MemoryExhausted, PipeClosed } from '../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
-import { Channel } from '../../../shell/console/index.ts'
+import { Channel, JobConsole } from '../../../shell/console/index.ts'
 import type { LanguageRuntime } from '../../../runtime/language.ts'
 import type { OutputFn, RunResult } from '../../../runtime/types.ts'
 import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
@@ -333,6 +333,41 @@ describe('runOutput', () => {
       ['out', 'o2'],
     ])
     expect(io.stderr).toBeNull()
+  })
+
+  // A line `find -exec` or a wrapper runs writes a stream it was handed from
+  // around the command there, behind the stdout it wrote before it.
+  it('sends a stream from outside on in its place', async () => {
+    const seen: [string, string][] = []
+    const shell = Symbol('shell')
+    class Around extends JobConsole {
+      override emit(_channel: Channel, data: Uint8Array): Promise<void> {
+        seen.push(['past', DEC.decode(data)])
+        return Promise.resolve()
+      }
+    }
+    const unused = (chunk: Uint8Array): never => {
+      throw new Error(DEC.decode(chunk))
+    }
+    const [stdout] = lineOutput(
+      async (console) => {
+        await console.emit(Channel.STDOUT, ENC.encode('o1'))
+        await console.emitTo({ owner: shell, channel: Channel.STDOUT }, ENC.encode('w'))
+        await console.emit(Channel.STDOUT, ENC.encode('o2'))
+        return new IOResult()
+      },
+      0,
+      new Relay(unused, unused),
+      null,
+      true,
+      { console: new Around(), owners: new Set([shell]) },
+    )
+    for await (const chunk of stdout) seen.push(['out', DEC.decode(chunk)])
+    expect(seen).toEqual([
+      ['out', 'o1'],
+      ['past', 'w'],
+      ['out', 'o2'],
+    ])
   })
 
   // A relay hands stderr to where errors go and stdout on, and a stdout write

@@ -15,6 +15,7 @@
 import re
 from collections.abc import Mapping
 
+from mirage.shell.console.types import Channel
 from mirage.shell.types import (
     BuiltinGroup,
     NodeType,
@@ -99,6 +100,9 @@ FD_STDOUT = 1
 FD_STDERR = 2
 FD_BOTH = -1
 FD_CLOSE = -1
+
+# The descriptor behind each channel a command writes on.
+OUTPUT_FDS = {Channel.STDOUT: FD_STDOUT, Channel.STDERR: FD_STDERR}
 
 # The paths that name a standard descriptor, as Linux gives them, and the
 # folder whose entries name each descriptor by its number: bash opens a

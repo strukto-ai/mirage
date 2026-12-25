@@ -21,6 +21,7 @@ import { currentCaller } from '../../context/session_context.ts'
 import { stopSignal } from '../../machine/constants.ts'
 import type { Policy } from '../../policy/base.ts'
 import type { Action, CommandResultContext } from '../../policy/types.ts'
+import type { DispatchFn } from '../../runtime/types.ts'
 import { MountMode } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
@@ -44,12 +45,14 @@ import { handleConnection, handlePipe, handleSubshell } from './pipes.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { makeIntegrationWS } from '../../../tests/workspace/fixtures/integration_fixture.ts'
 
+const noDispatch: DispatchFn = () => {
+  throw new Error('dispatch should not have been called')
+}
+
 function buildDeps(): ExecuteNodeDeps {
   const registry = new MountRegistry({ '/ram': new RAMVFS() }, MountMode.WRITE)
   return {
-    dispatch: () => {
-      throw new Error('dispatch should not have been called')
-    },
+    dispatch: noDispatch,
     registry,
     namespace: new Namespace(registry, (p) => Promise.resolve(registry.resolve(p))),
     jobTable: new JobTable(),
@@ -89,7 +92,7 @@ describe('handlePipe', () => {
       [node('a'), node('b'), node('c')],
       [false, false],
       new EvaluationContext(new SessionState({ sessionId: 'test' })),
-      null,
+      noDispatch,
     )
     expect(io.exitCode).toBe(0)
     expect(decode(stdout as Uint8Array)).toBe('c-out')
@@ -123,7 +126,7 @@ describe('handlePipe', () => {
       [node('left'), node('right')],
       [false],
       new EvaluationContext(new SessionState({ sessionId: 'test' })),
-      null,
+      noDispatch,
     )
     const right = calls.find((c) => c.text === 'right')
     expect(right?.stdinIsNull).toBe(false)
@@ -144,7 +147,7 @@ describe('handlePipe', () => {
         new ExecutionNode({ command: nd.text, exitCode: 0 }),
       ])
     }
-    await handlePipe(execute, [node('a'), node('b')], [false], new EvaluationContext(s))
+    await handlePipe(execute, [node('a'), node('b')], [false], new EvaluationContext(s), noDispatch)
     expect(seen).toEqual([1, 1])
   })
 
@@ -180,6 +183,7 @@ describe('handlePipe', () => {
       [node('a'), node('b')],
       [],
       new EvaluationContext(new SessionState({ sessionId: 'test' })),
+      noDispatch,
     )
     expect(decode(await materialize(io.stderr))).toBe('a-err;b-err;')
   })
@@ -374,6 +378,7 @@ it.each(['abort', 'timeout'])('closes a pipeline source on %s through wrappers',
       [node('cat'), node('wc')],
       [],
       new EvaluationContext(new SessionState({ sessionId: 'test' })),
+      noDispatch,
     ),
   ).rejects.toBe(failure)
   expect(closed).toBe(true)
@@ -544,6 +549,7 @@ const pipeInto = (sink: JobConsole) =>
     [node('a'), node('b')],
     [false],
     new EvaluationContext(new SessionState({ sessionId: 't' })),
+    noDispatch,
     null,
     null,
     undefined,
@@ -779,3 +785,141 @@ it('runs a writer on no more once it runs a second command', async () => {
     await ws.close()
   }
 }, 10_000)
+
+it('streams a copied stream while the stage runs', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  ws.createSession('other')
+  let wrote: () => void = () => undefined
+  const first = new Promise<void>((resolve) => {
+    wrote = resolve
+  })
+  class Seen extends JobConsole {
+    override async emit(channel: Channel, data: Uint8Array): Promise<void> {
+      await super.emit(channel, data)
+      wrote()
+    }
+  }
+  const seen = new Seen()
+  const text = async (): Promise<string> => decode(await seen.snapshot(Channel.STDOUT))
+  try {
+    let done = false
+    const line = ws
+      .shell(
+        "{ { echo w >&3; until [ -e /data/go ]; do sleep .01; done; echo a; } | sed 's/^/P:/'; } 3>&1",
+        { sink: seen },
+      )
+      .then(() => {
+        done = true
+      })
+    await first
+    expect([await text(), done]).toEqual(['w\n', false])
+    await ws.shell('touch /data/go', { sessionId: 'other' })
+    await line
+    expect(await text()).toBe('w\nP:a\n')
+  } finally {
+    await ws.close()
+  }
+}, 10_000)
+
+// Outputs from bash 5.2 (debian:stable-slim); mirrors python's test_a_stage_writes_a_copied_stream_where_bash_does.
+describe('a stream copied outside a pipeline or a capture goes past its pipe', () => {
+  it.each<[string, string, string, number]>([
+    [
+      '{ true | { echo 1; echo 2 >&3; echo 3; echo 4 >&3; echo 5; }; } 3>&1',
+      '1\n2\n3\n4\n5\n',
+      '',
+      0,
+    ],
+    ["{ { echo a; echo w >&3; } | sed 's/^/P:/'; } 3>&2", 'P:a\n', 'w\n', 0],
+    [
+      "{ { ls /missing; echo w >&3; echo a; } |& sed 's/^/P:/'; } 3>&2",
+      "P:ls: cannot access '/missing': No such file or directory\nP:a\n",
+      'w\n',
+      0,
+    ],
+    [
+      "{ { { echo w >&3; echo v >&4; echo u; } | sed 's/^/A:/'; } 4>&1 | sed 's/^/B:/' | sort; } 3>&2",
+      'B:A:u\nB:v\n',
+      'w\n',
+      0,
+    ],
+    ["{ { echo w >&4; echo a; } 4>&3 3>&- | sed 's/^/P:/'; } 3>&2", 'P:a\n', 'w\n', 0],
+    ["{ { exec 1>&3 3>&-; echo w; echo a >&2; } 2>&1 | sed 's/^/P:/'; } 3>&2", 'P:a\n', 'w\n', 0],
+    [
+      "{ ls /missing; echo out; } 3>&1 1>&2 2>&3 3>&- | sed 's/^/E:/'",
+      "E:ls: cannot access '/missing': No such file or directory\n",
+      'out\n',
+      0,
+    ],
+    [
+      'exec 3>&1; e=$( { echo out; echo err >&2; } 2>&1 1>&3 | tr a-z A-Z ); echo "e=$e"',
+      'out\ne=ERR\n',
+      '',
+      0,
+    ],
+    ['{ v=$(echo w >&3 | cat); echo "v=$v"; } 3>&2', 'v=\n', 'w\n', 0],
+    [
+      'exec 3>&2; g() { echo w >&3; echo v; }; g | sed \'s/^/P:/\'; x=$(g); echo "x=$x"; g > f; cat f',
+      'P:v\nx=v\nv\n',
+      'w\nw\nw\n',
+      0,
+    ],
+    ["{ cat <(echo w >&3; echo a) | sed 's/^/P:/'; } 3>&2", 'P:a\n', 'w\n', 0],
+    [
+      "{ echo a | tee >(cat >&3; touch done) | sed 's/^/P:/'; until [ -e done ]; do sleep .01; done; } 3>&2",
+      'P:a\n',
+      'a\n',
+      0,
+    ],
+    ["{ ( trap 'echo w >&3' EXIT; echo a ) | sed 's/^/P:/'; } 3>&2", 'P:a\n', 'w\n', 0],
+    [
+      '{ printf \'1\\n2\\n\' | while read x; do echo "$x" >&3; echo "b$x"; done | sed \'s/^/P:/\'; } 3>&2',
+      'P:b1\nP:b2\n',
+      '1\n2\n',
+      0,
+    ],
+    [
+      "{ echo a b | xargs -n1 sh -c 'echo $0 >&3; echo o$0' | sed 's/^/P:/'; } 3>&2",
+      'P:oa\nP:ob\n',
+      'a\nb\n',
+      0,
+    ],
+    [
+      "{ find . -maxdepth 0 -exec sh -c 'echo w >&3; echo a' \\; | sed 's/^/P:/'; } 3>&2",
+      'P:a\n',
+      'w\n',
+      0,
+    ],
+    ["{ timeout 5 sh -c 'echo w >&3; echo a' | sed 's/^/P:/'; } 3>&2", 'P:a\n', 'w\n', 0],
+    ["{ nice env A=1 sh -c 'echo w$A >&3; echo a' | sed 's/^/P:/'; } 3>&2", 'P:a\n', 'w1\n', 0],
+    [
+      '{ shopt -s lastpipe; echo a | { read x; echo "x=$x" >&3; }; echo "$x"; } 3>&2',
+      'a\n',
+      'x=a\n',
+      0,
+    ],
+    ['{ { echo w >&3; exit 3; } | cat; echo ${PIPESTATUS[0]}; } 3>&2', '3\n', 'w\n', 0],
+    ['{ echo w >&3 | cat; } 3>&-', '', 'bash: line 1: 3: Bad file descriptor\n', 0],
+    ["{ { echo piped >&3; } 3>&1 | sed 's/^/P:/'; } 3>&2", 'P:piped\n', '', 0],
+    ['{ yes >&3 | true; } 3>&1 | head -n 2', 'y\ny\n', '', 0],
+    [
+      "{ find . . . -maxdepth 0 -exec sh -c 'echo found >&3; echo out' \\; | true; } 3>&1 2>/dev/null",
+      'found\nfound\nfound\n',
+      '',
+      0,
+    ],
+  ])(
+    '%s',
+    async (line, stdout, stderr, status) => {
+      const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+      try {
+        await ws.shell('cd /data')
+        const io = await ws.shell(line)
+        expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([stdout, stderr, status])
+      } finally {
+        await ws.close()
+      }
+    },
+    10_000,
+  )
+})

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { ExecutionFrame } from '../frame.ts'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { IOResult } from '../../io/types.ts'
 import { SessionState } from '../session/session.ts'
@@ -23,16 +23,9 @@ import {
   finishStatement,
   forks,
   ignoringErrexit,
-  land,
-  landLate,
-  recordJobs,
   restoreStatus,
   snapshotStatus,
-  statementOutput,
 } from './statement.ts'
-import { Channel, JobOutput } from '../../shell/console/index.ts'
-import { Recorder } from '../../shell/descriptors.ts'
-import { materialize } from '../../io/types.ts'
 import { parse } from '../../shell/parse/parse.ts'
 
 const decode = (b: Uint8Array | null): string => new TextDecoder().decode(b ?? new Uint8Array())
@@ -159,61 +152,4 @@ describe('errexitActs', () => {
     })
     expect(errexitActs(node, 1, session)).toBe(true)
   })
-})
-
-it('skips job output holds when statements have no late output', async () => {
-  const session = new SessionState({ sessionId: 't' })
-  const jobs = session.tty.jobs
-  const hold = vi.spyOn(jobs, 'holdUntil')
-  const merged = new IOResult()
-  for (let i = 0; i < 32; i++) {
-    const recorder = new Recorder()
-    const leave = recordJobs(session, recorder)
-    await landLate(recorder, leave, null, null, [], merged)
-  }
-  expect(jobs.recorder).toBeNull()
-  expect(hold).not.toHaveBeenCalled()
-})
-
-it('lands a job write made before its statement landed after the statement', async () => {
-  // A job that writes after the statement's output was taken but before it
-  // landed lands after it; one that writes once the recording ended goes
-  // straight on to the shell.
-  const encode = (text: string): Uint8Array => new TextEncoder().encode(text)
-  const session = new SessionState({ sessionId: 't' })
-  const shell = new Recorder()
-  const jobs = new JobOutput(shell)
-  session.jobOutput = jobs
-  const recorder = new Recorder()
-  const leave = recordJobs(session, recorder)
-  await jobs.emit(Channel.STDOUT, encode('statement\n'))
-  const written = await statementOutput(recorder, null, new IOResult(), null, shell)
-  await jobs.emit(Channel.STDOUT, encode('late\n'))
-  const merged = await land(written, shell, [], new IOResult())
-  await landLate(recorder, leave, null, shell, [], merged)
-  await jobs.emit(Channel.STDOUT, encode('after\n'))
-  const out: string[] = []
-  for (const [, data] of await shell.take()) out.push(decode(await materialize(data)))
-  expect(out.join('')).toBe('statement\nlate\nafter\n')
-})
-
-it('keeps a job write made once the recording ended behind what it recorded', async () => {
-  // What a job writes once the recording ended waits until what was
-  // recorded has landed, so it cannot overtake it.
-  const encode = (text: string): Uint8Array => new TextEncoder().encode(text)
-  const session = new SessionState({ sessionId: 't' })
-  const shell = new Recorder()
-  const jobs = new JobOutput(shell)
-  session.jobOutput = jobs
-  const recorder = new Recorder()
-  const leave = recordJobs(session, recorder)
-  await jobs.emit(Channel.STDOUT, encode('a\n'))
-  await jobs.emit(Channel.STDOUT, encode('b\n'))
-  const landing = landLate(recorder, leave, null, shell, [], new IOResult())
-  const late = jobs.emit(Channel.STDOUT, encode('c\n'))
-  await landing
-  await late
-  const out: string[] = []
-  for (const [, data] of await shell.take()) out.push(decode(await materialize(data)))
-  expect(out.join('')).toBe('a\nb\nc\n')
 })

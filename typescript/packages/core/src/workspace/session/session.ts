@@ -27,9 +27,15 @@ import {
 import { ShellVars } from '../../rs/session.ts'
 import { EnvVar, type EnvEntries } from '../../secrets/config.ts'
 import { ShellArray } from '../../shell/array.ts'
-import { Terminal, type JobOutput } from '../../shell/console/index.ts'
-import { DEFAULT_PATH, IFS_DEFAULT, SHELL_ARGV0 } from '../../shell/constants.ts'
-import type { Descriptor, StreamOwner } from '../../shell/descriptors.ts'
+import { Terminal, type JobOutput, type StreamOwner } from '../../shell/console/index.ts'
+import {
+  DEFAULT_PATH,
+  FD_STDERR,
+  FD_STDOUT,
+  IFS_DEFAULT,
+  SHELL_ARGV0,
+} from '../../shell/constants.ts'
+import type { Descriptor, Level } from '../../shell/descriptors.ts'
 import type { JobTable, JobWaits } from '../../execution/job/index.ts'
 import type { Hold } from '../../execution/job/waits.ts'
 import { lineRow, sourceRow } from '../../shell/helpers.ts'
@@ -595,10 +601,8 @@ export class SessionState {
   // The captures this shell holds open as a child of the shell that started
   // it, which its `exec` lets go of; a fork starts with none.
   holds: Hold[] = []
-  // What the descriptors a running redirect of this shell shadows point at,
-  // which it puts back when it ends: they stay open meanwhile, as bash keeps
-  // a copy of each, so a capture they lead into stays held.
-  shadowed: string[] = []
+  // The redirects this shell is running a command under, the outermost first.
+  levels: Level[] = []
   // A per-call line's jobs, which a callback in it reaches; null otherwise.
   jobTable: JobTable | null = null
   shellOptions: Record<string, boolean>
@@ -700,11 +704,13 @@ export class SessionState {
   // 1<f` or `exec 1<&0`, which a dup shares the offset of.
   descriptors = new Map<number, Descriptor>()
   execStdout: string | null = null
-  execStdoutAppend = false
   execStdoutInput: SharedInput | null = null
   execStderr: string | null = null
-  execStderrAppend = false
   execStderrInput: SharedInput | null = null
+  // Where the `exec` of the shell that forked this one had moved the stdout
+  // and stderr it was handed: that shell sends on what comes up to it there,
+  // so this one passes it up like any stream it was given (`moved`).
+  readonly lent = new Map<number, Descriptor>()
   execStdin: SharedInput | null = null
   execStdinUnreadable: UnreadableInput | null = null
   // What fd 0 holds when it is not its own read end: CLOSED after `exec
@@ -964,10 +970,8 @@ export class SessionState {
     forked.umask = this.umask
     forked.descriptors = new Map(this.descriptors)
     forked.execStdout = this.execStdout
-    forked.execStdoutAppend = this.execStdoutAppend
     forked.execStdoutInput = this.execStdoutInput
     forked.execStderr = this.execStderr
-    forked.execStderrAppend = this.execStderrAppend
     forked.execStderrInput = this.execStderrInput
     forked.execStdin = this.execStdin
     forked.execStdinUnreadable = this.execStdinUnreadable
@@ -998,6 +1002,7 @@ export class SessionState {
     child.lineNode = this.lineNode
     child.aliasExpansion = this.aliasExpansion
     child.signalTrapsInherited = [...child.signalTraps.values()].some((action) => action !== '')
+    this.lend(child)
     return child
   }
 
@@ -1068,7 +1073,49 @@ export class SessionState {
     child.getoptsPos = 0
     child.getoptsOptind = null
     child.errexitIgnored = false
+    this.lend(child)
     return child
+  }
+
+  /**
+   * Where an `exec` of this shell moved its stdout or stderr (`fd`, 1 or 2);
+   * null while it still is what the shell, or the redirect running it, was
+   * given there. `depth` is how many running redirects (`levels`) the asker
+   * runs under, the ones past it being looked beneath; all of them by default.
+   * Mirrors Python's moved.
+   */
+  moved(fd: number, depth: number = this.levels.length): Descriptor | null {
+    for (let i = depth; i < this.levels.length; i++) {
+      const shadow = this.levels[i]?.shadowed.get(fd)
+      if (shadow !== undefined) return shadow.moved
+    }
+    if ((fd === FD_STDOUT ? this.execStdout : this.execStderr) === null) return null
+    const descriptor = this.descriptors.get(fd)
+    return descriptor === undefined || descriptor === this.lent.get(fd) ? null : descriptor
+  }
+
+  /**
+   * What an `exec` pointed stdout or stderr at since the innermost running
+   * redirect began, or the shell did; null while it stands as it did then.
+   * Mirrors Python's rebound.
+   */
+  rebound(fd: number): Descriptor | null {
+    const began = this.levels.at(-1)?.began.get(fd) ?? null
+    return this.moved(fd) === began ? null : (this.descriptors.get(fd) ?? null)
+  }
+
+  /**
+   * Hand `child`, which this shell forks, its stdout and stderr as they are
+   * (`lent`). Mirrors Python's lend.
+   */
+  lend(child: SessionState): void {
+    for (const [fd, bound] of [
+      [FD_STDOUT, this.execStdout],
+      [FD_STDERR, this.execStderr],
+    ] as const) {
+      const descriptor = this.descriptors.get(fd)
+      if (bound !== null && descriptor !== undefined) child.lent.set(fd, descriptor)
+    }
   }
 
   /** The site recorded for this definition, if present. */
