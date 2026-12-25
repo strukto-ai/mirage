@@ -33,6 +33,8 @@ import { interleaved } from '../../../../shell/console/utils.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { Totals } from '../../rg_search.ts'
+import { formatTotals } from '../../rg_stream.ts'
 import { GrepResult } from '../grep.ts'
 import { runSearch } from './search.ts'
 import type { RunSingle } from './types.ts'
@@ -58,88 +60,107 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-it('keeps what a run reported when its reader stops inside it', async () => {
-  const started: string[] = []
-  let closed = false
-  const reporting: RunSingle = (_cmd, operands) => {
-    const virtual = operands[0]?.virtual ?? ''
-    started.push(virtual)
-    async function* out(): AsyncGenerator<Uint8Array> {
-      try {
-        await Promise.resolve()
-        yield new TextEncoder().encode(`${virtual}:x\n`)
-        yield new TextEncoder().encode(`${virtual}:xx\n`)
-      } finally {
-        closed = true
+it.each([
+  ['grep', {}],
+  ['rg', { stats: true }],
+] as const)(
+  'keeps what a run reported when its reader stops inside it (%s %o)',
+  async (name, flags) => {
+    const started: string[] = []
+    let closed = false
+    const reporting: RunSingle = (_cmd, operands) => {
+      const virtual = operands[0]?.virtual ?? ''
+      started.push(virtual)
+      async function* out(): AsyncGenerator<Uint8Array> {
+        try {
+          await Promise.resolve()
+          yield new TextEncoder().encode(`${virtual}:x\n`)
+          yield new TextEncoder().encode(`${virtual}:xx\n`)
+        } finally {
+          closed = true
+        }
       }
+      const io = new IOResult({
+        stderr: new TextEncoder().encode('grep: /m1/c: Permission denied\n'),
+        exitCode: 2,
+      })
+      return Promise.resolve([out(), io])
     }
-    const io = new IOResult({
-      stderr: new TextEncoder().encode('grep: /m1/c: Permission denied\n'),
-      exitCode: 2,
-    })
-    return Promise.resolve([out(), io])
-  }
-  const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
-  const [stream, io] = await runSearch(
-    { name: 'grep', paths, texts: ['x'], flags: {} },
-    {
-      dispatch: file,
-      runNative: reporting,
-      files: undefined,
-      cwd: '/',
-      utf8: false,
-      signal: undefined,
-    },
-  )
-  const output = (stream as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
-  const first = await output.next()
-  expect(new TextDecoder().decode(first.value as Uint8Array)).toBe('/m1/a:x\n')
-  await output.return?.()
-  expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
-    'grep: /m1/c: Permission denied\n',
-  )
-  expect(io.exitCode).toBe(2)
-  expect(closed).toBe(true)
-  expect(started).toEqual(['/m1/a'])
-})
+    const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
+    const [stream, io] = await runSearch(
+      { name, paths, texts: ['x'], flags },
+      {
+        dispatch: file,
+        runNative: reporting,
+        files: undefined,
+        cwd: '/',
+        utf8: false,
+        signal: undefined,
+      },
+    )
+    const output = (stream as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+    const first = await output.next()
+    expect(new TextDecoder().decode(first.value as Uint8Array)).toBe('/m1/a:x\n')
+    await output.return?.()
+    expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
+      'grep: /m1/c: Permission denied\n',
+    )
+    expect(io.exitCode).toBe(2)
+    expect(closed).toBe(true)
+    expect(started).toEqual(['/m1/a'])
+  },
+)
 
-it('sends what a run says out among its output', async () => {
-  const native: RunSingle = (_cmd, operands) => {
-    const target = operands[0]?.virtual ?? ''
-    const io = new IOResult()
-    async function* out(): AsyncGenerator<Uint8Array> {
-      await Promise.resolve()
-      yield encodeText(`${target}/1:x\n`)
-      io.addStderr(encodeText(`grep: ${target}/2: gone\n`))
-      yield encodeText(`${target}/3:x\n`)
-      io.stderr = encodeText(`grep: ${target}/4: gone\n`)
+it.each([
+  ['grep', { recursive: true }, null, ''],
+  ['rg', { stats: true }, 'stats', '4 matches'],
+  ['rg', { json: true }, 'summary', '"matches":4'],
+] as const)(
+  'sends what a run says out among its output (%s %o)',
+  async (name, flags, kind, total) => {
+    const native: RunSingle = (_cmd, operands) => {
+      const target = operands[0]?.virtual ?? ''
+      const io = new IOResult()
+      async function* out(): AsyncGenerator<Uint8Array> {
+        await Promise.resolve()
+        yield encodeText(`${target}/1:x\n`)
+        io.addStderr(encodeText(`grep: ${target}/2: gone\n`))
+        yield encodeText(`${target}/3:x\n`)
+        io.stderr = encodeText(`grep: ${target}/4: gone\n`)
+        const run = new Totals()
+        run.matches = 2
+        if (kind !== null) yield await formatTotals(run, kind, 0)
+      }
+      return Promise.resolve([out(), io])
     }
-    return Promise.resolve([out(), io])
-  }
-  const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
-  const [stream, io] = await runSearch(
-    { name: 'grep', paths, texts: ['x'], flags: { recursive: true } },
-    {
-      dispatch: file,
-      runNative: native,
-      files: undefined,
-      cwd: '/',
-      utf8: false,
-      signal: undefined,
-    },
-  )
-  const pairs: [Channel, string][] = []
-  for await (const [channel, data] of interleaved(stream as AsyncIterable<Uint8Array>, io))
-    pairs.push([channel, new TextDecoder().decode(data)])
-  expect(pairs).toEqual(
-    ['/m1/a', '/m2/b'].flatMap((target) => [
-      [Channel.STDOUT, `${target}/1:x\n`],
-      [Channel.STDERR, `grep: ${target}/2: gone\n`],
-      [Channel.STDOUT, `${target}/3:x\n`],
-      [Channel.STDERR, `grep: ${target}/4: gone\n`],
-    ]),
-  )
-})
+    const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
+    const [stream, io] = await runSearch(
+      { name, paths, texts: ['x'], flags },
+      {
+        dispatch: file,
+        runNative: native,
+        files: undefined,
+        cwd: '/',
+        utf8: false,
+        signal: undefined,
+      },
+    )
+    const pairs: [Channel, string][] = []
+    for await (const [channel, data] of interleaved(stream as AsyncIterable<Uint8Array>, io))
+      pairs.push([channel, new TextDecoder().decode(data)])
+    expect(pairs.slice(0, 8)).toEqual(
+      ['/m1/a', '/m2/b'].flatMap((target) => [
+        [Channel.STDOUT, `${target}/1:x\n`],
+        [Channel.STDERR, `grep: ${target}/2: gone\n`],
+        [Channel.STDOUT, `${target}/3:x\n`],
+        [Channel.STDERR, `grep: ${target}/4: gone\n`],
+      ]),
+    )
+    // The runs' footers go out as one that totals them.
+    const footers = pairs.slice(8).map(([, data]) => data)
+    expect(footers).toEqual(kind === null ? [] : [expect.stringContaining(total)])
+  },
+)
 
 it('releases a native pull that stalls while rg buffers its footer', async () => {
   const controller = new AbortController()

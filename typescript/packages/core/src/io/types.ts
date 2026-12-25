@@ -482,7 +482,7 @@ export class IOResult {
    * first. Mirrors Python's append_stderr.
    */
   async appendStderr(piece: Uint8Array): Promise<void> {
-    if (this.stderrPieces === null) await this.materializeStderr()
+    if (this.stderr !== null) await this.materializeStderr()
     this.addStderr(piece)
   }
 

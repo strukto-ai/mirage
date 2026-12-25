@@ -24,10 +24,10 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "mkdir -p /data/rgfl/sub; printf 'alpha\\nfoo\\nbar\\nbaz\\nfoo\\nqux\\n' > /data/rgfl/a.txt; printf 'nothing\\n' > /data/rgfl/b.txt; printf 'x1\\nx2\\nx3\\nx4\\nx5\\nx6\\nx7\\nx8\\n' > /data/rgfl/c.txt; rg -j1 --stats foo /data/rgfl/a.txt /data/rgfl/b.txt | grep -v seconds; rg --stats -q foo /data/rgfl/a.txt | grep -v seconds; rg --stats -c foo /data/rgfl/a.txt | grep -v seconds; rg --stats zzz /data/rgfl/a.txt | grep -v seconds; rg --stats --no-stats foo /data/rgfl/a.txt",
+      "command": "mkdir -p /data/rgfl/sub; printf 'alpha\\nfoo\\nbar\\nbaz\\nfoo\\nqux\\n' > /data/rgfl/a.txt; printf 'nothing\\n' > /data/rgfl/b.txt; printf 'x1\\nx2\\nx3\\nx4\\nx5\\nx6\\nx7\\nx8\\n' > /data/rgfl/c.txt; rg -j1 --stats foo /data/rgfl/a.txt /data/rgfl/b.txt | grep -v seconds; rg --stats -q foo /data/rgfl/a.txt | grep -v seconds; rg --stats -c foo /data/rgfl/a.txt | grep -v seconds; rg --stats zzz /data/rgfl/a.txt | grep -v seconds; rg --stats --no-stats foo /data/rgfl/a.txt; mkdir /data/rgfl/n; printf '[z\\n' > /data/rgfl/n/.ignore; rg --stats zzz /data/rgfl 2>&1 | grep 'rg:\\|matches'; rm -r /data/rgfl/n",
       "expect": {
         "exit": 0,
-        "stdout": "/data/rgfl/a.txt:foo\n/data/rgfl/a.txt:foo\n\n2 matches\n2 matched lines\n1 files contained matches\n2 files searched\n42 bytes printed\n34 bytes searched\n\n2 matches\n2 matched lines\n1 files contained matches\n1 files searched\n0 bytes printed\n26 bytes searched\n2\n\n2 matches\n2 matched lines\n1 files contained matches\n1 files searched\n0 bytes printed\n26 bytes searched\n\n0 matches\n0 matched lines\n0 files contained matches\n1 files searched\n0 bytes printed\n26 bytes searched\nfoo\nfoo\n",
+        "stdout": "/data/rgfl/a.txt:foo\n/data/rgfl/a.txt:foo\n\n2 matches\n2 matched lines\n1 files contained matches\n2 files searched\n42 bytes printed\n34 bytes searched\n\n2 matches\n2 matched lines\n1 files contained matches\n1 files searched\n0 bytes printed\n26 bytes searched\n2\n\n2 matches\n2 matched lines\n1 files contained matches\n1 files searched\n0 bytes printed\n26 bytes searched\n\n0 matches\n0 matched lines\n0 files contained matches\n1 files searched\n0 bytes printed\n26 bytes searched\nfoo\nfoo\nrg: /data/rgfl/n/.ignore: line 1: error parsing glob '[z': unclosed character class; missing ']'\n0 matches\n0 files contained matches\n",
         "stderr": ""
       },
       "flags": [

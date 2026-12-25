@@ -37,16 +37,23 @@ async function bytesOf(out: Uint8Array | AsyncIterable<Uint8Array> | null): Prom
 }
 
 describe('guardIO', () => {
-  it.each(Object.values(OnExceed))(
-    'puts the notice after what the command says as it ends (%s)',
-    async (onExceed) => {
+  it.each([
+    [OnExceed.TRUNCATE, false],
+    [OnExceed.TRUNCATE, true],
+    [OnExceed.ERROR, false],
+    [OnExceed.ERROR, true],
+  ])(
+    'puts the notice after what the command says as it ends (%s, streamed: %s)',
+    async (onExceed, streamed) => {
       const io = new IOResult()
       async function* source(): AsyncGenerator<Uint8Array> {
+        const denied = ENC.encode('grep: x: Permission denied\n')
         try {
           await Promise.resolve()
           yield TEN
         } finally {
-          io.addStderr(ENC.encode('grep: x: Permission denied\n'))
+          if (streamed) io.stderr = stream(denied)
+          else io.addStderr(denied)
         }
       }
       const limit = new Limit({ maxLines: 1, onExceed })

@@ -1374,6 +1374,12 @@ it.each([
     '',
     0,
   ],
+  [
+    "mkdir -p d/z e; printf 'foo\\n' > d/a; printf '[z\\n' > d/z/.ignore; rg --stats zzz d 2>&1 | grep 'rg:\\|matches'; rg --json zzz d 2>&1 | cut -c1-26; cd e; rg --stats foo 2>&1 | grep 'rg:\\|matches'",
+    "rg: d/z/.ignore: line 1: error parsing glob '[z': unclosed character class; missing ']'\n0 matches\n0 files contained matches\nrg: d/z/.ignore: line 1: e\n{\"data\":{\"elapsed_total\":{\nrg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\n0 matches\n0 files contained matches\n",
+    '',
+    0,
+  ],
 ])('answers %s as ripgrep does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -1683,6 +1689,12 @@ it.each([
     "rg: bad: line 1: error parsing glob '[z': unclosed character class; missing ']'\nrg: m/nope: No such file or directory (os error 2)\na:foo\n",
     '',
     2,
+  ],
+  [
+    "mkdir d m/y; printf 'foo\\n' > d/a; printf 'foo\\n' > m/t; printf '[x\\n' > m/y/.ignore; rg --stats zzz d m 2>&1 | grep 'rg:\\|matches'; rg --json zzz m d 2>&1 | cut -c1-26",
+    'rg: m/y/.ignore: line 1: error parsing glob \'[x\': unclosed character class; missing \']\'\n0 matches\n0 files contained matches\nrg: m/y/.ignore: line 1: e\n{"data":{"elapsed_total":{\n',
+    '',
+    0,
   ],
 ])('answers %s across mounts as ripgrep does', async (line, stdout, stderr, status) => {
   const ws = new Workspace(

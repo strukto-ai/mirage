@@ -2046,6 +2046,10 @@ async def _search_all(
         if implicit and searched == 0 and holds_files is not None:
             implicit = not await holds_files()
         before = selected
+        # The totals come after all there is to say.
+        say()
+        if implicit and searched == 0 and not f.no_messages:
+            io.add_stderr(format_records([NOTHING_SEARCHED]))
         if records:
             yield format_output(
                 pat,
@@ -2088,8 +2092,6 @@ async def _search_all(
         say()
         if implicit and searched == 0:
             # An error whatever --no-messages says, which only silences it.
-            if not f.no_messages:
-                io.add_stderr(format_records([NOTHING_SEARCHED]))
             code = limit_code = 2
         io.searched_files = searched > 0 or holds_files is not None
         io.exit_code = code
