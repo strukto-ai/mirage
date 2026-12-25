@@ -132,6 +132,20 @@ async def test_a_read_probe_asks_only_the_stat():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("mode", "hit"), [(None, True), (0o700, False)])
+async def test_a_refused_open_stands_where_the_store_keeps_modes(mode, hit):
+    """A denied key may name a directory of an object store, which keeps no
+    modes. Any other store refuses the open itself."""
+    path = _spec("/data/d")
+
+    async def directory(probed: PathSpec) -> FileStat:
+        return FileStat(name="d", type=FileType.DIRECTORY, mode=mode)
+
+    denied = PermissionError(path.virtual)
+    assert await read_hit_a_dir(directory, path, denied) is hit
+
+
+@pytest.mark.asyncio
 async def test_a_permission_error_is_not_absence():
     """Only miss errors resolve to None.
 

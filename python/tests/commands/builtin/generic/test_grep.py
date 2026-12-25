@@ -320,9 +320,9 @@ async def test_grep_still_reports_a_path_with_no_mount_below_it():
 
 
 @pytest.mark.asyncio
-async def test_grep_lists_a_folder_only_where_opening_it_may_fail():
-    modes = {"/plain": None, "/open": 0o755, "/mine": 0o700, "/shut": 0}
-    listed = []
+async def test_grep_opens_a_folder_only_where_that_may_fail():
+    modes = {"/plain": None, "/open": 0o755, "/mine": 0o700, "/shut": 0o044}
+    opened = []
 
     async def stat(path):
         return FileStat(
@@ -331,13 +331,14 @@ async def test_grep_lists_a_folder_only_where_opening_it_may_fail():
             mode=modes[path.virtual],
         )
 
-    async def readdir(path):
-        listed.append(path.virtual)
+    async def read(path):
+        opened.append(path.virtual)
         if path.virtual == "/shut":
             raise PermissionError(errno.EACCES, "refused", path.virtual)
-        return []
+        raise IsADirectoryError(errno.EISDIR, "a folder", path.virtual)
+        yield b""
 
-    _, _, _, read = _make_backend({})
+    readdir, _, _, _ = _make_backend({})
     output, io = await grep_generic(
         [_spec(path) for path in modes],
         ["foo"],
@@ -354,7 +355,7 @@ async def test_grep_lists_a_folder_only_where_opening_it_may_fail():
         "grep: /shut: Permission denied\n"
     )
     assert io.exit_code == 2
-    assert listed == ["/mine", "/shut"]
+    assert opened == ["/mine", "/shut"]
 
 
 @pytest.mark.asyncio

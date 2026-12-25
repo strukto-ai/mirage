@@ -24,6 +24,7 @@ import {
   isDotWalkError,
   isMissError,
   isMissingPath,
+  isRefusal,
 } from '../../../errors/fs.ts'
 import { operandSpelling } from '../../../errors/render.ts'
 import { type FsError } from '../../../errors/types.ts'
@@ -214,7 +215,9 @@ export async function nearestAncestor(stat: StatFn, path: PathSpec): Promise<[st
  * Two ways the answer can be yes, in probe-cost order. The code itself costs
  * nothing. The stat is one call and decides, as a lookup does: the store
  * describes a directory deeper keys imply, so a stat that finds nothing means
- * nothing is there.
+ * nothing is there. A denied key may be such a directory, but a store that
+ * keeps modes refuses to open one its reader is shut out of, as open(2) does,
+ * and that refusal stands.
  *
  * A no leaves the original error untouched, so nothing is swallowed: the
  * caller rethrows what the backend said. The probe is broad for that same
@@ -233,7 +236,8 @@ export async function readHitADir(
   // directory; its parent may well list the name it simplifies to.
   if (isDotWalkError(err)) return false
   try {
-    return (await stat(path)).type === FileType.DIRECTORY
+    const row = await stat(path)
+    return row.type === FileType.DIRECTORY && !(isRefusal(err) && row.mode !== null)
   } catch (probe) {
     logger.debug?.(`read probe: stat ${path.virtual} failed: ${String(probe)}`)
     return false

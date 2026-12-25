@@ -643,8 +643,8 @@ async def grep_generic(
                             assert_never(found)
                 if paged is None:
                     entries = await rd(p.virtual)
-            elif info.type == FileType.DIRECTORY and _may_refuse(info):
-                await rd(p.virtual)
+            elif info.type == FileType.DIRECTORY:
+                await _try_open(p, info, operand_stream)
         except WALK_ERRORS as exc:
             later(f"grep: {folder_name(p)}: {_reason(exc)}")
             return
@@ -794,14 +794,25 @@ async def grep_generic(
     return owned(run()), io
 
 
-def _may_refuse(folder: FileStat) -> bool:
-    """Whether a folder's mode shuts some user out, so opening it may be
-    refused, as only listing it tells. Any other folder costs no call.
+async def _try_open(
+    folder: PathSpec,
+    info: FileStat,
+    read: Callable[[PathSpec], AsyncIterator[bytes]],
+) -> None:
+    """Open a folder, which fails where its mode shuts the reader out. One
+    with all three read bits shuts no one out, so it costs no call.
 
     Args:
-        folder (FileStat): the folder's stat.
+        folder (PathSpec): the folder.
+        info (FileStat): its stat.
+        read (Callable[[PathSpec], AsyncIterator[bytes]]): the line's reads.
     """
-    return folder.mode is not None and not folder.mode & 0o004
+    if info.mode is None or info.mode & 0o444 == 0o444:
+        return
+    try:
+        await materialize(read(folder))
+    except IsADirectoryError as exc:
+        logger.debug("grep opened %s: %s", folder.virtual, exc)
 
 
 def _read_whole(target: _Target) -> tuple[PathSpec, FileStat] | None:
