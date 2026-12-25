@@ -303,47 +303,40 @@ async def test_stderr_redirect_does_not_swallow_timeout_exit():
     assert r.exit_code == 124
 
 
-async def _record(
-    seen: list[str], name: str, config, paths, texts, ctx: Context
-) -> tuple[None, IOResult]:
-    seen.append(name)
-    return None, IOResult()
-
-
 @pytest.mark.asyncio
 async def test_a_killed_subshell_stops_its_exit_action():
     ws = _ws()
     reached: list[str] = []
-    for name in ("started", "reached"):
+
+    def kill() -> None:
+        for process in ws.job_table.processes.live():
+            record = process.record
+            if (
+                record.command.startswith("(trap")
+                and record.parent is not None
+            ):
+                process.terminate()
+
+    async def started(config, paths, texts, ctx: Context):
+        reached.append("started")
+        # Due before the sleep's end, so it comes first on a slow machine too.
+        asyncio.get_running_loop().call_later(0.01, kill)
+        return None, IOResult()
+
+    async def ended(config, paths, texts, ctx: Context):
+        reached.append("reached")
+        return None, IOResult()
+
+    for name, fn in (("started", started), ("reached", ended)):
         ws.register_cli(
             name,
             CLI(
                 spec=CommandSpec(name=name),
-                handlers={"": CLIHandler(fn=partial(_record, reached, name))},
+                handlers={"": CLIHandler(fn=fn)},
             ),
         )
-    running = asyncio.create_task(
-        ws.shell('(trap "started; sleep 0.3; reached" EXIT; true); echo after')
-    )
-
-    def subshell():
-        return next(
-            (
-                p
-                for p in ws.job_table.processes.live()
-                if p.record.command.startswith("(trap")
-                and p.record.parent is not None
-            ),
-            None,
-        )
-
-    deadline = time.monotonic() + 3
-    while subshell() is None:
-        assert time.monotonic() < deadline, "the subshell never started"
-        await asyncio.sleep(0.005)
-    await asyncio.sleep(0.05)
-    subshell().terminate()
-    io = await running
+    line = '(trap "started; sleep 0.3; reached" EXIT; true); echo after'
+    io = await ws.shell(line)
     assert await io.stdout_str() == "after\n"
     await asyncio.sleep(0.6)
     assert reached == ["started"]

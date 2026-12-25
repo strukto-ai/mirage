@@ -138,11 +138,16 @@ class SearchSlackVFS extends SlackVFS {
 
 type Ran = [string, number, string[], string[]]
 
-async function onSlack(line: string, walkLimit = 1000, options: SlackOptions = {}): Promise<Ran> {
+async function onSlack(
+  line: string,
+  walkLimit = 1000,
+  options: SlackOptions = {},
+  searchTimeout?: number,
+): Promise<Ran> {
   vi.mocked(getHistoryJsonl).mockClear()
   await workspace.record()
   const limits = { [ALL_COMMANDS]: new Limit({ walkLimit }) }
-  const vfs = new SearchSlackVFS(workspace.accessor(options))
+  const vfs = new SearchSlackVFS(workspace.accessor(options, searchTimeout))
   const ws = new Workspace(
     {
       '/slack': new Mount(vfs, {
@@ -280,24 +285,22 @@ describe('filesContaining', () => {
     ])
   })
 
-  it.each([
-    ['grep -rlw text /slack/channels', asIs, {}],
-    ['grep -rlw Lima /slack/channels', asIs, {}],
-    ['grep -rlw nothing /slack/channels', asIs, {}],
-    ['grep -rlw deploy /slack/channels', tooManyPages, {}],
-    ['grep -rlw acme /slack/channels', onItsOwnDomain, {}],
-    ['grep -rlw Launch /slack/channels', filesWithoutShares, {}],
-    ['grep -rlw deploy /slack/channels', refused, {}],
-    ['grep -rlw deploy /slack/channels', reset, {}],
-    ['grep -rlw deploy /slack/channels', slow, { timeout: 0.5 }],
-  ] as [string, Arrange, SlackOptions][])(
-    'reads every day when search cannot answer %s',
-    async (line, arrange, options) => {
-      const full = await onSlack(line, -1)
-      await arrange()
-      expect((await onSlack(line, 1000, options)).slice(0, 3)).toEqual(full.slice(0, 3))
-    },
-  )
+  it.each<[string, Arrange, number?]>([
+    ['grep -rlw text /slack/channels', asIs],
+    ['grep -rlw Lima /slack/channels', asIs],
+    ['grep -rlw nothing /slack/channels', asIs],
+    ['grep -rlw deploy /slack/channels', tooManyPages],
+    ['grep -rlw acme /slack/channels', onItsOwnDomain],
+    ['grep -rlw Launch /slack/channels', filesWithoutShares],
+    ['grep -rlw deploy /slack/channels', refused],
+    ['grep -rlw deploy /slack/channels', reset],
+    ['grep -rlw deploy /slack/channels', slow, 0.5],
+  ])('reads every day when search cannot answer %s', async (line, arrange, searchTimeout) => {
+    const full = await onSlack(line, -1)
+    await arrange()
+    const ran = await onSlack(line, 1000, {}, searchTimeout)
+    expect(ran.slice(0, 3)).toEqual(full.slice(0, 3))
+  })
 
   // Twin of test_a_channel_the_search_user_is_not_in_is_read: random is
   // private and the search token's user (ben) is not in it, so no search names
