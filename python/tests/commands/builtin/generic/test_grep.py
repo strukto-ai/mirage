@@ -1353,7 +1353,7 @@ GNU_GREP_ACROSS = [
         "cp a m/e/c; "
         "grep -r -m 0 foo nope m/e a; "
         "echo rc=$?; "
-        "grep -u -m 0 '\\(' a m/e; "
+        "grep -u -m 0 '\\(' '' a m/e; "
         "echo rc=$?; "
         "grep -r -m 0 -L foo nope a m/e; "
         "echo rc=$?",

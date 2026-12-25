@@ -299,9 +299,11 @@ async def run_search(
     if rg is not None and (listing := rg_type_listing(rg)) is not None:
         return listing
     if grep is not None and ends_early(grep):
-        # It looks at no operand, so one run says all the line does.
+        # It looks at no operand, so a run on none of them says all the
+        # line does.
+        stdin = PathSpec.from_str_path("/dev/stdin")
         return await context.run_native(
-            name, [paths[0]], list(texts), FlagBag(flags)
+            name, [stdin], list(texts), FlagBag(flags)
         )
     link_names = (
         indexed_link_names(links)
