@@ -213,9 +213,11 @@ export async function runSearch(
   const rg = name === 'rg' ? parseRgFlags(view) : null
   const listing = rg === null ? null : rgTypeListing(rg)
   if (listing !== null) return listing
-  // It looks at no operand, so one run says all the line does.
-  if (grep !== null && endsEarly(grep))
-    return runNative(name, paths.slice(0, 1), [...texts], flags, signal ? { signal } : {})
+  // It looks at no operand, so a run on none of them says all the line does.
+  if (grep !== null && endsEarly(grep)) {
+    const stdin = PathSpec.fromStrPath('/dev/stdin')
+    return runNative(name, [stdin], [...texts], flags, signal ? { signal } : {})
+  }
   // --ignore-file's rules judge every walked file, the ones a nested mount
   // turns into operands of their own runs too; each run reads them again, so
   // a file that could not be read is noted once, here.

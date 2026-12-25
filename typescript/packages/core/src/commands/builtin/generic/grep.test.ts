@@ -403,7 +403,7 @@ it.each([
     0,
   ],
   [
-    "printf 'foo\\n' > a; mkdir m/e; cp a m/e/c; grep -r -m 0 foo nope m/e a; echo rc=$?; grep -u -m 0 '\\(' a m/e; echo rc=$?; grep -r -m 0 -L foo nope a m/e; echo rc=$?",
+    "printf 'foo\\n' > a; mkdir m/e; cp a m/e/c; grep -r -m 0 foo nope m/e a; echo rc=$?; grep -u -m 0 '\\(' '' a m/e; echo rc=$?; grep -r -m 0 -L foo nope a m/e; echo rc=$?",
     'rc=1\nrc=1\na\nm/e/c\nrc=2\n',
     'grep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: nope: No such file or directory\n',
     0,
