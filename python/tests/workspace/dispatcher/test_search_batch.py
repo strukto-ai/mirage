@@ -60,6 +60,7 @@ from mirage.workspace.dispatcher.search_batch import (
     SEARCH_PAGE_BYTES,
     BatchCollector,
     FileBatch,
+    SearchCursor,
     SearchRowsHeld,
     _weighed,
 )
@@ -292,6 +293,31 @@ async def test_counts_the_pages_of_the_folder_before(fits, handed) -> None:
         with pytest.raises(MemoryExhausted):
             await run_with_memory(budget, drain())
     assert pages == handed
+
+
+@pytest.mark.asyncio
+async def test_an_answer_asked_for_again_counts_alone() -> None:
+    mount = IndexedRAM([_ROW])
+    ws = Workspace({"/db": mount}, max_memory=_ROW_BYTES * 3 // 2)
+
+    async def drop_once() -> None:
+        if mount.searches == 1:
+            await ws.registry.drop_caches()
+
+    mount.before_yield = drop_once
+    try:
+        cursor, _ = await ws.dispatch(
+            "search_files",
+            PathSpec.from_str_path("/db"),
+            query=FileSearchQuery(("apple",), False, False),
+            inline_bytes=1 << 20,
+            prune=True,
+            search_budget=BatchCollector(1),
+        )
+        assert isinstance(cursor, SearchCursor) and mount.searches == 2
+        await cursor.aclose()
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

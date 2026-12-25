@@ -19,6 +19,7 @@ import { FileType } from '../../types.ts'
 import { fsStrerror, isWalkError } from '../../errors/fs.ts'
 import { classify } from '../../errors/classify.ts'
 import { posixErrno } from '../../errors/posix.ts'
+import { StoreError } from '../../errors/types.ts'
 import { gnuBasename, respellOne } from '../../utils/path.ts'
 import type { FileTypes } from './rg_filetypes.ts'
 import {
@@ -177,7 +178,11 @@ function byName(a: string, b: string): number {
   return x < y ? -1 : x > y ? 1 : 0
 }
 
-/** How a walk reads ignore files: a file's bytes (null when it is not there) and a directory's entry names (null when it cannot be listed). */
+/**
+ * How a walk reads ignore files: a file's bytes (null when it is not there) and
+ * a directory's entry names (null when it cannot be listed). A store that fails
+ * throws (`StoreError`).
+ */
 export interface IgnoreReader {
   /** The highest directory to check for parent ignores. */
   scopeRoot(path: string): string
@@ -199,7 +204,7 @@ export function lastRuleName(sources: IgnoreSources): string {
 }
 
 function joined(dir: string, name: string): string {
-  return dir === '/' ? `/${name}` : `${dir}/${name}`
+  return dir === '' || dir.endsWith('/') ? dir + name : `${dir}/${name}`
 }
 
 /**
@@ -213,10 +218,17 @@ export async function dirRules(
   sources: IgnoreSources,
   reader: IgnoreReader,
 ): Promise<DirRules | null> {
+  const failed: [string, string][] = []
   const load = async (on: boolean, name: string): Promise<IgnoreRules | null> => {
     if (!on || !names.has(name.split('/')[0] ?? name)) return null
-    const data = await reader.read(joined(dir, name))
-    return data === null ? null : new IgnoreRules(ignoreLines(data, sources.bom))
+    try {
+      const data = await reader.read(joined(dir, name))
+      return data === null ? null : new IgnoreRules(ignoreLines(data, sources.bom))
+    } catch (err) {
+      if (!(err instanceof StoreError)) throw err
+      failed.push([name, osErrorText(err)])
+      return null
+    }
   }
   const hasGit = names.has(GIT_DIR)
   const rules: DirRules = {
@@ -226,40 +238,35 @@ export async function dirRules(
     dot: await load(sources.dot, '.ignore'),
     git: await load(sources.vcs, '.gitignore'),
     exclude: hasGit ? await load(sources.exclude, `${GIT_DIR}/info/exclude`) : null,
+    failed,
   }
-  if (!hasGit && !rules.custom && !rules.dot && !rules.git) return null
+  if (!hasGit && !rules.custom && !rules.dot && !rules.git && failed.length === 0) return null
   return rules
 }
 
 /**
  * The rules of one directory a walk came through before the run that carries it
- * on, null when it holds none or cannot be listed. Mirrors Python's
- * _listed_rules.
+ * on, or of one above it, null when it holds none or cannot be listed.
+ * `repoOnly` counts only whether a repository stands there, as above a walk's
+ * root with parents off. Mirrors Python's _listed_rules.
  */
 async function listedRules(
   dir: string,
   sources: IgnoreSources,
   reader: IgnoreReader,
+  repoOnly = false,
 ): Promise<DirRules | null> {
-  const names = await reader.names(dir)
-  return names === null ? null : dirRules(dir, names, sources, reader)
-}
-
-/**
- * The rules of one directory above a walk's root, null when it holds none or
- * cannot be listed. With parents off only a repository counts. Mirrors
- * Python's _parent_rules.
- */
-async function parentRules(
-  dir: string,
-  sources: IgnoreSources,
-  reader: IgnoreReader,
-): Promise<DirRules | null> {
-  if (sources.parents) return listedRules(dir, sources, reader)
-  const names = await reader.names(dir)
-  return names?.has(GIT_DIR) === true
-    ? { dir, hasGit: true, custom: null, dot: null, git: null, exclude: null }
-    : null
+  const bare = { dir, custom: null, dot: null, git: null, exclude: null }
+  let names: ReadonlySet<string> | null
+  try {
+    names = await reader.names(dir)
+  } catch (err) {
+    if (!(err instanceof StoreError)) throw err
+    return { ...bare, hasGit: false, failed: [['', osErrorText(err)]] }
+  }
+  if (names === null) return null
+  if (!repoOnly) return dirRules(dir, names, sources, reader)
+  return names.has(GIT_DIR) ? { ...bare, hasGit: true } : null
 }
 
 // The directories above `dir`, from `top` down to its parent.
@@ -298,7 +305,7 @@ export async function rootStack(
   const [parents, passed] = await Promise.all([
     Promise.all(
       above.map((dir) => {
-        const rules = held.get(dir) ?? parentRules(dir, sources, reader)
+        const rules = held.get(dir) ?? listedRules(dir, sources, reader, !sources.parents)
         held.set(dir, rules)
         return rules
       }),
@@ -330,10 +337,21 @@ function ignoreErrors(rules: DirRules, shown: string, custom: string | null): st
   const lines: string[] = []
   for (const [name, kept] of files) {
     if (name === null || kept === null) continue
-    const path = shown === '' ? name : shown.endsWith('/') ? shown + name : `${shown}/${name}`
-    for (const error of kept.errors) lines.push(`${path}: ${error}`)
+    for (const error of kept.errors) lines.push(`${joined(shown, name)}: ${error}`)
   }
   return lines.join('\n')
+}
+
+/**
+ * What the store said of each of one directory's ignore files it failed to
+ * read, named from `shown`, the directory as the walker names it. The walk goes
+ * on without it, so what it hides may be searched. Mirrors Python's
+ * _failure_lines.
+ */
+function failureLines(rules: DirRules, shown: string): string[] {
+  return (rules.failed ?? []).map(
+    ([name, said]) => `rg: ${name === '' ? shown : joined(shown, name)}: ${said}`,
+  )
 }
 
 /**
@@ -417,8 +435,10 @@ export async function* walkHaystacks(
   const starts = ignore === null || ignore.reader.walkRoot(root) === root
   if (stack !== null && starts) {
     for (const layer of [...stack.layers].reverse()) {
+      const lines = failureLines(layer, layer.dir)
       const said = ignoreErrors(layer, layer.dir, stack.sources.custom)
-      if (said !== '' && !(warnings ?? []).includes(`rg: ${said}`)) walker.warn(`rg: ${said}`)
+      if (said !== '') lines.push(`rg: ${said}`)
+      for (const line of lines) if (!(warnings ?? []).includes(line)) walker.warn(line)
     }
   }
   yield* depthFirst(
@@ -473,6 +493,7 @@ class Walker {
     const names = new Set(entries.map((entry) => gnuBasename(rstripSlash(entry) || entry)))
     const own = await dirRules(here, names, stack.sources, this.reader)
     if (own === null) return stack
+    for (const line of failureLines(own, named)) this.warn(line)
     const said = ignoreErrors(own, named, stack.sources.custom)
     if (said !== '' && this.notes !== null) this.notes.push(`rg: ${said}`)
     else if (said !== '') logger.debug?.(`ignore file lines left out: ${said}`)

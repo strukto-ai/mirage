@@ -169,9 +169,11 @@ async def _request(
         )
 
     data = (
-        await accessor.answers.ask([endpoint, params], send)
+        await accessor.answers.ask(
+            [endpoint, params], send, partial(_checked, endpoint)
+        )
         if body is None
-        else await send("json")
+        else await accessor.answers.change(partial(send, "json"))
     )
     return _checked(endpoint, data)
 

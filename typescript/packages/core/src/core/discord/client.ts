@@ -127,7 +127,9 @@ export abstract class HttpDiscordTransport implements DiscordTransport {
         errorOf: (response, text) => discordError(endpoint, response, text),
       })
     if (method === 'GET') return this.answers.ask([endpoint, params], send)
-    return send(method === 'PUT' || method === 'DELETE' ? 'none' : 'json')
+    return this.answers.change(() =>
+      send(method === 'PUT' || method === 'DELETE' ? 'none' : 'json'),
+    )
   }
 
   /**
@@ -151,13 +153,16 @@ export abstract class HttpDiscordTransport implements DiscordTransport {
         f.name,
       )
     })
-    return apiRequest('POST', base + endpoint, {
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-      headers: await this.authHeaders(),
-      body: form,
-      errorOf: (response, text) => discordError(endpoint, response, text),
-    })
+    const headers = await this.authHeaders()
+    return this.answers.change(() =>
+      apiRequest('POST', base + endpoint, {
+        fetchFn: this.fetch,
+        timeout: this.timeout,
+        headers,
+        body: form,
+        errorOf: (response, text) => discordError(endpoint, response, text),
+      }),
+    )
   }
 }
 

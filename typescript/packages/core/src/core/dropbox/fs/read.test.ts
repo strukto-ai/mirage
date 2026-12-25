@@ -25,6 +25,7 @@ import { DropboxAccount } from '../../../../tests/core/dropbox/account.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { handedAt } from '../../../../tests/workspace/fixtures/handed.ts'
 import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import { RESULT_HEADER } from '../constants.ts'
 import { read, readStream } from './read.ts'
 import { readdir } from './readdir.ts'
 
@@ -153,7 +154,20 @@ describe('dropbox read', () => {
 
   it('reads no file whose name is in another case than its row', async () => {
     // Dropbox downloads "/Note.txt" for "/note.txt" and names it as stored.
-    await account.put('/Note.txt', ENC.encode('hi!'))
+    const stored = await account.put('/Note.txt', ENC.encode('hi!'))
+    const named = { [RESULT_HEADER]: JSON.stringify(stored) }
+    const bytes = ENC.encode('hi!')
+    await account.run.answerNext(
+      'POST',
+      DOWNLOAD_ROUTE,
+      200,
+      bytes,
+      2,
+      undefined,
+      undefined,
+      0,
+      named,
+    )
     const accessor = account.accessor()
     await expect(read(accessor, NOTE_PATH, undefined, NOTE)).rejects.toMatchObject({
       code: 'ENOENT',

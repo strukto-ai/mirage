@@ -18,6 +18,7 @@ from aioresponses import aioresponses
 from yarl import URL
 
 from mirage.accessor.slack import SlackAccessor
+from mirage.cache.index.scope import command_scope
 from mirage.core.slack.client import (
     SlackApiError,
     download_file,
@@ -25,6 +26,7 @@ from mirage.core.slack.client import (
     slack_post,
 )
 from mirage.core.slack.config import SlackConfig
+from mirage.types import DEFAULT_READ_SPEC
 
 BASE = "https://slack.com/api"
 
@@ -76,6 +78,29 @@ async def test_slack_get_error(accessor):
             SlackApiError, match=r"\(conversations\.info\): channel_not_found"
         ):
             await slack_get(accessor, "conversations.info")
+
+
+@pytest.mark.asyncio
+async def test_a_command_keeps_no_failure_and_asks_again_after_a_post(
+    accessor,
+):
+    # Slack's failure is a 200, so only its body tells it from an answer.
+    accessor.govern(DEFAULT_READ_SPEC)
+    url = f"{BASE}/conversations.info"
+    with aioresponses() as m:
+        m.get(url, payload={"ok": False, "error": "internal_error"})
+        m.get(url, payload={"ok": True, "topic": "old"})
+        m.post(f"{BASE}/conversations.setTopic", payload={"ok": True})
+        m.get(url, payload={"ok": True, "topic": "new"})
+        async with command_scope():
+            with pytest.raises(SlackApiError):
+                await slack_get(accessor, "conversations.info")
+            for _ in range(2):
+                info = await slack_get(accessor, "conversations.info")
+                assert info["topic"] == "old"
+            await slack_post(accessor, "conversations.setTopic", body={})
+            info = await slack_get(accessor, "conversations.info")
+    assert info["topic"] == "new"
 
 
 @pytest.mark.asyncio

@@ -159,7 +159,9 @@ export abstract class HttpSlackTransport implements SlackTransport {
         timeout: this.timeout,
       })
     const raw =
-      body === undefined ? await this.answers.ask([endpoint, params], send) : await send('json')
+      body === undefined
+        ? await this.answers.ask([endpoint, params], send, (answer) => checked(endpoint, answer))
+        : await this.answers.change(() => send('json'))
     return checked(endpoint, raw)
   }
 

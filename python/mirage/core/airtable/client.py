@@ -119,7 +119,7 @@ async def _request(
     if method == "GET":
         question: list[JsonValue] = [path, cast(JsonValue, params), query]
         return await accessor.answers.ask(question, send)
-    return await send("json")
+    return await accessor.answers.change(partial(send, "json"))
 
 
 async def _get(

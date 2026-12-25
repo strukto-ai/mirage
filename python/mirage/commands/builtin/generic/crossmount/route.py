@@ -188,6 +188,7 @@ async def handle_cross_mount(
                 results, max((r.io.exit_code for r in results), default=0)
             )
         if search_name is not None:
+            named = naming_failures(dispatch)
             return await run_search(
                 SearchRequest(
                     name=search_name,
@@ -196,9 +197,9 @@ async def handle_cross_mount(
                     flags=flag_kwargs,
                 ),
                 SearchContext(
-                    dispatch=naming_failures(dispatch),
+                    dispatch=named,
                     run_native=run_single,
-                    files=vfs,
+                    files=None if vfs is None else vfs._over(named),
                     cwd=cwd,
                     requires_file_scopes=requires_file_scopes,
                     operand_origin=operand_origin,

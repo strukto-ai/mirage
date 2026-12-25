@@ -14,10 +14,24 @@
 
 import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
 import { commandKey } from '../cache/index/scope.ts'
-import { type CommandKey, liveCallers, type ListingRead } from '../context/session_context.ts'
+import {
+  callerSignal,
+  type CommandKey,
+  liveCallers,
+  type ListingRead,
+} from '../context/session_context.ts'
+import { isAborting } from '../errors/fs.ts'
 import { FileChangeKind, type PathSpec, ReadPolicy, type ReadSpec } from '../types.ts'
+import { abortable } from '../utils/abort.ts'
 import { parent } from '../utils/path.ts'
 import { stripSlash } from '../utils/slash.ts'
+
+/**
+ * The longest what a command was answered serves the rest of it, in seconds.
+ * What is made of an answer is kept for the mount's bound from when it lands,
+ * so this is the most an answer kept earlier adds to that.
+ */
+const ANSWER_SECONDS = 30
 
 /**
  * Answers a client keeps of its own service, under its mount's read policy.
@@ -34,6 +48,8 @@ import { stripSlash } from '../utils/slash.ts'
 export class ResponseCache<K, V> {
   protected readonly answers = new Map<K, { expires: number | null; value: V }>()
   protected generation = 0
+  /** The most seconds an answer is kept, however long a mount lets it. */
+  protected readonly longest: number = Infinity
 
   /**
    * @param ttl seconds an answer is kept, before any mount governs it; null
@@ -47,7 +63,7 @@ export class ResponseCache<K, V> {
    * strictest.
    */
   govern(read: ReadSpec): void {
-    const bound = read.policy === ReadPolicy.FRESH ? 0 : read.ttl
+    const bound = read.policy === ReadPolicy.FRESH ? 0 : Math.min(read.ttl, this.longest)
     if (this.ttl === null || bound < this.ttl) {
       this.ttl = bound
       // Kept under the looser bound, an answer would outlive this one.
@@ -131,14 +147,15 @@ class Held<V> {
 }
 
 /**
- * Answers kept for the one command that fetched them, and let go once its
- * output is drained (`CommandKey`).
+ * Answers kept for the one command that fetched them, for `ANSWER_SECONDS` at
+ * most, and let go once its output is drained (`CommandKey`).
  *
  * Register it with the accessor (`Accessor.caches`), so a `fresh` mount keeps
  * nothing and every drop of its mount's own caches clears it, answers still on
  * their way included. Mirrors Python's `CommandCache`.
  */
 export abstract class CommandCache<V> extends ResponseCache<string, V> {
+  protected override readonly longest = ANSWER_SECONDS
   private held = new WeakMap<CommandKey, Held<V>>()
 
   /**
@@ -210,7 +227,7 @@ export abstract class CommandCache<V> extends ResponseCache<string, V> {
 
 /**
  * Files already rendered to size a listing, for the reads of the command that
- * listed them, as long as it trusts the listing.
+ * listed them.
  *
  * They hold as many bytes together as a read-ahead does, and as many files as a
  * walk's window. A file that does not fit takes the place of those a read has
@@ -269,16 +286,10 @@ export class ListingBodies extends CommandCache<Uint8Array> {
 }
 
 /**
- * The longest an answer serves the command that asked for it, in seconds. What
- * is made of it is kept for the mount's bound from when it lands, so this is
- * the most an answer kept earlier adds to that.
- */
-const ANSWER_SECONDS = 30
-
-/**
  * What the running command has already asked its service, so it asks each
  * question once: a search and the listing after it, or a listing and the reads
- * of its files, often send the same request.
+ * of its files, often send the same request. One asked again before its answer
+ * is back waits for that answer.
  *
  * Only a client a mount governs keeps any, so an account CLI's own asks every
  * time. A call that wants what the service holds now (`ListingRead.direct`: a
@@ -286,37 +297,105 @@ const ANSWER_SECONDS = 30
  * of the one kept. Mirrors Python's `CommandAnswers`.
  */
 export class CommandAnswers extends CommandCache<string> {
+  /** The questions of each command whose answers are on their way. */
+  private asked = new WeakMap<CommandKey, Map<string, Promise<string>>>()
+
   constructor() {
     super(4096, 8 << 20)
+  }
+
+  override clear(): void {
+    super.clear()
+    this.asked = new WeakMap()
   }
 
   protected sizeOf(value: string): number {
     return value.length
   }
 
-  override govern(read: ReadSpec): void {
-    super.govern({ ...read, ttl: Math.min(read.ttl, ANSWER_SECONDS) })
-  }
-
   /**
-   * The JSON answer to a question that changes nothing.
+   * The JSON answer to a question that changes nothing. One that does not
+   * parse, or that `check` refuses, is not kept, so the question may be asked
+   * again.
    *
    * @param question all the answer depends on: the endpoint and its parameters.
    * @param send sends the request and reads its answer decoded or as text
    *   (`apiRequest`'s `read`).
+   * @param check throws for an answer that reports a failure in its body.
    */
   async ask(
     question: unknown,
     send: (read: 'json' | 'text') => Promise<unknown>,
+    check: (answer: unknown) => unknown = () => undefined,
   ): Promise<unknown> {
-    if (this.ttl === null || this.ttl === 0 || commandKey() === null) return send('json')
+    const command = commandKey()
+    if (this.ttl === null || this.ttl === 0 || command === null) {
+      const answer = await send('json')
+      check(answer)
+      return answer
+    }
     const key = JSON.stringify(question)
     if (liveCallers().some((caller) => caller.listingRead?.direct === true)) {
       this.ofCommand()?.drop(key)
+    } else {
+      const signal = callerSignal()
+      for (;;) {
+        const kept = this.kept(key)
+        if (kept !== undefined) return decoded(kept.value)
+        const asked = this.asked.get(command)?.get(key)
+        if (asked === undefined) break
+        try {
+          return decoded(await abortable(asked, signal))
+        } catch (err) {
+          // One whose caller was stopped answers nobody.
+          if (!isAborting(err) || signal?.aborted === true) throw err
+        }
+      }
     }
-    const text = await this.get(key, async () => (await send('text')) as string)
-    return text === '' ? null : (JSON.parse(text) as unknown)
+    const asking = this.asked.get(command) ?? new Map<string, Promise<string>>()
+    this.asked.set(command, asking)
+    let answered: (text: string) => void = () => undefined
+    let failed: (err: unknown) => void = () => undefined
+    const mine = new Promise<string>((resolve, reject) => {
+      answered = resolve
+      failed = reject
+    })
+    // Seen, so a failure nobody waited for is not an unhandled rejection.
+    mine.catch(() => undefined)
+    asking.set(key, mine)
+    const current = (): boolean => this.asked.get(command)?.get(key) === mine
+    try {
+      const text = (await send('text')) as string
+      const answer = decoded(text)
+      check(answer)
+      // A change or a newer ask since then is not to be undone.
+      if (current()) this.keep(key, text)
+      answered(text)
+      return answer
+    } catch (err) {
+      failed(err)
+      throw err
+    } finally {
+      if (current()) asking.delete(key)
+    }
   }
+
+  /**
+   * The answer to a request that may change what the service holds, after which
+   * nothing it answered before still stands.
+   */
+  async change(send: () => Promise<unknown>): Promise<unknown> {
+    try {
+      return await send()
+    } finally {
+      this.clear()
+    }
+  }
+}
+
+/** What a JSON answer says, null for an empty one. */
+function decoded(text: string): unknown {
+  return text === '' ? null : (JSON.parse(text) as unknown)
 }
 
 /** The most folders kept for a command. */
@@ -339,6 +418,7 @@ interface Found {
  * around them. Mirrors Python's `FoundPaths`.
  */
 export class FoundPaths extends ResponseCache<string, boolean> {
+  protected override readonly longest = ANSWER_SECONDS
   private found = new WeakMap<CommandKey, Found>()
 
   override clear(): void {
@@ -352,12 +432,18 @@ export class FoundPaths extends ResponseCache<string, boolean> {
   }
 
   /**
-   * Keep what is at `path`, as the store just answered or as the command just
-   * made it.
-   *
-   * @param folder a folder is there; false for nothing.
+   * Keeps what is at a path, as the store answers or as the command makes it:
+   * true for a folder, whose own name is no file, false for nothing. Taken
+   * before the store is asked, so an answer a change overtook is dropped.
    */
-  note(path: string, folder: boolean): void {
+  collector(): (path: string, folder: boolean) => void {
+    const generation = this.generation
+    return (path, folder) => {
+      if (generation === this.generation) this.note(path, folder)
+    }
+  }
+
+  private note(path: string, folder: boolean): void {
     const command = commandKey()
     if (command === null || this.ttl === null || this.ttl === 0) return
     let found = this.found.get(command)
@@ -390,7 +476,7 @@ export class FoundPaths extends ResponseCache<string, boolean> {
     const found = this.ofCommand()
     if (found === undefined) return null
     if (liveCallers().some((caller) => caller.listingRead?.direct === true)) return null
-    const since = Date.now() - LISTING_TRUST_WINDOW * 1000
+    const since = Date.now() - Math.min(LISTING_TRUST_WINDOW, this.ttl ?? 0) * 1000
     if ((found.folders.get(path) ?? since) > since) return true
     return (found.absent.get(path) ?? since) > since ? false : null
   }
@@ -398,7 +484,7 @@ export class FoundPaths extends ResponseCache<string, boolean> {
   /** Whether the command knows `path` for a folder, having found or made it. */
   folder(path: string): boolean {
     const at = this.ofCommand()?.folders.get(path)
-    return at !== undefined && Date.now() - at < ANSWER_SECONDS * 1000
+    return at !== undefined && Date.now() - at < (this.ttl ?? 0) * 1000
   }
 
   override changed(path: string | null, kind: FileChangeKind): void {

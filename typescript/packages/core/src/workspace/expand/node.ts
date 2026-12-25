@@ -31,6 +31,11 @@ import { frame } from '../session/state.ts'
 import { drive, type TaskHost } from '../session/task.ts'
 import type { ExecuteFn } from './types.ts'
 
+// `${x:=WORD}` gives the variable WORD, `${x:-WORD}` and `${x:+WORD}` are WORD
+// where they use it.
+const ASSIGNS: ReadonlySet<string> = new Set([':=', '='])
+const STANDS_IN: ReadonlySet<string> = new Set([':-', '-', ':+', '+'])
+
 /**
  * Run a substitution's line in a child shell.
  *
@@ -93,12 +98,21 @@ export class ExpandHost implements TaskHost {
   }
 
   /**
-   * The most bytes a substitution's value may hold: max_env where an assignment
-   * writes it whole (`x=$(...)`, `x="a$(...)"`), null anywhere else.
+   * The most bytes a substitution's value may hold: max_env where it goes whole
+   * into a variable (`x=$(...)`, `x="a$(...)"`, `x=${y:-$(...)}`,
+   * `${x:=$(...)}`), null anywhere else.
    */
   private limit(node: ShellTreeNode): number | null {
     let above = node.parent
-    while (above?.type === NT.STRING || above?.type === NT.CONCATENATION) above = above.parent
+    for (; above !== null; above = above.parent) {
+      if (above.type === NT.EXPANSION) {
+        const operators = above.children.map((child) => child.type)
+        if (operators.some((type) => ASSIGNS.has(type))) return envLimit()
+        if (!operators.some((type) => STANDS_IN.has(type))) return null
+      } else if (above.type !== NT.STRING && above.type !== NT.CONCATENATION) {
+        break
+      }
+    }
     return above?.type === NT.VARIABLE_ASSIGNMENT ? envLimit() : null
   }
 

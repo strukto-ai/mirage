@@ -216,9 +216,10 @@ async def test_listed_bodies_expire_from_arrival_not_from_last_hit(
         keep = bodies.collector()
         now[0] = 10.0
         keep("x", b"listed")
-        now[0] = 69.0
+        # Half a minute at most, however long the mount keeps an answer.
+        now[0] = 39.0
         assert bodies.find("x") == b"listed"
-        now[0] = 70.0
+        now[0] = 40.0
         assert bodies.find("x") is None
 
 
@@ -309,6 +310,117 @@ async def test_an_answer_serves_half_a_minute_and_a_change_drops_it(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("bad", ["{", '{"ok": false}'])
+async def test_an_answer_that_is_a_failure_is_not_kept(bad):
+    replies = [bad, '{"ok": true}']
+    answers = _governed(CommandAnswers())
+
+    async def send(read: str) -> Any:
+        return replies.pop(0)
+
+    def check(answer: dict[str, bool]) -> None:
+        if not answer["ok"]:
+            raise ValueError("not ok")
+
+    async with command_scope():
+        with pytest.raises(ValueError):
+            await answers.ask(["q"], send, check)
+        assert await answers.ask(["q"], send, check) == {"ok": True}
+        assert await answers.ask(["q"], send, check) == {"ok": True}
+
+
+class _Slow:
+    """A service whose every answer waits to be let go, or to be failed."""
+
+    def __init__(self) -> None:
+        self.waiting: list[asyncio.Future[str]] = []
+
+    async def send(self, read: str) -> str:
+        self.waiting.append(asyncio.get_running_loop().create_future())
+        return await self.waiting[-1]
+
+    async def asked(self, count: int) -> None:
+        while len(self.waiting) < count:
+            await asyncio.sleep(0)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert len(self.waiting) == count
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ends", ["answered", "failed", "stopped"])
+async def test_a_question_asked_twice_at_once_waits_for_one_answer(ends):
+    api, answers = _Slow(), _governed(CommandAnswers())
+    async with command_scope():
+        first, second = (
+            asyncio.create_task(answers.ask(["q"], api.send)) for _ in "12"
+        )
+        await api.asked(1)
+        if ends == "answered":
+            api.waiting[0].set_result("[1]")
+            assert await asyncio.gather(first, second) == [[1], [1]]
+            assert first.result() is not second.result()
+        elif ends == "failed":
+            api.waiting[0].set_exception(TimeoutError("no answer"))
+            for one in (first, second):
+                with pytest.raises(TimeoutError, match="no answer"):
+                    await one
+        else:
+            # The one still waiting asks for itself.
+            first.cancel()
+            await api.asked(2)
+            api.waiting[1].set_result("[2]")
+            assert await second == [2]
+        # A failure is not kept.
+        third = asyncio.create_task(answers.ask(["q"], api.send))
+        await api.asked(1 if ends == "answered" else 2)
+        if ends == "failed":
+            api.waiting[1].set_result("[2]")
+        assert await third == [1 if ends == "answered" else 2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["a change", "a live call"])
+async def test_an_answer_on_its_way_gives_way_to_a_later_one(why):
+    api, answers = _Slow(), _governed(CommandAnswers())
+    async with command_scope():
+        early = asyncio.create_task(answers.ask(["q"], api.send))
+        await api.asked(1)
+        if why == "a change":
+            answers.changed("any/path", FileChangeKind.UPDATE)
+            token = None
+        else:
+            live = {"listing_read": ListingRead(direct=True)}
+            token = bind_caller(current_caller().changed(live))
+        late = asyncio.create_task(answers.ask(["q"], api.send))
+        await api.asked(2)
+        if token is not None:
+            reset_caller(token)
+        api.waiting[1].set_result('"late"')
+        assert await late == "late"
+        api.waiting[0].set_result('"early"')
+        assert await early == "early"
+        assert await answers.ask(["q"], api.send) == "late"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_change_drops_what_was_answered_before_it(fails):
+    api, answers = _Api(), _governed(CommandAnswers())
+
+    async def write() -> str:
+        if fails:
+            raise TimeoutError
+        return "done"
+
+    async with command_scope():
+        assert await answers.ask(["q"], api.send) == 1
+        with pytest.raises(TimeoutError) if fails else nullcontext():
+            assert await answers.change(write) == "done"
+        assert await answers.ask(["q"], api.send) == 2
+
+
+@pytest.mark.asyncio
 async def test_old_answers_give_way_to_new_ones():
     page = '"' + "x" * (3 << 20) + '"'
     answers = _governed(CommandAnswers())
@@ -353,8 +465,8 @@ async def test_a_look_counts_for_a_second_and_a_known_folder_for_longer(
     )
     found = _found()
     async with command_scope():
-        found.note("a", True)
-        found.note("b", False)
+        found.collector()("a", True)
+        found.collector()("b", False)
         assert (found.look("a"), found.look("b")) == (True, False)
         assert (found.look("c"), found.folder("b")) == (None, False)
         now[0] = 1.0
@@ -365,12 +477,41 @@ async def test_a_look_counts_for_a_second_and_a_known_folder_for_longer(
 
 
 @pytest.mark.asyncio
+async def test_a_found_path_counts_no_longer_than_its_mount_lets_it(
+    monkeypatch,
+):
+    now = [0.0]
+    monkeypatch.setattr(
+        "mirage.accessor.responses.time.monotonic", lambda: now[0]
+    )
+    found = FoundPaths()
+    found.govern(ReadSpec(policy=ReadPolicy.BOUNDED, ttl=0.5))
+    async with command_scope():
+        found.collector()("a", True)
+        now[0] = 0.4
+        assert (found.look("a"), found.folder("a")) == (True, True)
+        now[0] = 0.5
+        assert (found.look("a"), found.folder("a")) == (None, False)
+
+
+@pytest.mark.asyncio
+async def test_a_found_path_a_change_overtook_is_dropped():
+    found = _found()
+    async with command_scope():
+        keep = found.collector()
+        found.changed("a/b", FileChangeKind.DELETE)
+        keep("a", True)
+        keep("b", False)
+        assert (found.folder("a"), found.look("b")) == (False, None)
+
+
+@pytest.mark.asyncio
 async def test_a_path_written_makes_the_folders_above_it_and_unmakes_none():
     found = _found()
     async with command_scope():
-        found.note("a", True)
+        found.collector()("a", True)
         for path in ("a/b", "a/b/c", "a/b/c/d", "z"):
-            found.note(path, False)
+            found.collector()(path, False)
         found.changed("a/b/c", FileChangeKind.CREATE)
         assert found.folder("a")
         assert [found.look(p) for p in ("a/b", "a/b/c", "a/b/c/d", "z")] == [
@@ -387,7 +528,7 @@ async def test_a_path_removed_may_take_the_folders_around_it(path):
     found = _found()
     async with command_scope():
         for folder in ("a", "a/b", "a/b/c", "z"):
-            found.note(folder, True)
+            found.collector()(folder, True)
         found.changed(path, FileChangeKind.DELETE)
         known = [p for p in ("a", "a/b", "a/b/c", "z") if found.folder(p)]
     assert known == (["z"] if path else [])
@@ -399,7 +540,7 @@ async def test_a_commands_change_drops_what_the_others_found():
 
     async def looks() -> bool | None:
         async with command_scope():
-            found.note("a", False)
+            found.collector()("a", False)
             noted.set()
             await changed.wait()
             return found.look("a")
@@ -407,7 +548,7 @@ async def test_a_commands_change_drops_what_the_others_found():
     async def writes() -> bool:
         async with command_scope():
             await noted.wait()
-            found.note("b", True)
+            found.collector()("b", True)
             found.changed("a/x", FileChangeKind.CREATE)
             changed.set()
             return found.folder("b")

@@ -447,6 +447,9 @@ class DirRules:
         dot (IgnoreRules | None): ``.ignore``.
         git (IgnoreRules | None): ``.gitignore``.
         exclude (IgnoreRules | None): ``.git/info/exclude``.
+        failed (tuple[tuple[str, str], ...]): each file the store failed
+            to read and what it said, the name empty for the directory's
+            own listing. ripgrep says nothing of a file it may not read.
     """
 
     dir: str
@@ -455,6 +458,7 @@ class DirRules:
     dot: IgnoreRules | None
     git: IgnoreRules | None
     exclude: IgnoreRules | None
+    failed: tuple[tuple[str, str], ...] = ()
 
 
 class IgnoreStack:

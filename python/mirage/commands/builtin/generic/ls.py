@@ -1440,7 +1440,7 @@ async def _operand_row(
     except (OSError, ValueError) as exc:
         if (
             isinstance(exc, WALK_ERRORS)
-            and not isinstance(exc, DotWalkError)
+            and not isinstance(exc, (DotWalkError, StoreError))
             and child_mounts is not None
             and child_mounts(path.virtual)
         ):

@@ -131,6 +131,11 @@ export class SearchRowsHeld {
     this.check()
   }
 
+  /** Take back the page begun last. */
+  dropPage(): void {
+    this.pages.pop()
+  }
+
   private check(): void {
     checkMemory(this.pages.reduce((sum, page) => sum + page, this.whole))
   }
@@ -147,6 +152,8 @@ export interface SearchPage {
 export class BatchCollector {
   /** The bytes counted for a whole answer. */
   private kept = 0
+  /** Whether the page begun last is this answer's. */
+  private paged = false
 
   /**
    * @param pageFiles the most files one page may name; null collects the whole answer.
@@ -204,7 +211,10 @@ export class BatchCollector {
             entry = { ...entry, content: new Uint8Array(entry.content) }
           }
           const [row, bytes] = weighed(entry)
-          if (rows.length === 0) this.held.turnPage()
+          if (rows.length === 0) {
+            this.held.turnPage()
+            this.paged = true
+          }
           this.held.keepOnPage(bytes)
           size += bytes
           rows.push(row as FileEntry)
@@ -224,6 +234,12 @@ export class BatchCollector {
   letGo(): void {
     this.held.release(this.kept)
     this.kept = 0
+  }
+
+  /** Stop counting the page of an answer dropped for a new one. */
+  dropPage(): void {
+    if (this.paged) this.held.dropPage()
+    this.paged = false
   }
 
   /** Collect every row of a search. */

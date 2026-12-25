@@ -311,6 +311,28 @@ fn an_input_its_store_fails_on_is_reported_and_read_past() {
         (run.out.as_str(), run.err.as_str(), run.status),
         ("first\n", "sed: read error on /in0: the store is down\n", 4)
     );
+    // -i edits the others, and R's file under -s, read ahead, is empty only
+    // where nothing of it came.
+    let mut host = Host::with(&[("/in0", "x\n"), ("/one", "one\n")], "");
+    host.faults.insert("/in0".into(), fault(0));
+    let operands = ["/in0", "/one"];
+    let config = json!({"pieces": expressions(&["s/n/N/"]), "inputs": operands, "paths": operands, "in_place": true});
+    let run = run_host(config, host);
+    assert_eq!(
+        (run.err.as_str(), run.status),
+        ("sed: can't read /in0: the store is down\n", 2)
+    );
+    assert_eq!(run.files["/one"], b"oNe\n");
+    for (after, err, status) in [
+        (0, "", 0),
+        (6, "sed: read error on /r: the store is down\n", 4),
+    ] {
+        let mut host = Host::with(&[("/r", "first\n"), ("/in", "a\n")], "");
+        host.faults.insert("/r".into(), fault(after));
+        let config = json!({"pieces": expressions(&["R /r"]), "inputs": ["/in"], "separate": true});
+        let run = run_host(config, host);
+        assert_eq!((run.err.as_str(), run.status), (err, status), "{after}");
+    }
 }
 
 #[test]

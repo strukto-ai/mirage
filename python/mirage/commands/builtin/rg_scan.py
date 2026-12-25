@@ -39,6 +39,7 @@ from mirage.errors.classify import classify
 from mirage.errors.constants import WALK_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import LINUX_ERRNO
+from mirage.errors.types import StoreError
 from mirage.types import FileStat, FileType, PathSpec, StatFn
 from mirage.utils.path import respell_one
 from mirage.view.types import MountIsRoot, MountRoot
@@ -312,14 +313,16 @@ class IgnoreReader(Protocol):
         """
 
     async def read(self, path: str) -> bytes | None:
-        """A file's bytes, None when it is not there.
+        """A file's bytes, None when it is not there; a store that fails
+        raises (``StoreError``).
 
         Args:
             path (str): the file's virtual path.
         """
 
     async def names(self, dir_: str) -> frozenset[str] | None:
-        """A directory's entry names, None when it cannot be listed.
+        """A directory's entry names, None when it cannot be listed; a
+        store that fails raises (``StoreError``).
 
         Args:
             dir_ (str): the directory's virtual path.
@@ -360,10 +363,16 @@ async def dir_rules(
         reader (IgnoreReader): how they are read.
     """
 
+    failed: list[tuple[str, str]] = []
+
     async def load(on: bool, name: str) -> IgnoreRules | None:
         if not on or name.split("/")[0] not in names:
             return None
-        data = await reader.read(_joined(dir_, name))
+        try:
+            data = await reader.read(_joined(dir_, name))
+        except StoreError as exc:
+            failed.append((name, os_error_text(exc)))
+            return None
         if data is None:
             return None
         return IgnoreRules(ignore_lines(data, sources.bom))
@@ -381,43 +390,44 @@ async def dir_rules(
         if has_git
         else None
     )
-    if not has_git and custom is None and dot is None and git is None:
+    if (
+        not has_git
+        and custom is None
+        and dot is None
+        and git is None
+        and not failed
+    ):
         return None
-    return DirRules(dir_, has_git, custom, dot, git, exclude)
+    return DirRules(dir_, has_git, custom, dot, git, exclude, tuple(failed))
 
 
 async def _listed_rules(
-    dir_: str, sources: IgnoreSources, reader: IgnoreReader
+    dir_: str,
+    sources: IgnoreSources,
+    reader: IgnoreReader,
+    repo_only: bool = False,
 ) -> DirRules | None:
     """The rules of one directory a walk came through before the run that
-    carries it on, None when it holds none or cannot be listed.
+    carries it on, or of one above it, None when it holds none or cannot be
+    listed.
 
     Args:
         dir_ (str): the directory's virtual path.
         sources (IgnoreSources): which files the walk reads.
         reader (IgnoreReader): how they are read.
+        repo_only (bool): only whether a repository stands there counts, as
+            above a walk's root with parents off.
     """
-    names = await reader.names(dir_)
+    try:
+        names = await reader.names(dir_)
+    except StoreError as exc:
+        failed = (("", os_error_text(exc)),)
+        return DirRules(dir_, False, None, None, None, None, failed)
     if names is None:
         return None
-    return await dir_rules(dir_, names, sources, reader)
-
-
-async def _parent_rules(
-    dir_: str, sources: IgnoreSources, reader: IgnoreReader
-) -> DirRules | None:
-    """The rules of one directory above a walk's root, None when it holds
-    none or cannot be listed. With parents off only a repository counts.
-
-    Args:
-        dir_ (str): the directory's virtual path.
-        sources (IgnoreSources): which files the walk reads.
-        reader (IgnoreReader): how they are read.
-    """
-    if sources.parents:
-        return await _listed_rules(dir_, sources, reader)
-    names = await reader.names(dir_)
-    if names is not None and _GIT_DIR in names:
+    if not repo_only:
+        return await dir_rules(dir_, names, sources, reader)
+    if _GIT_DIR in names:
         return DirRules(dir_, True, None, None, None, None)
     return None
 
@@ -474,7 +484,7 @@ async def root_stack(
     for dir_ in above:
         if dir_ not in held:
             held[dir_] = asyncio.ensure_future(
-                _parent_rules(dir_, sources, reader)
+                _listed_rules(dir_, sources, reader, not sources.parents)
             )
     parents, passed = await asyncio.gather(
         asyncio.gather(*(held[dir_] for dir_ in above)),
@@ -517,6 +527,20 @@ def ignore_errors(rules: DirRules, shown: str, custom: str | None) -> str:
         if name is not None and kept is not None
         for error in kept.errors
     )
+
+
+def _failure_lines(rules: DirRules, shown: str) -> list[str]:
+    """What the store said of each of one directory's ignore files it failed
+    to read. The walk goes on without it, so what it hides may be searched.
+
+    Args:
+        rules (DirRules): the directory's files.
+        shown (str): the directory as the walker names it.
+    """
+    return [
+        f"rg: {posixpath.join(shown, name) if name else shown}: {said}"
+        for name, said in rules.failed
+    ]
 
 
 async def walk_haystacks(
@@ -615,9 +639,13 @@ async def walk_haystacks(
     starts = ignore is None or ignore[1].walk_root(root) == root
     if stack is not None and starts:
         for layer in reversed(stack.layers):
+            lines = _failure_lines(layer, layer.dir)
             said = ignore_errors(layer, layer.dir, stack.sources.custom)
-            if said and (warnings is None or f"rg: {said}" not in warnings):
-                walker.warn(f"rg: {said}")
+            if said:
+                lines.append(f"rg: {said}")
+            for line in lines:
+                if warnings is None or line not in warnings:
+                    walker.warn(line)
     top = walker.named(shown_root)
     async for found in depth_first(
         walker.below(
@@ -703,6 +731,8 @@ class _Walker:
         own = await dir_rules(here, names, stack.sources, self.reader)
         if own is None:
             return stack
+        for line in _failure_lines(own, named):
+            self.warn(line)
         said = ignore_errors(own, named, stack.sources.custom)
         if said and self.notes is not None:
             self.notes.append(f"rg: {said}")

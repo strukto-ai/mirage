@@ -288,6 +288,30 @@ describe('object_store write', () => {
     expect(asked).toContain('dst')
   })
 
+  it('vouches for no file of its name with a slashed mkdir', async () => {
+    // A store may hold "csv" beside the keys under "csv/". The slash skipped
+    // the look at the file, which the name without it still means.
+    const { driver } = makeRememberingDriver(new FakeStore({ csv: 'x' }))
+    const [stat, mkdir] = [makeStat(driver), makeMkdir(driver)]
+    await commandScope(async () => {
+      await mkdir(accessor, spec('/csv/'), true)
+      expect((await stat(accessor, spec('/csv'))).type).toBe(FileType.FILE)
+      await expect(mkdir(accessor, spec('/csv/sub'), true)).rejects.toMatchObject({
+        code: 'ENOTDIR',
+      })
+    })
+  })
+
+  it('mkdir refuses a parent it may not look for', async () => {
+    // The store holds no file "rd", and does not say whether it is a folder.
+    const store = new FakeStore()
+    store.refused.add('rd/')
+    await expect(makeMkdir(makeDriver(store))(accessor, spec('/rd/new'))).rejects.toMatchObject({
+      code: 'EACCES',
+    })
+    expect(store.puts).toEqual([])
+  })
+
   it('mkdir refuses a missing parent without parents', async () => {
     // mkdir(2) makes one directory under one that exists; only `-p` makes
     // the chain, so a guest's os.mkdir under a missing parent is ENOENT

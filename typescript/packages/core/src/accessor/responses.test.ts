@@ -196,9 +196,10 @@ describe('ListingBodies', () => {
       const keep = bodies.collector()
       vi.setSystemTime(10_000)
       keep('x', new Uint8Array([1]))
-      vi.setSystemTime(69_000)
+      // Half a minute at most, however long the mount keeps an answer.
+      vi.setSystemTime(39_000)
       expect(bodies.find('x')).toEqual(new Uint8Array([1]))
-      vi.setSystemTime(70_000)
+      vi.setSystemTime(40_000)
       expect(bodies.find('x')).toBeUndefined()
       return Promise.resolve()
     })
@@ -287,6 +288,110 @@ describe('CommandAnswers', () => {
     })
   })
 
+  it.each(['{', '{"ok": false}'])('does not keep %s, an answer that is a failure', async (bad) => {
+    const replies = [bad, '{"ok": true}']
+    const answers = governed()
+    const send = (): Promise<unknown> => Promise.resolve(replies.shift())
+    const check = (answer: unknown): void => {
+      if (!(answer as { ok: boolean }).ok) throw new Error('not ok')
+    }
+    await commandScope(async () => {
+      await expect(answers.ask(['q'], send, check)).rejects.toThrow()
+      expect(await answers.ask(['q'], send, check)).toEqual({ ok: true })
+      expect(await answers.ask(['q'], send, check)).toEqual({ ok: true })
+    })
+  })
+
+  /** A service whose every answer waits to be let go, or to be failed. */
+  class Slow {
+    readonly waiting: { answer: (text: string) => void; fail: (err: Error) => void }[] = []
+    readonly send = (): Promise<string> =>
+      new Promise((answer, fail) => this.waiting.push({ answer, fail }))
+  }
+
+  const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it.each(['answered', 'failed', 'stopped'])(
+    'has a question asked twice at once wait for one answer (%s)',
+    async (ends) => {
+      const api = new Slow()
+      const answers = governed()
+      await commandScope(async () => {
+        const [first, second] = [1, 2].map(() => answers.ask(['q'], api.send)) as [
+          Promise<unknown>,
+          Promise<unknown>,
+        ]
+        await settled()
+        expect(api.waiting).toHaveLength(1)
+        if (ends === 'answered') {
+          api.waiting[0]?.answer('[1]')
+          const both = await Promise.all([first, second])
+          expect(both).toEqual([[1], [1]])
+          expect(both[0]).not.toBe(both[1])
+        } else if (ends === 'failed') {
+          api.waiting[0]?.fail(new Error('no answer'))
+          await expect(first).rejects.toThrow('no answer')
+          await expect(second).rejects.toThrow('no answer')
+        } else {
+          // The one still waiting asks for itself.
+          api.waiting[0]?.fail(new DOMException('stopped', 'AbortError'))
+          await expect(first).rejects.toThrow('stopped')
+          await settled()
+          api.waiting[1]?.answer('[2]')
+          expect(await second).toEqual([2])
+        }
+        // A failure is not kept.
+        const third = answers.ask(['q'], api.send)
+        await settled()
+        expect(api.waiting).toHaveLength(ends === 'answered' ? 1 : 2)
+        if (ends === 'failed') api.waiting[1]?.answer('[2]')
+        expect(await third).toEqual([ends === 'answered' ? 1 : 2])
+      })
+    },
+  )
+
+  it.each(['a change', 'a live call'])(
+    'has an answer on its way give way to a later one after %s',
+    async (why) => {
+      const api = new Slow()
+      const answers = governed()
+      await commandScope(async () => {
+        const early = answers.ask(['q'], api.send)
+        await settled()
+        if (why === 'a change') answers.changed('any/path', FileChangeKind.UPDATE)
+        const live = {
+          ...currentCaller(),
+          listingRead: { direct: why === 'a live call', reused: false },
+        }
+        const late = bindCaller(live, () => answers.ask(['q'], api.send))
+        await settled()
+        expect(api.waiting).toHaveLength(2)
+        api.waiting[1]?.answer('"late"')
+        expect(await late).toBe('late')
+        api.waiting[0]?.answer('"early"')
+        expect(await early).toBe('early')
+        expect(await answers.ask(['q'], api.send)).toBe('late')
+      })
+    },
+  )
+
+  it.each([false, true])(
+    'has a change drop what was answered before it (fails: %s)',
+    async (fails) => {
+      const api = new Api()
+      const answers = governed()
+      await commandScope(async () => {
+        expect(await answers.ask(['q'], api.send)).toBe(1)
+        const change = answers.change(() =>
+          fails ? Promise.reject(new Error('timed out')) : Promise.resolve('done'),
+        )
+        if (fails) await expect(change).rejects.toThrow('timed out')
+        else expect(await change).toBe('done')
+        expect(await answers.ask(['q'], api.send)).toBe(2)
+      })
+    },
+  )
+
   it('lets old answers give way to new ones', async () => {
     const page = JSON.stringify('x'.repeat(3 << 20))
     const answers = governed()
@@ -318,8 +423,8 @@ describe('FoundPaths', () => {
     vi.useFakeTimers({ now: 0 })
     const found = foundPaths()
     await commandScope(() => {
-      found.note('a', true)
-      found.note('b', false)
+      found.collector()('a', true)
+      found.collector()('b', false)
       expect([found.look('a'), found.look('b')]).toEqual([true, false])
       expect([found.look('c'), found.folder('b')]).toEqual([null, false])
       vi.setSystemTime(1_000)
@@ -331,11 +436,37 @@ describe('FoundPaths', () => {
     })
   })
 
+  it('counts a path no longer than its mount lets it', async () => {
+    vi.useFakeTimers({ now: 0 })
+    const found = new FoundPaths()
+    found.govern({ policy: ReadPolicy.BOUNDED, ttl: 0.5 })
+    await commandScope(() => {
+      found.collector()('a', true)
+      vi.setSystemTime(400)
+      expect([found.look('a'), found.folder('a')]).toEqual([true, true])
+      vi.setSystemTime(500)
+      expect([found.look('a'), found.folder('a')]).toEqual([null, false])
+      return Promise.resolve()
+    })
+  })
+
+  it('drops an answer a change overtook', async () => {
+    const found = foundPaths()
+    await commandScope(() => {
+      const keep = found.collector()
+      found.changed('a/b', FileChangeKind.DELETE)
+      keep('a', true)
+      keep('b', false)
+      expect([found.folder('a'), found.look('b')]).toEqual([false, null])
+      return Promise.resolve()
+    })
+  })
+
   it('has a path written make the folders above it, and unmake none', async () => {
     const found = foundPaths()
     await commandScope(() => {
-      found.note('a', true)
-      for (const path of ['a/b', 'a/b/c', 'a/b/c/d', 'z']) found.note(path, false)
+      found.collector()('a', true)
+      for (const path of ['a/b', 'a/b/c', 'a/b/c/d', 'z']) found.collector()(path, false)
       found.changed('a/b/c', FileChangeKind.CREATE)
       expect(found.folder('a')).toBe(true)
       expect(['a/b', 'a/b/c', 'a/b/c/d', 'z'].map((path) => found.look(path))).toEqual([
@@ -356,7 +487,7 @@ describe('FoundPaths', () => {
     const found = foundPaths()
     await commandScope(() => {
       const folders = ['a', 'a/b', 'a/b/c', 'z']
-      for (const folder of folders) found.note(folder, true)
+      for (const folder of folders) found.collector()(folder, true)
       found.changed(path, FileChangeKind.DELETE)
       expect(folders.filter((folder) => found.folder(folder))).toEqual(left)
       return Promise.resolve()
@@ -370,14 +501,14 @@ describe('FoundPaths', () => {
     const noted = new Promise<void>((resolve) => (note = resolve))
     const changed = new Promise<void>((resolve) => (change = resolve))
     const looks = commandScope(async () => {
-      found.note('a', false)
+      found.collector()('a', false)
       note()
       await changed
       return found.look('a')
     })
     const writes = commandScope(async () => {
       await noted
-      found.note('b', true)
+      found.collector()('b', true)
       found.changed('a/x', FileChangeKind.CREATE)
       change()
       return found.folder('b')

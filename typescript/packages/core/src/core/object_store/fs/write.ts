@@ -36,7 +36,6 @@ import {
 } from '../../../errors/fs.ts'
 import * as kp from '../../../utils/key_prefix.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
-import { getLogger } from '../../../utils/log.ts'
 import { ancestors, gnuBasename, norm, parent } from '../../../utils/path.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { isDir } from '../../../utils/stat_view.ts'
@@ -53,8 +52,6 @@ import {
 } from '../driver.ts'
 import { ConditionLostError } from '../errors.ts'
 import { makeStat, provesDirectory } from './stat.ts'
-
-const logger = getLogger('mirage.core.object_store.fs.write')
 
 /** Describe only the facts confirmed by a successful object write. */
 export function writtenStat(path: PathSpec, meta: ObjectMeta | null): FileStat | null {
@@ -311,13 +308,15 @@ export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
       // row to find.
       const up = parent(norm(path.mountPath))
       let orphan = false
+      let refused: Error | null = null
       if (!parents && driver.markersSupported !== false && up !== '/') {
         try {
           orphan = (await rowAt(stat, accessor, kp.mountedPath(path, up))) === null
         } catch (err) {
-          // Refused below under the name the caller typed.
+          // A file above is named first, and a refusal of one in the name the
+          // caller typed.
           if (!isEacces(err)) throw err
-          logger.debug?.(`mkdir cannot look up ${up}: ${String(err)}`)
+          refused = err as Error
         }
       }
       const above = await fileAbove(driver, accessor, path, parents)
@@ -325,6 +324,7 @@ export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
       // both unreadable. mkdir(2) blames the operand; the walk `-p` makes
       // stops at the file and names it.
       if (above !== null) throw enotdir(parents ? kp.mountedPath(path, above) : path)
+      if (refused !== null) throw refused
       if (orphan) throw enoent(path)
     }
     if (driver.markersSupported === false) {
@@ -349,6 +349,10 @@ export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
     const prefix = driver.keyPrefixOf(accessor)
     const pfx = kp.applyDir(prefix, path.mountPath)
     if (pfx === '') return
+    const keep = driver.found?.(accessor).collector()
+    // A slashed name was looked up as a folder alone: a file of the name
+    // without the slash may stand beside it.
+    const unproven = kp.rawPathOf(path).endsWith('/') ? path.mountPath : null
     const { conn, close } = await driver.connect(accessor)
     try {
       // `-p` on a directory that holds its marker leaves the marker as it
@@ -357,7 +361,7 @@ export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
       if (row !== null && (await driver.head(conn, pfx)) !== null) return
       for (const dir of made.reverse()) {
         await driver.put(conn, kp.applyDir(prefix, dir), new Uint8Array(0))
-        driver.found?.(accessor).note(stripSlash(dir), true)
+        if (dir !== unproven) keep?.(stripSlash(dir), true)
       }
     } finally {
       await close()

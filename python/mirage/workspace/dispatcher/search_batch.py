@@ -164,6 +164,10 @@ class SearchRowsHeld:
         self._pages[-1] += size
         self._check()
 
+    def drop_page(self) -> None:
+        """Take back the page begun last."""
+        self._pages.pop()
+
     def _check(self) -> None:
         check_memory(self._whole + sum(self._pages))
 
@@ -206,6 +210,8 @@ class BatchCollector:
         self._held = SearchRowsHeld() if held is None else held
         # The bytes counted for a whole answer.
         self._kept = 0
+        # Whether the page begun last is this answer's.
+        self._paged = False
         # The answer handed over in pages, for the command to close if it is
         # stopped before it gets it.
         self.cursor: SearchCursor | None = None
@@ -252,6 +258,7 @@ class BatchCollector:
                     row, weight = _weighed(entry)
                     if not rows:
                         self._held.turn_page()
+                        self._paged = True
                     self._held.keep_on_page(weight)
                     size += weight
                     rows.append(cast(FileEntry, row))
@@ -275,6 +282,12 @@ class BatchCollector:
         """Stop counting a whole answer the command has dropped."""
         self._held.release(self._kept)
         self._kept = 0
+
+    def drop_page(self) -> None:
+        """Stop counting the page of an answer dropped for a new one."""
+        if self._paged:
+            self._held.drop_page()
+            self._paged = False
 
     async def candidates(
         self, stream: AsyncIterator[FileEntry], allowance: int

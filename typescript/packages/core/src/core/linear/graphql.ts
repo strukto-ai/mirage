@@ -39,6 +39,23 @@ function errorOf(response: Response, text: string): LinearApiError {
   return new LinearApiError(msg, errors, response.status)
 }
 
+/**
+ * An answer's data, or the failure it reports. GraphQL reports one in-band: a
+ * 200 whose body carries an errors array is still a failed call. Mirrors
+ * Python's `_checked`.
+ */
+function checked(answer: unknown): Record<string, unknown> {
+  const data = (answer ?? {}) as GraphQLResponse
+  const errors = data.errors ?? []
+  if (errors.length > 0) {
+    throw new LinearApiError(errorMessage(errors) ?? 'Linear API error', errors)
+  }
+  if (data.data == null || typeof data.data !== 'object' || Array.isArray(data.data)) {
+    throw new LinearApiError('Linear API response has no data object')
+  }
+  return data.data
+}
+
 export class HttpLinearTransport implements LinearTransport {
   readonly answers = new CommandAnswers()
   // Read on each call, so a client built before the host wraps fetch still
@@ -68,16 +85,10 @@ export class HttpLinearTransport implements LinearTransport {
         read,
         errorOf: errorOf,
       })
-    const data = ((/\bmutation\b/.test(query)
-      ? await send('json')
-      : await this.answers.ask(json, send)) ?? {}) as GraphQLResponse
-    const errors = data.errors ?? []
-    if (errors.length > 0) {
-      throw new LinearApiError(errorMessage(errors) ?? 'Linear API error', errors)
-    }
-    if (data.data == null || typeof data.data !== 'object' || Array.isArray(data.data)) {
-      throw new LinearApiError('Linear API response has no data object')
-    }
-    return data.data
+    return checked(
+      /\bmutation\b/.test(query)
+        ? await this.answers.change(() => send('json'))
+        : await this.answers.ask(json, send, checked),
+    )
   }
 }

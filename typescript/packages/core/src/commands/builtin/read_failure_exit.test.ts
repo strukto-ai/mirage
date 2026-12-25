@@ -19,7 +19,8 @@ import { CLI, CLIHandler } from '../cli/types.ts'
 import { command } from '../config.ts'
 import { CommandSpec } from '../spec/types.ts'
 import { IOResult, type ByteSource } from '../../io/types.ts'
-import { MountMode } from '../../types.ts'
+import { FileStat, MountMode, type PathSpec } from '../../types.ts'
+import { rstripSlash } from '../../utils/slash.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 
 // The twin of python's tests/commands/builtin/test_read_failure_exit.py.
@@ -321,6 +322,12 @@ describe('a search that fails before it reads an operand', () => {
       2,
     ],
     [
+      'rg x /ok/b.txt /far/lost.txt 2>&1',
+      '/ok/b.txt:x\nrg: /far/lost.txt: store unreachable\n',
+      '',
+      2,
+    ],
+    [
       'rg x /far/lost.txt /ok/gone /ok/b.txt',
       '/ok/b.txt:x\n',
       'rg: /far/lost.txt: store unreachable\n' +
@@ -438,7 +445,18 @@ it.each<[string, string, string, number]>([
   ['grep -r 1 /far /ok', '/ok/b.txt:1\n', 'grep: /far: store unreachable\n', 2],
   ['rg 1 /far /ok', '/ok/b.txt:1\n', 'rg: /far: store unreachable\n', 2],
   ['ls /far /ok', '/ok:\nb.txt\n', "ls: cannot access '/far': store unreachable\n", 2],
-  ['tree /far /ok', '/far  [error opening dir]\n/ok\n`-- b.txt\n\n1 directory, 1 file\n', '', 2],
+  [
+    'tree /far /ok',
+    '/far  [error opening dir]\n/ok\n`-- b.txt\n\n1 directory, 1 file\n',
+    'tree: /far: store unreachable\n',
+    2,
+  ],
+  [
+    'sed -i s/1/2/ /far/a.txt /ok/b.txt; echo $?; cat /ok/b.txt',
+    '2\n2\n',
+    "sed: can't read /far/a.txt: store unreachable\n",
+    0,
+  ],
   [
     'file /far/a.txt /ok/b.txt',
     "/far/a.txt: cannot open `/far/a.txt' (store unreachable)\n/ok/b.txt:  ASCII text\n",
@@ -464,6 +482,93 @@ it.each<[string, string, string, number]>([
   expect(io.stdoutText).toBe(out)
   expect(io.stderrText).toBe(err)
   expect(io.exitCode).toBe(code)
+  await ws.close()
+})
+
+/** A store that fails at one call on one path. It lists one folder at a time,
+ * without sizes. */
+class PatchyVFS extends RAMVFS {
+  override readonly readTree = (): Promise<null> => Promise.resolve(null)
+  override readonly indexTtl: number = 0
+  fails = ''
+
+  private check(call: string, path: PathSpec): void {
+    if (this.fails === `${call} ${rstripSlash(path.virtual)}`) throw new Error('store unreachable')
+  }
+
+  override async read(...args: Parameters<RAMVFS['read']>): Promise<ByteSource> {
+    this.check('read', args[0])
+    return super.read(...args)
+  }
+
+  override async stat(...args: Parameters<RAMVFS['stat']>): Promise<FileStat> {
+    this.check('stat', args[0])
+    return super.stat(...args)
+  }
+
+  override async readdir(...args: Parameters<RAMVFS['readdir']>): Promise<FileStat[]> {
+    this.check('readdir', args[0])
+    const rows = await super.readdir(...args)
+    return rows.map(({ name, type }) => new FileStat({ name, type }))
+  }
+}
+
+it.each([
+  [
+    'stat /far/a.txt',
+    'tree -I in /far /ok',
+    '/far\n`-- sub\n    `-- c.txt\n/ok\n`-- b.txt\n\n3 directories, 2 files\n',
+    'tree: /far/a.txt: store unreachable\n',
+  ],
+  [
+    'readdir /far/sub',
+    'tree -I in /far /ok',
+    '/far\n|-- a.txt\n`-- sub  [error opening dir]\n/ok\n`-- b.txt\n\n3 directories, 2 files\n',
+    'tree: /far/sub: store unreachable\n',
+  ],
+  [
+    'readdir /far/sub',
+    'tree /far/sub /ok',
+    '/far/sub  [error opening dir]\n/ok\n`-- b.txt\n\n1 directory, 2 files\n',
+    'tree: /far/sub: store unreachable\n',
+  ],
+  [
+    'read /far/.gitignore',
+    'tree -I in --gitignore /far /ok',
+    '/far\n|-- a.txt\n`-- sub\n    `-- c.txt\n/ok\n`-- b.txt\n\n3 directories, 3 files\n',
+    'tree: /far/.gitignore: store unreachable\n',
+  ],
+  // What the file hides is searched, so a search that goes on says so.
+  [
+    'read /far/.ignore',
+    'rg --sort path 1 /far /ok',
+    '/far/a.txt:1\n/far/sub/c.txt:1\n/ok/b.txt:1\n',
+    'rg: /far/.ignore: store unreachable\n',
+  ],
+  [
+    'readdir /far',
+    'rg --sort path 1 /far/sub /ok',
+    '/far/sub/c.txt:1\n/ok/b.txt:1\n',
+    'rg: /far: store unreachable\n',
+  ],
+  ['stat /far', 'ls -d /far /ok', '/ok\n', "ls: cannot access '/far': store unreachable\n"],
+])('a store that fails in one place is named there: %s, %s', async (fails, line, out, err) => {
+  // /far/in, a mount of its own, makes /far a folder even without its store.
+  const far = new PatchyVFS()
+  const ws = new Workspace(
+    { '/far': far, '/far/in': new RAMVFS(), '/ok': new RAMVFS() },
+    { mode: MountMode.WRITE },
+  )
+  await ws.vfs.mkdir('/far/sub')
+  for (const path of ['/far/a.txt', '/far/sub/c.txt', '/ok/b.txt'])
+    await ws.vfs.write(path, new TextEncoder().encode('1\n'))
+  for (const path of ['/far/.gitignore', '/far/.ignore'])
+    await ws.vfs.write(path, new TextEncoder().encode('a.txt\n'))
+  far.fails = fails
+  const io = await ws.shell(line)
+  expect(io.stdoutText).toBe(out)
+  expect(io.stderrText).toBe(err)
+  expect(io.exitCode).toBe(2)
   await ws.close()
 })
 

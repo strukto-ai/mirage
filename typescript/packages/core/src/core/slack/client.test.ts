@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { commandScope } from '../../cache/index/scope.ts'
+import { DEFAULT_READ_SPEC } from '../../types.ts'
 import { HttpSlackTransport, NodeSlackTransport, SlackApiError } from './client.ts'
 
 class TestTransport extends HttpSlackTransport {
@@ -80,6 +82,27 @@ describe('HttpSlackTransport', () => {
     await expect(t.call('conversations.history', { channel: 'C1' })).rejects.toThrow(
       /channel_not_found/,
     )
+  })
+
+  it('keeps no failure for a command, and asks again after a post', async () => {
+    // Slack's failure is a 200, so only its body tells it from an answer.
+    const replies = [
+      { ok: false, error: 'internal_error' },
+      { ok: true, topic: 'old' },
+      { ok: true },
+      { ok: true, topic: 'new' },
+    ]
+    const t = new TestTransport('https://slack.com/api', {}, () =>
+      Promise.resolve(jsonResponse(replies.shift())),
+    )
+    t.answers.govern(DEFAULT_READ_SPEC)
+    await commandScope(async () => {
+      await expect(t.call('conversations.info')).rejects.toBeInstanceOf(SlackApiError)
+      expect(await t.call('conversations.info')).toMatchObject({ topic: 'old' })
+      expect(await t.call('conversations.info')).toMatchObject({ topic: 'old' })
+      await t.call('conversations.setTopic', undefined, {})
+      expect(await t.call('conversations.info')).toMatchObject({ topic: 'new' })
+    })
   })
 
   it('missing_scope error surfaces needed and provided scopes', async () => {

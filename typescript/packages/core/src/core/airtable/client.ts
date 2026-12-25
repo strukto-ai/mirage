@@ -93,7 +93,7 @@ async function request(
       timeout: accessor.config.timeout,
     })
   }
-  if (method !== 'GET') return send('json')
+  if (method !== 'GET') return accessor.answers.change(() => send('json'))
   return accessor.answers.ask([path, options.params, options.query], send)
 }
 

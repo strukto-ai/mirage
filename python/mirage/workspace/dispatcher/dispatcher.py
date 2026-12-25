@@ -2688,6 +2688,8 @@ class Dispatcher:
             # fresh search would have to answer to.
             if isinstance(result, SearchCursor):
                 await result.aclose()
+            if isinstance(collector, BatchCollector):
+                collector.drop_page()
             answer, result = await ask()
         if result is None or isinstance(result, SearchCursor):
             return result

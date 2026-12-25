@@ -107,6 +107,9 @@ def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
                 name=stripped.rsplit("/", 1)[-1], type=FileType.DIRECTORY
             )
 
+        # A slashed name was not looked up as a file, so it proves nothing
+        # of the name without the slash.
+        keep = None if found is None or hints_directory else found.collector()
         kpfx = driver.key_prefix_of(accessor)
         key = kp.apply(kpfx, path)
         refused: PermissionError | None = None
@@ -131,8 +134,8 @@ def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
             # it.
             pfx = key.rstrip("/") + "/" if key else ""
             if await proves_directory(driver, conn, pfx, path_spec):
-                if found is not None and not hints_directory:
-                    found.note(stripped, True)
+                if keep is not None:
+                    keep(stripped, True)
                 return FileStat(
                     name=path.rstrip("/").rsplit("/", 1)[-1] or "/",
                     type=FileType.DIRECTORY,
@@ -140,8 +143,8 @@ def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
 
         if refused is not None:
             raise eacces(path_spec) from refused
-        if found is not None and not hints_directory:
-            found.note(stripped, False)
+        if keep is not None:
+            keep(stripped, False)
         raise enoent(virtual)
 
     return stat

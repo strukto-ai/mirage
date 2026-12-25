@@ -99,7 +99,7 @@ from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import is_confirmed_missing, walk_refusal
-from mirage.errors.types import SearchIndexError, WalkLimitError
+from mirage.errors.types import SearchIndexError, StoreError, WalkLimitError
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.errors import PipeClosed
 from mirage.io.stream import OutputStream, close_quietly, yield_bytes
@@ -650,6 +650,8 @@ class _DispatchReader:
                     return held
             data, _ = await self._vfs.dispatch("read", target)
             return await materialize(data)
+        except StoreError:
+            raise
         except FS_ERRORS as exc:
             logger.debug("no ignore file at %s: %s", path, exc)
             return None
@@ -662,6 +664,8 @@ class _DispatchReader:
         """
         try:
             entries, _ = await self._vfs.dispatch("readdir", to_pathspec(dir_))
+        except StoreError:
+            raise
         except FS_ERRORS as exc:
             logger.debug("cannot list %s: %s", dir_, exc)
             return None

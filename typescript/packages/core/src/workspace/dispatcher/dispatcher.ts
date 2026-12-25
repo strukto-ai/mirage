@@ -2145,6 +2145,7 @@ export class Dispatcher {
       // policy, hide or mount changed since) and no file policy applies to the
       // session now, which a fresh search would have to answer to.
       if (result instanceof SearchCursor) await result.close()
+      if (collector instanceof BatchCollector) collector.dropPage()
       ;[answer, result] = await ask()
     }
     if (result === null || result instanceof SearchCursor) return result

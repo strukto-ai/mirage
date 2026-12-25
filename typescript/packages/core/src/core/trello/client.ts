@@ -77,7 +77,9 @@ export class HttpTrelloTransport implements TrelloTransport {
         read,
         errorOf: (response, text) => new TrelloApiError(path, response.status, text),
       })
-    return method === 'GET' ? this.answers.ask([path, params], send) : send('json')
+    return method === 'GET'
+      ? this.answers.ask([path, params], send)
+      : this.answers.change(() => send('json'))
   }
 }
 

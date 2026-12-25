@@ -104,6 +104,7 @@ from mirage.concurrency.limiter import bounded_map_stream
 from mirage.context.session_context import current_caller, with_caller
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import fs_error_line
+from mirage.errors.types import StoreError
 from mirage.io import IOResult
 from mirage.io.stream import close_quietly
 from mirage.io.types import materialize
@@ -616,8 +617,13 @@ async def run_search(
                 )
                 # ripgrep's parallel walker names a missing path before it
                 # searches any. One ends the look ahead, so it is the last.
+                # A store that fails is named in its turn.
                 last = found[-1] if found else None
-                if isinstance(last, OSError) and runs_parallel(rg):
+                if (
+                    isinstance(last, OSError)
+                    and not isinstance(last, StoreError)
+                    and runs_parallel(rg)
+                ):
                     missing = len(found) - 1
                     yield OwnedScope(paths[missing], error=last)
             for at, path in enumerate(paths):

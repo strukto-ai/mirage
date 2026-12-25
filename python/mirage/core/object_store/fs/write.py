@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import logging
 from collections.abc import Awaitable, Callable
 
 from mirage.cache.context import require_supported, write_condition
@@ -46,8 +45,6 @@ from mirage.utils import key_prefix as kp
 from mirage.utils.filetype import content_type_for_path
 from mirage.utils.path import ancestors, norm, parent
 from mirage.utils.stat_view import is_dir
-
-logger = logging.getLogger(__name__)
 
 
 def written_stat(path: PathSpec, meta: ObjectMeta | None) -> FileStat | None:
@@ -370,15 +367,17 @@ def make_mkdir(driver: ObjectStoreDriver[A, C]) -> MkdirFn[A]:
             # ago has no row to find.
             up = parent(norm(path_spec.mount_path))
             orphan = False
+            refused: PermissionError | None = None
             if not parents and driver.markers_supported and up != "/":
                 try:
-                    found = await _row_at(
+                    row_above = await _row_at(
                         stat, accessor, kp.mounted_path(path_spec, up)
                     )
-                    orphan = found is None
+                    orphan = row_above is None
                 except PermissionError as exc:
-                    # Refused below under the name the caller typed.
-                    logger.debug("mkdir cannot look up %s: %s", up, exc)
+                    # A file above is named first, and a refusal of one in
+                    # the name the caller typed.
+                    refused = exc
             above = await _file_above(driver, accessor, path_spec, parents)
             if above is not None:
                 # A directory cannot sit under a file, and a marker below
@@ -387,6 +386,8 @@ def make_mkdir(driver: ObjectStoreDriver[A, C]) -> MkdirFn[A]:
                 raise enotdir(
                     kp.mounted_path(path_spec, above) if parents else path_spec
                 )
+            if refused is not None:
+                raise refused
             if orphan:
                 raise enoent(path_spec)
         if not driver.markers_supported:
@@ -413,6 +414,18 @@ def make_mkdir(driver: ObjectStoreDriver[A, C]) -> MkdirFn[A]:
                 made.append(up)
         prefix = driver.key_prefix_of(accessor)
         pfx = kp.apply_dir(prefix, path_spec.mount_path)
+        keep = (
+            None
+            if driver.found is None
+            else driver.found(accessor).collector()
+        )
+        # A slashed name was looked up as a folder alone: a file of the name
+        # without the slash may stand beside it.
+        unproven = (
+            path_spec.mount_path
+            if kp.raw_path_of(path_spec).endswith("/")
+            else None
+        )
         if pfx:
             async with driver.connect(accessor) as conn:
                 if (
@@ -426,7 +439,7 @@ def make_mkdir(driver: ObjectStoreDriver[A, C]) -> MkdirFn[A]:
                     return
                 for path in reversed(made):
                     await driver.put(conn, kp.apply_dir(prefix, path), b"")
-                    if driver.found is not None:
-                        driver.found(accessor).note(path.strip("/"), True)
+                    if keep is not None and path != unproven:
+                        keep(path.strip("/"), True)
 
     return mkdir

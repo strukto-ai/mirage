@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
+from functools import partial
 from typing import Any, TypedDict
 
 import aiohttp
@@ -59,13 +60,21 @@ async def graphql_request(
             session=accessor.pool,
         )
 
-    data: GraphQLResponse = (
-        await send("json")
+    return _checked(
+        await accessor.answers.change(partial(send, "json"))
         if re.search(r"\bmutation\b", query)
-        else await accessor.answers.ask(payload, send)
+        else await accessor.answers.ask(payload, send, _checked)
     )
-    # GraphQL reports failures in-band: a 200 whose body carries an
-    # errors array is still a failed call.
+
+
+def _checked(answer: Any) -> dict[str, Any]:
+    """An answer's data, or the failure it reports. GraphQL reports one
+    in-band: a 200 whose body carries an errors array is still a failed call.
+
+    Args:
+        answer (Any): the decoded body.
+    """
+    data: GraphQLResponse = answer
     if not isinstance(data, dict):
         raise LinearAPIError("Linear API response has no data object")
     if data.get("errors"):

@@ -13,7 +13,35 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it, vi } from 'vitest'
+import { commandScope } from '../../cache/index/scope.ts'
+import { DEFAULT_READ_SPEC } from '../../types.ts'
 import { HttpLinearTransport } from './graphql.ts'
+
+it('keeps no failure for a command, and asks again after a mutation', async () => {
+  // GraphQL's failure is a 200, so only its body tells it from an answer.
+  const replies = [
+    { errors: [{ message: 'try again' }] },
+    { data: { project: 'old' } },
+    { data: { moved: true } },
+    { data: { project: 'new' } },
+  ]
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(() => Promise.resolve(Response.json(replies.shift())))
+  try {
+    const transport = new HttpLinearTransport({ apiKey: 'token' })
+    transport.answers.govern(DEFAULT_READ_SPEC)
+    await commandScope(async () => {
+      await expect(transport.graphql('query { project }')).rejects.toThrow('try again')
+      expect(await transport.graphql('query { project }')).toEqual({ project: 'old' })
+      expect(await transport.graphql('query { project }')).toEqual({ project: 'old' })
+      await transport.graphql('mutation { move }')
+      expect(await transport.graphql('query { project }')).toEqual({ project: 'new' })
+    })
+  } finally {
+    fetch.mockRestore()
+  }
+})
 
 it.each([null, {}, { data: [] }, { data: null }, { data: null, errors: null }])(
   'rejects an invalid GraphQL response body %j',

@@ -81,6 +81,9 @@ export function makeStat<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
       return new FileStat({ name: gnuBasename(stripped), type: FileType.DIRECTORY })
     }
 
+    // A slashed name was not looked up as a file, so it proves nothing of the
+    // name without the slash.
+    const keep = hintsDirectory ? undefined : found?.collector()
     const kpfx = driver.keyPrefixOf(accessor)
     const key = kp.apply(kpfx, rawPath)
     let refused = false
@@ -109,7 +112,7 @@ export function makeStat<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
       // prefix (directory): a marker or any deeper key proves it.
       const pfx = key !== '' ? rstripSlash(key) + '/' : ''
       if (await provesDirectory(driver, conn, pfx, path)) {
-        if (!hintsDirectory) found?.note(stripped, true)
+        keep?.(stripped, true)
         return new FileStat({ name: gnuBasename(rawPath) || '/', type: FileType.DIRECTORY })
       }
     } finally {
@@ -117,7 +120,7 @@ export function makeStat<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
     }
 
     if (refused) throw eacces(path)
-    if (!hintsDirectory) found?.note(stripped, false)
+    keep?.(stripped, false)
     throw enoent(path)
   }
 }

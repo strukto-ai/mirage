@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from functools import partial
 from typing import Any
 
 from mirage.accessor.trello import TrelloAccessor
@@ -57,7 +58,7 @@ async def _request(
     data: dict[str, Any] | list[Any] = (
         await accessor.answers.ask([path, params], send)
         if method == "GET"
-        else await send("json")
+        else await accessor.answers.change(partial(send, "json"))
     )
     return data
 
