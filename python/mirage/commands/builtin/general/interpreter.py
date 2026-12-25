@@ -102,7 +102,8 @@ def run_output(
         stops (bool): a reader that stops early stops the run; False
             for a run that answers the closed pipe itself and ends on
             its own (a find whose commands are the ones a write kills),
-            whose status it keeps.
+            whose status it keeps. A reader that is stopped (a line past
+            its time limit) stops any run.
         onward (JobConsole | None): where the output goes on, whose
             reader's leaving refuses the run's next write at once, as
             the closed pipe itself would; None for a program only its
@@ -115,6 +116,7 @@ def run_output(
     io = IOResult(producer=producer)
     io.output = state = OutputState()
     task: asyncio.Task[None] | None = None
+    reader: asyncio.Task[Any] | None = None
     settled = False
     closing: asyncio.Task[None] | None = None
     kept: list[bytes] = []
@@ -163,7 +165,9 @@ def run_output(
         if task is not None:
             if refused:
                 await asyncio.wait({task}, timeout=REFUSED_SECONDS)
-            if stops and not task.done() and not settled:
+            if (stops or (reader and reader.cancelling())) and not (
+                task.done() or settled
+            ):
                 task.cancel()
             stopped = unsaid = False
             try:
@@ -195,21 +199,31 @@ def run_output(
     async def close() -> None:
         nonlocal closing
         if closing is None:
-            closing = asyncio.create_task(finalize())
+            # A cancel of who closes a run that goes on lands here, and a
+            # task that had not begun would end without stopping the run.
+            closing = asyncio.Task(
+                finalize(),
+                loop=asyncio.get_running_loop(),
+                eager_start=not stops,
+            )
         await closing
 
     async def output() -> AsyncIterator[bytes]:
-        nonlocal task
+        nonlocal task, reader
+        reader = asyncio.current_task()
         task = asyncio.Task(
             execute(), loop=asyncio.get_running_loop(), eager_start=True
         )
         try:
             async for chunk in pipe.stream(joined=True):
                 yield chunk
+                reader = asyncio.current_task()
         finally:
             await close()
 
-    return OutputStream(with_caller(output(), caller), close, paced=True), io
+    return OutputStream(
+        with_caller(output(), caller), close, paced=True, runs_on=not stops
+    ), io
 
 
 class Relay(JobConsole):

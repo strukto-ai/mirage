@@ -199,6 +199,9 @@ class OutputStream:
             pulling it into the room the pipe's buffer had, as a writer
             process goes on writing (``pump``). Set by the handler runner
             for a stream that is not ``paced``.
+        runs_on (bool): its program goes on once its reader left (``find
+            -exec``, ``xargs``), so closing it waits for the rest of that
+            program, which a cancel of who closes it stops.
     """
 
     def __init__(
@@ -208,12 +211,14 @@ class OutputStream:
         eager: bool = False,
         paced: bool = False,
         steady: bool = False,
+        runs_on: bool = False,
     ) -> None:
         self._source = source
         self._close = close
         self.eager = eager
         self.paced = paced
         self.steady = steady
+        self.runs_on = runs_on
         self._pull: InlineAwait[bytes] | None = None
         self._closing: asyncio.Task[None] | None = None
 
@@ -253,6 +258,16 @@ class OutputStream:
     async def aclose(self) -> None:
         if self._closing is None:
             self._closing = owned_task(self._finish())
+        current = asyncio.current_task()
+        if self.runs_on and not (current and current.cancelling()):
+            # A cancel ends the program once, and its cleanup is let finish.
+            # A caller cancelled before had it end as this began.
+            try:
+                await asyncio.shield(self._closing)
+            except asyncio.CancelledError:
+                self._closing.cancel()
+                await settle(self._closing)
+                raise
         await settle(self._closing)
 
 
@@ -260,8 +275,8 @@ def with_flags_of(
     stream: ByteSource | None, source: AsyncIterator[bytes]
 ) -> AsyncIterator[bytes]:
     """``source``, which passes ``stream`` on, with the flags ``stream``
-    carries (``OutputStream.eager``, ``paced``, ``steady``), since it
-    writes as what it passes on does.
+    carries (``OutputStream.eager``, ``paced``, ``steady``, ``runs_on``),
+    since it writes as what it passes on does.
 
     Args:
         stream (ByteSource | None): what ``source`` passes on.
@@ -269,7 +284,7 @@ def with_flags_of(
             closes it.
     """
     if not isinstance(stream, OutputStream) or not (
-        stream.eager or stream.paced or stream.steady
+        stream.eager or stream.paced or stream.steady or stream.runs_on
     ):
         return source
     return OutputStream(
@@ -278,6 +293,7 @@ def with_flags_of(
         eager=stream.eager,
         paced=stream.paced,
         steady=stream.steady,
+        runs_on=stream.runs_on,
     )
 
 

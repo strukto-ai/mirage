@@ -1,0 +1,52 @@
+{
+  "cases": [
+    {
+      "id": "line_limit_stops_what_find_and_xargs_run",
+      "note": "find and xargs go on once their reader left, since a write kills their commands and not them. A reader the limit stopped did not leave, so nothing they run goes on past it.",
+      "world": {
+        "machines": {},
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "files": {
+              "a": "a\n"
+            }
+          }
+        },
+        "command_limits": {
+          "@line": {
+            "timeout_seconds": 1
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "find /ram/a -exec sh -c 'sleep 2; echo BAD > /ram/late' \\;",
+          "expect": {
+            "exit": 124
+          }
+        },
+        {
+          "command": "find /ram/a -exec sh -c 'seq 100000; sleep 2; echo BAD > /ram/late' \\; | head -n 1",
+          "expect": {
+            "exit": 124,
+            "stdout": "1\n"
+          }
+        },
+        {
+          "command": "echo a | xargs sh -c 'seq 100000; sleep 2; echo BAD > /ram/late' | sleep 5",
+          "expect": {
+            "exit": 124
+          }
+        },
+        {
+          "command": "echo /ram/*",
+          "expect": {
+            "exit": 0,
+            "stdout": "/ram/a\n"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -704,6 +704,42 @@
         "stderr": ""
       },
       "note": "mirage's own: kill stops the jobs a job started and theirs, even once the job between them has ended. A non-interactive bash 5.2 (debian:stable-slim) has no job control, so its kill %1 stops the job alone and the inner job prints leaked."
+    },
+    {
+      "id": "job_kill_from_a_child_ends_its_shell",
+      "seq": 502452,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "{ bash -c 'x=$(echo hi; kill $$); echo went on'; echo sub=$?; bash -c 'echo $(kill -9 $$; echo in) out'; echo words=$?; bash -c 'echo a | kill $$; echo went on'; echo pipe=$?; bash -c 'cat <(kill $$); echo went on'; echo psub=$?; bash -c 'for i in 1 2; do echo $i; (kill $$); done'; echo loop=$?; bash -c 'trap \"echo T\" TERM; x=$(kill $$); echo after $?'; bash -c \"bash -c 'echo hi; kill \\$PPID'; echo went on\"; echo parent=$?; } 2>/dev/null; echo last; x=$(echo hi; kill $$); echo went on",
+      "expect": {
+        "exit": 143,
+        "stdout": "sub=143\nwords=137\npipe=143\npsub=143\n1\nloop=143\nT\nafter 0\nhi\nparent=143\nlast\n",
+        "stderr": ""
+      },
+      "note": "bash waits for its child when the signal comes, so it runs nothing more, and the line ends with the status of the signal (debian:stable-slim)."
     }
   ]
 }

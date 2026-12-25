@@ -86,5 +86,5 @@ async def fork_command(
         one_command=True,
         traits=current_caller().traits,
     )
-    code = await process.reap()
+    code = await process.reap(owner)
     return code, process.ended_by

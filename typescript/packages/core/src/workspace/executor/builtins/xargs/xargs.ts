@@ -1147,6 +1147,8 @@ async function runLines(
     processes?: ProcessTable | null
     /** The session's links, which PATH's entries and a path-spelled command word are followed through. */
     links?: NamespaceLinks | null
+    /** The stop of the run xargs is in, which ends it with its commands. */
+    signal?: AbortSignal | undefined
   },
 ): Promise<[number | null, boolean]> {
   const session = context.session
@@ -1156,7 +1158,8 @@ async function runLines(
   const stdin = opts.stdin == null ? new DeviceInput() : new SharedStdin(opts.stdin)
   const controller = new AbortController()
   const signal =
-    mergeSignals(context.frame.abortSignal ?? undefined, controller.signal) ?? controller.signal
+    mergeSignals(mergeSignals(opts.signal, context.frame.abortSignal), controller.signal) ??
+    controller.signal
   let stop = null as number | null
   // Read through a call: a command that ended may stop the run during an
   // await.
@@ -1406,6 +1409,8 @@ export async function handleXargs(
      * the result, among the output.
      */
     statement?: JobConsole | null
+    /** The stop of the run xargs is in, which ends it with its commands. */
+    signal?: AbortSignal | undefined
   } = {},
 ): Promise<RedirectResult> {
   const session = context.session
@@ -1561,6 +1566,7 @@ export async function handleXargs(
           links: options.links ?? null,
           stdin: childStdin,
           processes: options.processes ?? null,
+          signal: options.signal,
         })
       } catch (error) {
         out.end(error)
@@ -1640,5 +1646,6 @@ export async function xargsBuiltin(call: BuiltinCall): Promise<RedirectResult> {
     processes: call.jobTable?.processes ?? null,
     links: call.namespace.sessionLinks(call.context.session),
     statement: call.sink ?? null,
+    signal: call.signal,
   })
 }

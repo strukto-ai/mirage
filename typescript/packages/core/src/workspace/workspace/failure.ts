@@ -32,6 +32,7 @@ import {
   SIGPIPE_STATUS,
   TIMEOUT_STATUS,
 } from '../../shell/constants.ts'
+import { SignalStop } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.workspace.failure')
@@ -49,7 +50,8 @@ export function isControlFlowError(err: unknown): boolean {
  * `failure_result` in `workspace/failure.py`: a failed line reports
  * like a failed command in bash, a diagnostic on stderr and an exit
  * code, never a throw. Callers re-raise control-flow errors (see
- * `isControlFlowError`) before reaching this.
+ * `isControlFlowError`), whose result is the line's record. A line whose
+ * shell a signal stopped (`kill $$`) has the status the shell answers with.
  *
  * @param command the raw command line, for the diagnostic name.
  */
@@ -59,6 +61,8 @@ export function failureResult(
 ): { stderr: Uint8Array; exitCode: number } {
   if (err instanceof PipeClosed) return { stderr: new Uint8Array(), exitCode: SIGPIPE_STATUS }
   if (err instanceof DOMException && err.name === 'AbortError') {
+    if (err.cause instanceof SignalStop)
+      return { stderr: new Uint8Array(), exitCode: 128 + err.cause.signal }
     return { stderr: encodeText(`${err.message}\n`), exitCode: INTERRUPTED_STATUS }
   }
   if (err instanceof CommandTimeoutError) {

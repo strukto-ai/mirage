@@ -33,9 +33,9 @@ import {
   FD_STDOUT,
   FORK_FAILED,
   FORK_FAILED_STATUS,
-  INTERRUPTED_STATUS,
   PPID,
   SHELL_IGNORED_SIGNALS,
+  SIGKILL,
   SIGPIPE,
   SIGPIPE_STATUS,
 } from '../../shell/constants.ts'
@@ -77,6 +77,7 @@ import {
   abortable,
   ABORT_JOIN_MS,
   runCancellable,
+  SignalStop,
   stopSignal,
 } from '../../utils/abort.ts'
 import { lineStatusWriter, runWithLineAbort } from '../abort.ts'
@@ -463,7 +464,8 @@ async function runLine(
         command,
         cwd: PathSpec.fromStrPath(lineOptions.cwd ?? targetSession.cwd),
         cancel: () => {
-          abort.abort()
+          // One the host stopped ends as its caller's abort does.
+          abort.abort(process.revoked ? undefined : new SignalStop(process.signal ?? SIGKILL))
         },
         started: (line) => {
           targetSession.processId = targetSession.shellPid = line.record.id.pid
@@ -1549,10 +1551,8 @@ async function runOnLineRuntime(
   } catch (error) {
     env.records.add(lineRecords)
     if (isLine) {
-      const aborted = killed?.aborted === true
-      const failed = failureResult(aborted ? makeAbortError(killed) : error, command)
-      if (aborted) failed.exitCode = INTERRUPTED_STATUS
-      await logLine(new IOResult(failed))
+      const failure = killed?.aborted === true ? makeAbortError(killed) : error
+      await logLine(new IOResult(failureResult(failure, command)))
     }
     throw error
   }
@@ -1863,7 +1863,6 @@ async function runParsedLine(
               : error,
         }
         const failed = failureResult(executionFailure.error)
-        if (aborted) failed.exitCode = INTERRUPTED_STATUS
         return [null, new IOResult(failed), new ExecutionNode({ command, ...failed })]
       } finally {
         disarm?.()
@@ -1933,7 +1932,7 @@ async function runParsedLine(
       // An aborted invocation is the caller's outcome, not the shell's.
       if (isLine) restoreStatus(targetSession, statusBefore, lineStatusWriter(targetSession))
       executionFailure = { error: makeAbortError(killed) }
-      io.exitCode = INTERRUPTED_STATUS
+      io.exitCode = failureResult(executionFailure.error).exitCode
       stdoutBytes = new Uint8Array()
     } else {
       // Lazy reads can fail while draining (e.g. head/tail that open the

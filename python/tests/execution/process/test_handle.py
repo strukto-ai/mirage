@@ -431,6 +431,32 @@ async def test_a_stopped_waiter_leaves_an_exiting_runner_to_its_end():
     assert (await exiting.join()).exit == 143
 
 
+# A runner that stopped the shell waiting for it (`$(kill $$)`) may end
+# before the shell's cancel lands. The wait ends in that cancel, so the
+# shell's cleanup sees no second one.
+@pytest.mark.asyncio
+async def test_a_reap_ends_in_the_stop_its_runner_sent_the_waiter():
+    cleaned: list[bool] = []
+
+    async def kills() -> int:
+        return 0 if shell.terminate(15) else 1
+
+    async def waits() -> int:
+        child = ProcessHandle(_info(), kills, lambda _pid: None)
+        child.start(eager=True)
+        assert child.task.done()
+        try:
+            return await child.reap(shell)
+        finally:
+            await asyncio.sleep(0)
+            cleaned.append(True)
+
+    shell = ProcessHandle(_info(), waits, lambda _pid: None)
+    shell.start()
+    assert (await shell.join()).exit == 143
+    assert cleaned == [True]
+
+
 # A shell reaps every child it forks, so a turn of the loop a reap costs is
 # one for each level of a line. A reap wakes on the turn its runner's end
 # wakes a plain wait on, where asyncio.shield wakes a future of its own

@@ -769,11 +769,16 @@ async def _landed(
             raise
         except BaseException:
             close = getattr(pulled, "aclose", None)
-            if close is not None:
-                await close()
-            if _cancelling(reader) or _cancelling(asyncio.current_task()):
-                stage.drop()
-            else:
+            try:
+                if close is not None:
+                    await close()
+            finally:
+                stopped = _cancelling(reader) or _cancelling(
+                    asyncio.current_task()
+                )
+                if stopped:
+                    stage.drop()
+            if not stopped:
                 await land()
             raise
         await land()

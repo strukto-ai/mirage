@@ -1591,9 +1591,13 @@ async def handle_xargs(
         settled = False
         try:
             async for chunk in out.stream():
+                reader = asyncio.current_task()
                 try:
                     yield chunk
                 except GeneratorExit:
+                    # A reader that was stopped did not leave.
+                    if reader and reader.cancelling():
+                        raise
                     # Once the reader leaves, xargs goes on as GNU's does:
                     # what it runs writes into the closed pipe and dies of
                     # it (or, with SIGPIPE ignored, fails its write), which
@@ -1641,7 +1645,7 @@ async def handle_xargs(
         # settles: once the reader is done, stops early or never starts.
         state.finish()
 
-    return OutputStream(output(), close), merged, node
+    return OutputStream(output(), close, runs_on=True), merged, node
 
 
 async def xargs_builtin(call: BuiltinCall) -> Result:

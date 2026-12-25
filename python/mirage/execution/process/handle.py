@@ -406,6 +406,15 @@ class ProcessHandle:
         while (held := self._held_by()) is not None:
             await asyncio.shield(asyncio.wrap_future(held))
 
+    async def land_stop(self) -> None:
+        """Stop here if a signal stopped this runner. ``terminate`` queued
+        its cancel, which lands on this wait: before the runner's shell runs
+        anything more, and as the only cancel its cleanup sees.
+        """
+        if self.record.state == ProcessState.STOPPING:
+            await asyncio.sleep(0)
+            raise asyncio.CancelledError
+
     async def placed(self, seconds: float) -> None:
         """Wait until ``$!`` can name the program this runs: its pid on
         its machine is known or it has ended, for at most ``seconds``.
@@ -587,21 +596,25 @@ class ProcessHandle:
         """Wait asynchronously, including from a different event loop."""
         return await asyncio.shield(asyncio.wrap_future(self._completion))
 
-    async def reap(self) -> int:
+    async def reap(self, waiter: ProcessHandle | None = None) -> int:
         """Wait for the runner from the shell that forked it, as wait(2)
         does: its exit status, 128 plus the signal that stopped it. A
         stop of the waiting shell itself stops the runner with it, unless
         the runner's shell took the signal to run its EXIT action first
         (``exiting``), which it runs to its end before the wait goes on
         stopping; a runner the host stopped (``revoked``) ends the wait
-        cancelled.
+        cancelled. A runner that stopped the shell itself (``$(kill $$)``)
+        may end before the shell's cancel lands, so the wait ends in it.
+
+        Args:
+            waiter (ProcessHandle | None): the waiting shell's process.
 
         Returns:
             int: the status.
         """
         try:
             await FirstDone([self.task])
-            return self.task.result()
+            code = self.task.result()
         except asyncio.CancelledError:
             current = asyncio.current_task()
             if self.revoked or (current is not None and current.cancelling()):
@@ -609,4 +622,7 @@ class ProcessHandle:
                     self.task.cancel()
                 await asyncio.wait({self.task})
                 raise
-            return 128 + (self.signal or 9)
+            code = 128 + (self.signal or 9)
+        if waiter is not None:
+            await waiter.land_stop()
+        return code

@@ -70,7 +70,6 @@ from mirage.shell.constants import (
     FD_STDOUT,
     FORK_FAILED,
     FORK_FAILED_STATUS,
-    INTERRUPTED_STATUS,
     PPID,
     SHELL_IGNORED_SIGNALS,
     SIGPIPE,
@@ -541,7 +540,7 @@ async def recurse(
                 session.process_id,
                 started,
             )
-            code = await process.reap()
+            code = await process.reap(current_caller().process)
             io = done[0] if done else IOResult(exit_code=code)
             await waits.join()
             out, err = _captured(capture)
@@ -1794,12 +1793,10 @@ async def run_prepared_line(
         io = failure_result(exc, command)
         record_status(session, io.exit_code)
         return io
-    except (MirageAbortError, asyncio.CancelledError):
+    except (MirageAbortError, asyncio.CancelledError) as exc:
         # An aborted invocation is the caller's outcome, not the shell's;
         # the record says so, and ``Workspace.shell`` restores `$?`.
-        io = IOResult(
-            exit_code=INTERRUPTED_STATUS, stderr=b"execute aborted\n"
-        )
+        io = failure_result(exc, command)
         raise
     except (ContentDriftError, RouteError, SyncModeNotImplementedError) as exc:
         io = failure_result(exc, command)

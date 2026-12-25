@@ -327,6 +327,36 @@ async def test_a_close_cancels_the_pull_in_flight_in_the_consumers_task(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("raises", [True, False])
+async def test_a_cancel_of_its_closer_ends_a_program_that_runs_on(
+    raises: bool,
+) -> None:
+    # The program hears one cancel and its cleanup is let finish; the
+    # closer ends cancelled however the program ended.
+    events: list[str] = []
+    started = asyncio.Event()
+
+    async def close():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            events.append("stopped")
+            await asyncio.sleep(0)
+            events.append("cleaned up")
+            if raises:
+                raise
+
+    stream = OutputStream(_make_stream(), close, runs_on=True)
+    closing = asyncio.ensure_future(stream.aclose())
+    await started.wait()
+    closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closing
+    assert events == ["stopped", "cleaned up"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("started", [False, True])
 async def test_chain_closes_all_owned_sources_even_when_not_started(started):
     closed = []

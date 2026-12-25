@@ -166,6 +166,32 @@ async def test_a_nested_line_shares_the_line_deadline(nested):
     assert (await r.stderr_str()) == "line: timed out after 0.05s\n"
 
 
+# find and xargs run on once their reader left, since a write kills their
+# commands and not them. A reader the deadline stopped did not leave.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["", " | head -n 1", " | sleep 5"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "find /data/a -exec sh -c '{}' \\;",
+        "printf '/data/a\\0' | find -files0-from - -exec sh -c '{}' \\;",
+        "echo a | xargs sh -c '{}'",
+    ],
+)
+async def test_the_line_deadline_stops_what_find_and_xargs_run(line, reader):
+    ram = RAMVFS()
+    ram.accessor.store.files["/a"] = b"a\n"
+    ws = Workspace(
+        {"/data": ram}, mode=MountMode.WRITE, command_limits=_line(0.2)
+    )
+    r = await ws.shell(
+        line.format("seq 100000; sleep 1; echo > /data/late") + reader
+    )
+    assert r.exit_code == 124
+    await ws.process_table.drain()
+    assert list(ram.accessor.store.files) == ["/a"]
+
+
 @pytest.mark.asyncio
 async def test_foreground_timeout_leaves_a_background_job_alone():
     ws = _ws(line=0.6)

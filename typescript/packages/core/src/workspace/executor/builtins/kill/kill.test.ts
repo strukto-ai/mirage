@@ -126,6 +126,37 @@ it("$$ names the session's shell", async () => {
   }
 })
 
+// A child's signal to its shell lands where the shell waits for the child, so
+// the shell runs nothing more, as bash dies in that wait. The log holds what
+// the line answered with.
+it.each([
+  ['echo hi; kill $$', 'hi\n', 143],
+  ['echo hi; kill -9 $$; echo no', 'hi\n', 137],
+  ['x=$(echo hi; kill $$); echo no', '', 143],
+  ['x=$(kill -9 $$); echo no', '', 137],
+  ['x=$(kill -- -$$); echo no', '', 143],
+  ['echo $(kill $$; echo in) out', '', 143],
+  ["bash -c 'echo hi; kill $PPID'; echo no", 'hi\n', 143],
+  ['(kill $$) && echo no; echo no', '', 143],
+  ['for i in 1 2; do echo $i; (kill $$); done', '1\n', 143],
+  ['cat <(kill $$); echo no', '', 143],
+  ['echo a | kill $$; echo no', '', 143],
+  ["bash -c 'x=$(kill $$); echo no'; echo $?", '143\n', 0],
+  ["trap 'echo T' TERM; x=$(kill $$); echo $?", 'T\n0\n', 0],
+  ["trap 'echo bye' EXIT; x=$(kill $$); echo no", 'bye\n', 143],
+])('a killed shell runs nothing more: %s', async (line, out, code) => {
+  const ws = buildWs()
+  try {
+    const io = await ws.shell(line)
+    expect([stdoutStr(io), io.exitCode]).toEqual([out, code])
+    const logged = (await ws.history()).at(-1)
+    expect([logged?.stdout, logged?.exit_code]).toEqual([out, code])
+    expect(logged?.stderr).toBe(stderrStr(io))
+  } finally {
+    await ws.close()
+  }
+})
+
 // kill -SIG -- -PGID signals every process of a group, as killpg(2) does: the
 // session's shell leads one, which its jobs and nested shells are in. A shell
 // hands a QUIT to the program it runs right now; a job ignores an INT too,

@@ -23,6 +23,7 @@ from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.kill.kill import handle_kill
+from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 from mirage.workspace.session.session import SessionState
 from tests.fixtures.job_runners import (
     submit_pending,
@@ -162,6 +163,51 @@ async def test_dollar_dollar_names_the_sessions_shell():
         assert await io.stdout_str() == (
             f"143 {pid}\nquit=0\njob=0\nown\nnested=143\n"
         )
+    finally:
+        await ws.close()
+
+
+class _WaitingStore(RAMNamespaceStore):
+    """A session store whose save waits, as one on a network does."""
+
+    async def cas_set(self, *args, **kwargs):
+        await asyncio.sleep(0)
+        return await super().cas_set(*args, **kwargs)
+
+
+# A child's signal to its shell lands where the shell waits for the child, so
+# the shell runs nothing more, as bash dies in that wait. The log holds what
+# the line answered with, and keeps it while the session's save waits.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,out,code",
+    [
+        ("echo hi; kill $$", "hi\n", 143),
+        ("echo hi; kill -9 $$; echo no", "hi\n", 137),
+        ("x=$(echo hi; kill $$); echo no", "", 143),
+        ("x=$(kill -9 $$); echo no", "", 137),
+        ("x=$(kill -- -$$); echo no", "", 143),
+        ("echo $(kill $$; echo in) out", "", 143),
+        ("bash -c 'echo hi; kill $PPID'; echo no", "hi\n", 143),
+        ("(kill $$) && echo no; echo no", "", 143),
+        ("for i in 1 2; do echo $i; (kill $$); done", "1\n", 143),
+        ("cat <(kill $$); echo no", "", 143),
+        ("echo a | kill $$; echo no", "", 143),
+        ("bash -c 'x=$(kill $$); echo no'; echo $?", "143\n", 0),
+        ("trap 'echo T' TERM; x=$(kill $$); echo $?", "T\n0\n", 0),
+        ("trap 'echo bye' EXIT; x=$(kill $$); echo no", "bye\n", 143),
+    ],
+)
+async def test_a_killed_shell_runs_nothing_more(line, out, code):
+    ws = Workspace(
+        {"/m": RAMVFS()}, mode=MountMode.WRITE, session_store=_WaitingStore()
+    )
+    try:
+        io = await ws.shell(line)
+        assert (await io.stdout_str(), io.exit_code) == (out, code)
+        logged = (await ws.history())[-1]
+        assert (logged["stdout"], logged["exit_code"]) == (out, code)
+        assert logged["stderr"] == await io.stderr_str()
     finally:
         await ws.close()
 

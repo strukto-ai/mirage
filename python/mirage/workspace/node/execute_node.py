@@ -1172,7 +1172,7 @@ async def _fork_subshell(
         session.process_id,
         forked,
     )
-    code = await process.reap()
+    code = await process.reap(owner)
     report_reaped(context, [(process, code, node)])
     if results:
         return results[0]

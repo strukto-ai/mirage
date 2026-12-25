@@ -522,6 +522,25 @@ async def test_the_deadline_stops_the_jobs_its_command_started():
     assert "sleep 31" in out and "sleep 32" in out
 
 
+# The signal ends find and xargs with the command they run, so neither
+# says how that ended.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "timeout 0.2 find / -exec sh -c 'sleep 30' \\;",
+        "echo a | timeout 0.2 xargs sh -c 'sleep 30'",
+    ],
+)
+async def test_the_deadline_ends_a_program_with_the_command_it_runs(line):
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(line)
+        assert (io.exit_code, await io.stderr_str()) == (124, "")
+    finally:
+        await ws.close()
+
+
 # A job's shell ignores INT, but what it forks right now takes it, so the
 # job goes on past it with 130: a program, a subshell whole, and each
 # stage of a pipeline still running, one that ended keeping its status. A
