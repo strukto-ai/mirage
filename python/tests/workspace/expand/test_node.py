@@ -255,7 +255,8 @@ async def test_a_redirect_ends_a_substitution_only_it_named(line):
             "sub\n",
         ),
         (
-            "exec 3< <(sleep .05; echo sub); { exec 4< /dev/null; } 3< /dev/null; cat <&3",
+            "exec 3< <(sleep .05; echo sub); "
+            "{ exec 4< /dev/null; } 3< /dev/null; cat <&3",
             "sub\n",
         ),
     ],
