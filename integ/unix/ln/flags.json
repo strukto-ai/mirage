@@ -731,6 +731,89 @@
         "b",
         "T"
       ]
+    },
+    {
+      "id": "ln_target_directory_follows_links_before_dotdot",
+      "seq": 110000341,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/lnt/sub/inner /data/lnt/sub/dir && echo keep > /data/lnt/sub/inner/keep && echo keep > /data/lnt/sub/dir/keep && cd /data/lnt && ln -s sub/inner linked && ln -s dir dir && ln -svtlinked/.. /data/src && ln -sv --target-directory linked/.. -- -special && ln -sv --tar=linked/../dir last && readlink sub/src sub/-special sub/dir/last); rm -r /data/lnt",
+      "expect": {
+        "exit": 0,
+        "stdout": "'linked/../src' -> '/data/src'\n'linked/../-special' -> '-special'\n'linked/../dir/last' -> 'last'\n/data/src\n-special\nlast\n",
+        "stderr": ""
+      },
+      "flags": [
+        "s",
+        "v",
+        "t",
+        "target-directory"
+      ]
+    },
+    {
+      "id": "ln_target_directory_checks_the_first_name_and_respects_no_dereference",
+      "seq": 110000342,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/lntn/real && echo keep > /data/lntn/real/keep && cd /data/lntn && ln -s real link; ln -snvt link a; echo bare=$?; ln -snvtlink/ b; ln -snv c link/; ln -st real --target-directory=link d; echo twice=$?; ln -st missing -t real; echo first=$?; readlink real/b real/c); rm -r /data/lntn",
+      "expect": {
+        "exit": 0,
+        "stdout": "bare=1\n'link/b' -> 'b'\n'link/c' -> 'c'\ntwice=1\nfirst=1\nb\nc\n",
+        "stderr": "ln: target 'link': Not a directory\nln: multiple target directories specified\nln: failed to access 'missing': No such file or directory\n"
+      },
+      "flags": [
+        "s",
+        "v",
+        "n",
+        "t",
+        "target-directory"
+      ]
     }
   ]
 }

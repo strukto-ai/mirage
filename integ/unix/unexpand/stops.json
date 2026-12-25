@@ -113,6 +113,44 @@
       "flags": [
         "t"
       ]
+    },
+    {
+      "id": "unexpand_keeps_adjacent_final_stops_before_extra_blanks",
+      "seq": 110000340,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk",
+        "redis",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '    A\\n\\t  B\\nab  C\\n' | unexpand -t 2 -t 3",
+      "expect": {
+        "exit": 0,
+        "stdout": "\t\t A\n\t\t B\nab  C\n",
+        "stderr": ""
+      },
+      "flags": [
+        "t"
+      ]
     }
   ]
 }

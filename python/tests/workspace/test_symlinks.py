@@ -1504,6 +1504,21 @@ async def test_ln_s_target_directory_flag_links_every_operand():
 
 
 @pytest.mark.asyncio
+async def test_ln_checks_loops_only_on_the_walk_through_the_target():
+    ws = _ws()
+    try:
+        result = await ws.shell(
+            "cd /data && mkdir -p sub/a sub/dir && ln -s sub/a linked && "
+            "ln -s dir dir && ln -sS .bak --tar=linked/../dir -- -src && "
+            "readlink sub/dir/-src"
+        )
+        assert result.exit_code == 0
+        assert await result.stdout_str() == "-src\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_ln_s_single_operand_links_into_the_cwd():
     ws = _ws()
     await _seed_ln(ws)
@@ -1521,6 +1536,14 @@ async def test_ln_s_single_operand_links_into_the_cwd():
 @pytest.mark.parametrize(
     "line,stderr",
     [
+        (
+            "ln -st/data/d --target-directory /data/e",
+            "ln: multiple target directories specified\n",
+        ),
+        (
+            "ln -st /data/nodir -t /data/d",
+            "ln: failed to access '/data/nodir': No such file or directory\n",
+        ),
         (
             "ln -s -t /data/nodir /data/a.txt",
             "ln: failed to access '/data/nodir': No such file or directory\n",

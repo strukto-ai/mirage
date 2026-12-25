@@ -28,7 +28,7 @@ import { posixPhrase } from '../../../../errors/posix.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { FileStat } from '../../../../types.ts'
 import { FileType, Follow, PathSpec } from '../../../../types.ts'
-import { CycleError, gnuBasename, posixNormpath } from '../../../../utils/path.ts'
+import { CycleError, posixNormpath } from '../../../../utils/path.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import type { FollowOperands, NamespaceLinks } from '../../../../view/types.ts'
 import { lineFacts, SLASH_KEEPS_LAST } from '../../../lookup/constants.ts'
@@ -227,48 +227,6 @@ export async function stripLinkOperands(
   return [kept, handled, errors]
 }
 
-// GNU's refusal for an `mv` source that is a link typed with a slash.
-//
-// rename(2) never follows, so the slash is not resolved away: POSIX reads
-// `dlink/` as `dlink/.`, which asks for a directory the call will not
-// resolve, and GNU refuses with everything left in place -- where a bare
-// `dlink` renames the link entry. Which of the four wordings applies
-// follows mv's own order, source stat before destination type before the
-// rename itself, and all four are pinned against GNU coreutils 9.7.
-async function slashedLinkRefusal(
-  links: NamespaceLinks,
-  dispatch: DispatchFn,
-  src: PathSpec,
-  dst: PathSpec,
-  dstStat: FileStat | null,
-): Promise<RedirectResult> {
-  let followed: string
-  try {
-    followed = links.follow(src.virtual)
-  } catch (err) {
-    if (!(err instanceof CycleError)) throw err
-    return fail('mv', `mv: cannot stat '${src.rawPath}': ${posixPhrase('ELOOP')}\n`)
-  }
-  const target = await statOrNull(dispatch, PathSpec.fromStrPath(followed))
-  if (target === null) {
-    return fail('mv', `mv: cannot stat '${src.rawPath}': No such file or directory\n`)
-  }
-  if (target.type !== FileType.DIRECTORY) {
-    return fail('mv', `mv: cannot stat '${src.rawPath}': Not a directory\n`)
-  }
-  if (dstStat !== null && dstStat.type !== FileType.DIRECTORY) {
-    return fail(
-      'mv',
-      `mv: cannot overwrite non-directory '${dst.rawPath}' with directory '${src.rawPath}'\n`,
-    )
-  }
-  let landing = dst.rawPath
-  if (dstStat !== null) {
-    landing = rstripSlash(landing) + '/' + gnuBasename(src.virtual)
-  }
-  return fail('mv', `mv: cannot move '${src.rawPath}' to '${landing}': Not a directory\n`)
-}
-
 /**
  * Resolve each command-line link that leads to a directory: GNU ls's default
  * for command-line operands (measured on coreutils 9.7). `ls dlink` lists the
@@ -425,28 +383,27 @@ async function preparePair(
   }
   const intoDir =
     !fl.asBool('no_target_directory') && stat !== null && stat.type === FileType.DIRECTORY
-  if (links.isLink(src.virtual)) {
-    if (src.rawPath.endsWith('/')) {
-      const early = await slashedLinkRefusal(links, dispatch, src, dst, stat)
-      return [items, early]
-    }
-    if (!intoDir && dst.rawPath.endsWith('/')) {
-      // rename(2) never follows the source, so a link is not a directory
-      // whatever it points at, and a slashed destination asks for one:
-      // GNU 9.7 refuses `mv dlnk missing/` at the rename and `mv dlnk reg/`
-      // at the destination's stat, the same two wordings a regular source
-      // gets from the generic, whose chain walk also keeps an absent
-      // parent's ENOENT (`mv dlnk nodir/name/`) ahead of the slash.
-      const { condition } = await destKind(dispatchStat(dispatch), dst)
-      const early =
-        condition === 'ENOTDIR'
-          ? fail('mv', `mv: cannot stat '${dst.rawPath}': Not a directory\n`)
-          : fail(
-              'mv',
-              `mv: cannot move '${src.rawPath}' to '${dst.rawPath}': ${posixPhrase(condition ?? 'ENOTDIR')}\n`,
-            )
-      return [items, early]
-    }
+  if (
+    links.isLink(src.virtual) &&
+    !intoDir &&
+    dst.rawPath.endsWith('/') &&
+    (!src.rawPath.endsWith('/') || fl.asBool('strip_trailing_slashes'))
+  ) {
+    // rename(2) never follows the source, so a link is not a directory
+    // whatever it points at, and a slashed destination asks for one:
+    // GNU 9.7 refuses `mv dlnk missing/` at the rename and `mv dlnk reg/`
+    // at the destination's stat, the same two wordings a regular source
+    // gets from the generic, whose chain walk also keeps an absent
+    // parent's ENOENT (`mv dlnk nodir/name/`) ahead of the slash.
+    const { condition } = await destKind(dispatchStat(dispatch), dst)
+    const early =
+      condition === 'ENOTDIR'
+        ? fail('mv', `mv: cannot stat '${dst.rawPath}': Not a directory\n`)
+        : fail(
+            'mv',
+            `mv: cannot move '${src.rawPath}' to '${dst.rawPath}': ${posixPhrase(condition ?? 'ENOTDIR')}\n`,
+          )
+    return [items, early]
   }
 
   const rewritten =

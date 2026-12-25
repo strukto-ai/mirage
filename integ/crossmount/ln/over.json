@@ -70,6 +70,41 @@
         "stderr": "ln: failed to create hard link '/data2/xm_nodir/x' => '/data/a.txt': No such file or directory\nln: failed to create hard link '/data2/xm_lnf/x' => '/data/a.txt': Not a directory\n"
       },
       "note": "coreutils 9.7 over tmpfs mounts: link(2) resolves the new name's directory before it weighs the other filesystem. Both were `Invalid cross-device link`."
+    },
+    {
+      "id": "xm_ln_target_parent_is_on_the_linked_mount",
+      "seq": 110000343,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/xlnt /data2/xlnt/sub && echo keep > /data2/xlnt/sub/keep && echo value > /data/xlnt/src && cd /data/xlnt && ln -s /data2/xlnt/sub linked && ln -svtlinked/.. /data/xlnt/src && readlink /data2/xlnt/src && cat /data2/xlnt/src); rm -r /data/xlnt /data2/xlnt",
+      "expect": {
+        "exit": 0,
+        "stdout": "'linked/../src' -> '/data/xlnt/src'\n/data/xlnt/src\nvalue\n",
+        "stderr": ""
+      }
     }
   ]
 }

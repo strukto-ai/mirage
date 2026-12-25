@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { underPath } from '../../../utils/key_prefix.ts'
-import { parent } from '../../../utils/path.ts'
+import { dottedSpelling, parent } from '../../../utils/path.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
-import type { PathSpec } from '../../../types.ts'
 import {
   FileType,
   Follow,
   LineFacts,
+  PathSpec,
   type MoveStrategy,
   type NativeMove,
   type PrimitiveMove,
@@ -51,7 +51,7 @@ import {
   withInner,
 } from '../../../errors/fs.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
-import { descendantPath } from '../utils/paths.ts'
+import { descendantPath, followedTarget } from '../utils/paths.ts'
 import {
   Keeper,
   type TransferLinks,
@@ -64,6 +64,7 @@ import {
   filesOf,
   walk,
   destKind,
+  destStat,
   justCreatedError,
   sameFileError,
   sourceKind,
@@ -111,6 +112,7 @@ export interface MvFlags {
   noTargetDir: boolean
   exchange: boolean
   noCopy: boolean
+  stripTrailingSlashes: boolean
 }
 
 export function mvFlags(init: Partial<MvFlags> = {}): MvFlags {
@@ -125,6 +127,7 @@ export function mvFlags(init: Partial<MvFlags> = {}): MvFlags {
     noTargetDir: init.noTargetDir ?? false,
     exchange: init.exchange ?? false,
     noCopy: init.noCopy ?? false,
+    stripTrailingSlashes: init.stripTrailingSlashes ?? false,
   }
 }
 
@@ -134,8 +137,6 @@ function isPrimitiveMove(strategy: MoveStrategy): strategy is PrimitiveMove {
 
 // Parse the mv flag bag once into a frozen struct. The last of -f, -i and
 // -n decides: -i asks before each overwrite, -n skips, -f replaces.
-// --strip-trailing-slashes is a no-op because PathSpec already normalizes
-// trailing slashes.
 export function parseFlags(fl: FlagView): MvFlags {
   const update = updateMode('mv', fl)
   const suffix = suffixFlag(fl)
@@ -161,6 +162,7 @@ export function parseFlags(fl: FlagView): MvFlags {
     noTargetDir,
     exchange,
     noCopy: fl.asBool('no_copy'),
+    stripTrailingSlashes: fl.asBool('strip_trailing_slashes'),
   })
 }
 
@@ -400,11 +402,12 @@ export async function mvGeneric(
   if (copies !== undefined) stat = (path) => linkStat(copies, path)
   const keyOf = backendKey ?? backendKeyDefault
   const [sources, dst] = splitOperands('mv', paths, flags.targetDir, flags.noTargetDir)
+  const following = destStat(stat, copies)
   let dstIsDir: boolean
   let dstExists: boolean
   let dstErr: FsCondition | null = null
   if (flags.targetDir !== null) {
-    const err = await targetDirError('mv', stat, dst)
+    const err = await targetDirError('mv', following, dst)
     if (err !== null) {
       return [null, new IOResult({ stderr: ENC.encode(`${err}\n`), exitCode: 1 })]
     }
@@ -435,7 +438,23 @@ export async function mvGeneric(
   }
   const lines: string[] = []
   const created = new Set<string>()
-  const pairs = copyTargets(sources, dst, dstIsDir, dstExists, dstErr)
+  const operands = flags.stripTrailingSlashes
+    ? sources.map((src) =>
+        src.rawPath.endsWith('/')
+          ? new PathSpec({
+              virtual: src.virtual,
+              directory: src.directory,
+              vfsPath: src.vfsPath,
+              pattern: src.pattern,
+              resolved: src.resolved,
+              walkError: src.walkError,
+              rawPath: rstripSlash(src.rawPath) || '/',
+              dotted: src.dotted === null ? null : dottedSpelling(rstripSlash(src.dotted)),
+            })
+          : src,
+      )
+    : sources
+  const pairs = copyTargets(operands, dst, dstIsDir, dstExists, dstErr)
   if (
     !(
       flags.noClobber ||
@@ -451,10 +470,31 @@ export async function mvGeneric(
         .map(([src]) => src),
     )
   for (const [src, target] of pairs) {
-    const { kind: srcKind, condition: srcErr } = await sourceKind(stat, src)
+    // A slash makes stat follow the source link, but rename cannot move
+    // it as a directory. Refuse only this operand of a batch.
+    const slashedLink =
+      src.rawPath.endsWith('/') && copies !== undefined && copies.links.statAt(src.virtual) !== null
+    if (slashedLink && flags.noClobber && (await pathExists(stat, target))) continue
+    const { kind: srcKind, condition } = await sourceKind(slashedLink ? following : stat, src)
     const srcIsDir = srcKind === FileType.DIRECTORY
+    const srcErr = condition ?? (slashedLink && !srcIsDir ? 'ENOTDIR' : null)
     if (srcErr !== null) {
       errors.push(`mv: cannot stat '${src.rawPath}': ${posixPhrase(srcErr)}`)
+      continue
+    }
+    if (slashedLink) {
+      const probe = target.rawPath.endsWith('/') ? following : stat
+      const { exists, isDir } = await destKind(probe, target)
+      if (exists && !isDir) {
+        errors.push(typeMismatchError('mv', src, target, true))
+      } else if (
+        isDir &&
+        followedTarget(src, copies.links.resolve) === followedTarget(target, copies.links.resolve)
+      ) {
+        errors.push(sameFileError('mv', src, target))
+      } else {
+        errors.push(moveError(src, target, posixPhrase('ENOTDIR')))
+      }
       continue
     }
     if (target.walkError !== null && target.rawPath === '') {

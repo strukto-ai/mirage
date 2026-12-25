@@ -1111,6 +1111,20 @@ describe('ln operand grammar and backups', () => {
     await ws.close()
   })
 
+  it('checks loops only on the walk through the target', async () => {
+    const ws = buildWorkspace()
+    try {
+      const result = await ws.shell(
+        'cd /data && mkdir -p sub/a sub/dir && ln -s sub/a linked && ' +
+          'ln -s dir dir && ln -sS .bak --tar=linked/../dir -- -src && ' +
+          'readlink sub/dir/-src',
+      )
+      expect([result.exitCode, dec(result.stdout)]).toEqual([0, '-src\n'])
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('a single operand links into the cwd', async () => {
     const ws = buildWorkspace()
     await seedLn(ws)
@@ -1124,6 +1138,11 @@ describe('ln operand grammar and backups', () => {
   })
 
   it.each([
+    ['ln -st/data/d --target-directory /data/e', 'ln: multiple target directories specified\n'],
+    [
+      'ln -st /data/nodir -t /data/d',
+      "ln: failed to access '/data/nodir': No such file or directory\n",
+    ],
     [
       'ln -s -t /data/nodir /data/a.txt',
       "ln: failed to access '/data/nodir': No such file or directory\n",
