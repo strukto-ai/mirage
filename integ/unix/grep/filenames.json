@@ -1,0 +1,27 @@
+{
+  "targets": ["ram", "disk", "redis", "opfs"],
+  "cases": [
+    {
+      "id": "grep_context_with_colons_in_name_and_text",
+      "seq": 14101703,
+      "command": "printf 'failed\\nsrc/main.rs:42: panic\\nend\\n' > /data/grep-prefix:12:build.log && grep -nH -A2 failed /data/grep-prefix:12:build.log | head -n 2 && rm /data/grep-prefix:12:build.log",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/grep-prefix:12:build.log:1:failed\n/data/grep-prefix:12:build.log-2-src/main.rs:42: panic\n",
+        "stderr": ""
+      },
+      "flags": ["n", "H", "A"]
+    },
+    {
+      "id": "grep_recursive_numeric_filename_and_byte_offset",
+      "seq": 14101704,
+      "command": "mkdir /data/grep-prefix && printf 'hit\\n' > /data/grep-prefix/part:7 && printf 'hit\\nlog\\nhit\\n' > /data/grep-prefix/part:8 && grep -rnHb hit /data/grep-prefix | sort && rm /data/grep-prefix/part:7 /data/grep-prefix/part:8 && rmdir /data/grep-prefix",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/grep-prefix/part:7:1:0:hit\n/data/grep-prefix/part:8:1:0:hit\n/data/grep-prefix/part:8:3:8:hit\n",
+        "stderr": ""
+      },
+      "flags": ["r", "n", "H", "b"]
+    }
+  ]
+}

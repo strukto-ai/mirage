@@ -1,0 +1,27 @@
+{
+  "targets": ["ram", "disk", "redis", "opfs"],
+  "cases": [
+    {
+      "id": "rg_context_with_colons_in_name_and_text",
+      "seq": 14102402,
+      "command": "printf 'failed\\nsrc/main.rs:42: panic\\nend\\n' > /data/rg-prefix:12:build.log && rg -nH -A2 failed /data/rg-prefix:12:build.log | head -n 2 && rm /data/rg-prefix:12:build.log",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/rg-prefix:12:build.log:1:failed\n/data/rg-prefix:12:build.log-2-src/main.rs:42: panic\n",
+        "stderr": ""
+      },
+      "flags": ["n", "H", "A"]
+    },
+    {
+      "id": "rg_recursive_numeric_filename_and_byte_offset",
+      "seq": 14102403,
+      "command": "mkdir /data/rg-prefix && printf 'hit\\n' > /data/rg-prefix/part:7 && printf 'hit\\nlog\\nhit\\n' > /data/rg-prefix/part:8 && rg -nHb hit /data/rg-prefix | sort && rm /data/rg-prefix/part:7 /data/rg-prefix/part:8 && rmdir /data/rg-prefix",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/rg-prefix/part:7:1:0:hit\n/data/rg-prefix/part:8:1:0:hit\n/data/rg-prefix/part:8:3:8:hit\n",
+        "stderr": ""
+      },
+      "flags": ["n", "H", "b"]
+    }
+  ]
+}
