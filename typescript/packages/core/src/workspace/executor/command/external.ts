@@ -19,6 +19,7 @@ import { CommandTimeoutError } from '../../../errors/types.ts'
 import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import { hasAborted } from '../../../utils/abort.ts'
 import { runOutput } from '../../../commands/builtin/general/interpreter.ts'
+import { PipeClosed } from '../../../io/errors.ts'
 import type { ByteSource, IOResult } from '../../../io/types.ts'
 import { bindCaller, currentCaller } from '../../../context/session_context.ts'
 import type { ProcessTraits } from '../../../execution/process/types.ts'
@@ -183,6 +184,7 @@ export async function executeProgram(
   } catch (error) {
     if (
       error instanceof CommandTimeoutError ||
+      error instanceof PipeClosed ||
       error instanceof SyncModeNotImplementedError ||
       (error instanceof Error && error.name === 'AbortError') ||
       hasAborted(ctx.signal)

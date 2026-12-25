@@ -26,6 +26,7 @@ from mirage.commands.builtin.general.interpreter import (
     runtime_version,
 )
 from mirage.commands.config import Context
+from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import IOResult, materialize
@@ -33,7 +34,9 @@ from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.types import CommandRuntime, Program, RunResult
 from mirage.shell.console import Channel, JobConsole, Outside, StreamOwner
 from mirage.shell.descriptors import Inherited
-from mirage.types import PathSpec
+from mirage.types import MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 
 
 class EchoRuntime(LanguageRuntime):
@@ -201,6 +204,18 @@ async def test_run_output_keeps_the_stderr_a_stopped_run_had_written():
 
 
 @pytest.mark.asyncio
+async def test_run_output_answers_for_a_run_its_refused_write_ended():
+    async def run(output, errors):
+        while True:
+            await output(b"y\n" * CHUNK_SIZE)
+
+    stdout, io = run_output(run, broken=(b"tool: Broken pipe\n", 1))
+    await anext(stdout)
+    await stdout.aclose()
+    assert (io.exit_code, io.stderr) == (1, b"tool: Broken pipe\n")
+
+
+@pytest.mark.asyncio
 async def test_run_output_writes_stderr_after_the_stdout_before_it():
     seen: list[tuple[str, bytes]] = []
 
@@ -334,3 +349,138 @@ async def test_run_interpreter_settles_the_runtime_once_the_run_ends():
     assert said == []
     assert await materialize(out) == b"x"
     assert said == ["ran", "settled"]
+
+
+READER_GONE = [
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        '- PIPE; xargs echo <<< 1; echo "st=$?" >&2; } | true',
+        "",
+        "xargs: echo: terminated by signal 13\nst=125\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        "- PIPE; xargs -n1 nohup echo <<< '1 2'; echo \"st=$?\" >&2; } | true",
+        "",
+        "xargs: nohup: terminated by signal 13\nst=125\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        "- PIPE; nohup xargs -n1 echo <<< '1 2'; echo \"st=$?\" >&2; } | true",
+        "",
+        "xargs: echo: terminated by signal 13\nst=125\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        '- PIPE; nohup echo x; echo "st=$?" >&2; } | true',
+        "",
+        "st=141\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        '- PIPE; stdbuf -oL echo x; echo "st=$?" >&2; } | true',
+        "",
+        "st=141\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        '- PIPE; timeout 5 echo x; echo "st=$?" >&2; } | true',
+        "",
+        "st=141\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        '- PIPE; find . -maxdepth 0 -exec echo x \\; ; echo "st=$?" >&2; } '
+        "| true",
+        "",
+        "find: 'echo' terminated by signal 13\nst=0\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        '- PIPE; find . -maxdepth 0 -exec echo x {} +; echo "st=$?" >&2; } '
+        "| true",
+        "",
+        "find: 'echo' terminated by signal 13\nst=1\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        "- PIPE; find . -maxdepth 0 -print -exec sh -c 'echo no >&2' \\; ; "
+        'echo "st=$?" >&2; } | true',
+        "",
+        "st=141\n",
+        0,
+    ),
+    (
+        "{ { trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; "
+        "trap - PIPE; find . -maxdepth 0 -exec sh -c 'echo out; echo copy "
+        '>&3\' \\; ; echo "st=$?" >&2; } | true; } 3>&1',
+        "",
+        "find: 'sh' terminated by signal 13\nst=0\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        "- PIPE; trap '' PIPE; nohup echo x; echo \"st=$?\" >&2; } | true",
+        "",
+        "echo: write error: Broken pipe\nst=1\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        "- PIPE; trap '' PIPE; nice echo x; echo \"st=$?\" >&2; } | true",
+        "",
+        "echo: write error: Broken pipe\nst=1\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        '- PIPE; { xargs echo <<< 1; } 2>&1; echo "st=$?" >&2; } | true',
+        "",
+        "st=141\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        '- PIPE; xargs echo <<< 1 > f; echo "st=$?" >&2; cat f >&2; } | true',
+        "",
+        "st=0\n1\n",
+        0,
+    ),
+    (
+        "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; trap "
+        '- PIPE; v=$(xargs echo <<< 1); echo "st=$? $v" >&2; } | true',
+        "",
+        "st=0 1\n",
+        0,
+    ),
+]
+
+
+# What xargs, find -exec or a wrapper runs is refused its first write once
+# the pipe's reader has left, as a command writing there itself is.
+# Outputs from bash 5.2 (debian:stable-slim).
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), READER_GONE)
+async def test_a_relayed_command_meets_the_closed_pipe_itself(
+    line, stdout, stderr, status
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        async with asyncio.timeout(10):
+            io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

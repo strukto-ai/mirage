@@ -79,6 +79,14 @@ export class JobConsole {
   }
 
   /**
+   * Whether the reader of what a writer puts on `channel` has left, however
+   * many commands hand it on (`xargs`, `nohup`). Mirrors Python's unread.
+   */
+  unread(channel: Channel): boolean {
+    return this.pipeFor(channel)?.closedReader === true
+  }
+
+  /**
    * The pipe that reads what this console takes on `channel`, which a writer
    * drains to keep pace with its reader; null when no pipe reads it.
    */

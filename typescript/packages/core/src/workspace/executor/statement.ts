@@ -483,6 +483,10 @@ export class StatementRecorder extends Recorder {
     return this.moved(channel) === null ? (this.sink?.pipeFor(channel) ?? null) : null
   }
 
+  override unread(channel: Channel): boolean {
+    return this.moved(channel) === null && this.sink?.unread(channel) === true
+  }
+
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
     const moved = this.moved(channel)
     if (moved === null) await this.settle(channel, data)

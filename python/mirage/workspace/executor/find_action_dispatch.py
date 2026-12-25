@@ -1203,9 +1203,11 @@ async def _apply_find_actions(
     # Once the reader leaves, a find that runs commands goes on as GNU's
     # does (``output``): each later run writes into the closed pipe, and
     # find's own next flush ends it (``died``), before a run, as its
-    # output fills or at its end, as GNU's buffered stdout does.
+    # output fills or at its end, as GNU's buffered stdout does. So does
+    # a first flush nobody reads any more (``refused``).
     left = False
     died = False
+    refused = False
     closing: asyncio.Task[None] | None = None
 
     def route(file: str | None) -> Channel | list[bytes]:
@@ -1238,7 +1240,7 @@ async def _apply_find_actions(
         errors.clear()
 
     async def flushed() -> AsyncGenerator[bytes, None]:
-        nonlocal size
+        nonlocal size, refused
         size = 0
         # An entry leaves ``held`` only once delivered, so the stderr
         # queued behind a write find dies of still reaches it
@@ -1246,7 +1248,11 @@ async def _apply_find_actions(
         while held:
             channel, parts = held.pop(0)
             if channel is not Channel.STDERR:
+                refused = caller.enclosing is not None and (
+                    caller.enclosing.unread(Channel.STDOUT)
+                )
                 yield b"".join(parts)
+                refused = False
             elif sink is not None and expr.execs:
                 await sink.emit(Channel.STDERR, b"".join(parts))
             else:
@@ -1553,6 +1559,9 @@ async def _apply_find_actions(
                         if not expr.execs:
                             raise
                         left = True
+                        if refused:
+                            died = True
+                            break
         finally:
             await close()
 

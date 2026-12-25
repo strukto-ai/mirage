@@ -26,6 +26,10 @@ export class BytePipe {
   drainsToEof = false
   /** Space left while accounting for writes after reader exit, otherwise null. */
   runOnRoom: number | null = null
+  // Whether nobody reads any more what the reader hands on, for a pipe that
+  // relays a command's output: its writer is refused then, as one writing
+  // there itself is.
+  unread: (() => boolean) | null = null
 
   /** Stop a copy that cannot fit after its reader has left. Mirrors Python's check_remaining. */
   checkRemaining(remaining: number): void {
@@ -70,6 +74,7 @@ export class BytePipe {
   }
 
   get closedReader(): boolean {
+    if (!this.readerClosed && this.unread?.() === true) this.closeReader()
     return this.readerClosed
   }
 
@@ -135,6 +140,7 @@ export class BytePipe {
     if (held !== null) await held
     for (let start = 0; start < data.byteLength; start += CHUNK_SIZE) {
       signal?.throwIfAborted()
+      if (this.closedReader) throw new PipeClosed(start)
       const length = Math.min(CHUNK_SIZE, data.byteLength - start)
       while (this.bytes + length > this.capacity && !this.readerClosed && !this.ended)
         await this.changed(signal)

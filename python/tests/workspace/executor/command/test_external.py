@@ -826,6 +826,19 @@ async def test_a_program_its_reader_stopped_exits_141():
         assert await result.stdout_str() == "y\n141 0\n"
 
 
+# So does one that left before the program wrote anything.
+@pytest.mark.asyncio
+async def test_a_program_nobody_reads_any_more_exits_141():
+    async with workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[EndlessProbe()]
+    ) as ws:
+        result = await ws.shell(
+            "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; "
+            "trap - PIPE; endless-tool; echo st=$? >&2; } | true"
+        )
+        assert await result.stderr_str() == "st=141\n"
+
+
 # An output cap stops the program the same way, and the command's record,
 # which post_execute policies read, keeps the status it settled with.
 @pytest.mark.asyncio

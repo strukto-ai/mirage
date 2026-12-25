@@ -948,9 +948,11 @@ export async function applyFindActions(
   // Once the reader leaves, a find that runs commands goes on as GNU's does
   // (`output`): each later run writes into the closed pipe, and find's own
   // next flush ends it (`died`), before a run, as its output fills or at its
-  // end, as GNU's buffered stdout does.
+  // end, as GNU's buffered stdout does. So does a first flush nobody reads any
+  // more (`refused`).
   let left = false
   let died = false
+  let refused = false
   let closing: Promise<void> | undefined
   const route = (file: string | null | undefined): Channel | Uint8Array[] => {
     if (file === null || file === undefined) return Channel.STDOUT
@@ -982,8 +984,11 @@ export async function applyFindActions(
     // -fprintf files first.
     for (let entry = held.shift(); entry !== undefined; entry = held.shift()) {
       const [channel, parts] = entry
-      if (channel !== Channel.STDERR) yield concat(parts)
-      else if (options.sink !== undefined && hasExec)
+      if (channel !== Channel.STDERR) {
+        refused = caller.enclosing?.unread(Channel.STDOUT) === true
+        yield concat(parts)
+        refused = false
+      } else if (options.sink !== undefined && hasExec)
         await options.sink.emit(Channel.STDERR, concat(parts))
       else io.addStderr(concat(parts))
     }
@@ -1263,8 +1268,7 @@ export async function applyFindActions(
           // The reader left: the walk goes on, and find's own next flush
           // meets the pipe it left.
           left = true
-          const next = await rows.next()
-          died = next.done !== true
+          died = refused || (await rows.next()).done !== true
         }
       } finally {
         // The result settles even when the walk the reader left fails.

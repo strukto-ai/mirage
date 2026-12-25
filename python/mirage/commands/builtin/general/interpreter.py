@@ -54,6 +54,10 @@ from mirage.types import PathSpec, Producer
 
 logger = logging.getLogger(__name__)
 
+# How long a run whose write was refused has to end by itself, as a
+# program SIGPIPE kills does, before it is stopped.
+REFUSED_SECONDS = 0.05
+
 
 def run_output(
     run: Callable[[OutputFn, OutputFn], Awaitable[RunResult]],
@@ -62,6 +66,7 @@ def run_output(
     stdin: ByteSource | None = None,
     broken: tuple[bytes, int] | None = None,
     stops: bool = True,
+    onward: JobConsole | None = None,
 ) -> CommandOutput:
     """A runtime run as a command's output, handed over as it runs.
 
@@ -98,9 +103,15 @@ def run_output(
             for a run that answers the closed pipe itself and ends on
             its own (a find whose commands are the ones a write kills),
             whose status it keeps.
+        onward (JobConsole | None): where the output goes on, whose
+            reader's leaving refuses the run's next write at once, as
+            the closed pipe itself would; None for a program only its
+            stop ends.
     """
     pipe = BytePipe()
     caller = current_caller()
+    if onward is not None:
+        pipe.unread = partial(onward.unread, Channel.STDOUT)
     io = IOResult(producer=producer)
     io.output = state = OutputState()
     task: asyncio.Task[None] | None = None
@@ -150,24 +161,32 @@ def run_output(
     async def finalize() -> None:
         pipe.close_reader()
         if task is not None:
+            if refused:
+                await asyncio.wait({task}, timeout=REFUSED_SECONDS)
             if stops and not task.done() and not settled:
                 task.cancel()
+            stopped = unsaid = False
             try:
                 await task
+            except PipeClosed:
+                # The write it was refused ended it, with nothing said.
+                stopped = unsaid = True
             except asyncio.CancelledError:
                 current = asyncio.current_task()
                 if current is not None and current.cancelling():
                     raise
+                stopped, unsaid = True, not refused
+            except Exception as exc:
+                logger.debug("runtime output ended: %s", exc)
+            if stopped:
                 said, io.exit_code = broken or (b"", SIGPIPE_STATUS)
-                if said and not refused:
+                if said and unsaid:
                     try:
                         await (errors or keep)(said)
                     except PipeClosed:
                         # Its stderr is the closed pipe too: the message
                         # is lost, as the program's is.
                         logger.debug("runtime output: its stderr is closed")
-            except Exception as exc:
-                logger.debug("runtime output ended: %s", exc)
         if kept:
             io.stderr = await materialize(io.stderr) + b"".join(kept)
         await close_quietly(stdin)
@@ -201,6 +220,7 @@ class Relay(JobConsole):
         errors (OutputFn): takes stderr.
         outside (Outside | None): the streams the line was handed from
             around the command, and where they go on.
+        onward (JobConsole | None): where the stdout ends up.
     """
 
     def __init__(
@@ -208,11 +228,20 @@ class Relay(JobConsole):
         output: OutputFn,
         errors: OutputFn,
         outside: Outside | None = None,
+        onward: JobConsole | None = None,
     ) -> None:
         super().__init__()
         self._output = output
         self._errors = errors
         self.outside = outside
+        self._onward = onward
+
+    def unread(self, channel: Channel) -> bool:
+        return (
+            channel == Channel.STDOUT
+            and self._onward is not None
+            and self._onward.unread(channel)
+        )
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         if channel != Channel.STDOUT:
@@ -257,8 +286,10 @@ def line_output(
             around the command, and where they go on.
     """
 
+    onward = current_caller().enclosing
+
     async def program(output: OutputFn, errors: OutputFn) -> RunResult:
-        ran = await run(Relay(output, errors, outside))
+        ran = await run(Relay(output, errors, outside, onward))
         if ran.stdout:
             async with aclosing(chunks(ran.stdout)) as returned:
                 async for chunk in returned:
@@ -274,6 +305,7 @@ def line_output(
         errors=None if sink is None else partial(sink.emit, Channel.STDERR),
         broken=broken,
         stops=stops,
+        onward=onward,
     )
 
 

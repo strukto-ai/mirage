@@ -609,6 +609,13 @@ class StatementRecorder(Recorder):
             return None
         return self.sink.pipe_for(channel)
 
+    def unread(self, channel: Channel) -> bool:
+        return (
+            self.sink is not None
+            and self.moved(channel) is None
+            and self.sink.unread(channel)
+        )
+
     async def emit(self, channel: Channel, data: bytes) -> None:
         moved = self.moved(channel)
         if moved is None:

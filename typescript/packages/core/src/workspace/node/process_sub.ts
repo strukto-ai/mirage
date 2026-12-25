@@ -52,6 +52,12 @@ class SubstitutionConsole extends JobConsole {
       : this.target.pipeFor(channel)
   }
 
+  override unread(channel: Channel): boolean {
+    return channel === Channel.STDOUT && this.endpoint.readable
+      ? this.endpoint.pipe.closedReader
+      : this.target.unread(channel)
+  }
+
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
     if (this.abort.signal.aborted) return
     if (channel === Channel.STDOUT && this.endpoint.readable) {

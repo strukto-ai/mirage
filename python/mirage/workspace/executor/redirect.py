@@ -318,28 +318,45 @@ class PipeRecorder(Recorder):
             if self.files.holds(file)
         }
 
-    def pipe_for(self, channel: Channel) -> BytePipe | None:
-        """The pipe reading what the level writes on ``channel`` when the
-        write goes through to the sink's own channel untouched
-        (``forward``), which a writer drains to keep pace with its reader
-        as it does with no redirect at all (``cmd 2>/dev/null | head``);
-        None for a channel that goes into a file, a copied stream or the
-        level's own record, or where an ``exec`` moved it.
+    def _through(self, channel: Channel) -> Channel | None:
+        """The sink's own channel a write on ``channel`` goes through to
+        untouched (``forward``); None for a channel that goes into a file,
+        a copied stream or the level's own record, or where an ``exec``
+        moved it.
 
         Args:
             channel (Channel): the stream written.
         """
         to = self.forward.get(channel)
-        if (
-            self.sink is None
-            or self._moved(channel)
+        return (
+            None
+            if self._moved(channel)
             or not isinstance(to, Channel)
             or channel in self.bound
             or channel in self.claimed
             or channel in self.streams
-        ):
+            else to
+        )
+
+    def pipe_for(self, channel: Channel) -> BytePipe | None:
+        """The pipe reading what the level writes on ``channel`` when it
+        goes ``_through``, which a writer drains to keep pace with its
+        reader as it does with no redirect at all (``cmd 2>/dev/null |
+        head``).
+
+        Args:
+            channel (Channel): the stream written.
+        """
+        to = self._through(channel)
+        if self.sink is None or to is None:
             return None
         return self.sink.pipe_for(to)
+
+    def unread(self, channel: Channel) -> bool:
+        to = self._through(channel)
+        return (
+            self.sink is not None and to is not None and self.sink.unread(to)
+        )
 
     def _moved(self, channel: Channel) -> bool:
         fd = OUTPUT_FDS[channel]

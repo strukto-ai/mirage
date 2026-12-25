@@ -862,6 +862,23 @@ it('exits 141 when its reader stopped it', async () => {
   }
 })
 
+// So does one that left before the program wrote anything.
+it('exits 141 when nobody reads it any more', async () => {
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { machines: [new EndlessProbe()], mode: MountMode.EXEC },
+  )
+  try {
+    const io = await ws.shell(
+      "{ trap '' PIPE; while echo; do sleep .01; done 2> /dev/null; " +
+        'trap - PIPE; endless-tool; echo st=$? >&2; } | true',
+    )
+    expect(new TextDecoder().decode(await materialize(io.stderr))).toBe('st=141\n')
+  } finally {
+    await ws.close()
+  }
+})
+
 // An output cap stops the program the same way, and the command's record,
 // which postExecute policies read, keeps the status it settled with.
 it('records a program its cap stopped as 141', async () => {

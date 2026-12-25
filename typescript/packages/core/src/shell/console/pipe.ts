@@ -60,7 +60,6 @@ export function markPipeReaderDraining(stdin: ByteSource | null): (() => void) |
  */
 export class PipeConsole extends JobConsole {
   private readonly pipe: BytePipe
-  private readonly shellFd: JobConsole | undefined
   private muted = false
   private held = 0
 
@@ -75,7 +74,7 @@ export class PipeConsole extends JobConsole {
     super()
     this.outside = outside
     this.pipe = new BytePipe(bufferBytes, false, gate, true)
-    this.shellFd = ordered ? errors : undefined
+    if (ordered && errors !== undefined) this.pipe.unread = () => errors.unread(Channel.STDOUT)
   }
 
   override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
@@ -104,11 +103,6 @@ export class PipeConsole extends JobConsole {
       }
       await super.emit(channel, data)
     } else if (!this.muted) {
-      if (
-        channel === Channel.STDOUT &&
-        this.shellFd?.pipeFor(Channel.STDOUT)?.closedReader === true
-      )
-        this.pipe.closeReader()
       await this.pipe.write(data).catch((error: unknown) => {
         if (!this.muted) throw error
         logger.debug?.(`console pipe: a muted write is dropped: ${String(error)}`)

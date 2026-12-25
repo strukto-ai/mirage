@@ -97,6 +97,10 @@ export class Terminal extends JobConsole {
     return this.reader?.pipeFor(channel) ?? null
   }
 
+  override unread(channel: Channel): boolean {
+    return this.reader?.unread(channel) === true
+  }
+
   /** Take what the line wrote. */
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
     await this.put(channel, data, false)

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import AsyncIterator, Awaitable, Callable
+from functools import partial
 from types import AsyncGeneratorType
 from weakref import WeakKeyDictionary
 
@@ -110,18 +111,12 @@ class PipeConsole(JobConsole):
         self._pipe = BytePipe(buffer_bytes, gate, shell=True)
         self._errors = errors
         self._ordered = ordered
-        self._shell_fd = errors if ordered else None
+        if ordered and errors is not None:
+            self._pipe.unread = partial(errors.unread, Channel.STDOUT)
         self._held = 0
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         if channel == Channel.STDOUT or self._pipe_stderr:
-            fd = (
-                self._shell_fd.pipe_for(Channel.STDOUT)
-                if self._shell_fd is not None and channel == Channel.STDOUT
-                else None
-            )
-            if fd is not None and fd.closed_reader:
-                self._pipe.close_reader()
             await self._pipe.write(data)
             return
         if (

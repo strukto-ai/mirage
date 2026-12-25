@@ -2245,6 +2245,36 @@
       }
     },
     {
+      "id": "relayed_commands_meet_the_closed_pipe",
+      "seq": 1380051,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "{ trap '' PIPE; while echo; do sleep 0.02; done 2> /dev/null; trap - PIPE; for c in 'xargs echo' 'nohup echo x' 'stdbuf -oL echo x' 'timeout 5 echo x' 'xargs nohup echo' 'nohup xargs echo'; do $c <<< 1; echo \"st=$?\" >&2; done; find /data -maxdepth 0 -exec echo x \\; ; echo \"st=$?\" >&2; find /data -maxdepth 0 -exec echo x {} +; echo \"st=$?\" >&2; } | true",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": "xargs: echo: terminated by signal 13\nst=125\nst=141\nst=141\nst=141\nxargs: nohup: terminated by signal 13\nst=125\nxargs: echo: terminated by signal 13\nst=125\nfind: 'echo' terminated by signal 13\nst=0\nfind: 'echo' terminated by signal 13\nst=1\n"
+      }
+    },
+    {
       "id": "a_group_stderr_reaches_its_file_as_it_is_written",
       "seq": 1380052,
       "targets": [

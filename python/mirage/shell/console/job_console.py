@@ -98,6 +98,16 @@ class JobConsole:
             exec_stderr,
         )
 
+    def unread(self, channel: Channel) -> bool:
+        """Whether the reader of what a writer puts on ``channel`` has
+        left, however many commands hand it on (``xargs``, ``nohup``).
+
+        Args:
+            channel (Channel): the stream written.
+        """
+        pipe = self.pipe_for(channel)
+        return pipe is not None and pipe.closed_reader
+
     def pipe_for(self, channel: Channel) -> BytePipe | None:
         """The pipe that reads what this console takes on ``channel``,
         which a writer drains to keep pace with its reader; None when no

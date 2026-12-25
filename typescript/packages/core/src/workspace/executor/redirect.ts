@@ -248,27 +248,36 @@ export class PipeRecorder extends Recorder {
   }
 
   /**
-   * The pipe reading what the level writes on `channel` when the write goes
-   * through to the sink's own channel untouched (`forward`), which a writer
-   * drains to keep pace with its reader as it does with no redirect at all
-   * (`cmd 2>/dev/null | head`); null for a channel that goes into a file, a
-   * copied stream or the level's own record, or where an `exec` moved it.
-   * Mirrors Python's pipe_for.
+   * The sink's own channel a write on `channel` goes through to untouched
+   * (`forward`); null for a channel that goes into a file, a copied stream or
+   * the level's own record, or where an `exec` moved it. Mirrors Python's
+   * _through.
    */
-  override pipeFor(channel: Channel): BytePipe | null {
+  private through(channel: Channel): Channel | null {
     const to = this.forward.get(channel)
-    if (
-      this.sink === null ||
-      this.moved(channel) ||
+    return this.moved(channel) ||
       to === undefined ||
       to instanceof Inherited ||
       this.bound.has(channel) ||
       this.claimed.has(channel) ||
       this.streams.has(channel)
-    ) {
-      return null
-    }
-    return this.sink.pipeFor(to)
+      ? null
+      : to
+  }
+
+  /**
+   * The pipe reading what the level writes on `channel` when it goes `through`,
+   * which a writer drains to keep pace with its reader as it does with no
+   * redirect at all (`cmd 2>/dev/null | head`). Mirrors Python's pipe_for.
+   */
+  override pipeFor(channel: Channel): BytePipe | null {
+    const to = this.through(channel)
+    return to === null ? null : (this.sink?.pipeFor(to) ?? null)
+  }
+
+  override unread(channel: Channel): boolean {
+    const to = this.through(channel)
+    return to !== null && this.sink?.unread(to) === true
   }
 
   private moved(channel: Channel): boolean {

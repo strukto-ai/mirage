@@ -82,6 +82,9 @@ class Terminal(JobConsole):
             self.reader.pipe_for(channel) if self.reader is not None else None
         )
 
+    def unread(self, channel: Channel) -> bool:
+        return self.reader is not None and self.reader.unread(channel)
+
     async def emit(self, channel: Channel, data: bytes) -> None:
         """Take what the line wrote.
 

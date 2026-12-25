@@ -23,6 +23,7 @@ from mirage.errors.types import CommandTimeoutError
 from mirage.execution.process.types import ProcessTraits
 from mirage.execution.types import MachineName
 from mirage.io import IOResult
+from mirage.io.errors import PipeClosed
 from mirage.io.types import ByteSource
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.base import Runtime
@@ -221,6 +222,7 @@ async def execute_program(
     except (
         CommandTimeoutError,
         MirageAbortError,
+        PipeClosed,
         SyncModeNotImplementedError,
     ):
         raise

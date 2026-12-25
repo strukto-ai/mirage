@@ -61,6 +61,11 @@ class SubstitutionConsole(JobConsole):
             return self.endpoint.pipe
         return self.target.pipe_for(channel)
 
+    def unread(self, channel: Channel) -> bool:
+        if channel == Channel.STDOUT and self.endpoint.readable:
+            return self.endpoint.pipe.closed_reader
+        return self.target.unread(channel)
+
     async def emit(self, channel: Channel, data: bytes) -> None:
         if channel == Channel.STDOUT and self.endpoint.readable:
             await self.endpoint.pipe.write(data)
