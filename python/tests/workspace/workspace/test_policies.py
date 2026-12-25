@@ -1520,6 +1520,27 @@ async def test_post_command_hears_the_errors_a_reader_took_from_printf():
         await ws.close()
 
 
+class NoGrepShown(Policy):
+    async def post_command(self, ctx: CommandResultContext) -> Action | None:
+        return Deny("not today") if ctx.command == "grep" else None
+
+
+@pytest.mark.asyncio
+async def test_a_post_command_refusal_follows_what_the_command_said():
+    ws = Workspace({"/data/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data && echo hit > x")
+        ws.policies.add(NoGrepShown())
+        out = await ws.shell("grep hit x none 2>&1")
+        assert (out.exit_code, out.stderr or b"") == (126, b"")
+        assert out.stdout == (
+            b"x:hit\ngrep: none: No such file or directory\n"
+            b"grep: Permission denied\n"
+        )
+    finally:
+        await ws.close()
+
+
 class NoVaultShown(Policy):
     async def post_command(self, ctx: CommandResultContext) -> Action | None:
         if any(r["path"].startswith("/data/vault/") for r in ctx.records):

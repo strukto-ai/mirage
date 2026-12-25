@@ -98,11 +98,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "grep -c -u o /data/a.txt /data2/xm.txt",
+      "command": "grep -c -u o /data/a.txt /data2/xm.txt; grep -u cross /data/a.txt /data2/xm.txt; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "/data/a.txt:3\n/data2/xm.txt:1\n",
-        "stderr": "grep: warning: --unix-byte-offsets (-u) is obsolete\n"
+        "stdout": "/data/a.txt:3\n/data2/xm.txt:1\n/data2/xm.txt:cross\nrc=0\n",
+        "stderr": "grep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: warning: --unix-byte-offsets (-u) is obsolete\n"
       }
     },
     {

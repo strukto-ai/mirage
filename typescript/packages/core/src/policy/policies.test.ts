@@ -1398,6 +1398,27 @@ describe('postCommand', () => {
     }
   })
 
+  class NoGrepShown implements Policy {
+    postCommand(ctx: CommandResultContext): Action | null {
+      return ctx.command === 'grep' ? { kind: 'deny', reason: 'not today' } : null
+    }
+  }
+
+  it('postCommand refuses after what the command said', async () => {
+    const ws = executableWorkspace()
+    try {
+      await ws.shell('cd /data && echo hit > x')
+      ws.policies.add(new NoGrepShown())
+      const out = await ws.shell('grep hit x none 2>&1')
+      expect([out.exitCode, out.stderrText]).toEqual([126, ''])
+      expect(out.stdoutText).toBe(
+        'x:hit\ngrep: none: No such file or directory\ngrep: Permission denied\n',
+      )
+    } finally {
+      await ws.close()
+    }
+  })
+
   class NoVaultShown implements Policy {
     postCommand(ctx: CommandResultContext): Action | null {
       const vault = ctx.records.some(

@@ -34,6 +34,7 @@ import { encodeText } from '../../shell/bytes.ts'
 import { concat } from '../../utils/bytes.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import { Channel, JobConsole, JobOutput, type OwnedStream, Tee } from '../../shell/console/index.ts'
+import { interleaved } from '../../shell/console/utils.ts'
 import {
   FD_BOTH,
   FD_CLOSE,
@@ -75,7 +76,6 @@ import {
   failedRead,
   forks,
   nestedShell,
-  interleaved,
   recordStatus,
   reportedCommand,
   statementStdin,

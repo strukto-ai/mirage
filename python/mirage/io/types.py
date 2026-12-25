@@ -602,6 +602,17 @@ class IOResult:
             self._stderr = None
         self._said = (piece, self._said)
 
+    async def append_stderr(self, piece: bytes) -> None:
+        """``add_stderr`` for a result whose stderr may still be a stream,
+        which is read first.
+
+        Args:
+            piece (bytes): what the command says.
+        """
+        if self.stderr_pieces is None:
+            await self.materialize_stderr()
+        self.add_stderr(piece)
+
     async def merge(self, other: "IOResult") -> "IOResult":
         # Fully consume stderr from both sides so it's never lost; what
         # the left side said is linked on, not copied.

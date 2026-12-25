@@ -583,10 +583,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "rg 1 /data/nosuch /data/b.txt; echo rc=$?; rg -j1 1 /data/nosuch /data/b.txt; echo rc=$?; rg 1 /data/nosuch /data/nope; echo rc=$?; rg --sort path 1 /data/nosuch /data/b.txt; echo rc=$?",
+      "command": "rg 1 /data/nosuch /data/b.txt; echo rc=$?; rg -j1 1 /data/nosuch /data/b.txt; echo rc=$?; rg 1 /data/nosuch /data/nope; echo rc=$?; rg --sort path 1 /data/nosuch /data/b.txt; echo rc=$?; rg 1 /data/b.txt /data/nosuch 2>&1; echo rc=$?; rg --files /data/b.txt /data/nosuch /data/nope 2>&1; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "/data/b.txt:1\nrc=2\n/data/b.txt:1\nrc=2\nrc=2\n/data/b.txt:1\nrc=2\n",
+        "stdout": "/data/b.txt:1\nrc=2\n/data/b.txt:1\nrc=2\nrc=2\n/data/b.txt:1\nrc=2\nrg: /data/nosuch: No such file or directory (os error 2)\n/data/b.txt:1\nrc=2\nrg: /data/nosuch: No such file or directory (os error 2)\nrg: /data/nope: No such file or directory (os error 2)\n/data/b.txt\nrc=2\n",
         "stderr": "rg: /data/nosuch: No such file or directory (os error 2)\nrg: /data/nosuch: IO error for operation on /data/nosuch: No such file or directory (os error 2)\nrg: /data/nosuch: No such file or directory (os error 2)\nrg: /data/nope: No such file or directory (os error 2)\nrg: /data/nosuch: IO error for operation on /data/nosuch: No such file or directory (os error 2)\n"
       }
     },

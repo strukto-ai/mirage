@@ -23,9 +23,12 @@ from mirage.io import IOResult
 from mirage.io.errors import PipeClosed
 from mirage.io.types import Rows, materialize
 from mirage.rs.errors import StreamRefusal
+from mirage.shell.console import Channel
+from mirage.shell.console.utils import interleaved
 from mirage.types import HiddenPaths, PathSpec, Producer, Visibility
 from mirage.workspace.executor.command.handler import (
     cli_voice,
+    framed,
     mount_voice,
     run_handler,
 )
@@ -147,6 +150,25 @@ async def test_an_answer_carries_the_producer_and_words_a_deferred_failure(
 @dataclass(frozen=True)
 class _Row:
     path: PathSpec
+
+
+async def test_a_deferred_failure_follows_what_the_command_said():
+    io = IOResult()
+
+    async def output():
+        yield b"one\n"
+        io.add_stderr(b"gh: x: skipped\n")
+        raise RuntimeError("boom")
+
+    pairs = [
+        pair async for pair in interleaved(framed(output(), io, LEAF), io)
+    ]
+    assert pairs == [
+        (Channel.STDOUT, b"one\n"),
+        (Channel.STDERR, b"gh: x: skipped\n"),
+        (Channel.STDERR, b"gh: boom\n"),
+    ]
+    assert (io.exit_code, io.stderr) == (1, None)
 
 
 async def test_rows_outside_a_workspace_lose_what_the_bound_session_hides():

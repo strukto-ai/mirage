@@ -23,8 +23,8 @@
 //
 // A failed read arrives here as 2, GNU's own number for one, and the
 // exit-2 branch carries it through. The `errored` branch below is for a
-// grep operand that reported something on stderr while still exiting 1,
-// which no read failure does.
+// user's own grep command that reported something on stderr while still
+// exiting 1. Mirage's exits 1 only for no match.
 export function combinedExit(
   cmdName: string,
   codes: number[],

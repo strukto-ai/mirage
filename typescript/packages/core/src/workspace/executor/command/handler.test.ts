@@ -19,7 +19,9 @@ import { enoent } from '../../../errors/fs.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import { IOResult, materialize, type ByteSource, type Rows } from '../../../io/types.ts'
 import { PathSpec, type Producer } from '../../../types.ts'
-import { cliVoice, mountVoice, runHandler, type RunHandlerOpts } from './handler.ts'
+import { Channel } from '../../../shell/console/index.ts'
+import { interleaved } from '../../../shell/console/utils.ts'
+import { cliVoice, framed, mountVoice, runHandler, type RunHandlerOpts } from './handler.ts'
 
 const ENC = new TextEncoder()
 const PRODUCER: Producer = { command: 'cat', prefixes: ['/data/'], declared: null }
@@ -58,6 +60,25 @@ class Drops {
     return Promise.resolve()
   }
 }
+
+it('puts a deferred failure after what the command said', async () => {
+  const io = new IOResult()
+  async function* output(): AsyncGenerator<Uint8Array> {
+    await Promise.resolve()
+    yield ENC.encode('one\n')
+    io.addStderr(ENC.encode('gh: x: skipped\n'))
+    throw new Error('boom')
+  }
+  const pairs: [Channel, string][] = []
+  for await (const [channel, data] of interleaved(framed(output(), io, LEAF), io))
+    pairs.push([channel, new TextDecoder().decode(data)])
+  expect(pairs).toEqual([
+    [Channel.STDOUT, 'one\n'],
+    [Channel.STDERR, 'gh: x: skipped\n'],
+    [Channel.STDERR, 'gh: boom\n'],
+  ])
+  expect([io.exitCode, io.stderr]).toEqual([1, null])
+})
 
 describe('runHandler', () => {
   it.each([

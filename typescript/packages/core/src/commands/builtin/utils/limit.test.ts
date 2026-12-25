@@ -15,7 +15,9 @@
 import { describe, expect, it } from 'vitest'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { Limit, OnExceed } from '../../../types.ts'
-import { guardOutput, runWithTimeout, truncateStream } from './limit.ts'
+import { Channel } from '../../../shell/console/index.ts'
+import { interleaved } from '../../../shell/console/utils.ts'
+import { guardIO, guardOutput, runWithTimeout, truncateStream } from './limit.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 
 const ENC = new TextEncoder()
@@ -33,6 +35,32 @@ async function bytesOf(out: Uint8Array | AsyncIterable<Uint8Array> | null): Prom
   if (out === null) return new Uint8Array()
   return materialize(out)
 }
+
+describe('guardIO', () => {
+  it.each(Object.values(OnExceed))(
+    'puts the notice after what the command says as it ends (%s)',
+    async (onExceed) => {
+      const io = new IOResult()
+      async function* source(): AsyncGenerator<Uint8Array> {
+        try {
+          await Promise.resolve()
+          yield TEN
+        } finally {
+          io.addStderr(ENC.encode('grep: x: Permission denied\n'))
+        }
+      }
+      const limit = new Limit({ maxLines: 1, onExceed })
+      const said: string[] = []
+      const guarded = guardIO(source(), io, limit, 'grep') as AsyncIterable<Uint8Array>
+      for await (const [channel, data] of interleaved(guarded, io))
+        if (channel === Channel.STDERR) said.push(DEC.decode(data))
+      expect(said).toEqual([
+        'grep: x: Permission denied\n',
+        expect.stringMatching(/^grep: output truncated/),
+      ])
+    },
+  )
+})
 
 describe('guardOutput', () => {
   it('passes through when limit is null', async () => {

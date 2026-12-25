@@ -1396,7 +1396,7 @@ async def _run_argv(
             if action is None:
                 return
             err, code = render_deny(ctx.command, action)
-            io.stderr = stderr + err
+            io.add_stderr(err)
             node.stderr = node.stderr + err
             io.exit_code = node.exit_code = code
             io.decision = decision_of(action)

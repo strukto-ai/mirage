@@ -96,10 +96,10 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "mkdir -p /data/rgfl/sub; printf 'alpha\\nfoo\\nbar\\nbaz\\nfoo\\nqux\\n' > /data/rgfl/a.txt; printf 'nothing\\n' > /data/rgfl/b.txt; printf 'x1\\nx2\\nx3\\nx4\\nx5\\nx6\\nx7\\nx8\\n' > /data/rgfl/c.txt; rg --ignore-file /data/rgfl/missing foo /data/rgfl/a.txt; echo rc=$?",
+      "command": "mkdir -p /data/rgfl/sub; printf 'alpha\\nfoo\\nbar\\nbaz\\nfoo\\nqux\\n' > /data/rgfl/a.txt; printf 'nothing\\n' > /data/rgfl/b.txt; printf 'x1\\nx2\\nx3\\nx4\\nx5\\nx6\\nx7\\nx8\\n' > /data/rgfl/c.txt; rg --ignore-file /data/rgfl/missing foo /data/rgfl/a.txt; echo rc=$?; rg --ignore-file /data/rgfl/missing foo /data/rgfl/a.txt 2>&1",
       "expect": {
         "exit": 0,
-        "stdout": "foo\nfoo\nrc=0\n",
+        "stdout": "foo\nfoo\nrc=0\nrg: /data/rgfl/missing: No such file or directory (os error 2)\nfoo\nfoo\n",
         "stderr": "rg: /data/rgfl/missing: No such file or directory (os error 2)\n"
       },
       "flags": [

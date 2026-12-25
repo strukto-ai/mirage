@@ -109,6 +109,8 @@ from mirage.io.types import materialize
 from mirage.rs.regex import LineRegex
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import byte_view, encode_text
+from mirage.shell.console import Channel
+from mirage.shell.console.utils import interleaved
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.workspace.files import Files
 from mirage.workspace.planner.walk import WalkBudget
@@ -201,6 +203,44 @@ def _operand_stats(
             yield path
 
     return bounded_map_stream(asked(), stat_of, workers)
+
+
+async def _in_place(
+    output: AsyncGenerator[bytes, None],
+    run: IOResult,
+    noted: bytes,
+    say: Callable[[bytes], None],
+) -> AsyncGenerator[bytes, None]:
+    """One run's output. Each message of the run is said ahead of the output
+    that follows it.
+
+    Args:
+        output (AsyncGenerator[bytes, None]): the run's output, closed with
+            this.
+        run (IOResult): its result.
+        noted (bytes): the diagnostics every run repeats as it starts, which
+            the search says once itself.
+        say (Callable[[bytes], None]): says a message of the search's.
+    """
+
+    def hear(message: bytes) -> None:
+        nonlocal noted
+        say(message.removeprefix(noted))
+        noted = b""
+
+    try:
+        async with (
+            aclosing(output),
+            aclosing(interleaved(output, run)) as pairs,
+        ):
+            async for channel, data in pairs:
+                if channel is Channel.STDERR:
+                    hear(data)
+                else:
+                    yield data
+    finally:
+        if run.stderr is not None:
+            hear(await materialize(run.stderr))
 
 
 async def run_search(
@@ -377,13 +417,14 @@ async def run_search(
 
         async def with_charge(h: Haystack) -> OwnedScope:
             scope = await planned_scope(h)
-            if h.operand_index is None or rg.list_files:
+            if h.operand_index is None:
                 return scope
             return replace(
                 scope,
-                charge_walk_file=budgets[h.operand_index].file_charge(
-                    h.virtual
-                ),
+                walk_root=roots[h.operand_index].virtual,
+                charge_walk_file=None
+                if rg.list_files
+                else budgets[h.operand_index].file_charge(h.virtual),
             )
 
         resolver = (
@@ -534,6 +575,7 @@ async def run_search(
         asked = set(plain) if ahead is not None else set()
         turns = ahead
         mapped = rg is not None and rg.mmap is True
+        missing: set[int] = set()
         try:
             # Standard input among them rules out mapping the rest.
             if (
@@ -541,9 +583,15 @@ async def run_search(
                 and rg is not None
                 and len(plain) == len(paths)
             ):
-                mapped, turns = await maps_ahead(
+                mapped, found, turns = await maps_ahead(
                     rg, len(paths), ahead, lambda row: row
                 )
+                # ripgrep's parallel walker looks its paths up before it
+                # searches any, and names a missing one then.
+                for at, row in enumerate(found):
+                    if isinstance(row, OSError) and runs_parallel(rg):
+                        missing.add(at)
+                        yield OwnedScope(paths[at], error=row)
             for at, path in enumerate(paths):
                 if not walks:
                     yield OwnedScope(path)
@@ -553,6 +601,8 @@ async def run_search(
                     if turns is not None and at in asked
                     else None
                 )
+                if at in missing:
+                    continue
                 budget = (
                     None if rg and rg.list_files else WalkBudget(path, mounts)
                 )
@@ -633,7 +683,8 @@ async def run_search(
         codes: list[int] = []
         limit_codes: list[int] = []
         errored: list[bool] = []
-        said: list[bytes] = []
+        noticed = len(notes)
+        spoken = 0
         totals = Totals()
         printed = False
         grouped = False
@@ -647,11 +698,25 @@ async def run_search(
             codes.append(code)
             limit_codes.append(code if limit_code is None else limit_code)
 
+        def say(message: bytes) -> None:
+            nonlocal spoken
+            if message:
+                spoken += 1
+                io.add_stderr(message)
+
+        def notice() -> None:
+            nonlocal noticed
+            if show_ignore_notes and noticed < len(notes):
+                say(format_records(notes[noticed:]))
+            noticed = len(notes)
+
+        say(noted)
         try:
             async for scope in discovered:
+                notice()
                 if scope.warning is not None:
                     if not silent:
-                        said.append(encode_text(scope.warning))
+                        say(encode_text(scope.warning))
                     continue
                 if scope.error is not None or scope.diagnostic is not None:
                     message = scope.diagnostic
@@ -671,11 +736,9 @@ async def run_search(
                             else fs_error_line(name, scope.path, scope.error)
                         )
                     record(2)
+                    errored.append(not silent)
                     if not silent:
-                        errored.append(True)
-                        said.append(encode_text(message))
-                    else:
-                        errored.append(False)
+                        say(encode_text(message))
                     continue
                 local = (
                     FlagBag(flags) if grep is not None else label_flags(flags)
@@ -717,7 +780,13 @@ async def run_search(
                     charge_walk_read=scope.charge_walk_read,
                     charge_walk_file=scope.charge_walk_file,
                 )
-                pieces = operand_output(name, scope.path, out, run)
+                before = spoken
+                pieces = _in_place(
+                    operand_output(name, scope.path, out, run), run, noted, say
+                )
+                # A match in a binary file opens no group, and grep prints
+                # the separator after it. A user command does not say.
+                groups = run if isinstance(run, GrepResult) else None
                 try:
                     if footed:
                         assert rg is not None
@@ -729,10 +798,6 @@ async def run_search(
                         )
                         data = _cut_footer(data, rg, walked, totals)
                         pieces = byte_chunks(data)
-                    # A match in a binary file opens no group, and grep
-                    # prints the separator after it. A user command does
-                    # not say.
-                    groups = run if isinstance(run, GrepResult) else None
                     first = True
                     async with aclosing(pieces) as output:
                         async for data in output:
@@ -762,8 +827,12 @@ async def run_search(
                     # Recorded even when the reader stops inside this run,
                     # so what it already found is reported.
                     record(run.exit_code, run.limit_exit_code)
+                    # The status of Mirage's own grep says whether it failed,
+                    # whatever it warned of.
                     errored.append(
-                        run.exit_code != 0 and run.stderr is not None
+                        groups is None
+                        and run.exit_code != 0
+                        and spoken > before
                     )
                     # A user command or a refused run does not say.
                     searched = (
@@ -771,13 +840,11 @@ async def run_search(
                         or not isinstance(run, RgResult)
                         or run.searched_files
                     )
-                    if run.stderr is not None:
-                        err = await materialize(run.stderr)
-                        said.append(err.removeprefix(noted) if noted else err)
                     if run.decision is not None:
                         io.decision = run.decision
                 if stops and run.exit_code == 0:
                     break
+            notice()
             if (
                 rg is not None
                 and not rg.list_files
@@ -787,20 +854,16 @@ async def run_search(
             ):
                 record(2)
                 if not rg.no_messages:
-                    said.append(format_records([NOTHING_SEARCHED]))
+                    say(format_records([NOTHING_SEARCHED]))
             if footed:
                 assert rg is not None
                 yield _total_footer(rg, totals, printed, started)
         except IncompatibleSearchGrammar as exc:
             refused = True
-            said.append(encode_text(f"{exc}\n"))
+            say(encode_text(f"{exc}\n"))
         finally:
             await discovered.aclose()
-            prefix = (
-                format_records(notes) if show_ignore_notes and notes else noted
-            )
-            stderr = prefix + b"".join(said)
-            io.stderr = stderr or None
+            notice()
             io.exit_code, io.limit_exit_code = (
                 2 if refused else combined_exit(name, each, errored, quiet)
                 for each in (codes, limit_codes)

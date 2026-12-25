@@ -28,10 +28,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "rg -c o /data/a.txt /data2/xm.txt",
+      "command": "rg -c o /data/a.txt /data2/xm.txt; rg -c o /data/a.txt /data2/xm_nope.txt 2>&1; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "/data/a.txt:3\n/data2/xm.txt:1\n",
+        "stdout": "/data/a.txt:3\n/data2/xm.txt:1\nrg: /data2/xm_nope.txt: No such file or directory (os error 2)\n/data/a.txt:3\nrc=2\n",
         "stderr": ""
       }
     },

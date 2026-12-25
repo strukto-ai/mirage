@@ -21,9 +21,15 @@ from typing import SupportsIndex
 
 import pytest
 
-from mirage.commands.builtin.utils.limit import guard_output, run_with_timeout
+from mirage.commands.builtin.utils.limit import (
+    guard_io,
+    guard_output,
+    run_with_timeout,
+)
 from mirage.errors.types import CommandTimeoutError
-from mirage.io.types import materialize
+from mirage.io.types import IOResult, materialize
+from mirage.shell.console import Channel
+from mirage.shell.console.utils import interleaved
 from mirage.types import Limit, OnExceed
 
 _TEN = b"".join(f"line{i}\n".encode() for i in range(10))
@@ -117,6 +123,25 @@ async def test_streaming_input_truncates_and_stops_early():
     out, err, _ = await guard_output(_stream(_TEN), None, 0, sg)
     assert out == b"line0\nline1\n"
     assert b"truncated" in (await materialize(err))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_exceed", list(OnExceed))
+async def test_the_notice_follows_what_the_command_says_as_it_ends(on_exceed):
+    io = IOResult()
+
+    async def source():
+        try:
+            yield _TEN
+        finally:
+            io.add_stderr(b"grep: x: Permission denied\n")
+
+    limit = Limit(max_lines=1, on_exceed=on_exceed)
+    pairs = interleaved(guard_io(source(), io, limit, "grep"), io)
+    said = [data async for channel, data in pairs if channel is Channel.STDERR]
+    assert said[0] == b"grep: x: Permission denied\n"
+    assert said[1].startswith(b"grep: output truncated")
+    assert len(said) == 2 and not io.stderr
 
 
 @pytest.mark.asyncio

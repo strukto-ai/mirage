@@ -538,18 +538,18 @@ export function mapsFiles(
   )
 }
 
-// mapsFiles for operands still being looked up, and what is found of them to
-// take in turn. The first that is not a file settles it, so nothing waits for
-// the rest, and a store that fails on an operand ends the search there, not
-// ahead of the others. `named` is how many paths the line names, `looks` what
-// is found of each, in order, and `row` the stat in what is found of one.
-// Mirrors Python's maps_ahead.
+// mapsFiles for operands still being looked up, what is found of those up to
+// the first folder, and what is found of them all to take in turn. A folder
+// settles it, so nothing waits for the rest, and a store that fails on an
+// operand ends the search there, not ahead of the others. `named` is how many
+// paths the line names, `looks` what is found of each, in order, and `row` the
+// stat in what is found of one. Mirrors Python's maps_ahead.
 export async function mapsAhead<T>(
   f: RgFlags,
   named: number,
   looks: AsyncGenerator<T>,
   row: (look: T) => FileStat | Error | null | undefined,
-): Promise<[mapped: boolean, turns: AsyncGenerator<T>]> {
+): Promise<[mapped: boolean, found: readonly T[], turns: AsyncGenerator<T>]> {
   const found: T[] = []
   let failure: { error: unknown } | null = null
   if (typeof f.mmap !== 'boolean' && named <= MAPPED_PATHS) {
@@ -557,7 +557,8 @@ export async function mapsAhead<T>(
       // Not for await, whose break would end the lookups.
       for (let next = await looks.next(); next.done !== true; next = await looks.next()) {
         found.push(next.value)
-        if (!mapsFiles(f, [row(next.value)])) break
+        const known = row(next.value)
+        if (known instanceof FileStat && known.type !== FileType.FILE) break
       }
     } catch (error) {
       failure = { error }
@@ -572,7 +573,7 @@ export async function mapsAhead<T>(
     const look = found[at]
     return look === undefined ? undefined : row(look)
   })
-  return [mapsFiles(f, rows), inTurn()]
+  return [mapsFiles(f, rows), found, inTurn()]
 }
 
 // Whether -g, --iglob, -t or -T filter the files a walk searches.
@@ -741,6 +742,9 @@ export async function rgGeneric(
       paths = [STDIN_OPERAND]
     }
     const [first = STDIN_OPERAND] = paths
+    // A walk over several mounts hands a file it found over as the operand of
+    // a run, and the line did not name that one.
+    const named = ctx.walkRoot === undefined || ctx.walkRoot === first.virtual
     const mounts = mountsOf(ctx)
     // Named operands use the dispatcher's listing errors. Only the walk
     // wrapper can answer empty for a separately searched mount.
@@ -762,9 +766,10 @@ export async function rgGeneric(
         operandReaddir,
         stream,
         stdinOrigin,
+        named,
         ctx.signal,
       )
-      if (single !== null) return await noted(owned(pat, single), notes, f)
+      if (single !== null) return owned(pat, await noted(single, notes, f))
     }
     const warnings: string[] = []
     // ripgrep's "nothing searched" speaks for the whole walk, so it waits while
@@ -866,6 +871,7 @@ export async function rgGeneric(
               ctx.shell,
               notes,
               unpruned === undefined ? undefined : holdsFiles.bind(null, unpruned),
+              named,
             ),
           )
     return owned(pat, [out, io])
@@ -898,20 +904,50 @@ function owned(
   ]
 }
 
-// A search's result with --ignore-file's notes ahead of its stderr, as
-// ripgrep prints them before it searches.
+// A search's result with --ignore-file's notes ahead of what it prints, as
+// ripgrep says them before it searches.
 async function noted(
   result: [ByteSource | null, IOResult],
   notes: readonly string[],
   f: RgFlags,
 ): Promise<[ByteSource | null, IOResult]> {
   const [out, io] = result
-  if (notes.length > 0 && !(f.noMessages || f.noIgnoreMessages === true))
-    io.stderr = concat([
-      formatRecords(notes),
-      io.stderr === null ? new Uint8Array() : await materialize(io.stderr),
-    ])
-  return [out, io]
+  if (notes.length === 0 || f.noMessages || f.noIgnoreMessages === true) return result
+  const said = formatRecords(notes)
+  if (out === null || out instanceof Uint8Array) {
+    io.stderr = concat([said, await materialize(io.stderr)])
+    return [out, io]
+  }
+  const first = async function* (): AsyncGenerator<Uint8Array> {
+    io.addStderr(said)
+    yield* out
+  }
+  return [first(), io]
+}
+
+// What says on stderr whatever a search met since it was last asked, so that
+// each message goes out ahead of the output that follows it: the ignore files'
+// word unless --no-ignore-messages silences it, then the warnings, nothing
+// under --no-messages. `notes` and `warnings` grow as the search goes. Mirrors
+// Python's _speaker.
+function speaker(
+  f: RgFlags,
+  notes: readonly string[],
+  warnings: readonly string[],
+  io: IOResult,
+): () => void {
+  let noted = 0
+  let warned = 0
+  return () => {
+    if (noted === notes.length && warned === warnings.length) return
+    const lines = [
+      ...(f.noIgnoreMessages === true ? [] : notes.slice(noted)),
+      ...warnings.slice(warned),
+    ]
+    noted = notes.length
+    warned = warnings.length
+    if (lines.length > 0 && !f.noMessages) io.addStderr(formatRecords(lines))
+  }
 }
 
 // Search the decoded bytes before reporting any decompression error.
@@ -950,6 +986,8 @@ async function searchSingle(
   stream: ReadStreamFn,
   // What stdin is.
   stdin: Origin,
+  // The line named the operand, and no walk found it.
+  named: boolean,
   signal?: AbortSignal,
 ): Promise<CommandFnResult | null> {
   let size: number | null = null
@@ -986,7 +1024,7 @@ async function searchSingle(
   return [
     written(
       settled(
-        streamHaystack(stream(p), pat, f, name, label, tally, signal, true, origin, size),
+        streamHaystack(stream(p), pat, f, name, label, tally, signal, named, origin, size),
         f,
         label,
         tally,
@@ -1067,19 +1105,19 @@ async function* settled(
       // A read that fails once the stream is open is the searcher's to
       // report, exit 2, as ripgrep reports it for any file it searches.
       failed = true
-      io.stderr = f.noMessages ? null : ENC.encode(`${openErrorLine(shown, err)}\n`)
+      if (!f.noMessages) io.addStderr(ENC.encode(`${openErrorLine(shown, err)}\n`))
       io.exitCode = 2
     }
   } finally {
     if (tally.error !== undefined && !failed) {
       // A -P search that gave up ends the file with PCRE2's error.
       failed = true
-      if (!f.noMessages) io.stderr = ENC.encode(`rg: ${name}: ${tally.error}\n`)
+      if (!f.noMessages) io.addStderr(ENC.encode(`rg: ${name}: ${tally.error}\n`))
       io.exitCode = 2
     }
     if (!failed) {
-      const listed = f.filesWithoutMatch && !f.quiet ? printed : null
-      const selected = listed ?? tally.selected
+      const selected =
+        f.filesWithoutMatch && !f.quiet ? printed || tally.skipped === true : tally.selected
       io.exitCode = selected && !cut ? 0 : 1
       io.limitExitCode = selected ? 0 : 1
     }
@@ -1211,7 +1249,7 @@ export async function* haystacks(
       ahead.map((entry) => entry?.[0]),
     )
   } else {
-    ;[mapped, turns] = await mapsAhead(f, paths.length, looks, ([entry]) => entry?.[0])
+    ;[mapped, , turns] = await mapsAhead(f, paths.length, looks, ([entry]) => entry?.[0])
   }
   // The operands `stacks` holds the root rules of, as settled before the walk:
   // a folder can still be refused when the walk reaches it.
@@ -1340,14 +1378,6 @@ async function lookedUp(
   return [s, s.type === FileType.DIRECTORY]
 }
 
-// What a search prints on stderr: the ignore files' word unless
-// --no-ignore-messages silences it, then the warnings, nothing under
-// --no-messages. Mirrors Python's _stderr_lines.
-function stderrLines(f: RgFlags, notes: readonly string[], warnings: readonly string[]): string[] {
-  if (f.noMessages) return []
-  return [...(f.noIgnoreMessages === true ? [] : notes), ...warnings]
-}
-
 // --files: every path the search would read, and nothing searched. `notes`
 // is the ignore files' word, printed ahead of the warnings with the exit
 // status untouched.
@@ -1360,16 +1390,17 @@ async function* listFiles(
 ): AsyncIterable<Uint8Array> {
   const term = f.null ? '\0' : '\n'
   let selected = false
+  const say = speaker(f, notes, warnings, io)
   try {
     for await (const h of found) {
+      say()
       selected = true
       if (f.quiet) break
       yield encodeText(printedPath(h.shown, f) + term)
     }
   } finally {
     io.exitCode = exitCodeFor(selected, warnings.length > 0, f.quiet)
-    const shown = stderrLines(f, notes, warnings)
-    if (shown.length > 0) io.stderr = concat([await materialize(io.stderr), formatRecords(shown)])
+    say()
   }
 }
 
@@ -1448,6 +1479,8 @@ async function* searchAll(
   notes: readonly string[] = [],
   // Whether the walk has a file to search after all, when `found` gave none.
   holdsFiles?: () => Promise<boolean>,
+  // The line named the operands, and no wider walk found them.
+  named = true,
 ): AsyncGenerator<Uint8Array> {
   const multi = paths.length > 1
   let lone = !multi
@@ -1465,8 +1498,10 @@ async function* searchAll(
   const records = jsonSummary(f)
   const totals = new Totals()
   const started = performance.now()
+  const say = speaker(f, notes, warnings, io)
   try {
     for await (const h of found) {
+      say()
       searched += 1
       before = selected
       const walked = h.spec === null
@@ -1524,7 +1559,7 @@ async function* searchAll(
           label,
           tally,
           signal,
-          !walked,
+          named && !walked,
           origin,
           size,
         )) {
@@ -1631,16 +1666,15 @@ async function* searchAll(
     const failed = warnings.length > 0 || stopped.size > 0
     let code = exitCodeFor(cut ? before : selected, failed, f.quiet)
     let limitCode = exitCodeFor(selected, failed, f.quiet)
-    const shown = stderrLines(f, notes, warnings)
+    say()
     if (implicit && searched === 0) {
       // An error whatever --no-messages says, which only silences it.
-      if (!f.noMessages) shown.push(NOTHING_SEARCHED)
+      if (!f.noMessages) io.addStderr(formatRecords([NOTHING_SEARCHED]))
       code = limitCode = 2
     }
     io.searchedFiles = searched > 0 || holdsFiles !== undefined
     io.exitCode = code
     io.limitExitCode = limitCode
-    if (shown.length > 0) io.stderr = concat([await materialize(io.stderr), formatRecords(shown)])
   }
 }
 

@@ -65,6 +65,7 @@ from mirage.shell.console import (
     OwnedStream,
     Tee,
 )
+from mirage.shell.console.utils import interleaved
 from mirage.shell.constants import (
     FD_BOTH,
     FD_CLOSE,
@@ -113,7 +114,6 @@ from mirage.workspace.executor.statement import (
     answer_closed,
     failed_read,
     forks,
-    interleaved,
     nested_shell,
     record_status,
     reported_command,

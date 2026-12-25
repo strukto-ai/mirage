@@ -1213,7 +1213,7 @@ async function runArgv(
       )
       if (action === null) return
       const [err, code] = renderDeny(ctx.command, action)
-      io.stderr = concat([stderr, err])
+      io.addStderr(err)
       io.exitCode = code
       node.exitCode = code
       node.stderr = concat([node.stderr, err])
