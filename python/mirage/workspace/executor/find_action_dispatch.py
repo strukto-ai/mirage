@@ -79,7 +79,7 @@ from mirage.shell.constants import SIGPIPE_STATUS
 from mirage.shell.join import shell_join
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import resolve_path
-from mirage.utils.quote import quote_arg, shell_quote_always
+from mirage.utils.quote import quote_arg
 from mirage.utils.timezone import zone_from_env
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
@@ -795,6 +795,10 @@ _LINK_OPTIONS = ("-P", "-H", "-L")
 _GRAMMAR = ("!", "(", ")")
 
 
+def _find_warnings(expr: FindExpr) -> str:
+    return "".join(f"{line}\n" for line in expr.warnings)
+
+
 async def run_listed_find(
     expr: FindExpr,
     words: list[str],
@@ -826,13 +830,16 @@ async def run_listed_find(
         sink (JobConsole | None): where find's statement writes, which
             each run's stderr goes to in order with its stdout.
     """
+    # A nested find reports its own expression warnings. Only a list
+    # that ends here needs to report them itself.
     source = "-" if expr.files0_from is None else expr.files0_from
     typed = [w for w in words[: expr.start] if w not in _LINK_OPTIONS]
     if typed:
         return IOResult(
             exit_code=1,
             stderr=encode_text(
-                f"find: extra operand {quote_arg(typed[0], expr.utf8)}\n"
+                _find_warnings(expr)
+                + f"find: extra operand {quote_arg(typed[0], expr.utf8)}\n"
                 "find: file operands cannot be combined with -files0-from\n"
             ),
         )
@@ -857,12 +864,14 @@ async def run_listed_find(
         return IOResult(
             exit_code=1,
             stderr=encode_text(
-                f"find: cannot open {quote_arg(source, expr.utf8)} for "
+                _find_warnings(expr)
+                + f"find: cannot open {quote_arg(source, expr.utf8)} for "
                 f"reading: {strerror_of(exc)}\n"
             ),
         )
+    label = "(standard input)" if source == "-" else source
     refused = "".join(
-        f"find: {shell_quote_always(source)}:{at + 1}: "
+        f"find: {quote_arg(label, expr.utf8)}:{at + 1}: "
         "invalid zero-length file name\n"
         for at, name in enumerate(names)
         if not name
@@ -876,7 +885,7 @@ async def run_listed_find(
         opened = await open_find_files(expr, cwd, dispatch)
         return IOResult(
             exit_code=1 if refused or opened else 0,
-            stderr=encode_text(refused) + (opened or b""),
+            stderr=opened or encode_text(_find_warnings(expr) + refused),
         )
     dropped = {at + step for at in expr.files0_at for step in (0, 1)}
     rest = [
@@ -1108,7 +1117,7 @@ async def _apply_find_actions(
         processes (ProcessTable | None): the workspace's processes, which
             each ``-exec`` run joins as a child of find's.
     """
-    warned = b"".join(encode_text(f"{line}\n") for line in expr.warnings)
+    warned = encode_text(_find_warnings(expr))
     reorders = expr.depth_first
     if stdout is None or not (_has_actions(expr) or reorders):
         if warned:

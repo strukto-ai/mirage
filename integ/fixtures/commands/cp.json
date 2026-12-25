@@ -39,6 +39,36 @@
       0
     ],
     ["printf a > f; cp f f", "", "cp: 'f' and 'f' are the same file\n", 1],
+    [
+      "printf a > f; ln -s f link; cp -bv link .; readlink link; test ! -L link~",
+      "'link' -> './link' (backup: './link~')\n'./link~' -> './link' (unbackup)\nf\n",
+      "cp: cannot open 'link' for reading: No such file or directory\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s f link; cp -v --remove-destination link link; echo rc=$?; test ! -e link && cat f",
+      "removed 'link'\n'link' -> 'link'\nrc=1\na",
+      "cp: cannot open 'link' for reading: No such file or directory\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > f; ln -s ../f d/f; cp -vi f d < /dev/null",
+      "",
+      "cp: 'f' and 'd/f' are the same file\n",
+      1
+    ],
+    [
+      "mkdir d; ln -s missing bad; cp -v d/../bad out",
+      "",
+      "cp: cannot stat 'd/../bad': No such file or directory\n",
+      1
+    ],
+    [
+      "mkdir d; printf a > f; ln -s ../f d/f; cp -v --remove-destination f d/; test ! -L d/f && cat d/f f",
+      "removed 'd/f'\n'f' -> 'd/f'\naa",
+      "",
+      0
+    ],
     ["printf a > f; ln -s f l; cp -P l l2; ls -l l2 | cut -c1", "l\n", "", 0],
     ["printf a > f; ln -s f l; cp l l2; ls -l l2 | cut -c1", "-\n", "", 0],
     ["printf a > f; ln -s f l; cp -d l l2; readlink l2", "f\n", "", 0],

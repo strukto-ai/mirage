@@ -96,6 +96,45 @@ async def test_find_reports_live_diagnostics_once(starts, count):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "stdin", "status", "error"),
+    [
+        ("-", b"", 0, ""),
+        (
+            "-",
+            b"\0",
+            1,
+            "find: '(standard input)':1: invalid zero-length file name\n",
+        ),
+        (
+            "/base/missing",
+            b"",
+            1,
+            "find: cannot open '/base/missing' for reading: "
+            "No such file or directory\n",
+        ),
+    ],
+)
+async def test_find_reports_warnings_when_no_start_point_runs(
+    source, stdin, status, error
+):
+    seen = FindDiagnostics()
+    ws = Workspace({"/base": RAMVFS()}, policies=[seen])
+    try:
+        io = await ws.shell(
+            rf"find -files0-from {source} -printf '\q' -exec echo {{}} +",
+            stdin=stdin,
+        )
+        expected = "find: warning: unrecognized escape `\\q'\n" + error
+        assert io.exit_code == status
+        assert await io.stdout_str() == ""
+        assert await io.stderr_str() == expected
+        assert seen.commands == seen.lines == [expected]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_find_records_child_stderr_before_redirection():
     seen = FindDiagnostics()
     ws = Workspace({"/base": RAMVFS()}, policies=[seen])

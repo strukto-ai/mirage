@@ -26,6 +26,7 @@ from mirage.commands.builtin.generic.cp import (
     backup_raw,
     copy_entries,
     dest_kind,
+    dest_stat,
     files_of,
     just_created_error,
     link_stat,
@@ -58,6 +59,7 @@ from mirage.commands.builtin.utils.copy import (
     path_exists,
     typed_name,
 )
+from mirage.commands.builtin.utils.paths import followed_target
 from mirage.commands.builtin.utils.tree import before_full_walk
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
@@ -80,7 +82,7 @@ from mirage.types import (
     StatFn,
 )
 from mirage.utils.key_prefix import under_path
-from mirage.utils.path import parent
+from mirage.utils.path import dotted_spelling, parent
 from mirage.utils.stat_view import is_fifo
 from mirage.view.types import MountIsRoot
 
@@ -106,15 +108,14 @@ class MvFlags:
     no_target_dir: bool = False
     exchange: bool = False
     no_copy: bool = False
+    strip_trailing_slashes: bool = False
 
 
 def parse_flags(fl: FlagView) -> MvFlags:
     """Parse the mv flag bag once into a frozen struct.
 
     The last of ``-f``, ``-i`` and ``-n`` decides: ``-i`` asks before
-    each overwrite, ``-n`` skips, ``-f`` replaces. ``--strip-trailing-
-    slashes`` is a no-op because PathSpec already normalizes trailing
-    slashes.
+    each overwrite, ``-n`` skips, ``-f`` replaces.
 
     Args:
         fl (FlagView): Flag view constructed with the mv spec.
@@ -147,6 +148,7 @@ def parse_flags(fl: FlagView) -> MvFlags:
         no_target_dir=no_target,
         exchange=exchange,
         no_copy=fl.as_bool("no_copy"),
+        strip_trailing_slashes=fl.as_bool("strip_trailing_slashes"),
     )
 
 
@@ -502,8 +504,9 @@ async def mv_generic(
     sources, dst = split_operands(
         "mv", paths, flags.target_dir, flags.no_target_dir
     )
+    following = partial(dest_stat, stat, copies)
     if flags.target_dir is not None:
-        err = await target_dir_error("mv", stat, dst)
+        err = await target_dir_error("mv", following, dst)
         if err is not None:
             return None, IOResult(stderr=f"{err}\n".encode(), exit_code=1)
         dst_is_dir = True
@@ -533,6 +536,19 @@ async def mv_generic(
     )
     lines: list[str] = []
     created: set[str] = set()
+    if flags.strip_trailing_slashes:
+        sources = [
+            replace(
+                src,
+                raw_path=src.raw_path.rstrip("/") or "/",
+                dotted=dotted_spelling(src.dotted.rstrip("/"))
+                if src.dotted is not None
+                else None,
+            )
+            if src.raw_path.endswith("/")
+            else src
+            for src in sources
+        ]
     pairs = copy_targets(sources, dst, dst_is_dir, dst_exists, dst_err)
     if reads is not None and not (
         flags.no_clobber
@@ -548,13 +564,44 @@ async def mv_generic(
             and not (renames is not None and renames(src, target))
         )
     for src, target in pairs:
-        src_kind, src_err = await source_kind(stat, src)
+        # A slash makes stat follow the source link, but rename cannot
+        # move it as a directory. Refuse only this operand of a batch.
+        slashed_link = (
+            src.raw_path.endswith("/")
+            and copies is not None
+            and copies.links.stat_at(src.virtual) is not None
+        )
+        if (
+            slashed_link
+            and flags.no_clobber
+            and await path_exists(stat, target)
+        ):
+            continue
+        src_kind, src_err = await source_kind(
+            following if slashed_link else stat, src
+        )
+        if slashed_link and src_err is None and src_kind != FileType.DIRECTORY:
+            src_err = FsCondition.ENOTDIR
         if src_err is not None:
             errors.append(
                 f"mv: cannot stat '{src.raw_path}': {posix_phrase(src_err)}"
             )
             continue
         src_is_dir = src_kind == FileType.DIRECTORY
+        if slashed_link and copies is not None:
+            probe = following if target.raw_path.endswith("/") else stat
+            exists, is_dir, _ = await dest_kind(probe, target)
+            if exists and not is_dir:
+                errors.append(type_mismatch_error("mv", src, target, True))
+            elif is_dir and followed_target(
+                src, copies.links.resolve
+            ) == followed_target(target, copies.links.resolve):
+                errors.append(same_file_error("mv", src, target))
+            else:
+                errors.append(
+                    _move_error(src, target, posix_phrase(FsCondition.ENOTDIR))
+                )
+            continue
         if target.walk_error is not None and target.raw_path == "":
             # GNU stats an empty destination as the directory it is typed
             # in, as if it were `.`: a file cannot overwrite it, and a

@@ -61,7 +61,7 @@ import { type FileStat, FileType, PathSpec } from '../../types.ts'
 import { mergeSignals } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
 import { resolvePath } from '../../utils/path.ts'
-import { quoteArg, shellQuoteAlways } from '../../utils/quote.ts'
+import { quoteArg } from '../../utils/quote.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { blockCount, contentSize, linkCount } from '../../utils/stat_view.ts'
 import type { NamespaceLinks, StatPath } from '../../view/types.ts'
@@ -612,6 +612,10 @@ const LINK_OPTIONS: readonly string[] = ['-P', '-H', '-L']
 // Start point names find's grammar would read as the expression.
 const GRAMMAR: readonly string[] = ['!', '(', ')']
 
+function findWarnings(expr: FindExpr): string {
+  return expr.warnings.map((line) => `${line}\n`).join('')
+}
+
 /**
  * `find -files0-from LIST`: find over the start points a list of
  * NUL-terminated names holds, `-` reading the list from stdin. The names
@@ -632,13 +636,16 @@ export async function runListedFind(
   stdin: ByteSource | null,
   sink?: JobConsole,
 ): Promise<IOResult> {
+  // A nested find reports its own expression warnings. Only a list
+  // that ends here needs to report them itself.
   const source = expr.files0From ?? '-'
   const typed = words.slice(0, expr.start).filter((w) => !LINK_OPTIONS.includes(w))
   if (typed.length > 0) {
     return new IOResult({
       exitCode: 1,
       stderr: encodeText(
-        `find: extra operand ${quoteArg(typed[0] ?? '', expr.utf8)}\n` +
+        findWarnings(expr) +
+          `find: extra operand ${quoteArg(typed[0] ?? '', expr.utf8)}\n` +
           'find: file operands cannot be combined with -files0-from\n',
       ),
     })
@@ -661,14 +668,16 @@ export async function runListedFind(
     return new IOResult({
       exitCode: 1,
       stderr: encodeText(
-        `find: cannot open ${quoteArg(source, expr.utf8)} for reading: ${strerrorOf(err)}\n`,
+        findWarnings(expr) +
+          `find: cannot open ${quoteArg(source, expr.utf8)} for reading: ${strerrorOf(err)}\n`,
       ),
     })
   }
+  const label = source === '-' ? '(standard input)' : source
   const refused = names
     .map((name, at) =>
       name === ''
-        ? `find: ${shellQuoteAlways(source)}:${String(at + 1)}: invalid zero-length file name\n`
+        ? `find: ${quoteArg(label, expr.utf8)}:${String(at + 1)}: invalid zero-length file name\n`
         : '',
     )
     .join('')
@@ -679,7 +688,7 @@ export async function runListedFind(
     const opened = await openFindFiles(expr, cwd, dispatch)
     return new IOResult({
       exitCode: refused !== '' || opened !== null ? 1 : 0,
-      stderr: concat([encodeText(refused), opened ?? new Uint8Array()]),
+      stderr: opened ?? encodeText(findWarnings(expr) + refused),
     })
   }
   const dropped = new Set((expr.files0At ?? []).flatMap((at) => [at, at + 1]))
@@ -852,7 +861,7 @@ export async function applyFindActions(
     processes?: ProcessTable | null
   } = {},
 ): Promise<ByteSource | null> {
-  const warned = concat(expr.warnings.map((line) => encodeText(`${line}\n`)))
+  const warned = encodeText(findWarnings(expr))
   const reorders = expr.depthFirst
   if (stdout === null || !(hasActions(expr) || reorders)) {
     if (warned.byteLength > 0) io.stderr = concat([warned, await materialize(io.stderr)])

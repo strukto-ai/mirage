@@ -27,7 +27,7 @@ from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import DotWalkLoop, FsCondition
 from mirage.runtime.types import DispatchFn
-from mirage.types import FileStat, FileType, Follow, PathSpec
+from mirage.types import FileType, Follow, PathSpec
 from mirage.utils.path import CycleError
 from mirage.view.types import FollowOperands, NamespaceLinks
 from mirage.workspace.executor.builtins.shared import fail
@@ -349,64 +349,6 @@ async def strip_link_operands(
     return kept, handled, errors
 
 
-async def _slashed_link_refusal(
-    links: NamespaceLinks,
-    dispatch: DispatchFn,
-    src: PathSpec,
-    dst: PathSpec,
-    dst_stat: FileStat | None,
-) -> Result:
-    """GNU's refusal for an ``mv`` source that is a link typed with a slash.
-
-    rename(2) never follows, so the slash is not resolved away: POSIX
-    reads ``dlink/`` as ``dlink/.``, which asks for a directory the call
-    will not resolve, and GNU refuses with everything left in place --
-    where a bare ``dlink`` renames the link entry. Which of the four
-    wordings applies follows mv's own order, source stat before
-    destination type before the rename itself, and all four are pinned
-    against GNU coreutils 9.7.
-
-    Args:
-        links (NamespaceLinks): the session's link table
-            (``Namespace.session_links``).
-        dispatch (DispatchFn): op dispatcher used to stat the target.
-        src (PathSpec): the slashed link source.
-        dst (PathSpec): destination as typed.
-        dst_stat (FileStat | None): the destination's stat, None when it
-            does not exist.
-    """
-    try:
-        followed = links.follow(src.virtual)
-    except CycleError:
-        return fail(
-            "mv",
-            f"mv: cannot stat '{src.raw_path}': {posix_phrase(FsCondition.ELOOP)}\n",
-        )
-    target = await stat_or_none(dispatch, PathSpec.from_str_path(followed))
-    if target is None:
-        return fail(
-            "mv",
-            f"mv: cannot stat '{src.raw_path}': No such file or directory\n",
-        )
-    if target.type != FileType.DIRECTORY:
-        return fail(
-            "mv", f"mv: cannot stat '{src.raw_path}': Not a directory\n"
-        )
-    if dst_stat is not None and dst_stat.type != FileType.DIRECTORY:
-        return fail(
-            "mv",
-            f"mv: cannot overwrite non-directory '{dst.raw_path}' "
-            f"with directory '{src.raw_path}'\n",
-        )
-    landing = dst.raw_path
-    if dst_stat is not None:
-        landing = landing.rstrip("/") + "/" + posixpath.basename(src.virtual)
-    return fail(
-        "mv",
-        f"mv: cannot move '{src.raw_path}' to '{landing}': Not a directory\n",
-    )
-
-
 async def prepare_mv(
     links: NamespaceLinks,
     dispatch: DispatchFn,
@@ -517,33 +459,34 @@ async def _prepare_pair(
         and stat is not None
         and stat.type == FileType.DIRECTORY
     )
-    if links.is_link(src.virtual):
-        if src.raw_path.endswith("/"):
-            return items, await _slashed_link_refusal(
-                links, dispatch, src, dst, stat
-            )
-        if not into_dir and dst.raw_path.endswith("/"):
-            # rename(2) never follows the source, so a link is not a
-            # directory whatever it points at, and a slashed destination
-            # asks for one: GNU 9.7 refuses `mv dlnk missing/` at the
-            # rename and `mv dlnk reg/` at the destination's stat, the
-            # same two wordings a regular source gets from the generic,
-            # whose chain walk also keeps an absent parent's ENOENT
-            # (`mv dlnk nodir/name/`) ahead of the slash.
-            _, _, verdict = await dest_kind(
-                partial(dispatch_stat, dispatch), dst
-            )
-            if verdict is FsCondition.ENOTDIR:
-                return items, fail(
-                    "mv",
-                    f"mv: cannot stat '{dst.raw_path}': Not a directory\n",
-                )
+    if (
+        links.is_link(src.virtual)
+        and not into_dir
+        and dst.raw_path.endswith("/")
+        and (
+            not src.raw_path.endswith("/")
+            or fl.as_bool("strip_trailing_slashes")
+        )
+    ):
+        # rename(2) never follows the source, so a link is not a
+        # directory whatever it points at, and a slashed destination
+        # asks for one: GNU 9.7 refuses `mv dlnk missing/` at the
+        # rename and `mv dlnk reg/` at the destination's stat, the
+        # same two wordings a regular source gets from the generic,
+        # whose chain walk also keeps an absent parent's ENOENT
+        # (`mv dlnk nodir/name/`) ahead of the slash.
+        _, _, verdict = await dest_kind(partial(dispatch_stat, dispatch), dst)
+        if verdict is FsCondition.ENOTDIR:
             return items, fail(
                 "mv",
-                f"mv: cannot move '{src.raw_path}' to "
-                f"'{dst.raw_path}': "
-                f"{posix_phrase(verdict or FsCondition.ENOTDIR)}\n",
+                f"mv: cannot stat '{dst.raw_path}': Not a directory\n",
             )
+        return items, fail(
+            "mv",
+            f"mv: cannot move '{src.raw_path}' to "
+            f"'{dst.raw_path}': "
+            f"{posix_phrase(verdict or FsCondition.ENOTDIR)}\n",
+        )
     rewritten = items
     if into_dir and links.is_link(dst.virtual):
         rewritten = [

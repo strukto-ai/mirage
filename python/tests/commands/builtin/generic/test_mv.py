@@ -995,6 +995,35 @@ GNU_MV = [
         0,
     ),
     (
+        "printf a > f; ln -s loop loop; mv -tloop/ f; echo rc=$?; cat f",
+        "rc=1\na",
+        "mv: target directory 'loop/': Too many levels of symbolic links\n",
+        0,
+    ),
+    (
+        "mkdir d; ln -s d dir; ln -s missing bad; touch x; "
+        "mv -t dir dir/ bad/ x; echo rc=$?; readlink dir bad; ls d",
+        "rc=1\nd\nmissing\nx\n",
+        "mv: cannot move 'dir/' to 'dir/dir': Not a directory\n"
+        "mv: cannot stat 'bad/': No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d e; ln -s d dir; ln -s missing bad; touch x; "
+        "mv -n bad/ x; echo rc=$?; mv -T dir/ e; mv -T dir/ d; readlink dir",
+        "rc=0\nd\n",
+        "mv: cannot move 'dir/' to 'e': Not a directory\n"
+        "mv: 'dir/' and 'd' are the same file\n",
+        0,
+    ),
+    (
+        "mkdir d; ln -s loop loop; "
+        "mv -vt d --strip-trailing-slashes loop/; readlink d/loop",
+        "renamed 'loop' -> 'd/loop'\nloop\n",
+        "",
+        0,
+    ),
+    (
         "printf a > f; printf b > g; mv -t g f; echo rc=$?",
         "rc=1\n",
         "mv: target directory 'g': Not a directory\n",

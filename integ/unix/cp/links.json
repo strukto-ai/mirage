@@ -684,6 +684,105 @@
         "s",
         "f"
       ]
+    },
+    {
+      "id": "cp_directory_child_link_back_to_source_is_the_same_file",
+      "seq": 110000344,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/cpsame/d && echo keep > /data/cpsame/d/keep && cd /data/cpsame && echo hi > x && ln -s x file && ln -s ../x d/x; cp -vt. file; echo source=$?; cp -v x d/; echo child=$?; cp -nvt d x; echo skip=$?; readlink file d/x; cat x); rm -r /data/cpsame",
+      "expect": {
+        "exit": 0,
+        "stdout": "source=1\nchild=1\nskip=0\nx\n../x\nhi\n",
+        "stderr": "cp: 'file' and './file' are the same file\ncp: 'x' and 'd/x' are the same file\n"
+      }
+    },
+    {
+      "id": "cp_dotted_dangling_source_fails_before_the_copy",
+      "seq": 110000345,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(mkdir -p /data/cpdang/real && echo keep > /data/cpdang/real/keep && cd /data/cpdang && ln -s nowhere dang; cp -vt. real/../dang; echo same=$?; cp -v real/../dang out; echo other=$?; readlink dang; test ! -e out && echo absent); rm -r /data/cpdang",
+      "expect": {
+        "exit": 0,
+        "stdout": "same=1\nother=1\nnowhere\nabsent\n",
+        "stderr": "cp: cannot stat 'real/../dang': No such file or directory\ncp: cannot stat 'real/../dang': No such file or directory\n"
+      }
+    },
+    {
+      "id": "cp_reopens_the_source_after_moving_a_destination_link",
+      "seq": 110000346,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/cpback && echo keep > /data/cpback/x && (cd /data/cpback && ln -s x file && ln -s file next; cp -bvt. file; echo self=$?; cp -bv next file; echo chain=$?; readlink file next; test ! -L file~ && echo restored; cp -v --remove-destination file .; echo remove=$?; test ! -L file && echo removed; cat x); rm -r /data/cpback",
+      "expect": {
+        "exit": 0,
+        "stdout": "'file' -> './file' (backup: './file~')\n'./file~' -> './file' (unbackup)\nself=1\n'next' -> 'file' (backup: 'file~')\n'file~' -> 'file' (unbackup)\nchain=1\nx\nfile\nrestored\nremoved './file'\n'file' -> './file'\nremove=1\nremoved\nkeep\n",
+        "stderr": "cp: cannot open 'file' for reading: No such file or directory\ncp: cannot open 'next' for reading: No such file or directory\ncp: cannot open 'file' for reading: No such file or directory\n"
+      }
     }
   ]
 }

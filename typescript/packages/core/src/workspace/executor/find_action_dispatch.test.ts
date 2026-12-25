@@ -491,6 +491,12 @@ describe('find -execdir, -fprint, -quit and -files0-from', () => {
       1,
     ],
     [
+      "printf 'd/a.txt\\0\\0' | find -files0-from -",
+      'd/a.txt\n',
+      "find: '(standard input)':2: invalid zero-length file name\n",
+      1,
+    ],
+    [
       'find d -files0-from list',
       '',
       "find: extra operand 'd'\nfind: file operands cannot be combined with -files0-from\n",

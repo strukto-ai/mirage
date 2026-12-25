@@ -101,6 +101,36 @@ it.each([
   }
 })
 
+it.each([
+  ['-', '', 0, ''],
+  ['-', '\0', 1, "find: '(standard input)':1: invalid zero-length file name\n"],
+  [
+    '/base/missing',
+    '',
+    1,
+    "find: cannot open '/base/missing' for reading: No such file or directory\n",
+  ],
+] as const)(
+  'find reports warnings when no start point runs for %s (%#)',
+  async (source, stdin, status, error) => {
+    const seen = new FindDiagnostics()
+    const ws = new Workspace({ '/base': new RAMVFS() }, { policies: [seen] })
+    try {
+      const io = await ws.shell(`find -files0-from ${source} -printf '\\q' -exec echo {} +`, {
+        stdin: new TextEncoder().encode(stdin),
+      })
+      const expected = "find: warning: unrecognized escape `\\q'\n" + error
+      expect(io.exitCode).toBe(status)
+      expect(io.stdoutText).toBe('')
+      expect(io.stderrText).toBe(expected)
+      expect(seen.commands).toEqual([expected])
+      expect(seen.lines).toEqual([expected])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
 it('find records child stderr before redirection', async () => {
   const seen = new FindDiagnostics()
   const ws = new Workspace({ '/base': new RAMVFS() }, { policies: [seen] })

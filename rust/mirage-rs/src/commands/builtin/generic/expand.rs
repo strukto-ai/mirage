@@ -380,8 +380,8 @@ struct Unexpand {
     blanks: Vec<u8>,
     /// The blanks read since the last other byte.
     run: usize,
-    /// A lone space reached a stop, and whether it becomes a TAB unless a
-    /// blank decides it; the next byte settles it.
+    /// A lone space reached a stop. A following convertible blank can
+    /// promote it to a TAB even when the run so far did not.
     lone: Option<bool>,
 }
 
@@ -434,12 +434,7 @@ impl Stream for Unexpand {
             let blank = byte == b' ' || byte == b'\t';
             let converting = self.converting && blank && self.tabs.ahead(self.column);
             if let Some(tab) = self.lone.take() {
-                let tab = if self.converting && blank {
-                    converting
-                } else {
-                    tab
-                };
-                out.push(if tab { b'\t' } else { b' ' });
+                out.push(if tab || converting { b'\t' } else { b' ' });
             }
             if converting {
                 self.column = if byte == b'\t' {
@@ -637,6 +632,14 @@ mod tests {
         assert_eq!(
             unexpand(tabs(&[3, 7], 0, 0), true, b"   aaa \t\x08\n"),
             b"\taaa \t\x08\n"
+        );
+    }
+
+    #[test]
+    fn unexpand_keeps_the_last_adjacent_stop_when_more_blanks_follow() {
+        assert_eq!(
+            unexpand(tabs(&[2, 3], 0, 0), true, b"    A\n\t  B\nab  C\n"),
+            b"\t\t A\n\t\t B\nab  C\n"
         );
     }
 

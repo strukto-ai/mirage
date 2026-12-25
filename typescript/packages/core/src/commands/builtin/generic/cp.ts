@@ -76,6 +76,7 @@ import {
   absentDestError,
   descendantPath,
   entryKind,
+  followedTarget,
   nearestAncestor,
   spelledFrom,
 } from '../utils/paths.ts'
@@ -2757,12 +2758,12 @@ export async function cpGeneric(
       read: (path) => attachedRead(backendRead, attached, path),
     }
   }
-  const toDest = destStat(stat, copies)
+  const following = destStat(stat, copies)
   let dstIsDir: boolean
   let dstExists: boolean
   let dstErr: FsCondition | null = null
   if (flags.targetDir !== null) {
-    const err = await targetDirError('cp', toDest, dst)
+    const err = await targetDirError('cp', following, dst)
     if (err !== null) {
       return [null, new IOResult({ stderr: stderrOf([...flags.warnings, err]), exitCode: 1 })]
     }
@@ -2772,7 +2773,7 @@ export async function cpGeneric(
     dstIsDir = false
     dstExists = true
   } else {
-    const probe = await destKind(toDest, dst)
+    const probe = await destKind(following, dst)
     dstExists = probe.exists
     dstIsDir = probe.isDir
     dstErr = probe.condition
@@ -2968,7 +2969,7 @@ export async function cpGeneric(
       if (made) created.add(keyOf(target))
       continue
     }
-    const { kind: srcKind, condition: srcErr } = await sourceKind(stat, src)
+    const { kind: srcKind, condition: srcErr } = await sourceKind(following, src)
     if (srcErr !== null) {
       errors.push(`cp: cannot stat '${src.rawPath}': ${posixPhrase(srcErr)}`)
       continue
@@ -3007,8 +3008,18 @@ export async function cpGeneric(
       // is a taken name rather than what it leads to.
       target = linkName(copies, target) ?? target
     }
+    // The router followed the destination operand, but a name
+    // appended inside a directory can itself link back to the source.
+    const sameFile =
+      keyOf(src) === keyOf(target) ||
+      (target !== dst &&
+        !srcIsDir &&
+        flags.link === null &&
+        copies !== undefined &&
+        copies.links.statAt(target.virtual) !== null &&
+        followedTarget(target, copies.links.resolve) === src.virtual)
     if (
-      keyOf(src) === keyOf(target) &&
+      sameFile &&
       !(
         copies !== undefined &&
         (backupDisplaces(flags.backup) || unlink !== null) &&
@@ -3118,7 +3129,7 @@ export async function cpGeneric(
     const probe =
       !flags.noTargetDir && target.virtual === dst.virtual
         ? { exists: dstExists, isDir: dstIsDir, condition: dstErr }
-        : await destKind(toDest, target)
+        : await destKind(following, target)
     const { exists: targetExists, isDir: targetIsDir } = probe
     let targetErr = probe.condition
     if (targetErr !== null && STAT_REFUSALS.has(targetErr)) {
@@ -3433,12 +3444,20 @@ export async function cpGeneric(
     }
     let copier: CopyStrategy = strategy
     let mover: CopyStrategy | NativeMove = aside ?? strategy
+    let sourceName: PathSpec | null = null
     // A backup moves, and --remove-destination removes, a link standing at the
     // name rather than what it leads to.
     if (copies !== undefined && (policy.backup !== null || unlink !== null)) {
       const linked = linkName(copies, target)
       if (linked !== null) {
         target = linked
+        if (
+          sameFile &&
+          flags.link === null &&
+          (clone === null || nameLocation(copies.links, src, copies.cwd) === target.virtual)
+        ) {
+          sourceName = PathSpec.fromStrPath(src.rawPath, undefined, copies.cwd)
+        }
         mover = { rename: (a: PathSpec, b: PathSpec) => renameLink(copies, a, b) }
         if (copies.owns !== undefined && !copies.owns(target.virtual)) {
           copier = copies.content ?? copies.relay
@@ -3446,7 +3465,7 @@ export async function cpGeneric(
       }
     }
     if (refuseLink !== null && (await refuseLink(src, target))) continue
-    if (clone !== null) {
+    if (clone !== null && sourceName === null) {
       await clone(src, target)
       lines.push(...(await debugLine(flags, copier, stat, src)))
       continue
@@ -3460,6 +3479,28 @@ export async function cpGeneric(
       continue
     }
     if (flags.verbose) lines.push(transferLine(src, target, made.backup))
+    // Moving the link can also remove the name cp opens for reading.
+    // Recheck that spelling, including a chain through the moved link.
+    if (
+      sourceName !== null &&
+      copies !== undefined &&
+      followedTarget(sourceName, copies.links.resolve) === target.virtual
+    ) {
+      errors.push(`cp: cannot open '${src.rawPath}' for reading: ${posixPhrase('ENOENT')}`)
+      if (made.backup !== null) {
+        try {
+          await renameLink(copies, made.backup, target)
+          if (flags.verbose)
+            lines.push(`'${made.backup.rawPath}' -> '${target.rawPath}' (unbackup)`)
+        } catch (err) {
+          if (!isFsError(err)) throw err
+          errors.push(
+            `cp: cannot restore backup '${made.backup.rawPath}': ${String(fsStrerror(err))}`,
+          )
+        }
+      }
+      continue
+    }
     await keeper?.prepare(src, target)
     if (isPrimitiveCopy(copier)) {
       if (!(await transferFile(copier, src, target, 'cp', errors, removeRefused))) continue

@@ -1602,10 +1602,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf '\\0/data\\0' > /data/f2.lst && find -files0-from /data/f2.lst -maxdepth 0 -exec sh -c 'echo e >&2' \\; 2>&1; echo rc=$?; rm /data/f2.lst",
+      "command": "printf '\\0/data\\0' > /data/f2.lst && LC_ALL=C find -files0-from /data/f2.lst -maxdepth 0 -exec sh -c 'echo e >&2' \\; 2>&1; echo rc=$?; LC_ALL=C.UTF-8 find -files0-from /data/f2.lst -maxdepth 0 -exec sh -c 'echo e >&2' \\; 2>&1; echo rc=$?; rm /data/f2.lst",
       "expect": {
         "exit": 0,
-        "stdout": "find: '/data/f2.lst':1: invalid zero-length file name\ne\nrc=1\n",
+        "stdout": "find: '/data/f2.lst':1: invalid zero-length file name\ne\nrc=1\nfind: ‘/data/f2.lst’:1: invalid zero-length file name\ne\nrc=1\n",
         "stderr": ""
       }
     },
@@ -1676,6 +1676,41 @@
       "expect": {
         "exit": 1,
         "stdout": "find: warning: unrecognized escape `\\q'\n\\q/data\n\\q/data/.\nbatch=2\nfind: '/data/find-missing': No such file or directory\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "find_files0_from_warns_before_returning_without_start_points",
+      "seq": 19996021,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '' | LC_ALL=C find -files0-from - -printf '\\q' -exec /data/find-missing {} + 2>&1; echo rc=$?; LC_ALL=C find -files0-from /data/list-missing -printf '\\q' -exec /data/find-missing {} + 2>&1; echo rc=$?; printf '\\0' | LC_ALL=C find -files0-from - -printf '\\q' -exec echo {} + 2>&1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "find: warning: unrecognized escape `\\q'\nrc=0\nfind: warning: unrecognized escape `\\q'\nfind: cannot open '/data/list-missing' for reading: No such file or directory\nrc=1\nfind: warning: unrecognized escape `\\q'\nfind: '(standard input)':1: invalid zero-length file name\nrc=1\n",
         "stderr": ""
       }
     },

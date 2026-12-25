@@ -20,6 +20,7 @@ import {
   dotRefusal,
 } from '../../../../commands/builtin/utils/paths.ts'
 import { UsageError } from '../../../../commands/errors.ts'
+import { WordKind } from '../../../../commands/spec/types.ts'
 import { specOf } from '../../../../commands/spec/builtins.ts'
 import { FlagView } from '../../../../commands/spec/flag_view.ts'
 import { parseCommand, type ParsedArgs, parseToKwargs } from '../../../../commands/spec/parser.ts'
@@ -71,10 +72,6 @@ import { posixRelative } from './links.ts'
 import { getLogger } from '../../../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.links.ln')
-
-const TARGET_DIR_LONG = '--target-directory'
-const SUFFIX_LONG = '--suffix'
-const VALUED_SHORTS = 'tS'
 
 /** The ln flag bag, parsed once. */
 export interface LnFlags {
@@ -149,61 +146,6 @@ export function optionRefusal(parsed: ParsedArgs): [string, number] | null {
   return null
 }
 
-// The operands as classified, and -t's value as typed. The spec parse
-// resolves every path against the cwd, which is what a link is made at,
-// but a message spells what the user typed ('e/f.txt'), and only the
-// classified words still carry that. The parse already validated the
-// options, so this walk only has to know which of ln's spellings consume
-// a word.
-export function operandWords(
-  args: readonly (string | PathSpec)[],
-): [(string | PathSpec)[], string | null] {
-  const operands: (string | PathSpec)[] = []
-  let targetTyped: string | null = null
-  let parsing = true
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i] ?? ''
-    const tok = wordText(arg)
-    if (parsing && tok === '--') {
-      parsing = false
-    } else if (parsing && tok.startsWith('--') && tok.length > 2) {
-      const eq = tok.indexOf('=')
-      const name = eq === -1 ? tok : tok.slice(0, eq)
-      if (TARGET_DIR_LONG.startsWith(name)) {
-        if (eq !== -1) {
-          targetTyped = tok.slice(eq + 1)
-        } else if (i + 1 < args.length) {
-          i += 1
-          targetTyped = wordText(args[i] ?? '')
-        }
-      } else if (SUFFIX_LONG.startsWith(name) && eq === -1 && i + 1 < args.length) {
-        i += 1
-      }
-    } else if (parsing && tok.startsWith('-') && tok.length > 1) {
-      for (let j = 1; j < tok.length; j += 1) {
-        const letter = tok[j] ?? ''
-        if (!VALUED_SHORTS.includes(letter)) continue
-        let value = tok.slice(j + 1)
-        if (value === '' && i + 1 < args.length) {
-          i += 1
-          value = wordText(args[i] ?? '')
-        }
-        if (letter === 't') targetTyped = value
-        break
-      }
-    } else {
-      operands.push(arg)
-    }
-    i += 1
-  }
-  return [operands, targetTyped]
-}
-
-// What a destination operand names once links are resolved. GNU
-// dereferences a destination that is a link to a directory and links
-// inside that directory; -n keeps the link itself as the name. A real
-// directory is the directory either way.
 // Whether a path's own name is in its parent's listing: the dispatcher's proof
 // of a directory, repeated here because a stat row settles nothing. An
 // API tree synthesizes its directories (a postgres schema lists tables/
@@ -264,7 +206,8 @@ function walkVerdict(
   followLast = false,
 ): FsCondition | null {
   if (wordText(word) === '') return 'ENOENT'
-  const trimmed = rstripSlash(absPath(word, cwd)) || '/'
+  const dotted = word instanceof PathSpec ? word.dotted : dottedSpelling(word, cwd)
+  const trimmed = rstripSlash(dotted ?? absPath(word, cwd)) || '/'
   try {
     if (followLast) links.follow(trimmed)
     else links.followParent(trimmed)
@@ -299,7 +242,7 @@ async function dirAt(
 ): Promise<[string, FileStat | null]> {
   let resolved = virtual
   if (links.isLink(virtual)) {
-    if (noDereference) return [virtual, null]
+    if (noDereference) return [virtual, links.linkStatAt(virtual)]
     try {
       resolved = links.follow(virtual)
     } catch (err) {
@@ -340,13 +283,14 @@ export async function planLinks(
   dispatch: DispatchFn,
   cwd: string,
   operands: readonly (string | PathSpec)[],
-  targetDir: string | null,
-  targetTyped: string | null,
+  targetDirs: readonly string[],
   flags: LnFlags,
 ): Promise<[LinkPlan[], string | null]> {
   const hint = `${usageHint('ln')}\n`
-  if (targetDir !== null) {
-    const typed = targetTyped ?? targetDir
+  const typed = targetDirs[0]
+  let directory: string | null = null
+  let link = false
+  if (typed !== undefined) {
     const why = walkVerdict(links, typed, cwd, true)
     if (why !== null) return [[], `ln: failed to access '${typed}': ${posixPhrase(why)}\n`]
     let resolved: string
@@ -363,12 +307,9 @@ export async function planLinks(
           `ln: failed to access '${typed}': ${fsStrerror(unwalked) ?? posixPhrase('ENOENT')}\n`,
         ]
       }
-      ;[resolved, stat] = await dirAt(
-        links,
-        dispatch,
-        operandAbs(links, targetDir, cwd),
-        flags.noDereference,
-      )
+      const virtual = operandAbs(links, typed, cwd)
+      ;[resolved, stat] = await dirAt(links, dispatch, virtual, false)
+      link = flags.noDereference && !typed.endsWith('/') && links.isLink(virtual)
     } catch (err) {
       if (!isRefusal(err)) throw err
       return [[], `ln: failed to access '${typed}': ${String(fsStrerror(err))}\n`]
@@ -380,10 +321,21 @@ export async function planLinks(
       ]
     }
     if (stat.type !== FileType.DIRECTORY) return [[], `ln: target '${typed}' is not a directory\n`]
-    return [operands.map((op) => into(op, resolved, typed)), null]
+    if (targetDirs.length > 1) return [[], 'ln: multiple target directories specified\n']
+    directory = resolved
   }
   const first = operands[0]
-  if (first === undefined) return [[], null]
+  if (first === undefined) return [[], `ln: missing file operand\n${hint}`]
+  if (flags.relative && !flags.symbolic) {
+    return [[], 'ln: cannot do --relative without --symbolic\n']
+  }
+  if (typed !== undefined && directory !== null) {
+    if (flags.noTarget) {
+      return [[], 'ln: cannot combine --target-directory and --no-target-directory\n']
+    }
+    if (link) return [[], `ln: target '${typed}': Not a directory\n`]
+    return [operands.map((op) => into(op, directory, typed)), null]
+  }
   if (operands.length === 1) {
     if (flags.noTarget) {
       return [[], `ln: missing destination file operand after '${wordText(first)}'\n${hint}`]
@@ -416,7 +368,12 @@ export async function planLinks(
     ;[resolved, stat] =
       wordText(last) === ''
         ? [lastAbs, null]
-        : await dirAt(links, dispatch, lastAbs, flags.noDereference)
+        : await dirAt(
+            links,
+            dispatch,
+            lastAbs,
+            flags.noDereference && !wordText(last).endsWith('/'),
+          )
   } catch (err) {
     if (!isRefusal(err)) throw err
     // GNU reads a name it cannot stat as no directory, so one TARGET links
@@ -980,26 +937,30 @@ export async function handleLn(
     if (err instanceof UsageError) return fail('ln', `${err.message}\n`, err.exitCode)
     throw err
   }
-  const [operands, targetTyped] = operandWords(args)
-  if (operands.length === 0) return fail('ln', `ln: missing file operand\n${usageHint('ln')}\n`)
-  // GNU's order: the operand count first, then -r, then the -T/-t clash.
-  if (flags.relative && !flags.symbolic) {
-    return fail('ln', 'ln: cannot do --relative without --symbolic\n')
-  }
-  const rawDir: unknown = fl.raw('target_directory')
-  const targetDir =
-    rawDir instanceof PathSpec ? rawDir.virtual : typeof rawDir === 'string' ? rawDir : null
-  if (targetDir !== null && flags.noTarget) {
-    return fail('ln', 'ln: cannot combine --target-directory and --no-target-directory\n')
-  }
+  // Only -t takes a path. Check the first directory before a repeated
+  // option and preserve its spelling to walk links before `..`.
+  const attached = new Map(
+    parsed.attached.filter((a) => a.kind === 'path').map((a) => [a.slot, a.value]),
+  )
+  const targetDirs: string[] = []
+  const operands: (string | PathSpec)[] = []
+  args.forEach((arg, i) => {
+    const role = parsed.wordRoles[i]
+    if (role === WordKind.OPERAND) operands.push(arg)
+    else if (role === WordKind.VALUE && parsed.wordKinds[i] === 'path')
+      targetDirs.push(wordText(arg))
+    else {
+      const value = attached.get(i)
+      if (value !== undefined) targetDirs.push(value)
+    }
+  })
   const links = namespace.sessionLinks(session)
   const [plans, planRefusal] = await planLinks(
     links,
     dispatch,
     session.cwd,
     operands,
-    targetDir,
-    targetTyped,
+    targetDirs,
     flags,
   )
   if (planRefusal !== null) return fail('ln', planRefusal)

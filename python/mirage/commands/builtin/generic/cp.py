@@ -46,6 +46,7 @@ from mirage.commands.builtin.utils.paths import (
     absent_dest_error,
     descendant_path,
     entry_kind,
+    followed_target,
     nearest_ancestor,
     spelled_from,
 )
@@ -3631,9 +3632,9 @@ async def cp_generic(
             read=partial(_attached_read, strategy.read, stdin),
             copy=None,
         )
-    to_dest = partial(dest_stat, stat, copies)
+    following = partial(dest_stat, stat, copies)
     if flags.target_dir is not None:
-        err = await target_dir_error("cp", to_dest, dst)
+        err = await target_dir_error("cp", following, dst)
         if err is not None:
             return None, IOResult(
                 stderr=stderr_of([*flags.warnings, err]), exit_code=1
@@ -3646,7 +3647,7 @@ async def cp_generic(
         dst_exists = True
         dst_err = None
     else:
-        dst_exists, dst_is_dir, dst_err = await dest_kind(to_dest, dst)
+        dst_exists, dst_is_dir, dst_err = await dest_kind(following, dst)
     if flags.parents and not dst_is_dir:
         return None, IOResult(
             stderr=stderr_of(
@@ -3857,7 +3858,7 @@ async def cp_generic(
             ):
                 created.add(key_of(target))
             continue
-        src_kind, src_err = await source_kind(stat, src)
+        src_kind, src_err = await source_kind(following, src)
         if src_err is not None:
             errors.append(
                 f"cp: cannot stat '{src.raw_path}': {posix_phrase(src_err)}"
@@ -3898,7 +3899,17 @@ async def cp_generic(
             # A link or a hard link is made at the name, so a link standing
             # there is a taken name rather than what it leads to.
             target = link_name(copies, target) or target
-        if key_of(src) == key_of(target) and not (
+        # The router followed the destination operand, but a name
+        # appended inside a directory can itself link back to the source.
+        same_file = key_of(src) == key_of(target) or (
+            target is not dst
+            and not src_is_dir
+            and flags.link is None
+            and copies is not None
+            and copies.links.stat_at(target.virtual) is not None
+            and followed_target(target, copies.links.resolve) == src.virtual
+        )
+        if same_file and not (
             copies is not None
             and (backup_displaces(flags.backup) or unlink is not None)
             and link_name(copies, target) is not None
@@ -4017,7 +4028,7 @@ async def cp_generic(
             )
         else:
             target_exists, target_is_dir, target_err = await dest_kind(
-                to_dest, target
+                following, target
             )
         if target_err is not None and target_err in STAT_REFUSALS:
             errors.append(
@@ -4374,6 +4385,7 @@ async def cp_generic(
             continue
         copier: CopyStrategy = strategy
         mover: CopyStrategy | NativeMove = aside or strategy
+        source_name = None
         # A backup moves, and --remove-destination removes, a link
         # standing at the name rather than what it leads to.
         if copies is not None and (
@@ -4382,12 +4394,24 @@ async def cp_generic(
             linked = link_name(copies, target)
             if linked is not None:
                 target = linked
+                if (
+                    same_file
+                    and flags.link is None
+                    and (
+                        clone is None
+                        or name_location(copies.links, src, copies.cwd)
+                        == target.virtual
+                    )
+                ):
+                    source_name = PathSpec.from_str_path(
+                        src.raw_path, cwd=copies.cwd
+                    )
                 mover = NativeMove(rename=partial(rename_link, copies))
                 if copies.owns is not None and not copies.owns(target.virtual):
                     copier = copies.content or copies.relay
         if refuse_link is not None and await refuse_link(src, target):
             continue
-        if clone is not None:
+        if clone is not None and source_name is None:
             await clone(src, target)
             lines += await _debug_line(flags, copier, stat, src)
             continue
@@ -4402,6 +4426,32 @@ async def cp_generic(
             continue
         if flags.verbose:
             lines.append(transfer_line(src, target, backup))
+        # Moving the link can also remove the name cp opens for reading.
+        # Recheck that spelling, including a chain through the moved link.
+        if (
+            source_name is not None
+            and copies is not None
+            and followed_target(source_name, copies.links.resolve)
+            == target.virtual
+        ):
+            errors.append(
+                f"cp: cannot open '{src.raw_path}' for reading: "
+                f"{posix_phrase(FsCondition.ENOENT)}"
+            )
+            if backup is not None:
+                try:
+                    await rename_link(copies, backup, target)
+                except FS_ERRORS as exc:
+                    errors.append(
+                        f"cp: cannot restore backup '{backup.raw_path}': "
+                        f"{fs_strerror(exc)}"
+                    )
+                    continue
+                if flags.verbose:
+                    lines.append(
+                        f"'{backup.raw_path}' -> '{target.raw_path}' (unbackup)"
+                    )
+            continue
         if keeper is not None:
             await keeper.prepare(src, target)
         if isinstance(copier, PrimitiveCopy):

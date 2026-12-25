@@ -29,7 +29,7 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS, parse_command
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.parser import ParsedArgs, parse_to_kwargs
-from mirage.commands.spec.types import FlagValue
+from mirage.commands.spec.types import FlagValue, WordKind
 from mirage.commands.spec.usage import (
     ambiguous_option_error,
     missing_value_error,
@@ -68,10 +68,6 @@ from mirage.workspace.mount.namespace.probe import (
 from mirage.workspace.session import SessionState
 
 logger = logging.getLogger(__name__)
-
-_TARGET_DIR_LONG = "--target-directory"
-_SUFFIX_LONG = "--suffix"
-_VALUED_SHORTS = "tS"
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,57 +179,6 @@ def option_refusal(parsed: ParsedArgs) -> tuple[str, int] | None:
     return None
 
 
-def operand_words(
-    args: list[str | PathSpec],
-) -> tuple[list[str | PathSpec], str | None]:
-    """The operands as classified, and ``-t``'s value as typed.
-
-    The spec parse resolves every path against the cwd, which is what a
-    link is made at, but a message spells what the user typed
-    (``'e/f.txt'``), and only the classified words still carry that. The
-    parse already validated the options, so this walk only has to know
-    which of ln's spellings consume a word.
-
-    Args:
-        args (list[str | PathSpec]): args after the command name.
-    """
-    operands: list[str | PathSpec] = []
-    target_typed: str | None = None
-    parsing = True
-    i = 0
-    while i < len(args):
-        tok = word_text(args[i])
-        if parsing and tok == "--":
-            parsing = False
-        elif parsing and tok.startswith("--") and len(tok) > 2:
-            name, eq, value = tok.partition("=")
-            if _TARGET_DIR_LONG.startswith(name):
-                if eq:
-                    target_typed = value
-                elif i + 1 < len(args):
-                    i += 1
-                    target_typed = word_text(args[i])
-            elif (
-                _SUFFIX_LONG.startswith(name) and not eq and i + 1 < len(args)
-            ):
-                i += 1
-        elif parsing and tok.startswith("-") and len(tok) > 1:
-            for j, letter in enumerate(tok[1:], start=1):
-                if letter not in _VALUED_SHORTS:
-                    continue
-                value = tok[j + 1 :]
-                if not value and i + 1 < len(args):
-                    i += 1
-                    value = word_text(args[i])
-                if letter == "t":
-                    target_typed = value
-                break
-        else:
-            operands.append(args[i])
-        i += 1
-    return operands, target_typed
-
-
 def operand_abs(links: NamespaceLinks, arg: str | PathSpec, cwd: str) -> str:
     """An operand as the path the kernel reaches, its final name kept.
 
@@ -284,7 +229,12 @@ def _walk_verdict(
     """
     if word_text(word) == "":
         return FsCondition.ENOENT
-    trimmed = abs_path(word, cwd).rstrip("/") or "/"
+    dotted = (
+        word.dotted
+        if isinstance(word, PathSpec)
+        else dotted_spelling(word, cwd)
+    )
+    trimmed = (dotted or abs_path(word, cwd)).rstrip("/") or "/"
     try:
         if follow_last:
             links.follow(trimmed)
@@ -346,7 +296,7 @@ async def _dir_at(
     """
     if links.is_link(virtual):
         if no_dereference:
-            return virtual, None
+            return virtual, links.link_stat_at(virtual)
         try:
             virtual = links.follow(virtual)
         except CycleError:
@@ -410,8 +360,7 @@ async def plan_links(
     dispatch: DispatchFn,
     cwd: str,
     operands: list[str | PathSpec],
-    target_dir: str | None,
-    target_typed: str | None,
+    target_dirs: list[str],
     flags: LnFlags,
 ) -> tuple[list[LinkPlan], str | None]:
     """Turn ln's operands into the links to make, GNU's four forms.
@@ -426,16 +375,15 @@ async def plan_links(
         dispatch (DispatchFn): op dispatcher.
         cwd (str): session working directory.
         operands (list[str | PathSpec]): the positional operands.
-        target_dir (str | None): ``-t``'s value, cwd-resolved.
-        target_typed (str | None): ``-t``'s value as typed.
+        target_dirs (list[str]): ``-t`` values in their original spelling and order.
         flags (LnFlags): the parsed flags.
 
     Returns:
         tuple: the plans, or an empty list with the refusal to print.
     """
     hint = usage_hint("ln") + "\n"
-    if target_dir is not None:
-        typed = target_typed if target_typed is not None else target_dir
+    if target_dirs:
+        typed = target_dirs[0]
         why = _walk_verdict(links, typed, cwd, follow_last=True)
         if why is not None:
             return [], f"ln: failed to access '{typed}': {posix_phrase(why)}\n"
@@ -450,12 +398,8 @@ async def plan_links(
                     f"ln: failed to access '{typed}': "
                     f"{fs_strerror(unwalked)}\n"
                 )
-            resolved, stat = await _dir_at(
-                links,
-                dispatch,
-                operand_abs(links, target_dir, cwd),
-                flags.no_dereference,
-            )
+            virtual = operand_abs(links, typed, cwd)
+            resolved, stat = await _dir_at(links, dispatch, virtual, False)
         except PermissionError as exc:
             return [], f"ln: failed to access '{typed}': {fs_strerror(exc)}\n"
         if stat is None:
@@ -465,6 +409,23 @@ async def plan_links(
             )
         if stat.type != FileType.DIRECTORY:
             return [], f"ln: target '{typed}' is not a directory\n"
+        if len(target_dirs) > 1:
+            return [], "ln: multiple target directories specified\n"
+    if not operands:
+        return [], f"ln: missing file operand\n{hint}"
+    if flags.relative and not flags.symbolic:
+        return [], "ln: cannot do --relative without --symbolic\n"
+    if target_dirs:
+        if flags.no_target:
+            return [], (
+                "ln: cannot combine --target-directory and --no-target-directory\n"
+            )
+        if (
+            flags.no_dereference
+            and not typed.endswith("/")
+            and links.is_link(virtual)
+        ):
+            return [], f"ln: target '{typed}': Not a directory\n"
         return [_into(op, resolved, typed) for op in operands], None
     if len(operands) == 1:
         if flags.no_target:
@@ -493,7 +454,12 @@ async def plan_links(
         resolved, stat = (
             (last_abs, None)
             if word_text(last) == ""
-            else await _dir_at(links, dispatch, last_abs, flags.no_dereference)
+            else await _dir_at(
+                links,
+                dispatch,
+                last_abs,
+                flags.no_dereference and not word_text(last).endswith("/"),
+            )
         )
     except PermissionError as exc:
         # GNU reads a name it cannot stat as no directory, so one TARGET
@@ -1134,32 +1100,25 @@ async def handle_ln(
         flags = parse_flags(fl)
     except UsageError as exc:
         return fail("ln", f"{exc}\n", exc.exit_code)
-    operands, target_typed = operand_words(args)
-    if not operands:
-        return fail("ln", f"ln: missing file operand\n{usage_hint('ln')}\n")
-    # GNU's order: the operand count first, then -r, then the -T/-t clash.
-    if flags.relative and not flags.symbolic:
-        return fail("ln", "ln: cannot do --relative without --symbolic\n")
-    raw_dir = fl.raw("target_directory")
-    target_dir = (
-        raw_dir.virtual
-        if isinstance(raw_dir, PathSpec)
-        else (raw_dir if isinstance(raw_dir, str) else None)
-    )
-    if target_dir is not None and flags.no_target:
-        return fail(
-            "ln",
-            "ln: cannot combine --target-directory and "
-            "--no-target-directory\n",
-        )
+    # Only -t takes a path. Keep every spelling so the first directory
+    # is checked before a repeated option, and links are walked before ``..``.
+    attached = {a.slot: a.value for a in parsed.attached if a.kind == "path"}
+    target_dirs: list[str] = []
+    operands: list[str | PathSpec] = []
+    for i, role in enumerate(parsed.word_roles):
+        if role is WordKind.OPERAND:
+            operands.append(args[i])
+        elif role is WordKind.VALUE and parsed.word_kinds[i] == "path":
+            target_dirs.append(word_text(args[i]))
+        elif i in attached:
+            target_dirs.append(attached[i])
     links = namespace.session_links(session)
     plans, refused = await plan_links(
         links,
         dispatch,
         session.cwd,
         operands,
-        target_dir,
-        target_typed,
+        target_dirs,
         flags,
     )
     if refused is not None:
