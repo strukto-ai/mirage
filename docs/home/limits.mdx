@@ -44,7 +44,10 @@ What each limit counts:
 
 - **`max_env`:** bytes in a session's variables, functions, aliases and
   positional parameters, plus 1 per array element and parameter.
-  - `x=$(...)` stops its command once the output is past the limit.
+  - `x=$(...)` stops its command once the output is past the limit. Under a
+    [`post_execute`](/home/policy/line#post_execute) policy, which may cut the
+    output to fit, the command goes on within `max_memory`, and the limit
+    applies to what the policy leaves.
   - A session that would start over it, from `env`, a profile or a
     snapshot, is refused.
 - **`processes.max`:** pipeline stages, subshells and background jobs
@@ -190,9 +193,10 @@ the RAM files leave. It is 96 MB unless set; `null` lifts it. Commands running
 at once can each take close to what is left, so it bounds each object, not
 their sum. The read cache has its own [limit](/home/infrastructure/file-cache),
 and a RAM [index](/home/infrastructure/file-index) sheds rows past a quarter
-of `max_memory`, keeping the folder it is writing. The answers a command keeps
-from a service such as Slack or Linear, so it asks each question once, stay
-within a quarter of what is left too, and within 8 MB.
+of `max_memory`, keeping the folder it is writing. A command also keeps what a
+service such as Slack or Linear answered, to save asking the same question
+again: at most 8 MB, and at most a quarter of what is left. An answer that does
+not fit is asked for again when it is needed.
 
 When a command runs out of memory, it fails with an error such as
 `grep: memory exhausted`, not an empty result. The `grep` family and `rg` exit

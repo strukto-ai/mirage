@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { type ByteSource, materialize } from '../../io/types.ts'
 import type { Policy } from '../../policy/base.ts'
-import { MountMode } from '../../types.ts'
+import { Limit, MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { argsBytes, entryBytes } from './budget.ts'
@@ -113,25 +113,49 @@ describe('max_env', () => {
     )
   })
 
-  it.each<[string, Policy[]]>([
-    ['x=$(<log)', []],
-    ['x=$(cat log)', []],
-    ['x=$(echo a; yes)', []],
-    ['x=$(<log)', [{ postExecute: () => null }]],
-    ['x=$(cat log)', [{ postExecute: () => null }]],
-    ['x=$(echo a; yes)', [{ postExecute: () => null }]],
-  ])('stops what a value past it is made from: %s, policies %j', async (line, policies) => {
-    const far = new EndlessVFS()
-    far.store.files.set('/log', new Uint8Array([120]))
-    const ws = new Workspace({ '/far': far }, { maxEnv: LIMIT, policies })
-    try {
-      const io = await ws.shell(`cd /far; ${line}; echo after`)
-      expect([io.stdoutText, io.exitCode]).toEqual(['', 2])
-      expect(io.stderrText).toContain('bash: xmalloc: cannot allocate')
-    } finally {
-      await ws.close()
-    }
-  })
+  it.each(['x=$(<log)', 'x=$(cat log)', 'x=$(echo a; yes)'])(
+    'stops what an endless value is made from: %s',
+    async (line) => {
+      const cases: [Policy[], number, string][] = [
+        [[], 2, 'bash: xmalloc: cannot allocate'],
+        // A policy may cut the value to fit, so it goes on while memory lasts.
+        [[{ postExecute: () => null }], 1, 'line: memory exhausted'],
+      ]
+      for (const [policies, code, said] of cases) {
+        const far = new EndlessVFS()
+        far.store.files.set('/log', new Uint8Array([120]))
+        const options = { maxEnv: LIMIT, maxMemory: 1 << 20, policies }
+        const ws = new Workspace({ '/far': far }, options)
+        try {
+          const io = await ws.shell(`cd /far; ${line}; echo after`)
+          expect([io.stdoutText, io.exitCode]).toEqual(['', code])
+          expect(io.stderrText).toContain(said)
+        } finally {
+          await ws.close()
+        }
+      }
+    },
+  )
+
+  it.each(['x=$(</f)', 'x=$(cat /f)', 'x=$(yes | head -n 5000)'])(
+    'has a policy judge a value before it does: %s',
+    async (line) => {
+      const cases: [ReturnType<NonNullable<Policy['postExecute']>>, string, string][] = [
+        [new Limit({ maxLines: 2 }), '[y\ny] 0\n', 'output truncated at limit (2 lines)'],
+        [{ kind: 'deny', reason: 'too long' }, '[] 126\n', 'Permission denied'],
+        [null, '', 'bash: xmalloc: cannot allocate'],
+      ]
+      for (const [answer, shown, said] of cases) {
+        const policy: Policy = {
+          postExecute: ({ output }) => (output.byteLength > LIMIT ? answer : null),
+        }
+        const typed = `yes | head -n 5000 > /f; ${line}; echo "[$x] $?"`
+        const [out, err] = await run(typed, LIMIT, [policy])
+        expect(out).toBe(shown)
+        expect(err).toContain(said)
+      }
+    },
+  )
 
   it.each(['x=$(echo a; echo b)', "printf 'a\\nb\\n' > /f; x=$(</f)"])(
     'shows a policy a substitution whole: %s',

@@ -330,7 +330,25 @@ async def recurse(
                 context.frame.runs_on_machine = partial(
                     runs_on_machine, ws.registry
                 )
+                route = (
+                    ws.router.context(
+                        cmd,
+                        session,
+                        await line_judgments(
+                            tree,
+                            session,
+                            ws.registry,
+                            ws.namespace,
+                            inner if inner is not None else HandOff(),
+                        ),
+                    )
+                    if await ws.registry.policies.wants_for(
+                        "post_execute", session.session_id
+                    )
+                    else None
+                )
                 capture = Capture(limit)
+                written = capture if route is None else capture.aside()
                 deps = ExecuteNodeDeps(
                     ws.dispatch,
                     ws.registry,
@@ -344,7 +362,7 @@ async def recurse(
                         job_table=jobs,
                     ),
                     cancel=cancel,
-                    sink=capture,
+                    sink=written,
                     handed=inner,
                     line_handle=line_handle,
                 )
@@ -356,22 +374,12 @@ async def recurse(
                         None,
                         command_substitution=True,
                         read=read,
-                        route=ws.router.context(
-                            cmd,
-                            session,
-                            await line_judgments(
-                                tree,
-                                session,
-                                ws.registry,
-                                ws.namespace,
-                                inner if inner is not None else HandOff(),
-                            ),
-                        )
-                        if await ws.registry.policies.wants_for(
-                            "post_execute", session.session_id
-                        )
-                        else None,
+                        route=route,
                     )
+                    if written is not capture:
+                        out, err = written.take()
+                        await capture.emit(Channel.STDERR, err)
+                        await capture.emit(Channel.STDOUT, out)
                 except PipeClosed:
                     if not capture.over:
                         raise

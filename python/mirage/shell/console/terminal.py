@@ -309,26 +309,24 @@ class Capture(Terminal):
     async def put(self, channel: Channel, data: bytes, job: bool) -> None:
         if channel == Channel.STDOUT and self.limit is not None:
             if not self.over and self._grown(data) > self.limit:
-                self._pass_limit()
+                self.over = True
+                self.chunks = deque(
+                    held for held in self.chunks if held[0] != Channel.STDOUT
+                )
+                self.held = sum(len(kept) for _, kept, _ in self.chunks)
+                self._full()
                 # What was asked to end ends here, not where it waits next.
                 await asyncio.sleep(0)
             if self.over:
                 raise PipeClosed()
         await super().put(channel, data, job)
 
-    def aside(self) -> "Capture":
-        """A capture for a line that writes here whose output a policy
-        judges whole first. It has the same limit, past which this one is
-        too, and what the line says on stderr waits for no policy."""
+    def aside(self) -> Terminal:
+        """A terminal for a line that writes here whose output a policy
+        judges first. The policy may cut it to fit, so it holds what the
+        workspace's ``max_memory`` has left, not this one's limit. What the
+        line says on stderr waits for no policy."""
         return _Aside(self)
-
-    def _pass_limit(self) -> None:
-        self.over = True
-        self.chunks = deque(
-            held for held in self.chunks if held[0] != Channel.STDOUT
-        )
-        self.held = sum(len(kept) for _, kept, _ in self.chunks)
-        self._full()
 
     def _grown(self, data: bytes) -> int:
         """The value's size with a chunk at its end.
@@ -344,7 +342,7 @@ class Capture(Terminal):
         return self._size
 
 
-class _Aside(Capture):
+class _Aside(Terminal):
     """What one line writes to a capture, held apart (``Capture.aside``).
 
     Args:
@@ -352,7 +350,7 @@ class _Aside(Capture):
     """
 
     def __init__(self, of: Capture) -> None:
-        super().__init__(of.limit, of._pass_limit)
+        super().__init__()
         self._of = of
 
     async def put(self, channel: Channel, data: bytes, job: bool) -> None:

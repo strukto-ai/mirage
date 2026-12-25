@@ -653,9 +653,24 @@ function recurse(
           // The file is the substitution's value, never what the line
           // shows: the read writes to its capture alone.
           const capture = new Capture(opts.limit ?? null)
+          const route = (await env.registry.policies.wantsFor('postExecute', session.sessionId))
+            ? env.router.context(
+                cmd,
+                session,
+                await lineJudgments(
+                  substitutionTree as unknown as TSNodeLike,
+                  session,
+                  env.registry,
+                  env.namespace,
+                  innerOpts.handed ?? handed,
+                  (source) => substitutionParser.parse(source) as unknown as TSNodeLike,
+                ),
+              )
+            : null
+          const written = route === null ? capture : capture.aside()
           let io: IOResult
           try {
-            const [stdout, ran] = await runCommandTree(
+            const [, ran] = await runCommandTree(
               withOpts(
                 {
                   ...deps(),
@@ -665,7 +680,7 @@ function recurse(
                 },
                 {
                   handed: innerOpts.handed ?? handed,
-                  sink: capture,
+                  sink: written,
                   ...(jobs === undefined ? {} : { jobTable: jobs }),
                 },
               ),
@@ -674,23 +689,14 @@ function recurse(
               null,
               true,
               null,
-              (await env.registry.policies.wantsFor('postExecute', session.sessionId))
-                ? env.router.context(
-                    cmd,
-                    session,
-                    await lineJudgments(
-                      substitutionTree as unknown as TSNodeLike,
-                      session,
-                      env.registry,
-                      env.namespace,
-                      innerOpts.handed ?? handed,
-                      (source) => substitutionParser.parse(source) as unknown as TSNodeLike,
-                    ),
-                  )
-                : null,
+              route,
               opts.read ?? null,
             )
-            await capture.emit(Channel.STDOUT, await materialize(stdout))
+            if (written !== capture) {
+              const [out, said] = written.take()
+              await capture.emit(Channel.STDERR, said)
+              await capture.emit(Channel.STDOUT, out)
+            }
             await capture.emit(Channel.STDERR, await ran.materializeStderr())
             io = ran
           } catch (err) {
