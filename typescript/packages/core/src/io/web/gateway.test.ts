@@ -21,6 +21,7 @@ import { Limit } from '../../types.ts'
 import type * as AsyncContext from '../../utils/async_context.ts'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { watch } from './gateway.ts'
+import { watchNetwork } from './network.ts'
 
 // A page cannot tell one task's binding from another's.
 vi.mock('../../utils/async_context.ts', async (importOriginal) => {
@@ -34,6 +35,8 @@ vi.mock('../../utils/async_context.ts', async (importOriginal) => {
 
 // What the page's fetch was handed, and answers as the test sets.
 const sent: { url: string; init: RequestInit | undefined }[] = []
+// What passed the fetch the program wrapped before a policy first listened.
+const traced: string[] = []
 // Where Bun's fetch opened a connection ahead of any request.
 const ahead: string[] = []
 let answer: () => Response = () => new Response('ok')
@@ -70,6 +73,13 @@ describe('the page gateway', () => {
       ahead.push(url)
     }
     vi.stubGlobal('fetch', Object.assign(own, { preconnect }))
+    watchNetwork()
+    const judging = globalThis.fetch
+    const tracing: typeof fetch = (input, init) => {
+      traced.push(input instanceof Request ? input.url : String(input))
+      return judging(input, init)
+    }
+    vi.stubGlobal('fetch', Object.assign(tracing, judging))
     watch()
   })
 
@@ -127,6 +137,25 @@ describe('the page gateway', () => {
     expect([sent, policy.asked, policy.ended]).toEqual([[], [], []])
     await line('https://api.test/')
     expect(policy.asked.map(({ host }) => host)).toEqual(['api.test'])
+  })
+
+  it('sends a request through the fetch the program put in place', async () => {
+    traced.length = 0
+    await judged(new Watch(), () => fetch('https://api.test/a'))
+    await judged(new Watch(), () => fetch(new Request('https://api.test/b')))
+    expect(traced).toEqual(['https://api.test/a', 'https://api.test/b'])
+  })
+
+  it('judges a URL or a Request again when it is used again', async () => {
+    const strict = networkRule({ allowed_domains: ['other.test'] })
+    for (const asked of [new URL('https://api.test/a'), new Request('https://api.test/a')]) {
+      sent.length = 0
+      await judged(new Watch(), () => fetch(asked))
+      expect(sent.map(({ url }) => url)).toEqual(['https://api.test/a'])
+      await expect(runWithEgress(strict, null, () => fetch(asked))).rejects.toThrow(
+        'Failed to fetch',
+      )
+    }
   })
 
   it('sends a request where the policy was asked about', async () => {

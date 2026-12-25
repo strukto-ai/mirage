@@ -21,8 +21,10 @@ const logger = getLogger('mirage.io.web.network')
 // The schemes that reach a host; data:, blob: and the like never leave the page.
 export const REACHING = new Set(['http:', 'https:', 'ws:', 'wss:'])
 
-/** The host's own fetch, once it is watched. */
-let unwatched: typeof fetch | null = null
+let watching = false
+
+/** Requests judged before they reach the watched fetch, which sends each once as it is. */
+const settled = new WeakSet()
 
 /** The port a URL reaches, which it leaves unwritten for its scheme's own. */
 export function portOf(target: URL): number {
@@ -152,7 +154,7 @@ export function routed(input: RequestInfo | URL): RequestInfo | URL {
  * hook judges each socket's address itself.
  */
 export function judgeSocket(host: string, port: number): void {
-  if (unwatched === null || networkBound() === null) return
+  if (!watching || networkBound() === null) return
   const route = routeOf(host, port)
   const moved = route !== null && (route[0] !== bareHost(host) || route[1] !== port)
   if (moved || !networkLets(host, '', port)) {
@@ -174,6 +176,18 @@ export function judged(input: RequestInfo | URL): RequestInfo | URL {
   }
   if (!lets(to instanceof Request ? to.url : to)) throw new TypeError('Failed to fetch')
   return to
+}
+
+/**
+ * `input` judged now, and by the watched fetch no second time: what is asked
+ * in between, such as a policy, is asked about where it goes. A copy, since
+ * the caller may use its own again, which is judged again.
+ */
+export function settle(input: RequestInfo | URL): URL | Request {
+  const to = judged(input)
+  const request = to instanceof Request ? new Request(to) : targetOf(to)
+  settled.add(request)
+  return request
 }
 
 /**
@@ -279,18 +293,19 @@ export function replaceFetch(judging: typeof fetch, free: () => boolean): void {
  * resolves no address and cannot tell one task's binding from another's, so
  * the strictest rule wins. Under a rule fetch follows a redirect hop by
  * hop, each hop routed and judged as the first (`followed`). Called as the
- * first workspace with a rule is built; the host's own fetch, for a request
- * judged already. Mirrors Python's `watch_network`.
+ * first workspace with a rule is built. Mirrors Python's `watch_network`.
  */
-export function watchNetwork(): typeof fetch {
-  if (unwatched !== null) return unwatched
+export function watchNetwork(): void {
+  if (watching) return
+  watching = true
   const send = globalThis.fetch.bind(globalThis)
-  unwatched = send
   replaceFetch(
-    (input, init) =>
-      networkBound() === null
+    (input, init) => {
+      const judgedAlready = typeof input === 'object' && settled.delete(input)
+      return judgedAlready || networkBound() === null
         ? send(input, init)
-        : followed(async (hop, options) => send(judged(hop), options), input, init),
+        : followed(async (hop, options) => send(judged(hop), options), input, init)
+    },
     () => networkBound() === null,
   )
   const Socket = globalThis.WebSocket
@@ -310,5 +325,4 @@ export function watchNetwork(): typeof fetch {
       super(target, protocols)
     }
   }
-  return send
 }
