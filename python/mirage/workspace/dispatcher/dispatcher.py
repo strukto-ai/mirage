@@ -764,6 +764,20 @@ def _cut_short(files: list[StagedFile], mounts: dict[str, MountEntry]) -> bool:
     return not mount.batches_write() or any(held.appended for held in files)
 
 
+def _written_files(caller: Caller) -> list[FileDescription]:
+    """The files the redirects and the shells around a call write
+    (``Caller.streamed``), each once.
+
+    Args:
+        caller (Caller): the caller.
+    """
+    found: dict[int, FileDescription] = {}
+    for files in caller.streamed:
+        for file in files.descriptions():
+            found[id(file)] = file
+    return list(found.values())
+
+
 async def _await_all(work: Iterable[Awaitable[None]]) -> None:
     """Await every write of a landing, then raise what the first that
     failed raised: none outlives the names the landing holds, so a later
@@ -1649,9 +1663,10 @@ class Dispatcher:
             moved = None
             reading = _opened(caller) if name in UNLINKING_OPS else []
             taken: list[tuple[OpenedStat, FileStat | None]] = []
-            if caller.streamed:
-                await self._hand_over(caller.streamed, name, path, kwargs)
-            if name in UNLINKING_OPS and (caller.streamed or reading):
+            written = _written_files(caller)
+            if written:
+                await self._hand_over(caller, written, name, path, kwargs)
+            if name in UNLINKING_OPS and (written or reading):
                 dst = kwargs.get("dst")
                 moved = (
                     self._spelled(path, last=False),
@@ -1694,7 +1709,7 @@ class Dispatcher:
                         ),
                     )
             if moved is not None:
-                self._carry(caller.streamed, *moved)
+                self._carry(written, *moved)
                 _carry_opened(reading, taken, *moved)
             return answer
         finally:
@@ -1712,23 +1727,21 @@ class Dispatcher:
 
     async def _hand_over(
         self,
-        streamed: tuple[
-            tuple[FileDescription, Callable[[], Awaitable[None]]], ...
-        ],
+        caller: Caller,
+        written: list[FileDescription],
         name: str,
         path: PathSpec,
         kwargs: dict[str, Any],
     ) -> None:
-        """Have a redirect that writes a file this op reaches, by any
-        spelling or, for a rename or removal, through a directory above
-        it, commit what its command wrote so far, so the op finds what a
-        descriptor's writes would have left there (``{ seq 3; wc -l < f;
-        } > f``).
+        """Have a redirect, or a shell its ``exec`` moved, that writes a
+        file this op reaches, by any spelling or, for a rename or removal,
+        through a directory above it, commit what its command wrote so
+        far, so the op finds what a descriptor's writes would have left
+        there (``{ seq 3; wc -l < f; } > f``).
 
         Args:
-            streamed (tuple[tuple[FileDescription,
-                Callable[[], Awaitable[None]]], ...]): the caller's
-                streamed descriptions, each with its hold.
+            caller (Caller): the caller, whose ``streamed`` write them.
+            written (list[FileDescription]): the caller's written files.
             name (str): the op.
             path (PathSpec): the op's path.
             kwargs (dict[str, Any]): its arguments, a destination among
@@ -1741,23 +1754,22 @@ class Dispatcher:
                 *(v for v in kwargs.values() if isinstance(v, PathSpec)),
             )
         }
-        for file, hold in streamed:
+        for file in written:
             target = self._followed(file.where.virtual)
             if target in reached or (
                 name in UNLINKING_OPS
                 and owner_prefix(reached, target) is not None
             ):
-                await hold()
+                for files in caller.streamed:
+                    await files.hold(file)
 
     def _carry(
         self,
-        streamed: tuple[
-            tuple[FileDescription, Callable[[], Awaitable[None]]], ...
-        ],
+        written: list[FileDescription],
         src: str,
         to: str | None,
     ) -> None:
-        """Move each streamed description along a rename of its file or
+        """Move each written description along a rename of its file or
         a directory above it; lose it to a removal of either or to a file
         renamed over it, as a descriptor keeps writing an unlinked file.
         The op's names are walked before it runs, as the kernel walks
@@ -1768,13 +1780,11 @@ class Dispatcher:
         a backend's file identity once every VFS reports one.
 
         Args:
-            streamed (tuple[tuple[FileDescription,
-                Callable[[], Awaitable[None]]], ...]): the caller's
-                streamed descriptions.
+            written (list[FileDescription]): the caller's written files.
             src (str): what the op renamed or removed.
             to (str | None): where a rename put it, None for a removal.
         """
-        for file, _ in streamed:
+        for file in written:
             at = file.where.virtual
             if owner_prefix((src,), at) is not None:
                 if to is None:
@@ -3080,7 +3090,7 @@ class Dispatcher:
 
     def _batch_redirected(self, virtual: str, caller: Caller) -> bool:
         """Whether an output descriptor can replace a search answer."""
-        for file, _ in caller.streamed:
+        for file in _written_files(caller):
             if under_path(self._followed(file.where.virtual), virtual):
                 return True
         return caller.output_file is not None and under_path(
@@ -3560,7 +3570,8 @@ class Dispatcher:
         holdable = False
         alone: list[int] = []
         redirected = {
-            self._followed(file.where.virtual) for file, _ in caller.streamed
+            self._followed(file.where.virtual)
+            for file in _written_files(caller)
         }
         stage = caller.stage if caller.stage and caller.stage.open else None
         batches: dict[

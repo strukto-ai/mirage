@@ -51,6 +51,7 @@ from mirage.shell.constants import (
 )
 from mirage.shell.descriptors import (
     Descriptor,
+    FileDescription,
     Inherited,
     Level,
     StreamOwner,
@@ -829,6 +830,17 @@ class SessionState:
                 if shadow.held is not None
             ),
         )
+
+    def open_files(self) -> Iterator[FileDescription]:
+        """The files the shell's descriptors hold open to write, those a
+        running redirect took over among them."""
+        for table in (
+            self.descriptors,
+            *(level.before for level in self.levels),
+        ):
+            for descriptor in table.values():
+                if descriptor.file is not None:
+                    yield descriptor.file
 
     def open_inputs(self) -> list[SharedInput]:
         return [

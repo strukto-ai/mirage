@@ -51,7 +51,13 @@ import type { PipeWriter } from '../frame.ts'
 import type { SessionState } from '../session/session.ts'
 import { ExecutionNode } from '../types.ts'
 import { recordedLaunch } from '../node/program.ts'
-import { divertStatement, divertedFile, landLate, ownOutput } from './builtins/exec/index.ts'
+import {
+  divertStatement,
+  divertedFile,
+  landFiles,
+  landLate,
+  ownOutput,
+} from './builtins/exec/index.ts'
 import type { ExecuteNodeFn } from './command/types.ts'
 import { carried, ended, isUnwinding, LoopSignal, takeStderr, takeStdout } from './control.ts'
 import { PipeRecorder } from './redirect.ts'
@@ -182,21 +188,26 @@ export async function forkedStatement(
 ): Promise<RedirectResult> {
   session.lineOpen = true
   const forward = new Map([...OUTPUT_FDS.keys()].map((channel) => [channel, channel]))
-  const recorder = new PipeRecorder(dispatch, new Map(), forward, sink, true)
-  recorder.session = session
+  const recorder = new PipeRecorder(dispatch, session, new Map(), forward, sink, true)
   recorder.own = session.terminal
-  return recording(recorder, async () => {
+  const landed = (): Promise<Set<Channel>> =>
+    landFiles(recorder.files, session, (line) => recorder.emit(Channel.STDERR, line))
+  return recording(recorder, recorder.files, async () => {
     try {
       const [stdout, io, ran] = await run(recorder)
       await pump(recorder, Channel.STDOUT, stdout, io)
       await pump(recorder, Channel.STDERR, io.stderr)
       io.stderr = null
+      if ((await landed()).has(Channel.STDOUT)) io.exitCode = 1
       return [null, io, ran]
     } catch (error) {
       if (!isUnwinding(error)) throw error
       await pump(recorder, Channel.STDOUT, await takeStdout(error))
       await pump(recorder, Channel.STDERR, await takeStderr(error))
+      await landed()
       throw error
+    } finally {
+      await recorder.files.keep()
     }
   })
 }
@@ -784,7 +795,7 @@ export async function handleSubshell(
       const childStdin = statementStdin(session, stdin, bound)
       let stdout: ByteSource | null
       ;[stdout, io, lastExec] = await runProgram(child, context, async () => {
-        const [out, ranIo, ran] = await recording(recorder, () =>
+        const [out, ranIo, ran] = await recording(recorder, recorder.files, () =>
           executeNode(child, context, childStdin, callStack, { sink: recorder }),
         )
         return [await finishStatement(out, ranIo, session, child, ran), ranIo, ran]
@@ -847,7 +858,7 @@ export async function handleSubshell(
       break
     } finally {
       leave()
-      recorder.letGo()
+      await recorder.files.keep()
     }
     if (errexitActs(child, io.exitCode, session)) break
   }

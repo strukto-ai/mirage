@@ -35,9 +35,8 @@ import {
   beyond,
   deliver,
   type Descriptor,
-  type FileDescription,
   Inherited,
-  Moved,
+  type OpenFiles,
   Recorder,
 } from '../../shell/descriptors.ts'
 import {
@@ -59,6 +58,7 @@ import { BASH_BUILTINS } from '../lookup/constants.ts'
 import { ERREXIT_EXEMPT_TYPES, NESTED_SHELLS, OUTPUT_FDS } from '../../shell/constants.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import type { SessionState } from '../session/session.ts'
+import { FileWriters } from './create.ts'
 import { abortedLine, lineStatusWriter } from '../abort.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import { isControlFlowError } from '../workspace/failure.ts'
@@ -438,35 +438,36 @@ export function assignmentStatus(frame: ExecutionFrame, seqBefore: number): numb
 }
 
 /**
- * One piece of what a statement wrote, in order: its channel, as an `exec`
- * had moved it when it did (`Moved`), its bytes, and whether it is settled on
- * the channel, wherever an `exec` moves that one. Mirrors Python's Written.
+ * One piece of what a statement wrote, in order: its channel, its bytes, and
+ * whether it is settled on the channel, wherever an `exec` moves that one.
+ * Mirrors Python's Written.
  */
-export type Written = readonly [Channel | Moved, ByteSource, boolean]
+export type Written = readonly [Channel, ByteSource, boolean]
 
 /**
  * What one statement of a shell writes, sent on as it is written. What an
- * `exec` of the shell moved to a file waits with the descriptor it was written
- * on, in order, for `divertStatement` to write once the statement ends; a write
- * another descriptor of that file, or a program loop inside the statement
- * (`eval`), makes meanwhile waits in its place among them. Everything else goes
- * to `sink` at once, or waits too when there is none. `own` is the shell's
+ * `exec` of the shell moved to a file goes into it (`files`). `dropped` keeps
+ * which channels were written on a descriptor that takes no bytes, and what it
+ * names, for `divertStatement` to answer as the statement ends. Everything else
+ * goes to `sink` at once, or waits when there is none. `own` is the shell's
  * terminal, null for a nested program of the same shell, whose own loop settles
  * what goes there. Mirrors Python's StatementRecorder.
  */
 export class StatementRecorder extends Recorder {
+  readonly files: FileWriters
+  readonly dropped: [Channel, string][] = []
   private readonly enclosing = currentCaller().enclosing
   private readonly depth: number
-  private readonly taken = new Set<FileDescription>()
 
   constructor(
     readonly session: SessionState,
     readonly sink: JobConsole | null,
     readonly own: StreamOwner | null,
-    readonly dispatch: DispatchFn,
+    dispatch: DispatchFn,
   ) {
     super()
     this.depth = session.levels.length
+    this.files = new FileWriters(dispatch, session)
   }
 
   /**
@@ -486,7 +487,8 @@ export class StatementRecorder extends Recorder {
     const moved = this.moved(channel)
     if (moved === null) await this.settle(channel, data)
     else if (moved.stream != null) await this.emitTo(moved.stream, data)
-    else await this.wait(channel, moved, data)
+    else if (moved.file !== null) await this.files.write(moved.file, data)
+    else this.dropped.push([channel, moved.identity])
   }
 
   override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
@@ -506,35 +508,6 @@ export class StatementRecorder extends Recorder {
   private async settle(channel: Channel, data: Uint8Array): Promise<void> {
     if (this.sink === null) await this.record(channel, data)
     else await this.sink.emit(channel, data)
-  }
-
-  private async wait(channel: Channel, moved: Descriptor, data: Uint8Array): Promise<void> {
-    const last = this.chunks.at(-1)?.[0]
-    const key =
-      last instanceof Moved && last.channel === channel && last.descriptor === moved
-        ? last
-        : new Moved(this.session.terminal, channel, moved)
-    if (moved.file !== null && moved.file.emit === null) {
-      moved.file.emit = (more) => this.wait(channel, moved, more)
-      this.taken.add(moved.file)
-    }
-    await this.record(key, data)
-  }
-
-  /** Have the files an `exec` opened written straight again. Mirrors Python's let_go. */
-  letGo(): void {
-    for (const file of this.taken) file.emit = null
-    this.taken.clear()
-  }
-
-  override take(): Promise<[Channel | Inherited, ByteSource][]> {
-    this.letGo()
-    return super.take()
-  }
-
-  override async close(): Promise<void> {
-    this.letGo()
-    await super.close()
   }
 }
 
@@ -567,11 +540,17 @@ export function outsideOf(session: SessionState, sink: JobConsole | null): Outsi
 }
 
 /**
- * Run a statement into `recorder`: what it writes to an enclosing level's
- * stream lands among what it writes. Mirrors Python's recording.
+ * Run a statement into `recorder`, whose files `files` are: what it writes to
+ * an enclosing level's stream lands among what it writes. Mirrors Python's
+ * recording.
  */
-export async function recording<T>(recorder: Recorder, run: () => Promise<T>): Promise<T> {
-  return bindCaller({ ...currentCaller(), enclosing: recorder }, run)
+export async function recording<T>(
+  recorder: Recorder,
+  files: OpenFiles,
+  run: () => Promise<T>,
+): Promise<T> {
+  const caller = currentCaller()
+  return bindCaller({ ...caller, enclosing: recorder, streamed: [...caller.streamed, files] }, run)
 }
 
 /**
@@ -608,8 +587,7 @@ export async function statementOutput(
 ): Promise<Written[]> {
   const written: Written[] = []
   for (const [key, data] of await recorder.take()) {
-    if (key instanceof Moved) written.push([key, data, false])
-    else if (!(key instanceof Inherited)) written.push([key, data, true])
+    if (!(key instanceof Inherited)) written.push([key, data, true])
     else if (!(await recorder.send(key, data))) written.push([key.channel, data, true])
   }
   let returned: [Channel | Inherited, ByteSource | null][]
@@ -668,17 +646,14 @@ export async function land(
   allStdout: (ByteSource | null)[],
   mergedIo: IOResult,
 ): Promise<IOResult> {
-  const pieces = written.map(
-    ([key, data]) => [key instanceof Moved ? key.channel : key, data] as const,
-  )
   if (sink !== null) {
-    for (const [index, [channel, data]] of pieces.entries()) {
+    for (const [index, [channel, data]] of written.entries()) {
       try {
         for await (const part of chunks(data)) await sink.emit(channel, part)
       } catch (err) {
         if (!(err instanceof PipeClosed)) throw err
         // SIGPIPE keeps what the writer already said on stderr.
-        for (const [later, more] of pieces.slice(index + 1)) {
+        for (const [later, more] of written.slice(index + 1)) {
           if (later !== Channel.STDERR) await discardStreams(more)
           else for await (const part of chunks(more)) await sink.emit(later, part)
         }
@@ -687,9 +662,9 @@ export async function land(
     }
     return mergedIo
   }
-  for (const item of pieces.filter(([c]) => c === Channel.STDOUT).map(([, d]) => d))
+  for (const item of written.filter(([c]) => c === Channel.STDOUT).map(([, d]) => d))
     allStdout.push(item)
-  const errors = pieces.filter(([c]) => c === Channel.STDERR).map(([, d]) => d)
+  const errors = written.filter(([c]) => c === Channel.STDERR).map(([, d]) => d)
   if (errors.length > 0) mergedIo.stderr = asyncChain([mergedIo.stderr, ...errors])
   return mergedIo
 }

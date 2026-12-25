@@ -30,7 +30,7 @@ import { fromUnits, units } from '../rs/document.ts'
 import { visibilityMatcher } from '../rs/policy.ts'
 import { shellVoice, useVoice } from '../shell/voice.ts'
 import type { JobConsole } from '../shell/console/index.ts'
-import type { FileDescription } from '../shell/descriptors.ts'
+import type { OpenFiles } from '../shell/descriptors.ts'
 import { endsLine } from '../shell/helpers.ts'
 import type { Redirect, TSNodeLike } from '../shell/types.ts'
 import type { Limit, PathSpec, PolicyDecision, Visibility, WalkProbe } from '../types.ts'
@@ -205,10 +205,9 @@ export interface Caller {
   // each moved along a rename the call makes of its file and kept when the
   // call removes it, so the file a descriptor holds keeps its own.
   readonly reading: readonly OpenedStat[]
-  // The descriptions the redirects around the call write as their commands
-  // write, each with what an op that reaches its file runs first: it commits
-  // what went in and keeps the rest for the command's end.
-  readonly streamed: readonly (readonly [FileDescription, () => Promise<void>])[]
+  // The files the redirects and the shells around the call write, which an op
+  // that reaches one has commit first what went in.
+  readonly streamed: readonly OpenFiles[]
   // The regular file the running command's stdout writes, null when it
   // writes anywhere else.
   readonly outputFile: string | null

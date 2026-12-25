@@ -31,6 +31,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.scope import _to_scope
 from mirage.workspace.executor.create import (
+    FileWriters,
     create_file,
     opened_stat,
     write_description,
@@ -352,3 +353,236 @@ async def test_an_opened_stat_vouches_for_no_length_once_kept():
     fstat.keep(found)
     assert await fstat.size() is None
     assert asked == []
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_waited_past_the_end_goes_straight_to_its_file():
+    # A write still waiting for its turn as the level lets its files go
+    # does not claim one: nothing would let that go again.
+    session = SessionState(session_id="t")
+    file = FileDescription(PathSpec.from_str_path("/data/f"), append=True)
+    dispatch = _Dispatch(exists=True)
+    files = FileWriters(dispatch, session)
+    async with file.writing:
+        late = asyncio.ensure_future(files.write(file, b"late\n"))
+        await asyncio.sleep(0)
+        await files.finish()
+    await late
+    assert file.emit is None
+    assert not files.busy
+    assert [op for op, _ in dispatch.calls] == ["append"]
+
+
+@pytest.mark.asyncio
+async def test_a_job_that_outlives_the_statement_goes_on_into_its_file():
+    # What the job writes joins the stream the statement has open on the
+    # file, and goes straight into the file once the statement has ended.
+    landed: list[bytes] = []
+    joined, over = asyncio.Event(), asyncio.Event()
+
+    async def dispatch(op: str, scope: PathSpec, **kwargs):
+        if op == "append":
+            landed.append(await materialize(kwargs["data"]))
+        return None, None
+
+    async def output():
+        yield b"one\n"
+        joined.set()
+        await over.wait()
+        yield b"two\n"
+
+    session = SessionState(session_id="t")
+    file = FileDescription(PathSpec.from_str_path("/data/f"), append=True)
+    files = FileWriters(dispatch, session)
+    await files.write(file, b"statement\n")
+    job = asyncio.ensure_future(
+        write_description(dispatch, session, file, output())
+    )
+    await joined.wait()
+    await files.finish()
+    over.set()
+    await job
+    assert landed == [b"statement\none\n", b"two\n"]
+
+
+# Mirage's own words, for a mount that is full: what a redirect onto the
+# file says.
+@pytest.mark.asyncio
+async def test_a_file_an_exec_opened_that_takes_no_more_fails_the_statement():
+    ws = Workspace({"/data": RAMVFS(capacity=100)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(
+            "exec 3>&1 > f; seq 100; echo rc=$? >&3; echo on >&3"
+        )
+        assert await io.stdout_str() == "rc=1\non\n"
+        assert await io.stderr_str() == (
+            "bash: line 1: f: Disk quota exceeded\n"
+        )
+    finally:
+        await ws.close()
+
+
+LIVE_FILES = [
+    (
+        "( exec > f; for i in 1 2; do echo $i; until [ -e go ]; do sleep "
+        ".01; done; done ) & until [ -s f ]; do sleep .01; done; cat f; "
+        "touch go; wait; cat f",
+        "1\n1\n2\n",
+        "",
+        0,
+    ),
+    (
+        "( exec > f; for i in 1 2 3; do echo $i; if [ $i = 2 ]; then touch "
+        "up; sleep 100; fi; done ) & until [ -e up ]; do sleep .01; done; "
+        "kill $!; wait 2> /dev/null; cat f",
+        "1\n2\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; { echo a; wc -c < f >&3; echo b; }; cat f >&3",
+        "2\na\nb\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; { echo a; mv f g; echo b; }; cat g >&3; ls f >&3 "
+        "2> /dev/null || echo gone >&3",
+        "a\nb\ngone\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; { echo aa; : > f; echo b; }; tr '\\0' . < f >&3",
+        "...b\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; { echo a; rm f; echo b; }; ls f >&3 2> /dev/null "
+        "|| echo gone >&3",
+        "gone\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f; { echo a; echo c >> f; echo b; }; cat f >&3",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 >> f; { echo a; echo c >> f; echo b; }; cat f >&3",
+        "a\nc\nb\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3>&1 > f 2>&1; { echo a; echo e >&2; tail -n 1 f >&3; echo "
+        "b; }; cat f >&3",
+        "e\na\ne\nb\n",
+        "",
+        0,
+    ),
+    (
+        "exec 3> f; { echo a; echo b >&3; wc -c < f >&2; echo c; } >&3; cat f",
+        "a\nb\nc\n",
+        "4\n",
+        0,
+    ),
+    (
+        "exec 3> f; for i in 1 2; do echo $i; tail -n 1 f >&2; done >&3; "
+        "cat f",
+        "1\n2\n",
+        "1\n2\n",
+        0,
+    ),
+    (
+        "( exec 3> f; { echo a; until [ -e go ]; do sleep .01; done; } >&3 "
+        ") & until [ -s f ]; do sleep .01; done; cat f; touch go; wait",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        'exec 3>&1 > >(while read l; do echo "$l" > got; done); { echo a; '
+        "until [ -e got ]; do sleep .01; done; cat got >&3; }",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a >&2; cat f; echo b >&2; } 2> f; cat f",
+        "a\na\nb\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a >&2; mv f g; echo b >&2; } 2> f; cat g; ls f 2> "
+        "/dev/null || echo gone",
+        "a\nb\ngone\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a; echo e >&2; cat g; echo b; } > f 2> g; cat f g",
+        "a\ne\nb\ne\n",
+        "",
+        0,
+    ),
+    (
+        "for i in 1 2; do echo $i >&2; cat f; done 2> f",
+        "1\n1\n2\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a >&2; { echo b >&2; } 2>> f; echo c >&2; } 2> f; cat f",
+        "a\nc\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a >&2; exec 2> g; echo b >&2; cat f; } 2> f; cat f g",
+        "a\na\nb\n",
+        "",
+        0,
+    ),
+    (
+        "{ { until [ -e go ]; do sleep .01; done; echo late >&2; } & echo "
+        "now >&2; } 2> f; cat f; touch go; wait; cat f",
+        "now\nnow\nlate\n",
+        "",
+        0,
+    ),
+    (
+        "{ echo a >&2; until [ -e go ]; do sleep .01; done; } 2> f & until "
+        "[ -s f ]; do sleep .01; done; cat f; touch go; wait",
+        "a\n",
+        "",
+        0,
+    ),
+]
+
+
+# A file an `exec` or a redirect has open takes each write as it is made,
+# so the line's own commands, and a reader beside it, find it there.
+# Outputs from bash 5.2 (debian:stable-slim).
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), LIVE_FILES)
+async def test_a_file_takes_each_write_as_it_is_made(
+    line, stdout, stderr, status
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        async with asyncio.timeout(10):
+            io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

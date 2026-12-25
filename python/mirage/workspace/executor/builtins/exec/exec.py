@@ -16,6 +16,8 @@ import asyncio
 import errno
 import logging
 from collections.abc import Awaitable, Callable, Iterable
+from contextlib import aclosing
+from functools import partial
 from itertools import groupby
 from operator import itemgetter
 from typing import Any
@@ -32,6 +34,7 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import is_aborting, strerror_of
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import PipeInput, SharedInput, share
+from mirage.io.cooperative import chunks
 from mirage.io.errors import PipeClosed
 from mirage.io.stream import async_chain, close_quietly, discard_streams
 from mirage.io.types import (
@@ -62,7 +65,6 @@ from mirage.shell.descriptors import (
     FileDescription,
     FileInput,
     Inherited,
-    Moved,
     Recorder,
     bad_descriptor_line,
     deliver,
@@ -103,6 +105,7 @@ from mirage.workspace.executor.builtins.shared import (
 )
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.create import (
+    FileWriters,
     create_file,
     open_read,
     opened_stat,
@@ -895,7 +898,8 @@ def _bind(
 def _as_given(session: SessionState, fd: int, bound: Descriptor) -> bool:
     """Whether a binding of stdout or stderr is what the innermost running
     redirect that took it over points it at, or the shell's own terminal
-    where none did (``exec 3>&1 >f; exec >&3``).
+    where none did (``exec 3>&1 >f; exec >&3``). A closed one never is, as
+    it holds nothing to tell it by.
 
     Args:
         session (SessionState): the shell.
@@ -909,6 +913,7 @@ def _as_given(session: SessionState, fd: int, bound: Descriptor) -> bool:
                 bound.file is given.file
                 and bound.stream is given.stream
                 and bound.source is given.source
+                and CLOSED not in (bound.identity, given.identity)
             )
     own = Channel.STDOUT if fd == FD_STDOUT else Channel.STDERR
     return (
@@ -996,7 +1001,7 @@ def diverted_file(
         file = None if bound is None else bound.file
         if file is None or file.source is not None or file.pipe:
             return None
-        return file.scope.virtual
+        return file
     return sink.output_file if isinstance(sink, Recorder) else None
 
 
@@ -1007,18 +1012,19 @@ async def divert_statement(
     statement: TSNodeLike,
     command: str,
 ) -> list[Written]:
-    """Send one statement's output where the shell's `exec` bindings point.
+    """Send what one statement returned where the shell's `exec` bindings
+    point, and answer for what it wrote there as it ran.
 
     Called after each statement of a shell's own loop; with no `exec`
-    redirect in force the output passes through. What was written on a
-    stream bound to a file is written there (the file was truncated at
-    `exec` time), as the stream was bound when it was written; what the
-    statement returned goes as the stream is bound now. One bound to
-    another stream crosses over (`exec 2>&1` puts stderr on stdout), a
-    closed one is dropped, and one bound to stdin fails with bash's
-    `write error: Bad file descriptor`, which is reported on stderr
-    through stderr's own binding and makes the statement's status 1,
-    which `$?` shows. An unwritable stderr fails only a statement that
+    redirect in force the output passes through. What a stream bound to
+    a file takes is written there (the file was truncated at `exec`
+    time), and is all in place before the next statement runs. One bound
+    to another stream crosses over (`exec 2>&1` puts stderr on stdout),
+    and a closed one is dropped. One bound to stdin fails with bash's
+    `write error: Bad file descriptor`, and a file whose store refused
+    the bytes with the words a redirect onto it has, which is reported on
+    stderr through stderr's own binding and makes the statement's status
+    1, which `$?` shows. An unwritable stderr fails only a statement that
     sent its own stdout there (``>&2``); a lost diagnostic leaves the
     status the command earned. A closed pipe is SIGPIPE for the writer: a
     program or subshell ends with 141, the shell's own write ends the
@@ -1034,29 +1040,28 @@ async def divert_statement(
         command (str): the statement's recorded line; its first word
             names the writer in a write error.
     """
-    session = recorder.session
+    session, files = recorder.session, recorder.files
     if (
         session.exec_stdout is None
         and session.exec_stderr is None
-        and not any(isinstance(key, Moved) for key, _, _ in written)
+        and not recorder.dropped
+        and not files.busy
+        and files.failure is None
     ):
         return written
     earned = io.exit_code
     rest: list[Written] = []
-    failed = unwritable = False
     runs = [
-        (key, async_chain([chunk[1] for chunk in run]), settled)
-        for (key, settled), run in groupby(written, key=itemgetter(0, 2))
+        (channel, async_chain([chunk[1] for chunk in run]), settled)
+        for (channel, settled), run in groupby(written, key=itemgetter(0, 2))
     ]
-    for index, (key, data, settled) in enumerate(runs):
-        channel = key.channel if isinstance(key, Moved) else key
+    for index, (channel, data, settled) in enumerate(runs):
         try:
-            refused = await _routed(recorder, key, data, settled, rest)
+            await _routed(recorder, channel, data, settled, rest)
         except PipeClosed:
             # SIGPIPE keeps what the writer already said on stderr.
             for later, more, fixed in runs[index + 1 :]:
-                on = later.channel if isinstance(later, Moved) else later
-                if on == Channel.STDERR:
+                if later == Channel.STDERR:
                     await _routed(recorder, later, more, fixed, rest)
             if channel == Channel.STDOUT and await answer_closed(
                 io,
@@ -1067,53 +1072,87 @@ async def divert_statement(
                 raise ExitSignal(SIGPIPE_STATUS) from None
             io.exit_code = SIGPIPE_STATUS
             break
-        if refused:
-            failed = failed or channel == Channel.STDOUT
-            unwritable = unwritable or channel == Channel.STDERR
-    if failed:
-        line = write_error_line(command)
+    say = partial(_routed, recorder, Channel.STDERR, settled=False, rest=rest)
+    failed = await land_files(files, session, say)
+    unwritable = {on for on, name in recorder.dropped if name != CLOSED}
+    recorder.dropped.clear()
+    if Channel.STDOUT in failed | unwritable:
         io.exit_code = 1
-        await _routed(recorder, Channel.STDERR, line, False, rest)
-    elif unwritable and io.exit_code == 0 and _stdout_to_stderr(statement):
+        if not failed:
+            await say(write_error_line(command))
+    elif (
+        failed | unwritable
+        and io.exit_code == 0
+        and _stdout_to_stderr(statement)
+    ):
         io.exit_code = 1
     if io.exit_code != earned:
         record_status(session, io.exit_code)
     return rest
 
 
+async def land_files(
+    files: FileWriters,
+    session: SessionState,
+    say: Callable[[bytes], Awaitable[None]],
+) -> set[Channel]:
+    """Commit what a statement wrote to the files a shell's ``exec`` moved
+    its streams to, and say of one whose store refused the bytes what a
+    redirect onto it says.
+
+    Args:
+        files (FileWriters): the statement's files.
+        session (SessionState): the shell.
+        say (Callable[[bytes], Awaitable[None]]): writes its stderr, left
+            alone when that is what the file takes.
+
+    Returns:
+        set[Channel]: the streams that were refused.
+    """
+    await files.finish()
+    if files.failure is None:
+        return set()
+    (file, reason), files.failure = files.failure, None
+    refused = {
+        channel
+        for channel, fd in OUTPUT_FDS.items()
+        if (bound := session.moved(fd)) is not None and bound.file is file
+    }
+    if Channel.STDERR not in refused:
+        await say(_error_line(file.scope.raw_path, reason))
+    return refused or {Channel.STDOUT}
+
+
 async def _routed(
     recorder: StatementRecorder,
-    key: Channel | Moved,
+    channel: Channel,
     data: ByteSource,
     settled: bool,
     rest: list[Written],
-) -> bool:
-    """Send one run of output where its stream pointed, adding what
-    reaches the terminal to ``rest``; True when the write failed.
+) -> None:
+    """Send one run of output where its stream points, adding what
+    reaches the terminal to ``rest``.
 
     Args:
         recorder (StatementRecorder): what the statement wrote into.
-        key (Channel | Moved): the stream the statement wrote on.
+        channel (Channel): the stream the statement wrote on.
         data (ByteSource): the bytes, in the order they were written.
         settled (bool): they stay on the channel.
         rest (list[Written]): what is left for the terminal so far.
     """
-    if isinstance(key, Moved):
-        moved: Descriptor | None = key.descriptor
-        channel = key.channel
-    else:
-        channel = key
-        moved = None if settled else recorder.moved(channel)
+    moved = None if settled else recorder.moved(channel)
     if moved is None:
         rest.append((channel, data, True))
-        return False
-    if moved.stream is not None:
+    elif moved.stream is not None:
         if not await recorder.send(moved.stream, data):
             rest.append((moved.stream.channel, data, True))
-        return False
-    return not await write_moved(
-        recorder.dispatch, recorder.session, moved, data
-    )
+    elif moved.file is not None:
+        async with aclosing(chunks(data)) as source:
+            async for part in source:
+                await recorder.files.write(moved.file, part)
+    else:
+        await discard_streams(data)
+        recorder.dropped.add((channel, moved.identity))
 
 
 async def land_late(
@@ -1130,6 +1169,11 @@ async def land_late(
         all_stdout (list[ByteSource | None]): stdout the shell returns.
         merged_io (IOResult): the shell's result so far.
     """
+    rest: list[Written] = []
+    say = partial(_routed, recorder, Channel.STDERR, settled=False, rest=rest)
+    await land_files(recorder.files, recorder.session, say)
+    if rest:
+        merged_io = await land(rest, recorder.sink, all_stdout, merged_io)
     if not recorder.busy:
         leave()
         return merged_io
@@ -1138,11 +1182,11 @@ async def land_late(
     leave(landed)
     try:
         while recorder.busy:
-            rest: list[Written] = []
-            for key, data, settled in await statement_output(
+            rest = []
+            for channel, data, settled in await statement_output(
                 recorder, None, IOResult()
             ):
-                await _routed(recorder, key, data, settled, rest)
+                await _routed(recorder, channel, data, settled, rest)
             merged_io = await land(rest, recorder.sink, all_stdout, merged_io)
     finally:
         landed.set_result(None)

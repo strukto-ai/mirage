@@ -714,10 +714,10 @@ async def test_a_job_writing_before_its_statement_lands_follows_it():
 
 
 @pytest.mark.asyncio
-async def test_a_job_writing_once_its_statement_stopped_recording_waits():
-    # What a job writes once the recording ended waits until what waited
-    # for the file an exec moved stdout to is there, so it cannot
-    # overtake it.
+async def test_a_job_writing_while_its_statement_lands_stays_behind_it():
+    # What a job writes while the file an exec moved stdout to takes what
+    # came before goes in after it; once the recording ended, the job
+    # writes where the shell's jobs do.
     events: list[tuple[str, bytes]] = []
 
     async def dispatch(op, _path, data=b"", **_kwargs):
@@ -744,7 +744,12 @@ async def test_a_job_writing_once_its_statement_stopped_recording_waits():
     await asyncio.sleep(0)
     await jobs.emit(Channel.STDOUT, b"c\n")
     await landing
-    assert events == [("file", b"a\nb\n"), ("shell", b"c\n")]
+    await jobs.emit(Channel.STDOUT, b"d\n")
+    assert events == [
+        ("file", b"a\nb\n"),
+        ("file", b"c\n"),
+        ("shell", b"d\n"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -980,6 +985,24 @@ EXEC_IN_CHILDREN = [
         "printf 'x\\n' > f; exec 1< f; ( echo hi; echo rc=$? >&2 )",
         "",
         "bash: line 1: echo: write error: Bad file descriptor\nrc=1\n",
+        0,
+    ),
+    (
+        "{ exec 1>&0; echo hi; echo rc=$? >&2; } 1>&-",
+        "",
+        "bash: line 1: echo: write error: Bad file descriptor\nrc=1\n",
+        0,
+    ),
+    (
+        "exec 5>&1; { exec 1>&0; echo hi; echo rc=$? >&5; } 1>&- 2>&5",
+        "bash: line 1: echo: write error: Bad file descriptor\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "{ exec 2>&-; echo hi >&2; echo rc=$?; } 2>&-",
+        "rc=1\n",
+        "",
         0,
     ),
 ]

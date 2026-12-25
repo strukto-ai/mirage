@@ -31,6 +31,7 @@ import {
 import type { Held } from '../../../../execution/job/waits.ts'
 import { SyncModeNotImplementedError } from '../../../../machine/sync/errors.ts'
 import { PipeInput, share, SharedInput } from '../../../../io/async_line_iterator.ts'
+import { chunks } from '../../../../io/cooperative.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
 import { asyncChain, discardStreams } from '../../../../io/stream.ts'
 import { followedTarget } from '../../../../commands/builtin/utils/paths.ts'
@@ -70,7 +71,6 @@ import {
   FileDescription,
   FileInput,
   Inherited,
-  Moved,
   namedDescriptor,
   Recorder,
   redirectOperations,
@@ -91,7 +91,13 @@ import type { ExecuteFn } from '../../../expand/types.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
-import { createFile, openedStat, openRead, writeDescription } from '../../create.ts'
+import {
+  createFile,
+  type FileWriters,
+  openedStat,
+  openRead,
+  writeDescription,
+} from '../../create.ts'
 import { programHead, ranFile } from '../../find_action_dispatch.ts'
 import { statBy } from '../../../lookup/search.ts'
 import type { NamespaceLinks, StatPath } from '../../../../view/types.ts'
@@ -480,7 +486,8 @@ function bind(
 /**
  * Whether a binding of stdout or stderr is what the innermost running redirect
  * that took it over points it at, or the shell's own terminal where none did
- * (`exec 3>&1 >f; exec >&3`). Mirrors Python's _as_given.
+ * (`exec 3>&1 >f; exec >&3`). A closed one never is, as it holds nothing to
+ * tell it by. Mirrors Python's _as_given.
  */
 function asGiven(session: SessionState, fd: number, bound: Descriptor): boolean {
   for (const { shadowed } of [...session.levels].reverse()) {
@@ -489,7 +496,9 @@ function asGiven(session: SessionState, fd: number, bound: Descriptor): boolean 
       return (
         bound.file === given.file &&
         (bound.stream ?? null) === (given.stream ?? null) &&
-        bound.source === given.source
+        bound.source === given.source &&
+        bound.identity !== CLOSED &&
+        given.identity !== CLOSED
       )
   }
   return (
@@ -792,22 +801,23 @@ export function divertedFile(
 ): string | FileDescription | null {
   if (session.execStdout !== null) {
     const file = session.descriptors.get(FD_STDOUT)?.file ?? null
-    return file?.source !== null || file.pipe ? null : file.scope.virtual
+    return file?.source !== null || file.pipe ? null : file
   }
   return sink instanceof Recorder ? sink.outputFile : null
 }
 
 /**
- * Send one statement's output where the shell's `exec` bindings point.
- * Called after each statement of a shell's own loop; with no `exec` redirect
- * in force the output passes through. What was written on a stream bound to a
- * file is written there (the file was truncated at `exec` time), as the stream
- * was bound when it was written; what the statement returned goes as the
- * stream is bound now. One bound to another stream crosses over (`exec 2>&1`
- * puts stderr on stdout), a closed one is dropped, and one bound to stdin
- * fails with bash's `write error: Bad file descriptor`, which is reported on
- * stderr through stderr's own binding and makes the statement's status 1,
- * which `$?` shows. An unwritable stderr fails only a statement that sent its
+ * Send what one statement returned where the shell's `exec` bindings point, and
+ * answer for what it wrote there as it ran. Called after each statement of a
+ * shell's own loop; with no `exec` redirect in force the output passes through.
+ * What a stream bound to a file takes is written there (the file was truncated
+ * at `exec` time), and is all in place before the next statement runs. One
+ * bound to another stream crosses over (`exec 2>&1` puts stderr on stdout), and
+ * a closed one is dropped. One bound to stdin fails with bash's `write error:
+ * Bad file descriptor`, and a file whose store refused the bytes with the words
+ * a redirect onto it has, which is reported on stderr through stderr's own
+ * binding and makes the statement's status 1, which `$?` shows. An unwritable
+ * stderr fails only a statement that sent its
  * own stdout there (`>&2`); a lost diagnostic leaves the status the command
  * earned. A closed pipe is SIGPIPE for the writer: a program or subshell ends
  * with 141, the shell's own write ends the shell. `recorder` is what the
@@ -823,36 +833,33 @@ export async function divertStatement(
   statement: TSNodeLike,
   command: string,
 ): Promise<readonly Written[]> {
-  const { session } = recorder
+  const { dropped, files, session } = recorder
   if (
     session.execStdout === null &&
     session.execStderr === null &&
-    !written.some(([key]) => key instanceof Moved)
+    dropped.length === 0 &&
+    !files.busy &&
+    files.failure === null
   )
     return written
   const earned = io.exitCode
   const rest: Written[] = []
-  let failed = false
-  let unwritable = false
   // Adjacent chunks of one stream and one kind joined, in order.
   const grouped: Written[] = []
-  for (const [key, data, settled] of written) {
+  for (const [channel, data, settled] of written) {
     const last = grouped[grouped.length - 1]
-    if (last?.[0] === key && last[2] === settled)
-      grouped[grouped.length - 1] = [key, asyncChain([last[1], data]), settled]
-    else grouped.push([key, data, settled])
+    if (last?.[0] === channel && last[2] === settled)
+      grouped[grouped.length - 1] = [channel, asyncChain([last[1], data]), settled]
+    else grouped.push([channel, data, settled])
   }
-  for (const [index, [key, data, settled]] of grouped.entries()) {
-    const channel = key instanceof Moved ? key.channel : key
-    let refused: boolean
+  for (const [index, [channel, data, settled]] of grouped.entries()) {
     try {
-      refused = await routed(recorder, key, data, settled, rest)
+      await routed(recorder, channel, data, settled, rest)
     } catch (err) {
       if (!(err instanceof PipeClosed)) throw err
       // SIGPIPE keeps what the writer already said on stderr.
       for (const [later, more, fixed] of grouped.slice(index + 1))
-        if ((later instanceof Moved ? later.channel : later) === Channel.STDERR)
-          await routed(recorder, later, more, fixed, rest)
+        if (later === Channel.STDERR) await routed(recorder, later, more, fixed, rest)
       if (
         channel === Channel.STDOUT &&
         (await answerClosed(io, (said, more) => routed(recorder, said, more, false, rest)))
@@ -862,15 +869,16 @@ export async function divertStatement(
       io.exitCode = SIGPIPE_STATUS
       break
     }
-    if (refused) {
-      failed ||= channel === Channel.STDOUT
-      unwritable ||= channel === Channel.STDERR
-    }
   }
-  if (failed) {
+  const say = (line: Uint8Array): Promise<void> =>
+    routed(recorder, Channel.STDERR, line, false, rest)
+  const failed = await landFiles(files, session, say)
+  const refused = new Set(failed)
+  for (const [on, name] of dropped.splice(0)) if (name !== CLOSED) refused.add(on)
+  if (refused.has(Channel.STDOUT)) {
     io.exitCode = 1
-    await routed(recorder, Channel.STDERR, writeErrorLine(command), false, rest)
-  } else if (unwritable && io.exitCode === 0 && stdoutToStderr(statement)) {
+    if (failed.size === 0) await say(writeErrorLine(command))
+  } else if (refused.size > 0 && io.exitCode === 0 && stdoutToStderr(statement)) {
     io.exitCode = 1
   }
   if (io.exitCode !== earned) recordStatus(session, io.exitCode)
@@ -878,28 +886,51 @@ export async function divertStatement(
 }
 
 /**
- * Send one run of output where its stream pointed, adding what reaches the
- * terminal to `rest`; true when the write failed. One `settled` stays on its
- * channel. Mirrors Python's _routed.
+ * Commit what a statement wrote to the files a shell's `exec` moved its streams
+ * to, and say of one whose store refused the bytes what a redirect onto it
+ * says; `say` writes the shell's stderr, left alone when that is what the file
+ * takes. Answers the streams that were refused. Mirrors Python's land_files.
+ */
+export async function landFiles(
+  files: FileWriters,
+  session: SessionState,
+  say: (line: Uint8Array) => Promise<void>,
+): Promise<Set<Channel>> {
+  await files.finish()
+  if (files.failure === null) return new Set()
+  const [file, reason] = files.failure
+  files.failure = null
+  const refused = new Set(
+    [...OUTPUT_FDS]
+      .filter(([, fd]) => session.moved(fd)?.file === file)
+      .map(([channel]) => channel),
+  )
+  if (!refused.has(Channel.STDERR)) await say(errorLine(file.scope.rawPath, reason))
+  return refused.size > 0 ? refused : new Set([Channel.STDOUT])
+}
+
+/**
+ * Send one run of output where its stream points, adding what reaches the
+ * terminal to `rest`. One `settled` stays on its channel. Mirrors Python's
+ * _routed.
  */
 async function routed(
   recorder: StatementRecorder,
-  key: Channel | Moved,
+  channel: Channel,
   data: ByteSource,
   settled: boolean,
   rest: Written[],
-): Promise<boolean> {
-  const channel = key instanceof Moved ? key.channel : key
-  const moved = key instanceof Moved ? key.descriptor : settled ? null : recorder.moved(channel)
-  if (moved === null) {
-    rest.push([channel, data, true])
-    return false
-  }
-  if (moved.stream != null) {
+): Promise<void> {
+  const moved = settled ? null : recorder.moved(channel)
+  if (moved === null) rest.push([channel, data, true])
+  else if (moved.stream != null) {
     if (!(await recorder.send(moved.stream, data))) rest.push([moved.stream.channel, data, true])
-    return false
+  } else if (moved.file !== null) {
+    for await (const part of chunks(data)) await recorder.files.write(moved.file, part)
+  } else {
+    await discardStreams(data)
+    recorder.dropped.push([channel, moved.identity])
   }
-  return !(await writeMoved(recorder.dispatch, recorder.session, moved, data))
 }
 
 /**
@@ -914,6 +945,11 @@ export async function landLate(
   allStdout: (ByteSource | null)[],
   mergedIo: IOResult,
 ): Promise<IOResult> {
+  const early: Written[] = []
+  await landFiles(recorder.files, recorder.session, (line) =>
+    routed(recorder, Channel.STDERR, line, false, early),
+  )
+  if (early.length > 0) mergedIo = await land(early, recorder.sink, allStdout, mergedIo)
   const { busy } = recorder
   if (!busy) {
     leave()
@@ -929,8 +965,8 @@ export async function landLate(
   try {
     while (recorder.busy) {
       const rest: Written[] = []
-      for (const [key, data, settled] of await statementOutput(recorder, null, new IOResult()))
-        await routed(recorder, key, data, settled, rest)
+      for (const [channel, data, settled] of await statementOutput(recorder, null, new IOResult()))
+        await routed(recorder, channel, data, settled, rest)
       mergedIo = await land(rest, recorder.sink, allStdout, mergedIo)
     }
   } finally {

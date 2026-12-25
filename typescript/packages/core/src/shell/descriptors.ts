@@ -241,21 +241,6 @@ export class Inherited {
 }
 
 /**
- * A shell's own stdout or stderr where an `exec` had moved it (`descriptor`)
- * as something was written on it, wherever a later `exec` moves it. Mirrors
- * Python's Moved.
- */
-export class Moved extends Inherited {
-  constructor(
-    owner: StreamOwner,
-    channel: Channel,
-    readonly descriptor: Descriptor,
-  ) {
-    super(owner, channel)
-  }
-}
-
-/**
  * What one level's command wrote, in order, for the level to route. A chunk
  * on a channel goes through the level's descriptor table; one written to a
  * stream another level owns stays in place on its way up to that level, so it
@@ -382,6 +367,14 @@ export interface Descriptor {
   readonly stream?: Inherited | null
 }
 
+/** The files a level's descriptors write, which an op of the line may reach (`Caller.streamed`). */
+export interface OpenFiles {
+  /** The open file descriptions, one of them maybe twice. */
+  descriptions(): Iterable<FileDescription>
+  /** Commit what went into a file, for an op that reaches it: one of `descriptions`, or any other. */
+  hold(file: FileDescription): Promise<void>
+}
+
 /**
  * A descriptor a running redirect took over, which it puts back as it ends.
  * Mirrors Python's Shadowed.
@@ -408,4 +401,6 @@ export interface Level {
    * command began.
    */
   readonly began: ReadonlyMap<number, Descriptor | null>
+  /** The shell's descriptors as it found them. */
+  readonly before: ReadonlyMap<number, Descriptor>
 }

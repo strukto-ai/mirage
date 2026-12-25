@@ -835,7 +835,7 @@ def test_moved_is_where_an_exec_put_a_stream_beneath_the_redirects_run():
     own = Inherited(session.terminal, Channel.STDOUT)
     given = Descriptor("/data/f")
     session.levels.append(
-        Level({FD_STDOUT: Shadowed(own, log, given)}, {1: None, 2: None})
+        Level({FD_STDOUT: Shadowed(own, log, given)}, {1: None, 2: None}, {})
     )
     session.exec_stdout = None
     session.descriptors[FD_STDOUT] = given
@@ -852,7 +852,7 @@ def test_rebound_starts_from_the_innermost_redirect():
     session = SessionState(session_id="t")
     log = _exec_stdout(session, "/data/log")
     assert session.rebound(FD_STDOUT) is log
-    session.levels.append(Level({}, {FD_STDOUT: log, FD_STDERR: None}))
+    session.levels.append(Level({}, {FD_STDOUT: log, FD_STDERR: None}, {}))
     assert session.rebound(FD_STDOUT) is None
     terminal = Inherited(session.terminal, Channel.STDOUT)
     session.exec_stdout = None

@@ -20,6 +20,7 @@ export {
   heldStream,
   installExecRedirects,
   ForkRoute,
+  landFiles,
   landLate,
   ownOutput,
   writeMoved,

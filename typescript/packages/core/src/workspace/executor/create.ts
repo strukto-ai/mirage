@@ -15,9 +15,17 @@
 import { chunks } from '../../io/cooperative.ts'
 import { followedTarget } from '../../commands/builtin/utils/paths.ts'
 import { regularSize } from '../../commands/builtin/utils/stream.ts'
+import { PipeClosed } from '../../io/errors.ts'
 import { OpReport, type ByteSource, type OpenedStat } from '../../io/types.ts'
-import type { FileDescription } from '../../shell/descriptors.ts'
-import { DEFAULT_UMASK, getCurrentEvaluation } from '../../context/session_context.ts'
+import { ByteWriter } from '../../io/writer.ts'
+import type { FileDescription, OpenFiles } from '../../shell/descriptors.ts'
+import {
+  bindCaller,
+  currentCaller,
+  DEFAULT_UMASK,
+  getCurrentEvaluation,
+  runLanding,
+} from '../../context/session_context.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { ZERO_CHUNK_SIZE } from '../../core/dev/constants.ts'
@@ -32,7 +40,7 @@ import {
   sliceStream,
 } from '../../io/stream.ts'
 import type { SessionState } from '../session/session.ts'
-import { hasAborted, makeAbortError } from '../../utils/abort.ts'
+import { hasAborted, makeAbortError, settledWithin } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.executor.create')
@@ -132,65 +140,83 @@ export async function writeDescription(
     await drain(data)
     return
   }
-  if (file.emit !== null) {
-    for await (const part of chunks(data)) await file.emit(part)
-    return
-  }
-  const turn = file.writing
-  let done = (): void => undefined
-  file.writing = new Promise((resolve) => (done = resolve))
-  try {
-    await turn
+  const emit = await inTurn(file, async () => {
+    if (file.emit !== null) return file.emit
     const writer = getCurrentEvaluation()?.frame.abortSignal ?? undefined
     if (!kept && hasAborted(writer)) throw makeAbortError(writer)
-    if (file.source === null && (!file.opened || file.append || (replace && file.offset === 0))) {
-      file.offset += await createCounted(dispatch, session, file.where, data, file.append)
-      file.opened = true
-      return
-    }
-    if (
-      file.source === null &&
-      file.offset === 0 &&
-      (await firstWrite(dispatch, session, file, data))
-    ) {
-      return
-    }
-    if (!file.opened) {
-      await createFile(dispatch, session, file.where, new Uint8Array(), file.append)
-      file.opened = true
-    }
-    const start = file.offset + (file.source?.lines.position ?? 0)
-    const parts = chunks(data)
-    const first = await parts.next()
-    const moved: [number] = [0]
-    const report = new OpReport()
-    try {
-      if (data instanceof Uint8Array) {
-        if (data.byteLength > 0) await dispatch('pwrite', file.where, [data, start], {}, report)
-        moved[0] = data.byteLength
-      } else if (first.done !== true) {
-        const body = counted(asyncChain([first.value, parts]), moved)
-        await dispatch('pwrite', file.where, [body, start], {}, report)
-      }
-    } catch (err) {
-      moved[0] = Math.min(moved[0], report.bytes ?? 0)
-      throw err
-    } finally {
-      await parts.return?.()
-      if (moved[0] > 0) {
-        file.offset = start + moved[0]
-        if (file.source !== null) {
-          const content = (
-            await dispatch('read', file.where, [], { stream: true })
-          )[0] as ByteSource
-          file.source.lines = await file.source.lines.reopen(sliceStream(content, file.offset))
-        }
-      }
-    }
+    await writeOn(dispatch, session, file, data, replace)
+    return null
+  })
+  if (emit !== null) for await (const part of chunks(data)) await emit(part)
+}
+
+/** Run `write` once every one before it has run. */
+async function inTurn<T>(queue: { writing: Promise<void> }, write: () => Promise<T>): Promise<T> {
+  const turn = queue.writing
+  let done = (): void => undefined
+  queue.writing = new Promise((resolve) => (done = resolve))
+  try {
+    await turn
+    return await write()
   } finally {
     done()
   }
 }
+
+/** `writeDescription` once the write's turn has come. Mirrors Python's _write_on. */
+async function writeOn(
+  dispatch: DispatchFn,
+  session: SessionState,
+  file: FileDescription,
+  data: ByteSource,
+  replace: boolean,
+): Promise<void> {
+  if (file.source === null && (!file.opened || file.append || (replace && file.offset === 0))) {
+    file.offset += await createCounted(dispatch, session, file.where, data, file.append)
+    file.opened = true
+    return
+  }
+  if (
+    file.source === null &&
+    file.offset === 0 &&
+    (await firstWrite(dispatch, session, file, data))
+  ) {
+    return
+  }
+  if (!file.opened) {
+    await createFile(dispatch, session, file.where, new Uint8Array(), file.append)
+    file.opened = true
+  }
+  const start = file.offset + (file.source?.lines.position ?? 0)
+  const parts = chunks(data)
+  const first = await parts.next()
+  const moved: [number] = [0]
+  const report = new OpReport()
+  try {
+    if (data instanceof Uint8Array) {
+      if (data.byteLength > 0) await dispatch('pwrite', file.where, [data, start], {}, report)
+      moved[0] = data.byteLength
+    } else if (first.done !== true) {
+      const body = counted(asyncChain([first.value, parts]), moved)
+      await dispatch('pwrite', file.where, [body, start], {}, report)
+    }
+  } catch (err) {
+    moved[0] = Math.min(moved[0], report.bytes ?? 0)
+    throw err
+  } finally {
+    await parts.return?.()
+    if (moved[0] > 0) {
+      file.offset = start + moved[0]
+      if (file.source !== null) {
+        const content = (await dispatch('read', file.where, [], { stream: true }))[0] as ByteSource
+        file.source.lines = await file.source.lines.reopen(sliceStream(content, file.offset))
+      }
+    }
+  }
+}
+
+// How long a stream's first bytes wait for more before they go out alone.
+const SETTLE_SECONDS = 0.05
 
 const streaming = new Set<string>()
 
@@ -219,13 +245,14 @@ async function firstWrite(
 }
 
 /**
- * Claim a description's file for a write from offset 0 as one stream, and
- * run `write` with whether the file is claimed and still empty. The same
- * bytes from offset 0 in `pwrite` windows cost a copy of the file each on a
- * store whose `pwrite` rewrites it, so `cmd > f` would move the file's size
- * squared. The backing file (the store and its key, alike for every
- * workspace mounting that store) is claimed before the size is read and kept
- * until the stream ends, so another description of it writing meanwhile
+ * Claim a description's file for a write at its end as one stream, and run
+ * `write` with whether the file is claimed and ends at `offset`, where the
+ * description stands. The same bytes from offset 0 in `pwrite` windows cost a
+ * copy of the file each on a store whose `pwrite` rewrites it, so `cmd > f`
+ * would move the file's size squared, and a slow command's would not show
+ * until a window is full. The backing file (the store and its key, alike for
+ * every workspace mounting that store) is claimed before the size is read and
+ * kept until the stream ends, so another description of it writing meanwhile
  * takes the windows, which interleave as two descriptors do, instead of
  * replacing what this one wrote; a file in another store never contends.
  * Mirrors Python's sole_stream.
@@ -234,6 +261,7 @@ export async function soleStream<T>(
   dispatch: DispatchFn,
   file: FileDescription,
   write: (sole: boolean) => Promise<T>,
+  offset = 0,
 ): Promise<T> {
   const report = new OpReport()
   try {
@@ -247,13 +275,244 @@ export async function soleStream<T>(
   if (streaming.has(store)) return write(false)
   streaming.add(store)
   try {
-    return await write((await sizeOf(dispatch, file.where)) === 0)
+    return await write((await sizeOf(dispatch, file.where)) === offset)
   } finally {
     streaming.delete(store)
   }
 }
 
-/** The size of the file a description opened, null when unknown. Mirrors Python's _size. */
+/**
+ * A stream's bytes when it ends with its first ones, as one command's output
+ * does, which one write lands; else the stream, those bytes still ahead.
+ * Mirrors Python's _settled.
+ */
+async function settled(source: ByteSource): Promise<ByteSource> {
+  const parts = chunks(source)
+  const first = await parts.next()
+  if (first.done === true) return new Uint8Array()
+  const coming = parts.next()
+  if ((await settledWithin(coming, SETTLE_SECONDS)) && (await coming).done === true)
+    return first.value
+
+  async function* whole(): AsyncIterable<Uint8Array> {
+    try {
+      yield first.value as Uint8Array
+      let part = await coming
+      while (part.done !== true) {
+        yield part.value
+        part = await parts.next()
+      }
+    } finally {
+      await parts.return?.()
+    }
+  }
+  return whole()
+}
+
+/**
+ * The files a level's commands write as they run, each through one stream,
+ * whichever descriptor of it the bytes came on, so they keep their order. A
+ * stream starts with the first bytes, so a command that writes the file itself
+ * (`shuf -o f > f`) is not clobbered by an empty write, and each of its writes
+ * takes all that came while the last one ran, so a loop's many small writes
+ * cost a backend a few. An op of the line that reaches the file commits first
+ * what went in (`hold`), so it finds it there as a descriptor's writes leave
+ * it; what comes after starts a stream at the description's offset, for the
+ * next op to find (`{ echo A; wc -l < f; echo B; wc -l < f; } > f`). Mirrors
+ * Python's FileWriters.
+ */
+export class FileWriters implements OpenFiles {
+  /** The first write that failed, and the file it was on. */
+  failure: readonly [FileDescription, unknown] | null = null
+  writing: Promise<void> = Promise.resolve()
+  private readonly files = new Set<FileDescription>()
+  private readonly opened = new Set<FileDescription>()
+  private readonly taken = new Set<FileDescription>()
+  // Opened by the level and written by nothing since.
+  private readonly fresh = new Set<FileDescription>()
+  // A file whose write failed: the rest of its bytes go nowhere.
+  private readonly broken = new Set<FileDescription>()
+  private readonly streams = new Map<FileDescription, ByteWriter>()
+  private over = false
+
+  constructor(
+    private readonly dispatch: DispatchFn,
+    private readonly session: SessionState,
+  ) {}
+
+  /** Whether `finish` has a file to let go. */
+  get busy(): boolean {
+    return this.streams.size > 0 || this.taken.size > 0
+  }
+
+  /** The files written here, and those the shell's descriptors hold open. */
+  *descriptions(): Iterable<FileDescription> {
+    yield* this.files
+    yield* this.session.openFiles()
+  }
+
+  /** Write a file the level opened, empty or to append to, through a stream from its start. */
+  open(file: FileDescription): void {
+    this.files.add(file)
+    this.opened.add(file)
+    this.fresh.add(file)
+  }
+
+  /** Whether a file is written through a stream here. */
+  holds(file: FileDescription): boolean {
+    return this.opened.has(file)
+  }
+
+  /**
+   * Write bytes to a file a descriptor holds open, through a stream, which
+   * every other write to the description joins meanwhile; into a pipe, or a file
+   * open to read too, at once. Mirrors Python's write.
+   */
+  async write(file: FileDescription, data: Uint8Array): Promise<void> {
+    if (!this.holds(file) && !file.pipe && file.source === null)
+      await inTurn(file, () => {
+        if (file.emit === null && !this.over) {
+          file.emit = (more) => this.write(file, more)
+          this.files.add(file)
+          this.opened.add(file)
+          this.taken.add(file)
+        }
+        return Promise.resolve()
+      })
+    if (!(await this.stream(file, data)))
+      await writeDescription(this.dispatch, this.session, file, data)
+  }
+
+  /**
+   * Write bytes into a file's stream; false when it has none here, or `finish`
+   * ended it while the write waited. Mirrors Python's stream.
+   */
+  async stream(file: FileDescription, data: Uint8Array): Promise<boolean> {
+    return inTurn(this, async () => {
+      if (!this.opened.has(file)) return false
+      if (data.byteLength === 0 || file.lost || this.broken.has(file)) return true
+      let writer = this.streams.get(file)
+      if (writer === undefined) {
+        // Another description of the file writes at its own offset.
+        for (const other of [...this.streams.keys()])
+          if (other.where.virtual === file.where.virtual) await this.commit(other)
+        writer = this.start(file)
+        this.streams.set(file, writer)
+      }
+      try {
+        await writer.write(data)
+        file.offset += data.byteLength
+      } catch (error) {
+        this.failed(file, error)
+      }
+      return true
+    })
+  }
+
+  /** Commit what went into a file, for an op that reaches it. */
+  async hold(file: FileDescription): Promise<void> {
+    await inTurn(this, async () => {
+      this.fresh.delete(file)
+      await this.commit(file)
+    })
+  }
+
+  /**
+   * Commit what went into each file and let it go; a file the level opened
+   * stays with it once its write failed, so the rest of its bytes go nowhere.
+   * What a descriptor writes later goes straight to its file. Mirrors Python's
+   * finish.
+   */
+  async finish(): Promise<void> {
+    await inTurn(this, async () => {
+      this.over = true
+      try {
+        for (const file of [...this.streams.keys()]) await this.commit(file)
+      } finally {
+        for (const file of this.taken) file.emit = null
+        for (const file of [...this.opened])
+          if (this.taken.has(file) || !this.broken.has(file)) this.opened.delete(file)
+        this.taken.clear()
+      }
+    })
+  }
+
+  /**
+   * Commit what a statement cut short had written, as a program a signal ends
+   * leaves its writes in its files; nothing after `finish`. Mirrors Python's
+   * keep.
+   */
+  async keep(): Promise<void> {
+    if (!this.busy) return
+    try {
+      await runLanding(() => this.finish())
+    } catch (error) {
+      logger.debug?.(`kept output not written: ${String(error)}`)
+    }
+  }
+
+  /** Drop what the streams have not written, for a level that failed. */
+  async abort(): Promise<void> {
+    for (const writer of this.streams.values()) await writer.abort()
+    this.streams.clear()
+    await this.finish()
+  }
+
+  private start(file: FileDescription): ByteWriter {
+    const offset = file.append || this.fresh.has(file) ? null : file.offset
+    return new ByteWriter((source) => this.consume(file, offset, source), true)
+  }
+
+  private async consume(
+    file: FileDescription,
+    offset: number | null,
+    source: ByteSource,
+  ): Promise<void> {
+    // The write is the level's own, so it waits on no hold of its file.
+    await bindCaller({ ...currentCaller(), streamed: [] }, async () => {
+      if (offset === null) {
+        await this.dispatch(file.append ? 'append' : 'write', file.where, [source])
+        return
+      }
+      const data = offset > 0 ? await settled(source) : source
+      const streamed = async (sole: boolean): Promise<boolean> => {
+        if (sole) await this.dispatch(offset > 0 ? 'append' : 'write', file.where, [data])
+        return sole
+      }
+      if (
+        !(data instanceof Uint8Array) &&
+        (await soleStream(this.dispatch, file, streamed, offset))
+      )
+        return
+      await this.dispatch('pwrite', file.where, [data, offset])
+    })
+  }
+
+  private async commit(file: FileDescription): Promise<void> {
+    const writer = this.streams.get(file)
+    if (writer === undefined) return
+    this.streams.delete(file)
+    this.fresh.delete(file)
+    try {
+      await writer.finish()
+    } catch (error) {
+      this.failed(file, error)
+    }
+  }
+
+  private failed(file: FileDescription, error: unknown): void {
+    if (
+      error instanceof PipeClosed ||
+      isAborting(error) ||
+      error instanceof SyncModeNotImplementedError
+    )
+      throw error
+    this.broken.add(file)
+    this.failure ??= [file, error]
+  }
+}
+
+/** The size of the file a description opened, null when unknown. Mirrors Python's _size_of. */
 async function sizeOf(dispatch: DispatchFn, scope: PathSpec): Promise<number | null> {
   let stat: unknown
   try {

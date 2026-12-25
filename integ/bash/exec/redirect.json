@@ -855,6 +855,76 @@
         "stdout": "rc=1\nx\n",
         "stderr": "bash: line 1: echo: write error: Bad file descriptor\n"
       }
+    },
+    {
+      "id": "exec_log_takes_each_write_as_it_is_made",
+      "seq": 110000333,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/xhold && : > /data/xhold/f && cd /data/xhold && ( exec 3>&1 > f; { echo a; wc -c < f >&3; echo c >> f; echo b; }; cat f >&3 ); rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\na\nb\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "exec_descriptor_takes_a_group_as_it_writes",
+      "seq": 110000334,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/xhold && : > /data/xhold/f && cd /data/xhold && { exec 3> f; { echo a; echo b >&3; wc -c < f >&2; echo c; } >&3; cat f; exec 4>> f; for i in 1 2; do echo $i; tail -n 1 f >&2; done >&4; cat f; }; rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nb\nc\na\nb\nc\n1\n2\n",
+        "stderr": "4\n1\n2\n"
+      }
     }
   ]
 }

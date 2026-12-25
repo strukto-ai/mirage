@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "id": "exec_log_shows_a_loop_as_it_runs",
+      "seq": 110000335,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/xhold && : > /data/xhold/f && cd /data/xhold && { ( exec > f; for i in 1 2; do echo $i; until [ -e go ]; do sleep 0.05; done; done ) & until [ -s f ]; do sleep 0.05; done; cat f; echo go > go; wait; cat f; }; rm -r /data/xhold",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n1\n2\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

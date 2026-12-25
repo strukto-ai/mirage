@@ -135,7 +135,7 @@ import { Policies, PolicyDenied } from '../../policy/index.ts'
 import type { DryRun, EntryGate, VfsExplanation } from '../../policy/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
-import { openedStats } from '../../shell/descriptors.ts'
+import { type FileDescription, openedStats } from '../../shell/descriptors.ts'
 import type { Visibility } from '../../types.ts'
 import {
   type CacheFacts,
@@ -488,6 +488,14 @@ async function collected(data: unknown, limit: number, path: PathSpec): Promise<
     await closeQuietly(data as ByteSource)
   }
   return concat(chunks)
+}
+
+/**
+ * The files the redirects and the shells around a call write
+ * (`Caller.streamed`), each once. Mirrors Python's _written_files.
+ */
+function writtenFiles(caller: Caller): FileDescription[] {
+  return [...new Set(caller.streamed.flatMap((files) => [...files.descriptions()]))]
 }
 
 /** The stats of the files the caller's redirects and its session's `exec`
@@ -1267,8 +1275,8 @@ export class Dispatcher {
       const held = whilePaused(caller ?? this.caller ?? undefined)
       if (held !== null) await held
       const making = caller ?? this.caller ?? currentCaller()
-      const streamed = making.streamed
-      if (streamed.length > 0) await this.handOver(streamed, name, path, args, kwargs)
+      const written = writtenFiles(making)
+      if (written.length > 0) await this.handOver(making, written, name, path, args, kwargs)
       if (caller !== undefined && caller !== this.caller) {
         const view = this.forCaller(caller)
         const run = (): ReturnType<DispatchFn> => view.dispatch(name, path, args, kwargs, report)
@@ -1322,7 +1330,7 @@ export class Dispatcher {
       const dst = args?.[0] instanceof PathSpec ? args[0] : null
       const reading = UNLINKING_OPS.has(name) ? opened(making) : []
       const moved =
-        (streamed.length > 0 || reading.length > 0) && UNLINKING_OPS.has(name)
+        (written.length > 0 || reading.length > 0) && UNLINKING_OPS.has(name)
           ? ([this.spelled(path, false), dst === null ? null : this.spelled(dst, false)] as const)
           : null
       const taken = moved === null ? [] : await losingName(reading, ...moved)
@@ -1331,7 +1339,7 @@ export class Dispatcher {
           ? await run()
           : await this.admitWrite(run)
       if (moved !== null) {
-        this.carry(streamed, ...moved)
+        this.carry(written, ...moved)
         carryOpened(reading, taken, ...moved)
       }
       return answer
@@ -1363,13 +1371,15 @@ export class Dispatcher {
   }
 
   /**
-   * Have a redirect that writes a file this op reaches, by any spelling or,
-   * for a rename or removal, through a directory above it, commit what its
-   * command wrote so far, so the op finds what a descriptor's writes would
-   * have left there (`{ seq 3; wc -l < f; } > f`).
+   * Have a redirect, or a shell its `exec` moved, that writes a file this op
+   * reaches, by any spelling or, for a rename or removal, through a directory
+   * above it, commit what its command wrote so far, so the op finds what a
+   * descriptor's writes would have left there (`{ seq 3; wc -l < f; } > f`).
+   * `written` is the caller's written files.
    */
   private async handOver(
-    streamed: Caller['streamed'],
+    caller: Caller,
+    written: readonly FileDescription[],
     name: string,
     path: PathSpec,
     args: readonly unknown[] | undefined,
@@ -1380,15 +1390,15 @@ export class Dispatcher {
         .filter((p): p is PathSpec => p instanceof PathSpec)
         .map((p) => this.spelled(p)),
     )
-    for (const [file, hold] of streamed) {
+    for (const file of written) {
       const target = this.followed(file.where.virtual)
       if (reached.has(target) || (UNLINKING_OPS.has(name) && ownerPrefix(reached, target) !== null))
-        await hold()
+        for (const files of caller.streamed) await files.hold(file)
     }
   }
 
   /**
-   * Move each streamed description along a rename of its file or a directory
+   * Move each written description along a rename of its file or a directory
    * above it; lose it to a removal of either or to a file renamed over it, as
    * a descriptor keeps writing an unlinked file. The op's names are walked
    * before it runs, as the kernel walks them, a final link itself: a rename
@@ -1397,8 +1407,8 @@ export class Dispatcher {
    * session or through FUSE leaves the old name bound; carry a backend's file
    * identity once every VFS reports one.
    */
-  private carry(streamed: Caller['streamed'], src: string, to: string | null): void {
-    for (const [file] of streamed) {
+  private carry(written: readonly FileDescription[], src: string, to: string | null): void {
+    for (const file of written) {
       const at = file.where.virtual
       if (ownerPrefix([src], at) !== null) {
         if (to === null) file.lost = true
@@ -2480,7 +2490,7 @@ export class Dispatcher {
 
   /** Whether an output descriptor can replace a search answer. */
   private batchRedirected(virtual: string, caller: Caller): boolean {
-    for (const [file] of caller.streamed) {
+    for (const file of writtenFiles(caller)) {
       if (underPath(this.followed(file.where.virtual), virtual)) return true
     }
     return caller.outputFile !== null && underPath(this.followed(caller.outputFile), virtual)
@@ -3030,7 +3040,9 @@ export class Dispatcher {
     let holdable = false
     const alone: number[] = []
     const reading = caller ?? this.caller ?? currentCaller()
-    const redirected = new Set(reading.streamed.map(([file]) => this.followed(file.where.virtual)))
+    const redirected = new Set(
+      writtenFiles(reading).map((file) => this.followed(file.where.virtual)),
+    )
     const stage = reading.stage?.open === true ? reading.stage : null
     const batches = new Map<string, [MountEntry, CacheManager, PathSpec[]]>()
     const toHold = new Map<string, [MountEntry, [PathSpec, Call][]]>()

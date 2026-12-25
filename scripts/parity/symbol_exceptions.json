@@ -444,6 +444,14 @@
     "aborted": "TypeScript recognises an abort by the error's name; Python's cancellation is asyncio.CancelledError, which no voice words."
    }
   },
+  "workspace/executor/create": {
+   "python_only": {
+    "uncancelled": "Runs a level's writes to their end whatever cancels meanwhile; an asyncio task can be cancelled between two awaited steps, while a JavaScript promise runs on."
+   },
+   "typescript_only": {
+    "inTurn": "Python takes a write's turn with the description's asyncio.Lock; JavaScript has none, so each write waits on the promise of the one before it."
+   }
+  },
   "workspace/executor/redirect": {
    "typescript_only": {
     "runRedirects": "Extracted body wrapped by redirect ownership cleanup; Python uses a single try/finally body."

@@ -135,7 +135,7 @@ async def recorded_launch(
         return launched, merged_io
     finally:
         leave()
-        recorder.let_go()
+        await recorder.files.keep()
 
 
 async def execute_program(
@@ -253,7 +253,7 @@ async def _statement(
         call_stack (CallStack | None): the program's frames.
         recorder (StatementRecorder): where it writes as it runs.
     """
-    with recording(recorder):
+    with recording(recorder, recorder.files):
         stdout, io, ran = await recurse(
             child, context, stdin, call_stack, sink=recorder
         )
@@ -351,7 +351,7 @@ async def _run_program(
         recorder.output_file = diverted_file(session, sink)
         leave = record_jobs(session, recorder)
         try:
-            with recording(recorder):
+            with recording(recorder, recorder.files):
                 stdout, io, walked, rest = await walk(
                     statements,
                     statement_stdin(session, stdin, bound),
@@ -428,7 +428,7 @@ async def _run_program(
             )
         finally:
             leave()
-            recorder.let_go()
+            await recorder.files.keep()
     while i < len(children):
         child = children[i]
 
@@ -517,8 +517,6 @@ async def _run_program(
         at = i
         i += 1
         armed = err_trap_armed(session)
-        # What stays with the shell goes on as the statement runs; what an
-        # exec moved to a file waits, in order, for the routing below.
         recorder = StatementRecorder(session, sink, own, dispatch)
         recorder.output_file = diverted_file(session, sink)
         leave = record_jobs(session, recorder)
@@ -527,7 +525,7 @@ async def _run_program(
             # `while read` sees it, and each statement reads on from where
             # the one before it stopped.
             if reread and reader is not None:
-                with recording(recorder):
+                with recording(recorder, recorder.files):
                     stdout, io, last_exec = await _read_on(
                         reader,
                         node,
@@ -636,7 +634,7 @@ async def _run_program(
             break
         finally:
             leave()
-            recorder.let_go()
+            await recorder.files.keep()
         if errexit_acts(child, io.exit_code, session):
             if not inline:
                 merged_io = await _exit_shell(

@@ -48,7 +48,7 @@ from mirage.policy.types import (
 from mirage.rs.document import from_units, units
 from mirage.rs.policy import visibility_matcher
 from mirage.shell.console import JobConsole
-from mirage.shell.descriptors import FileDescription
+from mirage.shell.descriptors import OpenFiles
 from mirage.shell.helpers import ends_line
 from mirage.shell.types import Redirect, TSNodeLike
 from mirage.shell.voice import shell_voice, use_voice
@@ -249,12 +249,9 @@ class Caller:
             redirects around the call opened to read, each moved along a
             rename the call makes of its file and kept when the call
             removes it, so the file a descriptor holds keeps its own.
-        streamed (tuple[tuple[FileDescription,
-            Callable[[], Awaitable[None]]], ...]): the descriptions the
-            redirects around the call write as their commands write,
-            each with what an op that reaches its file runs first: it
-            commits what went in and keeps the rest for the command's
-            end.
+        streamed (tuple[OpenFiles, ...]): the files the redirects and
+            the shells around the call write, which an op that reaches
+            one has commit first what went in.
         output_file (str | None): the regular file the running command's
             stdout writes, None when it writes anywhere else.
         machine (MachineName | None): the machine the running command's
@@ -323,9 +320,7 @@ class Caller:
     traits: ProcessTraits = PLAIN_TRAITS
     invocation: CommandContext | None = None
     reading: tuple[OpenedStat, ...] = ()
-    streamed: tuple[
-        tuple[FileDescription, Callable[[], Awaitable[None]]], ...
-    ] = ()
+    streamed: tuple[OpenFiles, ...] = ()
     output_file: str | None = None
     machine: MachineName | None = None
     preferred_machine: str | None = None

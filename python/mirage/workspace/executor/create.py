@@ -11,28 +11,38 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import asyncio
 import errno
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import aclosing, asynccontextmanager
 from functools import partial
 
 from mirage.commands.builtin.utils.paths import followed_target
 from mirage.commands.builtin.utils.stream import regular_size
-from mirage.context import DEFAULT_UMASK
+from mirage.context import (
+    DEFAULT_UMASK,
+    bind_caller,
+    current_caller,
+    reset_caller,
+)
+from mirage.context.session_context import run_landing
 from mirage.core.dev.constants import ZERO_CHUNK_SIZE
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import is_aborting
 from mirage.io.cooperative import chunks
+from mirage.io.errors import PipeClosed
 from mirage.io.stream import (
     OutputStream,
     async_chain,
     close_quietly,
     counted,
     drain,
+    ensure_stream,
     slice_stream,
 )
 from mirage.io.types import ByteSource, OpenedStat, OpReport
+from mirage.io.writer import ByteWriter
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.types import DispatchFn
 from mirage.shell.descriptors import FileDescription
@@ -40,6 +50,9 @@ from mirage.types import FileStat, FileType, PathSpec
 from mirage.workspace.session import SessionState
 
 logger = logging.getLogger(__name__)
+
+# How long a stream's first bytes wait for more before they go out alone.
+SETTLE_SECONDS = 0.05
 
 _streaming: dict[str, int] = {}
 
@@ -168,71 +181,89 @@ async def write_description(
     if file.lost:
         await drain(data)
         return
-    if file.emit is not None:
+    async with file.writing:
+        emit = file.emit
+        if emit is None:
+            await _write_on(dispatch, session, file, data, replace)
+    if emit is not None:
         async with aclosing(chunks(data)) as source:
             async for part in source:
-                await file.emit(part)
-        return
-    async with file.writing:
-        if file.source is None and (
-            not file.opened or file.append or (replace and not file.offset)
-        ):
-            file.offset += await create_counted(
-                dispatch, session, file.where, data, append=file.append
-            )
-            file.opened = True
-            return
-        if (
-            file.source is None
-            and not file.offset
-            and await _first_write(dispatch, session, file, data)
-        ):
-            return
-        if not file.opened:
-            await create_file(
-                dispatch, session, file.where, b"", append=file.append
-            )
-            file.opened = True
-        start = file.offset + (
-            file.source.lines.position if file.source is not None else 0
+                await emit(part)
+
+
+async def _write_on(
+    dispatch: DispatchFn,
+    session: SessionState,
+    file: FileDescription,
+    data: ByteSource,
+    replace: bool,
+) -> None:
+    """``write_description`` once the write's turn has come.
+
+    Args:
+        dispatch (DispatchFn): operation dispatcher.
+        session (SessionState): file creation mode.
+        file (FileDescription): shared open description.
+        data (ByteSource): bytes emitted by the command.
+        replace (bool): the write is the file's whole content.
+    """
+    if file.source is None and (
+        not file.opened or file.append or (replace and not file.offset)
+    ):
+        file.offset += await create_counted(
+            dispatch, session, file.where, data, append=file.append
         )
-        parts = chunks(data)
-        first = await anext(parts, None)
-        moved = [0]
-        report = OpReport()
-        try:
-            if isinstance(data, bytes):
-                if data:
-                    await dispatch(
-                        "pwrite",
-                        file.where,
-                        data=data,
-                        offset=start,
-                        report=report,
-                    )
-                moved = [len(data)]
-            elif first is not None:
+        file.opened = True
+        return
+    if (
+        file.source is None
+        and not file.offset
+        and await _first_write(dispatch, session, file, data)
+    ):
+        return
+    if not file.opened:
+        await create_file(
+            dispatch, session, file.where, b"", append=file.append
+        )
+        file.opened = True
+    start = file.offset + (
+        file.source.lines.position if file.source is not None else 0
+    )
+    parts = chunks(data)
+    first = await anext(parts, None)
+    moved = [0]
+    report = OpReport()
+    try:
+        if isinstance(data, bytes):
+            if data:
                 await dispatch(
                     "pwrite",
                     file.where,
-                    data=counted(async_chain([first, parts]), moved),
+                    data=data,
                     offset=start,
                     report=report,
                 )
-        except BaseException:
-            moved = [min(moved[0], report.bytes or 0)]
-            raise
-        finally:
-            await parts.aclose()
-            if moved[0]:
-                file.offset = start + moved[0]
-                if file.source is not None:
-                    content, _ = await dispatch(
-                        "read", file.where, stream=True
-                    )
-                    file.source.lines = await file.source.lines.reopen(
-                        slice_stream(content, file.offset)
-                    )
+            moved = [len(data)]
+        elif first is not None:
+            await dispatch(
+                "pwrite",
+                file.where,
+                data=counted(async_chain([first, parts]), moved),
+                offset=start,
+                report=report,
+            )
+    except BaseException:
+        moved = [min(moved[0], report.bytes or 0)]
+        raise
+    finally:
+        await parts.aclose()
+        if moved[0]:
+            file.offset = start + moved[0]
+            if file.source is not None:
+                content, _ = await dispatch("read", file.where, stream=True)
+                file.source.lines = await file.source.lines.reopen(
+                    slice_stream(content, file.offset)
+                )
 
 
 async def _first_write(
@@ -267,14 +298,15 @@ async def _first_write(
 
 @asynccontextmanager
 async def sole_stream(
-    dispatch: DispatchFn, file: FileDescription
+    dispatch: DispatchFn, file: FileDescription, offset: int = 0
 ) -> AsyncIterator[bool]:
-    """Claim a description's file for a write from offset 0 as one
-    stream, yielding whether the file is claimed and still empty.
+    """Claim a description's file for a write at its end as one stream,
+    yielding whether the file is claimed and ends at ``offset``.
 
     The same bytes from offset 0 in ``pwrite`` windows cost a copy of the
     file each on a store whose ``pwrite`` rewrites it, so ``cmd > f``
-    would move the file's size squared. The backing file (the store and
+    would move the file's size squared, and a slow command's would not
+    show until a window is full. The backing file (the store and
     its key, alike for every workspace mounting that store) is claimed
     before the size is read and kept until the stream ends, so another
     description of it writing meanwhile takes the windows, which
@@ -283,7 +315,8 @@ async def sole_stream(
 
     Args:
         dispatch (DispatchFn): operation dispatcher.
-        file (FileDescription): the description, at offset 0.
+        file (FileDescription): the description.
+        offset (int): where the description stands.
     """
     report = OpReport()
     try:
@@ -299,9 +332,273 @@ async def sole_stream(
         yield False
         return
     try:
-        yield await _size_of(dispatch, file.where) == 0
+        yield await _size_of(dispatch, file.where) == offset
     finally:
         del _streaming[store]
+
+
+async def _settled(source: ByteSource) -> ByteSource:
+    """A stream's bytes when it ends with its first ones, as one command's
+    output does, which one write lands; else the stream, those bytes
+    still ahead.
+
+    Args:
+        source (ByteSource): the stream.
+    """
+    parts = ensure_stream(source)
+    first = await anext(parts, b"")
+    coming = asyncio.ensure_future(anext(parts, None))
+    done, _ = await asyncio.wait({coming}, timeout=SETTLE_SECONDS)
+    if done and coming.result() is None:
+        return first
+
+    async def whole() -> AsyncIterator[bytes]:
+        try:
+            yield first
+            part = await coming
+            while part is not None:
+                yield part
+                part = await anext(parts, None)
+        finally:
+            coming.cancel()
+
+    return whole()
+
+
+async def uncancelled(work: Awaitable[None]) -> None:
+    """Await ``work`` to its end whatever cancels meanwhile, so the files
+    it writes are whole.
+
+    Args:
+        work (Awaitable[None]): the write.
+    """
+    done = asyncio.ensure_future(work)
+    while not done.done():
+        try:
+            await asyncio.shield(done)
+        except asyncio.CancelledError:
+            logger.debug("cancelled again while keeping output")
+    done.result()
+
+
+class FileWriters:
+    """The files a level's commands write as they run, each through one
+    stream, whichever descriptor of it the bytes came on, so they keep
+    their order.
+
+    A stream starts with the first bytes, so a command that writes the
+    file itself (``shuf -o f > f``) is not clobbered by an empty write,
+    and each of its writes takes all that came while the last one ran, so
+    a loop's many small writes cost a backend a few. An op of the line
+    that reaches the file commits first what went in (``hold``), so it
+    finds it there as a descriptor's writes leave it; what comes after
+    starts a stream at the description's offset, for the next op to find
+    (``{ echo A; wc -l < f; echo B; wc -l < f; } > f``).
+
+    Args:
+        dispatch (DispatchFn): op dispatcher.
+        session (SessionState): the shell, for file creation.
+    """
+
+    def __init__(self, dispatch: DispatchFn, session: SessionState) -> None:
+        self.dispatch = dispatch
+        self.session = session
+        # The first write that failed, and the file it was on.
+        self.failure: tuple[FileDescription, Exception] | None = None
+        self._files: dict[int, FileDescription] = {}
+        self._open: set[int] = set()
+        self._taken: set[int] = set()
+        # Opened by the level and written by nothing since.
+        self._fresh: set[int] = set()
+        # A file whose write failed: the rest of its bytes go nowhere.
+        self._broken: set[int] = set()
+        self._streams: dict[int, ByteWriter] = {}
+        self._turn = asyncio.Lock()
+        self._over = False
+
+    @property
+    def busy(self) -> bool:
+        """Whether ``finish`` has a file to let go."""
+        return bool(self._streams or self._taken)
+
+    def descriptions(self) -> Iterator[FileDescription]:
+        """``OpenFiles.descriptions``: the files written here, and those
+        the shell's descriptors hold open."""
+        yield from self._files.values()
+        yield from self.session.open_files()
+
+    def open(self, file: FileDescription) -> None:
+        """Write a file the level opened through a stream, from its start.
+
+        Args:
+            file (FileDescription): the file, empty or to append to.
+        """
+        key = id(file)
+        self._files[key] = file
+        self._open.add(key)
+        self._fresh.add(key)
+
+    def holds(self, file: FileDescription) -> bool:
+        """Whether a file is written through a stream here.
+
+        Args:
+            file (FileDescription): the file.
+        """
+        return id(file) in self._open
+
+    async def write(self, file: FileDescription, data: bytes) -> None:
+        """Write bytes to a file a descriptor holds open, through a
+        stream, which every other write to the description joins
+        meanwhile; into a pipe, or a file open to read too, at once.
+
+        Args:
+            file (FileDescription): the file.
+            data (bytes): the bytes.
+        """
+        if not (self.holds(file) or file.pipe or file.source is not None):
+            async with file.writing:
+                if file.emit is None and not self._over:
+                    file.emit = partial(self.write, file)
+                    key = id(file)
+                    self._files[key] = file
+                    self._open.add(key)
+                    self._taken.add(key)
+        if not await self.stream(file, data):
+            await write_description(self.dispatch, self.session, file, data)
+
+    async def stream(self, file: FileDescription, data: bytes) -> bool:
+        """Write bytes into a file's stream; False when it has none here,
+        or ``finish`` ended it while the write waited.
+
+        Args:
+            file (FileDescription): the file.
+            data (bytes): the bytes.
+        """
+        key = id(file)
+        async with self._turn:
+            if key not in self._open:
+                return False
+            if not data or file.lost or key in self._broken:
+                return True
+            writer = self._streams.get(key)
+            if writer is None:
+                # Another description of the file writes at its own offset.
+                for other in list(self._streams):
+                    if self._files[other].where.virtual == file.where.virtual:
+                        await self._commit(other)
+                writer = self._streams[key] = self._start(file)
+            try:
+                await writer.write(data)
+                file.offset += len(data)
+            except PipeClosed:
+                raise
+            except Exception as exc:
+                self._failed(key, exc)
+            return True
+
+    async def hold(self, file: FileDescription) -> None:
+        """``OpenFiles.hold``."""
+        async with self._turn:
+            self._fresh.discard(id(file))
+            await self._commit(id(file))
+
+    async def finish(self) -> None:
+        """Commit what went into each file and let it go; a file the level
+        opened stays with it once its write failed, so the rest of its
+        bytes go nowhere. What a descriptor writes later goes straight to
+        its file."""
+        async with self._turn:
+            self._over = True
+            try:
+                for key in list(self._streams):
+                    await self._commit(key)
+            finally:
+                for key in self._taken:
+                    self._files[key].emit = None
+                self._open &= self._broken - self._taken
+                self._taken.clear()
+
+    async def keep(self) -> None:
+        """Commit what a statement cut short had written, as a program a
+        signal ends leaves its writes in its files; nothing after
+        ``finish``."""
+        if not self.busy:
+            return
+        try:
+            await run_landing(uncancelled(self.finish()))
+        except Exception as exc:
+            logger.debug("kept output not written: %s", exc)
+
+    async def abort(self) -> None:
+        """Drop what the streams have not written, for a level that
+        failed."""
+        for writer in self._streams.values():
+            await writer.abort()
+        self._streams.clear()
+        await self.finish()
+
+    def _start(self, file: FileDescription) -> ByteWriter:
+        return ByteWriter(
+            partial(
+                self._consume,
+                file,
+                None
+                if file.append or id(file) in self._fresh
+                else file.offset,
+            ),
+            joined=True,
+        )
+
+    async def _consume(
+        self, file: FileDescription, offset: int | None, source: ByteSource
+    ) -> None:
+        # The write is the level's own, so it waits on no hold of its file.
+        # Nor does it answer the abort of the command whose first bytes
+        # started it, whose caller this task runs as: what a stopped
+        # command wrote stays in its file.
+        token = bind_caller(
+            current_caller().changed({"streamed": (), "aborts": None})
+        )
+        try:
+            if offset is None:
+                await self.dispatch(
+                    "append" if file.append else "write",
+                    file.where,
+                    data=source,
+                )
+                return
+            data = await _settled(source) if offset else source
+            if not isinstance(data, bytes):
+                async with sole_stream(self.dispatch, file, offset) as sole:
+                    if sole:
+                        await self.dispatch(
+                            "append" if offset else "write",
+                            file.where,
+                            data=data,
+                        )
+                        return
+            await self.dispatch("pwrite", file.where, data=data, offset=offset)
+        finally:
+            reset_caller(token)
+
+    async def _commit(self, key: int) -> None:
+        writer = self._streams.pop(key, None)
+        if writer is None:
+            return
+        self._fresh.discard(key)
+        try:
+            await writer.finish()
+        except PipeClosed:
+            raise
+        except Exception as exc:
+            self._failed(key, exc)
+
+    def _failed(self, key: int, exc: Exception) -> None:
+        if is_aborting(exc) or isinstance(exc, SyncModeNotImplementedError):
+            raise exc
+        self._broken.add(key)
+        if self.failure is None:
+            self.failure = self._files[key], exc
 
 
 async def _size_of(dispatch: DispatchFn, scope: PathSpec) -> int | None:

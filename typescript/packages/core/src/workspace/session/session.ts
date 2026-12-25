@@ -35,7 +35,7 @@ import {
   IFS_DEFAULT,
   SHELL_ARGV0,
 } from '../../shell/constants.ts'
-import type { Descriptor, Inherited, Level } from '../../shell/descriptors.ts'
+import type { Descriptor, FileDescription, Inherited, Level } from '../../shell/descriptors.ts'
 import type { JobTable, JobWaits } from '../../execution/job/index.ts'
 import type { Hold } from '../../execution/job/waits.ts'
 import { lineRow, sourceRow } from '../../shell/helpers.ts'
@@ -1138,6 +1138,15 @@ export class SessionState {
     for (const { shadowed } of this.levels)
       for (const { held } of shadowed.values()) if (held !== null) streams.push(held)
     return streams
+  }
+
+  /**
+   * The files the shell's descriptors hold open to write, those a running
+   * redirect took over among them. Mirrors Python's open_files.
+   */
+  *openFiles(): Iterable<FileDescription> {
+    for (const table of [this.descriptors, ...this.levels.map(({ before }) => before)])
+      for (const { file } of table.values()) if (file !== null) yield file
   }
 
   /** The site recorded for this definition, if present. */

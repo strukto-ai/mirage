@@ -95,7 +95,7 @@ export async function recordedLaunch(
     return [launched, landed]
   } finally {
     leave()
-    recorder.letGo()
+    await recorder.files.keep()
   }
 }
 
@@ -109,7 +109,9 @@ async function statement(
   recorder: StatementRecorder,
 ): Promise<RedirectResult> {
   return drained(
-    await recording(recorder, () => recurse(child, context, stdin, callStack, { sink: recorder })),
+    await recording(recorder, recorder.files, () =>
+      recurse(child, context, stdin, callStack, { sink: recorder }),
+    ),
   )
 }
 
@@ -283,7 +285,7 @@ async function runProgram(
     recorder.outputFile = divertedFile(session, sink)
     const leave = recordJobs(session, recorder)
     try {
-      const [stdout, io, walked, rest] = await recording(recorder, () =>
+      const [stdout, io, walked, rest] = await recording(recorder, recorder.files, () =>
         walk(statements, statementStdin(session, stdin, bound), recorder),
       )
       if (rest !== 0) {
@@ -351,7 +353,7 @@ async function runProgram(
       i = resumes ? nextLine(node, children, children.indexOf(ended)) : children.length
     } finally {
       leave()
-      recorder.letGo()
+      await recorder.files.keep()
     }
   }
   while (i < children.length) {
@@ -441,8 +443,6 @@ async function runProgram(
     const at = i
     i += 1
     const armed = errTrapArmed(session)
-    // What stays with the shell goes on as the statement runs; what an exec
-    // moved to a file waits, in order, for the routing below.
     const recorder = new StatementRecorder(session, sink, own, dispatch)
     recorder.outputFile = divertedFile(session, sink)
     const leave = recordJobs(session, recorder)
@@ -455,7 +455,7 @@ async function runProgram(
       let stdout: ByteSource | null
       ;[stdout, io, lastExec] = reread
         ? await drained(
-            await recording(recorder, () =>
+            await recording(recorder, recorder.files, () =>
               readOn(reader, node, child, session, childStdin, recorder, callStack, reading),
             ),
           )
@@ -546,7 +546,7 @@ async function runProgram(
       break
     } finally {
       leave()
-      recorder.letGo()
+      await recorder.files.keep()
     }
     if (errexitActs(child, io.exitCode, session)) {
       if (!inline) {

@@ -16,6 +16,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import chunks
@@ -238,6 +239,21 @@ class FileDescription:
         return self.scope if self.landed is None else self.landed
 
 
+class OpenFiles(Protocol):
+    """The files a level's descriptors write, which an op of the line may
+    reach (``Caller.streamed``)."""
+
+    def descriptions(self) -> Iterable[FileDescription]:
+        """The open file descriptions, one of them maybe twice."""
+
+    async def hold(self, file: FileDescription) -> None:
+        """Commit what went into a file, for an op that reaches it.
+
+        Args:
+            file (FileDescription): one of ``descriptions``, or any other.
+        """
+
+
 def opened_stats(inputs: Iterable[ByteSource | None]) -> list[OpenedStat]:
     """The stats of the files among ``inputs`` a ``<`` opened: a
     file's, a device's, or a directory's, whether the input is the
@@ -284,15 +300,6 @@ class Inherited:
     owner: StreamOwner
     channel: Channel
     origin: "Inherited | None" = None
-
-
-@dataclass(frozen=True, eq=False, kw_only=True)
-class Moved(Inherited):
-    """A shell's own stdout or stderr where an ``exec`` had moved it
-    (``descriptor``) as something was written on it, wherever a later
-    ``exec`` moves it."""
-
-    descriptor: "Descriptor"
 
 
 class Recorder(JobConsole, StreamOwner):
@@ -467,7 +474,10 @@ class Level:
         shadowed (dict[int, Shadowed]): the descriptors it took over.
         began (dict[int, Descriptor | None]): where an ``exec`` had stdout
             and stderr (``SessionState.moved``) as its command began.
+        before (dict[int, Descriptor]): the shell's descriptors as it
+            found them.
     """
 
     shadowed: dict[int, Shadowed]
     began: dict[int, Descriptor | None]
+    before: dict[int, Descriptor]

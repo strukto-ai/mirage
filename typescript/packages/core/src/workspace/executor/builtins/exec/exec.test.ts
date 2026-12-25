@@ -179,9 +179,10 @@ describe('landLate', () => {
     ])
   })
 
-  it('keeps a job write made once the recording ended behind what it recorded', async () => {
-    // What a job writes once the recording ended waits until what waited for
-    // the file an exec moved stdout to is there, so it cannot overtake it.
+  it('keeps what a job writes while its statement lands behind it', async () => {
+    // What a job writes while the file an exec moved stdout to takes what came
+    // before goes in after it; once the recording ended, the job writes where
+    // the shell's jobs do.
     const events: [string, string][] = []
     const dispatch: DispatchFn = async (op, _path, args) => {
       if (op === 'stat') throw Object.assign(new Error('missing'), { code: 'ENOENT' })
@@ -210,9 +211,11 @@ describe('landLate', () => {
     const late = jobs.emit(Channel.STDOUT, encode('c\n'))
     await landing
     await late
+    await jobs.emit(Channel.STDOUT, encode('d\n'))
     expect(events).toEqual([
       ['file', 'a\nb\n'],
-      ['shell', 'c\n'],
+      ['file', 'c\n'],
+      ['shell', 'd\n'],
     ])
   })
 })
@@ -365,6 +368,19 @@ describe('what an exec moves stays with the shell that runs it', () => {
       'bash: line 1: echo: write error: Bad file descriptor\nrc=1\n',
       0,
     ],
+    [
+      '{ exec 1>&0; echo hi; echo rc=$? >&2; } 1>&-',
+      '',
+      'bash: line 1: echo: write error: Bad file descriptor\nrc=1\n',
+      0,
+    ],
+    [
+      'exec 5>&1; { exec 1>&0; echo hi; echo rc=$? >&5; } 1>&- 2>&5',
+      'bash: line 1: echo: write error: Bad file descriptor\nrc=1\n',
+      '',
+      0,
+    ],
+    ['{ exec 2>&-; echo hi >&2; echo rc=$?; } 2>&-', 'rc=1\n', '', 0],
   ])(
     '%s',
     async (line, stdout, stderr, status) => {

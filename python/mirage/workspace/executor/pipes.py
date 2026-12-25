@@ -75,6 +75,7 @@ from mirage.workspace.executor.background import (
 from mirage.workspace.executor.builtins.exec import (
     divert_statement,
     diverted_file,
+    land_files,
     land_late,
     own_output,
 )
@@ -210,20 +211,36 @@ async def forked_statement(
     """
     session._line_open = True
     recorder = PipeRecorder(
-        dispatch, {}, {channel: channel for channel in OUTPUT_FDS}, sink, True
+        dispatch,
+        session,
+        {},
+        {channel: channel for channel in OUTPUT_FDS},
+        sink,
+        True,
     )
-    recorder.session, recorder.own = session, session.terminal
-    with recording(recorder):
+    recorder.own = session.terminal
+    landed = partial(
+        land_files,
+        recorder.files,
+        session,
+        partial(recorder.emit, Channel.STDERR),
+    )
+    with recording(recorder, recorder.files):
         try:
             stdout, io, ran = await run(recorder)
             await pump(recorder, Channel.STDOUT, stdout, io)
             await pump(recorder, Channel.STDERR, io.stderr)
             io.stderr = None
+            if Channel.STDOUT in await landed():
+                io.exit_code = 1
         except Unwinding as sig:
             stdout, sig.stdout = sig.stdout, None
             await pump(recorder, Channel.STDOUT, stdout)
             await pump(recorder, Channel.STDERR, await take_stderr(sig))
+            await landed()
             raise
+        finally:
+            await recorder.files.keep()
     return None, io, ran
 
 
@@ -870,7 +887,7 @@ async def handle_subshell(
         async def statement() -> tuple[
             ByteSource | None, IOResult, ExecutionNode
         ]:
-            with recording(recorder):
+            with recording(recorder, recorder.files):
                 stdout, io, ran = await execute_node(
                     child,
                     context,
@@ -957,7 +974,7 @@ async def handle_subshell(
             raise
         finally:
             leave()
-            recorder.let_go()
+            await recorder.files.keep()
         if errexit_acts(child, io.exit_code, session):
             break
     # The EXIT action writes as the subshell's statements do, as it runs.

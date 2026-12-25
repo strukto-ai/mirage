@@ -684,6 +684,7 @@ describe('the streams an exec moved', () => {
     session.levels.push({
       shadowed: new Map([[FD_STDOUT, { held, moved: log, given }]]),
       began: new Map(),
+      before: new Map(),
     })
     session.execStdout = null
     session.descriptors.set(FD_STDOUT, given)
@@ -700,7 +701,11 @@ describe('the streams an exec moved', () => {
     const session = new SessionState({ sessionId: 't' })
     const log = execStdout(session, '/data/log')
     expect(session.rebound(FD_STDOUT)).toBe(log)
-    session.levels.push({ shadowed: new Map(), began: new Map([[FD_STDOUT, log]]) })
+    session.levels.push({
+      shadowed: new Map(),
+      began: new Map([[FD_STDOUT, log]]),
+      before: new Map(),
+    })
     expect(session.rebound(FD_STDOUT)).toBeNull()
     const stream = new Inherited(session.terminal, Channel.STDOUT)
     const back: Descriptor = { identity: '&1', append: false, source: null, file: null, stream }
