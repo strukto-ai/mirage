@@ -1340,10 +1340,10 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "( t() { printf 'a\\r\\nX\\r\\n\\r\\nb b\\r\\n'; }; for p in '(?s:.)\\K\\s' '\\s\\K\\sX' '\\s\\K\\S' '\\s[^\\n]' '\\s[^\\nx]' '^\\s*\\n' '^.*\\n' '(.*)\\n' '(.*)\\n\\1' '^\\r?\\n' '^[ \\t]*\\n' '^\\n|^\\w'; do echo \"$p\"; t | rg -UP --crlf --count-matches \"$p\"; t | rg -UP --crlf -n \"$p\"; done ) | tr '\\r' '^'",
+      "command": "( t() { printf 'a\\r\\nX\\r\\n\\r\\nb b\\r\\n'; }; for p in '(?s:.)\\K\\s' '\\s\\K\\sX' '\\s\\K\\S' '\\s[^\\n]' '\\s[^\\nx]' '^\\s*\\n' '^.*\\n' '(.*)\\n' '(.*)\\n\\1' '(?<a>.*)\\n\\k<a>' '^\\r?\\n' '^[ \\t]*\\n' '^\\n|^\\w'; do echo \"$p\"; t | rg -UP --crlf --count-matches \"$p\"; t | rg -UP --crlf -n \"$p\"; done ) | tr '\\r' '^'",
       "expect": {
         "exit": 0,
-        "stdout": "(?s:.)\\K\\s\n5^\n1:a^\n2:X^\n3:^\n4:b b^\n\\s\\K\\sX\n1^\n1:a^\n2:X^\n\\s\\K\\S\n1^\n4:b b^\n\\s[^\\n]\n1^\n4:b b^\n\\s[^\\nx]\n4^\n1:a^\n2:X^\n3:^\n4:b b^\n^\\s*\\n\n1^\n3:^\n^.*\\n\n(.*)\\n\n(.*)\\n\\1\n4^\n1:a^\n2:X^\n3:^\n4:b b^\n^\\r?\\n\n4^\n1:a^\n2:X^\n3:^\n4:b b^\n^[ \\t]*\\n\n^\\n|^\\w\n3^\n1:a^\n2:X^\n4:b b^\n",
+        "stdout": "(?s:.)\\K\\s\n5^\n1:a^\n2:X^\n3:^\n4:b b^\n\\s\\K\\sX\n1^\n1:a^\n2:X^\n\\s\\K\\S\n1^\n4:b b^\n\\s[^\\n]\n1^\n4:b b^\n\\s[^\\nx]\n4^\n1:a^\n2:X^\n3:^\n4:b b^\n^\\s*\\n\n1^\n3:^\n^.*\\n\n(.*)\\n\n(.*)\\n\\1\n4^\n1:a^\n2:X^\n3:^\n4:b b^\n(?<a>.*)\\n\\k<a>\n4^\n1:a^\n2:X^\n3:^\n4:b b^\n^\\r?\\n\n4^\n1:a^\n2:X^\n3:^\n4:b b^\n^[ \\t]*\\n\n^\\n|^\\w\n3^\n1:a^\n2:X^\n4:b b^\n",
         "stderr": ""
       },
       "flags": [
@@ -1378,10 +1378,10 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "( t() { printf 'a\\nab\\na-b\\n$5 $42 $3.75\\n'; }; for p in '(?<=\\$)\\d+\\.?\\d+' '(?<!\\S)\\w+-?\\w+(?!\\S)' '(?:^)*\\w(?!\\w)' 'b(?:$)?' 'a(?:$){2}' '(?:\\B)?-(?:\\b)*b'; do echo \"$p\"; t | rg -onP \"$p\"; t | grep -onP \"$p\"; done; for p in '^\\w+-?\\w+$' 'a(?:$)?'; do echo \"$p\"; t | sed 's/$/\\r/' | rg -nP --crlf \"$p\"; done ) | tr '\\r' '^'",
+      "command": "( t() { printf 'a\\nab\\na-b\\n$5 $42 $3.75\\naaa\\n'; }; for p in '(?<=\\$)\\d+\\.?\\d+' '(?<!\\S)\\w+-?\\w+(?!\\S)' '(?:^)*\\w(?!\\w)' 'b(?:$)?' 'a(?:$){2}' '(?:\\B)?-(?:\\b)*b' '(?:(?=(a))|(?=(aa))){2}\\1\\2' '(?:(?=(a))|(?=(aa)))+\\1\\2'; do echo \"$p\"; t | rg -onP \"$p\"; t | grep -onP \"$p\"; done; for p in '^\\w+-?\\w+$' 'a(?:$)?'; do echo \"$p\"; t | sed 's/$/\\r/' | rg -nP --crlf \"$p\"; done ) | tr '\\r' '^'",
       "expect": {
         "exit": 0,
-        "stdout": "(?<=\\$)\\d+\\.?\\d+\n4:42\n4:3.75\n4:42\n4:3.75\n(?<!\\S)\\w+-?\\w+(?!\\S)\n2:ab\n3:a-b\n2:ab\n3:a-b\n(?:^)*\\w(?!\\w)\n1:a\n2:b\n3:a\n3:b\n4:5\n4:2\n4:3\n4:5\n1:a\n2:b\n3:a\n3:b\n4:5\n4:2\n4:3\n4:5\nb(?:$)?\n2:b\n3:b\n2:b\n3:b\na(?:$){2}\n1:a\n1:a\n(?:\\B)?-(?:\\b)*b\n3:-b\n3:-b\n^\\w+-?\\w+$\n2:ab^\n3:a-b^\na(?:$)?\n1:a^\n2:ab^\n3:a-b^\n",
+        "stdout": "(?<=\\$)\\d+\\.?\\d+\n4:42\n4:3.75\n4:42\n4:3.75\n(?<!\\S)\\w+-?\\w+(?!\\S)\n2:ab\n3:a-b\n5:aaa\n2:ab\n3:a-b\n5:aaa\n(?:^)*\\w(?!\\w)\n1:a\n2:b\n3:a\n3:b\n4:5\n4:2\n4:3\n4:5\n5:a\n1:a\n2:b\n3:a\n3:b\n4:5\n4:2\n4:3\n4:5\n5:a\nb(?:$)?\n2:b\n3:b\n2:b\n3:b\na(?:$){2}\n1:a\n5:a\n1:a\n5:a\n(?:\\B)?-(?:\\b)*b\n3:-b\n3:-b\n(?:(?=(a))|(?=(aa))){2}\\1\\2\n5:aaa\n5:aaa\n(?:(?=(a))|(?=(aa)))+\\1\\2\n^\\w+-?\\w+$\n2:ab^\n3:a-b^\n5:aaa^\na(?:$)?\n1:a^\n2:ab^\n3:a-b^\n5:aaa^\n",
         "stderr": ""
       },
       "flags": [

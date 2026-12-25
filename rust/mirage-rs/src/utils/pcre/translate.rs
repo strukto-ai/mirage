@@ -308,6 +308,8 @@ impl Piece {
 }
 
 const BAR: &str = "|";
+/// What matches nowhere.
+const NEVER: &str = "(*FAIL)";
 
 /// An empty choice, which keeps fancy-regex 0.20.0 from rewriting a pattern it
 /// `misreads`.
@@ -1267,21 +1269,19 @@ impl Translator {
         }
         (frame.low, frame.high) = add_width((frame.low, frame.high), (least, most));
         let regular = format!("{}{token}", body.regular);
-        // What takes no text matches once or not at all, and fancy-regex
-        // repeats no look-around.
-        let lazy = suffix == Some('?');
-        let repeated = match (width.1, low, high) {
-            (Some(0), 0, Some(0)) => format!("(?:{}|){{0}}", body.text),
-            (Some(0), 0, _) if lazy => format!("(?:|{})", body.text),
-            (Some(0), 0, _) => format!("(?:{}|)", body.text),
-            (Some(0), ..) => body.text,
-            _ if lazy => format!("{}{token}?", body.text),
+        // fancy-regex repeats no look-around by itself, but a choice with one,
+        // and PCRE2 leaves a loop at a turn that takes no text.
+        let mut token = token;
+        if width.1 == Some(0) {
+            body.text = format!("(?:{}|{NEVER})", body.text);
+            if high.is_none() {
+                token = format!("{{{low},{}}}", low.max(1));
+            }
+        }
+        let text = match suffix {
+            Some('+') => format!("(?>{}{token})", body.text),
+            Some('?') => format!("{}{token}?", body.text),
             _ => format!("{}{token}", body.text),
-        };
-        let text = if suffix == Some('+') {
-            format!("(?>{repeated})")
-        } else {
-            repeated
         };
         // PCRE2 leaves a loop at a turn that takes nothing, whichever way of
         // the body that was; a regular search tries the ways left first.
@@ -1290,7 +1290,7 @@ impl Translator {
         let hir = Hir::repetition(Repetition {
             min: low as u32,
             max: high.map(|high| high as u32),
-            greedy: !lazy,
+            greedy: suffix != Some('?'),
             sub: Box::new(body.hir),
         });
         let plain = self.stack.iter().all(|frame| frame.kind == Kind::Group);
@@ -1635,8 +1635,8 @@ impl Translator {
         let known = self.names.iter().find(|(each, _)| each == name);
         // No group has the number 0, so a name not met yet copies none.
         let number = known.map_or(0, |(_, number)| *number);
-        if known.is_none() && !self.all_names.iter().any(|n| n == name) {
-            self.refer(0, at);
+        if number > 0 || !self.all_names.iter().any(|n| n == name) {
+            self.refer(number, at);
         }
         let text = if self.flags.i {
             format!("(?i:\\k<{name}>)")
@@ -2063,7 +2063,7 @@ impl Translator {
             return Piece::new(self.char_text(single), ere_char(single), hir);
         }
         if cs.is_empty() {
-            return Piece::new("(*FAIL)", "", hir);
+            return Piece::new(NEVER, "", hir);
         }
         let mut text = String::from("[");
         for &(low, high) in cs.ranges() {
