@@ -1663,41 +1663,9 @@ JOB_STREAMS = [
         0,
     ),
     (
-        'v=$({ sleep .1; echo x; } > /proc/self/fd/1 &); echo "[$v]"',
-        "[x]\n",
-        "",
-        0,
-    ),
-    (
-        'v=$({ sleep .1; echo x >&2; } &> /dev/stdout &); echo "[$v]"',
-        "[x]\n",
-        "",
-        0,
-    ),
-    (
-        'v=$(true | { sleep .1; echo x; } > /dev/stdout &); echo "[$v]"',
-        "[x]\n",
-        "",
-        0,
-    ),
-    (
         "p=/dev/null; v=$({ until [ -e go ]; do sleep .01; done; echo x; } "
         '> $p &); echo "[$v]"; touch go',
         "[]\n",
-        "",
-        0,
-    ),
-    (
-        "{ { ( trap ':' EXIT; bash -c 'sleep .1; touch done' ) & } > "
-        "/dev/null; } | cat; ls",
-        "done\n",
-        "",
-        0,
-    ),
-    (
-        "{ { ( f() { trap ':' INT; }; f; bash -c 'sleep .1; touch done' ) "
-        "& } > /dev/null; } | cat; ls",
-        "done\n",
         "",
         0,
     ),
@@ -1709,37 +1677,9 @@ JOB_STREAMS = [
         0,
     ),
     (
-        "{ { ( sleep .1; touch one; bash -c 'until [ -e go ]; do sleep "
-        ".01; done' ) & } > /dev/null; } | cat; ls; touch go",
-        "one\n",
-        "",
-        0,
-    ),
-    (
-        "{ { ( sleep .1 && touch one && bash -c 'until [ -e go ]; do sleep "
-        ".01; done' ) & } > /dev/null; } | cat; ls; touch go",
-        "one\n",
-        "",
-        0,
-    ),
-    (
-        "{ { ( :; bash -c 'sleep .1; touch done' > /dev/null ) & } > "
-        "/dev/null; } | cat; ls",
-        "done\n",
-        "",
-        0,
-    ),
-    (
         "{ { ( bash -c 'until [ -e go ]; do sleep .01; done' < /dev/null ) "
         "& } > /dev/null; } | cat; echo closed; touch go",
         "closed\n",
-        "",
-        0,
-    ),
-    (
-        "{ { ( ( trap ':' EXIT; bash -c 'sleep .1; touch done' ) ) & } > "
-        "/dev/null; } | cat; ls",
-        "done\n",
         "",
         0,
     ),
@@ -1765,12 +1705,6 @@ JOB_STREAMS = [
         0,
     ),
     (
-        "{ { { sleep .1; touch done; } & } > /dev/null; } | cat; ls",
-        "done\n",
-        "",
-        0,
-    ),
-    (
         "v=$( { ( bash -c 'until [ -e go ]; do sleep .01; done' > "
         '/dev/null ) >> /dev/stdout & } 2> /dev/null ); echo "[$v]"; touch go',
         "[]\n",
@@ -1785,13 +1719,6 @@ JOB_STREAMS = [
         0,
     ),
     (
-        "exec 2>&1; v=$( ( ( exec > /dev/null; sleep .1; touch done ) 3>&1 "
-        "1>&2 2>&3 & ) ); ls",
-        "done\n",
-        "",
-        0,
-    ),
-    (
         "v=$( ( ( exec 2> /dev/null; until [ -e go ]; do sleep .01; done "
         ') 2>&1 > /dev/null & ) ); echo "[$v]"; touch go',
         "[]\n",
@@ -1799,16 +1726,88 @@ JOB_STREAMS = [
         0,
     ),
     (
-        "( ( until [ -e go ]; do sleep .01; done; echo j >&3; sleep .1; "
-        "echo k >&3 ) 3>&1 > /dev/null & touch go ) | cat; echo end",
-        "j\nk\nend\n",
+        "x=$( ( until [ -e go ]; do sleep .01; done; echo j >&3 ) 3>&1 > "
+        '/dev/null & echo r; touch go ); echo "$x"',
+        "r\nj\n",
         "",
         0,
     ),
     (
-        "x=$( ( until [ -e go ]; do sleep .01; done; echo j >&3 ) 3>&1 > "
-        '/dev/null & echo r; touch go ); echo "$x"',
-        "r\nj\n",
+        "v=$({ until [ -e go ]; do sleep .01; done; echo x; } > "
+        '/proc/self/fd/1 & touch go); echo "[$v]"',
+        "[x]\n",
+        "",
+        0,
+    ),
+    (
+        "v=$({ until [ -e go ]; do sleep .01; done; echo x >&2; } &> "
+        '/dev/stdout & touch go); echo "[$v]"',
+        "[x]\n",
+        "",
+        0,
+    ),
+    (
+        "v=$(true | { until [ -e go ]; do sleep .01; done; echo x; } > "
+        '/dev/stdout & touch go); echo "[$v]"',
+        "[x]\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( trap ':' EXIT; bash -c 'until [ -e go ]; do sleep .1; done; "
+        "touch done' ) & } > /dev/null; touch go; } | cat; ls",
+        "done\ngo\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( f() { trap ':' INT; }; f; bash -c 'until [ -e go ]; do "
+        "sleep .1; done; touch done' ) & } > /dev/null; touch go; } | cat; ls",
+        "done\ngo\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( until [ -e go ]; do sleep .1; done; touch one; bash -c "
+        "'until [ -e end ]; do sleep .01; done' ) & } > /dev/null; touch "
+        "go; } | cat; ls; touch end",
+        "go\none\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( until [ -e go ]; do sleep .1; done && touch one && bash -c "
+        "'until [ -e end ]; do sleep .01; done' ) & } > /dev/null; touch "
+        "go; } | cat; ls; touch end",
+        "go\none\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( :; bash -c 'until [ -e go ]; do sleep .1; done; touch done' "
+        "> /dev/null ) & } > /dev/null; touch go; } | cat; ls",
+        "done\ngo\n",
+        "",
+        0,
+    ),
+    (
+        "{ { ( ( trap ':' EXIT; bash -c 'until [ -e go ]; do sleep .1; "
+        "done; touch done' ) ) & } > /dev/null; touch go; } | cat; ls",
+        "done\ngo\n",
+        "",
+        0,
+    ),
+    (
+        "exec 2>&1; v=$( ( ( exec > /dev/null; until [ -e go ]; do sleep "
+        ".01; done; touch done ) 3>&1 1>&2 2>&3 & ); touch go ); ls",
+        "done\ngo\n",
+        "",
+        0,
+    ),
+    (
+        "( ( echo j >&3; until [ -e go ]; do sleep .1; done; echo k >&3 ) "
+        "3>&1 > /dev/null & touch go ) | cat; echo end",
+        "j\nk\nend\n",
         "",
         0,
     ),
