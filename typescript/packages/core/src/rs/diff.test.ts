@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { ByteSpool } from '../io/spool.ts'
 import type { ByteSource } from '../io/types.ts'
 import { concat } from '../utils/bytes.ts'
 import { comparePair } from './diff.ts'
 import type { DiffOptions, InputFactory } from './diff_types.ts'
+import { OpenStream } from './stream.ts'
 
 const encoder = new TextEncoder()
 
@@ -162,6 +164,21 @@ describe('comparePair', () => {
     let size = 0
     for (const part of result.output) size += await read(part)
     expect(size).toBeGreaterThan(huge.byteLength)
+  })
+
+  it('closes its engine when what it kept fails to close', async () => {
+    const closed = vi.spyOn(OpenStream.prototype, 'close')
+    vi.spyOn(ByteSpool.prototype, 'append').mockRejectedValue(new Error('the disk is full'))
+    vi.spyOn(ByteSpool.prototype, 'close').mockRejectedValue(new Error('the disk is gone'))
+    const huge = new Uint8Array(17 * 1024 * 1024).fill(65)
+    try {
+      await expect(comparePair({ ...options, text: true }, () => huge, empty)).rejects.toThrow(
+        'the disk is gone',
+      )
+      expect(closed).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 
   it('closes both -q inputs when one close fails', async () => {

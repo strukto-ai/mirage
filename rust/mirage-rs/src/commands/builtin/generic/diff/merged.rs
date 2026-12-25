@@ -29,6 +29,11 @@ pub(super) enum Part {
         input: usize,
         bytes: Range<usize>,
     },
+    /// The same as `-t` writes them.
+    Expand {
+        input: usize,
+        bytes: Range<usize>,
+    },
     /// Lines of an input, each to be written by the line format at
     /// `format`: the old lines' at 0, the new lines' at 1, the unchanged
     /// lines' at 2.
@@ -76,6 +81,11 @@ impl Row {
         } else {
             self.part(Part::Range { input, bytes });
         }
+    }
+
+    /// Part of an input as `-t` writes it.
+    pub(super) fn expand(&mut self, input: usize, bytes: Range<usize>) {
+        self.part(Part::Expand { input, bytes });
     }
 
     fn part(&mut self, part: Part) {
