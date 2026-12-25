@@ -38,12 +38,12 @@ const BUILTIN_VFS_NAMES = knownVfsNames()
 // used to be nine hand-written `toContain` spot-checks, which could not
 // notice that chroma/dify/lancedb/qdrant had no factory at all.
 describe('node VFS registry', () => {
-  // The four Drive-family VFS used to redeclare core's GoogleConfig
+  // The Google VFS used to redeclare core's GoogleConfig
   // without apiBase and hand-pick TokenManager fields, so a mount pointed
   // at a fake server still refreshed its token at Google's real endpoint.
   it('threads api_base into every google VFS token manager', async () => {
     const base = 'http://127.0.0.1:9999'
-    for (const name of ['gdrive', 'gdocs', 'gsheets', 'gslides', 'gmail']) {
+    for (const name of ['gdrive', 'gmail']) {
       const vfs = await buildVfs(name, {
         client_id: 'id',
         client_secret: 'secret',

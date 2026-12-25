@@ -21,13 +21,12 @@ import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
 import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
 import { SessionProfile } from '../../policy/profile.ts'
-import { Limit, MountMode, type PathSpec } from '../../types.ts'
+import { FileStat, FileType, Limit, MountMode, type PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
 import { BaseVFS } from '../../vfs/base.ts'
 import { methodName } from '../../vfs/call.ts'
 import { DifyVFS } from '../../vfs/dify/dify.ts'
 import { NotionVFS } from '../../vfs/direct/notion.ts'
-import { GDocsVFS } from '../../vfs/gdocs/gdocs.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SharePointVFS } from '../../vfs/sharepoint/sharepoint.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -117,8 +116,37 @@ function flagsCli(tools: number): CLI {
   })
 }
 
-function gdocs(): GDocsVFS {
-  return new GDocsVFS({ clientId: 'x', clientSecret: 'y', refreshToken: 'z' })
+// A service whose files a line reads, renames and deletes, with a whole-word
+// search of its own.
+class DocsVFS extends BaseVFS {
+  override readonly name = 'docs'
+  override readonly wholeWordSearch = true
+  override readonly searchNeedsWalkLimit = true
+  override vfsMd = '```text\n{prefix}\n  owned/\n```\n\n- `rm` a file to delete it.'
+
+  override readdir(): Promise<FileStat[]> {
+    return Promise.resolve([])
+  }
+
+  override stat(): Promise<FileStat> {
+    return Promise.resolve(new FileStat({ name: '/', type: FileType.DIRECTORY }))
+  }
+
+  override read(): Promise<Uint8Array> {
+    return Promise.resolve(new Uint8Array())
+  }
+
+  override unlink(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  override rename(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  override filesContaining(): Promise<null> {
+    return Promise.resolve(null)
+  }
 }
 
 function gws(): CLI {
@@ -218,7 +246,7 @@ describe('vfsMd', () => {
       {
         '/': [new RAMVFS(), MountMode.WRITE],
         '/bucket': [Object.assign(new RAMVFS(), { name: 's3' }), MountMode.WRITE],
-        '/docs': [gdocs(), MountMode.READ],
+        '/docs': [new DocsVFS(), MountMode.READ],
         '/found': [Object.assign(new Searching(), { name: 'dropbox' }), MountMode.WRITE],
       },
       { mode: MountMode.WRITE },
@@ -226,13 +254,13 @@ describe('vfsMd', () => {
     const markdown = await ws.vfsMd()
     expect(markdown).toContain('| `/bucket` | write |\n')
     expect(markdown).not.toContain('`s3`')
-    expect(markdown).toContain('| `/docs` | `gdocs`, read |\n')
+    expect(markdown).toContain('| `/docs` | `docs`, read |\n')
     expect(markdown).toContain('| `/found` | `dropbox`, write |\n')
   })
 
   it('shows a layout only where the VFS has one', async () => {
     const ws = new Workspace(
-      { '/': [new RAMVFS(), MountMode.WRITE], '/docs': [gdocs(), MountMode.READ] },
+      { '/': [new RAMVFS(), MountMode.WRITE], '/docs': [new DocsVFS(), MountMode.READ] },
       { mode: MountMode.WRITE },
     )
     const markdown = await ws.vfsMd()
@@ -254,7 +282,7 @@ describe('vfsMd', () => {
       {
         '/': [new RAMVFS(), MountMode.WRITE],
         '/data': [new RAMVFS(), MountMode.READ],
-        '/docs': [gdocs(), MountMode.WRITE],
+        '/docs': [new DocsVFS(), MountMode.WRITE],
       },
       { mode: MountMode.WRITE },
     )
@@ -262,7 +290,7 @@ describe('vfsMd', () => {
     expect(row(markdown, SUPPORTED, '/')).toBe('Almost all Unix commands.')
     expect(row(markdown, SUPPORTED, '/docs')).toBe(
       'Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest), and `mv`, `rm` and `unlink`. ' +
-        '`grep -r` and `rg` with `-w` or `-x` ask `gdocs` which files may match.',
+        '`grep -r` and `rg` with `-w` or `-x` ask `docs` which files may match.',
     )
     expect(row(markdown, LIMITS, '/data')).toMatch(/^Read only: no command changes files\./)
     expect(row(markdown, LIMITS, '/docs')).toMatch(
@@ -307,7 +335,7 @@ describe('vfsMd', () => {
   })
 
   it("shows the user's own text", async () => {
-    const docs = gdocs()
+    const docs = new DocsVFS()
     docs.vfsMd = '{prefix}/owned holds our team docs.'
     const ws = new Workspace({ '/docs': [docs, MountMode.READ] })
     const markdown = await ws.vfsMd()
@@ -316,7 +344,7 @@ describe('vfsMd', () => {
   })
 
   it('places a layout as Markdown', async () => {
-    const docs = gdocs()
+    const docs = new DocsVFS()
     docs.vfsMd = 'Run:\n\n```sh\nls {prefix}\n```\n\n- Done.'
     const ws = new Workspace({ '/docs': [docs, MountMode.READ] })
     const markdown = await ws.vfsMd()
@@ -324,14 +352,14 @@ describe('vfsMd', () => {
   })
 
   it('keeps a layout text under a fence-forming prefix', async () => {
-    const ws = new Workspace({ '/a\n```': [gdocs(), MountMode.READ] })
+    const ws = new Workspace({ '/a\n```': [new DocsVFS(), MountMode.READ] })
     const markdown = await ws.vfsMd()
     expect(markdown).toContain('````text\n```text\n/a\n```\n  owned/')
-    expect(markdown).toContain('date and id to rename it.\n````')
+    expect(markdown).toContain('`rm` a file to delete it.\n````')
   })
 
   it('keeps a layout text under a backtick prefix', async () => {
-    const docs = gdocs()
+    const docs = new DocsVFS()
     docs.vfsMd = 'Run ``ls {prefix}/x`` or `ls`.'
     const ws = new Workspace({ '/mail``archive': [docs, MountMode.READ] })
     expect(await ws.vfsMd()).toContain('```text\nRun ``ls /mail``archive/x`` or `ls`.\n```')
@@ -361,7 +389,7 @@ describe('vfsMd', () => {
 
   it('names each search command the profile allows', async () => {
     const ws = new Workspace(
-      { '/docs': [gdocs(), MountMode.WRITE] },
+      { '/docs': [new DocsVFS(), MountMode.WRITE] },
       {
         mode: MountMode.WRITE,
         profiles: { default: SessionProfile({ commands: { rg: 'deny' } }) },
@@ -369,7 +397,7 @@ describe('vfsMd', () => {
     )
     const markdown = await ws.vfsMd()
     expect(markdown).not.toContain('`rg`')
-    expect(markdown).toContain('`grep -r` with `-w` or `-x` asks `gdocs` which files may match.')
+    expect(markdown).toContain('`grep -r` with `-w` or `-x` asks `docs` which files may match.')
     expect(markdown).toContain('For substring searches, `grep -r` reads every file.')
   })
 
@@ -404,7 +432,7 @@ describe('vfsMd', () => {
 
   it('counts a command an option only tightens', async () => {
     const ws = new Workspace(
-      { '/docs': [gdocs(), MountMode.WRITE] },
+      { '/docs': [new DocsVFS(), MountMode.WRITE] },
       {
         mode: MountMode.WRITE,
         profiles: {
@@ -415,7 +443,7 @@ describe('vfsMd', () => {
       },
     )
     const markdown = await ws.vfsMd()
-    expect(markdown).toContain('| `/docs` | `gdocs`, write |')
+    expect(markdown).toContain('| `/docs` | `docs`, write |')
     expect(row(markdown, SUPPORTED, '/docs')).toBe(
       'Commands that read files (`cat` and the rest), and `rm`.',
     )
@@ -423,7 +451,7 @@ describe('vfsMd', () => {
 
   it('names no option the tree denies', async () => {
     const ws = new Workspace(
-      { '/docs': [gdocs(), MountMode.WRITE] },
+      { '/docs': [new DocsVFS(), MountMode.WRITE] },
       {
         mode: MountMode.WRITE,
         profiles: {
@@ -438,7 +466,7 @@ describe('vfsMd', () => {
 
   it('lists only permitted word and line flags', async () => {
     const ws = new Workspace(
-      { '/docs': [gdocs(), MountMode.WRITE] },
+      { '/docs': [new DocsVFS(), MountMode.WRITE] },
       {
         mode: MountMode.WRITE,
         profiles: {
@@ -450,14 +478,14 @@ describe('vfsMd', () => {
     )
     const markdown = await ws.vfsMd()
     const supported = row(markdown, SUPPORTED, '/docs')
-    expect(supported).toContain('`grep -r` with `-x` asks `gdocs`')
-    expect(supported).toContain('`rg` with `-w` asks `gdocs`')
+    expect(supported).toContain('`grep -r` with `-x` asks `docs`')
+    expect(supported).toContain('`rg` with `-w` asks `docs`')
     expect(supported).not.toContain('`-w` or `-x`')
   })
 
   it('omits indexed search when both flags are denied', async () => {
     const ws = new Workspace(
-      { '/docs': [gdocs(), MountMode.WRITE] },
+      { '/docs': [new DocsVFS(), MountMode.WRITE] },
       {
         mode: MountMode.WRITE,
         profiles: {
@@ -512,7 +540,7 @@ describe('vfsMd', () => {
 
   it('counts unlink as a change', async () => {
     const ws = new Workspace(
-      { '/docs': [gdocs(), MountMode.WRITE] },
+      { '/docs': [new DocsVFS(), MountMode.WRITE] },
       {
         mode: MountMode.WRITE,
         profiles: {
@@ -521,7 +549,7 @@ describe('vfsMd', () => {
       },
     )
     const markdown = await ws.vfsMd()
-    expect(markdown).toContain('| `/docs` | `gdocs`, write |')
+    expect(markdown).toContain('| `/docs` | `docs`, write |')
     expect(row(markdown, SUPPORTED, '/docs')).toBe(
       'Commands that read files (`cat` and the rest), and `unlink`.',
     )
@@ -543,7 +571,7 @@ describe('vfsMd', () => {
   })
 
   it('names no search a mount turned off', async () => {
-    const docs = new GDocsVFS({ clientId: 'x', clientSecret: 'y', refreshToken: 'z' })
+    const docs = new DocsVFS()
     const ws = new Workspace(
       { '/docs': [docs, MountMode.READ, { [ALL_COMMANDS]: new Limit({ walkLimit: -1 }) }] },
       { mode: MountMode.READ },

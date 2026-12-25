@@ -142,20 +142,12 @@ for (;;) {
 ```
 </CodeGroup>
 
-Google Docs, Sheets and Slides checkpoints belong to the app that
-created them. Resuming a checkpoint from before Mirage checked all
-file owners triggers an `unknown` event. Refresh the affected paths.
-When rolling back to an older version, discard the newer checkpoint,
-start a fresh poll with no checkpoint and rebuild the inventory before
-resuming from that poll's checkpoint.
-
 | VFS | Service |
 | --- | --- |
 | <img noZoom src="/images/airtable-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Airtable](/home/setup/airtable) | [Webhooks API](https://airtable.com/developers/web/api/webhooks-overview) |
 | <img noZoom src="/images/box-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Box](/home/setup/box) | [Long-poll events](https://developer.box.com/guides/events/user-events/polling) |
 | <img noZoom src="/images/dropbox-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Dropbox](/home/setup/dropbox) | [Webhooks or long polling](https://docs.dropboxapi.com/dropbox-api/docs/detecting-changes) |
 | <img noZoom src="/images/gmail-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Gmail](/home/setup/google) | [Pub/Sub notifications](https://developers.google.com/workspace/gmail/api/guides/push) |
-| <img noZoom src="/images/gcal-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Google Calendar](/home/setup/gcal) | [Push notifications](https://developers.google.com/workspace/calendar/api/guides/push) |
 | <img noZoom src="/images/gdrive-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Google Drive, Docs, Sheets, Slides](/home/setup/google) | [Drive notifications](https://developers.google.com/workspace/drive/api/guides/push) |
 | <Icon icon="microsoft" size={14} /> [OneDrive](/home/setup/onedrive) | [Microsoft Graph notifications](https://learn.microsoft.com/en-us/graph/change-notifications-overview) |
 | <Icon icon="microsoft" size={14} /> [SharePoint](/home/setup/sharepoint) | [Microsoft Graph notifications](https://learn.microsoft.com/en-us/graph/change-notifications-overview) |

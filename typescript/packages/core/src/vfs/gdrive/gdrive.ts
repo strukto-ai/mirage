@@ -47,15 +47,19 @@ import { GoogleDriveConfig } from './config.ts'
 export const VFS_MD = `\`\`\`text
 {prefix}
   <folder>/              # the Drive folder hierarchy, mirrored
-    <name>.gdoc.json     # Google Docs: the gdocs gdoc.json shape
-    <name>.gsheet.json   # Google Sheets: the gsheets gsheet.json shape
-    <name>.gslide.json   # Google Slides: the gslides gslide.json shape
+    <name>.gdoc.json     # Google Docs: documents.get JSON
+    <name>.gsheet.json   # Google Sheets: spreadsheets.get JSON
+    <name>.gslide.json   # Google Slides: presentations.get JSON
     <file>               # PDFs, images and the rest: raw bytes
   <shared-drive>/        # each shared drive you can see
 \`\`\`
 
-- The full Drive view, folders mirrored, with files shared into My Drive;
-  there is no \`owned/\` and \`shared/\` split.`
+- The full Drive view, folders mirrored, with files shared into My Drive.
+- All text of a \`.gdoc.json\` or \`.gslide.json\`:
+  \`[.. | .textRun? // empty | .content] | add\`. A doc's tabs are under
+  \`.tabs[].documentTab\`, nested through \`.childTabs\`.
+- A \`.gsheet.json\`'s tab names: \`.sheets[].properties.title\`; its first
+  tab's cells: \`.sheets[0].data[0].rowData[]?.values[]?.formattedValue\`.`
 
 export const GWS_VFS_MD = `- Changes by id (create, export, permissions) go through the
   \`{cli} drive\` CLI.`

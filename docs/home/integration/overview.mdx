@@ -1,7 +1,7 @@
 ---
 title: VFS command support by service
 sidebarTitle: Overview
-description: Compare grep, rg and find across 61 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
+description: Compare grep, rg and find across 57 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
 mode: wide
 icon: plug
 ---
@@ -243,16 +243,6 @@ Lists folders in the volume and reads file contents for text searches.
 </section>
 
 <section className="vfs-service">
-<Accordion title="Google Calendar" id="gcal" icon="/images/gcal-logo.svg">
-
-- <span>`grep -rw` `rg -w`</span> Searches events. Reads calendar.json separately.
-
-</Accordion>
-<a href="/python/vfs/gcal#integration" title="Google Calendar in Python"><img noZoom src="/images/python-logo.svg" alt="Google Calendar in Python" /></a>
-<a href="/typescript/vfs/gcal#integration" title="Google Calendar in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Google Calendar in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
 <Accordion title="Google Cloud Storage (GCS)" id="gcs" icon="/images/gcs-logo.svg">
 
 - <span>`md5sum`</span> Uses MD5 ETags for unencrypted, single-part uploads.
@@ -263,36 +253,6 @@ Lists folders in the volume and reads file contents for text searches.
 </Accordion>
 <a href="/python/vfs/gcs#integration" title="Google Cloud Storage (GCS) in Python"><img noZoom src="/images/python-logo.svg" alt="Google Cloud Storage (GCS) in Python" /></a>
 <a href="/typescript/vfs/gcs#integration" title="Google Cloud Storage (GCS) in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Google Cloud Storage (GCS) in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="Google Docs" id="gdocs" icon="/images/gdocs-logo.svg">
-
-- <span>`grep -rw` `rg -w`</span> Can miss recent edits, links, fonts, tab titles, IDs and words split by styling.
-
-</Accordion>
-<a href="/python/vfs/gdocs#integration" title="Google Docs in Python"><img noZoom src="/images/python-logo.svg" alt="Google Docs in Python" /></a>
-<a href="/typescript/vfs/gdocs#integration" title="Google Docs in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Google Docs in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="Google Sheets" id="gsheets" icon="/images/gsheets-logo.svg">
-
-- <span>`grep -rw` `rg -w`</span> Can miss recent edits, formulas, sheet titles, links and time zones.
-
-</Accordion>
-<a href="/python/vfs/gsheets#integration" title="Google Sheets in Python"><img noZoom src="/images/python-logo.svg" alt="Google Sheets in Python" /></a>
-<a href="/typescript/vfs/gsheets#integration" title="Google Sheets in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Google Sheets in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="Google Slides" id="gslides" icon="/images/gslides-logo.svg">
-
-- <span>`grep -rw` `rg -w`</span> Can miss recent edits, links, fonts, IDs and words split by styling.
-
-</Accordion>
-<a href="/python/vfs/gslides#integration" title="Google Slides in Python"><img noZoom src="/images/python-logo.svg" alt="Google Slides in Python" /></a>
-<a href="/typescript/vfs/gslides#integration" title="Google Slides in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Google Slides in TypeScript" /></a>
 </section>
 
 <section className="vfs-service">

@@ -182,10 +182,8 @@ export async function seedGwsWorld(
   // the base once covers the reset, the drive and folder creation, the seeds
   // and every mount, which is what makes this one line rather than sixteen.
   base = `${base}/_run/${runId()}`
-  // Native mounts (gdocs/gsheets/gslides) render the modified date into
-  // filenames, so those targets pin the server clock. Secondary calendars
-  // and seeded form responses ride the same call rather than being
-  // inserted: a calendar's accessRole and a form response are both states
+  // Secondary calendars and seeded form responses ride the same call rather
+  // than being inserted: a calendar's accessRole and a form response are both states
   // no API call can produce. They go under `extras`, the engine's channel for
   // a seed a fixture row cannot state; the base world (system labels, the
   // primary calendar) is fixture rows now that gws seeds through the engine.
@@ -212,7 +210,7 @@ export async function seedGwsWorld(
   const driveIds: Record<string, string> = {}
   const folderIds: Record<string, string> = {}
   for (const m of target.mounts) {
-    if (m.vfs !== 'gdrive') continue
+    if (m.vfs !== 'gdrive' || m.root === undefined) continue
     // A mount may live inside a Shared Drive: the drive is created once
     // per name and its id is the walk's start.
     const drive = m.drive

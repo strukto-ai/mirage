@@ -94,26 +94,6 @@ export const REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { GitHubConfig } = await import('../core/github/config.ts')
     return GitHubVFS.create(parseConfigWithSchema(GitHubConfig, config))
   },
-  gcal: async (config) => {
-    const { GCalVFS } = await import('./gcal/gcal.ts')
-    const { GCalConfig } = await import('./gcal/config.ts')
-    return new GCalVFS(parseConfigWithSchema(GCalConfig, config))
-  },
-  gdocs: async (config) => {
-    const { GDocsVFS } = await import('./gdocs/gdocs.ts')
-    const { GDocsConfig } = await import('./gdocs/config.ts')
-    return new GDocsVFS(parseConfigWithSchema(GDocsConfig, config))
-  },
-  gsheets: async (config) => {
-    const { GSheetsVFS } = await import('./gsheets/gsheets.ts')
-    const { GSheetsConfig } = await import('./gsheets/config.ts')
-    return new GSheetsVFS(parseConfigWithSchema(GSheetsConfig, config))
-  },
-  gslides: async (config) => {
-    const { GSlidesVFS } = await import('./gslides/gslides.ts')
-    const { GSlidesConfig } = await import('./gslides/config.ts')
-    return new GSlidesVFS(parseConfigWithSchema(GSlidesConfig, config))
-  },
   gdrive: async (config) => {
     const { GoogleDriveVFS } = await import('./gdrive/gdrive.ts')
     const { GoogleDriveConfig } = await import('./gdrive/config.ts')
@@ -331,10 +311,6 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   linear: async () => (await import('../core/linear/config.ts')).LinearConfig,
   langfuse: async () => (await import('./langfuse/config.ts')).LangfuseConfig,
   github: async () => (await import('../core/github/config.ts')).GitHubConfig,
-  gcal: async () => (await import('./gcal/config.ts')).GCalConfig,
-  gdocs: async () => (await import('./gdocs/config.ts')).GDocsConfig,
-  gsheets: async () => (await import('./gsheets/config.ts')).GSheetsConfig,
-  gslides: async () => (await import('./gslides/config.ts')).GSlidesConfig,
   gdrive: async () => (await import('./gdrive/config.ts')).GoogleDriveConfig,
   onedrive: async () => (await import('../accessor/onedrive.ts')).OneDriveConfig,
   onenote: async () => (await import('../accessor/onenote.ts')).OneNoteConfig,

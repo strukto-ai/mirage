@@ -71,8 +71,6 @@ SERVED = {
         "write",
     },
     "email": {"read", "readdir", "stat"},
-    "gcal": {"read", "readdir", "stat", "unlink"},
-    "gdocs": {"readdir", "rename", "stat", "unlink"},
     "gdrive": {
         "append",
         "create",
@@ -90,8 +88,6 @@ SERVED = {
     },
     "github": {"read", "readdir", "stat"},
     "gmail": {"read", "readdir", "stat"},
-    "gsheets": {"readdir", "rename", "stat", "unlink"},
-    "gslides": {"readdir", "rename", "stat", "unlink"},
     "hf_buckets": {
         "append",
         "create",
@@ -232,12 +228,6 @@ SERVED = {
     "trello": {"read", "readdir", "stat"},
 }
 
-RENDERERS = {
-    "gdocs": {".gdoc.json"},
-    "gsheets": {".gsheet.json"},
-    "gslides": {".gslide.json"},
-}
-
 
 def _vfs(name: str) -> BaseVFS:
     entry = resolve_entry(name)
@@ -248,8 +238,3 @@ def _vfs(name: str) -> BaseVFS:
 @pytest.mark.parametrize("name", sorted(SERVED))
 def test_served_ops(name):
     assert served(_vfs(name)) == SERVED[name]
-
-
-@pytest.mark.parametrize("name", sorted(SERVED))
-def test_rendered_filetypes(name):
-    assert set(_vfs(name).renderers) == RENDERERS.get(name, set())

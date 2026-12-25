@@ -33,9 +33,7 @@ export function asciiDigits(text: string): boolean {
  *
  * Shape only, not a calendar check: the dated-message backends mint their
  * date directories from real timestamps, so a shaped-but-absent date
- * resolves through the listing like any other name. A backend that must
- * refuse impossible dates (gcal, whose day dirs exist by construction)
- * validates with its own calendar-aware check instead.
+ * resolves through the listing like any other name.
  */
 export function isoDateShaped(text: string): boolean {
   return ISO_DATE.test(text)

@@ -2,7 +2,6 @@ import pytest
 from pydantic import ValidationError
 
 from mirage.vfs.discord.config import DiscordConfig
-from mirage.vfs.gcal.config import GCalConfig
 from mirage.vfs.slack.config import SlackConfig
 
 
@@ -11,7 +10,6 @@ from mirage.vfs.slack.config import SlackConfig
     [
         (SlackConfig, {"token": "test"}),
         (DiscordConfig, {"token": "test"}),
-        (GCalConfig, {"access_token": "test"}),
     ],
 )
 def test_time_bounds_validate_and_serialize(model, credentials):

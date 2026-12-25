@@ -32,7 +32,6 @@ from moto.server import ThreadedMotoServer
 
 import mirage.core.box.fs.read as box_read
 import mirage.core.dropbox.fs.read as dropbox_read
-import mirage.core.gdocs.fs.read as gdocs_read
 import mirage.core.gdrive.fs.read as gdrive_read
 import mirage.core.github.fs.read as github_read
 import mirage.core.gridfs.client as gridfs_client
@@ -40,8 +39,6 @@ import mirage.core.gridfs.driver as gridfs_driver
 import mirage.core.gridfs.events as gridfs_events
 import mirage.core.gridfs.fs.read as gridfs_read
 import mirage.core.gridfs.fs.stream as gridfs_stream
-import mirage.core.gsheets.fs.read as gsheets_read
-import mirage.core.gslides.fs.read as gslides_read
 import mirage.core.hf_buckets.fs.read as hf_buckets_read
 import mirage.core.hf_buckets.fs.stream as hf_buckets_stream
 import mirage.core.hf_hub.fs.read as hf_read
@@ -58,17 +55,11 @@ from mirage.core.gdrive.fs.readdir import readdir as gdrive_readdir
 from mirage.core.github.fs.readdir import readdir as github_readdir
 from mirage.core.hf_hub.client import etag_value
 from mirage.core.hf_hub.fs.readdir import readdir as hf_readdir
-from mirage.core.render.json import compact_json_bytes
 from mirage.observe.context import OpTimer, recording_active
 from mirage.observe.record import OpRecord
 from mirage.types import FileStat, MountMode, PathSpec, ReadPolicy, ReadSpec
-from mirage.utils.filetype import get_extension
 from mirage.utils.loader import load_attr
 from mirage.vfs.base import BaseVFS
-from mirage.vfs.gdocs.doc_entry import make_filename as doc_filename
-from mirage.vfs.gdocs.gdocs import GDocsVFS
-from mirage.vfs.gsheets.sheet_entry import make_filename as sheet_filename
-from mirage.vfs.gslides.slide_entry import make_filename as slide_filename
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.registry import REGISTRY, build_vfs, known_vfs_names
 from mirage.workspace import Workspace
@@ -78,14 +69,13 @@ from tests.core.dropbox.conftest import DropboxAccount
 from tests.core.github.conftest import TOKEN as GITHUB_TOKEN
 from tests.core.github.conftest import GitHubRepo, blob_sha
 from tests.e2e.s3_mock import MultiBucketSession, patch_s3_session
-from tests.fixtures.google_account import FILES, GoogleAccount
 from tests.fixtures.google_account import TOKEN as GOOGLE_TOKEN
+from tests.fixtures.google_account import GoogleAccount
 from tests.fixtures.graph_drive import DRIVE_NAME, ONEDRIVE, GraphDrive
 from tests.fixtures.handed import ListFn, entry_at
 from tests.fixtures.hf_bucket import HfBucket
 from tests.fixtures.hub_repo import blob_oid, made_repo, xet_hash
 from tests.fixtures.simworld_server import LoopThread, Run
-from tests.fixtures.vfs_io import vfs_over
 
 S3_FAMILY = (
     "s3",
@@ -120,9 +110,6 @@ HARNESSES = {
     "hf_buckets": "hf_buckets",
     "github": "github",
     "gdrive": "gdrive",
-    "gdocs": "gdocs",
-    "gsheets": "gsheets",
-    "gslides": "gslides",
     "dropbox": "dropbox",
     "box": "box",
 }
@@ -136,49 +123,12 @@ GRAPH = {
 }
 
 ALL_SHAPES = ("root", "nested", "prefixed")
-ALL_ROWS = ("bytes", "stream", "partial")
-
-# The mounts that render a Drive file through its editor API: the mime type
-# they list, the module whose `record` a read stamps through, and the file
-# name a listing gives the file.
-GAPPS = {
-    "gdocs": (
-        "application/vnd.google-apps.document",
-        gdocs_read,
-        doc_filename,
-    ),
-    "gsheets": (
-        "application/vnd.google-apps.spreadsheet",
-        gsheets_read,
-        sheet_filename,
-    ),
-    "gslides": (
-        "application/vnd.google-apps.presentation",
-        gslides_read,
-        slide_filename,
-    ),
-}
-
-# The request each Google app renders its file with.
-RENDERS = {
-    "gdocs": ("GET", "/v1/documents/:id"),
-    "gsheets": ("GET", "/v4/spreadsheets/:id"),
-    "gslides": ("GET", "/v1/presentations/:id"),
-}
-# Where a Google app run's clock starts: midday, far from a day's edge.
-NOON = "2026-02-01T12:00:00Z"
 
 # What each family can run, fixed at collection. github and gdrive have no
-# key_prefix. The GAPPS mounts have one flat listing, so only one shape,
-# and their stream is their render handed over whole, one chunk, so a
-# partial row would read the whole file.
+# key_prefix.
 FAMILY_SHAPES = {
     "github": ("root", "nested"),
     "gdrive": ("root", "nested"),
-    **{name: ("root",) for name in GAPPS},
-}
-FAMILY_ROWS = {
-    **{name: ("bytes", "stream") for name in GAPPS},
 }
 
 # One document per family, identical in the TypeScript twin. oci is the one
@@ -235,15 +185,6 @@ COMMANDS = {
 }
 
 
-def _with_index(
-    fn: Callable[..., Any], index: IndexCacheStore | None
-) -> Callable[..., Any]:
-    """``fn`` handed ``index`` where it takes one, as a mount hands it."""
-    if index is None or "index" not in signature(fn).parameters:
-        return fn
-    return functools.partial(fn, index=index)
-
-
 async def _chunks(answer: Any) -> AsyncIterator[bytes]:
     """What a ``read`` answered, as a stream: bytes as one chunk."""
     found = await answer if isawaitable(answer) else answer
@@ -251,21 +192,6 @@ async def _chunks(answer: Any) -> AsyncIterator[bytes]:
         yield found
         return
     async for chunk in found:
-        yield chunk
-
-
-async def _direct_stream(
-    vfs: BaseVFS, path: PathSpec, index: IndexCacheStore | None
-) -> AsyncIterator[bytes]:
-    """A whole read straight from the VFS: its stored bytes, or the
-    rendering of a VFS whose stored form is the rendering."""
-    renderer = (
-        None
-        if vfs.supports("read")
-        else vfs.renderers.get(get_extension(path.virtual) or "")
-    )
-    fn = vfs.read if renderer is None else getattr(vfs, renderer)
-    async for chunk in _chunks(_with_index(fn, index)(path)):
         yield chunk
 
 
@@ -279,39 +205,14 @@ class Fake:
     # in-process fakes keep a list, the simworld fakes ask their request list.
     reach: Callable[[], list[str]]
     read_mod: ModuleType
-    # None when the backend answers a whole read with its bytes, which then
-    # record through read_mod's record; the slot it lands in is "bytes".
-    stream_mod: ModuleType | None
-    # Passed to direct IO calls when the backend resolves through its index.
-    index: IndexCacheStore | None = None
-    # False where stat answers from its own request (the Google apps): it
-    # then takes no index, so the unrecorded row compares two independent
-    # reads of the object rather than one index entry with itself.
-    stat_indexed: bool = True
+    stream_mod: ModuleType
     # The listing that names the row each function is handed, where the
     # backend reads one (gdrive, box, dropbox, github, the Hub): the direct
     # calls are handed it, as the mount hands it.
     readdir: ListFn | None = None
-    # What a read of the key answers now, where that is not the bytes last
-    # written: a Google app's file reads as its API's rendering of it.
-    rendered: Callable[[], bytes] | None = None
-    # How many Drive listings the mount has asked, for a Google app, whose
-    # listing is a Drive search.
-    searched: Callable[[], int] | None = None
     # What the service answers for the key's item now, for a Graph or a
     # bucket row: a test reads its tokens there.
     item: Callable[[], dict[str, Any]] | None = None
-
-    def slot(self) -> str:
-        return "stream" if self.stream_mod is not None else "bytes"
-
-    def expected(self, data: bytes) -> bytes:
-        """What a read of the key answers once ``data`` is its content.
-
-        Args:
-            data (bytes): the bytes last written to the key.
-        """
-        return data if self.rendered is None else self.rendered()
 
     async def handed(
         self, fn: Callable[..., Any], path: PathSpec
@@ -325,7 +226,7 @@ class Fake:
             read = self.vfs.read
             stream = _chunks(read(path, **await self.handed(read, path)))
         else:
-            stream = _direct_stream(self.vfs, path, self.index)
+            stream = _chunks(self.vfs.read(path))
         async for chunk in stream:
             yield chunk
 
@@ -333,8 +234,7 @@ class Fake:
         if self.readdir is not None:
             stat = self.vfs.stat
             return await stat(path, **await self.handed(stat, path))
-        index = self.index if self.stat_indexed else None
-        return await _with_index(self.vfs.stat, index)(path)
+        return await self.vfs.stat(path)
 
 
 # The store each driver's mount runs under, filled when a fresh workspace
@@ -667,133 +567,6 @@ def _gdrive_fake(shape: str, data: bytes, origin: str) -> Iterator[Fake]:
         thread.close()
 
 
-async def _app_write(
-    drive: GoogleAccount, name: str, file_id: str, text: str
-) -> None:
-    """Write ``text`` into a Google app's file as its editor's API does,
-    which moves the file's modifiedTime.
-
-    Args:
-        drive (GoogleAccount): the account.
-        name (str): the app's mount name.
-        file_id (str): the file.
-        text (str): what is written.
-    """
-    if name == "gdocs":
-        edit = {"insertText": {"location": {"index": 1}, "text": text}}
-        await drive.run.call(
-            "POST",
-            f"/v1/documents/{file_id}:batchUpdate",
-            json={"requests": [edit]},
-        )
-    elif name == "gsheets":
-        await drive.run.call(
-            "PUT",
-            f"/v4/spreadsheets/{file_id}/values/A1",
-            params={"valueInputOption": "RAW"},
-            json={"values": [[text]]},
-        )
-    else:
-        await drive.run.call(
-            "POST",
-            f"/v1/presentations/{file_id}:batchUpdate",
-            json={
-                "requests": [
-                    {"insertText": {"objectId": "shape", "text": text}}
-                ]
-            },
-        )
-
-
-async def _app_file(drive: GoogleAccount, name: str, text: str) -> str:
-    """A Google app's file named ``a`` holding ``text``, and its id; a
-    presentation's text is in a shape on a slide of its own.
-
-    Args:
-        drive (GoogleAccount): the account.
-        name (str): the app's mount name.
-        text (str): what it holds.
-    """
-    file_id = await drive.create("a", GAPPS[name][0])
-    if name == "gslides":
-        on_slide = {"pageObjectId": "slide"}
-        await drive.run.call(
-            "POST",
-            f"/v1/presentations/{file_id}:batchUpdate",
-            json={
-                "requests": [
-                    {"createSlide": {"objectId": "slide"}},
-                    {
-                        "createShape": {
-                            "objectId": "shape",
-                            "elementProperties": on_slide,
-                        }
-                    },
-                ]
-            },
-        )
-    await _app_write(drive, name, file_id, text)
-    return file_id
-
-
-async def _searches(drive: GoogleAccount) -> int:
-    return len(await drive.asked("GET", FILES))
-
-
-async def _renders(drive: GoogleAccount, name: str) -> int:
-    return len(await drive.asked(*RENDERS[name]))
-
-
-async def _rendered(drive: GoogleAccount, name: str) -> bytes:
-    """The app's answer to the last render request the mount made, asked
-    again, compacted as a read hands it on.
-
-    Args:
-        drive (GoogleAccount): the account.
-        name (str): the app's mount name.
-    """
-    asked = (await drive.asked(*RENDERS[name]))[-1]
-    made = await drive.run.call("GET", f"{asked['path']}?{asked['query']}")
-    return compact_json_bytes(made)
-
-
-@contextmanager
-def _gapps_fake(name: str, data: bytes, origin: str) -> Iterator[Fake]:
-    _, read_mod, filename = GAPPS[name]
-    thread = LoopThread()
-    try:
-        drive = thread.run(_account(GoogleAccount, origin))
-        try:
-            # The name carries modifiedTime's day. The run's clock starts at
-            # noon, so the rewrites, a second each, stay on that day and keep
-            # the name; on the wall clock a run near midnight would not.
-            thread.run(drive.reset(epoch=NOON))
-            file_id = thread.run(_app_file(drive, name, data.decode()))
-            item = thread.run(drive.item(file_id))
-            # The account owns the file, so it lists under owned/.
-            key = "owned/" + filename("a", file_id, item["modifiedTime"])
-            thread.run(drive.run.record_requests())
-            yield Fake(
-                vfs=build_vfs(name, _google_config(drive)),
-                key=key,
-                fetches=lambda: thread.run(_renders(drive, name)),
-                rewrite=lambda new: thread.run(
-                    _app_write(drive, name, file_id, new.decode())
-                ),
-                reach=list,
-                read_mod=read_mod,
-                stream_mod=None,
-                index=RAMIndexCacheStore(),
-                stat_indexed=False,
-                rendered=lambda: thread.run(_rendered(drive, name)),
-                searched=lambda: thread.run(_searches(drive)),
-            )
-        finally:
-            thread.run(drive.run.close())
-    finally:
-        thread.close()
-
-
 async def _bucket_seeded(origin: str, files: dict[str, bytes]) -> HfBucket:
     """A bucket holding ``files``, made on the running loop, its requests
     recorded from then on."""
@@ -1043,12 +816,6 @@ def _fake(
         with _gdrive_fake(shape, data, origin) as fake:
             yield fake
         return
-    if HARNESSES[name] in GAPPS:
-        assert request is not None, name
-        origin = request.getfixturevalue("gws_origin")
-        with _gapps_fake(name, data, origin) as fake:
-            yield fake
-        return
     if HARNESSES[name] == "hf_models":
         assert request is not None, name
         origin = request.getfixturevalue("hub_origin")
@@ -1075,8 +842,6 @@ def _cases(rows: tuple[str, ...]) -> list:
         )
         for shape in shapes:
             for row in rows:
-                if row not in FAMILY_ROWS.get(family, ALL_ROWS):
-                    continue
                 cases.append(
                     pytest.param(name, shape, row, id=f"{name}-{shape}-{row}")
                 )
@@ -1139,8 +904,6 @@ def _spy_slots(
         return record(op, path, *args, **kwargs)
 
     monkeypatch.setitem(vars(fake.read_mod), "record", spy_record)
-    if fake.stream_mod is None:
-        return slots
     record_stream = fake.stream_mod.record_stream
 
     def spy_record_stream(op, path, *args, **kwargs):
@@ -1165,15 +928,14 @@ def _declared() -> set[str]:
 
 
 def test_each_family_runs_exactly_its_rows():
-    # The per-family table is filtered at collection, so a filter bug drops
-    # a row silently or hands a whole-read stream a partial row that reads
-    # the whole file. Pin the ids outright rather than the count.
+    # The rows are built at collection, so a mistake there drops one
+    # silently. Pin the ids outright rather than the count.
     aliases = [n for n in S3_FAMILY if n != "s3"] + [
         "hf_datasets",
         "hf_spaces",
     ]
-    # Literals, not ALL_SHAPES / ALL_ROWS: the expectation must not move
-    # with the tables it checks.
+    # Literals, not ALL_SHAPES: the expectation must not move with the
+    # table it checks.
     shapes = ("root", "nested", "prefixed")
     rows = ("bytes", "stream")
     expected_a = (
@@ -1200,11 +962,6 @@ def test_each_family_runs_exactly_its_rows():
             for shape in ("root", "nested")
             for row in rows
         }
-        | {
-            f"{family}-root-{row}"
-            for family in ("gdocs", "gsheets", "gslides")
-            for row in ("bytes", "stream")
-        }
     )
     expected_b = {i for i in expected_a if not i.endswith("-listed-stream")}
     assert {c.id for c in A_CASES} == expected_a
@@ -1223,10 +980,6 @@ def test_each_family_runs_exactly_its_rows():
         )
         for target in ("new", "seeded")
     }
-    assert not any(
-        c.id.startswith(("gdocs-", "gsheets-", "gslides-"))
-        for c in _cases(("partial",))
-    )
 
 
 def test_every_declaring_backend_has_a_harness():
@@ -1294,21 +1047,17 @@ def test_a_read_leaves_an_entry_reconcile_calls_fresh(
             refetched,
             second,
         ) = asyncio.run(run())
-        want = fake.expected(data)
 
     assert cached_before is False
-    assert taken == [(fake.slot(), virtual)]
+    assert taken == [("stream", virtual)]
     assert fetched == 1
-    assert first == want
+    assert first == data
     assert stat.fingerprint is not None
-    # A whole read of a rendered Google file goes through the dispatcher,
-    # where a filetype read op always renders and keeps nothing, so its
-    # second read fetches again. Every other read left an entry reconcile calls FRESH,
-    # and the warm read made no content fetch.
-    renders = row == "bytes" and name in GAPPS
-    assert fresh is not renders
-    assert refetched == (1 if renders else 0)
-    assert second == want
+    # The read left an entry reconcile calls FRESH, and the warm read made
+    # no content fetch.
+    assert fresh is True
+    assert refetched == 0
+    assert second == data
     assert fake.reach() == []
 
 
@@ -1326,7 +1075,7 @@ def test_early_pipe_exit_keeps_nothing(name, shape, row, monkeypatch, request):
                     await _line(ws, COMMANDS[row].format(v=virtual))
                     == (BIG[:1])
                 )
-                assert slots == [(fake.slot(), virtual)]
+                assert slots == [("stream", virtual)]
                 assert fake.fetches() - before == 1
                 assert await ws.cache.get(virtual) is None
                 assert await _line(ws, f"cat {virtual}") == BIG
@@ -1388,10 +1137,9 @@ def test_an_unrecorded_read_stamps_the_stat_token(
 
     with _fake(name, shape, SEED, monkeypatch, request) as fake:
         monkeypatch.setitem(vars(fake.read_mod), "record", capture)
-        if fake.stream_mod is not None:
-            monkeypatch.setitem(
-                vars(fake.stream_mod), "record_stream", capture_stream
-            )
+        monkeypatch.setitem(
+            vars(fake.stream_mod), "record_stream", capture_stream
+        )
         virtual = "/m/" + fake.key
         spec = PathSpec(
             virtual=virtual,
@@ -1410,10 +1158,9 @@ def test_an_unrecorded_read_stamps_the_stat_token(
             return unrecorded, data, stat
 
         unrecorded, data, stat = asyncio.run(run())
-        want = fake.expected(SEED)
 
     assert unrecorded
-    assert data == want
+    assert data == SEED
     assert [r.path for r in records] == [virtual]
     # The real record_stream returns None with no recorder bound, so no
     # stream read can stamp a token outside a capture at all. This row can
@@ -1484,15 +1231,14 @@ def test_a_changed_object_is_refetched(name, shape, monkeypatch, request):
         (stat, fresh, refetched, second, refreshed, third_fetched, third) = (
             asyncio.run(run())
         )
-        want = fake.expected(CHANGED)
 
     assert stat.fingerprint is not None
     assert not fresh
     assert refetched == 1
-    assert second == want
+    assert second == CHANGED
     assert refreshed
     assert third_fetched == 0
-    assert third == want
+    assert third == CHANGED
     assert fake.reach() == []
 
 
@@ -1911,14 +1657,6 @@ def test_the_contract_goes_red_on_hf_buckets_stamping_another_kind(
     assert refetched == 1
 
 
-def test_a_rendered_read_is_the_read_it_records_through():
-    # gdocs answers a whole read with its rendering, which is why its
-    # expected slot is "bytes". A stream that forgot to record would
-    # otherwise hide behind stream_mod=None.
-    vfs = vfs_over(GDocsVFS, None)
-    assert not vfs.supports("read")
-
-
 def test_the_contract_goes_red_on_github_stamping_another_kind(
     monkeypatch, request
 ):
@@ -1959,37 +1697,6 @@ def test_the_contract_goes_red_on_github_stamping_another_kind(
     assert holds_read_token
     assert fingerprint == blob_sha(SEED)
     assert not fresh
-
-
-@pytest.mark.parametrize("name", ["gdocs", "gsheets", "gslides"])
-def test_partial_search_cannot_evict_live_app_bytes_or_overlay(
-    name, monkeypatch, request
-):
-    with _fake(name, "root", SEED, monkeypatch, request) as fake:
-        virtual = "/m/" + fake.key
-        assert fake.searched is not None
-        searched = fake.searched
-
-        async def run():
-            ws = _fresh_workspace(fake.vfs)
-            try:
-                first = await _line(ws, f"cat {virtual}")
-                await _line(ws, f"chmod 600 {virtual}")
-                before = fake.fetches()
-                listed = searched()
-                assert await _line(ws, f"cat {virtual}") == first
-                assert await _line(ws, f"stat -c %a {virtual}") == b"600\n"
-                assert fake.fetches() == before
-                # Neither the read nor the stat searched Drive.
-                assert searched() == listed
-                return first
-            finally:
-                await ws.close()
-
-        first = asyncio.run(run())
-        want = fake.expected(SEED)
-
-    assert first == want
 
 
 DEEP = "a/b/c.txt"

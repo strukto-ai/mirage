@@ -24,16 +24,31 @@ import {
   settle,
 } from '../../events/delta.ts'
 import { virtualOf } from '../../events/payload.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { compareCodePoints, sortedJson } from '../../utils/sort.ts'
 import { GoogleApiError } from '../google/client.ts'
 import { FOLDER_MIME, MIME_TO_EXT, type DriveFile } from '../google/drive.ts'
 import type { DriveApi } from './api.ts'
-import { feedCheckpoint, feedState } from '../google/events.ts'
 import { itemsNaming, listedNames, uniqueSharedDriveName, vfsName } from './fs/readdir.ts'
 import { rootContext } from './resolve.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.core.gdrive.events')
+
+/** What a Drive change-feed checkpoint holds. */
+interface FeedState {
+  token: string
+  seen?: Record<string, string>
+  root?: string
+  folders?: Record<string, [string, string]>
+}
+
+/** What a change-feed checkpoint holds, null for a baseline. Mirrors Python's `_decode`. */
+function decode(checkpoint: string | null): FeedState | null {
+  if (checkpoint === null) return null
+  const data = JSON.parse(checkpoint) as { drive?: Partial<FeedState> } | null
+  const state = data?.drive
+  return typeof state?.token === 'string' ? (state as FeedState) : null
+}
 
 /**
  * Whether a changed item is a folder the hook places by name; a shared drive's
@@ -207,7 +222,7 @@ export class GDriveDeltaHook implements DeltaHook {
     const observed = new Date()
     const [folderId] = await rootContext(this.accessor)
     const scoped = folderId !== 'root'
-    const state = feedState(checkpoint)
+    const state = decode(checkpoint)
     if (state === null) {
       const token = await drive.startPageToken()
       const top = scoped ? folderId : (await drive.getFile('root')).id
@@ -439,7 +454,7 @@ function encode(
   folders: Record<string, [string, string]>,
   seen: Record<string, string>,
 ): string {
-  return feedCheckpoint({ token, root: top, folders, seen })
+  return sortedJson({ drive: { token, root: top, folders, seen } })
 }
 
 export function buildDeltaHook(accessor: GDriveAccessor): DeltaHook {

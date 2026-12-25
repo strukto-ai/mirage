@@ -25,13 +25,13 @@ describe('command() registers multiple mounts', () => {
   it('returns one Command per VFS when passed an array', () => {
     const cmds = command({
       name: 'cat',
-      vfs: ['gdocs', 'gdrive'],
+      vfs: ['gmail', 'gdrive'],
       spec: new CommandSpec(),
       fn: noopFn,
     })
     expect(cmds).toHaveLength(2)
     const mounts = cmds.map((c) => c.vfs)
-    expect(mounts).toContain('gdocs')
+    expect(mounts).toContain('gmail')
     expect(mounts).toContain('gdrive')
     for (const c of cmds) {
       expect(c).toBeInstanceOf(Command)

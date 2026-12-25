@@ -431,7 +431,6 @@ jobs:
             # when the shared battery is required.
             shared_full:
               # Implementation changes can affect backend I/O through shared execution.
-              # The source globs include vfs/google_app, shared by Docs, Sheets and Slides.
               # Keep this broad; generic case-only formatting changes stay on RAM/disk.
               - 'python/mirage/**'
               - 'typescript/packages/*/src/**'

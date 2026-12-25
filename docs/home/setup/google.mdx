@@ -1,7 +1,7 @@
 ---
 title: "Google Workspace as Files for AI Agents"
 sidebarTitle: "Google Workspace"
-description: "Set up Google OAuth credentials and mount Drive, Docs, Sheets, Slides and Gmail as files an AI agent reads with ls, cat and grep."
+description: "Set up Google OAuth credentials and mount Drive, with its Docs, Sheets and Slides, and Gmail as files an AI agent reads with ls, cat and grep."
 icon: /images/google-logo.svg
 ---
 
@@ -13,9 +13,9 @@ icon: /images/google-logo.svg
 </div>
 
 One OAuth client and refresh token cover every Google mount and the `gws` CLI.
-Drive becomes its folder tree, Docs, Sheets and Slides become JSON files, and
-Gmail becomes folders of labels and days.
-[Google Calendar](/home/setup/gcal) uses the same credentials.
+Drive becomes its folder tree, with each Doc, Sheet and Slides deck as a JSON
+file, and Gmail becomes folders of labels and days. The
+[`gws`](/home/setup/cli/gws) CLI also covers Calendar, Forms and contacts.
 
 ## Setup
 
@@ -137,27 +137,6 @@ export GOOGLE_REFRESH_TOKEN=1//0...
           client_id: ${GOOGLE_CLIENT_ID}
           client_secret: ${GOOGLE_CLIENT_SECRET}
           refresh_token: ${GOOGLE_REFRESH_TOKEN}
-      /gdocs:
-        vfs: gdocs
-        mode: read
-        config:
-          client_id: ${GOOGLE_CLIENT_ID}
-          client_secret: ${GOOGLE_CLIENT_SECRET}
-          refresh_token: ${GOOGLE_REFRESH_TOKEN}
-      /gsheets:
-        vfs: gsheets
-        mode: read
-        config:
-          client_id: ${GOOGLE_CLIENT_ID}
-          client_secret: ${GOOGLE_CLIENT_SECRET}
-          refresh_token: ${GOOGLE_REFRESH_TOKEN}
-      /gslides:
-        vfs: gslides
-        mode: read
-        config:
-          client_id: ${GOOGLE_CLIENT_ID}
-          client_secret: ${GOOGLE_CLIENT_SECRET}
-          refresh_token: ${GOOGLE_REFRESH_TOKEN}
       /gmail:
         vfs: gmail
         mode: read
@@ -169,7 +148,7 @@ export GOOGLE_REFRESH_TOKEN=1//0...
 
     ```bash
     mirage workspace create workspace.yaml --id gws
-    mirage shell -w gws -c 'ls /gdocs/owned'
+    mirage shell -w gws -c 'ls /gdrive'
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
@@ -177,11 +156,8 @@ export GOOGLE_REFRESH_TOKEN=1//0...
     import os
 
     from mirage import MountMode, Workspace
-    from mirage.vfs.gdocs import GDocsConfig, GDocsVFS
     from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
     from mirage.vfs.gmail import GmailConfig, GmailVFS
-    from mirage.vfs.gsheets import GSheetsConfig, GSheetsVFS
-    from mirage.vfs.gslides import GSlidesConfig, GSlidesVFS
 
     creds = dict(
         client_id=os.environ["GOOGLE_CLIENT_ID"],
@@ -191,14 +167,11 @@ export GOOGLE_REFRESH_TOKEN=1//0...
     ws = Workspace(
         {
             "/gdrive": GoogleDriveVFS(GoogleDriveConfig(**creds)),
-            "/gdocs": GDocsVFS(GDocsConfig(**creds)),
-            "/gsheets": GSheetsVFS(GSheetsConfig(**creds)),
-            "/gslides": GSlidesVFS(GSlidesConfig(**creds)),
             "/gmail": GmailVFS(GmailConfig(**creds)),
         },
         mode=MountMode.READ,
     )
-    result = await ws.shell("ls /gdocs/owned")
+    result = await ws.shell("ls /gdrive")
     print(await result.stdout_str())
     await ws.close()
     ```
@@ -206,11 +179,8 @@ export GOOGLE_REFRESH_TOKEN=1//0...
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
     import {
-      GDocsVFS,
       GmailVFS,
       GoogleDriveVFS,
-      GSheetsVFS,
-      GSlidesVFS,
       MountMode,
       Workspace,
     } from '@struktoai/mirage-node'
@@ -223,14 +193,11 @@ export GOOGLE_REFRESH_TOKEN=1//0...
     const ws = new Workspace(
       {
         '/gdrive': new GoogleDriveVFS(creds),
-        '/gdocs': new GDocsVFS(creds),
-        '/gsheets': new GSheetsVFS(creds),
-        '/gslides': new GSlidesVFS(creds),
         '/gmail': new GmailVFS(creds),
       },
       { mode: MountMode.READ },
     )
-    const result = await ws.shell('ls /gdocs/owned')
+    const result = await ws.shell('ls /gdrive')
     console.log(result.stdoutText)
     await ws.close()
     ```
@@ -245,16 +212,6 @@ export GOOGLE_REFRESH_TOKEN=1//0...
     roadmap.gsheet.json
     spec.pdf
   Engineering/
-/gdocs/
-  owned/
-    2026-11-14_Meeting_Notes__1Xk9rT2bQ.gdoc.json
-  shared/
-/gsheets/
-  owned/
-  shared/
-/gslides/
-  owned/
-  shared/
 /gmail/
   INBOX/
     2026-11-16/
@@ -268,8 +225,9 @@ export GOOGLE_REFRESH_TOKEN=1//0...
 - Drive lets one folder hold several files of the same name. The most
   recently modified keeps the name; each older one shows as
   `<name>__<file id>`, before its extension (`budget__1AbC.xlsx`).
-- `/gdocs`, `/gsheets` and `/gslides` split files into `owned/` and `shared/`,
-  named `<date>_<title>__<id>`, holding the API's JSON.
+- A file shared with the account shows once it is added to My Drive. To find
+  the others, use
+  `gws drive files list --params '{"q": "sharedWithMe = true"}'`.
 - `/gmail` is read only: one folder per label and day, a `.gmail.json` per
   message and a folder of its attachments.
 
@@ -294,9 +252,8 @@ Invoice November
 ```
 
 On a `write` mount, Drive takes `cp`, `mv`, `rm`, `mkdir` and `tee` on regular
-files; a Docs, Sheets or Slides file is read only as bytes, and `/gdocs`,
-`/gsheets` and `/gslides` take `mv` (rename) and `rm`. Edit their content with
-the [`gws`](/home/setup/cli/gws) CLI, which also covers Forms.
+files. The content of a Docs, Sheets or Slides file is read only there: edit it
+with the [`gws`](/home/setup/cli/gws) CLI.
 
 ## SDK guides
 
@@ -305,24 +262,6 @@ the [`gws`](/home/setup/cli/gws) CLI, which also covers Forms.
     Every config field, the VFS.md and write support.
   </Card>
   <Card title="Drive (TypeScript)" icon="/images/typescript-logo.svg" href="/typescript/vfs/gdrive">
-    Every config field, the VFS.md and write support.
-  </Card>
-  <Card title="Docs (Python)" icon="/images/python-logo.svg" href="/python/vfs/gdocs">
-    Every config field, the VFS.md and write support.
-  </Card>
-  <Card title="Docs (TypeScript)" icon="/images/typescript-logo.svg" href="/typescript/vfs/gdocs">
-    Every config field, the VFS.md and write support.
-  </Card>
-  <Card title="Sheets (Python)" icon="/images/python-logo.svg" href="/python/vfs/gsheets">
-    Every config field, the VFS.md and write support.
-  </Card>
-  <Card title="Sheets (TypeScript)" icon="/images/typescript-logo.svg" href="/typescript/vfs/gsheets">
-    Every config field, the VFS.md and write support.
-  </Card>
-  <Card title="Slides (Python)" icon="/images/python-logo.svg" href="/python/vfs/gslides">
-    Every config field, the VFS.md and write support.
-  </Card>
-  <Card title="Slides (TypeScript)" icon="/images/typescript-logo.svg" href="/typescript/vfs/gslides">
     Every config field, the VFS.md and write support.
   </Card>
   <Card title="Gmail (Python)" icon="/images/python-logo.svg" href="/python/vfs/gmail">

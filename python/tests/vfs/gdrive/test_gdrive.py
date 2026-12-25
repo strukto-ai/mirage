@@ -58,12 +58,11 @@ def test_vfs_commands_registered(config):
         assert len(mount_commands(vfs)) >= 50
 
 
-def test_vfs_md_cross_references_per_service_shapes():
+def test_vfs_md_names_each_editor_files_shape():
     rendered = VFS_MD.replace("{prefix}", "/gdrive")
     assert ".gdoc.json" in rendered
     assert ".gsheet.json" in rendered
     assert ".gslide.json" in rendered
-    assert "the gdocs gdoc.json shape" in rendered
-    assert "the gsheets gsheet.json shape" in rendered
-    assert "the gslides gslide.json shape" in rendered
-    assert "no `owned/` and `shared/` split" in rendered
+    assert "documents.get JSON" in rendered
+    assert "spreadsheets.get JSON" in rendered
+    assert "presentations.get JSON" in rendered

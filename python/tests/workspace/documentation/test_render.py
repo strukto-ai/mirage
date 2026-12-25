@@ -27,11 +27,17 @@ from mirage.commands.config import command
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.io.types import IOResult
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
-from mirage.types import JsonValue, Limit, MountMode, PathSpec
+from mirage.types import (
+    FileStat,
+    FileType,
+    JsonValue,
+    Limit,
+    MountMode,
+    PathSpec,
+)
 from mirage.utils.path import norm
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.dify import DifyConfig, DifyVFS
-from mirage.vfs.gdocs import GDocsConfig, GDocsVFS
 from mirage.vfs.notion import NotionConfig, NotionVFS
 from mirage.vfs.qdrant import QdrantConfig, QdrantVFS
 from mirage.vfs.ram import RAMVFS
@@ -89,6 +95,43 @@ TOOL = CLI(
     ),
     handlers={"run": CLIHandler(AsyncMock())},
 )
+
+
+class DocsVFS(BaseVFS):
+    """A service whose files a line reads, renames and deletes, with a
+    whole-word search of its own."""
+
+    name = "docs"
+    vfs_md = "```text\n{prefix}\n  owned/\n```"
+    whole_word_search = True
+    search_needs_walk_limit = True
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        return []
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        return FileStat(name="/", type=FileType.DIRECTORY)
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        return b""
+
+    async def unlink(self, path: PathSpec) -> None:
+        return None
+
+    async def rename(self, src: PathSpec, dst: PathSpec) -> None:
+        return None
+
+    async def files_containing(
+        self,
+        path: PathSpec,
+        text: str,
+        *,
+        whole_word: bool,
+        ignore_case: bool,
+    ) -> list[PathSpec] | None:
+        return None
 
 
 def dify() -> DifyVFS:
@@ -238,14 +281,12 @@ async def test_vfs_md_keeps_a_layout_text_under_a_backtick_prefix():
 
 @pytest.mark.asyncio
 async def test_vfs_md_substitutes_prefix():
-    cfg = GDocsConfig(client_id="x", client_secret="y", refresh_token="z")
-    gdocs = GDocsVFS(config=cfg)
     ws = Workspace(
-        {"/home/zecheng/gdocs": (gdocs, MountMode.WRITE)},
+        {"/home/zecheng/docs": (DocsVFS(), MountMode.WRITE)},
         mode=MountMode.WRITE,
     )
     prompt = await ws.vfs_md()
-    assert "```text\n/home/zecheng/gdocs\n  owned/" in prompt
+    assert "```text\n/home/zecheng/docs\n  owned/" in prompt
     assert "{prefix}" not in prompt
 
 
@@ -295,13 +336,12 @@ async def test_vfs_md_names_a_companion_cli_only_as_installed(
 
 @pytest.mark.asyncio
 async def test_vfs_md_says_what_each_path_supports():
-    cfg = GDocsConfig(client_id="x", client_secret="y", refresh_token="z")
     slack = SlackVFS(config=SlackConfig(token="xoxb-fake"))
     ws = Workspace(
         {
             "/": (RAMVFS(), MountMode.WRITE),
             "/data": (RAMVFS(), MountMode.READ),
-            "/docs": (GDocsVFS(config=cfg), MountMode.WRITE),
+            "/docs": (DocsVFS(), MountMode.WRITE),
             "/slack": (slack, MountMode.READ),
         },
         mode=MountMode.WRITE,
@@ -313,7 +353,7 @@ async def test_vfs_md_says_what_each_path_supports():
     assert row(markdown, supported, "/docs") == (
         "Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and "
         "the rest), and `mv`, `rm` and `unlink`. `grep -r` and `rg` with `-w` or `-x` "
-        "ask `gdocs` which files may match."
+        "ask `docs` which files may match."
     )
     assert row(markdown, limits, "/data").startswith(
         "Read only: no command changes files."
@@ -365,16 +405,15 @@ async def test_vfs_md_names_no_command_the_profile_denies():
 
 @pytest.mark.asyncio
 async def test_vfs_md_names_each_search_command_the_profile_allows():
-    cfg = GDocsConfig(client_id="x", client_secret="y", refresh_token="z")
     ws = Workspace(
-        {"/docs": (GDocsVFS(config=cfg), MountMode.WRITE)},
+        {"/docs": (DocsVFS(), MountMode.WRITE)},
         mode=MountMode.WRITE,
         profiles={"default": {"commands": {"rg": "deny"}}},
     )
     markdown = await ws.vfs_md()
     assert "`rg`" not in markdown
     assert (
-        "`grep -r` with `-w` or `-x` asks `gdocs` which files may match."
+        "`grep -r` with `-w` or `-x` asks `docs` which files may match."
         in markdown
     )
     assert "For substring searches, `grep -r` reads every file." in markdown
@@ -416,9 +455,8 @@ async def test_vfs_md_summarizes_nothing_for_an_allow_list():
 
 @pytest.mark.asyncio
 async def test_vfs_md_counts_a_command_an_option_only_tightens():
-    cfg = GDocsConfig(client_id="x", client_secret="y", refresh_token="z")
     ws = Workspace(
-        {"/docs": (GDocsVFS(config=cfg), MountMode.WRITE)},
+        {"/docs": (DocsVFS(), MountMode.WRITE)},
         mode=MountMode.WRITE,
         profiles={
             "default": {
@@ -431,7 +469,7 @@ async def test_vfs_md_counts_a_command_an_option_only_tightens():
         },
     )
     markdown = await ws.vfs_md()
-    assert "| `/docs` | `gdocs`, write |" in markdown
+    assert "| `/docs` | `docs`, write |" in markdown
     assert row(markdown, "## Supported Unix Commands for VFS", "/docs") == (
         "Commands that read files (`cat` and the rest), and `rm`."
     )
@@ -439,9 +477,8 @@ async def test_vfs_md_counts_a_command_an_option_only_tightens():
 
 @pytest.mark.asyncio
 async def test_vfs_md_names_no_option_the_tree_denies():
-    cfg = GDocsConfig(client_id="x", client_secret="y", refresh_token="z")
     ws = Workspace(
-        {"/docs": (GDocsVFS(config=cfg), MountMode.WRITE)},
+        {"/docs": (DocsVFS(), MountMode.WRITE)},
         mode=MountMode.WRITE,
         profiles={
             "default": {
@@ -458,9 +495,8 @@ async def test_vfs_md_names_no_option_the_tree_denies():
 
 @pytest.mark.asyncio
 async def test_vfs_md_lists_only_permitted_word_and_line_flags():
-    cfg = GDocsConfig(client_id="x", client_secret="y", refresh_token="z")
     ws = Workspace(
-        {"/docs": (GDocsVFS(config=cfg), MountMode.WRITE)},
+        {"/docs": (DocsVFS(), MountMode.WRITE)},
         mode=MountMode.WRITE,
         profiles={
             "default": {
@@ -473,16 +509,15 @@ async def test_vfs_md_lists_only_permitted_word_and_line_flags():
     )
     markdown = await ws.vfs_md()
     supported = row(markdown, "## Supported Unix Commands for VFS", "/docs")
-    assert "`grep -r` with `-x` asks `gdocs`" in supported
-    assert "`rg` with `-w` asks `gdocs`" in supported
+    assert "`grep -r` with `-x` asks `docs`" in supported
+    assert "`rg` with `-w` asks `docs`" in supported
     assert "`-w` or `-x`" not in supported
 
 
 @pytest.mark.asyncio
 async def test_vfs_md_omits_indexed_search_when_both_flags_are_denied():
-    cfg = GDocsConfig(client_id="x", client_secret="y", refresh_token="z")
     ws = Workspace(
-        {"/docs": (GDocsVFS(config=cfg), MountMode.WRITE)},
+        {"/docs": (DocsVFS(), MountMode.WRITE)},
         mode=MountMode.WRITE,
         profiles={
             "default": {
@@ -550,9 +585,8 @@ async def test_vfs_md_reads_a_tree_leaf_by_leaf():
 
 @pytest.mark.asyncio
 async def test_vfs_md_counts_unlink_as_a_change():
-    cfg = GDocsConfig(client_id="x", client_secret="y", refresh_token="z")
     ws = Workspace(
-        {"/docs": (GDocsVFS(config=cfg), MountMode.WRITE)},
+        {"/docs": (DocsVFS(), MountMode.WRITE)},
         mode=MountMode.WRITE,
         profiles={
             "default": {
@@ -561,7 +595,7 @@ async def test_vfs_md_counts_unlink_as_a_change():
         },
     )
     markdown = await ws.vfs_md()
-    assert "| `/docs` | `gdocs`, write |" in markdown
+    assert "| `/docs` | `docs`, write |" in markdown
     assert row(markdown, "## Supported Unix Commands for VFS", "/docs") == (
         "Commands that read files (`cat` and the rest), and `unlink`."
     )
@@ -591,10 +625,9 @@ async def test_vfs_md_describes_each_path_shown_with_its_own_mode():
 
 @pytest.mark.asyncio
 async def test_vfs_md_names_no_search_a_mount_turned_off():
-    cfg = GDocsConfig(client_id="x", client_secret="y", refresh_token="z")
     limits = {ALL_COMMANDS: Limit(walk_limit=-1)}
     ws = Workspace(
-        {"/docs": (GDocsVFS(config=cfg), MountMode.READ, limits)},
+        {"/docs": (DocsVFS(), MountMode.READ, limits)},
         mode=MountMode.READ,
     )
     assert "search" not in await ws.vfs_md()

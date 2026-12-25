@@ -710,7 +710,7 @@ function renderTally(vfs: RAMVFS): void {
   render(vfs, '.tally', () => Promise.resolve(new TextEncoder().encode('rendered')))
 }
 
-// Ships its `.tally` renderer in its class, as gdocs does.
+// Ships its `.tally` renderer in its class.
 class TallyRAM extends RAMVFS {
   override readonly cachesReads = true
   override readonly renderers: Readonly<Record<string, string>> = { '.tally': 'readTally' }

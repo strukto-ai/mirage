@@ -440,12 +440,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Opened>> = {
     return {
       simulator: base,
       mounts: mounts(target, (m) =>
-        m.vfs === 'gdrive'
-          ? { ...auth, folder_id: folderIds[m.path] }
-          : // today is pinned so a calendar's rolling window lands on the seeded events.
-            m.vfs === 'gcal'
-            ? { ...auth, today: '2026-02-11', ...(m.config ?? {}) }
-            : auth,
+        m.vfs === 'gdrive' ? { ...auth, folder_id: folderIds[m.path] } : auth,
       ),
       ...(target.clis?.includes('gws') === true
         ? {

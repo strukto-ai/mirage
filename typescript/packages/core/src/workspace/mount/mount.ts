@@ -1944,7 +1944,7 @@ export class MountEntry {
    * mount: each level in turn until one answers with something other than
    * null. A read resolves its renderer by `kwargs.filetype` when the caller
    * names one (null asks for the stored bytes) and by the path's extension
-   * otherwise. A VFS with no `read` of its own (gdocs, gsheets, gslides)
+   * otherwise. A VFS with no `read` of its own
    * stores the rendering, so its stored bytes are the renderer's. A
    * `read_tree` of one level (`level: true`) is the mount's own listing with
    * each child's row (`level`).

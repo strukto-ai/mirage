@@ -161,13 +161,9 @@ SAMPLES: dict[str, dict[str, JsonValue]] = {
         "username": "user@example.com",
         "password": "password",
     },
-    "gcal": {"access_token": "token"},
-    "gdocs": {"access_token": "token"},
     "gdrive": {"access_token": "token"},
     "github": {"token": "token", "owner": "owner", "repo": "repo"},
     "gmail": {"access_token": "token"},
-    "gsheets": {"access_token": "token"},
-    "gslides": {"access_token": "token"},
     "hf_buckets": {"bucket": "owner/bucket"},
     "mem0": {"api_key": "key", "user_id": "user"},
     "r2": {"bucket": "bucket", "account_id": "account"},
@@ -863,9 +859,9 @@ def selftest() -> None:
     document = "---\nname: x\n---\n\n# T\n\n```text\n# kept\n```\n\n## S"
     assert rendered(document) == "**T**\n\n```text\n# kept\n```\n\n**S**"
     assert tabs(document).count("    # kept") == 2
-    table = "| `/<path>` | `gcal`, write |\n| `/<path>` | write |"
+    table = "| `/<path>` | `gmail`, write |\n| `/<path>` | write |"
     assert MODE_CELL.sub(r"\1`<mode>` |", table, count=1) == (
-        "| `/<path>` | `gcal`, `<mode>` |\n| `/<path>` | write |"
+        "| `/<path>` | `gmail`, `<mode>` |\n| `/<path>` | write |"
     )
     assert type_text(int | None) == "int"
     assert type_text(typing.Literal["a", "b"]) == "'a' | 'b'"

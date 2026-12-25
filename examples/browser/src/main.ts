@@ -14,10 +14,7 @@
 
 import {
   GCSVFS,
-  GDocsVFS,
   GoogleDriveVFS,
-  GSheetsVFS,
-  GSlidesVFS,
   GitHubVFS,
   LangfuseVFS,
   LinearVFS,
@@ -208,49 +205,12 @@ async function demoGitHub(ws: Workspace): Promise<void> {
 }
 
 /**
- * Google Docs demo. The OAuth2 token endpoint and Docs/Drive APIs are CORS-
- * enabled, so the browser can call them directly with a refresh_token grant —
- * same model as Linear/GitHub. Note: this exposes client_secret in the bundle,
- * which is fine for trusted environments / personal demos but should be
- * proxied through a backend in production.
+ * Google Drive demo. The OAuth2 token endpoint and the Drive, Docs, Sheets and
+ * Slides APIs are CORS-enabled, so the browser can call them directly with a
+ * refresh_token grant, the same model as Linear/GitHub. Note: this exposes
+ * client_secret in the bundle, which is fine for trusted environments /
+ * personal demos but should be proxied through a backend in production.
  */
-async function demoGdocs(ws: Workspace): Promise<void> {
-  line('')
-  line('━━━ Google Docs (/gdocs/) — direct browser → docs.googleapis.com ━━━', 'prompt')
-  await run(ws, 'ls /gdocs/')
-  const ownedRes = await ws.shell('ls /gdocs/owned/ | head -n 1')
-  const first = ownedRes.stdoutText.trim().split('\n')[0]
-  if (first === undefined || first === '') return
-  const path = `/gdocs/owned/${first.split('/').pop() ?? first}`
-  await run(ws, `stat ${shellQuote(path)}`)
-  await run(ws, `jq -r ".title" ${shellQuote(path)}`)
-  await run(ws, `head -n 5 ${shellQuote(path)}`)
-}
-
-async function demoGsheets(ws: Workspace): Promise<void> {
-  line('')
-  line('━━━ Google Sheets (/gsheets/) — direct browser → sheets.googleapis.com ━━━', 'prompt')
-  await run(ws, 'ls /gsheets/')
-  const ownedRes = await ws.shell('ls /gsheets/owned/ | head -n 1')
-  const first = ownedRes.stdoutText.trim().split('\n')[0]
-  if (first === undefined || first === '') return
-  const path = `/gsheets/owned/${first.split('/').pop() ?? first}`
-  await run(ws, `stat ${shellQuote(path)}`)
-  await run(ws, `jq -r ".properties.title" ${shellQuote(path)}`)
-}
-
-async function demoGslides(ws: Workspace): Promise<void> {
-  line('')
-  line('━━━ Google Slides (/gslides/) — direct browser → slides.googleapis.com ━━━', 'prompt')
-  await run(ws, 'ls /gslides/')
-  const ownedRes = await ws.shell('ls /gslides/owned/ | head -n 1')
-  const first = ownedRes.stdoutText.trim().split('\n')[0]
-  if (first === undefined || first === '') return
-  const path = `/gslides/owned/${first.split('/').pop() ?? first}`
-  await run(ws, `stat ${shellQuote(path)}`)
-  await run(ws, `jq -r ".title" ${shellQuote(path)}`)
-}
-
 async function demoGdrive(ws: Workspace): Promise<void> {
   line('')
   line('━━━ Google Drive (/gdrive/) — folder tree via multi-VFS ━━━', 'prompt')
@@ -340,24 +300,9 @@ async function main(): Promise<void> {
   const googleClientId = __GOOGLE_CLIENT_ID__
   const googleClientSecret = __GOOGLE_CLIENT_SECRET__
   const googleRefreshToken = __GOOGLE_REFRESH_TOKEN__
-  const gdocsEnabled =
+  const gdriveEnabled =
     googleClientId !== '' && googleClientSecret !== '' && googleRefreshToken !== ''
-  if (gdocsEnabled) {
-    mounts['/gdocs/'] = new GDocsVFS({
-      clientId: googleClientId,
-      clientSecret: googleClientSecret,
-      refreshToken: googleRefreshToken,
-    })
-    mounts['/gsheets/'] = new GSheetsVFS({
-      clientId: googleClientId,
-      clientSecret: googleClientSecret,
-      refreshToken: googleRefreshToken,
-    })
-    mounts['/gslides/'] = new GSlidesVFS({
-      clientId: googleClientId,
-      clientSecret: googleClientSecret,
-      refreshToken: googleRefreshToken,
-    })
+  if (gdriveEnabled) {
     mounts['/gdrive/'] = new GoogleDriveVFS({
       clientId: googleClientId,
       clientSecret: googleClientSecret,
@@ -400,25 +345,7 @@ async function main(): Promise<void> {
       line(`github: ${msg}`, 'err')
     }
   }
-  if (gdocsEnabled) {
-    try {
-      await demoGdocs(ws)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      line(`gdocs: ${msg}`, 'err')
-    }
-    try {
-      await demoGsheets(ws)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      line(`gsheets: ${msg}`, 'err')
-    }
-    try {
-      await demoGslides(ws)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      line(`gslides: ${msg}`, 'err')
-    }
+  if (gdriveEnabled) {
     try {
       await demoGdrive(ws)
     } catch (err) {

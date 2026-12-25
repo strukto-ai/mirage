@@ -59,19 +59,15 @@
       "delete"
     ],
     "email": [],
-    "gcal": [],
     "gcs": [
       "put",
       "copy",
       "delete"
     ],
-    "gdocs": [],
     "gdrive": [],
     "github": [],
     "gmail": [],
     "gridfs": [],
-    "gsheets": [],
-    "gslides": [],
     "hf_buckets": [],
     "hf_datasets": [],
     "hf_models": [],
@@ -242,7 +238,6 @@
         ]
       },
       "email": {},
-      "gcal": {},
       "gcs": {
         "put": [
           "absent",
@@ -256,13 +251,10 @@
           "match"
         ]
       },
-      "gdocs": {},
       "gdrive": {},
       "github": {},
       "gmail": {},
       "gridfs": {},
-      "gsheets": {},
-      "gslides": {},
       "hf_buckets": {},
       "hf_datasets": {},
       "hf_models": {},

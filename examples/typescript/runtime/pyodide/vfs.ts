@@ -17,13 +17,13 @@ import { fileURLToPath } from 'node:url'
 import dotenv from 'dotenv'
 import { PyodideRuntime } from '@struktoai/mirage-core/runtime/python/pyodide'
 import {
-  GDocsVFS,
+  GoogleDriveVFS,
   LinearVFS,
   MountMode,
   RAMVFS,
   S3VFS,
   Workspace,
-  type GDocsConfig,
+  type GoogleDriveConfig,
   type LinearConfig,
   type S3Config,
 } from '@struktoai/mirage-node'
@@ -36,7 +36,7 @@ function buildLinear(): LinearConfig | undefined {
   return apiKey === undefined || apiKey === '' ? undefined : { apiKey }
 }
 
-function buildGDocs(): GDocsConfig | undefined {
+function buildGDrive(): GoogleDriveConfig | undefined {
   const clientId = process.env.GOOGLE_CLIENT_ID ?? ''
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET ?? ''
   const refreshToken = process.env.GOOGLE_REFRESH_TOKEN ?? ''
@@ -71,8 +71,8 @@ async function main(): Promise<void> {
 
   const linear = buildLinear()
   if (linear !== undefined) ws.addMount('/linear', new LinearVFS(linear), MountMode.READ)
-  const gdocs = buildGDocs()
-  if (gdocs !== undefined) ws.addMount('/gdocs', new GDocsVFS(gdocs), MountMode.READ)
+  const gdrive = buildGDrive()
+  if (gdrive !== undefined) ws.addMount('/gdrive', new GoogleDriveVFS(gdrive), MountMode.READ)
   const s3 = buildS3()
   if (s3 !== undefined) ws.addMount('/s3', new S3VFS(s3), MountMode.READ)
 
@@ -121,15 +121,15 @@ if teams:
 `,
       )
     }
-    if (gdocs !== undefined) {
+    if (gdrive !== undefined) {
       await py(
         ws,
-        '4. GDocs: read first owned doc',
+        '4. Google Drive: read the first doc in the root',
         `
 import os, json
-docs = sorted(os.listdir('/gdocs/owned'))[:1]
+docs = sorted(n for n in os.listdir('/gdrive') if n.endswith('.gdoc.json'))[:1]
 if docs:
-    data = json.load(open(f'/gdocs/owned/{docs[0]}'))
+    data = json.load(open(f'/gdrive/{docs[0]}'))
     print('doc:', data.get('title') or list(data.keys())[:5])
 `,
       )

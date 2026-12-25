@@ -196,15 +196,14 @@ describe('GoogleDriveVFS snapshot capture on a written path', () => {
 })
 
 describe('VFS_MD', () => {
-  it('cross-references the per-service shapes and notes scope', () => {
+  it("names each editor file's shape", () => {
     const rendered = VFS_MD.replace(/\{prefix\}/g, '/gdrive')
     expect(rendered).toContain('.gdoc.json')
     expect(rendered).toContain('.gsheet.json')
     expect(rendered).toContain('.gslide.json')
-    expect(rendered).toContain('the gdocs gdoc.json shape')
-    expect(rendered).toContain('the gsheets gsheet.json shape')
-    expect(rendered).toContain('the gslides gslide.json shape')
-    expect(rendered).toContain('no `owned/` and `shared/` split')
+    expect(rendered).toContain('documents.get JSON')
+    expect(rendered).toContain('spreadsheets.get JSON')
+    expect(rendered).toContain('presentations.get JSON')
   })
 })
 

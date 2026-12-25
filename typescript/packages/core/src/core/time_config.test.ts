@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { DiscordConfig } from '../vfs/discord/config.ts'
-import { GCalConfig } from '../vfs/gcal/config.ts'
 import { parseConfigWithSchema } from '../vfs/secrets.ts'
 import { SlackConfig } from '../vfs/slack/config.ts'
 
@@ -10,7 +9,6 @@ describe('mount time bounds', () => {
   for (const [name, normalize, credentials] of [
     ['slack', (c: Input) => parseConfigWithSchema(SlackConfig, c), { token: 'test' }],
     ['discord', (c: Input) => parseConfigWithSchema(DiscordConfig, c), { token: 'test' }],
-    ['gcal', (c: Input) => parseConfigWithSchema(GCalConfig, c), { access_token: 'test' }],
   ] as const) {
     it(`${name} validates both bounds through snake_case config`, () => {
       expect(

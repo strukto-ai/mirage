@@ -418,7 +418,7 @@ class ToolRegistry:
 
         An instance of the spec's own ``config_model`` is taken as it is,
         since pydantic validated it when it was built. An instance of a
-        subclass (a mount config such as ``GDocsConfig`` handed to
+        subclass (a mount config such as ``GoogleDriveConfig`` handed to
         ``gws``) is narrowed to the fields ``config_model`` declares:
         kept whole, its extra fields would ride into every snapshot and
         copy, whose reinstall validates them as a mapping and refuses

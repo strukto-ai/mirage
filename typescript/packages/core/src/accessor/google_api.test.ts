@@ -17,7 +17,6 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { CalendarClient } from '../core/gcal/api.ts'
 import { DocsClient } from '../core/gdocs/api.ts'
 import { DriveClient } from '../core/gdrive/api.ts'
 import { GmailClient } from '../core/gmail/api.ts'
@@ -29,13 +28,12 @@ import { GoogleApiAccessor } from './google_api.ts'
 const SRC = dirname(dirname(fileURLToPath(import.meta.url)))
 const CORE = join(SRC, 'core')
 const ACCESSORS = join(SRC, 'accessor')
-const PACKAGES = ['gcal', 'gdocs', 'gdrive', 'gmail', 'google', 'gsheets', 'gslides']
+const PACKAGES = ['gdocs', 'gdrive', 'gmail', 'google', 'gsheets', 'gslides']
 // The modules that build Google requests from a token manager: each package's
 // client, and the request helpers those clients and the gws CLI call. Every
 // other module in a Google package goes through its accessor's client.
 // Mirrors Python's `WIRE`.
 const WIRE = new Set([
-  'gcal/client.ts',
   'gdocs/write.ts',
   'gmail/history.ts',
   'gmail/labels.ts',
@@ -214,7 +212,6 @@ describe('the Google seams', () => {
     "export { deleteFile } from '../google/drive.ts'",
     "import { getMessageRaw } from '../gmail/messages.ts'",
     "import * as messages from '../gmail/messages.ts'",
-    "import { listEvents } from '../gcal/client.ts'",
     "import { appendText } from '../gdocs/write.ts'",
     "import { DriveClient } from './api.ts'",
     "import { DriveClient } from './api.js'",
@@ -231,14 +228,11 @@ describe('the Google seams', () => {
 
   it.each([
     "import { FOLDER_MIME, MIME_TO_EXT, type DriveFile } from '../google/drive.ts'",
-    "import { feedCheckpoint, feedState } from '../google/events.ts'",
     "import { GoogleApiError } from '../google/client.ts'",
-    "import { resolveAppEntry } from '../google/entry.ts'",
     "import type { DriveApi } from './api.ts'",
     "import { messageJsonBytes } from '../gmail/messages.ts'",
-    "import { listed } from '../gcal/client.ts'",
     "import type { TokenManager } from '../google/client.ts'",
-    "import type { GDocsAccessor } from '../../accessor/gdocs.ts'",
+    "import type { GDriveAccessor } from '../../accessor/gdrive.ts'",
     'const folderId = accessor.tokenManager.config.folderId',
   ])('allows %j', (source) => {
     expect(wireImports(source, GDRIVE)).toEqual([])
@@ -278,7 +272,6 @@ describe('GoogleApiAccessor', () => {
     ['gsheets', 'SheetsApi', SheetsClient],
     ['gslides', 'SlidesApi', SlidesClient],
     ['gmail', 'GmailApi', GmailClient],
-    ['gcal', 'CalendarApi', CalendarClient],
   ] as const)("the %s client makes only its protocol's calls", (pkg, protocol, Client) => {
     const source = parse(join(CORE, pkg, 'api.ts'))
     const declared = source.statements.find(
@@ -298,7 +291,6 @@ describe('GoogleApiAccessor', () => {
     ['sheets', SheetsClient],
     ['slides', SlidesClient],
     ['gmail', GmailClient],
-    ['calendar', CalendarClient],
   ] as const)('serves the live %s client', (service, Client) => {
     const client = new GoogleApiAccessor({ tokenManager: TOKEN_MANAGER })[service]
     expect(client).toBeInstanceOf(Client)

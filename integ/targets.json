@@ -2285,19 +2285,9 @@
       "apps": "google-apps/v1",
       "mounts": [
         {
-          "path": "/docs",
-          "vfs": "gdocs",
-          "backend": "gdocs"
-        },
-        {
-          "path": "/sheets",
-          "vfs": "gsheets",
-          "backend": "gsheets"
-        },
-        {
-          "path": "/slides",
-          "vfs": "gslides",
-          "backend": "gslides"
+          "path": "/drive",
+          "vfs": "gdrive",
+          "backend": "gdrive"
         },
         {
           "path": "/scratch",
@@ -2320,9 +2310,9 @@
       "docs": "gdocs-tabs/v1",
       "mounts": [
         {
-          "path": "/docs",
-          "vfs": "gdocs",
-          "backend": "gdocs"
+          "path": "/drive",
+          "vfs": "gdrive",
+          "backend": "gdrive"
         }
       ],
       "clis": [
@@ -2340,62 +2330,9 @@
       "apps": "google-apps/v1",
       "mounts": [
         {
-          "path": "/docs",
-          "vfs": "gdocs",
-          "backend": "gdocs"
-        },
-        {
-          "path": "/sheets",
-          "vfs": "gsheets",
-          "backend": "gsheets"
-        },
-        {
-          "path": "/slides",
-          "vfs": "gslides",
-          "backend": "gslides"
-        }
-      ],
-      "clis": [
-        "gws"
-      ]
-    },
-    {
-      "id": "gcal",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "gws",
-      "facet": "cli",
-      "epoch": "2026-02-01T00:00:00Z",
-      "calendar": "calendar/v1",
-      "mounts": [
-        {
-          "path": "/cal",
-          "vfs": "gcal",
-          "backend": "gcal",
-          "config": {}
-        },
-        {
-          "path": "/week",
-          "vfs": "gcal",
-          "backend": "gcal",
-          "config": {
-            "bucket_days": 7
-          }
-        },
-        {
-          "path": "/month",
-          "vfs": "gcal",
-          "backend": "gcal",
-          "config": {
-            "bucket_days": 30
-          }
-        },
-        {
-          "path": "/scratch",
-          "vfs": "ram",
-          "backend": "ram"
+          "path": "/drive",
+          "vfs": "gdrive",
+          "backend": "gdrive"
         }
       ],
       "clis": [
@@ -3422,22 +3359,6 @@
       ]
     },
     {
-      "id": "argerr-gdocs",
-      "facet": "argerr",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "mounts": [
-        {
-          "path": "/gdocs",
-          "vfs": "arg_error",
-          "backend": "gdocs",
-          "mode": "read"
-        }
-      ]
-    },
-    {
       "id": "argerr-gdrive",
       "facet": "argerr",
       "hosts": [
@@ -3465,38 +3386,6 @@
           "path": "/gmail",
           "vfs": "arg_error",
           "backend": "gmail",
-          "mode": "read"
-        }
-      ]
-    },
-    {
-      "id": "argerr-gsheets",
-      "facet": "argerr",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "mounts": [
-        {
-          "path": "/gsheets",
-          "vfs": "arg_error",
-          "backend": "gsheets",
-          "mode": "read"
-        }
-      ]
-    },
-    {
-      "id": "argerr-gslides",
-      "facet": "argerr",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "mounts": [
-        {
-          "path": "/gslides",
-          "vfs": "arg_error",
-          "backend": "gslides",
           "mode": "read"
         }
       ]
@@ -5094,75 +4983,6 @@
         }
       ],
       "dataset": "access"
-    },
-    {
-      "id": "gcal-time-scope",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "gws",
-      "facet": "cli",
-      "epoch": "2026-02-01T00:00:00Z",
-      "calendar": "calendar/time_scope",
-      "mounts": [
-        {
-          "path": "/cal",
-          "vfs": "gcal",
-          "backend": "gcal",
-          "config": {
-            "start_time": "2026-06-01T10:00:00Z",
-            "end_time": "2026-06-02T00:00:00Z",
-            "time_zone": "UTC"
-          }
-        },
-        {
-          "path": "/full",
-          "vfs": "gcal",
-          "backend": "gcal",
-          "config": {
-            "time_zone": "UTC"
-          }
-        },
-        {
-          "path": "/since",
-          "vfs": "gcal",
-          "backend": "gcal",
-          "config": {
-            "start_time": "2026-06-01T10:00:00Z",
-            "time_zone": "UTC"
-          }
-        },
-        {
-          "path": "/until",
-          "vfs": "gcal",
-          "backend": "gcal",
-          "config": {
-            "end_time": "2026-06-02T00:00:00Z",
-            "time_zone": "UTC"
-          }
-        },
-        {
-          "path": "/weekly",
-          "vfs": "gcal",
-          "backend": "gcal",
-          "config": {
-            "start_time": "2026-06-01T10:00:00Z",
-            "end_time": "2026-06-02T00:00:00Z",
-            "time_zone": "UTC",
-            "bucket_days": 7
-          }
-        },
-        {
-          "path": "/fullweek",
-          "vfs": "gcal",
-          "backend": "gcal",
-          "config": {
-            "time_zone": "UTC",
-            "bucket_days": 7
-          }
-        }
-      ]
     },
     {
       "id": "command-service",

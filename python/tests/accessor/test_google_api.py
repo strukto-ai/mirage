@@ -27,9 +27,8 @@ import pytest
 
 import mirage.core as core_pkg
 from mirage.accessor.base import Accessor
-from mirage.accessor.gdocs import GDocsAccessor
+from mirage.accessor.gdrive import GDriveAccessor
 from mirage.accessor.google_api import GoogleApiAccessor
-from mirage.core.gcal.api import CalendarClient
 from mirage.core.gdocs.api import DocsClient
 from mirage.core.gdrive.api import DriveClient
 from mirage.core.gmail.api import GmailClient
@@ -39,14 +38,13 @@ from mirage.core.gslides.api import SlidesClient
 logger = logging.getLogger(__name__)
 
 CORE = Path(core_pkg.__file__).parent
-PACKAGES = ("gcal", "gdocs", "gdrive", "gmail", "google", "gsheets", "gslides")
+PACKAGES = ("gdocs", "gdrive", "gmail", "google", "gsheets", "gslides")
 # The modules that build Google requests from a token manager: each
 # package's client, and the request helpers those clients and the gws
 # CLI call. Every other module in a Google package goes through its
 # accessor's client.
 WIRE = frozenset(
     {
-        "gcal/client.py",
         "gdocs/write.py",
         "gmail/history.py",
         "gmail/labels.py",
@@ -74,7 +72,6 @@ CLIENTS = {
     "sheets": SheetsClient,
     "slides": SlidesClient,
     "gmail": GmailClient,
-    "calendar": CalendarClient,
 }
 
 
@@ -211,7 +208,6 @@ def _key(path: Path) -> str:
         "import mirage.core.google.drive",
         "from mirage.core.gmail.messages import get_message_raw",
         "from mirage.core.gmail import messages",
-        "from mirage.core.gcal.client import list_events",
         "from mirage.core.gdocs.write import append_text",
         "from mirage.core.gdrive.api import DriveClient",
         "from mirage.core.gmail.api import GmailClient",
@@ -236,14 +232,11 @@ def test_the_detector_catches_a_planted_bypass(planted):
     "allowed",
     [
         "from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT",
-        "from mirage.core.google.events import feed_checkpoint, feed_state",
-        "from mirage.core.google.entry import resolve_app_entry",
         "from mirage.core.gdrive.api import DriveApi",
         "from mirage.core.gmail.api import GmailApi",
         "from mirage.core.gmail.messages import message_json_bytes",
-        "from mirage.core.gcal.client import listed",
-        "from mirage.core.gdocs import constants",
-        "from mirage.accessor.gdocs import GDocsAccessor",
+        "from mirage.core.google import constants",
+        "from mirage.accessor.gdrive import GDriveAccessor",
         "from aiohttp import ClientResponseError",
         "folder_id = accessor.token_manager.config.folder_id",
     ],
@@ -297,8 +290,8 @@ def test_the_accessor_serves_each_live_client(service):
     assert client.token_manager == "tm"
 
 
-def test_an_app_accessor_is_the_google_api_accessor():
-    accessor = GDocsAccessor(config=None, token_manager="tm")
+def test_a_mounts_accessor_is_the_google_api_accessor():
+    accessor = GDriveAccessor(config=None, token_manager="tm")
     assert isinstance(accessor, GoogleApiAccessor)
     assert accessor.token_manager == "tm"
 
@@ -306,5 +299,5 @@ def test_an_app_accessor_is_the_google_api_accessor():
 @pytest.mark.asyncio
 async def test_closing_the_accessor_drains_its_token_manager():
     token_manager = AsyncMock()
-    await GDocsAccessor(config=None, token_manager=token_manager).close()
+    await GDriveAccessor(config=None, token_manager=token_manager).close()
     token_manager.close.assert_awaited_once()

@@ -167,21 +167,6 @@
       }
     },
     {
-      "id": "calendar_knobs_live_on_the_calendar_mount",
-      "vfs": "gcal",
-      "config": {
-        "access_token": "t",
-        "time_zone": "UTC",
-        "min_access_role": "writer"
-      },
-      "expect": {
-        "state": {
-          "time_zone": "UTC",
-          "min_access_role": "writer"
-        }
-      }
-    },
-    {
       "id": "calendar_knobs_are_refused_on_a_drive_mount",
       "vfs": "gdrive",
       "config": {
@@ -553,64 +538,14 @@
       }
     },
     {
-      "id": "gcal_time_scope_round_trips",
-      "vfs": "gcal",
-      "config": {
-        "access_token": "t",
-        "start_time": "2026-06-01T10:00:00+08:00",
-        "end_time": "2026-06-01T03:00:00Z"
-      },
-      "expect": {
-        "state": {
-          "start_time": "2026-06-01T10:00:00+08:00",
-          "end_time": "2026-06-01T03:00:00Z"
-        }
-      }
-    },
-    {
-      "id": "gcal_time_scope_requires_timezone",
-      "vfs": "gcal",
-      "config": {
-        "access_token": "t",
-        "start_time": "2026-06-01"
-      },
-      "expect": {
-        "refused": "gcal: start"
-      }
-    },
-    {
-      "id": "gcal_bucket_days_round_trips",
-      "vfs": "gcal",
-      "config": {
-        "access_token": "t",
-        "bucket_days": 7
-      },
-      "expect": {
-        "state": {
-          "bucket_days": 7
-        }
-      }
-    },
-    {
-      "id": "gcal_bucket_days_is_1_7_or_30",
-      "vfs": "gcal",
-      "config": {
-        "access_token": "t",
-        "bucket_days": 14
-      },
-      "expect": {
-        "refused": "gcal: bucket"
-      }
-    },
-    {
       "id": "walk_limit_is_a_command_limit_not_a_mount_key",
-      "vfs": "gcal",
+      "vfs": "gdrive",
       "config": {
         "access_token": "t",
         "walk_limit": 50
       },
       "expect": {
-        "refused": "gcal: walk_limit: "
+        "refused": "gdrive: walk_limit: "
       }
     },
     {

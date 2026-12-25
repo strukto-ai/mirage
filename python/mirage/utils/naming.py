@@ -99,7 +99,7 @@ def make_id_name(
     """Build a name with embedded ID for VFS paths.
 
     Used by mounts that encode resource IDs in filenames
-    for reverse lookups (Discord, Slack, gcal calendars, Linear, Trello).
+    for reverse lookups (Discord, Slack, Linear, Trello).
 
     By default applies the full ``sanitize_name`` transform: replaces
     unsafe shell chars and spaces with underscores. Set

@@ -23,18 +23,7 @@ EXPLAIN_TIMEOUT = 5.0
 ROUTED_SOURCES = frozenset({"env", SOURCE})
 
 KEYED_MACHINES = frozenset({"e2b", "daytona", "boxd"})
-OAUTH_VFS = frozenset(
-    {
-        "gdrive",
-        "gmail",
-        "gcal",
-        "gdocs",
-        "gsheets",
-        "gslides",
-        "box",
-        "dropbox",
-    }
-)
+OAUTH_VFS = frozenset({"gdrive", "gmail", "box", "dropbox"})
 OAUTH_CLIS = frozenset({"gws"})
 REFRESH_FIELDS = ("refresh_token", "client_secret")
 OUTSIDE = (
