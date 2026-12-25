@@ -663,7 +663,7 @@ describe('whole-line runtimes', () => {
     try {
       const result = await ws.shell('anything')
       expect(result.exitCode).toBe(1)
-      expect(DEC.decode(result.stderr)).toBe('warning\nbox broke')
+      expect(DEC.decode(result.stderr)).toBe('warning\nbox broke\n')
       expect(seen).toHaveLength(1)
       expect(seen[0]?.[0]).toBe(1)
       expect(seen[0]?.[1]).toContain('warning\\nbox broke')

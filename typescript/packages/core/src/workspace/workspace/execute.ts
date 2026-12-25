@@ -27,7 +27,7 @@ import { LineHandle } from '../../execution/line/handle.ts'
 import { newLineId } from '../../execution/context.ts'
 import { LINE_STOP_SIGNAL } from '../../execution/constants.ts'
 import type { LineTable } from '../../execution/line/table.ts'
-import { PathSpec, underCeiling } from '../../types.ts'
+import { type Limit, PathSpec, type Producer, underCeiling } from '../../types.ts'
 import { literalTree } from '../../shell/literal.ts'
 import {
   FD_STDOUT,
@@ -37,6 +37,7 @@ import {
   SHELL_IGNORED_SIGNALS,
   SIGPIPE,
   SIGPIPE_STATUS,
+  TIMEOUT_STATUS,
 } from '../../shell/constants.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -66,7 +67,7 @@ import {
 import { STOP_WAIT_SECONDS } from '../../execution/job/constants.ts'
 import { type JobTable, JobWaits } from '../../execution/job/index.ts'
 import { syntaxRefusal } from '../../shell/parse/index.ts'
-import { DiscardSignal, ExitSignal } from '../../shell/errors.ts'
+import { DiscardSignal, ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import { formatFsError } from '../../errors/render.ts'
 import { isFsError } from '../../errors/fs.ts'
 import {
@@ -79,6 +80,7 @@ import {
   ABORT_JOIN_MS,
   runCancellable,
   SignalStop,
+  settledWithin,
   stopSignal,
 } from '../../utils/abort.ts'
 import { lineStatusWriter, runWithLineAbort } from '../abort.ts'
@@ -88,10 +90,12 @@ import type { DispatchFn } from '../../runtime/types.ts'
 import type { RouteDecision } from '../../runtime/types.ts'
 import { wholeLineRuntime } from '../../runtime/table.ts'
 import { RouteError } from '../../runtime/routing/errors.ts'
-import type { Deny, HandOff, Pending } from '../../policy/index.ts'
+import { type Deny, type HandOff, type Pending, resolveLimit } from '../../policy/index.ts'
+import type { RouteContext } from '../../policy/types.ts'
 import type { PolicyDecision } from '../../types.ts'
 import { NodeType as NT, ProcessSubDirection, type TSNodeLike } from '../../shell/types.ts'
 import { getProcessSubDirection, getText, inputSubstitutionRedirect } from '../../shell/helpers.ts'
+import { isTerminalCommand } from '../../shell/parse/names.ts'
 import { LineHistory } from '../history/line.ts'
 import {
   fd0Binding,
@@ -120,13 +124,13 @@ import {
 } from '../node/explain.ts'
 import { speak } from '../node/diagnostics.ts'
 import { parseRows, refusedRow } from '../node/program.ts'
-import { runCommandTree } from '../node/run_tree.ts'
+import { judgeLine, runCommandTree } from '../node/run_tree.ts'
 import type { DriftQueue } from '../snapshot/drift.ts'
 import type { SessionManager } from '../session/manager.ts'
 import { type SessionState } from '../session/session.ts'
 import { type StatusWriter, ExecutionNode } from '../types.ts'
 import { failureResult, isControlFlowError, placementRefused } from './failure.ts'
-import { ended, isUnwinding } from '../executor/control.ts'
+import { carried, ended, isUnwinding, LoopSignal, takeStdout } from '../executor/control.ts'
 import { startShell } from '../executor/background.ts'
 import { finishShell, inheritTraps } from '../executor/traps.ts'
 import { expandingAliases } from '../executor/builtins/alias/index.ts'
@@ -319,7 +323,14 @@ export async function executeLine(
   options: ExecuteOptions,
   argv?: readonly string[],
 ): Promise<ExecuteResult> {
-  const frame: LineFrame = { session: null, statusBefore: null, writer: Symbol('line') }
+  const frame: LineFrame = {
+    session: null,
+    statusBefore: null,
+    writer: Symbol('line'),
+    caller: options.signal,
+    judged: false,
+    early: null,
+  }
   try {
     let result = await runLine(env, command, options, frame, argv)
     // The drain is the last await of the line, and a stalled store would
@@ -354,7 +365,8 @@ export async function executeLine(
 /**
  * What `executeLine` needs from the line to answer an abort: the shell
  * it ran on and the status that shell had before it, filled as soon as
- * the line knows them and before anything stamps.
+ * the line knows them and before anything stamps; and what it needs to answer
+ * for a line its `postExecute` policies judge.
  */
 interface LineFrame {
   lineHandle?: LineHandle
@@ -363,6 +375,13 @@ interface LineFrame {
   // Minted per call, never on the session, so two lines on one session
   // each keep their own and neither restores over the other.
   writer: StatusWriter
+  // What whoever runs the typed line aborts it by, a nested line's too.
+  caller: AbortSignal | undefined
+  // Its policies judge it: it writes to the terminal its sink is, answers with
+  // what they let through, and leaves that in `early` when something besides
+  // its tree ended it (`runJudged`).
+  judged: boolean
+  early: IOResult | null
 }
 
 /**
@@ -420,10 +439,22 @@ async function runLine(
   if (options.session === undefined && deciding()) targetSession = beside(env, targetSession)
   seedSessionUser(targetSession)
   frame.session = targetSession
-  // Whole-invocation policies must approve the result before bytes escape.
+  // A typed line writes to its session's terminal, and so do the jobs it
+  // starts, as they write; the line answers with whatever reached the
+  // terminal while it ran, a job's output from before it first.
+  let tty = options.tty ?? (options.session === undefined && !inPlace ? targetSession.tty : null)
+  // Whole-invocation policies must approve the result before bytes escape, so
+  // a line they judge writes to a terminal alone, within what `max_memory` has
+  // left: its session's, or one of its own.
+  let onto: JobConsole | undefined
   if (await env.registry.policies.wantsFor('postExecute', targetSession.sessionId)) {
     const { sink, ...rest } = options
-    options = sink instanceof Capture ? { tty: sink.aside(), ...rest } : rest
+    options = rest
+    frame.judged = true
+    if (tty === null) {
+      onto = sink
+      tty = sink instanceof Capture ? sink.aside() : new Terminal()
+    }
   }
   const lineHandle =
     options.lineHandle ??
@@ -432,10 +463,6 @@ async function runLine(
     )
   await lineHandle.start()
   if (options.record !== false) frame.lineHandle = lineHandle
-  // A typed line writes to its session's terminal, and so do the jobs it
-  // starts, as they write; the line answers with whatever reached the
-  // terminal while it ran, a job's output from before it first.
-  const tty = options.tty ?? (options.session === undefined && !inPlace ? targetSession.tty : null)
   const lineOptions: ExecuteOptions = {
     ...options,
     lineHandle,
@@ -451,6 +478,7 @@ async function runLine(
   const run = async (): Promise<ExecuteResult> => {
     await env.jobTable.claim()
     if (targetSession.processId !== null) {
+      frame.caller = currentCaller().lineAbort?.caller
       return runPreparedLine(env, command, targetSession, lineOptions, frame, argv)
     }
     env.lineTable.start(lineHandle)
@@ -524,8 +552,9 @@ async function runLine(
     try {
       const code = await process.reap(lineOptions.signal ?? null)
       if (result !== undefined) return result
-      recordStatus(targetSession, code)
-      return new ExecuteResult(new Uint8Array(), new Uint8Array(), code)
+      const io = frame.early ?? new IOResult({ exitCode: code })
+      recordStatus(targetSession, io.exitCode)
+      return await resultOf(io)
     } finally {
       targetSession.processId = null
     }
@@ -537,6 +566,10 @@ async function runLine(
     // sink drain does: a stalled reader releases an aborted caller.
     await runCancellable(tty.attach(options.sink ?? null), options.signal)
     result = await run()
+    // It answers with what its policies let through and nothing else: what a
+    // job wrote since, or before a line that never ran, waits for the next
+    // line they judge.
+    if (frame.judged) return result
     const answered = result
     await runCancellable(
       tty
@@ -545,11 +578,42 @@ async function runLine(
       options.signal,
     )
   } catch (error) {
+    if (frame.early !== null) await handOn(error, frame.early, onto)
     tty.dropLine()
     throw error
   }
   const [stdout, stderr] = tty.take()
   return new ExecuteResult(stdout, stderr, result.exitCode, result.decision)
+}
+
+/** A line's result as `shell` answers it. */
+async function resultOf(io: IOResult): Promise<ExecuteResult> {
+  return new ExecuteResult(
+    await io.materializeStdout(),
+    await io.materializeStderr(),
+    io.exitCode,
+    io.decision,
+  )
+}
+
+/**
+ * Pass on what its policies let through of a line `error` ended and goes on
+ * past: to where the line writes (`sink`), or with the signal unwinding out of
+ * it when it writes nowhere of its own. A line that was stopped has an aborted
+ * line's grace for it, since who reads it may have been stopped too. Mirrors
+ * Python's `_hand_on`.
+ */
+async function handOn(error: unknown, left: IOResult, sink: JobConsole | undefined): Promise<void> {
+  if (left.decision !== null) currentCaller().refusals?.(left.decision)
+  if (sink === undefined) {
+    if (isUnwinding(error)) await carried(error, left.stdout, left)
+    return
+  }
+  // The line a substitution's value was for ends too.
+  if (error instanceof MemoryExhausted && sink instanceof Capture) return
+  const given = drainToSink(sink, await resultOf(left))
+  if (isUnwinding(error)) await given
+  else await settledWithin(given, ABORT_JOIN_MS / 1000)
 }
 
 /** End a line bash cannot read, as where it was read says. Mirrors Python's `_unreadable_line`. */
@@ -694,9 +758,8 @@ function recurse(
               )
             : null
           const written = route === null ? capture : capture.aside()
-          let io: IOResult
-          try {
-            const [, ran] = await runCommandTree(
+          const reading = async (): Promise<[IOResult, ExecutionNode]> => {
+            const [, ran, ranNode] = await runCommandTree(
               withOpts(
                 {
                   ...deps(),
@@ -715,16 +778,29 @@ function recurse(
               opts.stdin ?? null,
               true,
               null,
-              route,
               opts.read ?? null,
             )
-            if (written !== capture) {
-              const [out, said] = written.take()
-              await capture.emit(Channel.STDERR, said)
-              await capture.emit(Channel.STDOUT, out)
+            return [ran, ranNode]
+          }
+          let io: IOResult
+          try {
+            if (route === null) [io] = await reading()
+            else {
+              io = await runJudged(
+                env,
+                reading,
+                cmd,
+                substitutionTree as unknown as TSNodeLike,
+                innerContext,
+                route,
+                written,
+                innerOpts.handed ?? handed,
+                innerSignal,
+                { early: null },
+                true,
+              )
+              await drainToSink(capture, await resultOf(io))
             }
-            await capture.emit(Channel.STDERR, await ran.materializeStderr())
-            io = ran
           } catch (err) {
             if (!capture.over) throw err
             io = new IOResult({ exitCode: SIGPIPE_STATUS })
@@ -914,21 +990,22 @@ async function openHistory(
   session: SessionState,
   sessionId: string,
   options: ExecuteOptions,
-  typed: boolean,
+  // Whether it may record as several commands: it came as text rather than as
+  // an argv, and no policy judges it whole.
+  split: boolean,
   lineSignal: AbortSignal | undefined,
 ): Promise<LineHistory | null> {
-  const history =
-    typed && !(await env.registry.policies.wantsFor('postExecute', sessionId))
-      ? LineHistory.open(
-          env.observer,
-          command,
-          root,
-          sessionId,
-          session,
-          options.lineHandle,
-          options.sink,
-        )
-      : null
+  const history = split
+    ? LineHistory.open(
+        env.observer,
+        command,
+        root,
+        sessionId,
+        session,
+        options.lineHandle,
+        options.sink,
+      )
+    : null
   if (history === null) {
     await runCancellable(
       env.observer.logCommand(command, sessionId, session.cwd, options.lineHandle?.id.value),
@@ -994,6 +1071,10 @@ async function runPreparedLine(
   if (options.jobTable === undefined && targetSession.jobTable !== null) {
     options = { ...options, jobTable: targetSession.jobTable }
   }
+  // A judged line is recorded as its policies left it, nothing else its
+  // terminal holds beside it.
+  const logged: ExecuteOptions = { ...options }
+  if (frame.judged) delete logged.sink
   const stdin = options.stdin ?? null
   frame.statusBefore = snapshotStatus(targetSession)
   // The line runs as its own fork of the session, and everything that
@@ -1078,7 +1159,7 @@ async function runPreparedLine(
                 effectiveSession,
                 targetSession.sessionId,
                 options,
-                argv === undefined,
+                argv === undefined && !frame.judged,
                 lineSignal,
               )
             : null
@@ -1116,7 +1197,7 @@ async function runPreparedLine(
             return await unreadableLine(
               env,
               command,
-              options,
+              logged,
               targetSession,
               effectiveSession,
               io,
@@ -1214,7 +1295,7 @@ async function runPreparedLine(
             return await answerLine(
               env,
               command,
-              options,
+              logged,
               targetSession,
               new ExecuteResult(new Uint8Array(), failed.stderr, failed.exitCode),
               history,
@@ -1231,7 +1312,7 @@ async function runPreparedLine(
             return await answerLine(
               env,
               command,
-              options,
+              logged,
               targetSession,
               placementRefused(placed, command),
               history,
@@ -1294,6 +1375,7 @@ async function runPreparedLine(
               () => judgments !== null,
               deadline,
               topLevel,
+              frame,
               history,
             )
           // A path that answered before recording how the line ended (a
@@ -1343,6 +1425,7 @@ async function runPreparedLine(
         }
       },
       deadline?.signal,
+      frame.caller,
     )
   } finally {
     effectiveSession.aliasView = outerView
@@ -1502,6 +1585,285 @@ async function fillManaged(
   }
 }
 
+/**
+ * The top-level line's deadline: the controller its timer aborts, its seconds,
+ * the line's signal with it folded in and when its budget began.
+ */
+interface LineDeadline {
+  expiry: AbortController
+  seconds: number
+  signal: AbortSignal
+  start: number
+}
+
+/**
+ * How long a stopped line gets to end before it is left behind, in
+ * milliseconds. A `kill` names a signal, and what the line started gets the
+ * stop bound to answer it, as Python joins the cancelled line whole; so do the
+ * policies judging it and the lines it ran (`judged`), unless nobody waits for
+ * it any more. Mirrors Python's `join_grace`.
+ */
+function joinGrace(killed: AbortSignal | undefined, judged: boolean): number {
+  const { lineAbort, process } = currentCaller()
+  const waited = judged && !hasAborted(lineAbort?.caller)
+  return waited || (process?.signal ?? stopSignal(killed)) !== null
+    ? STOP_WAIT_SECONDS * 1000
+    : ABORT_JOIN_MS
+}
+
+/**
+ * Run a line's tree, or the policies judging what it printed, under the
+ * workspace's clock and limits and what is left of the line's deadline: every
+ * object a line builds must fit in what the workspace's max_memory has left, a
+ * nested line's too, every connection it opens must clear the workspace's
+ * network, and it reads the workspace's system clock. `killed` is what aborts
+ * it, and `judged` whether it is the tree of a line its policies judge. Mirrors
+ * Python's `_run_limited`.
+ */
+async function runLimited<T>(
+  env: ExecuteEnv,
+  session: SessionState,
+  work: () => Promise<T>,
+  killed: AbortSignal | undefined,
+  deadline: LineDeadline | null,
+  judged = false,
+): Promise<T> {
+  // atDeadline, as `timeout` arms its own: a deadline past one timer's
+  // reach is waited out in turns. What the passes before the run spent
+  // is gone from it, and a budget they spent whole stops the run before
+  // it starts, as a timer would only after a tree that never waits.
+  const left =
+    deadline === null ? 0 : deadline.seconds - (performance.now() - deadline.start) / 1000
+  if (deadline !== null && left <= 0) deadline.expiry.abort()
+  const expire = (): void => {
+    expireCaller()
+    deadline?.expiry.abort()
+  }
+  const timed = deadline !== null && left > 0
+  const disarm = timed ? atDeadline(left, expire) : undefined
+  try {
+    const limited = (): Promise<T> =>
+      runWithEgress(
+        env.registry.networkOf(session.network),
+        env.registry.policies,
+        () =>
+          runWithMemory(
+            env.registry.memory,
+            () =>
+              runWithSystemClock(env.registry.systemClock, () =>
+                runWithEnvLimit(env.registry.maxEnv, work),
+              ),
+            env.registry.bodyLimit,
+          ),
+        session.sessionId,
+      )
+    const running = Promise.resolve(timed ? runWithDeadline(left, expire, limited) : limited())
+    // The one cancellation seam, the twin of Python's run_cancellable: a
+    // responsive tree unwinds at its checkpoints and reports its own error; a
+    // leaf blocked past the grace is left behind and the caller is released
+    // here. Leaf checks below this point exist to stop side effects and free
+    // producers, not to release the caller.
+    const result = await runCancellable(
+      running,
+      mergeSignals(killed, deadline?.expiry.signal),
+      () => joinGrace(killed, judged),
+    )
+    if (hasAborted(killed)) throw makeAbortError(killed)
+    return result
+  } catch (error) {
+    if (deadline !== null && !hasAborted(killed) && deadline.expiry.signal.aborted)
+      throw new CommandTimeoutError(LINE_NAME, deadline.seconds)
+    throw error
+  } finally {
+    disarm?.()
+  }
+}
+
+/**
+ * The signal that stopped the shell a line runs in (`process`), or the nearest
+ * one above it that was stopped; null when none of them was sent one. Mirrors
+ * Python's `_killed_by`.
+ */
+function killedBy(env: ExecuteEnv, process: ProcessHandle | null): number | null {
+  if (process === null) return null
+  const { id, ancestors } = process.record
+  const live = new Map(
+    env.jobTable.processes.live().map((one) => [one.record.id.pid, one.stoppedBy] as const),
+  )
+  for (const pid of [id.pid, ...[...ancestors].reverse()]) {
+    const signal = live.get(pid)
+    if (signal != null) return signal
+  }
+  return null
+}
+
+/**
+ * How a line ended that `error` ended before its tree did, as the policies
+ * judging it are told: its status, what it says about it and what it had yet
+ * to write. Null for a line nobody waits for any more (its caller aborted it,
+ * the host stopped it) or whose error is its caller's. `killed` is what aborts
+ * the line, and `nested` whether another line runs it, which says that the
+ * memory left ended both. Mirrors Python's `_stopped`.
+ */
+async function stopped(
+  env: ExecuteEnv,
+  error: unknown,
+  killed: AbortSignal | undefined,
+  nested: boolean,
+): Promise<IOResult | null> {
+  const { lineAbort, process } = currentCaller()
+  if (hasAborted(lineAbort?.caller) || process?.revoked === true) return null
+  if (hasAborted(killed)) {
+    // A signal stopped its shell or one above, or a deadline passed.
+    const signal = killedBy(env, process)
+    return new IOResult({ exitCode: signal === null ? TIMEOUT_STATUS : 128 + signal })
+  }
+  if (isControlFlowError(error)) return null
+  if (isUnwinding(error)) {
+    return new IOResult({
+      stdout: await takeStdout(error),
+      exitCode: error instanceof LoopSignal ? error.io.exitCode : error.exitCode,
+    })
+  }
+  if (error instanceof MemoryExhausted && nested) return new IOResult({ exitCode: 1 })
+  return new IOResult(failureResult(error))
+}
+
+/**
+ * What a stopped line's output is put down to: its one command, on the mounts
+ * its paths name. Null for a line of several, since only its end tells which of
+ * them ran last. Mirrors Python's `_only_command`.
+ */
+function onlyCommand(env: ExecuteEnv, route: RouteContext): Producer | null {
+  const [one, ...others] = route.commands
+  if (one === undefined || others.length > 0) return null
+  const mounts = one.paths.map((path) => env.registry.tryMountFor(path.virtual))
+  const prefixes = new Set(mounts.flatMap((mount) => (mount === null ? [] : [mount.prefix])))
+  return { command: one.command, prefixes: [...prefixes], declared: null }
+}
+
+/**
+ * Run the policies judging a line that was stopped apart from what stopped it:
+ * under no abort of the line's and as no process, since what a policy reads or
+ * runs would answer to them. Mirrors Python's `_run_apart`.
+ */
+function runApart<T>(context: EvaluationContext, work: () => Promise<T>): Promise<T> {
+  if (!asyncContextIsolatesTasks) return work()
+  const apart = new EvaluationContext(context.session, context.frame.fork(), context)
+  apart.frame.abortSignal = null
+  return bindCaller({ ...currentCaller(), evaluation: apart, lineAbort: null, process: null }, work)
+}
+
+/**
+ * Run a line and answer with what its `postExecute` policies let through,
+ * however it ends. Mirrors Python's `_run_judged`.
+ *
+ * They are asked once, on all that reached the line's terminal and the status
+ * it ended with. Something besides its tree may end a line: a signal to its
+ * shell, its deadline, the memory left, an `exit` out of `eval`. It is judged
+ * as any other, its policies having its `@line` limit once more to answer in,
+ * and goes on ending the way it did, its judged answer in `frame.early`.
+ * Policies that fail or answer too late refuse it. A line its caller aborted
+ * returns nothing, so nobody is asked.
+ *
+ * @param run the line's tree, or the runtime that takes it whole.
+ * @param route what `preExecute` saw of the line.
+ * @param terminal where it writes, which nothing reads.
+ * @param handed its grants.
+ * @param killed what aborts it.
+ * @param frame takes its judged answer when it throws.
+ * @param nested whether another line runs it.
+ * @param deadline its `@line` deadline, null for a nested line's.
+ * @param limit what bounds its output besides them.
+ */
+async function runJudged(
+  env: ExecuteEnv,
+  run: () => Promise<[IOResult, ExecutionNode | null]>,
+  command: string,
+  root: TSNodeLike,
+  context: EvaluationContext,
+  route: RouteContext,
+  terminal: Terminal,
+  handed: HandOff,
+  killed: AbortSignal | undefined,
+  frame: Pick<LineFrame, 'early'>,
+  nested: boolean,
+  deadline: LineDeadline | null = null,
+  limit: Limit | null = null,
+): Promise<IOResult> {
+  const session = context.session
+  const caller = currentCaller().lineAbort?.caller
+  let io: IOResult
+  let node: ExecutionNode | null = null
+  let cause: { error: unknown } | null = null
+  try {
+    ;[io, node] = await run()
+  } catch (error) {
+    const left = await stopped(env, error, killed, nested)
+    if (left === null) throw error
+    io = left
+    io.producer = onlyCommand(env, route)
+    cause = { error }
+  }
+  const selects =
+    terminal === session.tty &&
+    session.terminalOutput &&
+    !terminal.hasJobStdout &&
+    isTerminalCommand(root)
+  const [out, err] = terminal.drain()
+  io.stdout = concat([out, await io.materializeStdout()])
+  const said = concat([err, await io.materializeStderr()])
+  io.stderr = said
+  const judge = (signal: AbortSignal | undefined): Promise<IOResult> =>
+    judgeLine(
+      env.registry,
+      route,
+      io,
+      node ?? new ExecutionNode({ command, stderr: said, exitCode: io.exitCode }),
+      claimantFor(root, handed),
+      signal,
+      limit,
+      selects,
+      deadline?.seconds ?? null,
+      deadline?.start,
+    )
+  let answer: IOResult
+  try {
+    if (cause === null) {
+      return await runLimited(env, session, () => judge(killed), killed, deadline)
+    }
+    const seconds = context.frame.lineTimeout
+    const expiry = new AbortController()
+    const again =
+      seconds === null || seconds <= 0
+        ? null
+        : { expiry, seconds, signal: expiry.signal, start: performance.now() }
+    answer = await runCancellable(
+      runApart(context, () => runLimited(env, session, () => judge(caller), caller, again)),
+      nested ? killed : undefined,
+      () => joinGrace(caller, true),
+    )
+  } catch (error) {
+    if (isControlFlowError(error)) throw cause === null ? error : cause.error
+    const failed = failureResult(error)
+    answer = new IOResult({
+      exitCode: failed.exitCode,
+      stderr: concat([said, failed.stderr]),
+    })
+    cause ??= { error }
+  }
+  if (
+    answer.decision !== null &&
+    (cause.error instanceof ExitSignal || cause.error instanceof ReturnSignal)
+  ) {
+    // What a refused line leaves is the refusal's status.
+    cause.error.exitCode = answer.exitCode
+    if (cause.error instanceof ExitSignal) cause.error.containedCode = answer.exitCode
+  }
+  frame.early = answer
+  throw cause.error
+}
+
 /** Run a line a runtime takes whole, once it is admitted. Mirrors Python's `_run_on_line_runtime`. */
 async function runOnLineRuntime(
   env: ExecuteEnv,
@@ -1518,7 +1880,9 @@ async function runOnLineRuntime(
   history: LineHistory | null,
   judged: () => Promise<[Walked, Judged[]][]>,
   nested: NestedDecision,
-  deadline: { seconds: number; start: number } | null,
+  deadline: LineDeadline | null,
+  topLevel: boolean,
+  frame: LineFrame,
   reparse: (line: string) => TSNodeLike,
   inLine: <T>(fn: () => Promise<T>) => Promise<T>,
   fill: (wholeLine: boolean) => Promise<ExecuteResult | null>,
@@ -1526,6 +1890,7 @@ async function runOnLineRuntime(
 ): Promise<ExecuteResult> {
   const effectiveSession = context.session
   const isLine = options.record !== false
+  const sink = frame.judged ? undefined : options.sink
   // A whole line is a command like any other: the same visibility and
   // admission gate as the tree, per parsed command, before the
   // runtime sees a byte of it. No gate follows, so the pass claims on
@@ -1554,7 +1919,7 @@ async function runOnLineRuntime(
         history !== null
           ? history.end(io, [])
           : env.observer.logResult(
-              await shown(io, options.sink),
+              await shown(io, sink),
               [],
               targetSession.sessionId,
               effectiveSession.cwd,
@@ -1570,10 +1935,18 @@ async function runOnLineRuntime(
     const filled = await fill(true)
     if (filled !== null) return filled
   }
-  const route = (await env.registry.policies.wantsFor('postExecute', effectiveSession.sessionId))
-    ? env.router.context(command, effectiveSession, await judged())
+  const limit = effectiveSession.terminalOutput
+    ? resolveLimit(
+        commandName(command),
+        env.registry.allMounts(),
+        null,
+        null,
+        env.registry.commandLimits,
+        effectiveSession.commandLimits,
+      )
     : null
-  const runLine = (): ReturnType<typeof runWholeLine> =>
+  const route = frame.judged ? env.router.context(command, effectiveSession, await judged()) : null
+  const runWhole = (): Promise<IOResult> =>
     runWithEgress(
       env.registry.networkOf(effectiveSession.network),
       env.registry.policies,
@@ -1590,7 +1963,7 @@ async function runOnLineRuntime(
                 effectiveSession,
                 env.registry,
                 killed,
-                claimantFor(rootNode, handed),
+                route === null ? limit : null,
                 route,
                 options.sink,
                 deadline?.seconds ?? null,
@@ -1601,6 +1974,26 @@ async function runOnLineRuntime(
         ),
       effectiveSession.sessionId,
     )
+  const terminal = options.sink
+  const runLine =
+    route === null || !(terminal instanceof Terminal)
+      ? runWhole
+      : (): Promise<IOResult> =>
+          runJudged(
+            env,
+            async () => [await abortable(runWhole(), killed), null],
+            command,
+            rootNode,
+            context,
+            route,
+            terminal,
+            handed,
+            killed,
+            frame,
+            !topLevel,
+            deadline,
+            limit,
+          )
   // The runtime's file calls are the line's, recorded as a tree's are,
   // and handed over however the run ends: a call it finished before it
   // failed or was aborted still happened.
@@ -1613,7 +2006,7 @@ async function runOnLineRuntime(
       history !== null
         ? history.end(io, lineRecords)
         : env.observer.logResult(
-            await shown(io, options.sink),
+            await shown(io, sink),
             lineRecords,
             targetSession.sessionId,
             effectiveSession.cwd,
@@ -1624,44 +2017,33 @@ async function runOnLineRuntime(
   }
   // A line a runtime runs whole is one command to it, recorded as typed.
   if (isLine && history !== null) await runCancellable(history.typed(), killed)
-  let result: Awaited<ReturnType<typeof runWholeLine>>
+  let result: IOResult
   try {
-    result = await abortable(
-      inLine(() =>
-        underLineSpan(history?.span, () =>
-          isLine ? bindCaller({ ...currentCaller(), recording }, runLine) : runLine(),
-        ),
+    const running = inLine(() =>
+      underLineSpan(history?.span, () =>
+        isLine ? bindCaller({ ...currentCaller(), recording }, runLine) : runLine(),
       ),
-      killed,
     )
+    result = await (route === null ? abortable(running, killed) : running)
   } catch (error) {
-    env.records.add(lineRecords)
-    if (isLine) {
-      const failure = killed?.aborted === true ? makeAbortError(killed) : error
-      await logLine(new IOResult(failureResult(failure, command)))
+    const aborted = killed?.aborted === true
+    if (frame.early === null || aborted) {
+      env.records.add(lineRecords)
+      if (isLine) {
+        const stop = hasAborted(frame.caller) ? frame.caller : killed
+        const failed = failureResult(aborted ? makeAbortError(stop) : error, command)
+        await logLine(frame.early ?? new IOResult(failed))
+      }
+      throw error
     }
-    throw error
+    result = frame.early
   }
   env.records.add(lineRecords)
-  const carried = result.decision ?? nested.latest
-  hold(carried)
+  result.decision ??= nested.latest
+  hold(result.decision)
   recordStatus(targetSession, result.exitCode)
-  if (isLine) {
-    await logLine(
-      new IOResult({
-        exitCode: result.exitCode,
-        stdout: result.stdout,
-        decision: carried,
-        ...(result.stderr !== null ? { stderr: result.stderr } : {}),
-      }),
-    )
-  }
-  return new ExecuteResult(
-    result.stdout,
-    result.stderr ?? new Uint8Array(),
-    result.exitCode,
-    carried,
-  )
+  if (isLine) await logLine(result)
+  return resultOf(result)
 }
 
 async function runParsedLine(
@@ -1680,13 +2062,12 @@ async function runParsedLine(
   judged: () => Promise<[Walked, Judged[]][]>,
   // Whether placement already judged the line's commands.
   judgedYet: () => boolean,
-  // The top-level line's deadline: the controller its timer aborts, its
-  // seconds, the line's signal with it folded in and when its budget began;
-  // null for a nested line, or one whose deadline is lifted.
-  deadline: { expiry: AbortController; seconds: number; signal: AbortSignal; start: number } | null,
+  // Null for a nested line, or one whose deadline is lifted.
+  deadline: LineDeadline | null,
   // Whether this is the outermost line, which a nested one's memory refusal
   // ends.
   topLevel: boolean,
+  frame: LineFrame,
   // The line's history when bash's reader reads it as several commands.
   history: LineHistory | null = null,
 ): Promise<ExecuteResult> {
@@ -1766,6 +2147,8 @@ async function runParsedLine(
         judged,
         nested,
         deadline,
+        topLevel,
+        frame,
         reparse,
         inLine,
         fill,
@@ -1821,86 +2204,51 @@ async function runParsedLine(
       await options.sink.emit(Channel.STDERR, encodeText(warnings))
       warnings = ''
     }
-    const runBody = async (): Promise<[ByteSource | null, IOResult, ExecutionNode]> => {
-      // atDeadline, as `timeout` arms its own: a deadline past one timer's
-      // reach is waited out in turns. What the passes before the run spent
-      // is gone from it, and a budget they spent whole stops the run before
-      // it starts, as a timer would only after a tree that never waits.
-      const left =
-        deadline === null ? 0 : deadline.seconds - (performance.now() - deadline.start) / 1000
-      if (deadline !== null && left <= 0) deadline.expiry.abort()
-      const expire = (): void => {
-        expireCaller()
-        deadline?.expiry.abort()
-      }
-      const timed = deadline !== null && left > 0
-      const disarm = timed ? atDeadline(left, expire) : undefined
+    // A parse the tree is still running on outlives a caller it released.
+    const runTree = async (): Promise<[ByteSource | null, IOResult, ExecutionNode]> => {
+      const release = deps.parser instanceof ParseScope ? deps.parser.retain() : undefined
       try {
-        // The one cancellation seam, the twin of Python's run_cancellable:
-        // a responsive tree unwinds at its checkpoints and reports its own
-        // error; a leaf blocked past the grace is left behind and the
-        // caller is released here. Leaf checks below this point exist to
-        // stop side effects and free producers, not to release the caller.
-        const release = deps.parser instanceof ParseScope ? deps.parser.retain() : undefined
-        // Every object a line builds must fit in what the workspace's
-        // max_memory has left, a nested line's too, every connection it
-        // opens must clear the workspace's network, and it reads the
-        // workspace's system clock.
-        const tree = (): Promise<[ByteSource | null, IOResult, ExecutionNode]> =>
-          runWithEgress(
-            env.registry.networkOf(context.session.network),
-            env.registry.policies,
-            () =>
-              runWithMemory(
-                env.registry.memory,
-                () =>
-                  runWithSystemClock(env.registry.systemClock, () =>
-                    runWithEnvLimit(env.registry.maxEnv, async () => {
-                      const ran = await runCommandTree(
-                        deadline === null ? deps : { ...deps, signal: deadline.signal },
-                        rootNode,
-                        context,
-                        stdin,
-                        false,
-                        options.callStack ?? null,
-                        (await env.registry.policies.wantsFor(
-                          'postExecute',
-                          context.session.sessionId,
-                        ))
-                          ? env.router.context(command, context.session, await judged())
-                          : null,
-                        null,
-                        deadline?.start,
-                      )
-                      // On an edge runtime nothing outlives the request that
-                      // started it, so a top-level line waits for the
-                      // substitutions its request started once its last
-                      // command has run, while they can still finish.
-                      const request = currentRequest()
-                      if (topLevel && request !== null) await deps.jobTable.joinRequest(request)
-                      return ran
-                    }),
-                  ),
-                env.registry.bodyLimit,
-              ),
-            context.session.sessionId,
-          )
-        const running = Promise.resolve(
-          timed ? runWithDeadline(left, expire, tree) : tree(),
-        ).finally(release)
-        // A `kill` names a signal, and what the line started gets the stop
-        // bound to answer it, as Python joins the cancelled line whole.
-        const runner = currentCaller().process
-        const result = await runCancellable(
-          running,
-          mergeSignals(killed, deadline?.expiry.signal),
-          () =>
-            (runner?.signal ?? stopSignal(killed)) === null
-              ? ABORT_JOIN_MS
-              : STOP_WAIT_SECONDS * 1000,
+        const ran = await runCommandTree(
+          deadline === null ? deps : { ...deps, signal: deadline.signal },
+          rootNode,
+          context,
+          stdin,
+          false,
+          options.callStack ?? null,
         )
-        if (killed?.aborted === true) throw makeAbortError(killed)
-        return result
+        // On an edge runtime nothing outlives the request that started it, so
+        // a top-level line waits for the substitutions its request started
+        // once its last command has run, while they can still finish.
+        const request = currentRequest()
+        if (topLevel && request !== null) await deps.jobTable.joinRequest(request)
+        return ran
+      } finally {
+        release?.()
+      }
+    }
+    const runBody = async (): Promise<[ByteSource | null, IOResult, ExecutionNode]> => {
+      const tree = (): Promise<[ByteSource | null, IOResult, ExecutionNode]> =>
+        runLimited(env, context.session, runTree, killed, deadline, frame.judged)
+      try {
+        if (!frame.judged || !(options.sink instanceof Terminal)) return await tree()
+        const io = await runJudged(
+          env,
+          async () => {
+            const [, ran, node] = await tree()
+            return [ran, node]
+          },
+          command,
+          rootNode,
+          context,
+          env.router.context(command, context.session, await judged()),
+          options.sink,
+          handed,
+          killed,
+          frame,
+          !topLevel,
+          deadline,
+        )
+        return [io.stdout, io, new ExecutionNode({ command, exitCode: io.exitCode })]
       } catch (error) {
         // A line run in its caller's frame unwinds into the caller, a write
         // into a closed pipe too: SIGPIPE ends the caller's process.
@@ -1911,11 +2259,9 @@ async function runParsedLine(
         // a throw. Once the caller aborted, the line's answer is the abort,
         // whatever a leaf threw while unwinding.
         const aborted = killed?.aborted === true
-        const expired = !aborted && deadline?.expiry.signal.aborted === true
         const process = currentCaller().process
         if (
           !aborted &&
-          !expired &&
           error instanceof PipeClosed &&
           !(error instanceof LineEnded) &&
           process !== null &&
@@ -1924,17 +2270,11 @@ async function runParsedLine(
           // The shell's own write met a closed pipe: SIGPIPE ends it, and the
           // process it is.
           process.programSignaled(SIGPIPE)
-        executionFailure = {
-          error: aborted
-            ? makeAbortError(killed)
-            : expired
-              ? new CommandTimeoutError(LINE_NAME, deadline.seconds)
-              : error,
-        }
+        const stop = hasAborted(frame.caller) ? frame.caller : killed
+        executionFailure = { error: aborted ? makeAbortError(stop) : error }
         const failed = failureResult(executionFailure.error)
-        return [null, new IOResult(failed), new ExecutionNode({ command, ...failed })]
-      } finally {
-        disarm?.()
+        const io = frame.early ?? new IOResult(failed)
+        return [io.stdout, io, new ExecutionNode({ command, ...failed })]
       }
     }
     try {
@@ -1971,6 +2311,7 @@ async function runParsedLine(
       return new ExecuteResult(new Uint8Array(), failed.stderr, failed.exitCode)
     }
   } finally {
+    if (frame.early !== null) held = isPending((frame.early.decision ??= nested.latest))
     await settleGrants(env, effectiveSession.sessionId, handed, held, killed)
   }
   const [materialized, io] = execResult
@@ -1994,7 +2335,9 @@ async function runParsedLine(
       }
     }
     stdoutBytes =
-      materialized === null ? new Uint8Array() : await abortable(materialize(materialized), killed)
+      materialized === null || materialized instanceof Uint8Array
+        ? await materialize(materialized)
+        : await abortable(materialize(materialized), killed)
   } catch (err) {
     if (killed?.aborted === true) {
       // The command finished; the abort landed on the cache fill or the drain.
@@ -2036,7 +2379,7 @@ async function runParsedLine(
       history !== null
         ? history.end(io, opRecords)
         : env.observer.logResult(
-            await shown(io, options.sink),
+            await shown(io, frame.judged ? undefined : options.sink),
             opRecords,
             targetSession.sessionId,
             effectiveSession.cwd,

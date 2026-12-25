@@ -180,6 +180,35 @@ async def _fail() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_caller_cancelled_twice_cuts_the_grace_and_still_joins():
+    # It waits no longer either: the body gets its second cancel then, not
+    # once the grace has passed, and has ended before the caller has.
+    steps: list[str] = []
+    ending = asyncio.Event()
+
+    async def body() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ending.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                steps.append("ended")
+
+    caller = asyncio.ensure_future(
+        run_cancellable(body(), asyncio.Event(), grace=lambda: 60)
+    )
+    await asyncio.sleep(0)
+    caller.cancel()
+    await ending.wait()
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    assert steps == ["ended"]
+
+
+@pytest.mark.asyncio
 async def test_a_failure_its_cancelled_caller_left_is_read_and_logged(caplog):
     # The caller is cancelled in the turn its line fails, so its wait is
     # cut short with the failure unread. It is logged here instead of

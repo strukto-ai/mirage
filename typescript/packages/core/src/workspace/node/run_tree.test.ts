@@ -25,7 +25,8 @@ import { MountRegistry } from '../mount/registry.ts'
 import { SessionState } from '../session/session.ts'
 import type { ExecuteNodeDeps } from '../executor/deps.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { runCommandTree } from './run_tree.ts'
+import { ExecutionNode } from '../types.ts'
+import { judgeLine, runCommandTree } from './run_tree.ts'
 
 function buildDeps(registry: MountRegistry): ExecuteNodeDeps {
   const dispatch: DispatchFn = () => Promise.resolve([null, new IOResult()])
@@ -134,4 +135,21 @@ it('passes the long short-circuit tree to postExecute', async () => {
   } finally {
     await ws.close()
   }
+})
+
+it.each([
+  [null, 'x\n'],
+  [{ kind: 'deny', reason: 'no' } as const, ''],
+])('keeps the command that made the output (%o)', async (answer, shown) => {
+  const mounts = registry()
+  mounts.policies.add({ postExecute: () => answer })
+  const producer = { command: 'rg', prefixes: ['/'], declared: null }
+  const io = await judgeLine(
+    mounts,
+    { line: "bash -c 'rg x'", commands: [], sessionId: 'test' },
+    new IOResult({ stdout: new TextEncoder().encode('x\n'), producer }),
+    new ExecutionNode({}),
+  )
+  expect(io.producer).toEqual(producer)
+  expect(new TextDecoder().decode(await io.materializeStdout())).toBe(shown)
 })

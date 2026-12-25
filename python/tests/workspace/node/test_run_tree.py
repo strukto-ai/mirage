@@ -17,18 +17,21 @@ import pytest
 from mirage.execution.job import JobTable
 from mirage.io import IOResult
 from mirage.io.types import materialize
-from mirage.policy import ExecuteResultContext, Policy
+from mirage.policy import Deny, ExecuteResultContext, Policy
+from mirage.policy.types import RouteContext
 from mirage.shell.parse import parse
-from mirage.types import MountMode
+from mirage.types import MountMode, Producer
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
+from mirage.workspace.node.run_tree import judge_line
 from mirage.workspace.node.run_tree import (
     run_command_tree as _run_command_tree,
 )
 from mirage.workspace.session import SessionState
+from mirage.workspace.types import ExecutionNode
 from mirage.workspace.workspace import Workspace
 
 
@@ -161,3 +164,26 @@ async def test_post_execute_receives_long_short_circuit_tree() -> None:
         assert left["command"] == "true"
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "shown"), [(None, b"x\n"), (Deny("no"), b"")]
+)
+async def test_judge_line_keeps_the_command_that_made_the_output(
+    registry, answer, shown
+):
+    class Answers(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> Deny | None:
+            return answer
+
+    registry.policies.add(Answers())
+    made = Producer(command="rg", prefixes=("/",))
+    io = await judge_line(
+        registry,
+        RouteContext(line="bash -c 'rg x'", commands=(), session_id="test"),
+        IOResult(stdout=b"x\n", producer=made),
+        ExecutionNode(),
+    )
+    assert io.producer == made
+    assert await io.materialize_stdout() == shown

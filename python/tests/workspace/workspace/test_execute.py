@@ -20,16 +20,25 @@ from unittest.mock import patch
 
 import pytest
 
-from mirage import MountMode, Workspace
+from mirage import Limit, MountMode, Workspace
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import command
 from mirage.commands.spec import CommandSpec
 from mirage.context.session_context import current_process_id
 from mirage.execution.line.handle import LineHandle
+from mirage.execution.process.types import SpawnRequest
 from mirage.execution.types import LineId
 from mirage.io.types import IOResult
 from mirage.observe.store import RAMObserverStore
-from mirage.policy import Action, CommandContext, Deny, Policy
+from mirage.policy import (
+    Action,
+    Ask,
+    CommandContext,
+    Deny,
+    ExecuteResultContext,
+    Policy,
+)
+from mirage.policy.match import Outcome
 from mirage.utils.abort import ABORT_JOIN_SECONDS, MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
@@ -1033,5 +1042,386 @@ async def test_policy_sees_the_whole_script_after_parse_pauses():
         paths = await ws.vfs.readdir("/ram")
         assert "/ram/script" in paths
         assert "/ram/marker" not in paths
+    finally:
+        await ws.close()
+
+
+class _Judge(Policy):
+    """One that notes what it is asked about a line's output, and gives
+    ``answer``, or awaits it when it is a coroutine function."""
+
+    def __init__(self, answer=None) -> None:
+        self.answer = answer
+        self.asked: list[tuple[str, int, bytes]] = []
+
+    async def post_execute(self, ctx: ExecuteResultContext) -> Action | None:
+        self.asked.append((ctx.line, ctx.exit_code, ctx.output))
+        if callable(self.answer):
+            return await self.answer(ctx)
+        return self.answer
+
+
+def _judged_ws(*policies: Policy) -> Workspace:
+    return Workspace(
+        {"/ram": RAMVFS()},
+        mode=MountMode.WRITE,
+        policies=[*policies],
+        max_memory=1 << 20,
+        command_limits={"@line": Limit(timeout_seconds=0.5)},
+    )
+
+
+async def _answered(ws: Workspace, line: str) -> tuple[int, bytes, bytes]:
+    io = await ws.shell(line)
+    return (
+        io.exit_code,
+        await io.materialize_stdout(),
+        await io.materialize_stderr(),
+    )
+
+
+async def _results(ws: Workspace) -> list[tuple[int, str]]:
+    return [
+        (e["exit_code"], e["stdout"])
+        for e in await ws.history()
+        if e["type"] == "result"
+    ]
+
+
+# A job that waits for the line to print, then acts on it.
+_ONCE_PRINTED = "until [ -e /ram/go ]; do sleep 0.01; done"
+
+# Lines that end before their tree does, with their status and what the
+# line says about it.
+_EARLY_ENDS = [
+    ("echo secret; kill $$", 143, b""),
+    ("echo secret; kill -9 $$", 137, b""),
+    (
+        f"({_ONCE_PRINTED}; kill $$) & echo secret; : > /ram/go; sleep 9",
+        143,
+        b"",
+    ),
+    ("echo secret; sleep 9", 124, b"line: timed out after 0.5s\n"),
+    ("echo secret; yes", 1, b"line: memory exhausted\n"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line,status,said", _EARLY_ENDS)
+async def test_policies_judge_a_line_however_it_ends(line, status, said):
+    for answer in (None, Deny(reason="no")):
+        judge = _Judge(answer)
+        ws = _judged_ws(judge)
+        try:
+            code, out, err = await _answered(ws, line)
+            ((asked, heard, output),) = judge.asked
+            assert (asked, heard) == (line, status)
+            assert output.startswith(b"secret\n")
+            if answer is None:
+                assert (code, out, err) == (status, output, said)
+            else:
+                assert (code, out) == (126, b"")
+                assert err == said + b"line: Permission denied\n"
+                assert await _results(ws) == [(126, "")]
+            assert (await _answered(ws, "echo next"))[0] == (
+                0 if answer is None else 126
+            )
+            assert judge.asked[1:] == [("echo next", 0, b"next\n")]
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_line_of_one_command_names_it():
+    named = []
+
+    async def note(ctx: ExecuteResultContext) -> Action | None:
+        named.append((ctx.producer.command, ctx.producer.prefixes))
+        return Deny(reason="no")
+
+    ws = _judged_ws(_Judge(note))
+    try:
+        await ws.vfs.write("/ram/f", b"secret\n")
+        said = (await _answered(ws, "tail -f /ram/f"))[2]
+        assert said.endswith(b"\ntail: Permission denied\n")
+        await ws.shell("cat /ram/f; kill $$")
+        assert named == [("tail", ("/ram/",)), ("", ())]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_stream_of_a_stopped_line_has_only_what_its_policies_let_through():
+    shown = []
+    for answer in (None, Limit(max_bytes=4), Deny(reason="no")):
+        ws = _judged_ws(_Judge(answer))
+        try:
+            execution = await ws.shell("echo secret; kill $$", stream=True)
+            async with execution:
+                data = [e.data async for e in execution.events]
+                code = (await execution.wait()).exit_code
+            shown.append((b"".join(data)[:7], code))
+        finally:
+            await ws.close()
+    assert shown == [(b"secret\n", 143), (b"secrout", 143), (b"line: P", 126)]
+
+
+async def _broken(ctx: ExecuteResultContext) -> Action | None:
+    raise RuntimeError("broken policy")
+
+
+async def _never(ctx: ExecuteResultContext) -> Action | None:
+    await asyncio.Event().wait()
+    return None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer,status", [(_broken, 126), (_never, 124)])
+@pytest.mark.parametrize("line", ["echo secret; kill $$", "echo secret"])
+async def test_a_policy_that_does_not_answer_refuses_the_line(
+    line, answer, status
+):
+    ws = _judged_ws(_Judge(answer))
+    try:
+        assert (await _answered(ws, line))[:2] == (status, b"")
+        assert await _results(ws) == [(status, "")]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_an_approved_stopped_line_returns_what_it_printed_once():
+    ws = _judged_ws(_Judge(Ask(reason="look")))
+    line = "echo secret; kill $$"
+    try:
+        assert (await _answered(ws, line))[:2] == (126, b"")
+        (asked,) = ws.decisions.pending()
+        await ws.decisions.answer(asked.id, Outcome.ALLOW)
+        assert (await _answered(ws, line))[:2] == (143, b"secret\n")
+        assert (await _answered(ws, line))[:2] == (126, b"")
+        assert [a.reason for a in ws.decisions.pending()] == ["look"]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    ["echo secret; kill $$", "echo secret; sleep 9", "echo secret; yes"],
+)
+async def test_what_stopped_a_line_stops_nothing_its_policies_do(line):
+    async def listed(ctx: ExecuteResultContext) -> Action | None:
+        if ctx.line == "cat /ram/words":
+            return None
+        words = await ctx.vfs.read("/ram/words")
+        said = await ws.shell("cat /ram/words")
+        assert await said.materialize_stdout() == words
+        return Deny(reason="listed") if words in ctx.output else None
+
+    ws = _judged_ws(_Judge(listed))
+    try:
+        await ws.vfs.write("/ram/words", b"secret\n")
+        io = await ws.shell(line)
+        assert (io.exit_code, await io.stdout_str()) == (126, "")
+        assert io.decision is not None and io.decision.reason == "listed"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,heard",
+    [
+        ("echo secret; : > /ram/go; sleep 9", []),
+        ("echo secret; kill $$", [("echo secret; kill $$", 143)]),
+        ("eval 'echo secret; kill $$'", [("echo secret; kill $$", 143)]),
+    ],
+    ids=["running", "judged", "judged in another"],
+)
+async def test_an_aborted_line_returns_and_records_nothing_it_printed(
+    line, heard
+):
+    judge = _Judge(_never)
+    ws = _judged_ws(judge)
+    cancel = asyncio.Event()
+    running = asyncio.create_task(ws.shell(line, cancel=cancel))
+    try:
+        while not (judge.asked or running.done()):
+            if await ws.vfs.exists("/ram/go"):
+                break
+            await asyncio.sleep(0)
+        cancel.set()
+        with pytest.raises(MirageAbortError):
+            await running
+        assert [(asked, code) for asked, code, _ in judge.asked] == heard
+        assert await _results(ws) == [(130, "")]
+        judge.answer = None
+        assert await _answered(ws, "echo next") == (0, b"next\n", b"")
+    finally:
+        cancel.set()
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_jobs_output_waits_for_a_line_its_policies_judge():
+    deciding = asyncio.Event()
+
+    async def once_it_waits(ctx: ExecuteResultContext) -> Action | None:
+        deciding.set()
+        while not ws.get_session(ws.default_session_id).tty.has_job_stdout:
+            await asyncio.sleep(0)
+        return None
+
+    judge = _Judge(once_it_waits)
+    ws = _judged_ws(judge)
+    try:
+        # The job prints while the policy answers for the line it started in.
+        line = f"({_ONCE_PRINTED}; echo secret) & echo hi"
+        running = asyncio.create_task(_answered(ws, line))
+        await deciding.wait()
+        await ws.vfs.write("/ram/go", b"")
+        assert (await running)[:2] == (0, b"hi\n")
+        # Nor does a line that never ran answer with it.
+        assert (await _answered(ws, "echo ("))[:2] == (2, b"")
+        judge.answer = Deny(reason="no")
+        assert (await _answered(ws, "echo next"))[:2] == (126, b"")
+        assert [out for _, _, out in judge.asked] == [
+            b"hi\n",
+            b"secret\nnext\n",
+        ]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_policies_judge_a_spawned_child_however_it_ends():
+    for answer, shown in ((None, b"secret\n"), (Deny(reason="no"), b"")):
+        judge = _Judge(answer)
+        ws = _judged_ws(judge)
+        try:
+            child = ws.spawn(
+                SpawnRequest(("sh", "-c", "echo secret; kill $$"))
+            )
+            ended = await child.communicate()
+            assert ended.stdout == shown
+            assert judge.asked[0] == ("echo secret; kill $$", 143, b"secret\n")
+        finally:
+            await ws.close()
+
+
+# Lines that run others, each ending early, print under a policy that
+# allows it what they print without one.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "eval 'echo hi; exit 3'; echo no",
+        "eval 'echo hi; kill $$'; echo no",
+        "eval 'echo hi; sleep 9'",
+        "(eval 'echo hi; exit 3' > /ram/o); echo $?; cat /ram/o",
+        "f() { eval 'echo hi; return 5'; echo no; }; f; echo $?",
+        "for i in 1 2; do eval 'echo hi; break'; echo no; done; echo $?",
+        "bash -c 'echo hi; exit 3'; echo $?",
+        "bash -c 'echo hi; kill $$'; echo $?",
+        "timeout 0.1 sh -c 'echo hi; sleep 9'; echo $?",
+        "timeout 0.1 sh -c 'echo hi; sleep 9' | cat; echo $?",
+        "printf 'a\\nb\\n' | xargs -n1 sh -c 'echo $0; exit 255'; echo $?",
+        "x=$(eval 'echo hi; exit 3'); echo \"$x $?\"",
+        "cat <(echo hi; exit 3)",
+        "nohup sh -c 'echo hi; exit 2'; echo $?",
+    ],
+)
+async def test_a_policy_that_allows_a_nested_line_costs_it_no_output(line):
+    free, judged = _judged_ws(), _judged_ws(_Judge())
+    try:
+        assert await _answered(judged, line) == await _answered(free, line)
+    finally:
+        await free.close()
+        await judged.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,nested",
+    [
+        ("eval 'echo secret; exit 3'", 3),
+        ("eval 'echo secret; kill $$'", 143),
+        ("eval 'echo secret; sleep 9'", 124),
+        ("bash -c 'echo secret; kill $$'", 143),
+        ("x=$(echo secret; exit 3)", 3),
+        ("timeout 0.1 sh -c 'echo secret; sleep 9'", 143),
+        # A shell above it takes the signal.
+        (
+            f"({_ONCE_PRINTED}; kill -9 $$) & "
+            "bash -c 'echo secret; : > /ram/go; sleep 9'",
+            137,
+        ),
+    ],
+)
+async def test_policies_judge_a_nested_line_however_it_ends(line, nested):
+    judge = _Judge(Deny(reason="no"))
+    ws = _judged_ws(judge)
+    try:
+        io = await ws.shell(line)
+        assert b"secret" not in await io.materialize_stdout()
+        assert io.decision is not None and io.decision.reason == "no"
+        assert judge.asked[0][1:] == (nested, b"secret\n")
+        # The line that ran it prints none of what was refused.
+        assert [out for _, _, out in judge.asked[1:]] == [b""] * (
+            len(judge.asked) - 1
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_nested_line_its_outer_line_stops_with_waits_to_be_judged():
+    async def slowly(ctx: ExecuteResultContext) -> Action | None:
+        await asyncio.sleep(ABORT_JOIN_SECONDS + 0.05)
+        return None
+
+    ws = _judged_ws(_Judge(slowly))
+    try:
+        io = await ws.shell("eval 'echo hi; kill $$'")
+        assert (io.exit_code, await io.stdout_str()) == (143, "hi\n")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line", ["eval yes", "echo a | xargs yes", "bash -c yes"]
+)
+async def test_a_judged_nested_line_is_held_within_max_memory(line):
+    judge = _Judge()
+    ws = _judged_ws(judge)
+    try:
+        code, out, err = await _answered(ws, line)
+        assert (code, err) == (1, b"line: memory exhausted\n")
+        assert 0 < len(judge.asked[0][2]) <= 1 << 20
+        assert len(out) <= 1 << 20
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_only_the_typed_lines_output_is_selected():
+    offered = []
+
+    async def note(ctx: ExecuteResultContext) -> Action | None:
+        offered.append((ctx.line, ctx.select_lines is not None))
+        return None
+
+    ws = _judged_ws(_Judge(note))
+    try:
+        for line in ("echo hi", "eval 'echo hi'", "x=$(echo hi)"):
+            await ws.shell(line)
+        assert offered == [
+            ("echo hi", True),
+            ("echo hi", False),
+            ("eval 'echo hi'", False),
+            ("echo hi", False),
+            ("x=$(echo hi)", False),
+        ]
     finally:
         await ws.close()

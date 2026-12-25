@@ -15,13 +15,20 @@
 import asyncio
 import copy
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Coroutine,
+    Mapping,
+    Sequence,
+)
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TypeVar
 
 from mirage.commands.builtin.utils.limit import run_with_timeout
+from mirage.concurrency.limiter import FirstDone, owned_task
 from mirage.context import (
     bind_caller,
     current_caller,
@@ -37,6 +44,7 @@ from mirage.errors.types import CommandTimeoutError
 from mirage.execution.constants import LINE_STOP_SIGNAL
 from mirage.execution.context import new_line_id
 from mirage.execution.job import JobTable, JobWaits
+from mirage.execution.job.constants import STOP_WAIT_SECONDS
 from mirage.execution.line.handle import LineHandle
 from mirage.execution.line.table import LineTable
 from mirage.execution.process.handle import ProcessHandle
@@ -52,9 +60,10 @@ from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.observe.context import RecordingScope, active_records
 from mirage.observe.observer import Observer, under_line_span
 from mirage.observe.record import OpLog, OpRecord
-from mirage.policy import Deny, HandOff, Pending
+from mirage.policy import Deny, HandOff, Pending, resolve_limit
 from mirage.policy.builtin.output_cap import LINE_NAME, line_timeout
 from mirage.policy.decisions import is_pending
+from mirage.policy.types import RouteContext
 from mirage.runtime.mixin import LineExecutorMixin
 from mirage.runtime.routing import RouteError
 from mirage.runtime.table import whole_line_runtime
@@ -73,23 +82,36 @@ from mirage.shell.constants import (
     FD_STDOUT,
     FORK_FAILED,
     FORK_FAILED_STATUS,
+    INTERRUPTED_STATUS,
     PPID,
     SHELL_IGNORED_SIGNALS,
     SIGPIPE,
     SIGPIPE_STATUS,
+    TIMEOUT_STATUS,
 )
-from mirage.shell.errors import DiscardSignal, ExitSignal
+from mirage.shell.errors import DiscardSignal, ExitSignal, ReturnSignal
 from mirage.shell.helpers import (
     get_process_sub_direction,
     input_substitution_redirect,
 )
 from mirage.shell.literal import literal_tree
+from mirage.shell.parse.names import is_terminal_command
 from mirage.shell.parse.parse import syntax_refusal
 from mirage.shell.parse.scope import ParseScope
 from mirage.shell.types import NodeType as NT
 from mirage.shell.types import ProcessSubDirection, TSNodeLike
-from mirage.types import PathSpec, PolicyDecision, under_ceiling
-from mirage.utils.abort import MirageAbortError
+from mirage.types import (
+    Limit,
+    PathSpec,
+    PolicyDecision,
+    Producer,
+    under_ceiling,
+)
+from mirage.utils.abort import (
+    ABORT_JOIN_SECONDS,
+    MirageAbortError,
+    run_abort_cleanup,
+)
 from mirage.utils.clock import run_with_system_clock
 from mirage.workspace.abort import line_status_writer
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
@@ -97,7 +119,13 @@ from mirage.workspace.evaluation import EvaluationContext, child_context
 from mirage.workspace.executor.background import start_shell
 from mirage.workspace.executor.builtins.alias import expanding_aliases
 from mirage.workspace.executor.builtins.exec import own_output
-from mirage.workspace.executor.control import Unwinding, ended
+from mirage.workspace.executor.control import (
+    LoopSignal,
+    Unwinding,
+    carried,
+    ended,
+    take_stdout,
+)
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.executor.statement import (
     StatusSnapshot,
@@ -128,7 +156,7 @@ from mirage.workspace.node.occurrence import (
     evaluated_from,
 )
 from mirage.workspace.node.program import parse_rows, refused_row
-from mirage.workspace.node.run_tree import run_command_tree
+from mirage.workspace.node.run_tree import judge_line, run_command_tree
 from mirage.workspace.session import (
     SessionState,
     get_current_session_for,
@@ -149,7 +177,7 @@ from mirage.workspace.session.state import (
 from mirage.workspace.snapshot import ContentDriftError
 from mirage.workspace.snapshot.drift import DriftQueue
 from mirage.workspace.tools.types import CLIInstall, CLIInvocation
-from mirage.workspace.types import StatusWriter
+from mirage.workspace.types import ExecutionNode, StatusWriter
 from mirage.workspace.workspace.failure import (
     failure_result,
     placement_refused,
@@ -169,9 +197,15 @@ from mirage.workspace.workspace.line import run_whole_line
 from mirage.workspace.workspace.meta import WorkspaceMeta
 from mirage.workspace.workspace.routing import Router
 from mirage.workspace.workspace.runtimes import Runtimes
-from mirage.workspace.workspace.utils import fork_for_call, seed_session_user
+from mirage.workspace.workspace.utils import (
+    command_name,
+    fork_for_call,
+    seed_session_user,
+)
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 
 @dataclass(slots=True)
@@ -382,20 +416,32 @@ async def recurse(
                     handed=inner,
                     line_handle=line_handle,
                 )
+                reading = run_command_tree(
+                    deps,
+                    tree,
+                    context,
+                    opts.get("stdin"),
+                    command_substitution=True,
+                    read=read,
+                )
                 try:
-                    io, _ = await run_command_tree(
-                        deps,
-                        tree,
-                        context,
-                        opts.get("stdin"),
-                        command_substitution=True,
-                        read=read,
-                        route=route,
-                    )
-                    if written is not capture:
-                        out, err = written.take()
-                        await capture.emit(Channel.STDERR, err)
-                        await capture.emit(Channel.STDOUT, out)
+                    if route is None:
+                        io, _ = await reading
+                    else:
+                        io = await _run_judged(
+                            ws,
+                            reading,
+                            cmd,
+                            tree,
+                            context,
+                            route,
+                            written,
+                            inner if inner is not None else HandOff(),
+                            cancel,
+                            [],
+                            nested=True,
+                        )
+                        await drain_to_sink(capture, io)
                 except PipeClosed:
                     if not capture.over:
                         raise
@@ -584,11 +630,31 @@ class LineFrame:
             ``${PIPESTATUS[@]}`` as the line found them.
         writer (StatusWriter): the line's identity, so a restore undoes
             only the stamps this line made.
+        judged (bool): ``post_execute`` policies judge what it printed.
     """
 
     session: SessionState | None = None
     status_before: StatusSnapshot | None = None
     writer: StatusWriter = field(default_factory=StatusWriter)
+    judged: bool = False
+
+
+def join_grace(frame: LineFrame, cancel: asyncio.Event | None) -> float:
+    """How long a nested line gets to end once the line that runs it is
+    stopped: the bound a stopped job has, for its policies to judge it, and
+    an aborted line's grace when nobody waits for it any more.
+
+    Args:
+        frame (LineFrame): the nested line's.
+        cancel (asyncio.Event | None): the caller's event.
+    """
+    aborted = any(
+        event is not None and event.is_set()
+        for event in (cancel, current_caller().stop)
+    )
+    if frame.judged and not aborted:
+        return STOP_WAIT_SECONDS
+    return ABORT_JOIN_SECONDS
 
 
 async def drain_to_sink(sink: JobConsole, result: IOResult) -> None:
@@ -731,10 +797,19 @@ async def execute_line(
         now=ws.line_table.clock.now,
     )
     await line_handle.start()
-    # Whole-invocation policies must approve the result before bytes escape.
+    # Whole-invocation policies must approve the result before bytes escape,
+    # so a line they judge writes to a terminal alone, within what
+    # ``max_memory`` has left: its session's, or one of its own. ``early``
+    # takes its judged answer when its tree did not end it.
+    early: list[IOResult] | None = None
+    onto = None
     if await ws.registry.policies.wants_for("post_execute", session_id):
-        if tty is None and isinstance(sink, Capture):
-            tty = sink.aside()
+        early = []
+        if frame is not None:
+            frame.judged = True
+        if tty is None:
+            onto = sink
+            tty = sink.aside() if isinstance(sink, Capture) else Terminal()
         sink = None
     run_line = partial(
         run_prepared_line,
@@ -756,23 +831,31 @@ async def execute_line(
         call_stack=call_stack,
         line_handle=line_handle,
         job_table=job_table,
+        early=early,
     )
     try:
         if tty is not None:
             await tty.attach(sink)
-        io = await _run_line(ws, command, session, cwd, run_line, line_handle)
+        io = await _run_line(
+            ws, command, session, cwd, run_line, line_handle, early
+        )
         if record:
             io.span_context = line_handle.span_context
-        if tty is None:
+        if tty is None or early is not None:
+            # A line its policies judge answers with what they let through
+            # and nothing else: what a job wrote since, or before a line that
+            # never ran, waits for the next line they judge.
             return io
         for channel, data in (
             (Channel.STDOUT, await io.materialize_stdout()),
             (Channel.STDERR, await io.materialize_stderr()),
         ):
             await tty.emit(channel, data)
-    except BaseException:
+    except BaseException as exc:
         if record:
             ws.observer._abort_line(str(line_handle.id))
+        if early:
+            await _hand_on(exc, early[0], onto)
         if tty is not None:
             tty.drop_line()
         raise
@@ -782,6 +865,41 @@ async def execute_line(
     return io
 
 
+async def _hand_on(
+    exc: BaseException, left: IOResult, sink: JobConsole | None
+) -> None:
+    """Pass on what its policies let through of a line ``exc`` ended and
+    goes on past: to where the line writes, or with the signal unwinding
+    out of it when it writes nowhere of its own.
+
+    A line that was stopped has an aborted line's grace for it, since who
+    reads it may have been stopped too.
+
+    Args:
+        exc (BaseException): what ended the line.
+        left (IOResult): its judged answer.
+        sink (JobConsole | None): where the line writes.
+    """
+    note = current_caller().refusals
+    if left.decision is not None and note is not None:
+        note(left.decision)
+    if isinstance(exc, MemoryExhausted) and isinstance(sink, Capture):
+        # The line the value was for ends too.
+        return
+    if isinstance(exc, Unwinding):
+        if sink is None:
+            await carried(exc, left.stdout, left)
+        else:
+            await drain_to_sink(sink, left)
+    elif sink is not None:
+        try:
+            await run_abort_cleanup(
+                drain_to_sink(sink, left), ABORT_JOIN_SECONDS
+            )
+        except (PipeClosed, MemoryExhausted, TimeoutError) as failure:
+            logger.debug("a stopped line's output was not taken: %s", failure)
+
+
 async def _run_line(
     ws: ExecuteEnv,
     command: str,
@@ -789,6 +907,7 @@ async def _run_line(
     cwd: str | None,
     run_line: Callable[[], Awaitable[IOResult]],
     line_handle: LineHandle,
+    early: list[IOResult] | None = None,
 ) -> IOResult:
     """Run a line as the session's process, starting one if it has none.
 
@@ -811,6 +930,8 @@ async def _run_line(
         cwd (str | None): the per-call directory, if any.
         run_line (Callable): the line.
         line_handle (LineHandle): the admitted line's identity.
+        early (list[IOResult] | None): its judged answer once something
+            besides its tree ended it; None when no policy judges it.
 
     Raises:
         WorkspaceHeldError: another daemon holds the workspace's lease.
@@ -821,7 +942,7 @@ async def _run_line(
     ws.line_table.start(line_handle)
     try:
         io = await _run_as_shell(
-            ws, command, session, cwd, run_line, line_handle
+            ws, command, session, cwd, run_line, line_handle, early
         )
     except (asyncio.CancelledError, MirageAbortError):
         line_handle.stop(LINE_STOP_SIGNAL)
@@ -841,6 +962,7 @@ async def _run_as_shell(
     cwd: str | None,
     run_line: Callable[[], Awaitable[IOResult]],
     line_handle: LineHandle,
+    early: list[IOResult] | None,
 ) -> IOResult:
     """Run a line as a process the session starts for it, its ``$$``.
 
@@ -851,6 +973,7 @@ async def _run_as_shell(
         cwd (str | None): the per-call directory, if any.
         run_line (Callable): the line.
         line_handle (LineHandle): the line.
+        early (list[IOResult] | None): see ``_run_line``.
     """
     results: list[IOResult] = []
 
@@ -888,8 +1011,9 @@ async def _run_as_shell(
         code = await process.reap()
         if results:
             return results[0]
-        record_status(session, code)
-        return IOResult(exit_code=code)
+        io = early[0] if early else IOResult(exit_code=code)
+        record_status(session, io.exit_code)
+        return io
     finally:
         session.process_id = None
 
@@ -1131,8 +1255,10 @@ async def _run_on_line_runtime(
     history: LineHistory | None,
     judged: Callable[[], Awaitable[list[tuple[Walked, list[Judged]]]]],
     nested: NestedDecision,
-    line_seconds: float | None,
+    context: EvaluationContext,
+    top_level: bool,
     budget_start: float,
+    early: list[IOResult] | None,
 ) -> IOResult:
     """Run a line a runtime takes whole, once it is admitted.
 
@@ -1151,9 +1277,11 @@ async def _run_on_line_runtime(
         history (LineHistory | None): the line's history, command by command.
         judged (Callable): the line's commands, judged once.
         nested (NestedDecision): the latest refusal a nested line earned.
-        line_seconds (float | None): the line's deadline when it is the
-            outermost.
+        context (EvaluationContext): the line's evaluation.
+        top_level (bool): it is the outermost line, whose deadline a
+            nested one runs inside.
         budget_start (float): when the line's budget began.
+        early (list[IOResult] | None): see ``run_prepared_line``.
     """
     # A whole line is a command like any other: the same
     # visibility and admission gate as the tree, per parsed
@@ -1211,7 +1339,23 @@ async def _run_on_line_runtime(
     # recorded as typed.
     if history is not None:
         await history.typed()
-    execution = run_with_system_clock(
+    line_seconds = context.frame.line_timeout if top_level else None
+    limit = (
+        resolve_limit(
+            command_name(command),
+            ws.registry.mounts(),
+            workspace_limits=ws.registry.command_limits,
+            profile_limits=effective_session.command_limits,
+        )
+        if effective_session.terminal_output
+        else None
+    )
+    route = (
+        None
+        if early is None
+        else ws.router.context(command, effective_session, await judged())
+    )
+    run = run_with_system_clock(
         ws.registry.system_clock,
         run_with_egress(
             ws.registry.network_of(effective_session.network),
@@ -1225,16 +1369,8 @@ async def _run_on_line_runtime(
                     stdin,
                     effective_session,
                     ws.registry,
-                    claimant_for(ast, handed),
-                    cancel,
-                    ws.router.context(
-                        command, effective_session, await judged()
-                    )
-                    if await ws.registry.policies.wants_for(
-                        "post_execute",
-                        effective_session.session_id,
-                    )
-                    else None,
+                    limit if route is None else None,
+                    route,
                     sink,
                     line_seconds,
                     budget_start,
@@ -1245,7 +1381,26 @@ async def _run_on_line_runtime(
         ),
     )
     with under_line_span(history.span if history is not None else None):
-        io = await execution
+        if route is None or early is None:
+            io = await run
+        else:
+            assert isinstance(sink, Terminal)
+            io = await _run_judged(
+                ws,
+                run,
+                command,
+                ast,
+                context,
+                route,
+                sink,
+                handed,
+                cancel,
+                early,
+                not top_level,
+                line_seconds,
+                budget_start,
+                limit,
+            )
     if io.decision is None:
         io.decision = nested.latest
     return io
@@ -1258,7 +1413,7 @@ async def _open_history(
     session: SessionState,
     line_handle: LineHandle,
     sink: JobConsole | None,
-    typed: bool,
+    split: bool,
 ) -> LineHistory | None:
     """Record a line as it starts.
 
@@ -1274,7 +1429,8 @@ async def _open_history(
         session (SessionState): the session it runs on.
         line_handle (LineHandle): the line's handle.
         sink (JobConsole | None): where its output streams.
-        typed (bool): it came as text rather than as an argv.
+        split (bool): it may record as several commands: it came as text
+            rather than as an argv, and no policy judges it whole.
 
     Returns:
         The line's history, None when the line is logged whole.
@@ -1290,10 +1446,7 @@ async def _open_history(
             line_handle,
             sink,
         )
-        if typed
-        and not await ws.registry.policies.wants_for(
-            "post_execute", session_id
-        )
+        if split
         else None
     )
     if history is None:
@@ -1305,17 +1458,13 @@ async def _open_history(
 
 async def _run_limited(
     ws: ExecuteEnv,
-    command: str,
-    ast: Any,
-    deps: ExecuteNodeDeps,
-    context: EvaluationContext,
-    stdin: ByteSource | None,
-    call_stack: CallStack | None,
-    judged: Callable[[], Awaitable[list[tuple[Walked, list[Judged]]]]],
+    session: SessionState,
+    work: Awaitable[T],
     timeout: float | None,
-    budget_start: float,
-) -> IOResult:
-    """Run a line's tree under the workspace's clock and limits.
+    budget_start: float | None,
+) -> T:
+    """Run a line's tree, or the policies judging what it printed, under
+    the workspace's clock and limits.
 
     No seam of its own: the whole line is one task under
     ``Workspace.shell``, and a cancel lands on whichever await the tree
@@ -1326,27 +1475,13 @@ async def _run_limited(
 
     Args:
         ws (ExecuteEnv): the workspace running the line.
-        command (str): the line's text.
-        ast (Any): its parse.
-        deps (ExecuteNodeDeps): what its tree runs against: the jobs it
-            starts, its nested lines' entry point, its grants, abort
-            event, handle and where its output streams.
-        context (EvaluationContext): its evaluation.
-        stdin (ByteSource | None): its input.
-        call_stack (CallStack | None): its call stack.
-        judged (Callable): its commands as admission judged them.
+        session (SessionState): the session it runs on.
+        work (Awaitable[T]): the tree, or its policies' answer.
         timeout (float | None): its ``@line`` deadline.
-        budget_start (float): when that deadline started.
+        budget_start (float | None): when that deadline started; None for
+            now.
     """
-    session = context.session
-    route = (
-        ws.router.context(command, session, await judged())
-        if await ws.registry.policies.wants_for(
-            "post_execute", session.session_id
-        )
-        else None
-    )
-    io, _ = await run_with_system_clock(
+    return await run_with_system_clock(
         ws.registry.system_clock,
         run_with_egress(
             ws.registry.network_of(session.network),
@@ -1356,17 +1491,7 @@ async def _run_limited(
                 run_with_env_limit(
                     ws.registry.max_env,
                     run_with_timeout(
-                        run_command_tree(
-                            deps,
-                            ast,
-                            context,
-                            stdin,
-                            call_stack=call_stack,
-                            route=route,
-                            budget_start=budget_start
-                            if timeout is not None
-                            else None,
-                        ),
+                        work,
                         timeout,
                         LINE_NAME,
                         budget_start,
@@ -1378,7 +1503,248 @@ async def _run_limited(
             session.session_id,
         ),
     )
-    return io
+
+
+def _killed_by(ws: ExecuteEnv, process: ProcessHandle | None) -> int | None:
+    """The signal that stopped the shell a line runs in, or the nearest one
+    above it that was stopped.
+
+    Args:
+        ws (ExecuteEnv): the workspace running the line.
+        process (ProcessHandle | None): the shell's process.
+
+    Returns:
+        int | None: the signal; None when none of them was sent one.
+    """
+    if process is None:
+        return None
+    live = {one.record.pid: one.stopped_by for one in ws.processes.live()}
+    shells = (process.record.pid, *reversed(process.record.ancestors))
+    return next((live[pid] for pid in shells if live.get(pid)), None)
+
+
+async def _stopped(
+    ws: ExecuteEnv,
+    exc: BaseException,
+    command: str,
+    cancel: asyncio.Event | None,
+    nested: bool,
+) -> IOResult | None:
+    """How a line ended that ``exc`` ended before its tree did, as the
+    policies judging it are told.
+
+    Args:
+        ws (ExecuteEnv): the workspace running the line.
+        exc (BaseException): what ended it.
+        command (str): the line's text.
+        cancel (asyncio.Event | None): the caller's event.
+        nested (bool): another line runs it, which says that the memory
+            left ended both.
+
+    Returns:
+        IOResult | None: its status, what it says about it and what it had
+        yet to write; None for a line nobody waits for any more (its
+        caller aborted it, the host stopped it) or whose error is its
+        caller's.
+    """
+    caller = current_caller()
+    process = caller.process
+    if (
+        any(e is not None and e.is_set() for e in (cancel, caller.stop))
+        or (process is not None and process.revoked)
+        or isinstance(
+            exc,
+            (
+                MirageAbortError,
+                ContentDriftError,
+                RouteError,
+                SyncModeNotImplementedError,
+            ),
+        )
+    ):
+        return None
+    if isinstance(exc, asyncio.CancelledError):
+        # A signal stopped its shell or one above, or a deadline passed.
+        signal = _killed_by(ws, process)
+        return IOResult(
+            exit_code=TIMEOUT_STATUS if signal is None else 128 + signal
+        )
+    if isinstance(exc, Unwinding):
+        return IOResult(
+            stdout=await take_stdout(exc),
+            exit_code=(
+                exc.io.exit_code
+                if isinstance(exc, LoopSignal)
+                else exc.exit_code
+            ),
+        )
+    if isinstance(exc, MemoryExhausted) and nested:
+        return IOResult(exit_code=1)
+    if isinstance(exc, Exception):
+        return failure_result(exc, command)
+    return None
+
+
+def _only_command(ws: ExecuteEnv, route: RouteContext) -> Producer | None:
+    """What a stopped line's output is put down to: its one command, on the
+    mounts its paths name. None for a line of several, since only its end
+    tells which of them ran last.
+
+    Args:
+        ws (ExecuteEnv): the workspace running the line.
+        route (RouteContext): what ``pre_execute`` saw of the line.
+    """
+    if len(route.commands) != 1:
+        return None
+    (one,) = route.commands
+    mounts = [ws.registry.try_mount_for(path.virtual) for path in one.paths]
+    prefixes = dict.fromkeys(m.prefix for m in mounts if m is not None)
+    return Producer(command=one.command, prefixes=tuple(prefixes))
+
+
+async def _run_apart(work: Coroutine[Any, Any, T], due: bool) -> T:
+    """Run the policies judging a line that was stopped apart from what
+    stopped it: in a task of their own, as a cancel may be ending the
+    line's, and as no process, since what a policy reads or runs would
+    answer to the signal the line's took.
+
+    Args:
+        work (Coroutine[Any, Any, T]): the policies' answer.
+        due (bool): the line ended before the cancel that ends its task
+            came, as ``kill $$`` ends one ahead of the cancel its signal
+            queued: that one lands here, and stops nothing.
+
+    Raises:
+        asyncio.CancelledError: the caller was cancelled besides. The
+            policies are stopped first.
+    """
+    token = bind_caller(current_caller().changed({"process": None}))
+    try:
+        task = owned_task(work)
+    finally:
+        reset_caller(token)
+    while not task.done():
+        try:
+            await FirstDone([task])
+        except asyncio.CancelledError:
+            if not due:
+                task.cancel()
+                await asyncio.wait({task})
+                raise
+            due = False
+    return task.result()
+
+
+async def _run_judged(
+    ws: ExecuteEnv,
+    run: Awaitable[IOResult | tuple[IOResult, ExecutionNode]],
+    command: str,
+    ast: TSNodeLike,
+    context: EvaluationContext,
+    route: RouteContext,
+    terminal: Terminal,
+    handed: HandOff,
+    cancel: asyncio.Event | None,
+    early: list[IOResult],
+    nested: bool,
+    timeout: float | None = None,
+    budget_start: float | None = None,
+    limit: Limit | None = None,
+) -> IOResult:
+    """Run a line and answer with what its ``post_execute`` policies let
+    through, however it ends.
+
+    They are asked once, on all that reached the line's terminal and the
+    status it ended with. Something besides its tree may end a line: a
+    signal to its shell, its deadline, the memory left, an ``exit`` out of
+    ``eval``. It is judged as any other, its policies having its ``@line``
+    limit once more to answer in, and goes on ending the way it did, its
+    judged answer in ``early``. Policies that fail or answer too late
+    refuse it. A line its caller aborted returns nothing, so nobody is
+    asked.
+
+    Args:
+        ws (ExecuteEnv): the workspace running the line.
+        run (Awaitable): the line's tree, or the runtime that takes it
+            whole.
+        command (str): the line's text.
+        ast (TSNodeLike): its parse.
+        context (EvaluationContext): its evaluation.
+        route (RouteContext): what ``pre_execute`` saw of it.
+        terminal (Terminal): where it writes, which nothing reads.
+        handed (HandOff): its grants.
+        cancel (asyncio.Event | None): the caller's event.
+        early (list[IOResult]): takes its judged answer when it raises.
+        nested (bool): another line runs it.
+        timeout (float | None): its ``@line`` deadline.
+        budget_start (float | None): when that deadline started.
+        limit (Limit | None): what bounds its output besides them.
+    """
+    session = context.session
+    node: ExecutionNode | None = None
+    cause: BaseException | None = None
+    try:
+        ran = await run
+        if isinstance(ran, IOResult):
+            io = ran
+        else:
+            io, node = ran
+    except BaseException as exc:
+        stopped = await _stopped(ws, exc, command, cancel, nested)
+        if stopped is None:
+            raise
+        cause, io = exc, stopped
+        io.producer = _only_command(ws, route)
+    selects = (
+        terminal is session.tty
+        and session.terminal_output
+        and not terminal.has_job_stdout
+        and is_terminal_command(ast)
+    )
+    out, err = terminal.drain()
+    io.stdout = out + await io.materialize_stdout()
+    io.stderr = err = err + await io.materialize_stderr()
+    answer = judge_line(
+        ws.registry,
+        route,
+        io,
+        node
+        or ExecutionNode(command=command, stderr=err, exit_code=io.exit_code),
+        claimant_for(ast, handed),
+        cancel,
+        limit,
+        selects,
+        timeout,
+        budget_start,
+    )
+    try:
+        if cause is None:
+            return await _run_limited(
+                ws, session, answer, timeout, budget_start
+            )
+        else:
+            task = asyncio.current_task()
+            io = await _run_apart(
+                _run_limited(
+                    ws, session, answer, context.frame.line_timeout, None
+                ),
+                isinstance(cause, asyncio.CancelledError)
+                and task is not None
+                and not task.cancelling(),
+            )
+    except (MirageAbortError, asyncio.CancelledError):
+        raise
+    except Exception as exc:
+        io = failure_result(exc, command)
+        io.stderr = err + await io.materialize_stderr()
+        cause = cause or exc
+    if io.decision and isinstance(cause, (ExitSignal, ReturnSignal)):
+        # What a refused line leaves is the refusal's status.
+        cause.exit_code = io.exit_code
+        if isinstance(cause, ExitSignal):
+            cause.contained_code = io.exit_code
+    early.append(io)
+    raise cause
 
 
 async def _end_record(
@@ -1455,6 +1821,7 @@ async def run_prepared_line(
     line_handle: LineHandle,
     job_table: JobTable | None = None,
     cli_call: CLIInvocation | None = None,
+    early: list[IOResult] | None = None,
 ) -> IOResult:
     """Run a line on the session it acquired, after admission is published.
 
@@ -1465,6 +1832,10 @@ async def run_prepared_line(
         ws (ExecuteEnv): the workspace the line runs in.
         command (str): the line's text.
         session (SessionState): the session the line acquired.
+        early (list[IOResult] | None): None for a line no ``post_execute``
+            policy judges. One they judge writes to the terminal ``sink``
+            is, answers with what they let through, and leaves that here
+            when something besides its tree ended it (``_run_judged``).
     """
     if cli_call is not None:
         # A queued tool may have been removed while waiting for this session.
@@ -1576,7 +1947,7 @@ async def run_prepared_line(
                 effective_session,
                 line_handle,
                 sink,
-                argv is None,
+                argv is None and early is None,
             )
             if history is None:
                 span = ws.observer.line_span(str(line_handle.id))
@@ -1737,8 +2108,10 @@ async def run_prepared_line(
                     history,
                     judged,
                     nested,
-                    context.frame.line_timeout if top_level else None,
+                    context,
+                    top_level,
                     budget_start,
+                    early,
                 )
                 held = is_pending(io.decision)
                 record_status(session, io.exit_code)
@@ -1796,24 +2169,42 @@ async def run_prepared_line(
             if warnings and sink is not None:
                 await sink.emit(Channel.STDERR, warnings)
                 warnings = b""
-            # No seam of its own: the whole line is one task under
-            # ``Workspace.shell``, and a cancel lands on whichever await
-            # the tree is in. A top-level line runs under its ``@line``
-            # deadline, which a nested one shares, and every object a
-            # line builds must fit in what the workspace's max_memory has
-            # left, and every connection it opens must clear its network.
-            io = await _run_limited(
+            timeout = context.frame.line_timeout if top_level else None
+            route = (
+                None
+                if early is None
+                else ws.router.context(
+                    command, effective_session, await judged()
+                )
+            )
+            run = _run_limited(
                 ws,
-                command,
-                ast,
-                deps,
-                context,
-                stdin,
-                call_stack,
-                judged,
-                context.frame.line_timeout if top_level else None,
+                effective_session,
+                run_command_tree(
+                    deps, ast, context, stdin, call_stack=call_stack
+                ),
+                timeout,
                 budget_start,
             )
+            if route is None or early is None:
+                io, _ = await run
+            else:
+                assert isinstance(sink, Terminal)
+                io = await _run_judged(
+                    ws,
+                    run,
+                    command,
+                    ast,
+                    context,
+                    route,
+                    sink,
+                    handed,
+                    cancel,
+                    early,
+                    not top_level,
+                    timeout,
+                    budget_start,
+                )
             # A record a nested line earned is the line's to report when
             # its own tree earned none (see NestedDecision).
             if io.decision is None:
@@ -1826,6 +2217,9 @@ async def run_prepared_line(
             held = is_pending(io.decision)
         finally:
             reset_caller(line_token)
+            if early:
+                early[0].decision = early[0].decision or nested.latest
+                held = is_pending(early[0].decision)
             await _settle_grants(
                 ws, effective_session.session_id, handed, held
             )
@@ -1850,13 +2244,20 @@ async def run_prepared_line(
         logger.debug(
             "command %r timed out after %ss", exc.command, exc.seconds
         )
-        io = failure_result(exc, command)
+        io = early[0] if early else failure_result(exc, command)
         record_status(session, io.exit_code)
         return io
     except (MirageAbortError, asyncio.CancelledError) as exc:
         # An aborted invocation is the caller's outcome, not the shell's;
         # the record says so, and ``Workspace.shell`` restores `$?`.
-        io = failure_result(exc, command)
+        if early:
+            io = early[0]
+        elif cancel is not None and cancel.is_set():
+            io = IOResult(
+                exit_code=INTERRUPTED_STATUS, stderr=b"execute aborted\n"
+            )
+        else:
+            io = failure_result(exc, command)
         raise
     except (ContentDriftError, RouteError, SyncModeNotImplementedError) as exc:
         io = failure_result(exc, command)
@@ -1886,7 +2287,7 @@ async def run_prepared_line(
             process.program_signaled(SIGPIPE)
         # The fold is a failed command like any other (a SecretsError
         # folds here), so $? must report it, mirroring the TS catch.
-        io = failure_result(exc, command)
+        io = early[0] if early else failure_result(exc, command)
         record_status(session, io.exit_code)
         return io
     finally:
@@ -1920,5 +2321,6 @@ async def run_prepared_line(
                 history,
                 effective_session,
                 line_handle,
-                sink,
+                # A judged line is recorded as its policies left it.
+                sink if early is None else None,
             )

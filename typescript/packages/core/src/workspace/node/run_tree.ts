@@ -19,15 +19,14 @@ import { CommandTimeoutError } from '../../errors/types.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { LineSelection, postExecuteGate, decisionOf, renderDeny } from '../../policy/index.ts'
-import type { RouteContext } from '../../policy/types.ts'
+import type { Claimant, RouteContext } from '../../policy/types.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
-import { Terminal } from '../../shell/console/index.ts'
+import { Channel, Terminal } from '../../shell/console/index.ts'
 import { inputSubstitutionRedirect } from '../../shell/helpers.ts'
-import { isTerminalCommand } from '../../shell/parse/names.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
-import { PathSpec } from '../../types.ts'
+import { Limit, PathSpec } from '../../types.ts'
 import { mergeSignals } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
 import type { EvaluationContext } from '../evaluation.ts'
@@ -35,6 +34,7 @@ import { toScope } from '../executor/builtins/scope.ts'
 import { handleRedirect } from '../executor/redirect.ts'
 import { expandRedirect } from '../expand/redirects.ts'
 import type { ExecuteFn } from '../expand/types.ts'
+import type { MountRegistry } from '../mount/registry.ts'
 import { ExecutionNode } from '../types.ts'
 import { isControlFlowError } from '../workspace/failure.ts'
 import { admit, Admitted } from './admission.ts'
@@ -51,15 +51,10 @@ export async function runCommandTree(
   // The frames of the caller the tree runs in place of (`eval`), null for
   // a line of its own.
   callStack: CallStack | null = null,
-  // What `preExecute` saw of the line, which `postExecute` sees with what
-  // came back; null when no policy reads `postExecute`.
-  route: RouteContext | null = null,
   // The words the shell expanding the substitution expanded the lone input
   // redirect's file name to, glob marks kept; null expands the redirect's own.
   read: readonly string[] | null = null,
-  budgetStart?: number,
 ): Promise<RedirectResult> {
-  const session = context.session
   const redirect = commandSubstitution ? inputSubstitutionRedirect(node) : null
   let result: RedirectResult
   if (redirect === null) {
@@ -81,7 +76,7 @@ export async function runCommandTree(
       deps.registry,
       null,
       false,
-      deps.namespace.sessionLinks(session),
+      deps.namespace.sessionLinks(context.session),
       read,
     )
     // Bash's implicit read uses cat's policy identity without invoking
@@ -144,104 +139,111 @@ export async function runCommandTree(
     const msg = err instanceof Error ? err.message : String(err)
     const existing = await materialize(io.stderr)
     const added = encodeText(`${msg}\n`)
-    const merged = new Uint8Array(existing.byteLength + added.byteLength)
-    merged.set(existing, 0)
-    merged.set(added, existing.byteLength)
-    io.stderr = merged
+    io.stderr = concat([existing, added])
     io.exitCode = 1
-    materialized = null
     execNode.exitCode = 1
-    return [materialized, io, execNode]
+    materialized = null
   }
-  // A line written to a terminal (a typed line's, a substitution's) is
-  // bounded as what reached it, its jobs' output included, and what the
-  // bound leaves goes back ahead of anything later.
-  const screen = deps.sink instanceof Terminal && deps.sink.reader === null ? deps.sink : null
-  const selectable =
-    route !== null &&
-    screen !== null &&
-    session.terminalOutput &&
-    !commandSubstitution &&
-    !screen.hasJobStdout
-  if (screen !== null) {
-    const [out, err] = screen.drain()
-    materialized = concat([out, await materialize(materialized)])
-    const stderr = concat([err, await materialize(io.stderr)])
-    io.stderr = stderr.byteLength > 0 ? stderr : null
-  }
-  // The boundary consultation: what preExecute saw, the envelope's
-  // producer facts, the output and each command's result become the
-  // postExecute context; the built-in cap and any user policies answer
-  // with Limits (tightest merged), enforced by guardOutput. A Deny or an
-  // Ask the host has not approved drops the output; an Ask is claimed on
-  // the line's hand-off as a preExecute one is.
-  const producer = io.producer ?? { command: '', prefixes: [], declared: null }
-  const judged =
-    route === null
-      ? null
-      : {
-          ...route,
-          producer,
-          exitCode: io.exitCode,
-          output: await materialize(materialized),
-          results: execNode.toDict(),
-        }
-  const selection =
-    judged !== null && selectable ? LineSelection.forResult(judged, isTerminalCommand(node)) : null
-  const [decision, bound] =
-    judged === null
-      ? [null, null]
-      : await postExecuteGate(
-          deps.registry.policies,
-          selection === null
-            ? judged
-            : { ...judged, output: new Uint8Array(judged.output), selectLines: selection.register },
-          claimantFor(node, deps.handed),
-          deps.signal,
-        )
-  let refused = decision
-  if (refused === null) {
-    const [guarded, guardedErr, guardedCode] = await guardOutput(
-      materialized,
-      io.stderr,
-      io.exitCode,
-      bound,
-    )
-    materialized = guarded !== null ? await materialize(guarded) : null
-    io.stderr = guardedErr
-    io.exitCode = guardedCode
-    if (selection !== null && guardedCode === 0 && materialized?.length) {
-      try {
-        const selected = await selection.apply(materialized, context.frame.lineTimeout, budgetStart)
-        if (selected instanceof Uint8Array) materialized = selected
-        else refused = selected
-      } catch (error) {
-        if (guardedErr instanceof Uint8Array) screen?.putBack(new Uint8Array(), guardedErr)
-        throw error
-      }
-    }
-  }
-  if (refused !== null) {
-    const existingErr = await materialize(io.stderr)
-    const subject = producer.command || 'line'
-    const [denyBytes, exitCode] = renderDeny(subject, refused)
-    const mergedErr = new Uint8Array(existingErr.byteLength + denyBytes.byteLength)
-    mergedErr.set(existingErr, 0)
-    mergedErr.set(denyBytes, existingErr.byteLength)
-    io.stderr = mergedErr
-    io.exitCode = exitCode
-    io.decision = decisionOf(refused)
-    execNode.exitCode = io.exitCode
-    if (screen !== null) {
-      screen.putBack(new Uint8Array(), mergedErr)
-      io.stderr = null
-    }
-    return [null, io, execNode]
-  }
-  if (screen !== null) {
-    screen.putBack(await materialize(materialized), await materialize(io.stderr))
+  if (deps.sink instanceof Terminal && deps.sink.reader === null) {
+    // A line written to a terminal (a typed line's, a substitution's) answers
+    // with what reached it, its jobs' output included.
+    await deps.sink.emit(Channel.STDERR, await materialize(io.stderr))
+    await deps.sink.emit(Channel.STDOUT, await materialize(materialized))
     materialized = null
     io.stderr = null
   }
   return [materialized, io, execNode]
+}
+
+/**
+ * Put what a line printed to its `postExecute` policies and answer with what
+ * they let through. Mirrors Python's `judge_line`.
+ *
+ * The boundary consultation, the one way a line's output leaves under such a
+ * policy: what preExecute saw, the envelope's producer facts, the output and
+ * each command's result become the postExecute context; the policies answer
+ * with Limits (tightest merged), enforced by guardOutput. A Deny or an Ask the
+ * host has not approved drops the output; an Ask is claimed on the line's
+ * hand-off as a preExecute one is. The line's own result is left as it was, so
+ * an answer that comes too late changes nothing.
+ *
+ * @param registry the workspace's policies and decisions.
+ * @param route what `preExecute` saw of the line.
+ * @param io how the line ended and what it printed.
+ * @param execNode what each command of it returned.
+ * @param claimant the line on its hand-off, where an approval is claimed.
+ * @param signal the run's kill channel.
+ * @param limit the output bound the line has besides the policies' (a line a
+ *   runtime runs whole).
+ * @param selects whether the line is one command on its session's own
+ *   terminal, whose lines a policy may select.
+ * @param timeout the line's deadline in seconds, a selection's too.
+ * @param budgetStart when that deadline began (`performance.now()`).
+ */
+export async function judgeLine(
+  registry: MountRegistry,
+  route: RouteContext,
+  io: IOResult,
+  execNode: ExecutionNode,
+  claimant: Claimant | null = null,
+  signal?: AbortSignal,
+  limit: Limit | null = null,
+  selects = false,
+  timeout: number | null = null,
+  budgetStart?: number,
+): Promise<IOResult> {
+  const producer = io.producer ?? { command: '', prefixes: [], declared: null }
+  const output = await io.materializeStdout()
+  const judged = {
+    ...route,
+    producer,
+    exitCode: io.exitCode,
+    output,
+    results: execNode.toDict(),
+  }
+  const selection = LineSelection.forResult(judged, selects)
+  const [decision, bound] = await postExecuteGate(
+    registry.policies,
+    selection === null
+      ? judged
+      : { ...judged, output: new Uint8Array(output), selectLines: selection.register },
+    claimant,
+    signal,
+  )
+  let refused = decision
+  let stdout: Uint8Array = new Uint8Array()
+  let stderr = io.stderr
+  let exitCode = io.exitCode
+  if (refused === null) {
+    const [guarded, guardedErr, guardedCode] = await guardOutput(
+      output,
+      stderr,
+      exitCode,
+      Limit.aggr([limit, bound]),
+    )
+    stdout = await materialize(guarded)
+    stderr = guardedErr
+    exitCode = guardedCode
+    if (selection !== null && exitCode === 0 && stdout.byteLength > 0) {
+      const selected = await selection.apply(stdout, timeout, budgetStart)
+      if (selected instanceof Uint8Array) stdout = selected
+      else refused = selected
+    }
+  }
+  if (refused === null) {
+    return new IOResult({
+      stdout,
+      stderr,
+      exitCode,
+      producer: io.producer,
+      decision: io.decision,
+    })
+  }
+  const [denied, code] = renderDeny(producer.command || 'line', refused)
+  return new IOResult({
+    stderr: concat([await materialize(stderr), denied]),
+    exitCode: code,
+    producer: io.producer,
+    decision: decisionOf(refused),
+  })
 }

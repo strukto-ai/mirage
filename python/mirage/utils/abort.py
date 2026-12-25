@@ -14,7 +14,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any, TypeVar
 
 from mirage.concurrency.limiter import FirstDone, owned_task
@@ -58,20 +58,30 @@ async def run_abort_cleanup(work: Awaitable[_T], seconds: float) -> _T:
         return await work
 
 
-async def _cancel_and_join(task: "asyncio.Task[Any]") -> None:
+async def _cancel_and_join(
+    task: "asyncio.Task[Any]", grace: float = ABORT_JOIN_SECONDS
+) -> None:
     """Cancel ``task``, give its epilogue the grace, then join it.
 
     The first cancel lands on the await the body is in; the line's
-    ``finally`` gets ``ABORT_JOIN_SECONDS`` to flush and record before a
-    second one lands on it. A body that swallows both cannot be forced
+    ``finally`` gets the grace to flush and record before a second one
+    lands on it. A body that swallows both cannot be forced
     to finish, so the join stays unbounded and says so: every
-    ``ABORT_STALL_WARN_SECONDS`` it names the wait.
+    ``ABORT_STALL_WARN_SECONDS`` it names the wait. Cancelled itself
+    meanwhile, it cuts the grace short, so what it joins never outlives
+    it.
 
     Args:
         task (asyncio.Task): the running line to cancel and join.
+        grace (float): seconds between the two cancels.
     """
     task.cancel()
-    done, _ = await asyncio.wait({task}, timeout=ABORT_JOIN_SECONDS)
+    try:
+        done, _ = await asyncio.wait({task}, timeout=grace)
+    except asyncio.CancelledError:
+        task.cancel()
+        await asyncio.wait({task})
+        raise
     if not done:
         task.cancel()
         started = asyncio.get_running_loop().time()
@@ -92,6 +102,7 @@ async def run_cancellable(
     coro: Coroutine[Any, Any, _T],
     cancel: asyncio.Event | None,
     stop: asyncio.Event | None = None,
+    grace: Callable[[], float] | None = None,
 ) -> _T:
     """Run ``coro`` as a task the caller's event can cancel, and join it.
 
@@ -144,6 +155,9 @@ async def run_cancellable(
         cancel (asyncio.Event | None): the caller's abort event.
         stop (asyncio.Event | None): the workspace's own abort for this
             line (``Workspace.cancel``), honored the same way.
+        grace (Callable[[], float] | None): asked, once a caller is
+            cancelled from outside, how long the epilogue gets; None for
+            the abort's own grace.
     """
     events = [e for e in (cancel, stop) if e is not None]
     if not events:
@@ -166,6 +180,8 @@ async def run_cancellable(
         for waiter in waiters:
             waiter.cancel()
         if not task.done():
-            await _cancel_and_join(task)
+            await _cancel_and_join(
+                task, ABORT_JOIN_SECONDS if grace is None else grace()
+            )
         elif not task.cancelled() and task.exception() is not None:
             logger.debug("line ended in an error", exc_info=task.exception())
