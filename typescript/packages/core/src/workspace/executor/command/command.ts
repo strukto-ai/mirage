@@ -538,6 +538,7 @@ async function runCrossMount(
   parts: readonly (string | PathSpec)[],
   rawArgv: readonly string[],
   pathScopes: PathSpec[],
+  producerScopes: readonly PathSpec[],
   files: Files,
   view: SessionView,
   cmdMount: MountEntry | null,
@@ -678,7 +679,7 @@ async function runCrossMount(
   // command as a whole is bounded by the strictest cap across the
   // operand mounts, regardless of which sub-run merged last.
   const mounts: MountEntry[] = []
-  for (const s of pathScopes) {
+  for (const s of producerScopes) {
     // a scope outside any mount contributes nothing here
     const m = registry.tryMountFor(s.virtual)
     if (m !== null) mounts.push(m)
@@ -1339,6 +1340,7 @@ export async function handleCommand(
       parts,
       rawArgv,
       pathScopes,
+      cmdName === 'cp' || cmdName === 'mv' ? routingScopes : pathScopes,
       files,
       view,
       cmdMount,

@@ -146,6 +146,30 @@ describe('Workspace command limit', () => {
 })
 
 it.each([
+  ['cp', '-t /dst/out'],
+  ['mv', '-t/dst/out'],
+  ['cp', '--target-directory=/src/link'],
+  ['mv', '-t /src/link'],
+])('limits cross-mount output at the target directory of %s %s', async (command, target) => {
+  const limit = new Limit({ maxLines: 1, onExceed: OnExceed.ERROR })
+  const ws = new Workspace(
+    { '/src': new RAMVFS(), '/dst': [new RAMVFS(), MountMode.WRITE, { [command]: limit }] },
+    { mode: MountMode.WRITE },
+  )
+  try {
+    await ws.shell('echo a > /src/a; echo b > /src/b; mkdir /dst/out; ln -s /dst/out /src/link')
+    const result = await ws.shell(`${command} -v ${target} /src/a /src/b`)
+    expect(result.exitCode).toBe(1)
+    expect(result.stdoutText).toBe('')
+    expect(result.stderrText.startsWith(`${command}: output truncated`)).toBe(true)
+    const copied = await ws.shell('cat /dst/out/a /dst/out/b')
+    expect(copied.stdoutText).toBe('a\nb\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each([
   ['seq 1 5; echo end | head -1', '1\n2\n3\n4\n5\nend\n', false],
   ['cat /data/n; echo end', '1\n2\nend\n', true],
   ['cat /data/n | wc -l', '5\n', false],

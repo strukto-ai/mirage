@@ -402,6 +402,42 @@ async def test_cross_mount_cat_aggregates_tightest_limit():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "target"),
+    [
+        ("cp", "-t /dst/out"),
+        ("mv", "-t/dst/out"),
+        ("cp", "--target-directory=/src/link"),
+        ("mv", "-t /src/link"),
+    ],
+)
+async def test_cross_mount_target_directory_limits_output(command, target):
+    limit = Limit(max_lines=1, on_exceed=OnExceed.ERROR)
+    ws = Workspace(
+        {
+            "/src": RAMVFS(),
+            "/dst": (RAMVFS(), MountMode.WRITE, {command: limit}),
+        },
+        mode=MountMode.WRITE,
+    )
+    try:
+        await ws.shell(
+            "echo a > /src/a; echo b > /src/b; mkdir /dst/out; "
+            "ln -s /dst/out /src/link"
+        )
+        result = await ws.shell(f"{command} -v {target} /src/a /src/b")
+        assert result.exit_code == 1
+        assert await result.stdout_str() == ""
+        assert (await result.stderr_str()).startswith(
+            f"{command}: output truncated"
+        )
+        copied = await ws.shell("cat /dst/out/a /dst/out/b")
+        assert await copied.stdout_str() == "a\nb\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_the_line_deadline_cuts_a_local_python3():
     ws = Workspace(
         {"/data": RAMVFS()},

@@ -643,6 +643,7 @@ async def _run_cross_mount(
     sink: JobConsole | None = None,
     processes: ProcessTable | None = None,
     *,
+    producer_scopes: list[PathSpec],
     builtin_search: bool,
     operand_origin: OperandOrigin | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
@@ -654,6 +655,8 @@ async def _run_cross_mount(
         parts (list[str | PathSpec]): the classified words.
         raw_argv (list[str]): the words after the name, as text.
         path_scopes (list[PathSpec]): the words classified as paths.
+        producer_scopes (list[PathSpec]): the paths whose mounts bound
+            the output, including a followed transfer destination.
         context (EvaluationContext): the line's evaluation context.
         registry (MountRegistry): registry holding the mounts.
         dispatch (DispatchFn): the command's op dispatcher.
@@ -830,7 +833,7 @@ async def _run_cross_mount(
     # cap across the operand mounts, regardless of which sub-run
     # merged last.
     mounts = []
-    for s in path_scopes:
+    for s in producer_scopes:
         m = registry.try_mount_for(s.virtual)
         # a scope outside any mount contributes nothing here
         if m is not None:
@@ -1723,6 +1726,9 @@ async def handle_command(
             stdin,
             sink,
             job_table.processes if job_table is not None else None,
+            producer_scopes=routing_scopes
+            if cmd_name in ("cp", "mv")
+            else path_scopes,
             builtin_search=mixed_search,
             operand_origin=command.operand_origin,
         )
