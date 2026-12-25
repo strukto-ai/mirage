@@ -460,20 +460,20 @@ export async function runSearch(
     const asked = new Set(ahead === null ? [] : plain)
     let turns = ahead
     let mapped = rg?.mmap === true
-    const missing = new Set<number>()
+    let missing = -1
     try {
       // Standard input among them rules out mapping the rest.
       if (ahead !== null && rg !== null && plain.length === paths.length) {
         const [maps, found, rest] = await mapsAhead(rg, paths.length, ahead, (row) => row)
         mapped = maps
         turns = rest
-        // ripgrep's parallel walker looks its paths up before it searches any,
-        // and names a missing one then.
-        for (const [at, path] of paths.entries()) {
-          const row = found[at]
-          if (!(row instanceof Error) || !runsParallel(rg)) continue
-          missing.add(at)
-          yield { path, walked: false, error: row }
+        // ripgrep's parallel walker names a missing path before it searches
+        // any. One ends the look ahead, so it is the last.
+        const last = found.at(-1)
+        const path = paths[found.length - 1]
+        if (last instanceof Error && path !== undefined && runsParallel(rg)) {
+          missing = found.length - 1
+          yield { path, walked: false, error: last }
         }
       }
       for (const [at, path] of paths.entries()) {
@@ -482,7 +482,7 @@ export async function runSearch(
           continue
         }
         const next = turns !== null && asked.has(at) ? await turns.next() : undefined
-        if (missing.has(at)) continue
+        if (at === missing) continue
         const known = next === undefined || next.done === true ? undefined : next.value
         const mounts = mountView(files)
         const budget = rg?.listFiles === true ? undefined : new WalkBudget(path, mounts ?? null)

@@ -957,7 +957,7 @@ async def test_a_search_across_mounts_walks_an_operand_before_later_stats_land()
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("name", "flags"),
-    [("grep", {"recursive": True}), ("rg", {"sort": "path"})],
+    [("grep", {"recursive": True}), ("rg", {"sort": "path"}), ("rg", {})],
 )
 async def test_a_reader_that_stops_waits_on_no_later_operand_stat(name, flags):
     # The later operand's stat, asked ahead, never answers; the reader
