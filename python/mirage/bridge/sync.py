@@ -17,11 +17,17 @@ import concurrent.futures
 import gc
 import logging
 import threading
-from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterator,
+)
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial, wraps
-from typing import Any, Concatenate, ParamSpec, Protocol, TypeVar
+from typing import Any, Concatenate, ParamSpec, Protocol, TypeVar, cast
 from weakref import WeakKeyDictionary, WeakSet
 
 from mirage.concurrency.limiter import run_blocking, settle
@@ -29,13 +35,17 @@ from mirage.concurrency.limiter import run_blocking, settle
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+P = ParamSpec("P")
+S = TypeVar("S")
 AUXILIARY_LOOP: ContextVar[bool] = ContextVar(
     "mirage_auxiliary_loop", default=False
 )
-# Set in a coroutine run for a synchronous caller: what runs there is the
-# workspace's own code, on whichever loop and thread serve the call, and
-# the caller's only once it returns.
-SERVING: ContextVar[bool] = ContextVar("mirage_serving", default=False)
+# Set in a coroutine run for a caller: what runs there is the workspace's
+# own code, on whichever loop and thread serve the call, and the caller's
+# only once it returns. False while the workspace runs an iterator the
+# caller handed it, which is the caller's own code (``callers_own``), and
+# None where nothing said.
+SERVING: ContextVar[bool | None] = ContextVar("mirage_serving", default=None)
 BLOCKED: WeakSet[asyncio.AbstractEventLoop] = WeakSet()
 # Whether the garbage collector is running on this thread now, which
 # ``gc.callbacks`` reports at a collection's start and stop, and the work
@@ -170,6 +180,67 @@ def serving() -> Iterator[None]:
         yield
     finally:
         SERVING.reset(token)
+
+
+@contextmanager
+def _as_caller() -> Iterator[None]:
+    token = SERVING.set(False)
+    try:
+        yield
+    finally:
+        SERVING.reset(token)
+
+
+class _CallersOwn(AsyncIterator[T]):
+    def __init__(self, source: AsyncIterator[T]) -> None:
+        self._source = source
+
+    def __aiter__(self) -> AsyncIterator[T]:
+        if hasattr(self._source, "__anext__"):
+            return self
+        with _as_caller():
+            return _CallersOwn(self._source.__aiter__())
+
+    async def __anext__(self) -> T:
+        with _as_caller():
+            return await self._source.__anext__()
+
+    async def aclose(self) -> None:
+        close = getattr(self._source, "aclose", None)
+        if close is not None:
+            with _as_caller():
+                await close()
+
+
+def callers_own(source: S) -> S:
+    """``source``, an iterator a caller handed the workspace, pulled and
+    closed as the caller's own code whoever pulls it: a generator that
+    opens a mounted path finds the mount's file. Bytes, and an iterator the
+    workspace's own code hands on, are passed as they are.
+
+    Args:
+        source (ByteSource | None): what a write or a line's stdin was given.
+    """
+    if SERVING.get() or not hasattr(source, "__aiter__"):
+        return source
+    return cast(S, _CallersOwn(cast(AsyncIterator[Any], source)))
+
+
+async def run_host_io(
+    fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+) -> T:
+    """Run a blocking call on the workspace's own host files, its state
+    store's, off the loop and marked (``serving``) whoever awaits it, so
+    the patched ``open``/``os`` functions send it to the host.
+    ``aiofiles.os`` runs a call on a thread that is given no mark.
+
+    Args:
+        fn (Callable): synchronous operation.
+        args (P.args): positional arguments to the operation.
+        kwargs (P.kwargs): keyword arguments to the operation.
+    """
+    with serving():
+        return await run_blocking(fn, *args, **kwargs)
 
 
 async def _await_result(awaitable: Awaitable[T]) -> T:
@@ -595,7 +666,6 @@ class BridgeClient(Protocol):
 
 
 Client = TypeVar("Client", bound=BridgeClient)
-P = ParamSpec("P")
 
 
 def on_owner_loop(

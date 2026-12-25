@@ -13,7 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FallbackStorage, asyncContextIsolatesTasks, createAsyncContext } from './async_context.ts'
+import {
+  FallbackStorage,
+  SERVING,
+  asyncContextIsolatesTasks,
+  callersOwn,
+  createAsyncContext,
+  serving,
+} from './async_context.ts'
 
 describe('the resolved storage on node', () => {
   it('isolates two overlapping runs, which is what the flag claims', async () => {
@@ -111,36 +118,60 @@ describe('the fallback frame stack', () => {
   })
 })
 
+// The bundler-shim shape: right constructor name, single slot. A
+// constructor-identity check would trust it and disarm every
+// fallback hardening; the behavioral probe must not.
+class SlotShim<T> {
+  private store: T | undefined
+
+  run<R>(s: T, fn: () => R | Promise<R>): R | Promise<R> {
+    const prev = this.store
+    this.store = s
+    const result = fn()
+    if (result instanceof Promise) {
+      return result.finally(() => {
+        this.store = prev
+      })
+    }
+    this.store = prev
+    return result
+  }
+
+  getStore(): T | undefined {
+    return this.store
+  }
+}
+
+/** The process as a host that is not node shows it, or none. */
+const NO_NODE = Object.create(process, { versions: { value: {} } }) as NodeJS.Process
+
 describe('the isolation probe', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.resetModules()
   })
 
+  it("takes node's own where the one on globalThis does not isolate", async () => {
+    vi.stubGlobal('AsyncLocalStorage', SlotShim)
+    vi.resetModules()
+    const fresh = await import('./async_context.ts')
+    expect(fresh.asyncContextIsolatesTasks).toBe(true)
+    const storage = fresh.createAsyncContext<string>()
+    let release = (): void => undefined
+    const held = storage.run(
+      'held',
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    expect(storage.getStore()).toBeUndefined()
+    release()
+    await held
+  })
+
   it('refuses a non-isolating AsyncLocalStorage polyfill on globalThis', async () => {
-    // The bundler-shim shape: right constructor name, single slot. A
-    // constructor-identity check would trust it and disarm every
-    // fallback hardening; the behavioral probe must not.
-    class SlotShim<T> {
-      private store: T | undefined
-
-      run<R>(s: T, fn: () => R | Promise<R>): R | Promise<R> {
-        const prev = this.store
-        this.store = s
-        const result = fn()
-        if (result instanceof Promise) {
-          return result.finally(() => {
-            this.store = prev
-          })
-        }
-        this.store = prev
-        return result
-      }
-
-      getStore(): T | undefined {
-        return this.store
-      }
-    }
+    vi.stubGlobal('process', NO_NODE)
     vi.stubGlobal('AsyncLocalStorage', SlotShim)
     vi.resetModules()
     const fresh = await import('./async_context.ts')
@@ -158,6 +189,7 @@ describe('the isolation probe', () => {
         throw new Error('not implemented')
       }
     }
+    vi.stubGlobal('process', NO_NODE)
     vi.stubGlobal('AsyncLocalStorage', ThrowingShim)
     vi.resetModules()
     const fresh = await import('./async_context.ts')
@@ -212,4 +244,40 @@ it('fallback captures retain all conservative gates, including duplicate binding
     expect(storage.getStore()).toBe('middle')
   })
   expect(storage.liveStores()).toEqual([])
+})
+
+describe('an iterator a caller handed over', () => {
+  async function* source(seen: unknown[]): AsyncGenerator<number> {
+    try {
+      seen.push(await Promise.resolve(SERVING.getStore()))
+      yield 1
+      yield 2
+    } finally {
+      seen.push(SERVING.getStore())
+    }
+  }
+
+  it.each<[string, (seen: unknown[]) => AsyncIterable<number>]>([
+    ['iterator', source],
+    ['iterable', (seen) => ({ [Symbol.asyncIterator]: () => source(seen) })],
+  ])('runs an %s as the caller, whoever pulls and closes it', async (_name, make) => {
+    const seen: unknown[] = []
+    const given = callersOwn(make(seen))
+    await serving(async () => {
+      for await (const part of given) {
+        seen.push(part, SERVING.getStore())
+        break
+      }
+    })
+    expect(seen).toEqual([false, 1, true, false])
+  })
+
+  it('passes on bytes, and what the workspace’s own code hands on', () => {
+    const bytes = new Uint8Array(1)
+    expect(callersOwn(bytes)).toBe(bytes)
+    const own = source([])
+    serving(() => {
+      expect(callersOwn(own)).toBe(own)
+    })
+  })
 })

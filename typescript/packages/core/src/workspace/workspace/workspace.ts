@@ -157,7 +157,7 @@ import {
   WritePolicy,
 } from '../../types.ts'
 import { abortable, makeAbortError } from '../../utils/abort.ts'
-import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
+import { asyncContextIsolatesTasks, callersOwn, serving } from '../../utils/async_context.ts'
 import {
   type Clock,
   parseSystemTime,
@@ -780,9 +780,7 @@ export class Workspace {
         return this.dispatcher.dispatch(op, path, args, kwargs, report, caller)
       },
       this.namespace.readers((sessionId) => this.facadeVisibility(sessionId)),
-      async (rec, sessionId) => {
-        await this.observer.logOp(rec, sessionId)
-      },
+      (rec, sessionId) => serving(() => this.observer.logOp(rec, sessionId)),
       {
         clock: this.registry.recordClock,
         records: this.opLog,
@@ -1588,10 +1586,9 @@ export class Workspace {
 
   /** Spawn argv in an isolated session fork through the normal admission gate. */
   spawn(request: SpawnRequest, sessionId?: string): ChildProcess {
-    return this.spawnForSession(
-      request,
-      sessionId === undefined ? this.callSession() : this.sessionManager.get(sessionId),
-    )
+    const session =
+      sessionId === undefined ? this.callSession() : this.sessionManager.get(sessionId)
+    return serving(() => this.spawnForSession(request, session))
   }
 
   private sessionProcesses(session: SessionState): SessionProcesses {
@@ -1606,7 +1603,7 @@ export class Workspace {
         const child = session.fork()
         child.processId = parentPid
 
-        return this.spawnForSession(request, child)
+        return serving(() => this.spawnForSession(request, child))
       },
     })
   }
@@ -2408,15 +2405,17 @@ export class Workspace {
    * in them. Closing waits for the record's write in flight, so it never
    * races the state's drop.
    */
-  async ensureSessionsLoaded(): Promise<void> {
-    this.jobTable.stopLapsed()
-    this.metaWrite ??= this.meta.ensure().finally(() => {
-      this.metaWrite = null
+  ensureSessionsLoaded(): Promise<void> {
+    return serving(async () => {
+      this.jobTable.stopLapsed()
+      this.metaWrite ??= this.meta.ensure().finally(() => {
+        this.metaWrite = null
+      })
+      await this.metaWrite
+      await this.sessionManager.ensureLoaded()
+      this.landingsFinished ??= this.finishLandings()
+      await this.landingsFinished
     })
-    await this.metaWrite
-    await this.sessionManager.ensureLoaded()
-    this.landingsFinished ??= this.finishLandings()
-    await this.landingsFinished
   }
 
   /**
@@ -2508,7 +2507,7 @@ export class Workspace {
     // read meets refuses like a deny and records nothing.
     return setDecisionSink(
       () => undefined,
-      () => setExplaining(DryRun.DECIDING, () => this.explained(line, session)),
+      () => setExplaining(DryRun.DECIDING, () => serving(() => this.explained(line, session))),
     )
   }
 
@@ -2928,18 +2927,20 @@ export class Workspace {
    * `ws.dispatch`) keeps whatever is bound there, which is what a
    * command's runtime reaching it relies on.
    */
-  private async bindSession<T>(
+  private bindSession<T>(
     sessionId: string | null,
     run: (bound: SessionState | null) => Promise<T>,
   ): Promise<T> {
-    if (this.ambientFor(sessionId) !== null) return run(null)
-    // The full hydration path, discovery record first: a workspace
-    // attached to a shared store adopts the persisted default session's
-    // id there, and binding before that would run as a freshly minted,
-    // unrestricted default instead.
-    await this.ensureSessionsLoaded()
-    const session = this.sessionManager.get(sessionId ?? this.sessionManager.defaultId)
-    return setCurrentSession(session, () => run(session), { owner: this.sessionManager })
+    return serving(async () => {
+      if (this.ambientFor(sessionId) !== null) return run(null)
+      // The full hydration path, discovery record first: a workspace
+      // attached to a shared store adopts the persisted default session's
+      // id there, and binding before that would run as a freshly minted,
+      // unrestricted default instead.
+      await this.ensureSessionsLoaded()
+      const session = this.sessionManager.get(sessionId ?? this.sessionManager.defaultId)
+      return setCurrentSession(session, () => run(session), { owner: this.sessionManager })
+    })
   }
 
   /**
@@ -3110,10 +3111,12 @@ export class Workspace {
     )
       return this.runShell(command, options)
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    const stdin = callersOwn(options.stdin)
     const execution = new ShellExecution(
       (sink, signal, lineHandle) =>
         this.runShell(command, {
           ...options,
+          ...(stdin === undefined ? {} : { stdin }),
           stream: false,
           sink,
           signal,
@@ -3172,7 +3175,7 @@ export class Workspace {
     try {
       while (this.capturing) await abortable(this.admitting, signal)
       this.admitted.add(stop)
-      return await bindCaller({ ...currentCaller(), stop }, () => run(signal))
+      return await serving(() => bindCaller({ ...currentCaller(), stop }, () => run(signal)))
     } finally {
       this.lineStops.delete(stop)
       this.admitted.delete(stop)
@@ -3487,7 +3490,7 @@ export class Workspace {
   snapshot(): Promise<Uint8Array>
   snapshot(target: string, options?: { s3?: S3Config }): Promise<number>
   async snapshot(target?: string, options: { s3?: S3Config } = {}): Promise<Uint8Array | number> {
-    const tar = await writeSnapshot(this, target, options)
+    const tar = await serving(() => writeSnapshot(this, target, options))
     return target === undefined || typeof tar === 'number' ? tar : tar.byteLength
   }
 
@@ -3653,7 +3656,7 @@ export class Workspace {
   }
 
   async copy(options: WorkspaceOptions = {}): Promise<this> {
-    return this.quiesced(() => this.copyQuiesced(options))
+    return serving(() => this.quiesced(() => this.copyQuiesced(options)))
   }
 
   private async copyQuiesced(options: WorkspaceOptions): Promise<this> {
@@ -3776,10 +3779,11 @@ export class Workspace {
     }
   }
 
-  private async runClose(
-    dropState: boolean,
-    pause: ReadonlySet<string> | null = null,
-  ): Promise<void> {
+  private runClose(dropState: boolean, pause: ReadonlySet<string> | null = null): Promise<void> {
+    return serving(() => this.tearDown(dropState, pause))
+  }
+
+  private async tearDown(dropState: boolean, pause: ReadonlySet<string> | null): Promise<void> {
     this.#connections.close()
     this.diffPool.stop()
     const executions = [...this.shellExecutions]

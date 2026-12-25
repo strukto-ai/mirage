@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { Buffer } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
@@ -21,6 +20,7 @@ import { createRequire } from 'node:module'
 import { posix } from 'node:path'
 import { type Interface, createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import * as util from 'node:util'
 import { classify } from '@struktoai/mirage-core/errors/classify'
 import { ebadf, einval, isMissingPath } from '@struktoai/mirage-core/errors/fs'
 import { posixErrno, posixPhrase } from '@struktoai/mirage-core/errors/posix'
@@ -34,6 +34,7 @@ import { posixStat } from '@struktoai/mirage-core/runtime/stat'
 import { PrefixResolver } from '@struktoai/mirage-core/runtime/resolver'
 import type { VFSEntry, VFSStat } from '@struktoai/mirage-core/runtime/types'
 import { MountMode, type SetAttrFields } from '@struktoai/mirage-core/types'
+import { SERVING, serving } from '@struktoai/mirage-core/utils/async_context'
 import { MAX_SYMLINK_HOPS } from '@struktoai/mirage-core/utils/path'
 import { entryName } from '@struktoai/mirage-core/utils/remnants'
 import { pathMode } from '@struktoai/mirage-core/workspace/files'
@@ -59,17 +60,6 @@ type Callback = (err: unknown, value?: unknown) => void
 type Options = Record<string, unknown> | string | number | null | undefined
 
 const fs = createRequire(import.meta.url)('node:fs') as FsObject & { promises: FsObject }
-// Whether the workspace is answering a call the patch handed it, in which
-// case the patched functions answer nothing: python's `SERVING`. The patch
-// is for the embedding program's own code, and what the workspace runs on
-// the way is not that code: a backend's client module loaded on its first
-// use, which node's loader reads synchronously, or a library of a backend's
-// that reaches the host through CommonJS `fs`. Under a mount at `/` each of
-// those is spelled like a mounted path, so the first write to a redis or
-// ssh mount there was refused its own client's file. The scope follows the
-// call through every await the workspace makes and ends where the program's
-// own code resumes.
-const SERVING = new AsyncLocalStorage<boolean>()
 // fs.promises as the patch leaves it, each call looked up when it is
 // made: a call on it reaches node for a host path and the workspace for
 // a mounted one, so a cp or glob across the two takes each end where it is.
@@ -108,10 +98,32 @@ function fsError(error: unknown, syscall: string, path?: string): Error {
   return Object.assign(converted, { cause: error })
 }
 
+const syncRefusals = new WeakSet<Error>()
+// Bun has none, and loads its modules without `fs`.
+const { getCallSites } = util as Partial<typeof util>
+// Enough to look past the functions of `fs` that call one another.
+const LOADER_FRAMES = 8
+
 function syncRefusal(name: string, path: string): NodeJS.ErrnoException {
   const err = refusal('ENOTSUP', name, path)
   err.message = `mirage.patchNodeFs: sync fs methods not supported on a mounted path; use fs.promises.${name.replace(/Sync$/, '')} ('${path}')`
+  syncRefusals.add(err)
   return err
+}
+
+/**
+ * Whether the call `fn` is answering came from node's module loader. It reads
+ * a module's file through the public `fs`, always synchronously, by itself or
+ * through another function of `fs`, and no hook of node's covers every such
+ * read (`module.registerHooks` misses a CommonJS module that `import` loads).
+ * It asks node for the frames, since a program may format an error's stack as
+ * it likes or keep none.
+ */
+function calledByLoader(): boolean {
+  // This function and the patched one that asks come first.
+  const callers = getCallSites?.(LOADER_FRAMES).slice(2) ?? []
+  const caller = callers.find((site) => site.scriptName !== 'node:fs')
+  return caller?.scriptName.startsWith('node:internal/modules/') === true
 }
 
 /** An options argument's fields; node takes null, a number (a mode)
@@ -431,7 +443,7 @@ class HostFs implements Record<
     // the cause.
     const dispatch: typeof ws.vfs.dispatch = async (name, path, args, kwargs, report) => {
       try {
-        return await SERVING.run(true, () => ws.vfs.dispatch(name, path, args, kwargs, report))
+        return await ws.vfs.dispatch(name, path, args, kwargs, report)
       } catch (err) {
         if (classify(err) !== null) throw err
         throw Object.assign(refusal('EIO', name, typeof path === 'string' ? path : path.virtual), {
@@ -1320,7 +1332,8 @@ class HostFs implements Record<
  * a sync spelling refuses a mounted path, since the workspace answers
  * asynchronously. A path no mount owns reaches node's own function in
  * every spelling, so the rest of the process keeps its filesystem, and
- * so does a call the workspace makes while it answers one (`SERVING`).
+ * so do a call the workspace makes while it serves one (`SERVING`) and
+ * the reads of node's own module loader.
  * ESM named imports of `node:fs/promises` keep node's functions: an ES
  * module binds them at link time, which is also why a node backend's
  * own host I/O never routes back into the workspace.
@@ -1335,10 +1348,25 @@ export function patchNodeFs(ws: Workspace): () => void {
     const original = target[name]
     if (typeof original !== 'function') return
     swapped.push([target, name, original])
-    // A call the workspace makes while it answers one is node's own.
+    // The patch is for the embedding program's own code. What the workspace
+    // runs while it serves a call is not that code, such as a library of a
+    // backend's that reaches the host through CommonJS `fs`. Under a mount
+    // at `/` its paths are spelled like mounted ones, so it is told apart
+    // by `SERVING`. A module's file is not the program's call either: node's
+    // loader reads it through this `fs` whoever imports the module, a state
+    // store its client on first use or the program one of its own.
     const own = (node: Fn): Fn => {
       const routed = make(node)
-      return (...args) => (SERVING.getStore() === true ? node(...args) : routed(...args))
+      const call: Fn = (...args) => {
+        if (SERVING.getStore() === true) return node(...args)
+        try {
+          return routed(...args)
+        } catch (err) {
+          if (!syncRefusals.has(err as Error) || !calledByLoader()) throw err
+          return serving(() => node(...args))
+        }
+      }
+      return call
     }
     const wrapped = own(original as Fn)
     // node hangs helpers off a few functions (`realpath.native`, the

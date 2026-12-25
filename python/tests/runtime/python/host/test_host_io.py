@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -20,13 +21,17 @@ from collections.abc import AsyncIterator
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.bridge.sync import run_async_from_sync
+from mirage.bridge.sync import callers_own, run_async_from_sync
+from mirage.execution.process.types import SpawnRequest
+from mirage.observe.store import RAMObserverStore
+from mirage.policy import Policy
 from mirage.runtime.python.host.host_io import (
     host_io,
     in_host_io,
     with_host_io,
 )
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 
 from .conftest import run
 
@@ -208,11 +213,197 @@ with Workspace({"/": RAMVFS()}, mode=MountMode.WRITE) as ws:
 """
 
 
+# What the workspace asks of the host for a line an async caller awaits: the
+# local machine looks up a program by its path and the folder it starts in,
+# and a finalizer the garbage collector runs in the middle of the line looks
+# at a source file, as the traceback of asyncio's for a dropped subprocess
+# does. Sent into the workspace, the first found no program, the second a
+# folder only the mount has, and the third was refused.
+AWAITED_LINE = """
+import asyncio
+import gc
+import os
+
+from mirage import EXTERNAL_COMMANDS, MountMode, Workspace
+from mirage.policy.base import Policy
+from mirage.runtime.python import LocalRuntime
+from mirage.vfs.ram import RAMVFS
+
+found = []
+
+
+class Dropped:
+    def __init__(self):
+        self.own = self
+
+    def __del__(self):
+        found.append(os.path.exists(os.__file__))
+
+
+class Collects(Policy):
+    def pre_command(self, ctx):
+        Dropped()
+        gc.collect()
+
+
+async def main(ws):
+    for line in ("/bin/echo ran", "mkdir /made; cd /made; /bin/echo ran"):
+        result = await ws.shell(line)
+        said = await result.stdout_str() + await result.stderr_str()
+        print(result.exit_code, said, end="")
+
+
+with Workspace(
+    {"/": RAMVFS()},
+    mode=MountMode.WRITE,
+    policies=[Collects()],
+    machines=[LocalRuntime([EXTERNAL_COMMANDS])],
+) as ws:
+    asyncio.run(main(ws))
+print("found", set(found))
+"""
+
+
+# The host files a workspace keeps for itself, on threads of their own: its
+# state store's, a snapshot's tar and a copy's folder. Sent into the
+# workspace, each waited on the call it was made for: the session load holds
+# a lock while the store makes its folder, and a capture holds every write.
+OWN_FILES = """
+import asyncio
+import os
+import tempfile
+from pathlib import Path
+
+from mirage import MountMode, Workspace
+from mirage.runtime.python.host.host_io import host_io
+from mirage.vfs.disk import DiskVFS
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace.store.disk import DiskWorkspaceStateStore
+
+root = str(Path(tempfile.mkdtemp()).resolve())
+state = os.path.join(root, "state")
+
+
+def kept(top):
+    with host_io():
+        return sorted(name for _, _, files in os.walk(top) for name in files)
+
+
+async def main(ws):
+    await ws.vfs.write("/a.txt", b"x")
+    await ws.shell("echo y > /disk/b.txt")
+    await ws.flush_sessions()
+    print("history", len(await ws.history()))
+    await ws.snapshot(os.path.join(root, "ws.tar"))
+    copied = await ws.copy()
+    print("copied", await copied.vfs.read("/disk/b.txt"))
+    await copied.close()
+    print("kept", kept(root))
+    print("mounted", os.path.exists(root))
+    await ws.delete()
+    print("kept", kept(state))
+
+
+with Workspace(
+    {"/": RAMVFS(), "/disk": DiskVFS(os.path.join(root, "disk"))},
+    mode=MountMode.WRITE,
+    store=DiskWorkspaceStateStore(state),
+    session_id="s",
+) as ws:
+    print("exists", os.path.exists("/nothing"))
+    asyncio.run(main(ws))
+"""
+
+
+# A SQLite state store whose file is opened by a call that runs no line and
+# no file operation. Opening it looks at the file, and sent into the
+# workspace, that look waited on the store it was opening.
+SQL_STORE = """
+import asyncio
+import tempfile
+from pathlib import Path
+
+from mirage import MountMode, Workspace
+from mirage.vfs.ram import RAMVFS
+from mirage.vfs.sql.driver import SqliteDriver
+from mirage.workspace.store.sql import SqlWorkspaceStateStore
+
+state = Path(tempfile.mkdtemp()).resolve() / "state.db"
+
+with Workspace(
+    {"/": RAMVFS()},
+    mode=MountMode.WRITE,
+    store=SqlWorkspaceStateStore(SqliteDriver(str(state))),
+) as ws:
+    print("jobs", asyncio.run(ws.jobs()))
+print("kept", state.exists())
+"""
+
+
+# An iterator the caller hands over is the caller's own code, though the
+# workspace is what pulls and closes it, at times from inside a backend's
+# write: the path it opens is the mount's, not the host file spelled alike.
+HANDED_OVER = """
+import asyncio
+import tempfile
+from pathlib import Path
+
+from mirage import MountMode, Workspace
+from mirage.vfs.disk import DiskVFS
+from mirage.vfs.ram import RAMVFS
+
+root = Path(tempfile.mkdtemp()).resolve()
+(root / "note.txt").write_text("host")
+note = str(root / "note.txt")
+
+
+async def source(seen):
+    try:
+        seen.append(open(note).read())
+        yield b"a line\\n"
+        yield bytes(2000)
+    finally:
+        seen.append(open(note).read())
+
+
+async def main(ws):
+    await ws.shell(f"mkdir -p {root}")
+    await ws.vfs.write(note, b"mount")
+    for name, call in {
+        "line": lambda data: ws.shell("read a; cat > /got", stdin=data),
+        "write": lambda data: ws.vfs.write("/got", data),
+        "disk": lambda data: ws.vfs.write("/disk/got", data),
+        "full": lambda data: ws.vfs.write("/small/got", data),
+    }.items():
+        seen = []
+        try:
+            await call(source(seen))
+        except OSError:
+            seen.append("refused")
+        print(name, *seen)
+
+
+mounts = {
+    "/": RAMVFS(),
+    "/disk": DiskVFS(str(root / "disk")),
+    "/small": RAMVFS(capacity=1000),
+}
+with Workspace(mounts, mode=MountMode.WRITE) as ws:
+    asyncio.run(main(ws))
+"""
+
+
 async def chunks(seen: list[bool]) -> AsyncIterator[bytes]:
     """A backend-shaped stream that records the bypass as it yields."""
     for text in (b"a", b"b"):
         seen.append(in_host_io())
         yield text
+
+
+async def streamed(ws: Workspace) -> None:
+    """Run a line whose output the caller pulls."""
+    execution = await ws.shell("echo x > /a.txt", stream=True)
+    await execution.collect()
 
 
 class TestDepth:
@@ -284,6 +475,147 @@ class TestServing:
         assert in_host_io() is False
         assert run_async_from_sync(asked()) is True
         assert in_host_io() is False
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param(
+                lambda ws: ws.vfs.write("/a.txt", b"x"), id="file-call"
+            ),
+            pytest.param(lambda ws: ws.shell("echo x > /a.txt"), id="line"),
+            pytest.param(streamed, id="streamed-line"),
+            pytest.param(
+                lambda ws: ws.spawn(
+                    SpawnRequest(("touch", "/a.txt"))
+                ).communicate(),
+                id="spawned-program",
+            ),
+            pytest.param(
+                lambda ws: (
+                    ws.runtime_context()
+                    .ctx.processes.spawn(SpawnRequest(("touch", "/a.txt")))
+                    .communicate()
+                ),
+                id="program-a-runtime-spawns",
+            ),
+            pytest.param(lambda ws: ws.explain("touch /a.txt"), id="dry-run"),
+        ],
+    )
+    def test_a_call_an_async_caller_awaits_is_the_workspaces_own(self, call):
+        own: list[bool] = []
+
+        class Looks(Policy):
+            async def pre_command(self, ctx):
+                own.append(in_host_io())
+
+            async def pre_vfs(self, ctx):
+                own.append(in_host_io())
+
+        class Sessions(RAMNamespaceStore):
+            async def load(self):
+                own.append(in_host_io())
+                return await super().load()
+
+        class Log(RAMObserverStore):
+            async def append(self, path, data):
+                own.append(in_host_io())
+                await super().append(path, data)
+
+        async def main() -> bool:
+            ws = Workspace(
+                {"/": RAMVFS()},
+                mode=MountMode.WRITE,
+                policies=[Looks()],
+                session_store=Sessions(),
+                observe=Log(),
+            )
+            await call(ws)
+            mine = in_host_io()
+            await ws.close()
+            return mine
+
+        assert run(main()) is False
+        assert own and all(own)
+
+    def test_a_line_an_async_caller_awaits_reaches_the_host(self):
+        proc = subprocess.run(
+            [sys.executable, "-c", AWAITED_LINE],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == [
+            "0 ran",
+            "126 /bin/echo: the working directory /made is not on this host",
+            "found {True}",
+        ]
+
+    def test_the_workspace_keeps_its_own_files_on_the_host(self):
+        proc = subprocess.run(
+            [sys.executable, "-c", OWN_FILES],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == [
+            "exists False",
+            "history 2",
+            "copied b'y\\n'",
+            "kept ['b.txt', 'namespace.json', 's.json', 's.jsonl', "
+            "'workspace.json', 'ws.tar']",
+            "mounted False",
+            "kept []",
+        ]
+
+    def test_a_sql_store_opens_its_file_on_the_host_whoever_awaits_it(self):
+        proc = subprocess.run(
+            [sys.executable, "-c", SQL_STORE],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["jobs []", "kept True"]
+
+    @pytest.mark.parametrize("iterator", [True, False])
+    def test_a_backend_the_callers_iterator_reaches_is_not_the_callers(
+        self, iterator
+    ):
+        seen = []
+
+        class Source:
+            async def __aiter__(self) -> AsyncIterator[bytes]:
+                seen.append(in_host_io())
+                with host_io():
+                    seen.append(in_host_io())
+                seen.append(in_host_io())
+                yield b""
+
+        async def pulled(given: AsyncIterator[bytes]) -> None:
+            with host_io():
+                async for _ in given:
+                    seen.append(in_host_io())
+
+        source = aiter(Source()) if iterator else Source()
+        asyncio.run(pulled(callers_own(source)))
+        assert seen == [False, True, False, True]
+
+    def test_an_iterator_the_caller_hands_over_stays_the_callers_own(self):
+        proc = subprocess.run(
+            [sys.executable, "-c", HANDED_OVER],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == [
+            "line mount mount",
+            "write mount mount",
+            "disk mount mount",
+            "full mount mount refused",
+        ]
 
     def test_the_workspace_reaches_the_host_while_it_serves_a_call(self):
         proc = subprocess.run(

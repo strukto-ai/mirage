@@ -19,7 +19,7 @@ import { closeQuietly, ensureStream } from '../io/stream.ts'
 import { OpLog, type OpRecord, type Recorder } from '../observe/record.ts'
 import { finishRecord, OpTimer, record } from '../observe/context.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
-import { asyncContextIsolatesTasks } from '../utils/async_context.ts'
+import { asyncContextIsolatesTasks, callersOwn, serving } from '../utils/async_context.ts'
 import type { FileStat, SetAttrFields } from '../types.ts'
 import { FileType, type MountMode, PathSpec } from '../types.ts'
 import { isEnotdir, isFsError, isMissingPath } from '../errors/fs.ts'
@@ -98,7 +98,9 @@ function payloadBytes(result: unknown, args: readonly unknown[]): number {
  * the bytes the stream carried when it ends, so the record waits for that
  * rather than counting none. The caller runs it to its empty first step,
  * inside the `try`, so a stream closed before its first pull is still closed
- * and recorded. Mirrors Python's `_recorded`.
+ * and recorded. A pull and the close come after the call returned, so each is
+ * marked again as the workspace's own (`serving`), as Python's `with_host_io`
+ * does around a backend's stream. Mirrors Python's `_recorded`.
  */
 async function* recorded(
   stream: AsyncIterable<Uint8Array>,
@@ -108,12 +110,12 @@ async function* recorded(
   try {
     yield new Uint8Array()
     for (;;) {
-      const next = await iterator.next()
+      const next = await serving(() => iterator.next())
       if (next.done === true) return
       yield next.value
     }
   } finally {
-    await iterator.return?.()
+    await serving(async () => iterator.return?.())
     await record()
   }
 }
@@ -393,10 +395,11 @@ export class Files {
   private async through(
     op: string,
     path: string | PathSpec,
-    args: readonly unknown[] = [],
+    given: readonly unknown[] = [],
     kwargs: OpKwargs = {},
     sessionId?: string,
   ): Promise<unknown> {
+    const args = given.map(callersOwn)
     if (!this.logOps) return (await this.dispatch(op, path, args, kwargs))[0]
     const timer = new OpTimer(this.clock)
     const report = new OpReport()

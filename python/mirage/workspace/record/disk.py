@@ -25,9 +25,8 @@ from typing import Any
 from urllib.parse import quote, unquote
 from uuid import uuid4
 
-import aiofiles.os
-
-from mirage.concurrency.limiter import bounded_map, run_blocking, settle
+from mirage.bridge.sync import run_host_io
+from mirage.concurrency.limiter import bounded_map, settle
 from mirage.workspace.record.types import (
     RecordEntry,
     RecordFields,
@@ -132,7 +131,7 @@ def _release_lock(fd: int, lock_path: str) -> None:
 
 
 async def _acquire_owned(lock_path: str) -> int | None:
-    task = asyncio.create_task(asyncio.to_thread(_acquire_lock, lock_path))
+    task = asyncio.create_task(run_host_io(_acquire_lock, lock_path))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -143,7 +142,7 @@ async def _acquire_owned(lock_path: str) -> int | None:
 
 
 async def _release_owned(fd: int, lock_path: str) -> None:
-    task = asyncio.create_task(asyncio.to_thread(_release_lock, fd, lock_path))
+    task = asyncio.create_task(run_host_io(_release_lock, fd, lock_path))
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -182,7 +181,7 @@ class DiskRecordClient:
             except FileNotFoundError:
                 return None, ""
 
-        return await run_blocking(read)
+        return await run_host_io(read)
 
     async def get_all(self) -> dict[str, RecordEntry]:
         names = await self.list_names()
@@ -194,7 +193,7 @@ class DiskRecordClient:
         }
 
     async def put(self, name: str, fields: dict[str, Any]) -> None:
-        await aiofiles.os.makedirs(self._dir, exist_ok=True)
+        await run_host_io(os.makedirs, self._dir, exist_ok=True)
         await self._write_record(self.path(name), fields)
 
     async def put_many(
@@ -202,7 +201,7 @@ class DiskRecordClient:
     ) -> None:
         if not fields_by_name:
             return
-        await aiofiles.os.makedirs(self._dir, exist_ok=True)
+        await run_host_io(os.makedirs, self._dir, exist_ok=True)
         items = list(fields_by_name.items())
         await bounded_map(
             items,
@@ -240,13 +239,13 @@ class DiskRecordClient:
         not generation-CAS (e.g. the single-file namespace plane); spins
         past contention and reclaims stale locks, raising only if a live
         writer holds the lock for the whole retry budget (~10s)."""
-        await aiofiles.os.makedirs(self._dir, exist_ok=True)
+        await run_host_io(os.makedirs, self._dir, exist_ok=True)
         lock_path = self.path(name) + ".lock"
         for _ in range(LOCK_RETRY_LIMIT):
             fd = await _acquire_owned(lock_path)
             if fd is not None:
                 return fd
-            if await asyncio.to_thread(_reclaim_stale_lock, lock_path):
+            if await run_host_io(_reclaim_stale_lock, lock_path):
                 continue
             await asyncio.sleep(LOCK_RETRY_SLEEP_SECONDS)
         raise RuntimeError(f"could not acquire lock {lock_path}")
@@ -306,11 +305,11 @@ class DiskRecordClient:
             return True
 
         try:
-            await run_blocking(stage)
-            return await run_blocking(publish)
+            await run_host_io(stage)
+            return await run_host_io(publish)
         finally:
             if staged:
-                await run_blocking(tmp.unlink, missing_ok=True)
+                await run_host_io(tmp.unlink, missing_ok=True)
 
     async def list_names(self) -> list[str]:
         def scan() -> list[str]:
@@ -325,12 +324,12 @@ class DiskRecordClient:
                     if entry.name.endswith(".json") and entry.is_file()
                 ]
 
-        return await run_blocking(scan)
+        return await run_host_io(scan)
 
     async def delete(self, names: Iterable[str]) -> None:
         for name in names:
             try:
-                await aiofiles.os.remove(self.path(name))
+                await run_host_io(os.remove, self.path(name))
             except FileNotFoundError:
                 # Delete promises absence; already-absent is success
                 # (mirrors S3 delete_objects on a missing key).

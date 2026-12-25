@@ -1071,7 +1071,7 @@ async def cwd_refusal(
         cwd (str): the session's working directory.
         errors (OutputFn): where the refusal is said.
     """
-    if await aiofiles.os.path.isdir(cwd):
+    if await asyncio.to_thread(os.path.isdir, cwd):
         return None
     await errors(
         f"{name}: the working directory {cwd} is not on this host\n".encode()

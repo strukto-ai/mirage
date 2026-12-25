@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from threading import Lock
 from typing import TypeVar
 
-from mirage.bridge.sync import SERVING
+from mirage.bridge.sync import SERVING, serving
 
 T = TypeVar("T")
 
@@ -57,26 +57,31 @@ T = TypeVar("T")
 # started for the call, or in the one an async caller awaits, which the
 # workspace marks where it takes the call (`serving`); either is a
 # context it keeps wherever it is run, so no other thread's call is let
-# through for it.
+# through for it. A thread has to be given that context, as
+# `asyncio.to_thread` does and `aiofiles.os` does not.
 _lock = Lock()
 _depth = 0
 
 
 def in_host_io() -> bool:
     """Whether the call is the workspace's own, so the entry points stay
-    shut: a backend is serving an op, or the workspace is serving a call
-    a synchronous caller made."""
-    return _depth > 0 or SERVING.get()
+    shut: a backend is serving an op, or the workspace is serving a
+    call. An iterator the caller handed over is the caller's, even when a
+    backend's write is what pulls it."""
+    mark = SERVING.get()
+    return _depth > 0 if mark is None else mark
 
 
 @contextmanager
 def host_io() -> Iterator[None]:
-    """Run a backend call with patched `open`/`os` functions transparent."""
+    """Run a backend call with patched `open`/`os` functions transparent,
+    a call the caller's own iterator makes included (``callers_own``)."""
     global _depth
     with _lock:
         _depth += 1
     try:
-        yield
+        with serving():
+            yield
     finally:
         with _lock:
             _depth -= 1

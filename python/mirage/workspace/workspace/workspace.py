@@ -40,7 +40,13 @@ from typing import Any, BinaryIO, Literal, TypeVar, overload
 
 from pydantic import BaseModel
 
-from mirage.bridge.sync import SyncBridge, blocking, handed, serving
+from mirage.bridge.sync import (
+    SyncBridge,
+    blocking,
+    callers_own,
+    handed,
+    serving,
+)
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexConfig
@@ -1193,7 +1199,8 @@ class Workspace:
         sink_token = set_decision_sink(lambda decision: None)
         token = set_explaining(DryRun.DECIDING)
         try:
-            return await self._explained(line, session)
+            with serving():
+                return await self._explained(line, session)
         finally:
             reset_caller(token)
             reset_caller(sink_token)
@@ -2174,7 +2181,8 @@ class Workspace:
             if session_id is not None
             else self._call_session()
         )
-        return self._spawn_for_session(request, session)
+        with serving():
+            return self._spawn_for_session(request, session)
 
     def _session_processes(self, session: SessionState) -> SessionProcesses:
         parent_pid = session.process_id
@@ -2185,7 +2193,8 @@ class Workspace:
         def spawn(request: SpawnRequest) -> ChildProcess:
             processes.check_spawn()
             child = session.fork(process_id=parent_pid)
-            return self._spawn_for_session(request, child)
+            with serving():
+                return self._spawn_for_session(request, child)
 
         return replace(
             processes,
@@ -2834,7 +2843,10 @@ class Workspace:
         Returns:
             int: the tar's size in bytes.
         """
-        return await _write_snapshot(self, target, compress=compress, s3=s3)
+        with serving():
+            return await _write_snapshot(
+                self, target, compress=compress, s3=s3
+            )
 
     @classmethod
     async def load(
@@ -3095,8 +3107,9 @@ class Workspace:
             connections (Mapping[str, Connection] | None): accounts for new
                 registrations on the copy. The parent's accounts stay private.
         """
-        async with self._quiesced():
-            return await self._copy(connections)
+        with serving():
+            async with self._quiesced():
+                return await self._copy(connections)
 
     async def _copy(
         self, connections: Mapping[str, Connection] | None
@@ -4263,8 +4276,9 @@ class Workspace:
         self._lines[stop] = (session_id, ended)
         token = bind_caller(current_caller().changed({"stop": stop}))
         try:
-            await self._admit_line(stop, cancel)
-            return await run_cancellable(run(), cancel, stop)
+            with serving():
+                await self._admit_line(stop, cancel)
+                return await run_cancellable(run(), cancel, stop)
         finally:
             del self._lines[stop]
             self._admitted.discard(stop)
@@ -4827,6 +4841,7 @@ class Workspace:
                 what it changes stays on that session.
         """
         self._sync_bridge.observe()
+        stdin = callers_own(stdin)
         if stream and sink is not None:
             raise ValueError("stream and sink are mutually exclusive")
         if not stream and (

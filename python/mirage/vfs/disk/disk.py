@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from mirage.accessor.disk import DiskAccessor
+from mirage.bridge.sync import serving
 from mirage.core.disk.fs import stat as disk_stat
 from mirage.core.disk.fs.capacity import count as _count
 from mirage.core.disk.fs.capacity import is_counted
@@ -115,12 +116,15 @@ class DiskVFS(BaseVFS):
         self.folder_versions = folder_versions
         if not folder_versions:
             self.listing_version = ListingVersion.NONE
-        self.root = Path(root).resolve()
         # The mount root is infrastructure, not a path component a caller
         # asked for, so it is created here rather than on demand by the
         # first write: writes must report ENOENT for a missing parent the
-        # way GNU does. Mirrors TypeScript's DiskVFS constructor.
-        self.root.mkdir(parents=True, exist_ok=True)
+        # way GNU does. It is the host's, whatever workspace has `os`
+        # patched where the disk is built. Mirrors TypeScript's DiskVFS
+        # constructor.
+        with serving():
+            self.root = Path(root).resolve()
+            self.root.mkdir(parents=True, exist_ok=True)
         self.accessor = DiskAccessor(self.root, folder_versions)
         self.usage = storage_usage(self.name, capacity)
         self.accessor.usage = self.usage

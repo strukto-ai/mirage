@@ -126,24 +126,6 @@ class IsolatedStorage<T> implements AsyncStorage<T> {
   }
 }
 
-async function resolveCtor(): Promise<ALSCtor | null> {
-  const g = globalThis as unknown as {
-    AsyncLocalStorage?: ALSCtor
-    process?: { versions?: { node?: string } }
-  }
-  if (g.AsyncLocalStorage !== undefined) return g.AsyncLocalStorage
-  if (g.process?.versions?.node !== undefined) {
-    try {
-      const modName = 'node:async_hooks'
-      const mod = (await import(/* @vite-ignore */ modName)) as { AsyncLocalStorage: ALSCtor }
-      return mod.AsyncLocalStorage
-    } catch {
-      return null
-    }
-  }
-  return null
-}
-
 /**
  * Whether `ctor` actually isolates overlapping tasks.
  *
@@ -173,7 +155,30 @@ async function isolates(ctor: ALSCtor): Promise<boolean> {
   }
 }
 
-const resolved = await resolveCtor()
+/**
+ * The host's `AsyncLocalStorage` that isolates tasks, null where there is
+ * none: the global one, or node's own, which a shim on `globalThis` that does
+ * not isolate must not hide.
+ */
+async function isolatingCtor(): Promise<ALSCtor | null> {
+  const g = globalThis as unknown as {
+    AsyncLocalStorage?: ALSCtor
+    process?: { versions?: { node?: string } }
+  }
+  if (g.AsyncLocalStorage !== undefined && (await isolates(g.AsyncLocalStorage))) {
+    return g.AsyncLocalStorage
+  }
+  if (g.process?.versions?.node === undefined) return null
+  try {
+    const modName = 'node:async_hooks'
+    const mod = (await import(/* @vite-ignore */ modName)) as { AsyncLocalStorage: ALSCtor }
+    return (await isolates(mod.AsyncLocalStorage)) ? mod.AsyncLocalStorage : null
+  } catch {
+    return null
+  }
+}
+
+const verifiedCtor: ALSCtor | null = await isolatingCtor()
 
 /**
  * Whether the storage isolates concurrent tasks, verified behaviorally
@@ -184,9 +189,7 @@ const resolved = await resolveCtor()
  * one frame stack whose top a concurrent task can shadow, so a caller
  * that binds a store for concurrent work has to know which it got.
  */
-export const asyncContextIsolatesTasks: boolean = resolved !== null && (await isolates(resolved))
-
-const verifiedCtor: ALSCtor | null = asyncContextIsolatesTasks ? resolved : null
+export const asyncContextIsolatesTasks: boolean = verifiedCtor !== null
 
 const unbound: ContextCall | null = verifiedCtor?.snapshot?.() ?? null
 
@@ -202,4 +205,43 @@ export function runDetached<R>(fn: () => R | Promise<R>): R | Promise<R> {
 
 export function createAsyncContext<T>(): AsyncStorage<T> {
   return verifiedCtor === null ? new FallbackStorage<T>() : new IsolatedStorage<T>(verifiedCtor)
+}
+
+/**
+ * Set while the workspace serves a call: what runs there is the workspace's
+ * own code, so node's patched `fs` (`patchNodeFs`) sends its calls to node.
+ * It follows the call through every await the workspace makes and ends where
+ * the caller's own code resumes, an iterator the caller handed over included
+ * (`callersOwn`). Mirrors Python's `SERVING`.
+ */
+export const SERVING = createAsyncContext<boolean>()
+
+/**
+ * `source`, an iterator a caller handed the workspace, pulled and closed as
+ * the caller's own code whoever pulls it: a generator that reads a mounted
+ * path finds the mount's file. Bytes, and an iterator the workspace's own
+ * code hands on, are passed as they are. Mirrors Python's `callers_own`.
+ */
+export function callersOwn<S>(source: S): S {
+  if (SERVING.getStore() === true || typeof source !== 'object' || source === null) return source
+  if (!(Symbol.asyncIterator in source)) return source
+  const asCaller = <R>(fn: () => R): R => SERVING.run(false, fn) as R
+  const own = (iterator: AsyncIterator<unknown>): AsyncIterableIterator<unknown> => {
+    const close = iterator.return?.bind(iterator)
+    return {
+      next: () => asCaller(() => iterator.next()),
+      ...(close === undefined ? {} : { return: () => asCaller(() => close()) }),
+      [Symbol.asyncIterator]() {
+        return this
+      },
+    }
+  }
+  const given = source as AsyncIterable<unknown>
+  if ('next' in given) return own(given as AsyncIterableIterator<unknown>) as S
+  return { [Symbol.asyncIterator]: () => own(asCaller(() => given[Symbol.asyncIterator]())) } as S
+}
+
+/** Run `fn` marked as the workspace serving a call. Mirrors Python's `serving`. */
+export function serving<T>(fn: () => T): T {
+  return SERVING.run(true, fn) as T
 }
