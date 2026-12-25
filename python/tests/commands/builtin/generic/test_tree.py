@@ -250,6 +250,63 @@ async def test_tree_prints_a_mount_roots_own_details(known):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "flags,asked",
+    [
+        (TreeFlags(), []),
+        (TreeFlags(sizes=True), []),
+        (TreeFlags(show_hidden=True), ["/base/.log"]),
+        (TreeFlags(show_hidden=True, ignore_pattern=".l*"), []),
+        (TreeFlags(perms=True), ["/base/inner"]),
+        (TreeFlags(dates=True), ["/base/inner"]),
+        (TreeFlags(owner=True), ["/base/inner"]),
+        (TreeFlags(group=True), ["/base/inner"]),
+        (TreeFlags(sort="mtime"), ["/base/inner"]),
+        (TreeFlags(sort="ctime"), ["/base/inner"]),
+    ],
+)
+async def test_tree_asks_a_mount_for_its_root_where_the_line_needs_it(
+    flags, asked
+):
+    rows = {
+        "/base": _dir("base"),
+        "/base/.log": _file(".log"),
+        "/base/inner": _dir("inner"),
+    }
+    readdir, stat = _make_backend({"/base": rows["/base"]})
+    roots = ["/base/.log", "/base/inner"]
+    seen: list[str] = []
+
+    async def readdir_path(virtual: str) -> list[str]:
+        return []
+
+    async def stat_path(path: str | PathSpec) -> FileStat | None:
+        virtual = path.virtual if isinstance(path, PathSpec) else path
+        if virtual in roots:
+            seen.append(virtual)
+        return rows.get(virtual)
+
+    output, _ = await _tree(
+        [_spec("/base")],
+        flags=flags,
+        readdir=readdir,
+        stat=stat,
+        mounts=_mounts_view(roots),
+        readdir_path=readdir_path,
+        stat_path=stat_path,
+    )
+    assert seen == asked
+    if asked == ["/base/.log"]:
+        assert output.decode().splitlines() == [
+            "/base",
+            "|-- .log",
+            "`-- inner",
+            "",
+            "2 directories, 1 file",
+        ]
+
+
+@pytest.mark.asyncio
 async def test_tree_counts_no_bytes_for_a_missing_path():
     readdir, stat = _make_backend({})
     output, io = await _tree(

@@ -214,6 +214,22 @@
         "stdout": "[4.0K]  /data/ez_trh/e\n`-- [1023]  f\n[1.5K]  /data/ez_trh/a  [error opening dir]\n[ 12K]  /data/ez_trh/B  [error opening dir]\n[5.0K]  /data/ez_trh/e\n`-- [1023]  f\n[\n  {\"type\":\"directory\",\"name\":\"/data/ez_trh/e\",\"size\":\"4.1k\",\"contents\":[\n    {\"type\":\"file\",\"name\":\"f\",\"size\":\"1.0k\"}\n  ]}\n,\n  {\"type\":\"report\",\"directories\":1,\"files\":1}\n]\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "tree_draws_a_mounted_file_as_a_file",
+      "seq": 16300014,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "tree -ap -L 1 / | grep hist; tree -aF -L 1 / | grep hist; tree -ad -L 1 / | grep -c hist; tree -pD -L 1 / > /dev/null; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "|-- [-rw-r--r--]  .bash_history\n|-- .bash_history\n0\n0\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -288,6 +288,56 @@ describe('treeGeneric across a nested mount', () => {
     expect(row.includes('drwx------')).toBe(known)
   })
 
+  it.each<[Record<string, string | boolean>, string[]]>([
+    [{}, []],
+    [{ s: true }, []],
+    [{ a: true }, ['/base/.log']],
+    [{ a: true, args_I: '.l*' }, []],
+    [{ p: true }, [ROOT]],
+    [{ D: true }, [ROOT]],
+    [{ u: true }, [ROOT]],
+    [{ g: true }, [ROOT]],
+    [{ t: true }, [ROOT]],
+    [{ sort: 'ctime' }, [ROOT]],
+  ])('asks a mount for its root where the line needs it: %j', async (flags, asked) => {
+    const rows: Record<string, FileType> = {
+      '/base': FileType.DIRECTORY,
+      '/base/.log': FileType.FILE,
+      [ROOT]: FileType.DIRECTORY,
+    }
+    const roots = ['/base/.log', ROOT]
+    const seen: string[] = []
+    const row = (virtual: string): FileStat | null =>
+      rows[virtual] === undefined
+        ? null
+        : new FileStat({ name: virtual.split('/').pop() ?? '', type: rows[virtual] })
+    const dispatch: DispatchFn = (op, path) => {
+      if (op === 'readdir') return Promise.resolve([[], new IOResult()])
+      if (roots.includes(path.virtual)) seen.push(path.virtual)
+      return Promise.resolve([row(path.virtual), new IOResult()])
+    }
+    const crossing = {
+      ...ctx(flags),
+      vfs: new Files(dispatch, readers(['/', ...roots.map((root) => `${root}/`)]), null, {
+        logOps: false,
+      }),
+    }
+    const [out] = await setMountGate('/', MountMode.WRITE, () =>
+      treeGeneric(
+        [spec('/base')],
+        crossing,
+        () => Promise.resolve([]),
+        (p) => Promise.resolve(row(key(p)) ?? new FileStat({ name: '', type: FileType.FILE })),
+      ),
+    )
+    expect(seen).toEqual(asked)
+    if (flags.a === true && asked.length > 0) {
+      expect(DEC.decode(out)).toBe(
+        ['/base', '|-- .log', '`-- inner', '', '2 directories, 1 file', ''].join('\n'),
+      )
+    }
+  })
+
   it('stops at the mount point under -L 1', async () => {
     const withDepth = { ...crossOpts(), flags: { L: '1' } }
     const [out] = await setMountGate('/', MountMode.WRITE, () =>
