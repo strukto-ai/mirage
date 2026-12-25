@@ -127,14 +127,21 @@ async def test_streaming_input_truncates_and_stops_early():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("on_exceed", list(OnExceed))
-async def test_the_notice_follows_what_the_command_says_as_it_ends(on_exceed):
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_the_notice_follows_what_the_command_says_as_it_ends(
+    on_exceed, streamed
+):
     io = IOResult()
 
     async def source():
+        denied = b"grep: x: Permission denied\n"
         try:
             yield _TEN
         finally:
-            io.add_stderr(b"grep: x: Permission denied\n")
+            if streamed:
+                io.stderr = _stream(denied)
+            else:
+                io.add_stderr(denied)
 
     limit = Limit(max_lines=1, on_exceed=on_exceed)
     pairs = interleaved(guard_io(source(), io, limit, "grep"), io)

@@ -186,11 +186,12 @@ async def test_append_stderr_reads_a_stream_first():
     io = IOResult(stderr=_async_source(b"one\n"))
     await io.append_stderr(b"two\n")
     assert io.stderr == b"one\ntwo\n"
-    # A reader that keeps errors among the output takes it as it comes.
+    # A reader that keeps errors among the output takes the new one as it
+    # comes, and sends what is on stderr ahead of it.
+    io = IOResult(stderr=_async_source(b"one\n"))
     io.stderr_pieces = []
-    await io.append_stderr(b"three\n")
-    assert io.stderr_pieces == [b"three\n"]
-    assert io.stderr == b"one\ntwo\n"
+    await io.append_stderr(b"two\n")
+    assert (io.stderr, io.stderr_pieces) == (b"one\n", [b"two\n"])
 
 
 def test_stdout_str_materializes_async_iterator():

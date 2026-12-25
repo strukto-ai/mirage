@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import time
+from collections import deque
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
@@ -210,6 +211,7 @@ async def _in_place(
     run: IOResult,
     noted: bytes,
     say: Callable[[bytes], None],
+    cut: Callable[[bytes], bytes] | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """One run's output. Each message of the run is said ahead of the output
     that follows it.
@@ -221,7 +223,10 @@ async def _in_place(
         noted (bytes): the diagnostics every run repeats as it starts, which
             the search says once itself.
         say (Callable[[bytes], None]): says a message of the search's.
+        cut (Callable[[bytes], bytes] | None): cuts the footer off the whole
+            output, held until the run has ended. None for a run without one.
     """
+    held: deque[tuple[Channel, bytes]] = deque()
 
     def hear(message: bytes) -> None:
         nonlocal noted
@@ -234,11 +239,28 @@ async def _in_place(
             aclosing(interleaved(output, run)) as pairs,
         ):
             async for channel, data in pairs:
-                if channel is Channel.STDERR:
+                if cut is not None:
+                    held.append((channel, data))
+                elif channel is Channel.STDERR:
                     hear(data)
                 else:
                     yield data
+        if cut is not None:
+            printed = [
+                data for channel, data in held if channel is Channel.STDOUT
+            ]
+            left = len(cut(b"".join(printed)))
+            while held:
+                channel, data = held.popleft()
+                if channel is Channel.STDERR:
+                    hear(data)
+                elif left > 0:
+                    yield data[:left]
+                    left -= len(data)
     finally:
+        for channel, data in held:
+            if channel is Channel.STDERR:
+                hear(data)
         if run.stderr is not None:
             hear(await materialize(run.stderr))
 
@@ -781,23 +803,25 @@ async def run_search(
                     charge_walk_file=scope.charge_walk_file,
                 )
                 before = spoken
-                pieces = _in_place(
-                    operand_output(name, scope.path, out, run), run, noted, say
-                )
+                pieces = operand_output(name, scope.path, out, run)
+                if footed:
+                    assert rg is not None
+                    walked = (
+                        scope.stat is not None
+                        and scope.stat.type == FileType.DIRECTORY
+                    )
+                    cut = partial(
+                        _cut_footer, f=rg, walked=walked, totals=totals
+                    )
+                    pieces = byte_chunks(
+                        _in_place(pieces, run, noted, say, cut)
+                    )
+                else:
+                    pieces = _in_place(pieces, run, noted, say)
                 # A match in a binary file opens no group, and grep prints
                 # the separator after it. A user command does not say.
                 groups = run if isinstance(run, GrepResult) else None
                 try:
-                    if footed:
-                        assert rg is not None
-                        async with aclosing(pieces) as pulled:
-                            data = b"".join([piece async for piece in pulled])
-                        walked = (
-                            scope.stat is not None
-                            and scope.stat.type == FileType.DIRECTORY
-                        )
-                        data = _cut_footer(data, rg, walked, totals)
-                        pieces = byte_chunks(data)
                     first = True
                     async with aclosing(pieces) as output:
                         async for data in output:

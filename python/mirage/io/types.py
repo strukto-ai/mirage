@@ -609,7 +609,7 @@ class IOResult:
         Args:
             piece (bytes): what the command says.
         """
-        if self.stderr_pieces is None:
+        if self.stderr is not None:
             await self.materialize_stderr()
         self.add_stderr(piece)
 

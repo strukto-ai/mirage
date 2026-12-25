@@ -31,6 +31,8 @@ from mirage.commands.builtin.generic.crossmount.search import (
 )
 from mirage.commands.builtin.generic.grep import GrepResult
 from mirage.commands.builtin.generic_bind import generic
+from mirage.commands.builtin.rg_search import Totals
+from mirage.commands.builtin.rg_stream import format_totals
 from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.errors.fs import enoent, enotdir
@@ -54,7 +56,12 @@ async def _file(
 
 
 @pytest.mark.asyncio
-async def test_a_reader_that_stops_inside_a_run_keeps_what_it_reported():
+@pytest.mark.parametrize(
+    ("name", "flags"), [("grep", {"recursive": True}), ("rg", {"stats": True})]
+)
+async def test_a_reader_that_stops_inside_a_run_keeps_what_it_reported(
+    name, flags
+):
     paths = (PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b"))
     started = []
     closed = []
@@ -76,9 +83,7 @@ async def test_a_reader_that_stops_inside_a_run_keeps_what_it_reported():
         return out(), result
 
     stream, io = await run_search(
-        SearchRequest(
-            name="grep", paths=paths, texts=("x",), flags={"recursive": True}
-        ),
+        SearchRequest(name=name, paths=paths, texts=("x",), flags=flags),
         SearchContext(
             dispatch=_file, run_native=run, files=None, cwd="/", utf8=False
         ),
@@ -91,7 +96,17 @@ async def test_a_reader_that_stops_inside_a_run_keeps_what_it_reported():
 
 
 @pytest.mark.asyncio
-async def test_what_a_run_says_goes_out_among_its_output():
+@pytest.mark.parametrize(
+    ("name", "flags", "kind", "total"),
+    [
+        ("grep", {"recursive": True}, None, b""),
+        ("rg", {"stats": True}, "stats", b"4 matches"),
+        ("rg", {"json": True}, "summary", b'"matches":4'),
+    ],
+)
+async def test_what_a_run_says_goes_out_among_its_output(
+    name, flags, kind, total
+):
     paths = (PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b"))
 
     async def run(cmd, operands, words, bag, **_):
@@ -103,18 +118,19 @@ async def test_what_a_run_says_goes_out_among_its_output():
             result.add_stderr(f"grep: {target}/2: gone\n".encode())
             yield f"{target}/3:x\n".encode()
             result.stderr = f"grep: {target}/4: gone\n".encode()
+            if kind is not None:
+                yield format_totals(Totals(matches=2), kind, 0.0)
 
         return out(), result
 
     stream, io = await run_search(
-        SearchRequest(
-            name="grep", paths=paths, texts=("x",), flags={"recursive": True}
-        ),
+        SearchRequest(name=name, paths=paths, texts=("x",), flags=flags),
         SearchContext(
             dispatch=_file, run_native=run, files=None, cwd="/", utf8=False
         ),
     )
-    assert [pair async for pair in interleaved(stream, io)] == [
+    pairs = [pair async for pair in interleaved(stream, io)]
+    assert pairs[:8] == [
         pair
         for target in ("/m1/a", "/m2/b")
         for pair in (
@@ -124,6 +140,10 @@ async def test_what_a_run_says_goes_out_among_its_output():
             (Channel.STDERR, f"grep: {target}/4: gone\n".encode()),
         )
     ]
+    # The runs' footers go out as one that totals them.
+    footers = [data for _, data in pairs[8:]]
+    assert len(footers) == (kind is not None)
+    assert all(total in footer for footer in footers)
 
 
 @pytest.mark.asyncio

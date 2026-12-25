@@ -1643,6 +1643,9 @@ async function* searchAll(
     }
     if (implicit && searched === 0 && holdsFiles !== undefined) implicit = !(await holdsFiles())
     before = selected
+    // The totals come after all there is to say.
+    say()
+    if (implicit && searched === 0 && !f.noMessages) io.addStderr(formatRecords([NOTHING_SEARCHED]))
     const total = (performance.now() - started) / 1000
     if (records) yield formatOutput(pat, { kind: 'summary', totals: totalsConfig(totals), total })
     else if (f.stats === true) {
@@ -1667,11 +1670,8 @@ async function* searchAll(
     let code = exitCodeFor(cut ? before : selected, failed, f.quiet)
     let limitCode = exitCodeFor(selected, failed, f.quiet)
     say()
-    if (implicit && searched === 0) {
-      // An error whatever --no-messages says, which only silences it.
-      if (!f.noMessages) io.addStderr(formatRecords([NOTHING_SEARCHED]))
-      code = limitCode = 2
-    }
+    // An error whatever --no-messages says, which only silences it.
+    if (implicit && searched === 0) code = limitCode = 2
     io.searchedFiles = searched > 0 || holdsFiles !== undefined
     io.exitCode = code
     io.limitExitCode = limitCode

@@ -162,11 +162,13 @@ describe('IOResult.merge', () => {
     const io = new IOResult({ stderr: source() })
     await io.appendStderr(encoder.encode('two\n'))
     expect(decode(io.stderr)).toBe('one\ntwo\n')
-    // A reader that keeps errors among the output takes it as it comes.
-    io.stderrPieces = []
-    await io.appendStderr(encoder.encode('three\n'))
-    expect(io.stderrPieces.map(decode)).toEqual(['three\n'])
-    expect(decode(io.stderr)).toBe('one\ntwo\n')
+    // A reader that keeps errors among the output takes the new one as it
+    // comes, and sends what is on stderr ahead of it.
+    const read = new IOResult({ stderr: source() })
+    read.stderrPieces = []
+    await read.appendStderr(encoder.encode('two\n'))
+    expect(read.stderrPieces.map(decode)).toEqual(['two\n'])
+    expect(decode(read.stderr)).toBe('one\n')
   })
 
   it('takes exit_code from the right side by default', async () => {

@@ -1174,10 +1174,10 @@
       "targets": [
         "ram-nested"
       ],
-      "command": "mkdir -p /data/rgn /data/inner/rgn && printf 'rgnest a\\n' > /data/rgn/a.txt && printf 'rgnest b\\n' > /data/inner/rgn/b.txt && rg --stats rgnest /data | grep -v -e seconds -e searched; rg --json rgnest /data | grep -c '\"type\":\"summary\"'; rg --stats rgnest /data/rgn /data/inner/rgn | grep -v seconds; rm -rf /data/rgn /data/inner/rgn",
+      "command": "mkdir -p /data/rgn /data/inner/rgn && printf 'rgnest a\\n' > /data/rgn/a.txt && printf 'rgnest b\\n' > /data/inner/rgn/b.txt && rg --stats rgnest /data | grep -v -e seconds -e searched; rg --json rgnest /data | grep -c '\"type\":\"summary\"'; rg --stats rgnest /data/rgn /data/inner/rgn | grep -v seconds; mkdir /data/rgn/z; printf '[z\\n' > /data/rgn/z/.ignore; rg --stats zzz /data/rgn /data/inner/rgn 2>&1 | grep 'rg:\\|matches'; rm -rf /data/rgn /data/inner/rgn",
       "expect": {
         "exit": 0,
-        "stdout": "/data/rgn/a.txt:rgnest a\n/data/inner/rgn/b.txt:rgnest b\n\n2 matches\n2 matched lines\n2 files contained matches\n56 bytes printed\n1\n/data/rgn/a.txt:rgnest a\n/data/inner/rgn/b.txt:rgnest b\n\n2 matches\n2 matched lines\n2 files contained matches\n2 files searched\n56 bytes printed\n18 bytes searched\n",
+        "stdout": "/data/rgn/a.txt:rgnest a\n/data/inner/rgn/b.txt:rgnest b\n\n2 matches\n2 matched lines\n2 files contained matches\n56 bytes printed\n1\n/data/rgn/a.txt:rgnest a\n/data/inner/rgn/b.txt:rgnest b\n\n2 matches\n2 matched lines\n2 files contained matches\n2 files searched\n56 bytes printed\n18 bytes searched\nrg: /data/rgn/z/.ignore: line 1: error parsing glob '[z': unclosed character class; missing ']'\n0 matches\n0 files contained matches\n",
         "stderr": ""
       }
     },

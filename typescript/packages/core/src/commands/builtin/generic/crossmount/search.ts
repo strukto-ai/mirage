@@ -156,25 +156,43 @@ function operandStats(
 /**
  * One run's output. Each message of the run is said ahead of the output that
  * follows it. `noted` is the diagnostics every run repeats as it starts, which
- * the search says once itself, and `say` says a message of the search's.
- * Mirrors Python's `_in_place`.
+ * the search says once itself, and `say` says a message of the search's. `cut`
+ * cuts the footer off the whole output, held until the run has ended. Mirrors
+ * Python's `_in_place`.
  */
 async function* inPlace(
   output: AsyncGenerator<Uint8Array>,
   run: IOResult,
   noted: Uint8Array,
   say: (message: Uint8Array) => void,
+  cut?: (data: Uint8Array) => Uint8Array,
 ): AsyncGenerator<Uint8Array> {
+  const held: [Channel, Uint8Array][] = []
+  let at = 0
   const hear = (message: Uint8Array): void => {
     say(startsWith(message, noted) ? message.subarray(noted.length) : message)
     noted = new Uint8Array()
   }
   try {
     for await (const [channel, data] of interleaved(output, run)) {
-      if (channel === Channel.STDERR) hear(data)
+      if (cut !== undefined) held.push([channel, data])
+      else if (channel === Channel.STDERR) hear(data)
       else yield data
     }
+    if (cut !== undefined) {
+      const printed = held.filter(([channel]) => channel === Channel.STDOUT)
+      let left = cut(concat(printed.map(([, data]) => data))).byteLength
+      for (const [channel, data] of held) {
+        at += 1
+        if (channel === Channel.STDERR) hear(data)
+        else if (left > 0) {
+          yield data.subarray(0, left)
+          left -= data.byteLength
+        }
+      }
+    }
   } finally {
+    for (const [channel, data] of held.slice(at)) if (channel === Channel.STDERR) hear(data)
     if (run.stderr !== null) hear(await materialize(run.stderr))
   }
 }
@@ -596,19 +614,15 @@ export async function runSearch(
         // A match in a binary file opens no group, and grep prints the
         // separator after it. A user command does not say.
         const groups = run instanceof GrepResult ? run : null
+        const output = operandOutput(name, scope.path, out, run, signal)
+        const walked = scope.stat?.type === FileType.DIRECTORY
+        const pieces = footed
+          ? chunks(
+              inPlace(output, run, noted, say, (data) => cutFooter(data, rg, walked, totals)),
+              signal,
+            )
+          : inPlace(output, run, noted, say)
         try {
-          let pieces: AsyncIterable<Uint8Array> = inPlace(
-            operandOutput(name, scope.path, out, run, signal),
-            run,
-            noted,
-            say,
-          )
-          if (footed) {
-            const parts: Uint8Array[] = []
-            for await (const piece of pieces) parts.push(piece)
-            const walked = scope.stat?.type === FileType.DIRECTORY
-            pieces = chunks(cutFooter(concat(parts), rg, walked, totals), signal)
-          }
           let first = true
           for await (const data of pieces) {
             if (data.byteLength === 0) continue
