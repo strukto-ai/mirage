@@ -433,6 +433,34 @@ async def test_a_cancel_waits_for_what_a_commit_has_taken():
     assert landed == [b"taken\n"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unsized", [FileNotFoundError(), RuntimeError()])
+async def test_a_descriptor_stays_put_when_its_store_has_no_size(unsized):
+    # A long write that fails, and the look at where it stopped does too:
+    # the write's own error is told, and a later one goes on from where it
+    # began, not over the start of the file.
+    file = FileDescription(PathSpec.from_str_path("/data/f"), offset=4)
+    cut = RuntimeError("cut off")
+    failed = asyncio.Event()
+
+    async def dispatch(op: str, scope: PathSpec, **kwargs):
+        if op == "append":
+            async for _ in kwargs["data"]:
+                failed.set()
+                raise cut
+        if op == "stat" and failed.is_set():
+            raise unsized
+        return FileStat(name="f", size=4, type=FileType.FILE), None
+
+    files = FileWriters(dispatch, SessionState(session_id="t"))
+    await files.write(file, b"one\n")
+    await failed.wait()
+    await files.write(file, b"two\n")
+    await files.finish()
+    assert files.failure == (file, cut)
+    assert file.offset == 4
+
+
 # Mirage's own words, for a mount that is full: what a redirect onto the
 # file says. The descriptor stays where the store stopped, so what fits
 # still lands.

@@ -1792,9 +1792,9 @@ JOB_STREAMS = [
         0,
     ),
     (
-        "v=$( ( ( exec 2> /dev/null; sleep .1; touch done ) 2>&1 > "
-        "/dev/null & ) ); ls",
-        "",
+        "v=$( ( ( exec 2> /dev/null; until [ -e go ]; do sleep .01; done "
+        ') 2>&1 > /dev/null & ) ); echo "[$v]"; touch go',
+        "[]\n",
         "",
         0,
     ),
@@ -1806,7 +1806,8 @@ JOB_STREAMS = [
         0,
     ),
     (
-        'x=$( ( sleep .1; echo j >&3 ) 3>&1 > /dev/null & echo r ); echo "$x"',
+        "x=$( ( until [ -e go ]; do sleep .01; done; echo j >&3 ) 3>&1 > "
+        '/dev/null & echo r; touch go ); echo "$x"',
         "r\nj\n",
         "",
         0,

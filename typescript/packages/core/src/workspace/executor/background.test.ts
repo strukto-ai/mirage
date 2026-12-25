@@ -1219,14 +1219,24 @@ describe('a job writes and holds the streams it was given', () => {
       '',
       0,
     ],
-    ['v=$( ( ( exec 2> /dev/null; sleep .1; touch done ) 2>&1 > /dev/null & ) ); ls', '', '', 0],
+    [
+      'v=$( ( ( exec 2> /dev/null; until [ -e go ]; do sleep .01; done ) 2>&1 > /dev/null & ) ); echo "[$v]"; touch go',
+      '[]\n',
+      '',
+      0,
+    ],
     [
       '( ( until [ -e go ]; do sleep .01; done; echo j >&3; sleep .1; echo k >&3 ) 3>&1 > /dev/null & touch go ) | cat; echo end',
       'j\nk\nend\n',
       '',
       0,
     ],
-    ['x=$( ( sleep .1; echo j >&3 ) 3>&1 > /dev/null & echo r ); echo "$x"', 'r\nj\n', '', 0],
+    [
+      'x=$( ( until [ -e go ]; do sleep .01; done; echo j >&3 ) 3>&1 > /dev/null & echo r; touch go ); echo "$x"',
+      'r\nj\n',
+      '',
+      0,
+    ],
   ])(
     '%s',
     async (line, stdout, stderr, status) => {

@@ -291,7 +291,7 @@ async def _first_write(
                 dispatch, session, file.where, data
             )
         except BaseException:
-            file.offset = await _size_of(dispatch, file.where) or 0
+            file.offset = await _end_of(dispatch, file.where, 0)
             raise
         return True
 
@@ -603,10 +603,11 @@ class FileWriters:
                 report=window,
             )
         except BaseException:
+            start = offset or 0
             self._landed[id(file)] = (
-                (await _size_of(self.dispatch, file.where) or 0)
+                await _end_of(self.dispatch, file.where, start)
                 if window is None
-                else (offset or 0) + (window.bytes or 0)
+                else start + (window.bytes or 0)
             )
             raise
         finally:
@@ -646,6 +647,23 @@ class FileWriters:
         self._broken.add(key)
         if self.failure is None:
             self.failure = self._files[key], exc
+
+
+async def _end_of(dispatch: DispatchFn, scope: PathSpec, start: int) -> int:
+    """Where a file ends after a write into it failed: where the write
+    began when its store cannot say.
+
+    Args:
+        dispatch (DispatchFn): operation dispatcher.
+        scope (PathSpec): the file.
+        start (int): where the write began.
+    """
+    try:
+        size = await _size_of(dispatch, scope)
+    except Exception as exc:
+        logger.debug("no size after a failed write: %s", exc)
+        return start
+    return start if size is None else size
 
 
 async def _size_of(dispatch: DispatchFn, scope: PathSpec) -> int | None:

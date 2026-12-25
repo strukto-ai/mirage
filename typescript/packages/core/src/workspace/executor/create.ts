@@ -237,7 +237,7 @@ async function firstWrite(
     try {
       file.offset = await createCounted(dispatch, session, file.where, data)
     } catch (err) {
-      file.offset = (await sizeOf(dispatch, file.where)) ?? 0
+      file.offset = await endOf(dispatch, file.where, 0)
       throw err
     }
     return true
@@ -502,11 +502,12 @@ export class FileWriters implements OpenFiles {
         window = new OpReport()
         await this.dispatch('pwrite', file.where, [data, offset], {}, window)
       } catch (error) {
+        const start = offset ?? 0
         this.landed.set(
           file,
           window === null
-            ? ((await sizeOf(this.dispatch, file.where)) ?? 0)
-            : (offset ?? 0) + (window.bytes ?? 0),
+            ? await endOf(this.dispatch, file.where, start)
+            : start + (window.bytes ?? 0),
         )
         throw error
       }
@@ -547,6 +548,19 @@ export class FileWriters implements OpenFiles {
       throw error
     this.broken.add(file)
     this.failure ??= [file, error]
+  }
+}
+
+/**
+ * Where a file ends after a write into it failed: `start`, where the write
+ * began, when its store cannot say. Mirrors Python's _end_of.
+ */
+async function endOf(dispatch: DispatchFn, scope: PathSpec, start: number): Promise<number> {
+  try {
+    return (await sizeOf(dispatch, scope)) ?? start
+  } catch (err) {
+    logger.debug?.(`no size after a failed write: ${String(err)}`)
+    return start
   }
 }
 

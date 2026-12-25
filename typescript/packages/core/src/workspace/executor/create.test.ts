@@ -20,6 +20,7 @@ import { closeQuietly, OutputStream } from '../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../io/types.ts'
 import { FileDescription } from '../../shell/descriptors.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
+import { enoent } from '../../errors/fs.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SessionState } from '../session/session.ts'
@@ -416,6 +417,38 @@ it('waits for a commit under way as it keeps what was written', async () => {
   expect(await kept).toEqual(['taken\n'])
   await held
 })
+
+it.each([enoent('/data/f'), new Error('no answer')])(
+  'leaves a descriptor where it was when its store has no size: %s',
+  async (unsized) => {
+    // A long write that fails, and the look at where it stopped does too: the
+    // write's own error is told, and a later one goes on from where it began,
+    // not over the start of the file.
+    const file = new FileDescription(SCOPE)
+    file.offset = 4
+    const cut = new Error('cut off')
+    let fail = (): void => undefined
+    let over = false
+    const failed = new Promise<void>((resolve) => (fail = resolve))
+    const dispatch: DispatchFn = async (op, _path, args) => {
+      if (op === 'append') {
+        await (args as [AsyncIterable<Uint8Array>])[0][Symbol.asyncIterator]().next()
+        over = true
+        fail()
+        throw cut
+      }
+      if (op === 'stat' && over) throw unsized
+      return [new FileStat({ name: 'f', size: 4, type: FileType.FILE }), new IOResult()]
+    }
+    const files = new FileWriters(dispatch, new SessionState({ sessionId: 't' }))
+    await files.write(file, new TextEncoder().encode('one\n'))
+    await failed
+    await files.write(file, new TextEncoder().encode('two\n'))
+    await files.finish()
+    expect(files.failure).toEqual([file, cut])
+    expect(file.offset).toBe(4)
+  },
+)
 
 // Mirage's own words, for a mount that is full: what a redirect onto the file
 // says. The descriptor stays where the store stopped, so what fits still lands.
