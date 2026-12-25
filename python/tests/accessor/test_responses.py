@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import json
 from contextlib import nullcontext
 from typing import Any
 
@@ -204,6 +205,22 @@ async def test_a_listed_body_takes_the_place_of_those_a_read_has_had():
 
 
 @pytest.mark.asyncio
+async def test_a_body_a_read_has_had_goes_first_when_memory_runs_low():
+    bodies, stored = ListingBodies(), [0]
+
+    async def reads() -> None:
+        keep = bodies.collector()
+        keep("a", bytes(1000))
+        keep("b", bytes(1000))
+        assert bodies.find("b") == bytes(1000)
+        stored[0] = 4000
+        assert (bodies.has("a"), bodies.has("b")) == (True, False)
+
+    async with command_scope():
+        await run_with_memory(MemoryBudget(8000, lambda: stored[0]), reads())
+
+
+@pytest.mark.asyncio
 async def test_listed_bodies_expire_from_arrival_not_from_last_hit(
     monkeypatch,
 ):
@@ -257,9 +274,10 @@ async def test_a_command_asks_its_service_each_question_once():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["1" * 1000, '"' + "漢" * 332 + '"'])
 @pytest.mark.parametrize("limit,kept", [(1 << 20, 10), (8000, 2), (0, 0)])
 async def test_a_commands_answers_fit_a_share_of_what_memory_is_left(
-    limit, kept
+    limit, kept, answer
 ):
     asked: list[int] = []
 
@@ -268,15 +286,42 @@ async def test_a_commands_answers_fit_a_share_of_what_memory_is_left(
 
             async def send(read: str) -> str:
                 asked.append(number)
-                return "1" * 1000
+                return answer
 
-            await answers.ask([number], send)
+            assert await answers.ask([number], send) == json.loads(answer)
 
     async with command_scope():
         await run_with_memory(
             MemoryBudget(limit, lambda: 0), asks(_governed(CommandAnswers()))
         )
     assert len(asked) == 20 - kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("then", ["b", "too large"])
+async def test_old_answers_go_when_memory_runs_low(then):
+    asked: list[str] = []
+    answers, stored = _governed(CommandAnswers()), [0]
+
+    async def ask(name: str) -> None:
+        async def send(read: str) -> str:
+            asked.append(name)
+            return "1" * (1001 if name == "too large" else 1000)
+
+        await answers.ask([name], send)
+
+    async def asks() -> None:
+        await ask("a")
+        await ask("b")
+        stored[0] = 4000
+        await ask(then)
+        stored[0] = 0
+        await ask("b")
+        await ask("a")
+
+    async with command_scope():
+        await run_with_memory(MemoryBudget(8000, lambda: stored[0]), asks())
+    assert [name for name in asked if name != "too large"] == ["a", "b", "a"]
 
 
 @pytest.mark.asyncio

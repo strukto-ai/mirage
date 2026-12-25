@@ -189,6 +189,22 @@ describe('ListingBodies', () => {
     })
   })
 
+  it('lets a body a read has had go first when memory runs low', async () => {
+    const bodies = new ListingBodies()
+    let stored = 0
+    await commandScope(() =>
+      runWithMemory(new MemoryBudget(8000, () => stored), () => {
+        const keep = bodies.collector()
+        keep('a', new Uint8Array(1000))
+        keep('b', new Uint8Array(1000))
+        expect(bodies.find('b')?.byteLength).toBe(1000)
+        stored = 4000
+        expect([bodies.has('a'), bodies.has('b')]).toEqual([true, false])
+        return Promise.resolve()
+      }),
+    )
+  })
+
   it('expires listed bodies from arrival, independent of hits', async () => {
     vi.useFakeTimers({ now: 0 })
     const bodies = new ListingBodies()
@@ -232,20 +248,46 @@ describe('CommandAnswers', () => {
     [8000, 2],
     [0, 0],
   ])('keeps a share of the memory left: of %d bytes, %d answers', async (limit, kept) => {
-    const asked: number[] = []
+    for (const answer of ['1'.repeat(1000), `"${'漢'.repeat(332)}"`]) {
+      const asked: number[] = []
+      const answers = governed()
+      const numbers = [...Array(10).keys()]
+      await commandScope(() =>
+        runWithMemory(new MemoryBudget(limit, () => 0), async () => {
+          for (const number of [...numbers, ...numbers.reverse()]) {
+            const got = await answers.ask([number], () => {
+              asked.push(number)
+              return Promise.resolve(answer)
+            })
+            expect(got).toBe(JSON.parse(answer))
+          }
+        }),
+      )
+      expect(asked).toHaveLength(20 - kept)
+    }
+  })
+
+  it.each(['b', 'too large'])('lets old answers go when memory runs low: %s', async (then) => {
+    const asked: string[] = []
     const answers = governed()
-    const numbers = [...Array(10).keys()]
+    let stored = 0
+    const ask = (name: string): Promise<unknown> =>
+      answers.ask([name], () => {
+        asked.push(name)
+        return Promise.resolve('1'.repeat(name === 'too large' ? 1001 : 1000))
+      })
     await commandScope(() =>
-      runWithMemory(new MemoryBudget(limit, () => 0), async () => {
-        for (const number of [...numbers, ...numbers.reverse()]) {
-          await answers.ask([number], () => {
-            asked.push(number)
-            return Promise.resolve('1'.repeat(1000))
-          })
-        }
+      runWithMemory(new MemoryBudget(8000, () => stored), async () => {
+        await ask('a')
+        await ask('b')
+        stored = 4000
+        await ask(then)
+        stored = 0
+        await ask('b')
+        await ask('a')
       }),
     )
-    expect(asked).toHaveLength(20 - kept)
+    expect(asked.filter((name) => name !== 'too large')).toEqual(['a', 'b', 'a'])
   })
 
   it('asks its service each question once for a command', async () => {
