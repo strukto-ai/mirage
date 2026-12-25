@@ -111,36 +111,60 @@ describe('the fallback frame stack', () => {
   })
 })
 
+// The bundler-shim shape: right constructor name, single slot. A
+// constructor-identity check would trust it and disarm every
+// fallback hardening; the behavioral probe must not.
+class SlotShim<T> {
+  private store: T | undefined
+
+  run<R>(s: T, fn: () => R | Promise<R>): R | Promise<R> {
+    const prev = this.store
+    this.store = s
+    const result = fn()
+    if (result instanceof Promise) {
+      return result.finally(() => {
+        this.store = prev
+      })
+    }
+    this.store = prev
+    return result
+  }
+
+  getStore(): T | undefined {
+    return this.store
+  }
+}
+
+/** The process as a host that is not node shows it, or none. */
+const NO_NODE = Object.create(process, { versions: { value: {} } }) as NodeJS.Process
+
 describe('the isolation probe', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.resetModules()
   })
 
+  it("takes node's own where the one on globalThis does not isolate", async () => {
+    vi.stubGlobal('AsyncLocalStorage', SlotShim)
+    vi.resetModules()
+    const fresh = await import('./async_context.ts')
+    expect(fresh.asyncContextIsolatesTasks).toBe(true)
+    const storage = fresh.createAsyncContext<string>()
+    let release = (): void => undefined
+    const held = storage.run(
+      'held',
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    expect(storage.getStore()).toBeUndefined()
+    release()
+    await held
+  })
+
   it('refuses a non-isolating AsyncLocalStorage polyfill on globalThis', async () => {
-    // The bundler-shim shape: right constructor name, single slot. A
-    // constructor-identity check would trust it and disarm every
-    // fallback hardening; the behavioral probe must not.
-    class SlotShim<T> {
-      private store: T | undefined
-
-      run<R>(s: T, fn: () => R | Promise<R>): R | Promise<R> {
-        const prev = this.store
-        this.store = s
-        const result = fn()
-        if (result instanceof Promise) {
-          return result.finally(() => {
-            this.store = prev
-          })
-        }
-        this.store = prev
-        return result
-      }
-
-      getStore(): T | undefined {
-        return this.store
-      }
-    }
+    vi.stubGlobal('process', NO_NODE)
     vi.stubGlobal('AsyncLocalStorage', SlotShim)
     vi.resetModules()
     const fresh = await import('./async_context.ts')
@@ -158,6 +182,7 @@ describe('the isolation probe', () => {
         throw new Error('not implemented')
       }
     }
+    vi.stubGlobal('process', NO_NODE)
     vi.stubGlobal('AsyncLocalStorage', ThrowingShim)
     vi.resetModules()
     const fresh = await import('./async_context.ts')

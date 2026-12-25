@@ -126,24 +126,6 @@ class IsolatedStorage<T> implements AsyncStorage<T> {
   }
 }
 
-async function resolveCtor(): Promise<ALSCtor | null> {
-  const g = globalThis as unknown as {
-    AsyncLocalStorage?: ALSCtor
-    process?: { versions?: { node?: string } }
-  }
-  if (g.AsyncLocalStorage !== undefined) return g.AsyncLocalStorage
-  if (g.process?.versions?.node !== undefined) {
-    try {
-      const modName = 'node:async_hooks'
-      const mod = (await import(/* @vite-ignore */ modName)) as { AsyncLocalStorage: ALSCtor }
-      return mod.AsyncLocalStorage
-    } catch {
-      return null
-    }
-  }
-  return null
-}
-
 /**
  * Whether `ctor` actually isolates overlapping tasks.
  *
@@ -173,7 +155,30 @@ async function isolates(ctor: ALSCtor): Promise<boolean> {
   }
 }
 
-const resolved = await resolveCtor()
+/**
+ * The host's `AsyncLocalStorage` that isolates tasks, null where there is
+ * none: the global one, or node's own, which a shim on `globalThis` that does
+ * not isolate must not hide.
+ */
+async function isolatingCtor(): Promise<ALSCtor | null> {
+  const g = globalThis as unknown as {
+    AsyncLocalStorage?: ALSCtor
+    process?: { versions?: { node?: string } }
+  }
+  if (g.AsyncLocalStorage !== undefined && (await isolates(g.AsyncLocalStorage))) {
+    return g.AsyncLocalStorage
+  }
+  if (g.process?.versions?.node === undefined) return null
+  try {
+    const modName = 'node:async_hooks'
+    const mod = (await import(/* @vite-ignore */ modName)) as { AsyncLocalStorage: ALSCtor }
+    return (await isolates(mod.AsyncLocalStorage)) ? mod.AsyncLocalStorage : null
+  } catch {
+    return null
+  }
+}
+
+const verifiedCtor: ALSCtor | null = await isolatingCtor()
 
 /**
  * Whether the storage isolates concurrent tasks, verified behaviorally
@@ -184,9 +189,7 @@ const resolved = await resolveCtor()
  * one frame stack whose top a concurrent task can shadow, so a caller
  * that binds a store for concurrent work has to know which it got.
  */
-export const asyncContextIsolatesTasks: boolean = resolved !== null && (await isolates(resolved))
-
-const verifiedCtor: ALSCtor | null = asyncContextIsolatesTasks ? resolved : null
+export const asyncContextIsolatesTasks: boolean = verifiedCtor !== null
 
 const unbound: ContextCall | null = verifiedCtor?.snapshot?.() ?? null
 
