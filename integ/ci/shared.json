@@ -64,6 +64,7 @@
     "unix/zcat/",
     "unix/zgrep/",
     "unix/grep/basic.json",
+    "unix/grep/binary.json",
     "unix/grep/s.json",
     "unix/grep/r.json",
     "unix/grep/filters.json",

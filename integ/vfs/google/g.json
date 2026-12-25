@@ -573,6 +573,19 @@
         "stdout": "samename.txt\nsamename__ID.txt\nold\nsamename.txt\nsamename__ID.txt\nnew\n2\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "gdrive_cat_dir_is_gnu",
+      "seq": 930034,
+      "targets": [
+        "gdrive"
+      ],
+      "command": "ls /data > /dev/null && cat /data/sub",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: /data/sub: Is a directory\n"
+      }
     }
   ]
 }

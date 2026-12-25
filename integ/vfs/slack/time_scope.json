@@ -1,0 +1,290 @@
+{
+  "cases": [
+    {
+      "id": "slack_scope_lists_only_selected_days",
+      "seq": 880000,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "ls '/slack/channels/general__C1'",
+      "expect": {
+        "exit": 0,
+        "stdout": "2026-06-01\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_glob_cannot_widen",
+      "seq": 880001,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "ls -d '/slack/channels/general__C1'/2026-* | wc -l",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_boundary_messages",
+      "seq": 880002,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "cat '/slack/channels/general__C1/2026-06-01/chat.jsonl' | jq -r .text",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_start\nscope_last\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_find",
+      "seq": 880003,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "find '/slack/channels/general__C1' -name chat.jsonl",
+      "expect": {
+        "exit": 0,
+        "stdout": "/slack/channels/general__C1/2026-06-01/chat.jsonl\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_before_day_absent",
+      "seq": 880004,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "ls '/slack/channels/general__C1/2026-05-31' >/dev/null 2>&1; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_before_read_absent",
+      "seq": 880005,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "cat '/slack/channels/general__C1/2026-05-31/chat.jsonl' >/dev/null 2>&1; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_before_stat_absent",
+      "seq": 880006,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "test -e '/slack/channels/general__C1/2026-05-31/chat.jsonl'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_end_day_absent",
+      "seq": 880007,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "ls '/slack/channels/general__C1/2026-06-02' >/dev/null 2>&1; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_end_read_absent",
+      "seq": 880008,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "cat '/slack/channels/general__C1/2026-06-02/chat.jsonl' >/dev/null 2>&1; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_end_stat_absent",
+      "seq": 880009,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "test -e '/slack/channels/general__C1/2026-06-02/chat.jsonl'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_attachments_follow_messages",
+      "seq": 880010,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "ls '/slack/channels/general__C1/2026-06-01/files'",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_last__FT2.txt\nscope_start__FT1.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_attachment_read",
+      "seq": 880011,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "cat '/slack/channels/general__C1/2026-06-01/files/scope_start__FT1.txt'",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_excluded_attachment_read",
+      "seq": 880012,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "cat '/slack/channels/general__C1/2026-06-01/files/scope_before__FT0.txt' >/dev/null 2>&1; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_excluded_attachment_stat",
+      "seq": 880013,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "test -e '/slack/channels/general__C1/2026-06-01/files/scope_before__FT0.txt'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_search_cannot_escape",
+      "seq": 880014,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "rg -w scope_before '/slack/channels/general__C1'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_warm_other_mount",
+      "seq": 880015,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "cat '/full/channels/general__C1/2026-06-01/chat.jsonl' >/dev/null; cat '/slack/channels/general__C1/2026-06-01/chat.jsonl' | jq -r .text",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_start\nscope_last\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_start_only",
+      "seq": 880016,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "cat '/since/channels/general__C1/2026-06-02/chat.jsonl' | jq -r .text",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_end\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_end_only",
+      "seq": 880017,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "cat '/until/channels/general__C1/2026-06-01/chat.jsonl' | jq -r .text",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_before\nscope_start\nscope_last\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_size_matches_render",
+      "seq": 880018,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "n=$(cat '/slack/channels/general__C1/2026-06-01/chat.jsonl' | wc -c); s=$(stat -c %s '/slack/channels/general__C1/2026-06-01/chat.jsonl'); test \"$n\" = \"$s\"; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_context_still_visible",
+      "seq": 880019,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "test -d '/slack/channels/general__C1'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_millisecond_api_bounds",
+      "seq": 880100,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "cat '/millis/channels/general__C1/2026-06-01/chat.jsonl' | jq -r .text",
+      "expect": {
+        "exit": 0,
+        "stdout": "scope_last\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_scope_grep_cannot_escape",
+      "seq": 880020,
+      "targets": [
+        "slack-time-scope"
+      ],
+      "command": "grep -rlw scope_before '/slack/channels/general__C1'; echo $?; grep -rlw scope_start '/slack/channels/general__C1'; grep -w scope_start '/slack/channels/general__C1'; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n/slack/channels/general__C1/2026-06-01/chat.jsonl\n/slack/channels/general__C1/2026-06-01/files/scope_start__FT1.txt\n2\n",
+        "stderr": "grep: /slack/channels/general__C1: Is a directory\n"
+      }
+    }
+  ]
+}

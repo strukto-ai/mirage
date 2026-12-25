@@ -869,6 +869,7 @@ def selftest_shared_suite(typescript: bool = False) -> None:
                         "unix/awk/getline.json",
                         "unix/awk/bytes.json",
                         "unix/grep/basic.json",
+                        "unix/grep/binary.json",
                         "unix/grep/s.json",
                         "unix/grep/r.json",
                         "unix/grep/filters.json",
