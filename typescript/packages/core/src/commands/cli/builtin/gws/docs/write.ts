@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { docsBase } from '../../../../../core/google/client.ts'
+import { fillPath, preview } from '../api.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { appendText } from '../../../../../core/gdocs/write.ts'
 import type { GoogleApiAccessor } from '../../../../../accessor/google_api.ts'
@@ -27,11 +29,22 @@ export async function write(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
+  if (fl.asBool('dry_run')) {
+    const [path] = fillPath(
+      '/documents/{document}:batchUpdate',
+      { document: fl.asStr('document', '') },
+      true,
+    )
+    return preview('POST', docsBase(accessor.tokenManager) + path, {
+      requests: [
+        { insertText: { endOfSegmentLocation: { segmentId: '' }, text: fl.asStr('text', '') } },
+      ],
+    })
+  }
   const result = await appendText(
     accessor.tokenManager,
     fl.asStr('document', ''),
     fl.asStr('text', ''),
-    fl.asStr('tab') ?? undefined,
   )
   return [compactJsonBytes(result), new IOResult()]
 }

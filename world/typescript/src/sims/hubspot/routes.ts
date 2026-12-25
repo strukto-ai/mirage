@@ -553,7 +553,16 @@ export function hubspotRoutes(): Route[] {
     route(
       'GET',
       '/crm/v3/owners',
-      guarded((ctx) => paged(settings(ctx, 'owners'))),
+      guarded((ctx) => {
+        const owners = settings<{ id: string }>(ctx, 'owners')
+        const limit = Number(ctx.query.get('limit') ?? '100')
+        const after = Number(ctx.query.get('after') ?? '0')
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(after))
+          return invalid('Invalid owner page.')
+        const remaining = owners.filter((owner) => Number(owner.id) >= after)
+        const next = remaining[limit]
+        return paged(remaining.slice(0, limit), next ? { after: next.id } : null)
+      }),
     ),
     route(
       'GET',

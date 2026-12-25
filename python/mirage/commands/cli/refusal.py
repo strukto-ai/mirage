@@ -21,6 +21,7 @@ from mirage.commands.cli.commander import (
 )
 from mirage.commands.cli.constants import (
     CLAP_EXIT,
+    CLICK_EXIT,
     GIT_LONG_OPTIONS,
     GIT_SYNOPSES,
     GIT_USAGE_GAP,
@@ -29,19 +30,20 @@ from mirage.commands.cli.constants import (
     POPPLER_EXIT,
     USAGE_EXIT,
 )
-from mirage.commands.cli.types import GroupedCommand
+from mirage.commands.cli.types import GroupedCommand, OptionalCommandRoot
 from mirage.commands.spec.compile import (
     argument_dest,
     compile_spec,
+    expand_long,
     option_spellings,
     positional_name,
     positional_required,
 )
 from mirage.commands.spec.help import (
-    argparse_help,
     clap_unexpected_argument,
     operand_slot,
     option_metavar,
+    poppler_help,
     usage_line,
 )
 from mirage.commands.spec.parser import ParsedArgs, parse_command
@@ -61,6 +63,143 @@ LONG_PREFIX = "--"
 END_OF_OPTIONS = "--"
 NEGATION = "--no-"
 HELP_SWITCH = "-h"
+
+
+def click_parts(
+    name: str, spec: CommandSpec
+) -> tuple[str, list[tuple[str, str]], list[tuple[str, str]]]:
+    """Click usage and rows shared by help and man, as in hf 1.16.4.
+
+    Args:
+        name (str): installed program and subcommand path.
+        spec (CommandSpec): grammar including the help option.
+    """
+    compiled = compile_spec(spec)
+    usage = [name]
+    if compiled.options or spec.add_help:
+        usage.append("[OPTIONS]")
+    operands: list[tuple[str, str]] = []
+    for arg in spec.arguments:
+        if arg.names[0].startswith("-"):
+            continue
+        slot = positional_name(arg)
+        required = positional_required(arg)
+        if not required:
+            slot = f"[{slot}]"
+        if arg.nargs in ("+", "*", "REMAINDER"):
+            slot += "..."
+        usage.append(slot)
+        text = arg.help or ""
+        if required:
+            text = f"{text}  [required]".lstrip()
+        operands.append((slot, text))
+    if spec.subcommands:
+        optional = isinstance(spec, OptionalCommandRoot)
+        usage.extend(("[COMMAND]" if optional else "COMMAND", "[ARGS]..."))
+    options: list[tuple[str, str]] = []
+    for opt in compiled.options:
+        label = ", ".join(opt.names)
+        if opt.action not in ("store_true", "count"):
+            if opt.choices:
+                label += " [" + "|".join(opt.choices) + "]"
+            else:
+                label += " INTEGER" if opt.type == "int" else " TEXT"
+        text = opt.help or ""
+        if "--help" in opt.names:
+            text = "Show this message and exit."
+        if opt.default is not None:
+            text = f"{text}  [default: {opt.default}]".lstrip()
+        options.append((label, text))
+    if spec.add_help and "--help" not in compiled.dest:
+        options.append(("-h, --help", "Show this message and exit."))
+    return "Usage: " + " ".join(usage), operands, options
+
+
+def click_error(name: str, spec: CommandSpec, message: str) -> str:
+    """Click's usage and diagnostic for the invoked command."""
+    usage, _, _ = click_parts(name, spec)
+    return f"{usage}\nTry '{name} --help' for help.\n\nError: {message}\n"
+
+
+def click_unknown(
+    name: str, spec: CommandSpec, token: str, *, command: bool = False
+) -> str:
+    """Show hf's available commands or options from the installed tree.
+
+    Args:
+        name (str): installed command path.
+        spec (CommandSpec): grammar at that path.
+        token (str): unknown command or option spelling.
+        command (bool): whether the token was a subcommand.
+    """
+    usage, _, rows = click_parts(name, spec)
+    kind = "command" if command else "option"
+    if not command:
+        token = token.partition("=")[0]
+    lines = [
+        usage,
+        f"Try '{name} --help' for help.",
+        "",
+        f"Error: No such {kind} '{token}'.",
+    ]
+    if not command and spec.subcommands and " " not in name:
+        return "\n".join(lines) + "\n"
+    if spec.subcommands:
+        kind = "command"
+        rows = sorted(
+            (child.name, child.description or "") for child in spec.subcommands
+        )
+    if rows:
+        lines.extend(("", f"Available {kind}s for '{name}':"))
+        lines.extend(f"  {label.ljust(30)} {text}" for label, text in rows)
+        lines.extend(("", f"Run '{name} --help' for full details."))
+    if not command and token.startswith("--"):
+        normalized = token.replace("_", "-")
+        matches = sorted(
+            spelling
+            for opt in compile_spec(spec).options
+            if any(s.startswith(normalized) for s in opt.names)
+            for spelling in opt.names
+            if spelling.startswith("--")
+        )
+        if matches:
+            lines.extend(("", f"Did you mean: {', '.join(matches)}?"))
+    return "\n".join(lines) + "\n"
+
+
+def _click_leaf_refusal(
+    prog: str, spec: CommandSpec, parsed: ParsedCommand | ParsedArgs
+) -> str | None:
+    kind = next(iter(parsed.option_error_kinds), None)
+    if kind == "needs_value" and parsed.needs_value_options:
+        option = parsed.needs_value_options[0]
+        return f"Error: Option '{option}' requires an argument.\n"
+    if kind in ("invalid", "unexpected_value") and parsed.invalid_options:
+        token = parsed.invalid_options[0].partition("=")[0]
+        if not token.startswith("-"):
+            token = f"-{token}"
+        if kind == "unexpected_value":
+            return f"Error: Option '{token}' does not take a value.\n"
+        return click_unknown(prog, spec, token)
+    if kind == "int" and parsed.invalid_int_options:
+        option, raw = parsed.invalid_int_options[0]
+        return click_error(
+            prog,
+            spec,
+            f"Invalid value for '{option}': '{raw}' is not a valid integer.",
+        )
+    if kind == "value" and parsed.invalid_value_options:
+        dest, raw, _ = parsed.invalid_value_options[0]
+        for opt in compile_spec(spec).options:
+            if dest in opt.names:
+                labels = " / ".join(f"'{s}'" for s in opt.names)
+                choices = ", ".join(f"'{s}'" for s in opt.choices)
+                return click_error(
+                    prog,
+                    spec,
+                    f"Invalid value for {labels}: '{raw}' is not one of {choices}.",
+                )
+    return None
 
 
 def git_usage(path: str, spec: CommandSpec) -> str:
@@ -597,7 +736,11 @@ def clap_missing(
 
 
 def _seen_usage(
-    prog: str, spec: CommandSpec, argv: Sequence[str], word: str
+    prog: str,
+    spec: CommandSpec,
+    argv: Sequence[str],
+    word: str,
+    suggestion: str | None = None,
 ) -> str:
     """The usage line clap prints under an unknown argument: the leaf's
     own when nothing came before it, else one rebuilt from the options
@@ -608,6 +751,7 @@ def _seen_usage(
         spec (CommandSpec): the leaf's grammar.
         argv (Sequence[str]): the leaf's words, as typed.
         word (str): the unknown argument.
+        suggestion (str | None): the suggested option destination.
     """
     index = next(
         (
@@ -617,14 +761,13 @@ def _seen_usage(
         ),
         None,
     )
-    if index is None or index == 0:
+    before = parse_command(spec, list(argv[: index or 0]), "/")
+    used = list(before.typed_dests)
+    if suggestion:
+        used.append(suggestion)
+    if not used and not before.args:
         return clap_usage(prog, spec)
-    before = parse_command(spec, list(argv[:index]), "/")
-    if not before.typed_dests and not before.args:
-        return clap_usage(prog, spec)
-    return clap_usage(
-        prog, spec, before.typed_dests, operands=len(before.args)
-    )
+    return clap_usage(prog, spec, used, operands=len(before.args))
 
 
 def clap_missing_operands(
@@ -734,15 +877,22 @@ def clap_leaf_refusal(
                     )
                 )
             word = token if token.startswith("-") else f"-{token}"
-            tip = (
-                f"\n\n  tip: to pass '{word}' as a value, use '-- {word}'"
-                if compiled.positional or compiled.rest is not None
-                else ""
-            )
+            if word.startswith("--"):
+                word = word.split("=", 1)[0]
+            matches = expand_long(compiled, word)
+            suggestion = None
+            tip = ""
+            if len(matches) == 1 and matches[0] != word:
+                suggestion = compiled.dest[matches[0]]
+                tip = f"\n\n  tip: a similar argument exists: '{matches[0]}'"
+            elif compiled.positional or compiled.rest is not None:
+                tip = (
+                    f"\n\n  tip: to pass '{word}' as a value, use '-- {word}'"
+                )
             if api and not word.startswith("--"):
                 usage = clap_usage(prog, spec)
             else:
-                usage = _seen_usage(prog, spec, argv, word)
+                usage = _seen_usage(prog, spec, argv, word, suggestion)
             return encode_text(
                 f"{clap_unexpected_argument(word)}{tip}\n\n{usage}{footer}"
             )
@@ -854,13 +1004,20 @@ def leaf_refusal(
         The stderr, the exit code and the stdout, None when the refusal
         writes nothing there.
     """
+    if style is UsageStyle.CLICK:
+        click = _click_leaf_refusal(prog, spec, parsed)
+        return (
+            encode_text(click) if click else argparse_message,
+            CLICK_EXIT,
+            None,
+        )
     if style is UsageStyle.CLAP:
         if argparse_message.startswith(b"error:"):
             return argparse_message, CLAP_EXIT, None
         worded = clap_leaf_refusal(prog, spec, parsed, argv)
         return worded or argparse_message, CLAP_EXIT, None
     if style is UsageStyle.POPPLER:
-        return encode_text(argparse_help(prog, spec)), POPPLER_EXIT, None
+        return encode_text(poppler_help(prog, spec)), POPPLER_EXIT, None
     if style is UsageStyle.COMMANDER:
         return commander_leaf_refusal(argparse_message, parsed, spec)
     if style is not UsageStyle.GIT:

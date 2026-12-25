@@ -210,9 +210,9 @@ async function main(): Promise<void> {
 
     // VFS-specific commands
 
-    // gws gmail triage
-    console.log('=== gws gmail triage ===')
-    r = await ws.shell('gws gmail triage --query "is:unread" --max 3')
+    // gws gmail +triage
+    console.log('=== gws gmail +triage ===')
+    r = await ws.shell('gws gmail +triage --query "is:unread" --max 3')
     console.log(r.stdoutText.slice(0, 500))
 
     // ── glob expansion (exercises resolve_glob → readdir)
@@ -228,16 +228,16 @@ async function main(): Promise<void> {
     )
     for (const line of lines(r.stdoutText)) console.log(`  ${line.slice(0, 120)}`)
 
-    // gws gmail read (use message_id from filename)
+    // gws gmail +read (use message_id from filename)
     const msgId = (firstMsg.split('__').pop() ?? '').replace('.gmail.json', '')
-    console.log(`=== gws gmail read --id ${msgId} ===`)
-    r = await ws.shell(`gws gmail read --id ${shellQuote(msgId)}`)
+    console.log(`=== gws gmail +read --format json --id ${msgId} ===`)
+    r = await ws.shell(`gws gmail +read --format json --id ${shellQuote(msgId)}`)
     console.log(r.stdoutText.slice(0, 500))
 
-    // gws gmail send
-    console.log('=== gws gmail send ===')
+    // gws gmail +send
+    console.log('=== gws gmail +send ===')
     r = await ws.shell(
-      'gws gmail send --to "zechengzhang97@gmail.com" --subject "Test from MIRAGE TS" --body "Sent by gmail.ts example"',
+      'gws gmail +send --to "zechengzhang97@gmail.com" --subject "Test from MIRAGE TS" --body "Sent by gmail.ts example"',
     )
     const sendOut = r.stdoutText
     console.log(sendOut.slice(0, 200))
@@ -247,29 +247,29 @@ async function main(): Promise<void> {
       sentId = (JSON.parse(sendOut) as { id?: string }).id ?? ''
     }
 
-    // gws gmail reply
+    // gws gmail +reply
     if (sentId !== '') {
-      console.log('=== gws gmail reply ===')
+      console.log('=== gws gmail +reply ===')
       r = await ws.shell(
-        `gws gmail reply --message-id ${shellQuote(sentId)} --body "Reply from MIRAGE TS"`,
+        `gws gmail +reply --message-id ${shellQuote(sentId)} --body "Reply from MIRAGE TS"`,
       )
       console.log(r.stdoutText.slice(0, 200))
     }
 
-    // gws gmail reply-all
+    // gws gmail +reply-all
     if (sentId !== '') {
-      console.log('=== gws gmail reply-all ===')
+      console.log('=== gws gmail +reply-all ===')
       r = await ws.shell(
-        `gws gmail reply-all --message-id ${shellQuote(sentId)} --body "Reply-all from MIRAGE TS"`,
+        `gws gmail +reply-all --message-id ${shellQuote(sentId)} --body "Reply-all from MIRAGE TS"`,
       )
       console.log(r.stdoutText.slice(0, 200))
     }
 
-    // gws gmail forward
+    // gws gmail +forward
     if (sentId !== '') {
-      console.log('=== gws gmail forward ===')
+      console.log('=== gws gmail +forward ===')
       r = await ws.shell(
-        `gws gmail forward --message-id ${shellQuote(sentId)} --to "zechengzhang97@gmail.com"`,
+        `gws gmail +forward --message-id ${shellQuote(sentId)} --to "zechengzhang97@gmail.com"`,
       )
       console.log(r.stdoutText.slice(0, 200))
     }

@@ -30,7 +30,7 @@ import {
   gitUsage,
   leafRefusal,
 } from './refusal.js'
-import { argparseHelp } from '../spec/help.ts'
+import { popplerHelp } from '../spec/help.ts'
 import { CommandSpec, Argument, UsageStyle } from '../spec/types.js'
 import { optionError, parseFlags } from '../../workspace/executor/command/flags.ts'
 import type { ParsedCommand } from '../../workspace/executor/command/types.ts'
@@ -327,7 +327,7 @@ describe('refusal fallbacks', () => {
     })
     expect(
       leafRefusal(UsageStyle.POPPLER, ARGPARSE_MESSAGE, refused(), '', spec, 'pdftotext'),
-    ).toEqual([ENC.encode(argparseHelp('pdftotext', spec)), 99, null])
+    ).toEqual([ENC.encode(popplerHelp('pdftotext', spec)), 99, null])
   })
 
   it("words a directory refusal in the program's dialect", () => {

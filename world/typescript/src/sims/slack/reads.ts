@@ -37,6 +37,7 @@ import {
   argsOf,
   channelJson,
   fail,
+  fieldsOf,
   fileMeta,
   holderOf,
   messageJson,
@@ -47,6 +48,12 @@ import {
   userJson,
 } from './wire.ts'
 import type { UserRow } from './wire.ts'
+
+export function apiTest(ctx: Ctx): Reply {
+  const args = fieldsOf(ctx)
+  delete args.token
+  return { status: 200, body: { ok: true, args } }
+}
 
 // The user the token names, null when it names no one.
 export async function holderRow(ctx: Ctx): Promise<UserRow | null> {

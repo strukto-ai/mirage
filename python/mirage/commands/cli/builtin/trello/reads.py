@@ -18,8 +18,8 @@ from mirage.commands.cli.builtin.trello.scope import (
     require_card,
     require_list,
 )
-from mirage.commands.cli.operand import first_text
 from mirage.commands.config import Context
+from mirage.commands.errors import UsageError
 from mirage.core.render.json import json_bytes
 from mirage.core.trello.client import (
     get_board,
@@ -43,12 +43,20 @@ from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
 
 
+def _read_id(texts: list[str], label: str) -> str:
+    if len(texts) != 1 or not texts[0]:
+        raise UsageError(f"expected one {label}")
+    return texts[0]
+
+
 async def board_list(
     accessor: TrelloAccessor,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
+    if texts:
+        raise UsageError("expected no arguments")
     boards: list[dict[str, JsonValue]] = []
     for workspace in await filtered_workspaces(accessor):
         for board in await filtered_boards(accessor, workspace["id"]):
@@ -62,7 +70,7 @@ async def board_show(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    board_id = first_text(texts, "board id")
+    board_id = _read_id(texts, "board id")
     await require_board(accessor, board_id)
     board = await get_board(accessor, board_id)
     return json_bytes(normalize_board(board)), IOResult()
@@ -74,7 +82,7 @@ async def board_members(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    board_id = first_text(texts, "board id")
+    board_id = _read_id(texts, "board id")
     await require_board(accessor, board_id)
     members = await list_board_members(accessor, board_id)
     return json_bytes(
@@ -88,7 +96,7 @@ async def list_list(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    board_id = first_text(texts, "board id")
+    board_id = _read_id(texts, "board id")
     await require_board(accessor, board_id)
     lists = await list_board_lists(accessor, board_id)
     return json_bytes([normalize_list(lst) for lst in lists]), IOResult()
@@ -100,7 +108,7 @@ async def label_list(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    board_id = first_text(texts, "board id")
+    board_id = _read_id(texts, "board id")
     await require_board(accessor, board_id)
     labels = await list_board_labels(accessor, board_id)
     return json_bytes([normalize_label(label) for label in labels]), IOResult()
@@ -112,7 +120,7 @@ async def card_list(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    list_id = first_text(texts, "list id")
+    list_id = _read_id(texts, "list id")
     await require_list(accessor, list_id)
     cards = await list_list_cards(accessor, list_id)
     return json_bytes([normalize_card(card) for card in cards]), IOResult()
@@ -124,7 +132,7 @@ async def card_show(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    card_id = first_text(texts, "card id")
+    card_id = _read_id(texts, "card id")
     await require_card(accessor, card_id)
     card = await get_card(accessor, card_id)
     return json_bytes(normalize_card(card)), IOResult()
@@ -136,7 +144,7 @@ async def card_comments(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    card_id = first_text(texts, "card id")
+    card_id = _read_id(texts, "card id")
     await require_card(accessor, card_id)
     comments = await list_card_comments(accessor, card_id)
     return json_bytes(

@@ -26,13 +26,12 @@ This list is generated from Mirage's registered command tree.
 | `gws sheets spreadsheets values batchGet` | GET /spreadsheets/&#123;spreadsheetId&#125;/values:batchGet (Google sheets API passthrough) |
 | `gws sheets spreadsheets values batchUpdate` | POST /spreadsheets/&#123;spreadsheetId&#125;/values:batchUpdate (Google sheets API passthrough) |
 | `gws sheets spreadsheets values batchClear` | POST /spreadsheets/&#123;spreadsheetId&#125;/values:batchClear (Google sheets API passthrough) |
-| `gws sheets read` | Read a cell range. Aliases: `+read`. |
-| `gws sheets write` | Overwrite a range with 2D values |
-| `gws sheets append` | Append rows after a range. Aliases: `+append`. |
+| `gws sheets +read` | Read a cell range |
+| `gws sheets +append` | Append rows to a spreadsheet |
 | `gws docs documents get` | GET /documents/&#123;documentId&#125; (Google docs API passthrough) |
 | `gws docs documents create` | POST /documents (Google docs API passthrough) |
 | `gws docs documents batchUpdate` | POST /documents/&#123;documentId&#125;:batchUpdate (Google docs API passthrough) |
-| `gws docs write` | Append text to a document. Aliases: `+write`. |
+| `gws docs +write` | Append text to a document |
 | `gws slides presentations get` | GET /presentations/&#123;presentationId&#125; (Google slides API passthrough) |
 | `gws slides presentations create` | POST /presentations (Google slides API passthrough) |
 | `gws slides presentations batchUpdate` | POST /presentations/&#123;presentationId&#125;:batchUpdate (Google slides API passthrough) |
@@ -95,12 +94,12 @@ This list is generated from Mirage's registered command tree.
 | `gws gmail users threads modify` | POST /users/&#123;userId&#125;/threads/&#123;id&#125;/modify (Google gmail API passthrough) |
 | `gws gmail users threads trash` | POST /users/&#123;userId&#125;/threads/&#123;id&#125;/trash (Google gmail API passthrough) |
 | `gws gmail users threads untrash` | POST /users/&#123;userId&#125;/threads/&#123;id&#125;/untrash (Google gmail API passthrough) |
-| `gws gmail send` | Send a new email via Gmail. Aliases: `+send`. |
-| `gws gmail read` | Fetch one Gmail message as processed JSON (same shape as cat &lt;path&gt;.gmail.json). Aliases: `+read`. |
-| `gws gmail reply` | Reply to the sender of a Gmail message (excludes CC). Aliases: `+reply`. |
-| `gws gmail reply-all` | Reply to a Gmail message including all recipients (To+CC). Aliases: `+reply-all`. |
-| `gws gmail forward` | Forward a Gmail message to a new recipient. Aliases: `+forward`. |
-| `gws gmail triage` | List message summaries (id, from, subject, date, snippet) for a Gmail search query. Aliases: `+triage`. |
+| `gws gmail +send` | Send a new email via Gmail |
+| `gws gmail +read` | Read a message body or include its headers |
+| `gws gmail +reply` | Reply to the sender of a Gmail message (excludes CC) |
+| `gws gmail +reply-all` | Reply to a Gmail message including all recipients (To+CC) |
+| `gws gmail +forward` | Forward a Gmail message to a new recipient |
+| `gws gmail +triage` | List message summaries (id, from, subject, date, snippet) for a Gmail search query |
 {/* END GENERATED CLI COMMANDS */}
 
 ## Usage
@@ -154,31 +153,51 @@ directory.
 
 ### Use helpers
 
+The `+` is part of each helper's name. Run `gws gmail +send --help` to
+see its flags. Add `--dry-run` to a sending or writing command to preview
+the request without sending it.
+
 ```bash
-gws gmail triage --query 'is:unread' --max 10
 gws gmail +triage --query 'is:unread' --max 10
-gws gmail read --id MESSAGE_ID
-gws gmail send --to user@example.com --subject Hello --body 'Hi there'
-gws gmail reply --message-id MESSAGE_ID --body 'Thanks'
-gws sheets read --spreadsheet SHEET_ID --range 'Sheet1!A1:C10'
-gws sheets append --spreadsheet SHEET_ID --values 'alice,42'
-gws docs write --document DOC_ID --text 'New paragraph'
-gws docs write --document DOC_ID --tab TAB_ID --text 'Into this tab'
+gws gmail +read --id MESSAGE_ID --headers
+gws gmail +read --id MESSAGE_ID --format json
+gws gmail +send --to user@example.com --subject Hello --body 'Hi there' --dry-run
+gws gmail +reply --message-id MESSAGE_ID --body 'Thanks'
+gws sheets +read --spreadsheet SHEET_ID --range 'Sheet1!A1:C10'
+gws sheets +append --spreadsheet SHEET_ID --values 'alice,42'
+gws docs +write --document DOC_ID --text 'New paragraph'
 ```
 
-Helpers omit the upstream CLI's `+` prefix: use `gws docs write`, not
-`gws docs +write`. `--tab` is Mirage's addition for document tabs.
+`+triage` returns an array of message summaries. `+read` prints the body
+as text by default. Pass `--headers` to include the sender, recipients,
+subject and date, or `--html` to print the HTML part. For scripts, use
+`+read --format json` to get the processed message, including the snippet
+and attachment metadata from the mounted `.gmail.json` representation.
 
-### Choose a document tab
+### Write to a specific range or tab
 
-`gws docs documents get --params '{"documentId":"DOC_ID"}'` returns the
-legacy body of the first tab. Add `"includeTabsContent":true` to receive
-`tabs[].documentTab`, including nested `childTabs`, instead of that flat body.
-Mounted `.gdoc.json` files always use the tab-aware shape.
+`sheets +append` looks for the table starting at A1. Use
+`spreadsheets values update` to overwrite cells or `spreadsheets values append`
+to append rows to a table in a specific range.
 
-`docs write` appends to the first tab unless `--tab` selects another one.
-A raw `batchUpdate` follows the API's defaults: `replaceAllText` without a
-tab restriction can affect every tab.
+```bash
+gws sheets spreadsheets values update --params '{"spreadsheetId":"SHEET_ID","range":"Sheet1!A1:B1","valueInputOption":"USER_ENTERED"}' --json '{"values":[["Name","Score"]]}'
+gws sheets spreadsheets values append --params '{"spreadsheetId":"SHEET_ID","range":"Sheet1!A:B","valueInputOption":"USER_ENTERED"}' --json '{"values":[["alice",42]]}'
+```
+
+`docs +write` appends to the first tab. To choose a different tab,
+request the tab list and pass the tab ID in `endOfSegmentLocation`.
+
+```bash
+gws docs documents get --params '{"documentId":"DOC_ID","includeTabsContent":true}'
+gws docs documents batchUpdate --params '{"documentId":"DOC_ID"}' --json '{"requests":[{"insertText":{"endOfSegmentLocation":{"tabId":"TAB_ID"},"text":"New paragraph"}}]}'
+```
+
+With `includeTabsContent`, the response includes `tabs[].documentTab` and
+nested `childTabs`. Mounted `.gdoc.json` files always use this shape.
+Without it, `documents get` returns the legacy body of the first tab.
+In a `batchUpdate`, `replaceAllText` without a tab restriction can affect
+every tab.
 
 ## Behavior
 
@@ -195,8 +214,7 @@ TypeScript) changes **creation placement**, not which files the CLI may read:
 Reads still reach the whole account allowed by the credential. Use command
 policy to restrict operations; a mounted folder is not a CLI access boundary.
 
-Mirage registers a fixed command subset; upstream builds commands from
-Google Discovery at runtime. Folder placement and helper spelling also differ,
-and the host config supplies credentials instead of an interactive login.
-Parser refusals use Mirage's declared command style, so upstream exit codes
-and diagnostics are not a blanket compatibility promise.
+Mirage registers a fixed subset of Google Workspace CLI 0.22.5.
+The host config supplies credentials. Upstream builds commands from
+Google Discovery at runtime, so additional methods and flags can be
+available there. Run `gws SERVICE --help` to see the installed commands.

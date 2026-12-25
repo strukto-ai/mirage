@@ -26,6 +26,7 @@
     "linear_conformance.ts",
     "nextcloud_conformance.ts",
     "s3_conformance.ts",
+    "slack_conformance.ts",
     "tidb_filesystem_conformance.ts",
     "slack_atlas.ts",
     "airtable_atlas.ts",

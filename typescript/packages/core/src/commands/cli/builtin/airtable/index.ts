@@ -51,6 +51,7 @@ const DELETE_EPILOG =
 export const AIRTABLE = new CLI({
   spec: new CommandSpec({
     name: 'airtable',
+    epilog: 'Mirage command. Example\n  airtable base list',
     description: 'Airtable Web API client',
     subcommands: [
       new CommandSpec({

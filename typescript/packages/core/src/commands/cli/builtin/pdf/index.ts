@@ -43,6 +43,8 @@ export const PDFTOTEXT = new CLI({
     description:
       "Write the text of a PDF file to a text file, or to standard output when the text file is '-'. Pages end in a form feed.",
     addHelp: false,
+    allowAbbrev: false,
+    allowDashedOperands: true,
     usageStyle: UsageStyle.POPPLER,
     arguments: [
       FIRST,
@@ -68,6 +70,7 @@ export const PDFTOTEXT = new CLI({
       OWNER,
       USER,
       QUIET,
+      new Argument('-v', { action: 'store_true', help: 'Print version' }),
       HELP,
       new Argument('FILE', {
         type: 'path',
@@ -91,6 +94,8 @@ export const PDFINFO = new CLI({
     description:
       "Print a PDF file's document information: its metadata, page count, page size and PDF version.",
     addHelp: false,
+    allowAbbrev: false,
+    allowDashedOperands: true,
     usageStyle: UsageStyle.POPPLER,
     arguments: [
       new Argument('-f', { metavar: 'int', help: 'First page whose size to list' }),
@@ -98,6 +103,7 @@ export const PDFINFO = new CLI({
       OWNER,
       USER,
       QUIET,
+      new Argument('-v', { action: 'store_true', help: 'Print version' }),
       HELP,
       new Argument('FILE', {
         type: 'path',

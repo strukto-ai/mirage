@@ -19,20 +19,17 @@ from mirage.commands.cli.builtin.hf import files as files_commands
 from mirage.commands.cli.builtin.hf import repo as repo_commands
 from mirage.commands.cli.builtin.hf.download import download_cmd
 from mirage.commands.cli.builtin.hf.upload import upload_cmd
-from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.cli.types import CLI, CLIHandler, OptionalCommandRoot
+from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.core.hf_hub.config import HfConfig
-
-# Upstream `hf` is argparse, not clap, so the default UsageStyle already
-# words its refusals ("hf: error: argument ...: invalid choice: 'x'",
-# exit 2). There is no dialect to add for this one.
 
 REPO_TYPE = Argument(
     "--repo-type",
+    "--type",
     choices=("model", "dataset", "space"),
     default="model",
     metavar="REPO_TYPE",
-    help="Type of repo (defaults to 'model')",
+    help="Repository type (model, dataset or space)",
 )
 REVISION = Argument(
     "--revision",
@@ -67,6 +64,7 @@ CREATE_PR = Argument(
     help="Upload the content as a new Pull Request",
 )
 QUIET = Argument(
+    "-q",
     "--quiet",
     action="store_true",
     help="Print only the path to the downloaded files",
@@ -97,13 +95,11 @@ def _auth() -> CommandSpec:
     )
 
 
-# Upstream spells this one with an underscore, alone among hf's
-# options. Mimicking a program means mimicking its typos.
 SPACE_SDK = Argument(
-    "--space_sdk",
+    "--space-sdk",
     choices=("gradio", "streamlit", "docker", "static"),
     metavar="SPACE_SDK",
-    help="The SDK a Space runs on; required for --repo-type space",
+    help="SDK required when creating a Space with --type space",
 )
 
 TAG = Argument("TAG")
@@ -158,13 +154,14 @@ def _repo_tag() -> CommandSpec:
 
 
 def _repo() -> CommandSpec:
-    return CommandSpec(
-        name="repo",
+    return OptionalCommandRoot(
+        name="repos",
+        aliases=("repo",),
         description="Manage repos on the Hub.",
         subcommands=(
             CommandSpec(
                 name="create",
-                description="Create a new repo on huggingface.co",
+                description="Create a new repo on the Hub.",
                 arguments=(
                     REPO_ID,
                     REPO_TYPE,
@@ -185,44 +182,45 @@ def _repo() -> CommandSpec:
                     ),
                 ),
             ),
+            _delete_files("delete-files"),
             _repo_tag(),
         ),
     )
 
 
-def _repo_files() -> CommandSpec:
+def _delete_files(name: str) -> CommandSpec:
     return CommandSpec(
-        name="repo-files",
-        description="Manage files in a repo on the Hub.",
-        subcommands=(
-            CommandSpec(
-                name="delete",
-                description="Delete files from a repo on the Hub",
-                arguments=(
-                    REPO_ID,
-                    Argument("PATTERNS", nargs="+"),
-                    REPO_TYPE,
-                    REVISION,
-                    COMMIT_MESSAGE,
-                    COMMIT_DESCRIPTION,
-                    CREATE_PR,
-                ),
-            ),
+        name=name,
+        description="Delete files from a repo on the Hub.",
+        arguments=(
+            REPO_ID,
+            Argument("PATTERNS", nargs="+"),
+            REPO_TYPE,
+            REVISION,
+            COMMIT_MESSAGE,
+            COMMIT_DESCRIPTION,
+            CREATE_PR,
         ),
     )
 
 
 HF = CLI(
-    spec=CommandSpec(
+    spec=OptionalCommandRoot(
         name="hf",
-        description="hf command helpers",
+        usage_style=UsageStyle.CLICK,
+        description="Hugging Face Hub CLI",
+        epilog="Examples\n  $ hf download acme/model config.json --local-dir /work",
         subcommands=(
             _auth(),
             _repo(),
-            _repo_files(),
+            CommandSpec(
+                name="repo-files",
+                description="Deprecated. Use repos delete-files.",
+                subcommands=(_delete_files("delete"),),
+            ),
             CommandSpec(
                 name="download",
-                description="Download files from the Hub",
+                description="Download files from the Hub.",
                 arguments=(
                     REPO_ID,
                     Argument("FILENAMES", nargs="*"),
@@ -292,6 +290,7 @@ HF = CLI(
             ),
             CommandSpec(
                 name="version",
+                aliases=("--version",),
                 description="Print information about the hf version.",
             ),
         ),
@@ -299,13 +298,16 @@ HF = CLI(
     handlers={
         "auth whoami": CLIHandler(fn=auth_commands.whoami_cmd),
         "auth list": CLIHandler(fn=auth_commands.list_cmd),
-        "repo create": CLIHandler(fn=repo_commands.create_cmd, write=True),
-        "repo tag create": CLIHandler(
+        "repos create": CLIHandler(fn=repo_commands.create_cmd, write=True),
+        "repos tag create": CLIHandler(
             fn=repo_commands.tag_create_cmd, write=True
         ),
-        "repo tag list": CLIHandler(fn=repo_commands.tag_list_cmd),
-        "repo tag delete": CLIHandler(
+        "repos tag list": CLIHandler(fn=repo_commands.tag_list_cmd),
+        "repos tag delete": CLIHandler(
             fn=repo_commands.tag_delete_cmd, write=True
+        ),
+        "repos delete-files": CLIHandler(
+            fn=files_commands.delete_cmd, write=True
         ),
         "repo-files delete": CLIHandler(
             fn=files_commands.delete_cmd, write=True

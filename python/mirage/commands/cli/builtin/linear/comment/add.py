@@ -14,15 +14,14 @@
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.util import (
+    confirmation,
+    markdown_input,
     resolve_issue,
-    text_or_stdin,
 )
 from mirage.commands.cli.operand import first_text
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.linear.client import comment_create
-from mirage.core.linear.normalize import normalize_comment
-from mirage.core.render.json import json_bytes
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -35,12 +34,10 @@ async def add(
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     issue_id = await resolve_issue(accessor, first_text(texts, "issue key"))
-    body = await text_or_stdin(
-        fl.as_str("body"), ctx.stdin, "comment body is required"
-    )
+    body = await markdown_input(fl, ctx, "body")
+    if not body:
+        raise ValueError("comment body is required")
     comment = await comment_create(accessor, issue_id=issue_id, body=body)
     issue = comment.get("issue") or {}
-    payload = normalize_comment(
-        comment, issue_id=issue_id, issue_key=issue.get("identifier")
-    )
-    return json_bytes(payload), IOResult()
+    key = issue.get("identifier") or texts[0]
+    return confirmation(f"Added comment to issue {key}", comment), IOResult()

@@ -47,6 +47,7 @@ async def project_summaries(
     *,
     limit: int | None = None,
     project_id: str | None = None,
+    match_name: bool = False,
 ) -> AsyncGenerator[tuple[dict[str, Any], dict[str, Any]], None]:
     """Pair each project with its document, one project page at a time.
 
@@ -55,13 +56,19 @@ async def project_summaries(
         team (dict[str, Any]): team id, key and name.
         limit (int | None): remaining projects the listing can use.
         project_id (str | None): select just this project for a single read.
+        match_name (bool): also accept a project name for a CLI lookup.
     """
     team_id = require_id(team)
     pages = team_project_pages(accessor, team_id, limit)
     async with aclosing(pages):
         async for projects in pages:
             if project_id is not None:
-                projects = [p for p in projects if p.get("id") == project_id]
+                projects = [
+                    p
+                    for p in projects
+                    if p.get("id") == project_id
+                    or (match_name and p.get("name") == project_id)
+                ]
             if not projects:
                 continue
             grouped = await _group_issues(accessor, team_id, projects)

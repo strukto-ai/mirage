@@ -12,27 +12,37 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
-
 import pytest
 
 from mirage.commands.cli.builtin.linear.comment.add import add as comment_add
 from mirage.commands.cli.builtin.linear.comment.update import (
     update as comment_update,
 )
-from mirage.commands.cli.builtin.linear.issue.add_label import add_label
-from mirage.commands.cli.builtin.linear.issue.assign import assign
 from mirage.commands.cli.builtin.linear.issue.create import create
-from mirage.commands.cli.builtin.linear.issue.set_priority import set_priority
-from mirage.commands.cli.builtin.linear.issue.set_project import set_project
-from mirage.commands.cli.builtin.linear.issue.transition import transition
 from mirage.commands.cli.builtin.linear.issue.update import update
 from mirage.commands.config import Context
+from mirage.core.linear.client import (
+    get_issue,
+    list_issue_comments,
+    resolve_issue_id,
+)
+from mirage.core.linear.normalize import normalize_issue
 from mirage.io.types import materialize
 
 
-async def _json(out):
-    return json.loads(await materialize(out))
+async def _written_issue(accessor, out):
+    text = (await materialize(out)).decode()
+    check, action, noun, ref, _rest = text.split(" ", 4)
+    assert (check, noun) == ("✓", "issue") and action in ("Created", "Updated")
+    issue_id = await resolve_issue_id(
+        accessor, issue_key=ref.removesuffix(":")
+    )
+    data = await get_issue(accessor, issue_id)
+    assert (
+        text
+        == f"✓ {action} issue {data['identifier']}: {data['title']}\n{data['url']}\n"
+    )
+    return normalize_issue(data)
 
 
 @pytest.mark.asyncio
@@ -45,41 +55,42 @@ async def test_create_resolves_team_and_reads_stdin(accessor):
             flags={"team": "ENG", "title": "Title"}, stdin=b"body from stdin"
         ),
     )
-    data = await _json(out)
+    data = await _written_issue(accessor, out)
+    assert _io.stderr == b"Creating issue in ENG\n"
     assert data["team_id"] == "TEAM1"
     assert data["description"] == "body from stdin"
 
 
 @pytest.mark.asyncio
 async def test_transition_resolves_state_name(accessor):
-    out, _io = await transition(
-        accessor, [], ["ENG-1"], Context(flags={"state_name": "In Review"})
+    out, _io = await update(
+        accessor, [], ["ENG-1"], Context(flags={"state": "In Review"})
     )
-    assert (await _json(out))["state_id"] == "ST2"
+    assert (await _written_issue(accessor, out))["state_id"] == "ST2"
 
 
 @pytest.mark.asyncio
 async def test_set_priority_forwards_int(accessor):
-    out, _io = await set_priority(
+    out, _io = await update(
         accessor, [], ["ENG-1"], Context(flags={"priority": "3"})
     )
-    assert (await _json(out))["priority"] == 3
+    assert (await _written_issue(accessor, out))["priority"] == 3
 
 
 @pytest.mark.asyncio
 async def test_add_label_resolves_label_name(accessor):
-    out, _io = await add_label(
-        accessor, [], ["ENG-1"], Context(flags={"label_name": "chore"})
+    out, _io = await update(
+        accessor, [], ["ENG-1"], Context(flags={"add_label": "chore"})
     )
-    assert (await _json(out))["label_ids"] == ["L1", "L2"]
+    assert (await _written_issue(accessor, out))["label_ids"] == ["L1", "L2"]
 
 
 @pytest.mark.asyncio
 async def test_set_project_resolves_project_name(accessor):
-    out, _io = await set_project(
-        accessor, [], ["ENG-2"], Context(flags={"project_name": "Mount"})
+    out, _io = await update(
+        accessor, [], ["ENG-2"], Context(flags={"project": "Mount"})
     )
-    assert (await _json(out))["project_id"] == "PROJ1"
+    assert (await _written_issue(accessor, out))["project_id"] == "PROJ1"
 
 
 @pytest.mark.asyncio
@@ -101,25 +112,23 @@ async def test_comment_add_drops_the_pipes_newline(accessor):
     out, _io = await comment_add(
         accessor, [], ["ENG-2"], Context(stdin=b"looks good\n")
     )
-    comment = await _json(out)
-    assert (comment["issue_id"], comment["issue_key"], comment["body"]) == (
-        "ISSUE2",
-        "ENG-2",
-        "looks good",
+    assert (await materialize(out)).startswith(
+        "✓ Added comment to issue ENG-2\n".encode()
     )
+    comments = await list_issue_comments(accessor, "ISSUE2")
+    assert comments[-1]["body"] == "looks good"
 
 
 @pytest.mark.asyncio
 async def test_comment_update_names_the_issue(accessor):
     out, _io = await comment_update(
-        accessor, [], [], Context(flags={"comment": "CMT1", "body": "edited"})
+        accessor, [], ["CMT1"], Context(flags={"body": "edited"})
     )
-    comment = await _json(out)
-    assert (comment["comment_id"], comment["issue_key"], comment["body"]) == (
-        "CMT1",
-        "ENG-1",
-        "edited",
+    assert (await materialize(out)).startswith(
+        "✓ Updated comment CMT1\n".encode()
     )
+    comments = await list_issue_comments(accessor, "ISSUE1")
+    assert comments[0]["body"] == "edited"
 
 
 @pytest.mark.asyncio
@@ -132,23 +141,23 @@ async def test_update_reads_the_description_from_stdin(
         ["ENG-2"],
         Context(flags={"title": "Renamed"}, stdin=b"new body\n"),
     )
-    issue = await _json(out)
+    issue = await _written_issue(accessor, out)
     assert (issue["title"], issue["description"]) == ("Renamed", "new body")
     out, _io = await update(
         accessor, [], ["ISSUE2"], Context(flags={"title": "Again"})
     )
-    assert (await _json(out))["description"] == "new body"
+    assert (await _written_issue(accessor, out))["description"] == "new body"
     out, _io = await update(
         accessor,
         [],
         ["ISSUE2"],
         Context(flags={"title": "Once more"}, stdin=b""),
     )
-    assert (await _json(out))["description"] == "new body"
+    assert (await _written_issue(accessor, out))["description"] == "new body"
     out, _io = await update(
         accessor, [], ["ISSUE2"], Context(flags={"description": ""}, stdin=b"")
     )
-    assert (await _json(out))["description"] == ""
+    assert (await _written_issue(accessor, out))["description"] == ""
     updates = [
         v for name, v in await linear_account.asked() if name == "IssueUpdate"
     ]
@@ -161,56 +170,48 @@ async def test_update_reads_the_description_from_stdin(
 
 @pytest.mark.asyncio
 async def test_assign_looks_an_email_up(linear_account, accessor):
-    out, _io = await assign(
+    out, _io = await update(
         accessor,
         [],
         ["ENG-2"],
-        Context(flags={"assignee_email": "alice@example.com"}),
+        Context(flags={"assignee": "alice@example.com"}),
     )
-    assert (await _json(out))["assignee_id"] == "USER1"
+    assert (await _written_issue(accessor, out))["assignee_id"] == "USER1"
     with pytest.raises(FileNotFoundError):
-        await assign(
+        await update(
             accessor,
             [],
             ["ENG-2"],
-            Context(flags={"assignee_email": "nobody@example.com"}),
+            Context(flags={"assignee": "nobody@example.com"}),
         )
 
 
 @pytest.mark.asyncio
-async def test_transition_takes_a_state_id_as_is(linear_account, accessor):
-    out, _io = await transition(
-        accessor, [], ["ENG-1"], Context(flags={"state_id": "ST2"})
+async def test_update_keeps_every_other_label(accessor):
+    out, _io = await update(
+        accessor, [], ["ENG-2"], Context(flags={"remove_label": "bug"})
     )
-    assert (await _json(out))["state_id"] == "ST2"
-    assert await linear_account.count("Teams") == 0
+    data = await _written_issue(accessor, out)
+    assert data["issue_id"] == "ISSUE2"
+    assert data["label_ids"] == ["L2"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "leaf,flags,error",
+    "flags",
     [
-        (transition, {}, ValueError),
-        (transition, {"state_name": "Shipped"}, FileNotFoundError),
-        (add_label, {}, ValueError),
-        (add_label, {"label_name": "feature"}, FileNotFoundError),
-        (set_project, {}, ValueError),
-        (set_project, {"project_name": "Gone"}, FileNotFoundError),
-    ],
-    ids=[
-        "no-state",
-        "unknown-state",
-        "no-label",
-        "unknown-label",
-        "no-project",
-        "unknown-project",
+        {},
+        {"state": "Shipped"},
+        {"add_label": "feature"},
+        {"project": "Gone"},
+        {"label": "bug", "add_label": "chore"},
+        {"priority": "5"},
+        {"assignee": "@me", "unassign": True},
     ],
 )
-async def test_a_name_it_cannot_resolve_never_updates(
-    linear_account, accessor, leaf, flags, error
-):
-    with pytest.raises(error):
-        await leaf(accessor, [], ["ENG-1"], Context(flags=flags))
+async def test_invalid_update_never_mutates(linear_account, accessor, flags):
+    with pytest.raises((ValueError, FileNotFoundError)):
+        await update(accessor, [], ["ENG-1"], Context(flags=flags))
     assert await linear_account.count("IssueUpdate") == 0
 
 
@@ -244,24 +245,26 @@ async def test_create_takes_a_description_flag_or_sends_none(
 
 
 @pytest.mark.asyncio
-async def test_add_label_starts_the_list_on_an_unlabelled_issue(
-    linear_account, accessor
-):
-    await add_label(accessor, [], ["FIN-9"], Context(flags={"label": "L9"}))
-    updates = [
-        v for name, v in await linear_account.asked() if name == "IssueUpdate"
-    ]
-    assert updates == [{"id": "ISSUE9", "input": {"labelIds": ["L9"]}}]
-
-
-@pytest.mark.asyncio
-async def test_ids_are_taken_as_typed(linear_account, accessor):
-    await add_label(accessor, [], ["ENG-2"], Context(flags={"label": "L1"}))
-    await set_project(
-        accessor, [], ["ENG-2"], Context(flags={"project": "PROJ1"})
+async def test_update_priority_name_and_assignee_and_labels(accessor):
+    out, _io = await update(
+        accessor,
+        [],
+        ["ENG-2"],
+        Context(
+            flags={
+                "priority": "urgent",
+                "assignee": "@me",
+                "remove_label": ["bug"],
+                "add_label": ["chore"],
+            }
+        ),
     )
-    assert await linear_account.count("TeamLabels") == 0
-    assert await linear_account.count("TeamProjects") == 0
+    data = await _written_issue(accessor, out)
+    assert (data["priority"], data["assignee_id"], data["label_ids"]) == (
+        1,
+        "USER1",
+        ["L2"],
+    )
 
 
 @pytest.mark.asyncio
@@ -276,8 +279,8 @@ async def test_create_sets_the_fields_named(accessor):
         "due_date": "2026-07-08",
         "parent": "ENG-1",
     }
-    issue = await _json(
-        (await create(accessor, [], [], Context(flags=flags)))[0]
+    issue = await _written_issue(
+        accessor, (await create(accessor, [], [], Context(flags=flags)))[0]
     )
     assert (issue["assignee_email"], issue["priority"]) == (
         "alice@example.com",
@@ -296,14 +299,18 @@ async def test_an_assignee_is_a_name_an_email_or_an_id(
     accessor, who, assigned
 ):
     named = Context(flags={"assignee": who})
-    issue = await _json((await update(accessor, [], ["ENG-2"], named))[0])
+    issue = await _written_issue(
+        accessor, (await update(accessor, [], ["ENG-2"], named))[0]
+    )
     assert issue["assignee_id"] == assigned
 
 
 @pytest.mark.asyncio
 async def test_me_is_whoever_holds_the_key(accessor):
     mine = Context(flags={"assignee": "me"})
-    issue = await _json((await update(accessor, [], ["ENG-2"], mine))[0])
+    issue = await _written_issue(
+        accessor, (await update(accessor, [], ["ENG-2"], mine))[0]
+    )
     assert issue["assignee_id"] == "USER1"
 
 
@@ -320,23 +327,27 @@ async def test_an_unknown_assignee_never_updates(linear_account, accessor):
 @pytest.mark.parametrize("state", ["in review", "ST2", "started"])
 async def test_a_state_is_a_name_an_id_or_a_type(accessor, state):
     moved = Context(flags={"state": state})
-    issue = await _json((await update(accessor, [], ["ENG-1"], moved))[0])
+    issue = await _written_issue(
+        accessor, (await update(accessor, [], ["ENG-1"], moved))[0]
+    )
     assert issue["state_id"] == "ST2"
 
 
 @pytest.mark.asyncio
 async def test_update_sets_and_clears_a_due_date(accessor):
     dated = Context(flags={"due_date": "2026-07-08", "parent": "ENG-2"})
-    issue = await _json((await update(accessor, [], ["ENG-1"], dated))[0])
+    issue = await _written_issue(
+        accessor, (await update(accessor, [], ["ENG-1"], dated))[0]
+    )
     assert (issue["due_date"], issue["parent_key"]) == ("2026-07-08", "ENG-2")
     cleared = Context(flags={"clear_due_date": True, "clear_parent": True})
-    issue = await _json((await update(accessor, [], ["ENG-1"], cleared))[0])
+    issue = await _written_issue(
+        accessor, (await update(accessor, [], ["ENG-1"], cleared))[0]
+    )
     assert (issue["due_date"], issue["parent_key"]) == (None, None)
 
 
 @pytest.mark.asyncio
 async def test_transition_looks_only_at_the_issues_team(accessor):
     with pytest.raises(FileNotFoundError):
-        await transition(
-            accessor, [], ["FIN-9"], Context(flags={"state_name": "Todo"})
-        )
+        await update(accessor, [], ["FIN-9"], Context(flags={"state": "Todo"}))

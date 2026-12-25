@@ -407,12 +407,15 @@ async def test_files_create_requires_body():
 
 
 @pytest.mark.asyncio
-async def test_malformed_json_flag_is_a_usage_error():
+async def test_malformed_json_flag_is_a_validation_error():
     method = METHODS[("drive", "files", "create")]
-    with pytest.raises(UsageError, match="--json must be valid JSON"):
-        await run_gws_method(
-            method, GOOGLE, [], [], Context(flags={"json": "{not json"})
-        )
+    out, io = await run_gws_method(
+        method, GOOGLE, [], [], Context(flags={"json": "{not json"})
+    )
+    assert io.exit_code == 3
+    assert json.loads(await materialize(out))["error"]["message"] == (
+        "Invalid --json body: key must be a string at line 1 column 2"
+    )
 
 
 @pytest.mark.asyncio
@@ -954,15 +957,18 @@ def test_fill_path_leaves_an_ordinary_id_addressable():
 
 
 @pytest.mark.asyncio
-async def test_non_object_body_is_a_usage_error():
-    with pytest.raises(UsageError, match="--json must be a JSON object"):
-        await run_gws_method(
-            METHODS[("drive", "files", "create")],
-            GOOGLE,
-            [],
-            [],
-            Context(flags={"json": "[1]"}),
-        )
+async def test_non_object_body_is_a_validation_error():
+    out, io = await run_gws_method(
+        METHODS[("drive", "files", "create")],
+        GOOGLE,
+        [],
+        [],
+        Context(flags={"json": "[1]"}),
+    )
+    assert io.exit_code == 3
+    assert json.loads(await materialize(out))["error"]["message"] == (
+        "Request body failed schema validation:\n- $: Expected object"
+    )
 
 
 @pytest.mark.asyncio

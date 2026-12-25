@@ -106,16 +106,6 @@ async def get_user_profile(accessor: SlackAccessor, user_id: str) -> SlackUser:
     return cast(SlackUser, data.get("user", {}))
 
 
-async def own_user_id(accessor: SlackAccessor) -> str:
-    """The user the installed token acts as.
-
-    Args:
-        accessor (SlackAccessor): Slack accessor.
-    """
-    data = await slack_get(accessor, "auth.test")
-    return cast(str, data["user_id"])
-
-
 async def list_channel_members(
     accessor: SlackAccessor, channel: str
 ) -> list[SlackUser]:

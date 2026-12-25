@@ -59,6 +59,7 @@ DELETE_EPILOG = (
 AIRTABLE = CLI(
     spec=CommandSpec(
         name="airtable",
+        epilog="Mirage command. Example\n  airtable base list",
         description="Airtable Web API client",
         subcommands=(
             CommandSpec(

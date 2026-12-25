@@ -325,7 +325,7 @@ async def test_a_bare_research_prints_the_page_help_prints():
     bare = await run("tvly research")
     assert bare == await run("tvly research --help")
     assert bare[0] == 0
-    assert bare[1].startswith("usage: tvly research ")
+    assert bare[1].startswith("Usage: tvly research ")
 
 
 async def run_in(line: str, files: dict[str, bytes]) -> tuple[int, str, str]:

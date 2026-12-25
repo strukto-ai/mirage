@@ -2958,12 +2958,20 @@ jobs:
         working-directory: world/typescript
         run: pnpm run selftest notion --fixture-root ../../integ/fixtures
 
-      # slack-mcp-server's own calls, which the battery never makes because
-      # mirage does not: auth.test, client.userBoot, conversations.replies, a
-      # paged conversations.list, and arguments sent as a form body.
+      # The self-test also covers slack-mcp-server's client.userBoot and
+      # form-encoded requests.
       - name: Assert the slack fake (auth.test, threads, paged channels)
         working-directory: world/typescript
         run: pnpm run selftest slack --fixture-root ../../integ/fixtures
+
+      - name: Check Slack API parser errors against the pinned Slack CLI
+        working-directory: integ
+        run: |
+          dir=$(mktemp -d)
+          curl -fsSL --retry 3 https://github.com/slackapi/slack-cli/releases/download/v4.17.0/slack_cli_4.17.0_linux_amd64.tar.gz -o "$dir/slack.tgz"
+          echo "989e059911e5862a1c6587066788bea6bf4f745e5899356f49f25158bb43f078  $dir/slack.tgz" | sha256sum --check
+          tar -xzf "$dir/slack.tgz" -C "$dir" bin/slack
+          SLACK_BIN="$dir/bin/slack" pnpm exec tsx slack_conformance.ts
 
       - name: Replay MCP-Atlas live Slack recordings
         working-directory: integ
@@ -3058,7 +3066,7 @@ jobs:
           rustup toolchain install "$LINEAR_CLI_RUST" --profile minimal
           cargo "+$LINEAR_CLI_RUST" build --locked --manifest-path /tmp/linear-cli-reference/Cargo.toml --package linear --target-dir /tmp/linear-cli-build
 
-      - name: Check Linear relation conformance
+      - name: Check Linear CLI conformance
         working-directory: integ
         env:
           LINEAR_BIN: /tmp/linear-cli-build/debug/linear

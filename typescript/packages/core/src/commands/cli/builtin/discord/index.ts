@@ -25,6 +25,7 @@ import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 export const DISCORD = new CLI({
   spec: new CommandSpec({
     name: 'discord',
+    epilog: 'Mirage command. Example\n  discord read --channel CHANNEL_ID --limit 5',
     description: 'Discord REST API client',
     subcommands: [
       new CommandSpec({

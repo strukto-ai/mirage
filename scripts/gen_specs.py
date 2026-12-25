@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 import mirage.commands.builtin
 from mirage.commands.builtin.generic_bind.factory import declared_facts
+from mirage.commands.cli.commander import CommanderCommand
 from mirage.commands.cli.specs import BUILTIN_CLI_SPECS, cli_spec_for
 from mirage.commands.config import Command
 from mirage.commands.spec import SPECS
@@ -241,6 +242,14 @@ def _spec_payload(spec: CommandSpec) -> dict[str, Any]:
         payload["subcommands"] = [
             _spec_payload(child) for child in spec.subcommands
         ]
+    if isinstance(spec, CommanderCommand):
+        if "topics" in payload:
+            payload["topics"] = [_spec_payload(topic) for topic in spec.topics]
+        if "group_options" in payload:
+            payload["group_options"] = [
+                _prune(argument, Argument)
+                for argument in payload["group_options"]
+            ]
     return payload
 
 

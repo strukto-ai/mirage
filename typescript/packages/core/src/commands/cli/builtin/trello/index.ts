@@ -18,7 +18,11 @@ import { TrelloConfig } from '../../../../core/trello/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
-const ARG = new Argument('texts', { metavar: '', nargs: '*' })
+const BOARD = new Argument('BOARD_ID', { help: 'Trello board ID' })
+
+const LIST = new Argument('LIST_ID', { help: 'Trello list ID' })
+
+const CARD = new Argument('CARD_ID', { help: 'Trello card ID' })
 
 const CARD_ID = new Argument('--card_id', { help: 'Trello card ID' })
 
@@ -43,18 +47,19 @@ const TEXT_FILE = new Argument('--text_file', {
 export const TRELLO = new CLI({
   spec: new CommandSpec({
     name: 'trello',
-    description: 'Trello REST API client',
+    description: 'Custom Trello CLI for Mirage',
+    epilog: 'List your boards with trello board list.',
     subcommands: [
       new CommandSpec({
         name: 'board',
         description: 'Read boards',
         subcommands: [
           new CommandSpec({ name: 'list', description: 'List the boards in scope as JSON' }),
-          new CommandSpec({ name: 'show', description: 'Get one board by ID', arguments: [ARG] }),
+          new CommandSpec({ name: 'show', description: 'Get one board by ID', arguments: [BOARD] }),
           new CommandSpec({
             name: 'members',
             description: "List a board's members",
-            arguments: [ARG],
+            arguments: [BOARD],
           }),
         ],
       }),
@@ -62,14 +67,22 @@ export const TRELLO = new CLI({
         name: 'list',
         description: 'Read lists',
         subcommands: [
-          new CommandSpec({ name: 'list', description: "List a board's lists", arguments: [ARG] }),
+          new CommandSpec({
+            name: 'list',
+            description: "List a board's lists",
+            arguments: [BOARD],
+          }),
         ],
       }),
       new CommandSpec({
         name: 'label',
         description: 'Read labels',
         subcommands: [
-          new CommandSpec({ name: 'list', description: "List a board's labels", arguments: [ARG] }),
+          new CommandSpec({
+            name: 'list',
+            description: "List a board's labels",
+            arguments: [BOARD],
+          }),
         ],
       }),
       new CommandSpec({
@@ -79,13 +92,13 @@ export const TRELLO = new CLI({
           new CommandSpec({
             name: 'list',
             description: 'List the cards in a list',
-            arguments: [ARG],
+            arguments: [LIST],
           }),
-          new CommandSpec({ name: 'show', description: 'Get one card by ID', arguments: [ARG] }),
+          new CommandSpec({ name: 'show', description: 'Get one card by ID', arguments: [CARD] }),
           new CommandSpec({
             name: 'comments',
             description: "List a card's comments",
-            arguments: [ARG],
+            arguments: [CARD],
           }),
           new CommandSpec({
             name: 'create',

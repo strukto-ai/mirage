@@ -52,8 +52,14 @@ describe('renderHelp', () => {
       const helpText = renderHelp('gws thing send', spec, [], style)
       expect(helpText).toContain('Arguments:\n')
       expect(helpText).toContain('  <RECIPIENT>  Who receives the message\n')
-      expect(helpText).toContain('  <FILE>       Message to send\n')
-      expect(helpText).toContain('  <WORDS>      Additional words\n')
+      if (style === UsageStyle.CLAP) {
+        expect(helpText).toContain('  [FILE]       Message to send\n')
+        expect(helpText).toContain('  [WORDS]...   Additional words\n')
+        expect(helpText.indexOf('Arguments:')).toBeLessThan(helpText.indexOf('Options:'))
+      } else {
+        expect(helpText).toContain('  <FILE>       Message to send\n')
+        expect(helpText).toContain('  <WORDS>      Additional words\n')
+      }
     }
     for (const [flag, generic, named] of [
       ['--files', '<path> <path>', 'FILES FILES'],

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { Workspace } from '@struktoai/mirage-core'
+import { type CommandSpec, Workspace } from '@struktoai/mirage-core'
 import { LINEAR } from '@struktoai/mirage-core/clis/linear'
 import { LinearVFS } from '@struktoai/mirage-core/vfs/linear/linear'
 import { start } from '../world/typescript/src/engine/index.ts'
@@ -14,6 +14,7 @@ import { linearSim } from '../world/typescript/src/sims/linear/sim.ts'
 
 const REFERENCE_SHA = '02571d34be662e5487204841fb80bf23ed79b4f0'
 const REFERENCE_VERSION = '3.1.0'
+const DELETE_ALIASES = ['-f', '--force', '--confirm']
 const DEC = new TextDecoder()
 
 interface Run {
@@ -34,7 +35,7 @@ function record(value: JsonValue | undefined): Record<string, JsonValue> {
 
 function runBinary(binary: string, args: string[], cwd: string, endpoint: string): Promise<Run> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, ['issue', 'relation', ...args], {
+    const child = spawn(binary, args, {
       cwd,
       env: {
         ...process.env,
@@ -67,6 +68,46 @@ function runBinary(binary: string, args: string[], cwd: string, endpoint: string
     })
     child.stdin.end()
   })
+}
+
+async function checkGrammar(
+  binary: string,
+  cwd: string,
+  endpoint: string,
+  spec: CommandSpec,
+  path: string[],
+): Promise<void> {
+  if (spec.subcommands.length) {
+    for (const child of spec.subcommands)
+      await checkGrammar(binary, cwd, endpoint, child, [...path, child.name])
+    return
+  }
+  const command = ['linear', ...path].join(' ')
+  const help = await runBinary(binary, [...path, '--help'], cwd, endpoint)
+  assert.equal(help.exit, 0, `${command}: ${help.stderr}`)
+  const usage = help.stdout.split('\n').find((line) => line.startsWith('Usage: '))
+  assert(usage && usage.startsWith(`Usage: ${command} `), `${command}: ${String(usage)}`)
+  const operands = usage
+    .split(' ')
+    .slice(2 + path.length)
+    .filter((word) => word !== '[OPTIONS]')
+    .map((word) => word.slice(1, -1).toLowerCase())
+  const names = spec.arguments.flatMap((arg) => arg.names)
+  assert.deepEqual(
+    names.filter((name) => !name.startsWith('-')),
+    operands,
+    command,
+  )
+  const flags = new Set<string>()
+  for (const match of help.stdout.matchAll(/^ +(?:(-\w), +)?(--[\w-]+)/gm)) {
+    if (match[1]) flags.add(match[1])
+    if (match[2]) flags.add(match[2])
+  }
+  // These hidden confirmation aliases are exercised by actual deletions below.
+  if (command === 'linear issue relation delete')
+    for (const alias of DELETE_ALIASES) flags.add(alias)
+  for (const name of names)
+    if (name.startsWith('-')) assert(flags.has(name), `${command}: unsupported flag ${name}`)
 }
 
 async function main(): Promise<void> {
@@ -132,7 +173,7 @@ async function main(): Promise<void> {
     },
     { fixtureRoot: fileURLToPath(new URL('./fixtures', import.meta.url)) },
   )
-  const home = mkdtempSync(join(tmpdir(), 'linear-relations-'))
+  const home = mkdtempSync(join(tmpdir(), 'linear-conformance-'))
   const endpoint = `http://127.0.0.1:${fake.port}/graphql`
   const config = { apiKey: 'lin_api_local_test', baseUrl: endpoint }
   const graphql = async (
@@ -163,18 +204,20 @@ async function main(): Promise<void> {
     return String(name)
   }
   const summaries: Record<string, unknown>[] = []
+  const referenceResults = new Map<string, Run>()
   try {
+    await checkGrammar(binary, home, endpoint, LINEAR.spec, [])
     for (const host of ['reference', 'mirage']) {
       await fake.runtime.reset({})
       // The cached issue.json reads check that a CLI write drops what the
       // cache kept, so the workspace keeps one.
       const ws = new Workspace({ '/issues': new LinearVFS(config) }, { cache: {} })
       ws.registerCli('linear', LINEAR, config)
-      const run = async (args: string[]): Promise<Run> => {
+      const invoke = async (args: string[]): Promise<Run> => {
         calls.length = 0
         if (host === 'reference') return runBinary(binary, args, home, endpoint)
         const result = await ws.shell(
-          `linear issue relation ${args.map((value) => `'${value.replaceAll("'", "'\\''")}'`).join(' ')}`,
+          `linear ${args.map((value) => `'${value.replaceAll("'", "'\\''")}'`).join(' ')}`,
         )
         return {
           exit: result.exitCode,
@@ -182,6 +225,7 @@ async function main(): Promise<void> {
           stderr: DEC.decode(result.stderr),
         }
       }
+      const run = (args: string[]): Promise<Run> => invoke(['issue', 'relation', ...args])
       const success = async (args: string[]): Promise<Run> => {
         const result = await run(args)
         assert.equal(result.exit, 0, `${host} ${args.join(' ')}: ${result.stderr}`)
@@ -189,6 +233,73 @@ async function main(): Promise<void> {
       }
       const mutations: JsonValue[] = []
       try {
+        for (const flags of [
+          ['-A', '-s', 'started'],
+          ['-A', '--all-states', '--updated-after', '2026-06-15', '--sort', 'manual'],
+          ['-U', '--all-states'],
+        ]) {
+          const args = ['issue', 'list', '--team', 'PLAT', ...flags, '--json']
+          const key = args.join(' ')
+          const result = await invoke(args)
+          assert.equal(result.exit, 0, `${host} ${key}: ${result.stderr}`)
+          const rows = JSON.parse(result.stdout) as JsonValue
+          assert(Array.isArray(rows))
+          const ids = rows.map((row) => record(row).identifier)
+          assert.deepEqual(ids, flags.includes('-U') ? [] : ['PLAT-1'], key)
+          assert(calls.length > 0 && calls.every((call) => !call.query.includes('mutation ')))
+        }
+        for (const args of [
+          ['issue', 'view', 'PLAT-1', '--json'],
+          ['issue', 'view', 'plat-1', '--no-pager', '--no-download'],
+          ['issue', 'view', 'https://linear.app/example/issue/PLAT-2/title', '-j', '--no-comments'],
+          ['issue', 'comment', 'list', 'PLAT-1', '--json'],
+        ]) {
+          const key = args.join(' ')
+          const result = await invoke(args)
+          assert.equal(result.exit, 0, `${host} ${key}: ${result.stderr}`)
+          assert.equal(result.stderr, '')
+          assert(calls.length > 0 && calls.every((call) => !call.query.includes('mutation ')))
+          if (host === 'reference') referenceResults.set(key, result)
+          else {
+            const expected = referenceResults.get(key)
+            assert(expected)
+            if (args.includes('--json') || args.includes('-j'))
+              assert.deepEqual(JSON.parse(result.stdout), JSON.parse(expected.stdout), key)
+            else assert.equal(result.stdout, expected.stdout, key)
+          }
+        }
+        for (const args of [
+          ['issue', 'create', '--team', 'WEB', '--title', 'Follow up', '--yes'],
+          ['issue', 'update', 'WEB-2', '--title', 'Revised follow up'],
+          ['issue', 'comment', 'add', 'WEB-2', '--body', 'Ready for review', '-y'],
+          ['issue', 'comment', 'update', 'cmt_web1_1', '--body', 'Reviewed', '--yes'],
+        ]) {
+          const key = args.join(' ')
+          const result = await invoke(args)
+          assert.equal(result.exit, 0, `${host} ${key}: ${result.stderr}`)
+          assert.equal(calls.filter((call) => call.query.includes('mutation ')).length, 1)
+          // Each host gets a fresh comment UUID from the service.
+          result.stdout = result.stdout.replace(/#comment-[0-9a-f]{8}\n$/, '#comment-ID\n')
+          if (host === 'reference') referenceResults.set(key, result)
+          else assert.deepEqual(result, referenceResults.get(key), key)
+        }
+        for (const args of [
+          ['issue', 'get', 'PLAT-1'],
+          ['issue', 'list', '--team', 'PLAT', '--limit', '0'],
+          ['issue', 'list', '--team', 'PLAT', '-A', '-U'],
+          ['issue', 'list', '--team', 'PLAT', '--assignee', '@me', '--unassigned'],
+          ['issue', 'list', '--team', 'PLAT', '--state', 'started', '--all-states'],
+          ['issue', 'list', '--team', 'PLAT', '--sort', 'alphabetical'],
+          ['issue', 'list', '--team', 'PLAT', '--created-after', '2026-02-30'],
+          ['issue', 'assign', 'PLAT-1', '--assignee-email', 'sam@strukto.ai'],
+          ['issue', 'transition', 'PLAT-1', '--state-name', 'Done'],
+          ['comment', 'list', 'PLAT-1'],
+          ['search', 'index'],
+        ]) {
+          const result = await invoke(args)
+          assert.equal(result.exit, 2, `${host}: ${args.join(' ')}`)
+          assert.equal(calls.length, 0)
+        }
         for (const kind of ['BLOCKS', 'blocked-by', 'related', 'duplicate']) {
           const cachedPath =
             '/issues/teams/PLAT__Platform__team_plat/issues/PLAT-1__iss_plat_1/issue.json'
@@ -287,7 +398,7 @@ async function main(): Promise<void> {
           await success(['add', reference, 'related', 'PLAT-2'])
           await success(['delete', 'PLAT-1', 'related', 'PLAT-2', '--yes'])
         }
-        for (const alias of ['-y', '-f', '--force', '--confirm']) {
+        for (const alias of ['-y', ...DELETE_ALIASES]) {
           await success(['add', 'PLAT-1', 'related', 'PLAT-2'])
           await success(['delete', 'PLAT-1', 'related', 'PLAT-2', alias])
         }
@@ -431,7 +542,7 @@ async function main(): Promise<void> {
       await denied.close()
     }
     console.log(
-      `Linear ${REFERENCE_VERSION} relation conformance passed against ${REFERENCE_SHA}; duplicate relation/state, restoration, pagination, policy and cache rereads verified locally.`,
+      `Linear ${REFERENCE_VERSION} conformance passed against ${REFERENCE_SHA}. Verified command syntax, issue views, issue and comment writes, command rejection, relations, pagination, policy and cache rereads locally.`,
     )
   } finally {
     await fake.close()

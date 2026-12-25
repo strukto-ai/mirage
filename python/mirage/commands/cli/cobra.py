@@ -443,3 +443,39 @@ def unknown_command(word: str, name: str, node: CommandSpec) -> str:
         else ""
     )
     return f"unknown command {_quoted(word)} for {_quoted(name)}{hint}"
+
+
+def cobra_help(name: str, node: CommandSpec) -> str:
+    """Render supported commands and flags in the Cobra help layout."""
+    lines = [node.description or name, "", "USAGE"]
+    children = node.subcommands
+    api = node.name == "api" and children
+    if api:
+        use = f"{name} <method> [key=value ...] [flags]"
+    elif any(arg.metavar == "key=value" for arg in node.arguments):
+        use = f"{name} [key=value ...] [flags]"
+    else:
+        use = cobra_usage(name, node).splitlines()[0].removeprefix("Usage:  ")
+    lines.append(f"  {use}")
+    if children:
+        lines.extend(("", "METHODS" if api else "COMMANDS"))
+        width = max(len(child.name) for child in children)
+        for child in children:
+            desc = (child.description or "").partition("\n")[0]
+            label = child.name if api else child.name + ":"
+            lines.append(f"  {label.ljust(width + 2)} {desc}".rstrip())
+    flags = _flag_usages(node).rstrip()
+    if flags:
+        lines.extend(("", "FLAGS", flags))
+    inherited = [arg for arg in node.arguments if _is_inherited(arg)]
+    if inherited:
+        lines.extend(("", "INHERITED FLAGS"))
+        for arg in inherited:
+            lines.append(
+                f"  {_flag_label(arg)} [HOST/]OWNER/REPO   {arg.help or ''}".rstrip()
+            )
+    if node.aliases:
+        lines.extend(("", "ALIASES", "  " + ", ".join(node.aliases)))
+    if node.epilog:
+        lines.extend(("", node.epilog.rstrip("\n")))
+    return "\n".join(lines) + "\n"

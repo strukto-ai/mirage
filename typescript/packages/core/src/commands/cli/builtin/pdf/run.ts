@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { VERSION } from '../../../../version.ts'
 import type { util } from 'zod'
 import { IOResult } from '../../../../io/types.ts'
 import { loadModule } from '../../../../rs/module.ts'
@@ -55,7 +56,7 @@ export function pageNumber(text: string | undefined): number | undefined {
 
 /** The help page on standard error, the way the reader answers a request for it and a command line it refuses. */
 export function usage(spec: CommandSpec, status: number): CommandFnResult {
-  const text = nodeHelp(spec.name, spec)
+  const text = nodeHelp(spec.name, spec, spec.usageStyle)
   return [null, new IOResult({ exitCode: status, stderr: ENCODER.encode(text) })]
 }
 
@@ -104,6 +105,11 @@ export function runPdftotext(
 ): Promise<CommandFnResult> {
   const spec = ctx.spec ?? new CommandSpec({ name: 'pdftotext' })
   const flags = new FlagView(ctx.flags, spec)
+  if (flags.asBool('v'))
+    return Promise.resolve([
+      null,
+      new IOResult({ stderr: ENCODER.encode(`${spec.name} version ${VERSION} (Mirage)\n`) }),
+    ])
   if (flags.asBool('help')) return Promise.resolve(usage(spec, 0))
   let first: number | undefined
   let last: number | undefined
@@ -147,6 +153,11 @@ export function runPdfinfo(
 ): Promise<CommandFnResult> {
   const spec = ctx.spec ?? new CommandSpec({ name: 'pdfinfo' })
   const flags = new FlagView(ctx.flags, spec)
+  if (flags.asBool('v'))
+    return Promise.resolve([
+      null,
+      new IOResult({ stderr: ENCODER.encode(`${spec.name} version ${VERSION} (Mirage)\n`) }),
+    ])
   if (flags.asBool('help')) return Promise.resolve(usage(spec, 0))
   let first: number | undefined
   let last: number | undefined

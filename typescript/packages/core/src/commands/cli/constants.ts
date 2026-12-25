@@ -18,6 +18,17 @@ import { NAME as GRAPHQL_CLI } from './graphql/constants.ts'
 import { NAME as MCP_CLI } from './mcp/constants.ts'
 import { NAME as OPENAPI_CLI } from './openapi/constants.ts'
 
+import { Argument } from '../spec/types.ts'
+
+export const VERSION_OPTION = new Argument('--version', {
+  action: 'store_true',
+  help: 'Print version',
+})
+export const CLAP_VERSION_OPTION = new Argument(['-V', '--version'], {
+  action: 'store_true',
+  help: 'Print version',
+})
+
 /** These names require a source document or a server to build their CLI. */
 export const SOURCE_CLIS: ReadonlySet<string> = new Set([GRAPHQL_CLI, MCP_CLI, OPENAPI_CLI])
 
@@ -46,6 +57,7 @@ export const JSON_SCHEMA_HEADING = 'JSON arguments'
 // beside the refusal renderers because the walk reads it too, and the walk
 // cannot import a module that reaches the workspace.
 export const CLAP_EXIT = 2
+export const CLICK_EXIT = 2
 
 // poppler-utils' readers exit 99 for a command line they refuse, and print
 // their help page on stderr (poppler 25.03.0).

@@ -153,6 +153,7 @@ async def test_list_reads_both_connections_and_marks_incoming_duplicates(
 @pytest.mark.asyncio
 async def test_list_follows_each_connections_cursor(
     monkeypatch,
+    accessor,
 ):
     duplicate = {
         **ROW,
@@ -172,7 +173,7 @@ async def test_list_follows_each_connections_cursor(
     )
     monkeypatch.setattr(client, "graphql_request", request)
     result = await rendered(
-        await relation.list_relations(None, [], ["ENG-1"], Context())
+        await relation.list_relations(accessor, [], ["ENG-1"], Context())
     )
     assert [
         (row["type"], row["direction"], row["related_issue_key"])
@@ -184,7 +185,9 @@ async def test_list_follows_each_connections_cursor(
 
 
 @pytest.mark.asyncio
-async def test_delete_finds_its_relation_on_a_later_page(monkeypatch):
+async def test_delete_finds_its_relation_on_a_later_page(
+    monkeypatch, accessor
+):
     request = AsyncMock(
         side_effect=[
             {"issue": B},
@@ -197,7 +200,7 @@ async def test_delete_finds_its_relation_on_a_later_page(monkeypatch):
     monkeypatch.setattr(client, "graphql_request", request)
     result = await rendered(
         await relation.delete_relation(
-            None,
+            accessor,
             [],
             ["ENG-2", "blocked-by", "ENG-1"],
             Context(flags={"yes": True}),
@@ -297,11 +300,15 @@ async def test_an_unknown_issue_never_mutates(linear_account, accessor):
 # an id that is empty or names something else.
 @pytest.mark.asyncio
 @pytest.mark.parametrize("issue", [{"id": ""}, {"id": "x"}])
-async def test_bad_issue_resolution_never_mutates(monkeypatch, issue):
+async def test_bad_issue_resolution_never_mutates(
+    monkeypatch, issue, accessor
+):
     request = AsyncMock(return_value={"issue": issue})
     monkeypatch.setattr(client, "graphql_request", request)
     with pytest.raises((FileNotFoundError, LinearAPIError)):
-        await relation.add(None, [], ["ENG-1", "blocks", "ENG-2"], Context())
+        await relation.add(
+            accessor, [], ["ENG-1", "blocks", "ENG-2"], Context()
+        )
     assert request.await_count == 1
 
 

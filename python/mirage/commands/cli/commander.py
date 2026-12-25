@@ -17,7 +17,13 @@
 # licenses/third_party/commander.txt), the parser tvly 1.0.2 is built on.
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
+from mirage.commands.spec.compile import (
+    compile_spec,
+    positional_name,
+    positional_required,
+)
 from mirage.commands.spec.types import Argument, CommandSpec
 
 # tvly exits 2 for every refusal commander raises (src/cli.ts maps each
@@ -167,3 +173,90 @@ def excess_arguments(words: Sequence[str], verb: str | None = None) -> str:
         f"error: too many arguments{target}. Expected 0 arguments but got "
         f"{len(words)}: {', '.join(words)}.\n"
     )
+
+
+@dataclass(frozen=True, kw_only=True)
+class CommanderCommand(CommandSpec):
+    """A single handler that routes its own verbs, including a shorthand."""
+
+    topics: tuple[CommandSpec, ...] = ()
+    group_options: tuple[Argument, ...] = ()
+
+
+def _operands(node: CommandSpec) -> list[Argument]:
+    if isinstance(node, CommanderCommand):
+        return []
+    cs = compile_spec(node)
+    return [*cs.positional, *((cs.rest,) if cs.rest else ())]
+
+
+def _synopsis(node: CommandSpec) -> str:
+    words = []
+    for operand in _operands(node):
+        label = positional_name(operand)
+        if not label.startswith(("<", "[")):
+            if operand.nargs in ("+", "*"):
+                label += "..."
+            label = (
+                f"<{label}>" if positional_required(operand) else f"[{label}]"
+            )
+        words.append(label)
+    return " ".join(words)
+
+
+def commander_help(name: str, node: CommandSpec) -> str:
+    """Show usage, description, arguments, options and subcommands in order."""
+    topics = (
+        node.topics if isinstance(node, CommanderCommand) else node.subcommands
+    )
+    visible = (
+        node.group_options
+        if isinstance(node, CommanderCommand)
+        else compile_spec(node).options
+    )
+    tail = "[command]" if topics else _synopsis(node)
+    lines = [f"Usage: {name} [options] {tail}".rstrip()]
+    if node.description:
+        lines.extend(("", node.description))
+    args = [
+        (operand.names[0], operand.help or "") for operand in _operands(node)
+    ]
+    options = []
+    for opt in visible:
+        description = opt.help or ""
+        if "--help" in opt.names:
+            description = "display help for command"
+        elif opt.env:
+            description += f" (env: {opt.env})"
+        options.append((option_flags(opt), description))
+    children = []
+    for child in topics:
+        label = child.name
+        if (
+            not isinstance(child, CommanderCommand)
+            and compile_spec(child).options
+        ):
+            label += " [options]"
+        if operands := _synopsis(child):
+            label += " " + operands
+        children.append((label, child.description or ""))
+    if (
+        children
+        and not isinstance(node, CommanderCommand)
+        and not any(child.name == "help" for child in topics)
+    ):
+        children.append(("help [command]", "display help for command"))
+    width = max((len(key) for key, _ in args + options + children), default=0)
+    for heading, rows in (
+        ("Arguments", args),
+        ("Options", options),
+        ("Commands", children),
+    ):
+        if rows:
+            lines.extend(("", heading + ":"))
+            lines.extend(
+                f"  {key.ljust(width)}  {text}".rstrip() for key, text in rows
+            )
+    if node.epilog:
+        lines.extend(("", node.epilog.rstrip("\n")))
+    return "\n".join(lines) + "\n"

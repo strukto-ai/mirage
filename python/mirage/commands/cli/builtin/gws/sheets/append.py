@@ -13,9 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.google_api import GoogleApiAccessor
+from mirage.commands.cli.builtin.gws.api import fill_path, preview
 from mirage.commands.cli.builtin.gws.sheets.write import values_from_flags
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.google.client import sheets_base
 from mirage.core.gsheets.write import append_values
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
@@ -29,10 +31,22 @@ async def append(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
+    if fl.as_bool("dry_run"):
+        path, _ = fill_path(
+            "/spreadsheets/{spreadsheet}/values/A1:append",
+            {"spreadsheet": fl.as_str("spreadsheet", "")},
+            preview=True,
+        )
+        return preview(
+            "POST",
+            sheets_base(accessor.token_manager) + path,
+            {"values": values_from_flags(fl)},
+            [("valueInputOption", "USER_ENTERED")],
+        )
     result = await append_values(
         accessor.token_manager,
         fl.as_str("spreadsheet", ""),
-        fl.as_str("range", "A1"),
+        "A1",
         values_from_flags(fl),
     )
     return compact_json_bytes(result), IOResult()

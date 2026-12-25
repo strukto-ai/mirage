@@ -11,7 +11,7 @@ This list is generated from Mirage's registered command tree.
 | `tvly extract` | Extract the full text of one or more URLs. Costs 1 credit per 5 successful URLs, 2 per 5 with --extract-depth advanced; failed URLs are free |
 | `tvly crawl` | Crawl a website starting from URL. Costs what map charges for the pages found plus what extract charges for their content |
 | `tvly map` | Discover all URLs on a website (no content extraction). Costs 1 credit per 10 URLs found, 2 with --instructions |
-| `tvly research` | Deep research: run a task, or check one with `research status &lt;id&gt;` or wait for it with `research poll &lt;id&gt;` |
+| `tvly research` | Deep research commands (run, status, poll) |
 {/* END GENERATED CLI COMMANDS */}
 
 ## Usage
@@ -47,6 +47,10 @@ URL per line. `--output-dir` saves each crawled page as a `.md` file named
 after its URL.
 
 ### Research
+
+`tvly research run QUERY` and `tvly research QUERY` start the same task.
+Use `tvly research --help` to list the three verbs or
+`tvly research poll --help` to see the options for one verb.
 
 ```bash
 tvly research 'state of open-source agent sandboxes'
@@ -84,7 +88,8 @@ keyless rate cap say that no `api_key` is set in the install's config,
 where `tvly` would point at `tvly login`. The setup verbs (`init`, `login`,
 `logout`, `setup`, `set-default`, `update`), `--version`, `--status` and the
 interactive shell change the machine `tvly` runs on and are absent. Help
-pages use Mirage's argparse layout rather than commander's.
+uses the Commander layout. Run `tvly research --help` for the list of
+research commands and `tvly research status --help` for the request ID syntax.
 
 Option parsing follows commander: no long option abbreviates, an unknown
 option names the closest spelling, and every usage error exits 2.

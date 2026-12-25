@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { sheetsBase } from '../../../../../core/google/client.ts'
+import { fillPath, preview } from '../api.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import type { GoogleApiAccessor } from '../../../../../accessor/google_api.ts'
 import { appendValues } from '../../../../../core/gsheets/write.ts'
@@ -28,10 +30,23 @@ export async function append(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
+  if (fl.asBool('dry_run')) {
+    const [path] = fillPath(
+      '/spreadsheets/{spreadsheet}/values/A1:append',
+      { spreadsheet: fl.asStr('spreadsheet', '') },
+      true,
+    )
+    return preview(
+      'POST',
+      sheetsBase(accessor.tokenManager) + path,
+      { values: valuesFromFlags(fl) },
+      [['valueInputOption', 'USER_ENTERED']],
+    )
+  }
   const result = await appendValues(
     accessor.tokenManager,
     fl.asStr('spreadsheet', ''),
-    fl.asStr('range', 'A1'),
+    'A1',
     valuesFromFlags(fl),
   )
   return [compactJsonBytes(result), new IOResult()]

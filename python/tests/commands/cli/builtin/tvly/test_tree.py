@@ -81,3 +81,20 @@ async def test_help_lists_every_verb():
     assert code == 0
     for verb in ("auth", "search", "extract", "crawl", "map", "research"):
         assert f"  {verb}" in out
+
+
+@pytest.mark.asyncio
+async def test_research_help_and_man_follow_the_selected_topic():
+    for verb in ("run", "status", "poll"):
+        code, page, err = await run(f"tvly research {verb} --help")
+        assert (code, err) == (0, "")
+        assert ("--model" in page) == (verb == "run")
+        assert ("--output [file]" in page) == (verb != "status")
+        assert ("--poll-interval" in page) == (verb != "status")
+    code, page, err = await run("man tvly research status")
+    assert (code, err) == (0, "")
+    assert "tvly-research-status" in page and "request_id" in page
+    assert "--model" not in page
+    assert await run("tvly research topic -h") == await run(
+        "tvly research run --help"
+    )

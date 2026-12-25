@@ -1076,6 +1076,7 @@ it.each([
   ['*', UsageStyle.ARGPARSE, 0],
   [null, UsageStyle.GIT, 7],
   [null, UsageStyle.COBRA, 1],
+  [null, UsageStyle.CLICK, 2],
 ] as const)('handles missing positional arity %j in %s', async (nargs, usageStyle, expected) => {
   const fn = vi.fn((): [null, IOResult] => {
     if (usageStyle === UsageStyle.COBRA) throw new Error('handler requires ID')
@@ -1098,17 +1099,27 @@ it.each([
     expect(dec.decode(await materialize(io.stderr))).toBe('renamed run: handler requires ID\n')
     const [help, helped] = await handleCli(install, ['renamed', 'run', '-h'], session)
     expect(helped.exitCode).toBe(0)
-    expect(dec.decode(await materialize(help))).toMatch(/^usage: renamed run \[-h\] ID\n/)
+    expect(dec.decode(await materialize(help))).toContain('USAGE\n  renamed run ID [flags]\n')
   }
   if (expected !== 2) expect(fn).toHaveBeenCalledOnce()
   else {
     expect(stdout).toBeNull()
     const message = dec.decode(await materialize(io.stderr))
-    expect(message).toMatch(/^usage: renamed run /)
-    expect(message).toContain('\nrenamed run: error: the following arguments are required: ID\n')
+    const usage =
+      usageStyle === UsageStyle.CLICK
+        ? /^Usage: renamed run \[OPTIONS\] ID/
+        : /^usage: renamed run /
+    expect(message).toMatch(usage)
+    if (usageStyle === UsageStyle.CLICK) {
+      expect(message).toContain(
+        "Try 'renamed run --help' for help.\n\nError: Missing argument 'ID'.\n",
+      )
+    } else {
+      expect(message).toContain('\nrenamed run: error: the following arguments are required: ID\n')
+    }
     const [help, helped] = await handleCli(install, ['renamed', 'run', '--help'], session)
     expect(helped.exitCode).toBe(0)
-    expect(dec.decode(await materialize(help))).toMatch(/^usage: renamed run /)
+    expect(dec.decode(await materialize(help))).toMatch(usage)
     expect(fn).not.toHaveBeenCalled()
   }
 })

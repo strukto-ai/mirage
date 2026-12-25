@@ -134,18 +134,20 @@ describe('gws tree', () => {
     ).not.toBeNull()
   })
 
-  it('keeps the bespoke verbs without the plus marker', () => {
+  it('uses the upstream plus marker for helpers', () => {
     expect(
       leaf('gmail')
         .subcommands.slice(-6)
         .map((v) => v.name),
-    ).toEqual(['send', 'read', 'reply', 'reply-all', 'forward', 'triage'])
+    ).toEqual(['+send', '+read', '+reply', '+reply-all', '+forward', '+triage'])
     expect(
       leaf('sheets')
-        .subcommands.slice(-3)
+        .subcommands.slice(-2)
         .map((v) => v.name),
-    ).toEqual(['read', 'write', 'append'])
-    expect(GWS.handlers[['docs', 'write'].join(' ')]?.write).toBe(true)
+    ).toEqual(['+read', '+append'])
+    expect(GWS.handlers['sheets write']).toBeUndefined()
+    expect(GWS.handlers['gmail send']).toBeUndefined()
+    expect(GWS.handlers[['docs', '+write'].join(' ')]?.write).toBe(true)
     expect(GWS.handlers[['drive', 'files', 'list'].join(' ')]?.write).toBe(false)
     expect(GWS.handlers[['slides', 'presentations', 'get'].join(' ')]?.write).toBe(false)
     expect(GWS.handlers[['slides', 'presentations', 'create'].join(' ')]?.write).toBe(true)
@@ -637,7 +639,7 @@ describe('gws api passthrough', () => {
     expect(result[1].exitCode).toBe(2)
   })
 
-  it('malformed --json is a usage error with the shared wording', async () => {
+  it('malformed --json is a validation error', async () => {
     const result = await runGwsMethod(
       method('drive.files.create'),
       ACCESSOR,
@@ -646,8 +648,10 @@ describe('gws api passthrough', () => {
       context({ flags: { json: '{not json' } }),
     )
     if (result === null) throw new Error('expected result')
-    expect(result[1].exitCode).toBe(2)
-    expect(DEC.decode(result[1].stderr as Uint8Array)).toBe('--json must be valid JSON\n')
+    expect(result[1].exitCode).toBe(3)
+    expect(DEC.decode(result[1].stderr as Uint8Array)).toBe(
+      'error[validation]: Invalid --json body: key must be a string at line 1 column 2\n',
+    )
   })
 
   it('requires a JSON object for a request body', async () => {
@@ -659,8 +663,10 @@ describe('gws api passthrough', () => {
       context({ flags: { json: '[1]' } }),
     )
     if (result === null) throw new Error('expected result')
-    expect(result[1].exitCode).toBe(2)
-    expect(DEC.decode(result[1].stderr as Uint8Array)).toBe('--json must be a JSON object\n')
+    expect(result[1].exitCode).toBe(3)
+    expect(DEC.decode(result[1].stderr as Uint8Array)).toBe(
+      'error[validation]: Request body failed schema validation:\n- $: Expected object\n',
+    )
   })
 
   it('reports missing path parameters as validation errors', async () => {

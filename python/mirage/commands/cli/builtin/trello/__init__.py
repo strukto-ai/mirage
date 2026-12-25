@@ -28,7 +28,11 @@ from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.trello.config import TrelloConfig
 
-ARG = Argument("texts", nargs="*", metavar="")
+BOARD = Argument("BOARD_ID", help="Trello board ID")
+
+LIST = Argument("LIST_ID", help="Trello list ID")
+
+CARD = Argument("CARD_ID", help="Trello card ID")
 
 CARD_ID = Argument("--card_id", help="Trello card ID")
 
@@ -51,7 +55,8 @@ TEXT_FILE = Argument(
 TRELLO = CLI(
     spec=CommandSpec(
         name="trello",
-        description="Trello REST API client",
+        description="Custom Trello CLI for Mirage",
+        epilog="List your boards with trello board list.",
         subcommands=(
             CommandSpec(
                 name="board",
@@ -64,12 +69,12 @@ TRELLO = CLI(
                     CommandSpec(
                         name="show",
                         description="Get one board by ID",
-                        arguments=(ARG,),
+                        arguments=(BOARD,),
                     ),
                     CommandSpec(
                         name="members",
                         description="List a board's members",
-                        arguments=(ARG,),
+                        arguments=(BOARD,),
                     ),
                 ),
             ),
@@ -80,7 +85,7 @@ TRELLO = CLI(
                     CommandSpec(
                         name="list",
                         description="List a board's lists",
-                        arguments=(ARG,),
+                        arguments=(BOARD,),
                     ),
                 ),
             ),
@@ -91,7 +96,7 @@ TRELLO = CLI(
                     CommandSpec(
                         name="list",
                         description="List a board's labels",
-                        arguments=(ARG,),
+                        arguments=(BOARD,),
                     ),
                 ),
             ),
@@ -102,17 +107,17 @@ TRELLO = CLI(
                     CommandSpec(
                         name="list",
                         description="List the cards in a list",
-                        arguments=(ARG,),
+                        arguments=(LIST,),
                     ),
                     CommandSpec(
                         name="show",
                         description="Get one card by ID",
-                        arguments=(ARG,),
+                        arguments=(CARD,),
                     ),
                     CommandSpec(
                         name="comments",
                         description="List a card's comments",
-                        arguments=(ARG,),
+                        arguments=(CARD,),
                     ),
                     CommandSpec(
                         name="create",

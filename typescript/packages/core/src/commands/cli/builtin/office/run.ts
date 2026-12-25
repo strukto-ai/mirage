@@ -38,6 +38,13 @@ export function runCommand(
   const spec = ctx.spec ?? new CommandSpec()
   const flags = new FlagView(ctx.flags, spec)
   const name = spec.name
+  if ((name === 'get' || name === 'raw') && texts[1] !== undefined) {
+    const message = `Unrecognized command or argument '${texts[1]}'.\n\n`
+    return Promise.resolve([
+      null,
+      new IOResult({ exitCode: 1, stderr: new TextEncoder().encode(message) }),
+    ])
+  }
   const [workbook] = paths
   if (workbook === undefined) throw new Error('office: the workbook operand is missing')
   const operands = [workbook]

@@ -25,6 +25,8 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.linear.client import (
     RelationType,
+    check_issue_scope,
+    filtered_teams,
     get_relation_issue,
     issue_relation_create,
     issue_relation_delete,
@@ -104,6 +106,8 @@ async def add(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     source, kind, target = relation_operands(texts)
+    await check_issue_scope(accessor, source)
+    await check_issue_scope(accessor, target)
     issue = await get_relation_issue(accessor, source)
     related = await get_relation_issue(accessor, target)
     relation = await issue_relation_create(
@@ -120,11 +124,24 @@ async def list_relations(
 ) -> tuple[ByteSource | None, IOResult]:
     if len(texts) != 1:
         raise ValueError("expected ISSUE")
-    issue = await get_relation_issue(accessor, prepare_reference(texts[0]))
+    key = prepare_reference(texts[0])
+    await check_issue_scope(accessor, key)
+    issue = await get_relation_issue(accessor, key)
     outgoing = await list_issue_relations(accessor, issue["id"])
     incoming = await list_issue_relations(accessor, issue["id"], incoming=True)
+    rows = outgoing + incoming
+    if accessor.config.team_ids:
+        keys = {team["key"] for team in await filtered_teams(accessor)}
+        rows = [
+            row
+            for row in rows
+            if all(
+                row[field]["identifier"].partition("-")[0] in keys
+                for field in ("issue", "relatedIssue")
+            )
+        ]
     return json_bytes(
-        [normalize_relation(row, issue["id"]) for row in outgoing + incoming]
+        [normalize_relation(row, issue["id"]) for row in rows]
     ), IOResult()
 
 
@@ -135,6 +152,8 @@ async def delete_relation(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     source, kind, target = relation_operands(texts)
+    await check_issue_scope(accessor, source)
+    await check_issue_scope(accessor, target)
     issue = await get_relation_issue(accessor, source)
     related = await get_relation_issue(accessor, target)
     payload = relation_input(kind, issue["id"], related["id"])

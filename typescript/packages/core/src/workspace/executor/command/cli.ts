@@ -18,6 +18,7 @@ import {
   directoryRefusal,
   clapMissingOperands,
   clapStrayOperand,
+  clickError,
   leafRefusal,
 } from '../../../commands/cli/refusal.ts'
 import { missCondition, pathStat } from '../../mount/namespace/probe.ts'
@@ -25,8 +26,8 @@ import { FileType, wordText, PathSpec, type Producer } from '../../../types.ts'
 import { flagOccurrences } from '../../../commands/spec/flag_view.ts'
 import type { SessionProcesses } from '../../../execution/process/session.ts'
 import { COBRA_EXIT, cobraRefusal, leafMessage } from '../../../commands/cli/cobra.ts'
-import { CLAP_EXIT, CLI_CONFIG_ENV } from '../../../commands/cli/constants.ts'
-import type { CLI, CLIHandler } from '../../../commands/cli/types.ts'
+import { CLAP_EXIT, CLICK_EXIT, CLI_CONFIG_ENV } from '../../../commands/cli/constants.ts'
+import { type CLI, type CLIHandler, FormattedCommandRoot } from '../../../commands/cli/types.ts'
 import type { CommandFnResult, Context } from '../../../commands/config.ts'
 import { leafParse, nodeHelp, ownsArgv, walk } from '../../../commands/cli/walk.ts'
 import {
@@ -57,7 +58,7 @@ import type { Runtime } from '../../../runtime/base.ts'
 import { RemoteRuntime } from '../../../runtime/machine/runtime.ts'
 import { WorkspaceRuntime } from '../../../runtime/workspace.ts'
 import { optionError, parseFlags } from './flags.ts'
-import { encodeText } from '../../../shell/bytes.ts'
+import { decodeText, encodeText } from '../../../shell/bytes.ts'
 import type { IdSource } from '../../../utils/ids.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
 
@@ -330,6 +331,8 @@ export async function walkLeaf(
   // level; without it the fetched credential never enters groupFlags.
   const result = walk(name, cli.spec, argv, session.cwd, envSnapshot(session))
   if (result.leaf === null) {
+    if (result.exitCode && cli.spec instanceof FormattedCommandRoot)
+      return formattedRefusal(cli.spec, name, argv, cmdStr, result.output)
     const stderr = result.stream === 'stderr' ? result.output : new Uint8Array(0)
     const stdout = result.stream === 'stdout' ? result.output : null
     const io = new IOResult({ exitCode: result.exitCode, stderr })
@@ -413,6 +416,11 @@ export async function walkLeaf(
       session.env,
     )
     code = CLAP_EXIT
+  } else if (parsed.missingRequiredOperands[0] !== undefined && style === UsageStyle.CLICK) {
+    msg = encodeText(
+      clickError(prog, parseSpec, `Missing argument '${parsed.missingRequiredOperands[0]}'.`),
+    )
+    code = CLICK_EXIT
   } else if (parsed.missingRequiredOperands.length > 0 && style === UsageStyle.ARGPARSE) {
     const usage = nodeHelp(prog, parseSpec, style).split('\n')[0] ?? ''
     const missing = [...new Set(parsed.missingRequiredOperands)].join(', ')
@@ -420,6 +428,8 @@ export async function walkLeaf(
     code = ARGPARSE_EXIT
   }
   if (msg !== null) {
+    if (cli.spec instanceof FormattedCommandRoot)
+      return formattedRefusal(cli.spec, name, argv, cmdStr, msg)
     return [
       shown,
       new IOResult({ exitCode: code, stderr: msg.length > 0 ? msg : null }),
@@ -659,4 +669,16 @@ export async function runWalked(
   }
 
   return [stdout, io, await execNode(walked.cmdStr, io, walked.paths)]
+}
+
+async function formattedRefusal(
+  spec: FormattedCommandRoot,
+  name: string,
+  argv: readonly string[],
+  cmdStr: string,
+  message: Uint8Array,
+): Promise<[ByteSource | null, IOResult, ExecutionNode]> {
+  const [stdout, io] = spec.formatError(name, argv, decodeText(message))
+  const stderr = await materialize(io.stderr)
+  return [stdout, io, new ExecutionNode({ command: cmdStr, exitCode: io.exitCode, stderr })]
 }

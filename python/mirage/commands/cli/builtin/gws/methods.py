@@ -31,7 +31,7 @@ from mirage.core.google.client import (
 # speaks raw API resources: `--params` carries path/query parameters,
 # `--json` the request body, and the output is the API response JSON.
 # Each entry here is one such passthrough method; the bespoke verbs
-# (sheets read/write/append, docs write, the gmail helpers) stay
+# (sheets +read/+append, docs +write, the Gmail helpers) stay
 # hand-written beside them in the tree.
 
 

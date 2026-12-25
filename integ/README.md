@@ -4,31 +4,35 @@ Cross-host integration tests: one declarative case corpus runs on the python
 host and the typescript host against the same targets, so the two
 implementations cannot drift apart.
 
-Linear issue relation compatibility is checked by `linear_conformance.ts` against
+`linear_conformance.ts` checks the virtual CLI against
 schpet/linear-cli v3.1.0 at `02571d34be662e5487204841fb80bf23ed79b4f0`.
 Set `LINEAR_BIN` to its built binary and `LINEAR_REFERENCE` to its clean source
 checkout, then run `pnpm run linear:conformance` from `integ/`. The runner checks
-both the pinned revision and binary version. Its local fake verifies mutation
-inputs, directions, pagination, refusal without confirmation, duplicate state
-changes and restoration. The virtual CLI also checks policy refusal and cached
-VFS reads after mutation. JSON rendering, raw ID operands and explicit list
-operands are intentional differences documented in the CLI reference.
+both the pinned revision and binary version. It verifies the registered
+command paths, positional operands and flags against the reference. Both
+CLIs run against the same local fake to compare Markdown and JSON issue
+views, JSON comment lists, issue and comment write confirmations and
+rejected commands. Relation cases cover mutation inputs, directions,
+pagination, confirmation and restoration of duplicate issue states. The
+suite also checks policy refusals and cached VFS reads after a mutation.
+Relation JSON, raw ID operands and explicit list operands are intentional
+differences documented in the CLI reference.
 `integ/cli/linear.json` runs the same mutation and cache-read sequence on both
 hosts. The existing whole-host Python, TypeScript and `integ/**` filters select
-the `integ-facets` job for these files; that job builds the pinned reference and
-runs conformance before the regular CLI and project batteries.
+the `integ-facets` job for these files. That job builds the pinned reference
+and runs conformance before the regular CLI and project batteries.
 
 The virtual `tvly` is checked by `tvly_conformance.ts` against the real Tavily
-CLI (npm `@tavily/cli` 1.0.2). It starts the Tavily fake (`world/typescript/src/sims/tavily/`) in
-process, points the real binary at it with `TAVILY_API_BASE_URL` and a fresh
-`HOME`, and runs every case in `integ/cli/tvly.json` that names no mount path,
-so each golden there is what upstream prints. Set `TVLY_BIN` to the installed
-`tvly`, then run `pnpm run tvly:conformance` from `integ/`; it refuses any other
-version. Help pages (Mirage's argparse layout, not commander's) and `auth`
-(the key comes from the install's config, not `TAVILY_API_KEY`) are the
-reasoned skips. Both battery hosts start the same fake themselves, so the
-`cli-tvly` target needs no CI setup; `integ-facets` runs it with the cli facet
-and runs conformance after.
+CLI (npm `@tavily/cli` 1.0.2). It starts the Tavily fake
+(`world/typescript/src/sims/tavily/`) in process and points the binary at it
+with `TAVILY_API_BASE_URL` and a fresh `HOME`. It compares the cases from
+`integ/cli/tvly.json`, including the usage lines for each command and
+research verb. Cases that use workspace paths or report the install's
+credential source are skipped. Set `TVLY_BIN` to the installed `tvly`, then
+run `pnpm run tvly:conformance` from `integ/`. It refuses any other version.
+Both battery hosts start the same fake themselves, so the `cli-tvly` target
+needs no CI setup. `integ-facets` runs it with the CLI facet and runs
+conformance after.
 
 ## Pieces
 
@@ -47,7 +51,7 @@ and runs conformance after.
   `NAME_URL=...` line per arm. They read their worlds from `fixtures/` here,
   which every start names (`--fixture-root`). Some fakes carry a selftest
   (`pnpm run selftest <name> --fixture-root ../../integ/fixtures` in
-  `world/typescript`). Linear relations also run
+  `world/typescript`). Linear issues, comments and relations also run
   `linear:conformance` against the pinned real CLI; the shared battery
   exercises the remaining Linear and Trello commands.
 - `server/`: the servers that are not vendor fakes. `server/mcp/main.ts` is a stateless
@@ -778,10 +782,19 @@ credential from deletion, then restarts it and checks token redaction.
 Formatting and stream unit tests consolidated under `commands/builtin/utils/`
 remain covered by the same whole-host filters on both hosts.
 The TypeScript battery's `integ/**` filter includes `integ/gws_conformance.ts`.
-It runs the Drive listing and download cases from `integ/cli/gws.json` with
-Google Workspace CLI 0.22.5 against the same local Google service.
+It checks helper names and flags against Google Workspace CLI 0.22.5 help.
+It also compares parser errors, helper previews, Drive listings and downloads
+from `integ/cli/gws.json` against that binary using the local Google service.
 For a local run, set `GWS_BIN` to the absolute path of the pinned binary.
 From `typescript/`, run `pnpm --filter @struktoai/mirage-integ exec tsx gws_conformance.ts`.
+
+The `integ/**` battery filter runs `slack_conformance.ts` in `integ-facets`.
+It compares `slack api` argument and flag errors with Slack CLI v4.17.0
+offline, using a fresh home directory and a dummy token. The shared CLI
+battery checks API responses against the local Slack simulator on both hosts.
+To run the parser check from `integ/`, set `SLACK_BIN` to the pinned binary
+and run `pnpm exec tsx slack_conformance.ts`.
+
 The Cloudflare filter includes the Wasm build scripts in both the core and Cloudflare packages.
 
 | Changed                                                                                                                                                                     | Also sets                                           |

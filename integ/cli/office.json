@@ -1145,6 +1145,32 @@
         "stdout": "#OCLI_NOTEVAL!\n13\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "office_unknown_root_option",
+      "seq": 13600087,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli --zz-mirage-invalid > /scratch/refusal-root; rc=$?; head -n 2 /scratch/refusal-root; exit \"$rc\"",
+      "expect": {
+        "exit": 1,
+        "stdout": "\nDescription:\n",
+        "stderr": "Required command was not provided.\nUnrecognized command or argument '--zz-mirage-invalid'.\n\n"
+      }
+    },
+    {
+      "id": "office_dashed_filename_missing_swap_paths",
+      "seq": 13600088,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli swap --zz-mirage-invalid > /scratch/refusal-swap; rc=$?; head -n 5 /scratch/refusal-swap; exit \"$rc\"",
+      "expect": {
+        "exit": 1,
+        "stdout": "Description:\n  Swap two elements in the document\n\nUsage:\n  officecli swap <file> <path1> <path2> [options]\n",
+        "stderr": "Required argument missing for command: 'swap'.\nRequired argument missing for command: 'swap'.\n\n"
+      }
     }
   ]
 }

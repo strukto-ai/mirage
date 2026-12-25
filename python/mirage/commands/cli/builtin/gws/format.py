@@ -15,6 +15,9 @@
 import json
 from typing import Any
 
+from mirage.commands.cli.types import FormattedCommandRoot
+from mirage.io.types import CommandOutput, IOResult
+
 
 def _compact(value: Any) -> str:
     return json.dumps(
@@ -125,3 +128,47 @@ def render(
     else:
         text = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2)
     return (text + "\n").encode()
+
+
+def validation_error(message: str) -> CommandOutput:
+    return render(
+        {
+            "error": {
+                "code": 400,
+                "message": message,
+                "reason": "validationError",
+            }
+        }
+    ), IOResult(exit_code=3, stderr=f"error[validation]: {message}\n".encode())
+
+
+class GwsCommandRoot(FormattedCommandRoot):
+    def format_error(
+        self, name: str, argv: list[str], message: str
+    ) -> CommandOutput:
+        """The native CLI selects its service before parsing the remaining words."""
+        services = {child.name: child for child in self.subcommands}
+        if argv and argv[0].startswith("-"):
+            message = (
+                f"No service specified. Usage: {name} <service> <resource> "
+                "[sub-resource] <method> [flags]"
+            )
+        elif argv and argv[0] not in services:
+            message = (
+                f"Unknown service '{argv[0]}'. "
+                f"Known services: {', '.join(services)}."
+            )
+        elif argv:
+            message = message.replace(
+                f"\nUsage: {name} {argv[0]} ", f"\nUsage: {name} ", 1
+            )
+            if len(argv) >= 2 and any(
+                child.name == f"+{argv[1]}"
+                for child in services[argv[0]].subcommands
+            ):
+                message = message.replace(
+                    "\n\nUsage:",
+                    f"\n\n  tip: a similar subcommand exists: '+{argv[1]}'\n\nUsage:",
+                    1,
+                )
+        return validation_error(message)

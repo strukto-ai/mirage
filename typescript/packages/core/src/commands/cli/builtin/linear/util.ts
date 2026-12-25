@@ -17,16 +17,17 @@ import {
   getViewer,
   resolveIssueId,
   listTeamMembers,
-  listTeams,
+  filteredTeams,
+  checkIssueScope,
   listTeamLabels,
   teamProjectPages,
   resolveUserId,
   type IssueFields,
 } from '../../../../core/linear/client.ts'
-import { getIssue } from '../../../../core/linear/client.ts'
+import { prepareReference } from './issue/relation.ts'
 import { materialize, type ByteSource } from '../../../../io/types.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
-import { firstText } from '../../operand.ts'
+import type { Context } from '../../../config.ts'
 import { enoent } from '../../../../errors/fs.ts'
 import { asObject, records, stringOf } from '../../../../utils/records.ts'
 import { rstripNewlines } from '../../../../utils/text.ts'
@@ -36,7 +37,9 @@ const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const DEC = new TextDecoder()
 
 export async function resolveIssue(accessor: LinearAccessor, token: string): Promise<string> {
-  if (ISSUE_KEY_RE.test(token)) return resolveIssueId(accessor.transport, null, token)
+  if (token.includes('/')) token = prepareReference(token)
+  await checkIssueScope(accessor, token)
+  if (ISSUE_KEY_RE.test(token)) return resolveIssueId(accessor.transport, null, token.toUpperCase())
   return token
 }
 
@@ -49,7 +52,7 @@ export async function resolveStateId(
   teamId: string,
   stateName: string,
 ): Promise<string> {
-  const teams = await listTeams(accessor.transport)
+  const teams = await filteredTeams(accessor)
   for (const team of teams) {
     if (team.id !== teamId) continue
     const states = records(asObject(team.states).nodes)
@@ -62,16 +65,10 @@ export async function resolveStateId(
   throw enoent(stateName)
 }
 
-/** The team an issue is on. */
-export async function teamIdOf(accessor: LinearAccessor, issueId: string): Promise<string> {
-  const issue = await getIssue(accessor.transport, issueId)
-  return stringOf(asObject(issue.team), 'id')
-}
-
 /** Every member of every team, once. */
 export async function allUsers(accessor: LinearAccessor): Promise<Record<string, unknown>[]> {
   const users = new Map<string, Record<string, unknown>>()
-  for (const team of await listTeams(accessor.transport)) {
+  for (const team of await filteredTeams(accessor)) {
     for (const user of await listTeamMembers(accessor.transport, stringOf(team, 'id'))) {
       const id = stringOf(user, 'id')
       if (!users.has(id)) users.set(id, user)
@@ -85,7 +82,7 @@ export async function findUser(
   accessor: LinearAccessor,
   who: string,
 ): Promise<Record<string, unknown>> {
-  if (who === 'me') return getViewer(accessor.transport)
+  if (who === 'me' || who === '@me') return getViewer(accessor.transport)
   const names = ['email', 'name', 'displayName', 'id']
   const found = (await allUsers(accessor)).find((user) =>
     names.some((key) => stringOf(user, key).toLowerCase() === who.toLowerCase()),
@@ -96,7 +93,7 @@ export async function findUser(
 
 async function assigneeId(accessor: LinearAccessor, who: string): Promise<string> {
   if (UUID_RE.test(who)) return who
-  if (who.includes('@')) return resolveUserId(accessor.transport, null, who)
+  if (who.includes('@') && who !== '@me') return resolveUserId(accessor.transport, null, who)
   return stringOf(await findUser(accessor, who), 'id')
 }
 
@@ -112,15 +109,24 @@ export async function issueFields(
   const fields: IssueFields = {}
   const assignee = fl.asStr('assignee')
   if (assignee) fields.assigneeId = await assigneeId(accessor, assignee)
-  const priority = fl.asInt('priority')
-  if (priority !== undefined) fields.priority = priority
+  const priority = fl.asStr('priority')
+  if (priority !== undefined) {
+    const names = ['none', 'urgent', 'high', 'medium', 'low']
+    const value = /^[0-4]$/.test(priority)
+      ? Number(priority)
+      : names.indexOf(priority.toLowerCase())
+    if (value < 0) throw new Error('priority must be none, urgent, high, medium, low or 0-4')
+    fields.priority = value
+  }
+  const project = fl.asStr('project')
+  if (project) fields.projectId = await resolveProjectId(accessor, teamId, project)
   const state = fl.asStr('state')
   if (state) fields.stateId = await resolveStateId(accessor, teamId, state)
   const labels = fl.asList('label')
   if (labels.length > 0) {
     fields.labelIds = []
     for (const name of labels) {
-      fields.labelIds.push(await resolveLabelId(accessor, teamId, null, name))
+      fields.labelIds.push(await resolveLabelId(accessor, teamId, name))
     }
   }
   const dueDate = fl.asStr('due_date')
@@ -133,51 +139,42 @@ export async function issueFields(
 export async function resolveLabelId(
   accessor: LinearAccessor,
   teamId: string,
-  labelId: string | null | undefined,
-  labelName: string | null | undefined,
+  name: string,
 ): Promise<string> {
-  if (labelId !== undefined && labelId !== null && labelId !== '') return labelId
-  if (labelName === undefined || labelName === null || labelName === '') {
-    throw new Error('--label or --label-name is required')
-  }
   for (const label of await listTeamLabels(accessor.transport, teamId)) {
-    if (label.name === labelName && typeof label.id === 'string') return label.id
+    if (label.id === name || label.name === name) return stringOf(label, 'id')
   }
-  throw enoent(labelName)
+  throw enoent(name)
 }
 
 export async function resolveProjectId(
   accessor: LinearAccessor,
   teamId: string,
-  projectId: string | null | undefined,
-  projectName: string | null | undefined,
+  name: string,
 ): Promise<string> {
-  if (projectId !== undefined && projectId !== null && projectId !== '') return projectId
-  if (projectName === undefined || projectName === null || projectName === '') {
-    throw new Error('--project or --project-name is required')
-  }
   for await (const projects of teamProjectPages(accessor.transport, teamId)) {
     for (const project of projects) {
-      if (project.name === projectName && typeof project.id === 'string') return project.id
+      if (project.id === name || project.name === name) return stringOf(project, 'id')
     }
   }
-  throw enoent(projectName)
+  throw enoent(name)
 }
 
-/** Resolve what add-label and remove-label act on. */
-export async function issueLabels(
-  accessor: LinearAccessor,
-  texts: readonly string[],
+export async function markdownInput(
   fl: FlagView,
-): Promise<{ issueId: string; existing: string[]; labelId: string }> {
-  const issueId = await resolveIssue(accessor, firstText(texts, 'issue key'))
-  const issue = await getIssue(accessor.transport, issueId)
-  const teamId = stringOf(asObject(issue.team), 'id')
-  const labelId = await resolveLabelId(accessor, teamId, fl.asStr('label'), fl.asStr('label_name'))
-  const existing = records(asObject(issue.labels).nodes).flatMap((node) =>
-    typeof node.id === 'string' ? [node.id] : [],
-  )
-  return { issueId, existing, labelId }
+  ctx: Context,
+  field: string,
+): Promise<string | null> {
+  const text = fl.asStr(field)
+  const file = fl.asPath(field + '_file')
+  if (file !== undefined) {
+    if (text !== undefined) throw new Error(`choose either --${field} or --${field}-file`)
+    if (file.rawPath !== '-') {
+      if (ctx.vfs == null) throw new Error('no workspace files')
+      return rstripNewlines(DEC.decode(await ctx.vfs.read(file)))
+    }
+  }
+  return text ?? (await pipedText(ctx.stdin))
 }
 
 /**
@@ -193,26 +190,8 @@ export async function pipedText(stdin: ByteSource | null): Promise<string | null
   return text === '' ? null : text
 }
 
-export async function textOrStdin(
-  inlineText: string | null | undefined,
-  stdin: ByteSource | null,
-  errorMessage: string,
-): Promise<string> {
-  if (inlineText !== undefined && inlineText !== null && inlineText !== '') return inlineText
-  const text = await pipedText(stdin)
-  if (text === null) throw new Error(errorMessage)
-  return text
-}
-
-/**
- * An issue's new description, or null to leave it as it is. The flag is the
- * text as given, so `--description ''` clears it; stdin is read only when
- * the flag is absent.
- */
-export async function descriptionOf(
-  inlineText: string | undefined,
-  stdin: ByteSource | null,
-): Promise<string | null> {
-  if (inlineText !== undefined) return inlineText
-  return pipedText(stdin)
+export function confirmation(message: string, record: Record<string, unknown>): Uint8Array {
+  const url = stringOf(record, 'url')
+  const link = url ? `${url}\n` : ''
+  return new TextEncoder().encode(`✓ ${message}\n${link}`)
 }

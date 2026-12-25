@@ -19,7 +19,7 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "hf repo create integ/made --repo-type dataset",
+      "command": "hf repos create integ/made --repo-type dataset",
       "expect": {
         "exit": 0,
         "stdout": "http://127.0.0.1:5086/datasets/integ/made\n",
@@ -45,7 +45,7 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "hf repo tag create integ/repo-cli v1 --message 'first cut' && hf repo tag list integ/repo-cli",
+      "command": "hf repos tag create integ/repo-cli v1 --message 'first cut' && hf repos tag list integ/repo-cli",
       "expect": {
         "exit": 0,
         "stdout": "Tag v1 created on integ/repo-cli\nv1\n",
@@ -110,7 +110,7 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "hf repo-files delete integ/repo-cli 'sub/*' --commit-message 'drop sub' | sed 's,/commit/[0-9a-f]*,/commit/SHA,' && hf download integ/repo-cli --include 'sub/*' --local-dir /scratch/gone",
+      "command": "hf repos delete-files integ/repo-cli 'sub/*' --commit-message 'drop sub' | sed 's,/commit/[0-9a-f]*,/commit/SHA,' && hf download integ/repo-cli --include 'sub/*' --local-dir /scratch/gone",
       "expect": {
         "exit": 1,
         "stdout": "Files correctly deleted from repo. Commit: http://127.0.0.1:5086/integ/repo-cli/commit/SHA.\n",
@@ -123,7 +123,7 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "hf repo tag delete integ/repo-cli v1 --yes && hf repo tag list integ/repo-cli",
+      "command": "hf repos tag delete integ/repo-cli v1 --yes && hf repos tag list integ/repo-cli",
       "expect": {
         "exit": 0,
         "stdout": "Tag v1 deleted on integ/repo-cli\n",
@@ -201,7 +201,7 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "hf repo create integ/priv --private",
+      "command": "hf repos create integ/priv --private",
       "expect": {
         "exit": 0,
         "stdout": "http://127.0.0.1:5086/integ/priv\n",
@@ -214,7 +214,7 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "hf repo create integ/spc --repo-type space --space_sdk gradio",
+      "command": "hf repos create integ/spc --type space --space-sdk gradio",
       "expect": {
         "exit": 0,
         "stdout": "http://127.0.0.1:5086/spaces/integ/spc\n",
@@ -344,7 +344,7 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "mkdir -p /scratch/dl/v1 /scratch/dl/v2 && echo -n a > /scratch/dl/v1/a.txt && echo -n o > /scratch/dl/v1/old.txt && echo -n x > /scratch/dl/v1/x.bin && echo -n A > /scratch/dl/v2/a.txt && hf upload integ/repo-cli /scratch/dl/v1 dl --commit-message v1 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --delete '*.txt' --commit-message v2 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --delete '*.txt' --commit-message unchanged > /dev/null && hf upload integ/repo-cli /scratch/dl/v2/a.txt dl/a.txt --commit-message unchanged > /dev/null && hf download integ/repo-cli --include 'dl/*' --local-dir /scratch/dl/out && cat /scratch/dl/out/dl/a.txt && echo && hf repo-files delete integ/repo-cli 'dl/[^a]*' --commit-message v3 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --include 'none*' --delete 'x*' --commit-message v4 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --include 'none*' --commit-message v5 && hf download integ/repo-cli --include 'dl/*' --local-dir /scratch/dl/gone",
+      "command": "mkdir -p /scratch/dl/v1 /scratch/dl/v2 && echo -n a > /scratch/dl/v1/a.txt && echo -n o > /scratch/dl/v1/old.txt && echo -n x > /scratch/dl/v1/x.bin && echo -n A > /scratch/dl/v2/a.txt && hf upload integ/repo-cli /scratch/dl/v1 dl --commit-message v1 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --delete '*.txt' --commit-message v2 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --delete '*.txt' --commit-message unchanged > /dev/null && hf upload integ/repo-cli /scratch/dl/v2/a.txt dl/a.txt --commit-message unchanged > /dev/null && hf download integ/repo-cli --include 'dl/*' --local-dir /scratch/dl/out && cat /scratch/dl/out/dl/a.txt && echo && hf repos delete-files integ/repo-cli 'dl/[^a]*' --commit-message v3 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --include 'none*' --delete 'x*' --commit-message v4 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --include 'none*' --commit-message v5 && hf download integ/repo-cli --include 'dl/*' --local-dir /scratch/dl/gone",
       "expect": {
         "exit": 1,
         "stdout": "/scratch/dl/out/dl/a.txt\n/scratch/dl/out/dl/x.bin\n/scratch/dl/out\nA\nhttp://127.0.0.1:5086/integ/repo-cli/tree/main/dl\n",
@@ -397,7 +397,7 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "hf download integ/repo-cli --include '*.txt' --max-workers 0 --local-dir /scratch/w0; echo rc=$?; hf download integ/repo-cli one_byte.txt --max-workers 0 --local-dir /scratch/w1 --quiet && cat /scratch/w1/one_byte.txt",
+      "command": "hf download integ/repo-cli --include '*.txt' --max-workers 0 --local-dir /scratch/w0; echo rc=$?; hf download integ/repo-cli one_byte.txt --max-workers 0 --local-dir /scratch/w1 -q && cat /scratch/w1/one_byte.txt",
       "expect": {
         "exit": 0,
         "stdout": "rc=1\n/scratch/w1\nxy",
@@ -410,11 +410,141 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "hf repo tag create integ/repo-cli v-empty --revision ''",
+      "command": "hf repos tag create integ/repo-cli v-empty --revision ''",
       "expect": {
         "exit": 1,
         "stdout": "",
-        "stderr": "hf repo tag create: {\"error\":\"not_found\",\"method\":\"POST\",\"path\":\"/api/models/integ/repo-cli/tag/\"}\n"
+        "stderr": "hf repos tag create: {\"error\":\"not_found\",\"method\":\"POST\",\"path\":\"/api/models/integ/repo-cli/tag/\"}\n"
+      }
+    },
+    {
+      "id": "hf_create_rejects_underscored_sdk",
+      "seq": 19128348,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf repos create --space_sdk",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "Usage: hf repos create [OPTIONS] REPO_ID\nTry 'hf repos create --help' for help.\n\nError: No such option '--space_sdk'.\n\nAvailable options for 'hf repos create':\n  --repo-type, --type [model|dataset|space] Repository type (model, dataset or space)  [default: model]\n  --private                      Create a private repo if it does not exist yet\n  --space-sdk [gradio|streamlit|docker|static] SDK required when creating a Space with --type space\n  --exist-ok                     Do not raise an error if repo already exists\n  --resource-group-id TEXT       Resource group in which to create the repo. Resource groups is only available for Enterprise Hub organizations.\n  -h, --help                     Show this message and exit.\n\nRun 'hf repos create --help' for full details.\n\nDid you mean: --space-sdk?\n"
+      }
+    },
+    {
+      "id": "hf_create_rejects_abbreviated_type",
+      "seq": 19128349,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf repos create --typ",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "Usage: hf repos create [OPTIONS] REPO_ID\nTry 'hf repos create --help' for help.\n\nError: No such option '--typ'.\n\nAvailable options for 'hf repos create':\n  --repo-type, --type [model|dataset|space] Repository type (model, dataset or space)  [default: model]\n  --private                      Create a private repo if it does not exist yet\n  --space-sdk [gradio|streamlit|docker|static] SDK required when creating a Space with --type space\n  --exist-ok                     Do not raise an error if repo already exists\n  --resource-group-id TEXT       Resource group in which to create the repo. Resource groups is only available for Enterprise Hub organizations.\n  -h, --help                     Show this message and exit.\n\nRun 'hf repos create --help' for full details.\n\nDid you mean: --repo-type, --type?\n"
+      }
+    },
+    {
+      "id": "hf_download_rejects_unknown_before_missing_repo",
+      "seq": 19128350,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download --zz-mirage-invalid",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "Usage: hf download [OPTIONS] REPO_ID [FILENAMES]...\nTry 'hf download --help' for help.\n\nError: No such option '--zz-mirage-invalid'.\n\nAvailable options for 'hf download':\n  --repo-type, --type [model|dataset|space] Repository type (model, dataset or space)  [default: model]\n  --revision TEXT                A branch name, a tag, or a commit hash\n  --include TEXT                 Glob patterns to match files\n  --exclude TEXT                 Glob patterns to exclude files\n  --cache-dir TEXT               Workspace directory to hold the cache; defaults to HF_HUB_CACHE or HF_HOME/hub from the session\n  --force-download               Download even when the cache already holds the file\n  --local-dir TEXT               Download straight into this directory, with no cache in between\n  --max-workers INTEGER          Maximum number of workers to use for downloading files. Default is 8.\n  -q, --quiet                    Print only the path to the downloaded files\n  -h, --help                     Show this message and exit.\n\nRun 'hf download --help' for full details.\n"
+      }
+    },
+    {
+      "id": "hf_delete_files_rejects_unknown_before_missing_patterns",
+      "seq": 19128351,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf repos delete-files --zz-mirage-invalid",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "Usage: hf repos delete-files [OPTIONS] REPO_ID PATTERNS...\nTry 'hf repos delete-files --help' for help.\n\nError: No such option '--zz-mirage-invalid'.\n\nAvailable options for 'hf repos delete-files':\n  --repo-type, --type [model|dataset|space] Repository type (model, dataset or space)  [default: model]\n  --revision TEXT                A branch name, a tag, or a commit hash\n  --commit-message TEXT          The summary of the generated commit\n  --commit-description TEXT      The description of the generated commit\n  --create-pr                    Upload the content as a new Pull Request\n  -h, --help                     Show this message and exit.\n\nRun 'hf repos delete-files --help' for full details.\n"
+      }
+    },
+    {
+      "id": "hf_version_alias",
+      "seq": 19128352,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf --version | sed 's/[0-9][^ ]*/N/'",
+      "expect": {
+        "exit": 0,
+        "stdout": "hf version N (mirage)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_repos_help_names_supported_options",
+      "seq": 19128353,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf repos create --help | grep -q -- '--space-sdk' && hf repo create --help | grep -q -- '--type' && hf repos --help | grep -q 'delete-files'",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_click_usage_at_each_level",
+      "seq": 19128354,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf --help | head -n1; hf repos -h | head -n1; hf repos tag -h | head -n1; hf repos create --help | head -n1; hf download -h | head -n1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Usage: hf [OPTIONS] [COMMAND] [ARGS]...\nUsage: hf repos [OPTIONS] [COMMAND] [ARGS]...\nUsage: hf repos tag [OPTIONS] COMMAND [ARGS]...\nUsage: hf repos create [OPTIONS] REPO_ID\nUsage: hf download [OPTIONS] REPO_ID [FILENAMES]...\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_click_invalid_flag_root",
+      "seq": 19128355,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf --zz-mirage-invalid",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "Usage: hf [OPTIONS] [COMMAND] [ARGS]...\nTry 'hf --help' for help.\n\nError: No such option '--zz-mirage-invalid'.\n"
+      }
+    },
+    {
+      "id": "hf_click_invalid_flag_group",
+      "seq": 19128356,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf repos tag --zz-mirage-invalid",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "Usage: hf repos tag [OPTIONS] COMMAND [ARGS]...\nTry 'hf repos tag --help' for help.\n\nError: No such option '--zz-mirage-invalid'.\n\nAvailable commands for 'hf repos tag':\n  create                         Create a tag for a repo.\n  delete                         Delete a tag from a repo.\n  list                           List tags for a repo.\n\nRun 'hf repos tag --help' for full details.\n"
+      }
+    },
+    {
+      "id": "hf_click_invalid_flag_leaf",
+      "seq": 19128357,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf auth whoami --zz-mirage-invalid",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "Usage: hf auth whoami [OPTIONS]\nTry 'hf auth whoami --help' for help.\n\nError: No such option '--zz-mirage-invalid'.\n\nAvailable options for 'hf auth whoami':\n  -h, --help                     Show this message and exit.\n\nRun 'hf auth whoami --help' for full details.\n"
       }
     }
   ]

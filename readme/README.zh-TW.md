@@ -94,7 +94,10 @@ ws = Workspace(
     profiles={
         "analyst": {
             "paths": {"hide": ["/s3/secrets"]},
-            "commands": {"deny": ["slack send-message", "curl"]},
+            "commands": {
+                "slack": {"api": {"chat.postMessage": "deny"}},
+                "curl": "deny",
+            },
         },
     },
     # python 在行程內的 monty 上執行，或在 e2b 沙箱中執行
@@ -130,7 +133,7 @@ billing
 report.txt
 $ cat /s3/secrets/aws.txt
 cat: /s3/secrets/aws.txt: No such file or directory
-$ slack send-message --channel general --text "report is up"
+$ slack api chat.postMessage channel=C0123 text="report is up"
 slack: Permission denied
 ```
 

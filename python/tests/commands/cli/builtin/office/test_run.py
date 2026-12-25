@@ -286,16 +286,96 @@ async def test_lines_answer_as_officecli_does():
 
 
 @pytest.mark.asyncio
+async def test_help_uses_officecli_sections_and_optional_slots():
+    with Workspace({"/w": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("officecli", OFFICE)
+        root = await ws.shell("officecli --help")
+        page = await root.stdout_str()
+        assert page.startswith("Description:\n  officecli: AI-friendly CLI")
+        assert (
+            "\nUsage:\n  officecli [command] [options]\n\nOptions:\n" in page
+        )
+        assert "  --version       Show version information" in page
+        assert "\nCommands:\n" in page
+        assert "  swap <file> <path1> <path2>" in page
+        for args in ("help get", "get --help", "-? get", "help get --json"):
+            result = await ws.shell(f"officecli {args}")
+            assert result.exit_code == 0
+            assert await result.stdout_str() == (
+                "Description:\n  Get a document node by path\n\n"
+                "Usage:\n  officecli get <file> [<path>] [options]\n\n"
+                "Arguments:\n"
+                "  <file>  Office document path (required even with open/close mode)\n"
+                "  <path>  DOM path [default: /]\n\n"
+                "Options:\n"
+                "  --depth <depth>  Depth of child nodes to include [default: 1]\n"
+                "  --json           Output as JSON (AI-friendly)\n"
+                "  -?, -h, --help   Show help and usage information\n\n"
+            )
+
+
+@pytest.mark.asyncio
+async def test_unknown_options_follow_officecli_streams():
+    with Workspace({"/w": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("docs", OFFICE)
+        root = await ws.shell("docs --unknown")
+        assert root.exit_code == 1
+        assert (await root.stdout_str()).startswith("\nDescription:\n  docs:")
+        assert await root.stderr_str() == (
+            "Required command was not provided.\n"
+            "Unrecognized command or argument '--unknown'.\n\n"
+        )
+        for child in OFFICE.spec.subcommands:
+            verb = child.name
+            result = await ws.shell(f"docs {verb} --unknown")
+            assert result.exit_code == 1
+            if verb in ("get", "raw"):
+                assert (
+                    await result.stderr_str()
+                    == "Error: File not found: /--unknown\n"
+                )
+            elif verb in ("query", "set", "add", "move", "remove", "swap"):
+                count = 2 if verb == "swap" else 1
+                assert await result.stderr_str() == (
+                    f"Required argument missing for command: '{verb}'.\n"
+                    * count
+                    + "\n"
+                )
+                assert (
+                    await result.stdout_str()
+                    == (await ws.shell(f"docs {verb} --help")).stdout.decode()
+                )
+            else:
+                assert not await result.stdout_str()
+        for line in (
+            "create /w/book.xlsx --unknown",
+            "create /w/book.xlsx --for",
+        ):
+            assert (await ws.shell(f"docs {line}")).exit_code == 1
+            assert (await ws.shell("test ! -e /w/book.xlsx")).exit_code == 0
+        assert (await ws.shell("docs create /w/book.xlsx")).exit_code == 0
+        assert (
+            await ws.shell("docs get /w/book.xlsx / --unknown")
+        ).exit_code == 1
+        refused = await ws.shell(
+            "docs set /w/book.xlsx /Sheet1/A1 --prop value=x --unknown"
+        )
+        assert refused.exit_code == 1
+        cell = await ws.shell("docs get /w/book.xlsx /Sheet1/A1")
+        assert cell.stdout == b'/Sheet1/A1 (cell) "(empty)"\n'
+
+
+@pytest.mark.asyncio
 async def test_help_uses_the_registered_cli_name():
     with Workspace({"/w": RAMVFS()}, mode=MountMode.WRITE) as ws:
         for name in ("docs", "office"):
             ws.register_cli(name, OFFICE)
         for name in ("docs", "office"):
             for args, usage in (
-                ("--help", f"usage: {name} "),
+                ("--help", f"Usage:\n  {name} [command] [options]"),
                 ("help", f"Schema reference: {name} help "),
-                ("help query", f"usage: {name} query "),
-                ("query -h", f"usage: {name} query "),
+                ("help query", f"Usage:\n  {name} query <file> <selector>"),
+                ("query -h", f"Usage:\n  {name} query <file> <selector>"),
                 ("help docx move", f"Element reference: {name} help docx "),
                 ("help docx query", f"Run '{name} help docx query <element>'"),
                 ("help xlsx cell", f"{name} set "),

@@ -14,6 +14,7 @@
 
 from collections.abc import Iterator, Sequence
 
+from mirage.commands.cli.refusal import click_parts
 from mirage.commands.cli.walk import (
     clap_node_usage,
     find_child,
@@ -178,7 +179,10 @@ def cli_page(
     words = " ".join((head, *path))
     rows = subcommand_rows(node)
     listed = listed_node(node, style)
-    if style in (
+    if style is UsageStyle.CLICK:
+        usage, operands, options = click_parts(words, listed)
+        synopsis = usage.removeprefix("Usage: ")
+    elif style in (
         UsageStyle.ARGPARSE,
         UsageStyle.COBRA,
         UsageStyle.POPPLER,

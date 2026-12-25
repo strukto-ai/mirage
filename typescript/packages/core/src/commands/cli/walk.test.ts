@@ -11,6 +11,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import { SLACK } from './builtin/slack/index.ts'
+import { OFFICECLI } from './builtin/office/index.ts'
+import { HUBSPOT } from './builtin/hubspot/index.ts'
+import { GWS } from './builtin/gws/index.ts'
 import { PathSpec } from '../../types.ts'
 import { describe, expect, it } from 'vitest'
 import { ScriptSource } from '../../runtime/types.ts'
@@ -22,6 +26,7 @@ import { AST_GREP } from './builtin/ast_grep/index.ts'
 import { GH } from './builtin/gh/index.ts'
 import { GIT } from './builtin/git/index.ts'
 import { HIMALAYA } from './builtin/himalaya/index.ts'
+import { LINEAR } from './builtin/linear/index.ts'
 import { NTN } from './builtin/ntn/index.ts'
 import { TVLY } from './builtin/tvly/index.ts'
 import { cliSpecFor } from './specs.ts'
@@ -34,6 +39,7 @@ import {
   leafParse,
   nodeHelp,
   ownsArgv,
+  parseLeaf,
   suppliedEnvNames,
   walk,
 } from './walk.ts'
@@ -1248,4 +1254,58 @@ describe('leafParse', () => {
     )
     expect(parsed.invalidOptions).toEqual(['--ho'])
   })
+})
+
+describe('clap leaf parsing', () => {
+  it.each([
+    [HIMALAYA, 'message delete 20 --zz-mirage-invalid', '--zz-mirage-invalid'],
+    [HIMALAYA, 'message delete --jso', '--jso'],
+    [HIMALAYA, 'attachment download 1 --bogus', '--bogus'],
+    [HIMALAYA, 'flag set --bogus', '--bogus'],
+    [NTN, 'pages get --jso', '--jso'],
+    [NTN, 'api --meth', '--meth'],
+    [LINEAR, 'issue view PLAT-1 --jso', '--jso'],
+  ] as const)('rejects an undeclared option before dispatch (#%#)', (cli, line, invalid) => {
+    const result = walk(cli.spec.name, cli.spec, line.split(' '), '/')
+    expect(parseLeaf(cli, result, '/', cli.spec.name).invalidOptions).toEqual([invalid])
+  })
+
+  it.each([
+    ['envelope search subject --dashed', ['subject', '--dashed']],
+    ['message delete -- --literal', ['--literal']],
+    ['message send -- --raw', ['--raw']],
+    ['message delete 20 --json', ['20']],
+  ] as const)('preserves declared dashed operands: %s', (line, operands) => {
+    const result = walk('himalaya', HIMALAYA.spec, line.split(' '), '/')
+    const parsed = parseLeaf(HIMALAYA, result, '/', 'himalaya')
+    expect(parsed.invalidOptions).toEqual([])
+    expect(parsed.args.map(([word]) => word)).toEqual(operands)
+  })
+})
+
+it('uses the installed name for version without running a handler', () => {
+  for (const cli of [AST_GREP, GWS, HIMALAYA, HUBSPOT, LINEAR, NTN, OFFICECLI, SLACK, TVLY]) {
+    const version = walk('tool', cli.spec, ['--version'])
+    expect(version.leaf).toBeNull()
+    expect(version.exitCode).toBe(0)
+    expect(text(version.output)).toMatch(/^tool version .+ \(Mirage\)\n$/)
+    if (['ast-grep', 'linear', 'ntn', 'himalaya', 'hubspot'].includes(cli.spec.name))
+      expect(walk('tool', cli.spec, ['-V']).output).toEqual(version.output)
+  }
+})
+it('uses native help shapes and exact clap switches', () => {
+  expect(walk('ntn', NTN.spec, ['--hel']).exitCode).toBe(2)
+  expect(text(walk('chat', SLACK.spec, ['--no-color', '--version']).output)).toMatch(
+    /^chat version /,
+  )
+  const root = text(walk('hub', GH.spec, ['--help']).output)
+  expect(root).toContain('USAGE\n  hub <command> <subcommand> [flags]')
+  expect(root).toContain('COMMANDS\n')
+  expect(text(walk('tvly', TVLY.spec, ['--help']).output)).toContain(
+    'Usage: tvly [options] [command]',
+  )
+  const page = walk('chat', SLACK.spec, ['help', 'api']).output
+  expect(text(page)).toContain('USAGE\n  chat api <method> [key=value ...] [flags]')
+  expect(text(page)).toContain('METHODS\n')
+  expect(page).toEqual(walk('chat', SLACK.spec, ['api', '-h']).output)
 })

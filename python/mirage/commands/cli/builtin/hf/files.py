@@ -47,7 +47,7 @@ async def delete_cmd(
     revision already points at.
     """
     require_operands(texts, ["repo_id", "patterns"])
-    require_token(accessor, "repo-files delete")
+    require_token(accessor, "repos delete-files")
     fl = FlagView(ctx.flags, ctx.spec)
     repo_id, *patterns = list(texts)
     stderr = ""

@@ -227,7 +227,14 @@ export const pipelinesStages: CLIVerbFn<HubSpotAccessor> = async (
 }
 
 export const ownersList: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, _texts, ctx) => {
-  return [shown(new FlagView(ctx.flags, ctx.spec), await listOwners(accessor)), new IOResult()]
+  const fl = new FlagView(ctx.flags, ctx.spec)
+  const limit = fl.asInt('limit')
+  const after = fl.asStr('after')
+  if (limit === undefined && after === undefined)
+    return [shown(fl, await listOwners(accessor)), new IOResult()]
+  const params: Record<string, string> = { limit: String(limit ?? PAGE_SIZE) }
+  if (after !== undefined) params.after = after
+  return page(fl, await hubspotCall(accessor, 'GET', '/crm/v3/owners', { params }))
 }
 
 function link(row: Row): Row {

@@ -6,68 +6,103 @@ This list is generated from Mirage's registered command tree.
 
 | Command | Description |
 | --- | --- |
-| `slack send-message` | Post a message to a channel or thread |
-| `slack edit-message` | Replace the text of a message |
-| `slack delete-message` | Delete a message |
-| `slack upload-file` | Share a workspace file in a channel or thread |
-| `slack read-messages` | Read the most recent messages of a channel, DM or thread |
-| `slack open-conversation` | Open a DM or group DM |
-| `slack list-channels` | List channels, optionally filtered |
-| `slack schedule-message` | Post a message later |
-| `slack list-scheduled-messages` | List messages waiting to be posted |
-| `slack delete-scheduled-message` | Cancel a message waiting to be posted |
-| `slack react` | Add an emoji reaction to a message |
-| `slack reactions` | List the reactions on a message |
-| `slack pin-message` | Pin a message to its channel |
-| `slack unpin-message` | Remove a pin from a message |
-| `slack list-pins` | List the pinned items of a channel |
-| `slack member-info` | Fetch one user's profile |
-| `slack list-members` | List workspace members, optionally filtered |
-| `slack list-files` | List shared files, newest first |
-| `slack emoji-list` | List the workspace's custom emoji |
-| `slack search` | Search messages with Slack query operators |
+| `slack api api.test` | Test the Slack API connection |
+| `slack api auth.test` | Check the installed account |
+| `slack api chat.delete` | Delete a message |
+| `slack api chat.deleteScheduledMessage` | Cancel a scheduled message |
+| `slack api chat.postMessage` | Post a message to a channel or thread |
+| `slack api chat.scheduleMessage` | Schedule a message |
+| `slack api chat.scheduledMessages.list` | List scheduled messages |
+| `slack api chat.update` | Edit a message |
+| `slack api conversations.history` | Read messages in a conversation |
+| `slack api conversations.info` | Get a conversation |
+| `slack api conversations.list` | List conversations |
+| `slack api conversations.members` | List the members of a conversation |
+| `slack api conversations.open` | Open a direct message |
+| `slack api conversations.replies` | Read a thread |
+| `slack api emoji.list` | List custom emoji |
+| `slack api files.completeUploadExternal` | Complete a file upload |
+| `slack api files.getUploadURLExternal` | Request a file upload URL |
+| `slack api files.list` | List shared files |
+| `slack api pins.add` | Pin an item |
+| `slack api pins.list` | List pinned items |
+| `slack api pins.remove` | Unpin an item |
+| `slack api reactions.add` | Add a reaction |
+| `slack api reactions.get` | Get reactions for an item |
+| `slack api reactions.remove` | Remove a reaction |
+| `slack api search.all` | Search messages and files |
+| `slack api search.files` | Search files |
+| `slack api search.messages` | Search messages |
+| `slack api users.info` | Get a user |
+| `slack api users.list` | List users |
 {/* END GENERATED CLI COMMANDS */}
 
 ## Usage
 
-### Messages, reactions and pins
+Mirage implements the listed methods of the [Slack CLI 4.17.0 `slack api` command](https://docs.slack.dev/tools/slack-cli/reference/commands/slack_api/).
+Run `slack api --help` to see the method names. Each method uses Slack's
+parameter names and returns one JSON response, including `ok` and any
+pagination metadata.
+
+### Find a conversation and read messages
 
 ```bash
-slack read-messages --channel C04KEPWF6V7 --limit 20
-slack send-message --channel C04KEPWF6V7 --text "Release is ready"
-slack send-message --channel C04KEPWF6V7 --thread-ts 1712345678.123456 --text "Thread reply"
-slack edit-message --channel C04KEPWF6V7 --ts 1712345678.123456 --text "Release shipped"
-slack delete-message --channel C04KEPWF6V7 --ts 1712345678.123456
-slack upload-file --channel C04KEPWF6V7 --file /data/reply.wav --initial-comment "Spoken reply"
-slack react --channel C04KEPWF6V7 --ts 1712345678.123456 --emoji thumbsup
-slack reactions --channel C04KEPWF6V7 --ts 1712345678.123456
-slack pin-message --channel C04KEPWF6V7 --ts 1712345678.123456
-slack list-pins --channel C04KEPWF6V7
-slack unpin-message --channel C04KEPWF6V7 --ts 1712345678.123456
+slack api auth.test
+slack api api.test -X GET hello=world
+slack api conversations.list types=public_channel,private_channel limit=100 | jq -r '.channels[] | [.name,.id] | @tsv'
+slack api conversations.history channel=C04KEPWF6V7 limit=20 | jq -r '.messages[].text'
+slack api conversations.replies channel=C04KEPWF6V7 ts=1712345678.123456
+slack api users.info user=U04K21SEVR9
+slack api search.messages query='from:@priya in:#general launch' count=20 page=1
 ```
 
-Channels and users are Slack IDs. A message is identified by its channel
-and timestamp (`--ts`); replies use the parent's timestamp in `--thread-ts`.
-`upload-file` reads `--file` from the workspace, so any mount can be the source.
+History returns the newest messages first. Use `key=value` fields for
+pagination. Some methods, including `users.list`, can ignore a limit sent
+in a JSON body. To continue a cursor-based listing, pass its
+`response_metadata.next_cursor` as `cursor=...`.
+For DMs, use the conversation ID returned by `slack api conversations.open users=U04K21SEVR9`.
 
-### Find people and messages
+### Post and update a message
 
 ```bash
-slack member-info --user U04K21SEVR9
-slack list-members --query alice
-slack emoji-list
-slack search --query 'from:@priya in:#general launch' --count 20 --page 1
+slack api chat.postMessage channel=C04KEPWF6V7 text="Release is ready"
+slack api chat.postMessage --json '{"channel":"C04KEPWF6V7","thread_ts":"1712345678.123456","text":"Reply"}'
+slack api chat.update channel=C04KEPWF6V7 ts=1712345678.123456 text="Release shipped"
+slack api reactions.add channel=C04KEPWF6V7 timestamp=1712345678.123456 name=thumbsup
+slack api pins.list --data 'channel=C04KEPWF6V7'
 ```
 
-Search accepts Slack operators such as `from:`, `in:` and `after:`. Results
-are JSON and can be piped to `jq`.
+The default request is a POST. Supply `key=value` arguments or `--data` for a
+form-encoded body. For structured fields such as `blocks`, pass a single JSON
+object or use `--json`. Use `-X GET` or `--method GET` to send form fields as
+query parameters. Mirage supports GET and POST and requires POST for JSON.
+
+### Share a file
+
+Slack issues a temporary URL for the bytes. This example requires access
+to `curl` and permission to reach Slack's upload host.
+
+```bash
+ticket=$(slack api files.getUploadURLExternal filename=report.csv length=$(wc -c < report.csv)) &&
+  curl -fsS --data-binary @report.csv "$(echo "$ticket" | jq -r .upload_url)" >/dev/null &&
+  slack api files.completeUploadExternal channel_id=C04KEPWF6V7 files="$(echo "$ticket" | jq -c '[{id:.file_id}]')"
+```
 
 ## Behavior
 
-The optional [Slack VFS](/home/setup/slack) exposes channels and messages
-as files. Its IDs can be passed to this CLI, but the CLI gets credentials
-from its own registration and does not need the mount.
+A Slack response with `ok: false` stays on stdout. The command writes a
+diagnostic to stderr and exits 1. Mirage omits the host CLI's debug log path
+and login suggestions. The install supplies a bearer token on every request.
+The shell cannot override the token or add headers.
 
-Only the listed actions are implemented; this is not Slack's app-development
-CLI. Mount read-only mode does not prevent service writes—use command policy
-to restrict sending messages, reactions or pin changes.
+The optional [Slack VFS](/home/setup/slack) exposes channels and messages
+as files. The CLI uses its own credentials. A read-only mount still permits
+CLI writes. The following profile rule blocks posting messages regardless
+of how the caller supplies the parameters.
+
+```yaml
+commands:
+  slack:
+    api:
+      chat.postMessage: deny
+```

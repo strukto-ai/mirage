@@ -15,6 +15,7 @@
 import type { JsonValue } from '../../engine/types.ts'
 import { pyKey, pyList } from './pyval.ts'
 import { readRaw, refValue, verbatim } from './raw.ts'
+import { slugOf } from './slug.ts'
 import type {
   Comment,
   Cycle,
@@ -75,7 +76,7 @@ function teamRef(refs: Refs, teamId: string | null): JsonValue {
 function stateRef(refs: Refs, stateId: string | null): JsonValue {
   const state = stateId === null ? undefined : refs.states.get(stateId)
   if (state === undefined) return null
-  return { id: state.id, name: state.name, type: state.type }
+  return { id: state.id, name: state.name, type: state.type, color: '#808080', position: state.seq }
 }
 
 function projectRef(refs: Refs, projectId: string | null): JsonValue {
@@ -124,7 +125,9 @@ export function teamNode(team: Team, states: WorkflowState[]): JsonValue {
     description: team.description,
     timezone: team.timezone,
     updatedAt: team.updatedAt,
-    states: { nodes: states.map((s) => ({ id: s.id, name: s.name, type: s.type })) },
+    states: {
+      nodes: states.map((s) => ({ id: s.id, name: s.name, type: s.type, position: s.seq })),
+    },
   }
 }
 
@@ -133,6 +136,11 @@ export function userNode(user: User): JsonValue {
     id: user.id,
     name: user.name,
     displayName: user.displayName,
+    initials: (user.displayName || user.name || '')
+      .split(/\s+/)
+      .map((part) => part.slice(0, 1))
+      .join('')
+      .toUpperCase(),
     email: user.email,
     active: user.active,
     admin: user.admin,
@@ -151,9 +159,12 @@ export function issueNode(
   return {
     id: issue.id,
     identifier: issue.identifier,
+    branchName: slugOf(`${issue.identifier ?? issue.id} ${issue.title ?? ''}`),
     title: verbatim(map, 'title', issue.title),
     description: verbatim(map, 'description', issue.description),
     priority: verbatim(map, 'priority', issue.priority),
+    priorityLabel:
+      ['No priority', 'Urgent', 'High', 'Medium', 'Low'][issue.priority ?? 0] ?? 'No priority',
     estimate: verbatim(map, 'estimate', issue.estimate),
     dueDate: issue.dueDate,
     parent:
@@ -213,7 +224,7 @@ export function cycleNode(cycle: Cycle): JsonValue {
 }
 
 export function labelNode(label: Label): JsonValue {
-  return { id: label.id, name: label.name, color: label.color }
+  return { id: label.id, name: label.name, color: label.color ?? '#808080' }
 }
 
 export function documentNode(refs: Refs, document: Document): JsonValue {

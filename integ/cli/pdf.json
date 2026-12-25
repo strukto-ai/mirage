@@ -769,6 +769,32 @@
         "stderr": "pdftotext: memory exhausted\n"
       },
       "conformance_skip": "poppler runs under no workspace memory cap"
+    },
+    {
+      "id": "pdf_info_dash_filename",
+      "seq": 13650059,
+      "targets": [
+        "cli-pdf"
+      ],
+      "command": "pdfinfo --he",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "I/O Error: Couldn't open file '--he': No such file or directory.\n"
+      }
+    },
+    {
+      "id": "pdf_text_dash_filename",
+      "seq": 13650060,
+      "targets": [
+        "cli-pdf"
+      ],
+      "command": "pdftotext --unlisted.pdf",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "I/O Error: Couldn't open file '--unlisted.pdf': No such file or directory.\n"
+      }
     }
   ]
 }

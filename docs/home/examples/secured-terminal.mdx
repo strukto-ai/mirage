@@ -77,7 +77,7 @@ the `gh` and `slack` CLIs. Their credentials come from AWS Secrets Manager,
           python3: allow
           gh:
             pr: {list: allow, view: allow}
-          slack: {read-messages: allow, list-members: allow}
+          slack: {api: {conversations.history: allow, users.list: allow}}
     ```
   </Accordion>
   <Accordion title="Load the workspace">
@@ -185,7 +185,7 @@ pull requests but cannot merge one or call `gh api`. The agent reads the shell's
 the reason reaches the host on the result's `decision`, shown under each line:
 
 ```bash
-slack list-members | jq length
+slack api users.list | jq '.members | length'
 # 3
 rm reports/q3.csv
 # rm: Permission denied
@@ -196,9 +196,9 @@ sed -n 1p reports/q3.csv
 curl -s https://example.com
 # curl: Permission denied
 # decision: deny, curl is not allowed
-slack send-message --channel general --text hi
+slack api chat.postMessage channel=C0123 text=hi
 # slack: Permission denied
-# decision: deny, slack send-message is not allowed
+# decision: deny, slack api chat.postMessage is not allowed
 gh pr merge 1 -R strukto-ai/mirage
 # gh: Permission denied
 # decision: deny, gh pr merge is not allowed
@@ -238,7 +238,7 @@ profiles:
       python3: allow
       gh:
         pr: {list: allow, view: allow}
-      slack: {read-messages: allow, list-members: allow}
+      slack: {api: {conversations.history: allow, users.list: allow}}
 ```
 
 - `cwd` and `env` start the session in `/data` with `TEAM` set.

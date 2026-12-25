@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
@@ -32,6 +33,7 @@ from mirage.commands.spec.types import (
 )
 from mirage.core.graphql.types import GraphQLSource
 from mirage.core.openapi.types import OpenAPISource
+from mirage.io.types import CommandOutput
 from mirage.policy.types import FlagFact
 from mirage.runtime.constants import HOST, IN_PROCESS, SCRIPT_MACHINES
 from mirage.runtime.types import ScriptSource
@@ -44,7 +46,17 @@ WalkFlagBag = FlagBag[FlagValue]
 StructuredSource = MCPSource | GraphQLSource | OpenAPISource
 
 
-class HelpCommandRoot(CommandSpec):
+class FormattedCommandRoot(CommandSpec, ABC):
+    """A CLI that wraps parser errors in its service's response format."""
+
+    @abstractmethod
+    def format_error(
+        self, name: str, argv: list[str], message: str
+    ) -> CommandOutput:
+        """Wrap a failed parse before a handler runs."""
+
+
+class HelpCommandRoot(FormattedCommandRoot):
     """A CLI where leading help flags dispatch to the help command with its topics."""
 
 

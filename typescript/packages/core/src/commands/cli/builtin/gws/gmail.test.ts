@@ -21,12 +21,12 @@ import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { GWS, googleApiAccessor } from './index.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
 
-const forward = leafVerb(GWS, 'gmail forward')
-const read = leafVerb(GWS, 'gmail read')
-const send = leafVerb(GWS, 'gmail send')
-const reply = leafVerb(GWS, 'gmail reply')
-const replyAll = leafVerb(GWS, 'gmail reply-all')
-const triage = leafVerb(GWS, 'gmail triage')
+const forward = leafVerb(GWS, 'gmail +forward')
+const read = leafVerb(GWS, 'gmail +read')
+const send = leafVerb(GWS, 'gmail +send')
+const reply = leafVerb(GWS, 'gmail +reply')
+const replyAll = leafVerb(GWS, 'gmail +reply-all')
+const triage = leafVerb(GWS, 'gmail +triage')
 
 const NO_EXTRAS = { to: '', cc: '', bcc: '', attachments: [] }
 
@@ -94,10 +94,29 @@ it('read fetches the processed message', async () => {
   mocks.getMessageProcessed.mockImplementation((_tm: unknown, id: string) =>
     Promise.resolve({ id, subject: 'S' }),
   )
-  expect(await json(await read(GMAIL, [], [], flags({ id: 'm1' })))).toEqual({
+  expect(await json(await read(GMAIL, [], [], flags({ id: 'm1', format: 'json' })))).toEqual({
     id: 'm1',
     subject: 'S',
   })
+})
+
+it('read selects text or HTML from message parts', async () => {
+  mocks.getMessageRaw.mockResolvedValue({
+    payload: {
+      parts: [
+        { mimeType: 'text/plain', body: { data: 'SGk=' } },
+        { mimeType: 'text/html', body: { data: 'PHA+SGk8L3A+' } },
+      ],
+    },
+  })
+  for (const [html, expected] of [
+    [false, 'Hi\n'],
+    [true, '<p>Hi</p>\n'],
+  ] as const) {
+    const result = await read(GMAIL, [], [], flags({ id: 'm1', html }))
+    if (result === null) throw new Error('expected a result tuple')
+    expect(DEC.decode(await materialize(result[0]))).toBe(expected)
+  }
 })
 
 it('triage summarizes each unread message', async () => {

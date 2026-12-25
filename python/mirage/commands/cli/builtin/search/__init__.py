@@ -94,6 +94,7 @@ async def search(
 SEARCH = CLI(
     spec=CommandSpec(
         name="search",
+        epilog='Mirage command. Example\n  search --top-k 5 "budget" /knowledge',
         description="Rank the records of a search mount for a query",
         arguments=(
             Argument(

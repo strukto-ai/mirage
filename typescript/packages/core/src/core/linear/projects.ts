@@ -38,12 +38,17 @@ async function groupIssues(
 export async function* projectSummaries(
   transport: LinearTransport,
   team: JsonObject,
-  options: { limit?: number | undefined; projectId?: string } = {},
+  options: { limit?: number | undefined; projectId?: string; matchName?: boolean } = {},
 ): AsyncGenerator<[JsonObject, ReturnType<typeof normalizeProject>]> {
   const teamId = requireId(team)
   for await (const page of teamProjectPages(transport, teamId, options.limit)) {
     const projects =
-      options.projectId === undefined ? page : page.filter((p) => p.id === options.projectId)
+      options.projectId === undefined
+        ? page
+        : page.filter(
+            (p) =>
+              p.id === options.projectId || (options.matchName && p.name === options.projectId),
+          )
     if (projects.length === 0) continue
     const grouped = await groupIssues(transport, teamId, projects)
     for (const project of projects) {

@@ -13,7 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.google_api import GoogleApiAccessor
-from mirage.commands.cli.builtin.gws.gmail.util import extras_of
+from mirage.commands.cli.builtin.gws.gmail.util import (
+    extras_of,
+    preview_message,
+)
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gmail.send import send_message
@@ -29,6 +32,8 @@ async def send(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
+    if fl.as_bool("dry_run"):
+        return preview_message(accessor.token_manager)
     result = await send_message(
         accessor.token_manager,
         fl.as_str("to", ""),

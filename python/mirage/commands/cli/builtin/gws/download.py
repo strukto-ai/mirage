@@ -53,18 +53,6 @@ def _extension(mime: str) -> str:
     return next((ext for part, ext in _EXTENSIONS if part in mime), "bin")
 
 
-def validation_error(message: str) -> CommandOutput:
-    return render(
-        {
-            "error": {
-                "code": 400,
-                "message": message,
-                "reason": "validationError",
-            }
-        }
-    ), IOResult(exit_code=3, stderr=f"error[validation]: {message}\n".encode())
-
-
 def output_path(
     ctx: Context, output: str | None
 ) -> tuple[PathSpec, str] | None:

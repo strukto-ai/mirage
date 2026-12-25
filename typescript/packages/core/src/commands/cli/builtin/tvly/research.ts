@@ -33,7 +33,7 @@ import { systemNow } from '../../../../utils/clock.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { UsageStyle } from '../../../spec/types.ts'
-import { nodeHelp } from '../../walk.ts'
+import { findChild, nodeHelp } from '../../walk.ts'
 import { apiFailure, requireKey, usage } from './failure.ts'
 import { InvalidOption, clientNameOf, typedChoice, typedNumber } from './options.ts'
 import { Streams, emit, resolveOutput } from './output.ts'
@@ -465,11 +465,20 @@ export async function research(
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
-  if (texts.length === 0) {
-    if (ctx.spec === undefined) throw new Error('research needs its spec')
-    return [ENC.encode(nodeHelp('tvly research', ctx.spec, UsageStyle.COMMANDER)), new IOResult()]
-  }
   const fl = new FlagView(ctx.flags, ctx.spec)
+  if (texts.length === 0 || fl.asBool('help')) {
+    if (ctx.spec === undefined) throw new Error('research needs its spec')
+    let name = `${ctx.cliName ?? 'tvly'} research`
+    let node = ctx.spec
+    if (texts[0] !== undefined) {
+      const topic = findChild(node, texts[0]) ?? findChild(node, 'run')
+      if (topic !== null) {
+        node = topic
+        name += ' ' + node.name
+      }
+    }
+    return [ENC.encode(nodeHelp(name, node, UsageStyle.COMMANDER)), new IOResult()]
+  }
   const [verb, words] = route(texts)
   if (verb !== 'run') {
     const refused = refusedOption(fl, verb === 'status' ? STATUS_REFUSES : RUN_ONLY)

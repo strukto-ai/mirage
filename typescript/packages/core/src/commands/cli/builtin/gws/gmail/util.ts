@@ -12,6 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { preview } from '../api.ts'
+import { IOResult } from '../../../../../io/types.ts'
+import { gmailBase, type TokenManager } from '../../../../../core/google/client.ts'
 import { mimeTypeFor } from '../../../../../utils/filetype.ts'
 import { rstripSlash } from '../../../../../utils/slash.ts'
 import type { Attachment, Extras } from '../../../../../core/gmail/send.ts'
@@ -32,4 +35,31 @@ export async function extrasOf(fl: FlagView, ctx: Context, to = ''): Promise<Ext
     attachments.push({ filename, mimeType: mimeTypeFor(filename), data })
   }
   return { to, cc: fl.asStr('cc', ''), bcc: fl.asStr('bcc', ''), attachments }
+}
+
+export function previewMessage(
+  tm: TokenManager,
+  messageId?: string,
+  forward = false,
+): [Uint8Array, IOResult] {
+  const base = gmailBase(tm).replace(/\/gmail\/v1$/, '')
+  const body = messageId !== undefined ? { threadId: `thread-${messageId}` } : null
+  const [data, result] = preview(
+    'POST',
+    base + '/upload/gmail/v1/users/me/messages/send',
+    body,
+    [],
+    'json',
+    true,
+  )
+  if (forward)
+    return [
+      data,
+      new IOResult({
+        stderr: new TextEncoder().encode(
+          'Note: original attachments not included in dry-run preview\n',
+        ),
+      }),
+    ]
+  return [data, result]
 }

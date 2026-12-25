@@ -21,19 +21,16 @@ import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { GWS, googleApiAccessor } from './index.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
 
-const docsWrite = leafVerb(GWS, 'docs write')
-const append = leafVerb(GWS, 'sheets append')
-const read = leafVerb(GWS, 'sheets read')
-const write = leafVerb(GWS, 'sheets write')
+const docsWrite = leafVerb(GWS, 'docs +write')
+const append = leafVerb(GWS, 'sheets +append')
+const read = leafVerb(GWS, 'sheets +read')
 
 const mocks = vi.hoisted(() => ({
-  updateValues: vi.fn(),
   appendValues: vi.fn(),
   appendText: vi.fn(),
 }))
 
 vi.mock('../../../../core/gsheets/write.ts', () => ({
-  updateValues: mocks.updateValues,
   appendValues: mocks.appendValues,
 }))
 
@@ -72,44 +69,36 @@ it.each([
   ['csv', { values: 'a,b,c' }, [['a', 'b', 'c']]],
   ['json', { json_values: '[["x"],["y"]]' }, [['x'], ['y']]],
   ['json-first', { values: 'ignored', json_values: '[[1,true,null]]' }, [[1, true, null]]],
-])('takes %s values for write and append', async (_name, given, values) => {
+])('takes %s values for append', async (_name, given, values) => {
   const fake = (_tm: unknown, _id: string, _range: string, rows: unknown) =>
     Promise.resolve({ updated: 1, values: rows })
-  mocks.updateValues.mockImplementation(fake)
   mocks.appendValues.mockImplementation(fake)
-  const out = await text(
-    await write(ACCESSOR, [], [], flags({ spreadsheet: 's1', range: 'B2', ...given })),
-  )
-  await append(ACCESSOR, [], [], flags({ spreadsheet: 's1', ...given }))
+  const out = await text(await append(ACCESSOR, [], [], flags({ spreadsheet: 's1', ...given })))
   expect(JSON.parse(out)).toEqual({ updated: 1, values })
-  expect(mocks.updateValues.mock.calls[0]?.slice(1)).toEqual(['s1', 'B2', values])
   expect(mocks.appendValues.mock.calls[0]?.slice(1)).toEqual(['s1', 'A1', values])
 })
 
-it.each([
-  ['append', append, 'not json'],
-  ['write', write, '{oops'],
-] as const)('refuses malformed JSON before %s sends a request', async (_name, command, badJson) => {
-  const given = flags({ spreadsheet: 's1', values: 'ignored', json_values: badJson })
-  await expect(command(ACCESSOR, [], [], given)).rejects.toThrow(/^Invalid JSON: /)
-  expect(mocks.appendValues).not.toHaveBeenCalled()
-  expect(mocks.updateValues).not.toHaveBeenCalled()
-})
+it.each(['not json', '{oops'])(
+  'refuses malformed JSON %s before sending a request',
+  async (badJson) => {
+    const given = flags({ spreadsheet: 's1', values: 'ignored', json_values: badJson })
+    await expect(append(ACCESSOR, [], [], given)).rejects.toThrow(/^Invalid JSON: /)
+    expect(mocks.appendValues).not.toHaveBeenCalled()
+  },
+)
 
-it('needs values to write', async () => {
-  await expect(write(ACCESSOR, [], [], flags({ spreadsheet: 's1', range: 'A1' }))).rejects.toThrow(
+it('needs values to append', async () => {
+  await expect(append(ACCESSOR, [], [], flags({ spreadsheet: 's1' }))).rejects.toThrow(
     '--values or --json-values',
   )
 })
 
-it('appends docs text to the named tab', async () => {
+it('appends docs text to the first tab', async () => {
   mocks.appendText.mockResolvedValue({ documentId: 'd1' })
   expect(
     JSON.parse(
-      await text(
-        await docsWrite(ACCESSOR, [], [], flags({ document: 'd1', text: 'more', tab: 't.2' })),
-      ),
+      await text(await docsWrite(ACCESSOR, [], [], flags({ document: 'd1', text: 'more' }))),
     ),
   ).toEqual({ documentId: 'd1' })
-  expect(mocks.appendText.mock.calls[0]?.slice(1)).toEqual(['d1', 'more', 't.2'])
+  expect(mocks.appendText.mock.calls[0]?.slice(1)).toEqual(['d1', 'more'])
 })

@@ -109,6 +109,9 @@ describe('MountRegistry.resolve', () => {
     const [r, p] = reg.resolve('/anywhere/deep/file')
     expect(r).toBe(rootRes)
     expect(p.virtual).toBe('/anywhere/deep/file')
+    const [, root] = reg.resolve('/')
+    expect(root.virtual).toBe('/')
+    expect(root.mountPath).toBe('/')
   })
 
   it('preserves a trailing slash on the resolved path', () => {

@@ -35,7 +35,12 @@ hubspot objects search --type deals --filter "amount>1000 AND dealstage=contract
 hubspot objects get --type contacts 101 102 --properties email,phone
 hubspot associations list --from contacts:101 --to deals
 hubspot activities list --contact 101 --limit 10
+hubspot owners list --limit 10 --format json
 ```
+
+With no paging flags, `hubspot owners list` follows the cursor to the last
+page. Use `--limit` or `--after` to request a single page. With `--format json`,
+the next cursor is in `meta.next`.
 
 Conditions in one `--filter` are joined by `AND`; a record that meets any one
 `--filter` is found.

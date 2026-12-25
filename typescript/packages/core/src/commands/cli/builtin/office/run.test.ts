@@ -233,16 +233,85 @@ describe('office', () => {
     }
   })
 
+  it('uses OfficeCLI sections and optional slots in command help', async () => {
+    const ws = workspace()
+    try {
+      const page = (await ws.shell('officecli --help')).stdoutText
+      expect(page.startsWith('Description:\n  officecli: AI-friendly CLI')).toBe(true)
+      expect(page).toContain('\nUsage:\n  officecli [command] [options]\n\nOptions:\n')
+      expect(page).toContain('  --version       Show version information')
+      expect(page).toContain('\nCommands:\n')
+      expect(page).toContain('  swap <file> <path1> <path2>')
+      for (const args of ['help get', 'get --help', '-? get', 'help get --json']) {
+        const result = await ws.shell(`officecli ${args}`)
+        expect(result.exitCode).toBe(0)
+        expect(result.stdoutText).toBe(
+          'Description:\n  Get a document node by path\n\n' +
+            'Usage:\n  officecli get <file> [<path>] [options]\n\n' +
+            'Arguments:\n' +
+            '  <file>  Office document path (required even with open/close mode)\n' +
+            '  <path>  DOM path [default: /]\n\n' +
+            'Options:\n' +
+            '  --depth <depth>  Depth of child nodes to include [default: 1]\n' +
+            '  --json           Output as JSON (AI-friendly)\n' +
+            '  -?, -h, --help   Show help and usage information\n\n',
+        )
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('separates unknown option diagnostics from help and refuses writes before I/O', async () => {
+    const ws = new Workspace({ '/w': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      ws.registerCli('docs', OFFICE)
+      const root = await ws.shell('docs --unknown')
+      expect(root.exitCode).toBe(1)
+      expect(root.stdoutText.startsWith('\nDescription:\n  docs:')).toBe(true)
+      expect(root.stderrText).toBe(
+        "Required command was not provided.\nUnrecognized command or argument '--unknown'.\n\n",
+      )
+      for (const { name: verb } of OFFICE.spec.subcommands) {
+        const result = await ws.shell(`docs ${verb} --unknown`)
+        expect(result.exitCode).toBe(1)
+        if (['get', 'raw'].includes(verb)) {
+          expect(result.stderrText).toBe('Error: File not found: /--unknown\n')
+        } else if (['query', 'set', 'add', 'move', 'remove', 'swap'].includes(verb)) {
+          const count = verb === 'swap' ? 2 : 1
+          expect(result.stderrText).toBe(
+            `Required argument missing for command: '${verb}'.\n`.repeat(count) + '\n',
+          )
+          expect(result.stdoutText).toBe((await ws.shell(`docs ${verb} --help`)).stdoutText)
+        } else {
+          expect(result.stdoutText).toBe('')
+        }
+      }
+      for (const line of ['create /w/book.xlsx --unknown', 'create /w/book.xlsx --for']) {
+        expect((await ws.shell(`docs ${line}`)).exitCode).toBe(1)
+        expect((await ws.shell('test ! -e /w/book.xlsx')).exitCode).toBe(0)
+      }
+      expect((await ws.shell('docs create /w/book.xlsx')).exitCode).toBe(0)
+      expect((await ws.shell('docs get /w/book.xlsx / --unknown')).exitCode).toBe(1)
+      const refused = await ws.shell('docs set /w/book.xlsx /Sheet1/A1 --prop value=x --unknown')
+      expect(refused.exitCode).toBe(1)
+      const cell = await ws.shell('docs get /w/book.xlsx /Sheet1/A1')
+      expect(cell.stdoutText).toBe('/Sheet1/A1 (cell) "(empty)"\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('uses the registered CLI name in help and recovery commands', async () => {
     const ws = new Workspace({ '/w': new RAMVFS() }, { mode: MountMode.WRITE })
     try {
       for (const name of ['docs', 'office']) ws.registerCli(name, OFFICE)
       for (const name of ['docs', 'office']) {
         for (const [args, usage] of [
-          ['--help', `usage: ${name} `],
+          ['--help', `Usage:\n  ${name} [command] [options]`],
           ['help', `Schema reference: ${name} help `],
-          ['help query', `usage: ${name} query `],
-          ['query -h', `usage: ${name} query `],
+          ['help query', `Usage:\n  ${name} query <file> <selector>`],
+          ['query -h', `Usage:\n  ${name} query <file> <selector>`],
           ['help docx move', `Element reference: ${name} help docx `],
           ['help docx query', `Run '${name} help docx query <element>'`],
           ['help xlsx cell', `${name} set `],

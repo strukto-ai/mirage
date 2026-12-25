@@ -12,127 +12,221 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { CLAP_VERSION_OPTION } from '../../constants.ts'
 import { LinearAccessor } from '../../../../accessor/linear.ts'
 import { HttpLinearTransport } from '../../../../core/linear/graphql.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
-import { Argument, CommandSpec } from '../../../spec/types.ts'
+import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
 const TEAM_OPTION = new Argument('--team', { required: true, help: 'Team key, name, or ID' })
-
-const ARG = new Argument('text', { metavar: '', nargs: '*' })
-
-// The fields `issue create` and `issue update` both set, as linear-cli
-// spells them.
+const TEAM = new Argument('team', { help: 'Team key, name, or ID' })
+const ISSUE = new Argument('issue', {
+  metavar: 'ISSUE',
+  help: 'Issue key like ENG-123, or a Linear issue URL',
+})
+const JSON = new Argument(['-j', '--json'], { action: 'store_true', help: 'Print JSON' })
+const NO_PAGER = new Argument('--no-pager', {
+  action: 'store_true',
+  help: 'Do not page long output',
+})
+const YES = new Argument(['-y', '--yes'], {
+  action: 'store_true',
+  help: 'Do not ask for confirmation',
+})
+const BODY_FILE = new Argument('--body-file', {
+  type: 'path',
+  help: 'Read Markdown from a file (- for stdin)',
+})
+const BODY = new Argument(['-b', '--body'], {
+  help: 'Comment text in Markdown (or pipe via stdin)',
+})
 const FIELDS = [
-  new Argument('--assignee', { help: 'Assignee, by email or user ID' }),
-  new Argument('--state', { help: "Workflow state name on the issue's team" }),
-  new Argument('--priority', { type: 'int', help: '0=none, 1=urgent, 2=high, 3=medium, 4=low' }),
-  new Argument('--label', { action: 'append', help: 'Label name, repeatable' }),
+  new Argument('--description-file', {
+    type: 'path',
+    help: 'Read Markdown from a file (- for stdin)',
+  }),
+  new Argument(['-d', '--description'], { help: 'Markdown description (or pipe via stdin)' }),
+  new Argument(['-a', '--assignee'], { help: 'Assignee name, email, ID or @me' }),
+  new Argument(['-s', '--state'], { help: 'Workflow state name or type' }),
+  new Argument(['-p', '--priority'], {
+    help: 'Priority by name or number: 0 none, 1 urgent, 2 high, 3 medium, 4 low',
+  }),
+  new Argument(['-l', '--label'], {
+    action: 'append',
+    help: 'Set labels, replacing the current ones; repeatable',
+  }),
   new Argument('--due-date', { help: 'Due date (YYYY-MM-DD)' }),
-  new Argument('--parent', { help: 'Parent issue key or ID' }),
+  new Argument('--parent', { help: 'Parent issue key' }),
+  new Argument('--project', { help: 'Project ID or name' }),
 ]
-
-// The linear program tree, keeping the noun/verb grammar the mount
-// commands already spoke (`linear issue create`, `linear team list`).
-// Issues are addressed by positional key or ID (`linear issue get
-// ENG-42`); free text (descriptions, comment bodies) comes from a flag
-// or stdin. Install with a LinearConfig.
 export const LINEAR = new CLI({
   spec: new CommandSpec({
     name: 'linear',
-    description: 'Linear GraphQL API client',
+    arguments: [CLAP_VERSION_OPTION],
+    description: 'Work with Linear from the command line',
+    usageStyle: UsageStyle.CLAP,
     subcommands: [
-      new CommandSpec({
-        name: 'team',
-        description: 'Manage teams',
-        subcommands: [
-          new CommandSpec({ name: 'list', description: 'List teams as JSON' }),
-          new CommandSpec({
-            name: 'get',
-            description: 'Get one team by key, name, or ID',
-            arguments: [ARG],
-          }),
-          new CommandSpec({
-            name: 'members',
-            description: "List a team's members",
-            arguments: [ARG],
-          }),
-        ],
-      }),
       new CommandSpec({
         name: 'issue',
         description: 'Manage issues',
         subcommands: [
           new CommandSpec({
             name: 'list',
-            description: "List a team's issues",
-            arguments: [TEAM_OPTION],
+            aliases: ['mine'],
+            description: 'List issues, assigned to you by default',
+            arguments: [
+              new Argument(['-s', '--state'], {
+                action: 'append',
+                metavar: 'STATE',
+                help: 'Workflow state type, name or ID (repeatable, default unstarted)',
+              }),
+              new Argument('--all-states', {
+                action: 'store_true',
+                help: 'Include every workflow state',
+              }),
+              new Argument('--sort', {
+                metavar: 'SORT',
+                help: 'Order by priority (default) or manual position',
+              }),
+              TEAM_OPTION,
+              new Argument('--assignee', {
+                metavar: 'USER',
+                help: 'Filter by username, email, name or @me',
+              }),
+              new Argument(['-A', '--all-assignees'], {
+                action: 'store_true',
+                help: 'Include every assignee',
+              }),
+              new Argument(['-U', '--unassigned'], {
+                action: 'store_true',
+                help: 'Only issues without an assignee',
+              }),
+              new Argument('--project', {
+                metavar: 'PROJECT',
+                help: 'Filter by project name or ID',
+              }),
+              new Argument('--cycle', {
+                metavar: 'CYCLE',
+                help: 'Filter by cycle name, number, active, next, previous or offset',
+              }),
+              new Argument(['-l', '--label'], {
+                action: 'append',
+                metavar: 'LABEL',
+                help: 'Require this label (repeat to require several)',
+              }),
+              new Argument('--created-after', {
+                metavar: 'DATE',
+                help: 'Created on or after a date (YYYY-MM-DD or RFC 3339)',
+              }),
+              new Argument('--updated-after', {
+                metavar: 'DATE',
+                help: 'Updated on or after a date (YYYY-MM-DD or RFC 3339)',
+              }),
+              new Argument('--limit', {
+                metavar: 'LIMIT',
+                help: 'Maximum issues to show (default 50, or all)',
+              }),
+              NO_PAGER,
+              JSON,
+            ],
           }),
           new CommandSpec({
-            name: 'get',
-            description: 'Get one issue by key or ID',
-            arguments: [ARG],
+            name: 'query',
+            description: 'Search issues by text',
+            arguments: [
+              new Argument('--search', {
+                required: true,
+                help: 'Search issue titles and descriptions',
+              }),
+              new Argument('--search-comments', {
+                action: 'store_true',
+                help: 'Also search comments',
+              }),
+              new Argument('--all-teams', { action: 'store_true', help: 'Search across teams' }),
+              new Argument('--team', { help: 'Restrict results to a team' }),
+              JSON,
+              NO_PAGER,
+            ],
+          }),
+          new CommandSpec({
+            name: 'view',
+            description: 'Show an issue',
+            arguments: [
+              new Argument('issue', {
+                metavar: 'ISSUE',
+                nargs: '?',
+                help: 'Issue key like ENG-123, or a Linear issue URL',
+              }),
+              new Argument('--no-comments', { action: 'store_true', help: 'Leave out comments' }),
+              new Argument('--show-resolved-threads', {
+                action: 'store_true',
+                help: 'Include resolved comment threads',
+              }),
+              NO_PAGER,
+              JSON,
+              new Argument('--no-download', {
+                action: 'store_true',
+                help: 'Keep remote image and file URLs',
+              }),
+            ],
           }),
           new CommandSpec({
             name: 'create',
             description: 'Create an issue',
             arguments: [
+              new Argument(['-t', '--title'], { required: true, help: 'Issue title' }),
               TEAM_OPTION,
-              new Argument('--title', { required: true }),
-              new Argument('--description', { help: 'Body text (or pipe via stdin)' }),
               ...FIELDS,
+              YES,
             ],
           }),
           new CommandSpec({
             name: 'update',
             description: 'Update an issue',
             arguments: [
-              new Argument('--title'),
-              new Argument('--description', { help: 'Body text (or pipe via stdin)' }),
+              ISSUE,
+              new Argument(['-t', '--title'], { help: 'New title' }),
               ...FIELDS,
+              new Argument('--unassign', { action: 'store_true', help: 'Remove the assignee' }),
+              new Argument('--add-label', {
+                action: 'append',
+                help: 'Add a label, keeping the others; repeatable',
+              }),
+              new Argument('--remove-label', {
+                action: 'append',
+                help: 'Remove a label, keeping the others; repeatable',
+              }),
               new Argument('--clear-due-date', {
                 action: 'store_true',
                 help: 'Remove the due date',
               }),
-              new Argument('--clear-parent', {
+              new Argument('--clear-parent', { action: 'store_true', help: 'Remove the parent' }),
+              new Argument('--clear-project', {
                 action: 'store_true',
-                help: 'Remove the parent issue',
+                help: 'Remove the issue from its project',
               }),
-              ARG,
             ],
           }),
           new CommandSpec({
-            name: 'assign',
-            description: 'Assign an issue to a user',
-            arguments: [new Argument('--assignee-id'), new Argument('--assignee-email'), ARG],
-          }),
-          new CommandSpec({
-            name: 'transition',
-            description: 'Move an issue to a workflow state',
-            arguments: [new Argument('--state-id'), new Argument('--state-name'), ARG],
-          }),
-          new CommandSpec({
-            name: 'set-priority',
-            description: "Set an issue's priority",
-            arguments: [
-              new Argument('--priority', {
-                type: 'int',
-                required: true,
-                help: '0=none, 1=urgent, 2=high, 3=medium, 4=low',
+            name: 'comment',
+            description: 'Manage comments on an issue',
+            subcommands: [
+              new CommandSpec({
+                name: 'list',
+                description: "List an issue's comments",
+                arguments: [ISSUE, JSON, NO_PAGER],
               }),
-              ARG,
-            ],
-          }),
-          new CommandSpec({
-            name: 'set-project',
-            description: 'Attach an issue to a project',
-            arguments: [
-              new Argument('--project', { help: 'Project ID' }),
-              new Argument('--project-name', {
-                help: "Project name, looked up on the issue's team",
+              new CommandSpec({
+                name: 'add',
+                description: 'Comment on an issue',
+                arguments: [ISSUE, BODY, BODY_FILE, YES],
               }),
-              ARG,
+              new CommandSpec({
+                name: 'update',
+                description: 'Edit a comment',
+                arguments: [new Argument('comment', { help: 'Comment ID' }), BODY, BODY_FILE, YES],
+              }),
             ],
           }),
           new CommandSpec({
@@ -168,24 +262,6 @@ export const LINEAR = new CLI({
               }),
             ],
           }),
-          new CommandSpec({
-            name: 'add-label',
-            description: 'Add a label to an issue',
-            arguments: [
-              new Argument('--label', { help: 'Label ID' }),
-              new Argument('--label-name', { help: "Label name, looked up on the issue's team" }),
-              ARG,
-            ],
-          }),
-          new CommandSpec({
-            name: 'remove-label',
-            description: 'Remove a label from an issue',
-            arguments: [
-              new Argument('--label', { help: 'Label ID' }),
-              new Argument('--label-name', { help: "Label name, looked up on the issue's team" }),
-              ARG,
-            ],
-          }),
         ],
       }),
       new CommandSpec({
@@ -195,77 +271,34 @@ export const LINEAR = new CLI({
           new CommandSpec({
             name: 'list',
             description: "List a team's projects",
-            arguments: [TEAM_OPTION],
+            arguments: [TEAM_OPTION, JSON],
           }),
           new CommandSpec({
-            name: 'get',
-            description: 'Get one project by ID',
-            arguments: [TEAM_OPTION, ARG],
+            name: 'view',
+            description: 'Show a project',
+            arguments: [new Argument('project', { help: 'Project ID or name' }), JSON, NO_PAGER],
           }),
         ],
       }),
       new CommandSpec({
         name: 'cycle',
-        description: 'Manage cycles',
+        description: 'View team cycles',
         subcommands: [
           new CommandSpec({
             name: 'list',
             description: "List a team's cycles",
-            arguments: [TEAM_OPTION],
+            arguments: [TEAM_OPTION, JSON],
           }),
           new CommandSpec({
-            name: 'current',
-            description: "Get a team's current cycle",
-            arguments: [TEAM_OPTION],
-          }),
-          new CommandSpec({
-            name: 'get',
-            description: 'Get one cycle by ID',
-            arguments: [TEAM_OPTION, ARG],
-          }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'label',
-        description: 'Manage labels',
-        subcommands: [
-          new CommandSpec({
-            name: 'list',
-            description: "List a team's labels",
-            arguments: [TEAM_OPTION],
-          }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'comment',
-        description: 'Manage comments',
-        subcommands: [
-          new CommandSpec({
-            name: 'list',
-            description: "List an issue's comments",
-            arguments: [ARG],
-          }),
-          new CommandSpec({
-            name: 'add',
-            description: 'Comment on an issue',
-            arguments: [new Argument('--body', { help: 'Comment text (or pipe via stdin)' }), ARG],
-          }),
-          new CommandSpec({
-            name: 'update',
-            description: 'Edit a comment',
+            name: 'view',
+            description: 'Show a cycle',
             arguments: [
-              new Argument('--comment', { required: true, help: 'Comment ID' }),
-              new Argument('--body', { help: 'Comment text (or pipe via stdin)' }),
+              new Argument('cycle', { help: 'Cycle name, number or active' }),
+              TEAM_OPTION,
+              JSON,
+              NO_PAGER,
             ],
           }),
-        ],
-      }),
-      new CommandSpec({
-        name: 'user',
-        description: 'Manage users',
-        subcommands: [
-          new CommandSpec({ name: 'list', description: 'List workspace users' }),
-          new CommandSpec({ name: 'get', description: 'Get one user by email', arguments: [ARG] }),
         ],
       }),
       new CommandSpec({
@@ -275,37 +308,61 @@ export const LINEAR = new CLI({
           new CommandSpec({
             name: 'list',
             description: "List a team's documents",
-            arguments: [TEAM_OPTION],
+            arguments: [TEAM_OPTION, JSON],
           }),
           new CommandSpec({
-            name: 'get',
-            description: 'Get one document by ID',
-            arguments: [TEAM_OPTION, ARG],
+            name: 'view',
+            description: 'Show a document',
+            arguments: [new Argument('document', { help: 'Document ID' }), JSON, NO_PAGER],
           }),
         ],
       }),
       new CommandSpec({
-        name: 'search',
-        description: 'Search issues by text',
-        arguments: [new Argument('--query'), ARG],
+        name: 'label',
+        description: 'Manage issue labels',
+        subcommands: [
+          new CommandSpec({
+            name: 'list',
+            description: "List a team's labels",
+            arguments: [TEAM_OPTION, JSON],
+          }),
+        ],
+      }),
+      new CommandSpec({
+        name: 'team',
+        description: 'Manage teams',
+        subcommands: [
+          new CommandSpec({ name: 'list', description: 'List teams', arguments: [JSON] }),
+          new CommandSpec({
+            name: 'members',
+            description: "List a team's members",
+            arguments: [TEAM, JSON],
+          }),
+          new CommandSpec({
+            name: 'states',
+            description: "List a team's workflow states",
+            arguments: [TEAM, JSON],
+          }),
+        ],
+      }),
+      new CommandSpec({
+        name: 'user',
+        description: 'List workspace members',
+        subcommands: [
+          new CommandSpec({ name: 'list', description: 'List workspace users', arguments: [JSON] }),
+        ],
       }),
     ],
   }),
   handlers: {
-    'team list': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).teamList),
-    }),
-    'team get': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).teamGet),
-    }),
-    'team members': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).teamMembers),
-    }),
     'issue list': new CLIHandler({
       fn: lazyVerb(async () => (await import('./reads.ts')).issueList),
     }),
-    'issue get': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).issueGet),
+    'issue query': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).issueQuery),
+    }),
+    'issue view': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).issueView),
     }),
     'issue create': new CLIHandler({
       fn: lazyVerb(async () => (await import('./issue/create.ts')).create),
@@ -315,20 +372,15 @@ export const LINEAR = new CLI({
       fn: lazyVerb(async () => (await import('./issue/update.ts')).update),
       write: true,
     }),
-    'issue assign': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./issue/assign.ts')).assign),
+    'issue comment list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).commentList),
+    }),
+    'issue comment add': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./comment/add.ts')).add),
       write: true,
     }),
-    'issue transition': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./issue/transition.ts')).transition),
-      write: true,
-    }),
-    'issue set-priority': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./issue/set_priority.ts')).setPriority),
-      write: true,
-    }),
-    'issue set-project': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./issue/set_project.ts')).setProject),
+    'issue comment update': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./comment/update.ts')).update),
       write: true,
     }),
     'issue relation add': new CLIHandler({
@@ -342,61 +394,42 @@ export const LINEAR = new CLI({
       fn: lazyVerb(async () => (await import('./issue/relation.ts')).deleteRelation),
       write: true,
     }),
-    'issue add-label': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./issue/add_label.ts')).addLabel),
-      write: true,
-    }),
-    'issue remove-label': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./issue/remove_label.ts')).removeLabel),
-      write: true,
-    }),
     'project list': new CLIHandler({
       fn: lazyVerb(async () => (await import('./reads.ts')).projectList),
     }),
-    'project get': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).projectGet),
+    'project view': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).projectView),
     }),
     'cycle list': new CLIHandler({
       fn: lazyVerb(async () => (await import('./reads.ts')).cycleList),
     }),
-    'cycle current': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).cycleCurrent),
-    }),
-    'cycle get': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).cycleGet),
-    }),
-    'label list': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).labelList),
-    }),
-    'comment list': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).commentList),
-    }),
-    'comment add': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./comment/add.ts')).add),
-      write: true,
-    }),
-    'comment update': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./comment/update.ts')).update),
-      write: true,
-    }),
-    'user list': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).userList),
-    }),
-    'user get': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).userGet),
+    'cycle view': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).cycleView),
     }),
     'document list': new CLIHandler({
       fn: lazyVerb(async () => (await import('./reads.ts')).documentList),
     }),
-    'document get': new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).documentGet),
+    'document view': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).documentView),
     }),
-    search: new CLIHandler({
-      fn: lazyVerb(async () => (await import('./reads.ts')).search),
+    'label list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).labelList),
+    }),
+    'team list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).teamList),
+    }),
+    'team members': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).teamMembers),
+    }),
+    'team states': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).teamStates),
+    }),
+    'user list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).userList),
     }),
   },
   configModel: LinearConfig,
-  // The install's accessor: one transport every leaf rides, and `team list`'s team filter.
+  // The install's accessor: one transport and team filter for all the commands.
   accessor: (config) => {
     const cfg = config as LinearConfig
     const transport = new HttpLinearTransport({

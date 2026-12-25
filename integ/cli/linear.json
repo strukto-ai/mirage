@@ -1,12 +1,44 @@
 {
   "cases": [
     {
+      "id": "ln_issue_list_state_assignee_label_project_cycle",
+      "seq": 566995,
+      "targets": ["cli-linear"],
+      "command": "linear issue list --team PLAT -s 'In Progress' -s completed --assignee alex@strukto.ai -l feature --project Search --cycle 2 --json | jq -r '.[].identifier'",
+      "expect": { "exit": 0, "stdout": "PLAT-1\n", "stderr": "" }
+    },
+    {
+      "id": "ln_issue_mine_all_assignees_and_date_window",
+      "seq": 566996,
+      "targets": ["cli-linear"],
+      "command": "linear issue mine --team PLAT -A --all-states --created-after 2026-06-05 --updated-after 2026-06-12T08:00:00Z --sort manual --limit 1 -j | jq -r '.[].identifier'",
+      "expect": { "exit": 0, "stdout": "PLAT-2\n", "stderr": "" }
+    },
+    {
+      "id": "ln_issue_list_unassigned",
+      "seq": 566997,
+      "targets": ["cli-linear"],
+      "command": "linear issue list --team PLAT -U --all-states --json | jq length",
+      "expect": { "exit": 0, "stdout": "0\n", "stderr": "" }
+    },
+    {
+      "id": "ln_issue_list_rejects_incompatible_filters",
+      "seq": 566998,
+      "targets": ["cli-linear"],
+      "command": "linear issue list --team PLAT -A --unassigned",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--all-assignees' cannot be used with '--unassigned'\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
       "id": "ln_cmd_team_list",
       "seq": 567000,
       "targets": [
         "cli-linear"
       ],
-      "command": "linear team list | jq -r '.[].team_key'",
+      "command": "linear team list --json | jq -r '.[].key'",
       "expect": {
         "exit": 0,
         "stdout": "PLAT\nWEB\n",
@@ -14,15 +46,15 @@
       }
     },
     {
-      "id": "ln_cmd_team_get",
+      "id": "ln_cmd_team_states",
       "seq": 567001,
       "targets": [
         "cli-linear"
       ],
-      "command": "linear team get PLAT | jq -r '.team_name'",
+      "command": "linear team states PLAT --json | jq -r '.[] | select(.type == \"started\") | .name'",
       "expect": {
         "exit": 0,
-        "stdout": "Platform\n",
+        "stdout": "In Progress\n",
         "stderr": ""
       }
     },
@@ -32,7 +64,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear team members PLAT | jq -r '.[].display_name'",
+      "command": "linear team members PLAT --json | jq -r '.[].displayName'",
       "expect": {
         "exit": 0,
         "stdout": "Alex Kim\nSam Rivera\n",
@@ -45,7 +77,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue list --team PLAT | jq -r '.[].issue_key'",
+      "command": "linear issue list --team PLAT -A --all-states --json | jq -r '.[].identifier'",
       "expect": {
         "exit": 0,
         "stdout": "PLAT-1\nPLAT-2\n",
@@ -53,15 +85,15 @@
       }
     },
     {
-      "id": "ln_cmd_issue_get",
+      "id": "ln_cmd_issue_view",
       "seq": 567004,
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue get PLAT-1 | jq -r '.title'",
+      "command": "linear issue view PLAT-1 --json | jq -r '.title, .state.name, .comments[0].user.displayName'",
       "expect": {
         "exit": 0,
-        "stdout": "Add search API\n",
+        "stdout": "Add search API\nIn Progress\nSam Rivera\n",
         "stderr": ""
       }
     },
@@ -71,7 +103,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear project list --team PLAT | jq -rc '.[] | {name, issue_count}'",
+      "command": "linear project list --team PLAT --json | jq -rc '.[] | {name, issue_count}'",
       "expect": {
         "exit": 0,
         "stdout": "{\"name\":\"Search\",\"issue_count\":1}\n",
@@ -99,12 +131,12 @@
       }
     },
     {
-      "id": "ln_cmd_project_get",
+      "id": "ln_cmd_project_view",
       "seq": 567006,
       "targets": [
         "cli-linear"
       ],
-      "command": "linear project get prj_search --team PLAT | jq -r '.issues[].issue_key'",
+      "command": "linear project view prj_search --json | jq -r '.issues[].identifier'",
       "expect": {
         "exit": 0,
         "stdout": "PLAT-1\n",
@@ -117,7 +149,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear cycle list --team PLAT | jq -r '.[].name'",
+      "command": "linear cycle list --team PLAT -j | jq -r '.[].name'",
       "expect": {
         "exit": 0,
         "stdout": "Cycle 1\nCycle 2\n",
@@ -125,12 +157,12 @@
       }
     },
     {
-      "id": "ln_cmd_cycle_current",
+      "id": "ln_cmd_cycle_view_by_name",
       "seq": 567008,
       "targets": [
         "cli-linear"
       ],
-      "command": "linear cycle current --team PLAT | jq -r '.name'",
+      "command": "linear cycle view 'Cycle 2' --team PLAT --json | jq -r '.name'",
       "expect": {
         "exit": 0,
         "stdout": "Cycle 2\n",
@@ -138,12 +170,12 @@
       }
     },
     {
-      "id": "ln_cmd_cycle_get",
+      "id": "ln_cmd_cycle_view_by_number",
       "seq": 567009,
       "targets": [
         "cli-linear"
       ],
-      "command": "linear cycle get cyc_1 --team PLAT | jq -r '.name'",
+      "command": "linear cycle view 1 --team PLAT --json | jq -r '.name'",
       "expect": {
         "exit": 0,
         "stdout": "Cycle 1\n",
@@ -156,7 +188,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear label list --team PLAT | jq -r '.[].name'",
+      "command": "linear label list --team PLAT --json | jq -r '.[].name'",
       "expect": {
         "exit": 0,
         "stdout": "feature\nbug\nurgent\n",
@@ -169,7 +201,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear comment list PLAT-1 | jq -r '.[].body'",
+      "command": "linear issue comment list PLAT-1 --json | jq -r '.[].body'",
       "expect": {
         "exit": 0,
         "stdout": "Started design doc.\nEndpoint stubbed, tests pending.\n",
@@ -182,7 +214,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear user list | jq -r '.[].email'",
+      "command": "linear user list --json | jq -r '.[].email'",
       "expect": {
         "exit": 0,
         "stdout": "alex@strukto.ai\nsam@strukto.ai\njo@strukto.ai\n",
@@ -190,12 +222,12 @@
       }
     },
     {
-      "id": "ln_cmd_user_get",
+      "id": "ln_cmd_user_list_by_email",
       "seq": 567013,
       "targets": [
         "cli-linear"
       ],
-      "command": "linear user get sam@strukto.ai | jq -r '.display_name'",
+      "command": "linear user list -j | jq -r '.[] | select(.email == \"sam@strukto.ai\") | .displayName'",
       "expect": {
         "exit": 0,
         "stdout": "Sam Rivera\n",
@@ -208,7 +240,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear document list --team PLAT | jq -r '.[].title'",
+      "command": "linear document list --team PLAT -j | jq -r '.[].title'",
       "expect": {
         "exit": 0,
         "stdout": "Search Architecture\nIndexer Runbook\n",
@@ -216,12 +248,12 @@
       }
     },
     {
-      "id": "ln_cmd_document_get",
+      "id": "ln_cmd_document_view",
       "seq": 567015,
       "targets": [
         "cli-linear"
       ],
-      "command": "linear document get doc_plat_arch --team PLAT | jq -r '.project_name'",
+      "command": "linear document view doc_plat_arch --json | jq -r '.project.name'",
       "expect": {
         "exit": 0,
         "stdout": "Search\n",
@@ -229,12 +261,12 @@
       }
     },
     {
-      "id": "ln_cmd_search",
+      "id": "ln_cmd_issue_query",
       "seq": 567016,
       "targets": [
         "cli-linear"
       ],
-      "command": "linear search index | jq -r '.[].identifier'",
+      "command": "linear issue query --search index --all-teams -j | jq -r '.[].identifier'",
       "expect": {
         "exit": 0,
         "stdout": "PLAT-1\n",
@@ -291,7 +323,7 @@
           }
         }
       ],
-      "command": "linear team list | jq -r '.[].team_key'",
+      "command": "linear team list --json | jq -r '.[].key'",
       "expect": {
         "exit": 0,
         "stdout": "ONE\nTWO\n",
@@ -559,7 +591,7 @@
           }
         }
       ],
-      "command": "linear project list --team PLAT | jq -c '.[] | [.project_id, .issue_count, [.issues[].issue_key]]'",
+      "command": "linear project list --team PLAT --json | jq -c '.[] | [.id, .issue_count, [.issues[].identifier]]'",
       "expect": {
         "exit": 0,
         "stdout": "[\"a\",1,[\"PLAT-2\"]]\n[\"b\",2,[\"PLAT-1\",\"PLAT-3\"]]\n[\"empty\",0,[]]\n[\"c\",0,[]]\n[\"d\",1,[\"PLAT-4\"]]\n",
@@ -610,10 +642,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear project list --team WEB",
+      "command": "linear project list --team WEB --json",
       "expect": {
         "exit": 0,
-        "stdout": "[]",
+        "stdout": "[]\n",
         "stderr": "",
         "requests": [
           {
@@ -632,6 +664,132 @@
       }
     },
     {
+      "id": "ln_cmd_issue_view_markdown",
+      "seq": 567023,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue view PLAT-1 --no-pager --no-download | head -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "# PLAT-1: Add search API\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cmd_issue_view_url_no_comments",
+      "seq": 567024,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue view https://linear.app/strukto/issue/PLAT-1/title -j --no-comments | jq -c '[.identifier, has(\"comments\"), .labels[0].name]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"PLAT-1\",false,\"feature\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cmd_issue_comment_list_author",
+      "seq": 567025,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue comment list PLAT-1 -j | jq -r '.[0] | [.id, .user.displayName] | join(\" \")'",
+      "expect": {
+        "exit": 0,
+        "stdout": "cmt_plat1_1 Sam Rivera\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cmd_issue_list_defaults",
+      "seq": 567026,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue list --team PLAT -j | jq length; linear issue list --team PLAT -A -j | jq -r '.[].identifier'; linear issue list --team PLAT --all-states -j | jq -r '.[].identifier'",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\nPLAT-2\nPLAT-1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cmd_issue_query_comments",
+      "seq": 567027,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue query --search stubbed --all-teams -j | jq length; linear issue query --team WEB --search stubbed --search-comments -j | jq length; linear issue query --team PLAT --search stubbed --search-comments -j | jq -r '.[].identifier'",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\n0\nPLAT-1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cmd_issue_view_not_found",
+      "seq": 567028,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue view PLAT-9999 --json",
+      "expect": {
+        "exit": 3,
+        "stdout": "",
+        "stderr": "✗ Failed to view issue: Issue not found: PLAT-9999\n"
+      }
+    },
+    {
+      "id": "ln_cmd_reject_unknown_issue_verb",
+      "seq": 567029,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue get PLAT-1",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unrecognized subcommand 'get'\n\nUsage: linear issue [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ln_cmd_team_and_issue_tables",
+      "seq": 567030,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear team list | awk '{print $1, $2}'; linear issue list --team PLAT -A --all-states | awk '{print $1}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "KEY NAME\nPLAT Platform\nWEB Web\nID\nPLAT-1\nPLAT-2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cmd_issue_list_limit_after_filters",
+      "seq": 567031,
+      "targets": ["cli-linear"],
+      "command": "linear issue list --team PLAT -A --limit 1 -j | jq -r '.[].identifier'; linear issue list --team PLAT -A --all-states --limit 1 -j | jq length; linear issue list --team PLAT -A --all-states --limit all -j | jq length",
+      "expect": {
+        "exit": 0,
+        "stdout": "PLAT-2\n1\n2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cmd_issue_list_rejects_zero",
+      "seq": 567032,
+      "targets": ["cli-linear"],
+      "command": "linear issue list --team PLAT --limit 0",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: invalid value '0' for '--limit <LIMIT>': expected a positive number or `all`, got \"0\"\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
       "id": "ln_cli_help_head",
       "seq": 567100,
       "targets": [
@@ -640,7 +798,7 @@
       "command": "linear --help | head -n 1",
       "expect": {
         "exit": 0,
-        "stdout": "usage: linear [-h] {team,issue,project,cycle,label,comment,user,document,search} ...\n",
+        "stdout": "Work with Linear from the command line\n",
         "stderr": ""
       }
     },
@@ -653,7 +811,7 @@
       "command": "linear issue --help | head -n 1",
       "expect": {
         "exit": 0,
-        "stdout": "usage: linear issue [-h] {list,get,create,update,assign,transition,set-priority,set-project,relation,add-label,remove-label} ...\n",
+        "stdout": "Manage issues\n",
         "stderr": ""
       }
     },
@@ -667,7 +825,7 @@
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "linear issue list: option '--team' is required\nTry 'linear issue list --help' for more information.\n"
+        "stderr": "error: the following required arguments were not provided:\n  --team <TEAM>\n\nUsage: linear issue list --team <TEAM>\n\nFor more information, try '--help'.\n"
       }
     },
     {
@@ -676,11 +834,11 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue create --team PLAT --title \"CLI probe\" --description \"born in the cli facet\" | jq -r '.title'",
+      "command": "linear issue create -y --team PLAT --title \"CLI probe\" --description \"born in the cli facet\"",
       "expect": {
         "exit": 0,
-        "stdout": "CLI probe\n",
-        "stderr": ""
+        "stdout": "✓ Created issue PLAT-3: CLI probe\nhttps://linear.app/strukto/issue/PLAT-3/cli-probe\n",
+        "stderr": "Creating issue in PLAT\n"
       }
     },
     {
@@ -689,10 +847,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue update PLAT-1 --title \"Renamed by cli\" | jq -r '.title'",
+      "command": "linear issue update PLAT-1 --title \"Renamed by cli\"",
       "expect": {
         "exit": 0,
-        "stdout": "Renamed by cli\n",
+        "stdout": "✓ Updated issue PLAT-1: Renamed by cli\nhttps://linear.app/strukto/issue/PLAT-1\n",
         "stderr": ""
       }
     },
@@ -702,7 +860,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue assign PLAT-1 --assignee-email sam@strukto.ai | jq -r '.assignee_email'",
+      "command": "linear issue update PLAT-1 --assignee sam@strukto.ai > /dev/null && linear issue list --team PLAT -A --all-states -j | jq -r --arg k \"PLAT-1\" '.[] | select(.identifier == $k) | .assignee.email'",
       "expect": {
         "exit": 0,
         "stdout": "sam@strukto.ai\n",
@@ -715,7 +873,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue set-priority PLAT-1 --priority 2 | jq -r '.priority'",
+      "command": "linear issue update PLAT-1 -p high > /dev/null && linear issue view PLAT-1 -j | jq -r '.priority'",
       "expect": {
         "exit": 0,
         "stdout": "2\n",
@@ -728,7 +886,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "echo \"piped comment body\" | linear comment add PLAT-1 | jq -r '.body'",
+      "command": "echo \"piped comment body\" | linear issue comment add PLAT-1 --yes --body-file - > /dev/null && linear issue comment list PLAT-1 -j | jq -r '.[-1].body'",
       "expect": {
         "exit": 0,
         "stdout": "piped comment body\n",
@@ -741,7 +899,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue transition PLAT-1 --state-name Done | jq -r '.state_name'",
+      "command": "linear issue update PLAT-1 --state Done > /dev/null && linear issue view PLAT-1 -j | jq -r '.state.name'",
       "expect": {
         "exit": 0,
         "stdout": "Done\n",
@@ -754,7 +912,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue set-project PLAT-2 --project prj_search | jq -r '.project_name'",
+      "command": "linear issue update PLAT-2 --project prj_search > /dev/null && linear issue view PLAT-2 -j | jq -r '.project.name'",
       "expect": {
         "exit": 0,
         "stdout": "Search\n",
@@ -767,7 +925,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue add-label PLAT-2 --label lbl_feature | jq -r '.label_names | join(\",\")'",
+      "command": "linear issue update PLAT-2 --add-label lbl_feature > /dev/null && linear issue view PLAT-2 -j | jq -r '.labels | map(.name) | join(\",\")'",
       "expect": {
         "exit": 0,
         "stdout": "bug,feature\n",
@@ -780,24 +938,24 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear comment update --comment cmt_plat1_1 --body \"edited by cli\" | jq -c '[.comment_id, .issue_id, .issue_key, .body]'",
+      "command": "linear issue comment update --yes cmt_plat1_1 --body \"edited by cli\" && linear issue comment list PLAT-1 -j | jq -r '.[] | select(.id == \"cmt_plat1_1\") | .body'",
       "expect": {
         "exit": 0,
-        "stdout": "[\"cmt_plat1_1\",\"iss_plat_1\",\"PLAT-1\",\"edited by cli\"]\n",
+        "stdout": "✓ Updated comment cmt_plat1_1\nhttps://linear.app/strukto/issue/PLAT-1#comment-1\nedited by cli\n",
         "stderr": ""
       }
     },
     {
-      "id": "ln_cli_cycle_current_of_a_team_without_cycles",
+      "id": "ln_cli_cycle_view_of_a_team_without_cycles",
       "seq": 567120,
       "targets": [
         "cli-linear"
       ],
-      "command": "linear cycle current --team WEB; echo rc=$?; linear project get --team WEB PROJ9; echo rc=$?",
+      "command": "linear cycle view 1 --team WEB --json; echo rc=$?; linear project view PROJ9 --json; echo rc=$?",
       "expect": {
         "exit": 0,
         "stdout": "rc=1\nrc=1\n",
-        "stderr": "linear cycle current: cycles: No such file or directory\nlinear project get: PROJ9: No such file or directory\n"
+        "stderr": "linear cycle view: 1: No such file or directory\nlinear project view: PROJ9: No such file or directory\n"
       }
     },
     {
@@ -806,7 +964,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue add-label PLAT-1 --label-name bug | jq -r '.label_names | join(\",\")'; linear issue remove-label PLAT-1 --label-name bug | jq -r '.label_names | join(\",\")'; linear issue add-label PLAT-1 --label-name bug | jq -r '.label_names | join(\",\")'",
+      "command": "linear issue update PLAT-1 --add-label bug > /dev/null && linear issue view PLAT-1 -j | jq -r '.labels | map(.name) | join(\",\")'; linear issue update PLAT-1 --remove-label bug > /dev/null && linear issue view PLAT-1 -j | jq -r '.labels | map(.name) | join(\",\")'; linear issue update PLAT-1 --add-label bug > /dev/null && linear issue view PLAT-1 -j | jq -r '.labels | map(.name) | join(\",\")'",
       "expect": {
         "exit": 0,
         "stdout": "feature,bug\nfeature\nfeature,bug\n",
@@ -819,7 +977,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue set-project PLAT-2 --project-name Search | jq -r '.project_name'",
+      "command": "linear issue update PLAT-2 --project Search > /dev/null && linear issue view PLAT-2 -j | jq -r '.project.name'",
       "expect": {
         "exit": 0,
         "stdout": "Search\n",
@@ -874,7 +1032,7 @@
       "command": "man linear | sed -n '3,4p;/^SYNOPSIS/,/^$/p'",
       "expect": {
         "exit": 0,
-        "stdout": "NAME\n       linear - Linear GraphQL API client\nSYNOPSIS\n       linear [-h]\n       {team,issue,project,cycle,label,comment,user,document,search} ...\n\n",
+        "stdout": "NAME\n       linear - Work with Linear from the command line\nSYNOPSIS\n       linear [OPTIONS] <COMMAND>\n\n",
         "stderr": ""
       }
     },
@@ -887,7 +1045,7 @@
       "command": "man linear issue create | sed -n '3,4p;/^SYNOPSIS/,/^$/p'",
       "expect": {
         "exit": 0,
-        "stdout": "NAME\n       linear-issue-create - Create an issue\nSYNOPSIS\n       linear issue create --team TEAM --title TITLE [--description\n       DESCRIPTION] [--assignee ASSIGNEE] [--state STATE] [--priority PRIORITY]\n       [--label LABEL] [--due-date DUE_DATE] [--parent PARENT] [-h]\n\n",
+        "stdout": "NAME\n       linear-issue-create - Create an issue\nSYNOPSIS\n       linear issue create [OPTIONS] --title <TITLE> --team <TEAM>\n\n",
         "stderr": ""
       }
     },
@@ -900,7 +1058,7 @@
       "command": "man -k . | grep '^linear '",
       "expect": {
         "exit": 0,
-        "stdout": "linear (1)           - Linear GraphQL API client\n",
+        "stdout": "linear (1)           - Work with Linear from the command line\n",
         "stderr": ""
       }
     },
@@ -1040,7 +1198,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue get PLAT-1 | jq -r .state_name",
+      "command": "linear issue view PLAT-1 --json | jq -r .state.name",
       "expect": {
         "exit": 0,
         "stdout": "Duplicate\n",
@@ -1053,7 +1211,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue get PLAT-2 | jq -r .state_name",
+      "command": "linear issue view PLAT-2 --json | jq -r .state.name",
       "expect": {
         "exit": 0,
         "stdout": "Todo\n",
@@ -1105,7 +1263,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue get PLAT-1 | jq -r .state_name",
+      "command": "linear issue view PLAT-1 --json | jq -r .state.name",
       "expect": {
         "exit": 0,
         "stdout": "Todo\n",
@@ -1142,51 +1300,51 @@
       "id": "ln_cli_issue_create_with_fields",
       "seq": 567699,
       "targets": ["cli-linear"],
-      "command": "linear issue create --team WEB --title 'send the notices' --priority 2 --state Done --due-date 2026-07-08 --parent PLAT-1 | jq -c '{priority,state_id,due_date,parent_key}'",
+      "command": "k=$(linear issue create -y --team WEB --title 'send the notices' --priority 2 --state Done --due-date 2026-07-08 --parent PLAT-1 | tail -n 1 | cut -d/ -f6); linear issue list --team WEB -A --all-states -j | jq -c --arg k \"$k\" '.[] | select(.identifier == $k) | [.priority,.state.id,.dueDate,.parent.identifier]'; linear issue view PLAT-1 -j | jq -r '.children[] | .title, .state.name'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"priority\":2,\"state_id\":\"st_web_done\",\"due_date\":\"2026-07-08\",\"parent_key\":\"PLAT-1\"}\n",
-        "stderr": ""
+        "stdout": "[2,\"st_web_done\",\"2026-07-08\",\"PLAT-1\"]\nsend the notices\nDone\n",
+        "stderr": "Creating issue in WEB\n"
       }
     },
     {
       "id": "ln_cli_issue_update_fields",
       "seq": 567949,
       "targets": ["cli-linear"],
-      "command": "k=$(linear issue create --team WEB --title notice | jq -r .issue_key); linear issue update $k --due-date 2026-07-08 --parent PLAT-1 --state Done --priority 1 | jq -c '{title,priority,state_id,due_date,parent_key}'; linear issue update $k --clear-due-date --clear-parent | jq -c '{due_date,parent_key,priority}'; linear issue update $k; echo rc=$?",
+      "command": "k=$(linear issue create -y --team WEB --title notice | tail -n 1 | cut -d/ -f6); linear issue update $k --due-date 2026-07-08 --parent PLAT-1 --state Done --priority 1 > /dev/null && linear issue list --team WEB -A --all-states -j | jq -c --arg k \"$k\" '.[] | select(.identifier == $k) | [.title,.priority,.state.id,.dueDate,.parent.identifier]'; linear issue update $k --clear-due-date --clear-parent > /dev/null && linear issue list --team WEB -A --all-states -j | jq -c --arg k \"$k\" '.[] | select(.identifier == $k) | [.dueDate,.parent,.priority]'; linear issue update $k; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "{\"title\":\"notice\",\"priority\":1,\"state_id\":\"st_web_done\",\"due_date\":\"2026-07-08\",\"parent_key\":\"PLAT-1\"}\n{\"due_date\":null,\"parent_key\":null,\"priority\":1}\nrc=1\n",
-        "stderr": "linear issue update: no updates provided\n"
+        "stdout": "[\"notice\",1,\"st_web_done\",\"2026-07-08\",\"PLAT-1\"]\n[null,null,1]\nrc=1\n",
+        "stderr": "Creating issue in WEB\nlinear issue update: no updates provided\n"
       }
     },
     {
       "id": "ln_cli_issue_transition_on_its_own_team",
       "seq": 567971,
       "targets": ["cli-linear"],
-      "command": "k=$(linear issue create --team WEB --title 'same state name' | jq -r .issue_key); linear issue transition $k --state-name Done | jq -r .state_id; linear issue transition $k --state-name 'In Progress'; echo rc=$?",
+      "command": "k=$(linear issue create -y --team WEB --title 'same state name' | tail -n 1 | cut -d/ -f6); linear issue update $k --state Done > /dev/null && linear issue list --team WEB -A --all-states -j | jq -r --arg k \"$k\" '.[] | select(.identifier == $k) | .state.id'; linear issue update $k --state 'In Progress'; echo rc=$?",
       "expect": {
         "exit": 0,
         "stdout": "st_web_done\nrc=1\n",
-        "stderr": "linear issue transition: In Progress: No such file or directory\n"
+        "stderr": "Creating issue in WEB\nlinear issue update: In Progress: No such file or directory\n"
       }
     },
     {
       "id": "ln_cli_issue_people_and_labels",
       "seq": 567972,
       "targets": ["cli-linear"],
-      "command": "k=$(linear issue create --team PLAT --title 'labelled' --assignee sam@strukto.ai --label bug --label feature); echo \"$k\" | jq -c '[.assignee_email,.label_names]'; u=$(echo \"$k\" | jq -r .assignee_id); k=$(echo \"$k\" | jq -r .issue_key); linear issue update $k --label bug --description 'more words' | jq -c '[.label_names,.description]'; linear issue update $k --assignee $u | jq -r .assignee_email; linear issue assign $k --assignee-id $u | jq -r .assignee_email; s=$(linear issue transition $k --state-name Done | jq -r .state_id); linear issue transition $k --state-id $s | jq -r .state_name; l=$(linear issue get $k | jq -r '.label_ids[0]'); linear issue remove-label $k --label $l | jq -c .label_names; linear comment add $k --body 'a note' | jq -r .body; linear issue update $k --label Nope; linear issue transition $k; linear issue set-project $k --project-name Nope",
+      "command": "k=$(linear issue create -y --team PLAT --title 'labelled' --assignee sam@strukto.ai --label bug --label feature | tail -n 1 | cut -d/ -f6); row() { linear issue list --team PLAT -A --all-states -j | jq -c --arg k \"$k\" '.[] | select(.identifier == $k) | .'; }; row | jq -c '[.assignee.email,[.labels[].name]]'; u=$(row | jq -r .assignee.id); linear issue update $k --label bug --description 'more words' > /dev/null && linear issue view $k -j | jq -c '[[.labels[].name],.description]'; linear issue update $k --unassign > /dev/null && row | jq -c .assignee; linear issue update $k --assignee $u > /dev/null && row | jq -r .assignee.email; linear issue update $k -s Done > /dev/null && row | jq -r .state.name; l=$(linear issue view $k -j | jq -r '.labels[0].id'); linear issue update $k --remove-label $l > /dev/null && row | jq -c .labels; linear issue comment add $k -b 'a note' -y > /dev/null && linear issue comment list $k -j | jq -r '.[0].body'; linear issue update $k --label Nope; linear issue update $k --project Nope",
       "expect": {
         "exit": 1,
-        "stdout": "[\"sam@strukto.ai\",[\"bug\",\"feature\"]]\n[[\"bug\"],\"more words\"]\nsam@strukto.ai\nsam@strukto.ai\nDone\n[]\na note\n",
-        "stderr": "linear issue update: Nope: No such file or directory\nlinear issue transition: --state-id or --state-name is required\nlinear issue set-project: Nope: No such file or directory\n"
+        "stdout": "[\"sam@strukto.ai\",[\"bug\",\"feature\"]]\n[[\"bug\"],\"more words\"]\nnull\nsam@strukto.ai\nDone\n[]\na note\n",
+        "stderr": "Creating issue in PLAT\nlinear issue update: Nope: No such file or directory\nlinear issue update: Nope: No such file or directory\n"
       }
     },
     {
-      "id": "ln_cmd_search_by_option",
+      "id": "ln_cmd_issue_query_by_team",
       "seq": 567973,
       "targets": ["cli-linear"],
-      "command": "[ \"$(linear search --query index)\" = \"$(linear search index)\" ] && linear search --query index | jq -r '.[].identifier'",
+      "command": "linear issue query --team PLAT --search index --json | jq -r '.[].identifier'",
       "expect": {
         "exit": 0,
         "stdout": "PLAT-1\n",
@@ -1197,33 +1355,33 @@
       "id": "ln_cli_assign_by_name_or_me",
       "seq": 567974,
       "targets": ["cli-linear"],
-      "command": "k=$(linear issue create --team PLAT --title 'who owns this' | jq -r .issue_key); for w in me sam@strukto.ai \"$(linear user get sam@strukto.ai | jq -r .name)\" nobody; do linear issue update $k --assignee \"$w\" | jq -r .assignee_email; done; [ \"$(linear user get me | jq -r .email)\" = \"$(linear user list | jq -r '.[0].email')\" ] && echo me",
+      "command": "k=$(linear issue create -y --team PLAT --title 'who owns this' | tail -n 1 | cut -d/ -f6); for w in @me sam@strukto.ai \"$(linear user list --json | jq -r '.[] | select(.email == \"sam@strukto.ai\") | .name')\" nobody; do linear issue update $k --assignee \"$w\" > /dev/null && linear issue list --team PLAT -A --all-states -j | jq -r --arg k \"$k\" '.[] | select(.identifier == $k) | .assignee.email'; done",
       "expect": {
-        "exit": 0,
-        "stdout": "alex@strukto.ai\nsam@strukto.ai\nsam@strukto.ai\nme\n",
-        "stderr": "linear issue update: nobody: No such file or directory\n"
+        "exit": 1,
+        "stdout": "alex@strukto.ai\nsam@strukto.ai\nsam@strukto.ai\n",
+        "stderr": "Creating issue in PLAT\nlinear issue update: nobody: No such file or directory\n"
       }
     },
     {
       "id": "ln_cli_state_by_type",
       "seq": 567975,
       "targets": ["cli-linear"],
-      "command": "k=$(linear issue create --team PLAT --title 'state by type' | jq -r .issue_key); for s in completed 'in progress' nope; do linear issue update $k --state \"$s\" | jq -r .state_name; done",
+      "command": "k=$(linear issue create -y --team PLAT --title 'state by type' | tail -n 1 | cut -d/ -f6); for s in completed 'in progress' nope; do linear issue update $k --state \"$s\" > /dev/null && linear issue view $k -j | jq -r '.state.name'; done",
       "expect": {
-        "exit": 0,
+        "exit": 1,
         "stdout": "Done\nIn Progress\n",
-        "stderr": "linear issue update: nope: No such file or directory\n"
+        "stderr": "Creating issue in PLAT\nlinear issue update: nope: No such file or directory\n"
       }
     },
     {
       "id": "ln_cmd_search_any_word",
       "seq": 567976,
       "targets": ["cli-linear"],
-      "command": "k=$(linear issue create --team PLAT --title \"Replace Isela's boiler-room gasket\" | jq -r .issue_key); linear comment add $k --body 'ask the plumber' > /dev/null; for q in 'gasket zebra' isela room boil plumbers '\"room gasket\"' 'boil zebra' '\"boiler gasket\"' asket; do linear search \"$q\" | jq -r --arg k \"$k\" '[.[].identifier] | index($k) != null'; done",
+      "command": "k=$(linear issue create -y --team PLAT --title \"Replace Isela's boiler-room gasket\" | tail -n 1 | cut -d/ -f6); linear issue comment add $k --yes --body 'ask the plumber' > /dev/null; for q in 'gasket zebra' isela room boil plumbers '\"room gasket\"' 'boil zebra' '\"boiler gasket\"' asket; do linear issue query --all-teams --json --search-comments --search \"$q\" | jq -r --arg k \"$k\" '[.[].identifier] | index($k) != null'; done",
       "expect": {
         "exit": 0,
         "stdout": "true\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse\n",
-        "stderr": ""
+        "stderr": "Creating issue in PLAT\n"
       }
     },
     {
@@ -1232,11 +1390,11 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "k=$(linear issue create --team WEB --title 'keeps its words' --description 'the words' | jq -r .issue_key); printf '' | linear issue update $k --priority 1 | jq -r .description; linear issue update $k --priority 2 < /dev/null | jq -r .description; linear issue update $k --description '' < /dev/null | jq -c .description",
+      "command": "k=$(linear issue create -y --team WEB --title 'keeps its words' --description 'the words' | tail -n 1 | cut -d/ -f6); printf '' | linear issue update $k --priority 1 > /dev/null && linear issue view $k -j | jq -r '.description'; linear issue update $k --priority 2 < /dev/null > /dev/null && linear issue view $k -j | jq -r '.description'; linear issue update $k --description '' < /dev/null > /dev/null && linear issue view $k -j | jq -c '.description'",
       "expect": {
         "exit": 0,
         "stdout": "the words\nthe words\n\"\"\n",
-        "stderr": ""
+        "stderr": "Creating issue in WEB\n"
       }
     },
     {
@@ -1245,11 +1403,11 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "printf '' | linear comment add PLAT-1; echo rc=$?; linear comment add PLAT-1 < /dev/null; echo rc=$?",
+      "command": "printf '' | linear issue comment add PLAT-1 --yes --body-file -; echo rc=$?; linear issue comment add PLAT-1 --yes --body-file - < /dev/null; echo rc=$?",
       "expect": {
         "exit": 0,
         "stdout": "rc=1\nrc=1\n",
-        "stderr": "linear comment add: comment body is required\nlinear comment add: comment body is required\n"
+        "stderr": "linear issue comment add: comment body is required\nlinear issue comment add: comment body is required\n"
       }
     },
     {
@@ -1258,10 +1416,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear comment add PLAT-2 --body 'keyed' | jq -r '.issue_key, (.url | test(\"^https://linear.app/strukto/issue/PLAT-2#comment-[0-9a-f]{8}$\"))'",
+      "command": "linear issue comment add PLAT-2 -y --body 'keyed' | sed -E 's/#comment-[0-9a-f]{8}$/#comment-ID/'",
       "expect": {
         "exit": 0,
-        "stdout": "PLAT-2\ntrue\n",
+        "stdout": "✓ Added comment to issue PLAT-2\nhttps://linear.app/strukto/issue/PLAT-2#comment-ID\n",
         "stderr": ""
       }
     },
@@ -1271,11 +1429,11 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear label list --team WEB | jq -r '.[].name'; linear issue create --team WEB --title 'urgent work' --label urgent | jq -c .label_names; linear issue create --team PLAT --title 'urgent too' --label urgent --label bug | jq -c .label_names",
+      "command": "linear label list --team WEB --json | jq -r '.[].name'; k=$(linear issue create -y --team WEB --title 'urgent work' --label urgent | tail -n 1 | cut -d/ -f6); linear issue view $k -j | jq -c '[.labels[].name]'; k=$(linear issue create -y --team PLAT --title 'urgent too' --label urgent --label bug | tail -n 1 | cut -d/ -f6); linear issue view $k -j | jq -c '[.labels[].name]'",
       "expect": {
         "exit": 0,
         "stdout": "design\nurgent\n[\"urgent\"]\n[\"urgent\",\"bug\"]\n",
-        "stderr": ""
+        "stderr": "Creating issue in WEB\nCreating issue in PLAT\n"
       }
     },
     {
@@ -1284,11 +1442,11 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue create --team WEB --title 'where does it land' | jq -r .state_name; linear issue create --team PLAT --title 'and this one' | jq -r .state_name; linear issue create --team WEB --title 'told where' --state Done | jq -r .state_name",
+      "command": "k=$(linear issue create -y --team WEB --title 'where does it land' | tail -n 1 | cut -d/ -f6); linear issue view $k -j | jq -r '.state.name'; k=$(linear issue create -y --team PLAT --title 'and this one' | tail -n 1 | cut -d/ -f6); linear issue view $k -j | jq -r '.state.name'; k=$(linear issue create -y --team WEB --title 'told where' --state Done | tail -n 1 | cut -d/ -f6); linear issue view $k -j | jq -r '.state.name'",
       "expect": {
         "exit": 0,
         "stdout": "Backlog\nTodo\nDone\n",
-        "stderr": ""
+        "stderr": "Creating issue in WEB\nCreating issue in PLAT\nCreating issue in WEB\n"
       }
     },
     {
@@ -1297,11 +1455,11 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "for t in '[py][ts] Clean SSH: paths[0]?' 'Café — delete me | 4A_x & 50%' 'Привет Ωmega ¥ ß ½ 日本' 'a & b & c & d & e & f & g & h & i & j & k & l & m & n & o'; do linear issue create --team WEB --title \"$t\" | jq -r '(.url | sub(\"WEB-[0-9]+\"; \"WEB-n\")) + \" \" + (.issue_id | test(\"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$\") | tostring)'; done",
+      "command": "for t in '[py][ts] Clean SSH: paths[0]?' 'Café — delete me | 4A_x & 50%' 'Привет Ωmega ¥ ß ½ 日本' 'a & b & c & d & e & f & g & h & i & j & k & l & m & n & o'; do k=$(linear issue create -y --team WEB --title \"$t\" | tail -n 1 | cut -d/ -f6); linear issue list --team WEB -A --all-states -j | jq -r --arg k \"$k\" '.[] | select(.identifier == $k) | (.url | sub(\"WEB-[0-9]+\"; \"WEB-n\")) + \" \" + (.id | test(\"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$\") | tostring)'; done",
       "expect": {
         "exit": 0,
         "stdout": "https://linear.app/strukto/issue/WEB-n/pyts-clean-ssh-paths0 true\nhttps://linear.app/strukto/issue/WEB-n/cafe-delete-me-4a-x-and-50percent true\nhttps://linear.app/strukto/issue/WEB-n/privet-wmega-yen-ss-日本 true\nhttps://linear.app/strukto/issue/WEB-n/a-and-b-and-c-and-d-and-e-and-f-and-g-and-h-and-i-and-j-and-k-and-l true\n",
-        "stderr": ""
+        "stderr": "Creating issue in WEB\nCreating issue in WEB\nCreating issue in WEB\nCreating issue in WEB\n"
       }
     },
     {
@@ -1310,11 +1468,11 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "printf '' | linear comment update --comment cmt_web1_1; echo rc=$?; linear comment list WEB-1 | jq -r '.[] | select(.comment_id == \"cmt_web1_1\") | .body'",
+      "command": "printf '' | linear issue comment update cmt_web1_1 --yes --body-file -; echo rc=$?; linear issue comment list WEB-1 --json | jq -r '.[] | select(.id == \"cmt_web1_1\") | .body'",
       "expect": {
         "exit": 0,
         "stdout": "rc=1\nShipped to staging.\n",
-        "stderr": "linear comment update: comment body is required\n"
+        "stderr": "linear issue comment update: comment body is required\n"
       }
     },
     {
@@ -1323,11 +1481,11 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "k=$(linear issue create --team WEB --title 'reported twice' --state Done | jq -r .issue_key); linear issue relation add $k duplicate WEB-1 > /dev/null; linear issue get $k | jq -r .state_name; linear issue relation delete $k duplicate WEB-1 --yes > /dev/null; linear issue get $k | jq -r .state_name",
+      "command": "k=$(linear issue create -y --team WEB --title 'reported twice' --state Done | tail -n 1 | cut -d/ -f6); linear issue relation add $k duplicate WEB-1 > /dev/null; linear issue view $k --json | jq -r .state.name; linear issue relation delete $k duplicate WEB-1 --yes > /dev/null; linear issue view $k --json | jq -r .state.name",
       "expect": {
         "exit": 0,
         "stdout": "Duplicate\nBacklog\n",
-        "stderr": ""
+        "stderr": "Creating issue in WEB\n"
       }
     },
     {
@@ -1336,11 +1494,11 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue create --team WEB --title 'copy of nothing' --state Duplicate; echo rc=$?; linear issue transition WEB-1 --state-name Duplicate; echo rc=$?; linear issue get WEB-1 | jq -r .state_name",
+      "command": "linear issue create -y --team WEB --title 'copy of nothing' --state Duplicate; echo rc=$?; linear issue update WEB-1 --state Duplicate; echo rc=$?; linear issue view WEB-1 --json | jq -r .state.name",
       "expect": {
         "exit": 0,
         "stdout": "rc=1\nrc=1\nDone\n",
-        "stderr": "linear issue create: invalid state\nlinear issue transition: missing duplicate relation\n"
+        "stderr": "linear issue create: invalid state\nlinear issue update: missing duplicate relation\n"
       }
     }
   ]

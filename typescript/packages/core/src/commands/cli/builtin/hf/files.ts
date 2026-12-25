@@ -40,7 +40,7 @@ export async function deleteCmd(
   ctx: Context,
 ): Promise<CommandFnResult> {
   requireOperands(texts, ['repo_id', 'patterns'])
-  requireToken(accessor, 'repo-files delete')
+  requireToken(accessor, 'repos delete-files')
   const fl = new FlagView(ctx.flags, ctx.spec)
   const [repoId, ...patterns] = texts
   const target = repoId ?? ''

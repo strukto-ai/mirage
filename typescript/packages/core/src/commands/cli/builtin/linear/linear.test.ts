@@ -15,6 +15,8 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { LinearAccessor } from '../../../../accessor/linear.ts'
+import { getIssue, resolveIssueId } from '../../../../core/linear/client.ts'
+import { normalizeIssue } from '../../../../core/linear/normalize.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
 import { materialize, type ByteSource, type IOResult } from '../../../../io/types.ts'
 import { LinearAccount } from '../../../../../tests/core/linear/account.ts'
@@ -27,20 +29,14 @@ import { LINEAR } from './index.ts'
 import '../../../../clis/linear.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
 
-const commentAdd = leafVerb(LINEAR, 'comment add')
-const commentUpdate = leafVerb(LINEAR, 'comment update')
-const addLabel = leafVerb(LINEAR, 'issue add-label')
-const assign = leafVerb(LINEAR, 'issue assign')
+const commentAdd = leafVerb(LINEAR, 'issue comment add')
+const commentUpdate = leafVerb(LINEAR, 'issue comment update')
 const create = leafVerb(LINEAR, 'issue create')
-const removeLabel = leafVerb(LINEAR, 'issue remove-label')
-const setPriority = leafVerb(LINEAR, 'issue set-priority')
-const setProject = leafVerb(LINEAR, 'issue set-project')
-const transition = leafVerb(LINEAR, 'issue transition')
 const update = leafVerb(LINEAR, 'issue update')
 const reads = {
-  projectGet: leafVerb(LINEAR, 'project get'),
+  projectView: leafVerb(LINEAR, 'project view'),
   projectList: leafVerb(LINEAR, 'project list'),
-  search: leafVerb(LINEAR, 'search'),
+  issueQuery: leafVerb(LINEAR, 'issue query'),
   teamList: leafVerb(LINEAR, 'team list'),
 }
 
@@ -62,30 +58,29 @@ function leaf(...path: string[]) {
 }
 
 describe('linear tree', () => {
-  it('keeps the mount grammar and registers itself', () => {
+  it('registers the supported Linear CLI commands', () => {
     expect(LINEAR.spec.subcommands.map((g) => g.name)).toEqual([
-      'team',
       'issue',
       'project',
       'cycle',
-      'label',
-      'comment',
-      'user',
       'document',
-      'search',
+      'label',
+      'team',
+      'user',
     ])
     expect(leaf('issue').subcommands.map((v) => v.name)).toEqual([
       'list',
-      'get',
+      'query',
+      'view',
       'create',
       'update',
-      'assign',
-      'transition',
-      'set-priority',
-      'set-project',
+      'comment',
       'relation',
-      'add-label',
-      'remove-label',
+    ])
+    expect(leaf('issue', 'comment').subcommands.map((v) => v.name)).toEqual([
+      'list',
+      'add',
+      'update',
     ])
     expect(cliSpecFor('linear')).toBe(LINEAR)
   })
@@ -94,17 +89,15 @@ describe('linear tree', () => {
     for (const verb of [
       'create',
       'update',
-      'assign',
-      'transition',
-      'set-priority',
-      'set-project',
-      'add-label',
-      'remove-label',
+      'comment add',
+      'comment update',
+      'relation add',
+      'relation delete',
     ]) {
-      expect(LINEAR.handlers[['issue', verb].join(' ')]?.write).toBe(true)
+      expect(LINEAR.handlers['issue ' + verb]?.write).toBe(true)
     }
-    expect(LINEAR.handlers[['issue', 'get'].join(' ')]?.write).toBe(false)
-    expect(compileSpec(leaf('issue', 'get')).rest).not.toBeNull()
+    expect(LINEAR.handlers['issue view']?.write).toBe(false)
+    expect(leaf('issue', 'view').arguments[0]?.names).toEqual(['issue'])
     expect(compileSpec(leaf('issue', 'list')).rest).toBeNull()
   })
 
@@ -149,9 +142,9 @@ describe('linear verbs', () => {
 
   it('team list filters by the accessor teamIds', async () => {
     const scoped = linear.accessor({ teamIds: ['TEAM2'] })
-    const [out] = unwrap(await reads.teamList(scoped, [], [], context()))
-    const rows = JSON.parse(DEC.decode(out as Uint8Array)) as { team_id: string }[]
-    expect(rows.map((r) => r.team_id)).toEqual(['TEAM2'])
+    const [out] = unwrap(await reads.teamList(scoped, [], [], context({ flags: { json: true } })))
+    const rows = JSON.parse(DEC.decode(out as Uint8Array)) as { id: string }[]
+    expect(rows.map((r) => r.id)).toEqual(['TEAM2'])
   })
 
   it('issue create resolves the team and reads stdin for the description', async () => {
@@ -169,14 +162,11 @@ describe('linear verbs', () => {
     expect(await variablesOf('IssueCreate')).toEqual([
       { input: { title: 'Title', teamId: 'TEAM1', description: 'body from stdin' } },
     ])
-    expect(JSON.parse(DEC.decode(out as Uint8Array))).toMatchObject({
-      description: 'body from stdin',
-      team_id: 'TEAM1',
-    })
+    expect(DEC.decode(out as Uint8Array)).toMatch(/^✓ Created issue ENG-\d+: Title\nhttps?:\/\//)
   })
 
   it('add-label resolves a label name on the issue team', async () => {
-    await addLabel(linear.accessor(), [], ['ENG-1'], context({ flags: { label_name: 'chore' } }))
+    await update(linear.accessor(), [], ['ENG-1'], context({ flags: { add_label: 'chore' } }))
     expect(await variablesOf('IssueUpdate')).toEqual([
       { id: 'ISSUE1', input: { labelIds: ['L1', 'L2'] } },
     ])
@@ -204,16 +194,21 @@ describe('linear verbs', () => {
     await linear.run.addRows({ projects, issues })
     await linear.run.recordRequests()
     const [out] = unwrap(
-      await reads.projectList(linear.accessor(), [], [], context({ flags: { team: 'ENG' } })),
+      await reads.projectList(
+        linear.accessor(),
+        [],
+        [],
+        context({ flags: { team: 'ENG', json: true } }),
+      ),
     )
     const ids = ['PROJ1', ...projects.map((p) => p.id)]
     const issueIds = ['ISSUE1', ...issues.map((i) => i.id)]
     const listed = JSON.parse(DEC.decode(out as Uint8Array)) as Record<string, unknown>[]
     expect(listed).toMatchObject(
       ids.map((project_id, i) => ({
-        project_id,
+        id: project_id,
         issue_count: 1,
-        issues: [{ issue_id: issueIds[i] }],
+        issues: [{ id: issueIds[i] }],
       })),
     )
     const batches = count === 10 ? [ids] : [ids.slice(0, 50), ids.slice(50)]
@@ -222,7 +217,12 @@ describe('linear verbs', () => {
     )
     await linear.run.recordRequests()
     const [single] = unwrap(
-      await reads.projectGet(linear.accessor(), [], ['PROJ1'], context({ flags: { team: 'ENG' } })),
+      await reads.projectView(
+        linear.accessor(),
+        [],
+        ['PROJ1'],
+        context({ flags: { team: 'ENG', json: true } }),
+      ),
     )
     expect(JSON.parse(DEC.decode(single as Uint8Array))).toEqual(listed[0])
     expect(await linear.count('TeamProjects')).toBe(1)
@@ -232,57 +232,58 @@ describe('linear verbs', () => {
   })
 
   it('set-project resolves a project name on the issue team', async () => {
-    await setProject(
-      linear.accessor(),
-      [],
-      ['ENG-2'],
-      context({ flags: { project_name: 'Mount' } }),
-    )
+    await update(linear.accessor(), [], ['ENG-2'], context({ flags: { project: 'Mount' } }))
     expect(await variablesOf('IssueUpdate')).toEqual([
       { id: 'ISSUE2', input: { projectId: 'PROJ1' } },
     ])
   })
 
-  it('search takes the flag or the operand', async () => {
+  it('issue query scopes a search', async () => {
     const accessor = linear.accessor()
-    await reads.search(accessor, [], ['login bug'], context())
-    await reads.search(accessor, [], [], context({ flags: { query: 'crash' } }))
+    await reads.issueQuery(
+      accessor,
+      [],
+      [],
+      context({ flags: { search: 'login bug', all_teams: true, search_comments: true } }),
+    )
+    await reads.issueQuery(accessor, [], [], context({ flags: { search: 'crash', team: 'ENG' } }))
     expect(await variablesOf('IssueSearch')).toMatchObject([
-      { term: 'login bug' },
-      { term: 'crash' },
+      { term: 'login bug', includeComments: true },
+      { term: 'crash', filter: { team: { id: { eq: 'TEAM1' } } } },
     ])
-    await expect(reads.search(accessor, [], [], context())).rejects.toThrow(
+    await expect(reads.issueQuery(accessor, [], [], context())).rejects.toThrow(
       'a search query is required',
     )
   })
 
-  function json(result: CommandFnResult): Promise<Record<string, unknown>> {
+  async function writtenIssue(result: CommandFnResult) {
     const [out] = unwrap(result)
-    return Promise.resolve(JSON.parse(DEC.decode(out as Uint8Array)) as Record<string, unknown>)
+    const text = DEC.decode(await materialize(out))
+    const ref = /^✓ (?:Created|Updated) issue ([A-Z]+-\d+): /.exec(text)?.[1]
+    if (ref === undefined) throw new Error('expected an issue confirmation')
+    const transport = linear.accessor().transport
+    const issue = await getIssue(transport, await resolveIssueId(transport, null, ref))
+    expect(text).toContain(`issue ${ref}: ${String(issue.title)}\n${String(issue.url)}\n`)
+    return normalizeIssue(issue)
   }
 
   it('transition resolves a state name and takes a state id as is', async () => {
     const accessor = linear.accessor()
     expect(
       (
-        await json(
-          await transition(
-            accessor,
-            [],
-            ['ENG-1'],
-            context({ flags: { state_name: 'In Review' } }),
-          ),
+        await writtenIssue(
+          await update(accessor, [], ['ENG-1'], context({ flags: { state: 'In Review' } })),
         )
       ).state_id,
     ).toBe('ST2')
     const teamsAsked = await linear.count('Teams')
-    await transition(accessor, [], ['ENG-1'], context({ flags: { state_id: 'ST1' } }))
-    expect(await linear.count('Teams')).toBe(teamsAsked)
+    await update(accessor, [], ['ENG-1'], context({ flags: { state: 'ST1' } }))
+    expect(await linear.count('Teams')).toBe(teamsAsked + 1)
   })
 
-  it('set-priority forwards an integer', async () => {
-    const issue = await json(
-      await setPriority(linear.accessor(), [], ['ENG-1'], context({ flags: { priority: '3' } })),
+  it('issue update --priority forwards an integer', async () => {
+    const issue = await writtenIssue(
+      await update(linear.accessor(), [], ['ENG-1'], context({ flags: { priority: '3' } })),
     )
     expect(issue.priority).toBe(3)
   })
@@ -296,7 +297,7 @@ describe('linear verbs', () => {
       commentAdd(accessor, [], ['ENG-1'], context({ stdin: new Uint8Array(0) })),
     ).rejects.toThrow('comment body is required')
     expect(await linear.count('CommentCreate')).toBe(0)
-    const comment = await json(
+    const [out] = unwrap(
       await commentAdd(
         accessor,
         [],
@@ -304,43 +305,33 @@ describe('linear verbs', () => {
         context({ stdin: new TextEncoder().encode('looks good\n') }),
       ),
     )
-    expect([comment.issue_id, comment.issue_key, comment.body]).toEqual([
-      'ISSUE2',
-      'ENG-2',
-      'looks good',
+    expect(DEC.decode(out as Uint8Array)).toContain('✓ Added comment to issue ENG-2\n')
+    expect(await variablesOf('CommentCreate')).toMatchObject([
+      { input: { body: 'looks good', issueId: 'ISSUE2' } },
     ])
   })
 
-  it('comment update names the issue', async () => {
-    const comment = await json(
-      await commentUpdate(
-        linear.accessor(),
-        [],
-        [],
-        context({ flags: { comment: 'CMT1', body: 'edited' } }),
-      ),
+  it('comment update names the comment', async () => {
+    const [out] = unwrap(
+      await commentUpdate(linear.accessor(), [], ['CMT1'], context({ flags: { body: 'edited' } })),
     )
-    expect([comment.comment_id, comment.issue_key, comment.body]).toEqual([
-      'CMT1',
-      'ENG-1',
-      'edited',
+    expect(DEC.decode(out as Uint8Array)).toContain('✓ Updated comment CMT1\n')
+    expect(await variablesOf('CommentUpdate')).toMatchObject([
+      { id: 'CMT1', input: { body: 'edited' } },
     ])
   })
 
-  it('comment update passes an answer without its issue through as is', async () => {
+  it('comment update without a link prints only the confirmation', async () => {
     const bare = new LinearAccessor({
       graphql: () => Promise.resolve({ commentUpdate: { success: true, comment: { id: 'C9' } } }),
     })
-    expect(
-      await json(
-        await commentUpdate(bare, [], [], context({ flags: { comment: 'C9', body: 'x' } })),
-      ),
-    ).toEqual({ id: 'C9' })
+    const [out] = unwrap(await commentUpdate(bare, [], ['C9'], context({ flags: { body: 'x' } })))
+    expect(DEC.decode(out as Uint8Array)).toBe('✓ Updated comment C9\n')
   })
 
   it('update reads the description from stdin and leaves it alone otherwise', async () => {
     const accessor = linear.accessor()
-    const issue = await json(
+    const issue = await writtenIssue(
       await update(
         accessor,
         [],
@@ -349,11 +340,11 @@ describe('linear verbs', () => {
       ),
     )
     expect([issue.title, issue.description]).toEqual(['Renamed', 'new body'])
-    const again = await json(
+    const again = await writtenIssue(
       await update(accessor, [], ['ISSUE2'], context({ flags: { title: 'Again' } })),
     )
     expect(again.description).toBe('new body')
-    const piped = await json(
+    const piped = await writtenIssue(
       await update(
         accessor,
         [],
@@ -362,7 +353,7 @@ describe('linear verbs', () => {
       ),
     )
     expect(piped.description).toBe('new body')
-    const cleared = await json(
+    const cleared = await writtenIssue(
       await update(
         accessor,
         [],
@@ -378,36 +369,31 @@ describe('linear verbs', () => {
     ])
   })
 
-  it('assign looks an email up', async () => {
+  it('issue update --assignee looks an email up', async () => {
     const accessor = linear.accessor()
-    const issue = await json(
-      await assign(
-        accessor,
-        [],
-        ['ENG-2'],
-        context({ flags: { assignee_email: 'alice@example.com' } }),
-      ),
+    const issue = await writtenIssue(
+      await update(accessor, [], ['ENG-2'], context({ flags: { assignee: 'alice@example.com' } })),
     )
     expect(issue.assignee_id).toBe('USER1')
     await expect(
-      assign(accessor, [], ['ENG-2'], context({ flags: { assignee_email: 'nobody@example.com' } })),
+      update(accessor, [], ['ENG-2'], context({ flags: { assignee: 'nobody@example.com' } })),
     ).rejects.toThrow('nobody@example.com')
   })
 
   it('remove-label keeps every other label', async () => {
-    await removeLabel(linear.accessor(), [], ['ENG-2'], context({ flags: { label_name: 'chore' } }))
+    await update(linear.accessor(), [], ['ENG-2'], context({ flags: { remove_label: 'chore' } }))
     expect(await variablesOf('IssueUpdate')).toEqual([
       { id: 'ISSUE2', input: { labelIds: ['L1'] } },
     ])
   })
 
   it.each([
-    ['no state', transition, {}],
-    ['an unknown state', transition, { state_name: 'Shipped' }],
-    ['no label', addLabel, {}],
-    ['an unknown label', addLabel, { label_name: 'feature' }],
-    ['no project', setProject, {}],
-    ['an unknown project', setProject, { project_name: 'Gone' }],
+    ['no changes', update, {}],
+    ['an unknown state', update, { state: 'Shipped' }],
+    ['conflicting labels', update, { label: 'bug', add_label: 'chore' }],
+    ['an unknown label', update, { add_label: 'feature' }],
+    ['conflicting assignments', update, { assignee: '@me', unassign: true }],
+    ['an unknown project', update, { project: 'Gone' }],
   ] as const)('never updates for %s', async (_name, leafFn, flags) => {
     await expect(
       leafFn(linear.accessor(), [], ['ENG-1'], context({ flags: { ...flags } })),
@@ -448,8 +434,8 @@ describe('linear verbs', () => {
       due_date: '2026-07-08',
       parent: 'ENG-1',
     }
-    const [out] = unwrap(await create(linear.accessor(), [], [], context({ flags })))
-    expect(JSON.parse(DEC.decode(await materialize(out)))).toMatchObject({
+    const issue = await writtenIssue(await create(linear.accessor(), [], [], context({ flags })))
+    expect(issue).toMatchObject({
       assignee_email: 'alice@example.com',
       priority: 2,
       state_id: 'ST2',
@@ -466,7 +452,7 @@ describe('linear verbs', () => {
     ['me', 'USER1'],
   ])('issue update --assignee takes %s', async (assignee, assigned) => {
     const named = context({ flags: { assignee } })
-    const issue = await json(await update(linear.accessor(), [], ['ENG-2'], named))
+    const issue = await writtenIssue(await update(linear.accessor(), [], ['ENG-2'], named))
     expect(issue.assignee_id).toBe(assigned)
   })
 
@@ -478,7 +464,7 @@ describe('linear verbs', () => {
 
   it.each(['in review', 'ST2', 'started'])('issue update --state takes %s', async (state) => {
     const moved = context({ flags: { state } })
-    const issue = await json(await update(linear.accessor(), [], ['ENG-1'], moved))
+    const issue = await writtenIssue(await update(linear.accessor(), [], ['ENG-1'], moved))
     expect(issue.state_id).toBe('ST2')
   })
 
@@ -495,22 +481,26 @@ describe('linear verbs', () => {
   })
 
   it('issue transition looks only at the team of the issue', async () => {
-    const named = context({ flags: { state_name: 'Todo' } })
-    await expect(transition(linear.accessor(), [], ['FIN-9'], named)).rejects.toThrow()
+    const named = context({ flags: { state: 'Todo' } })
+    await expect(update(linear.accessor(), [], ['FIN-9'], named)).rejects.toThrow()
   })
 
-  it('add-label starts the list on an issue without labels', async () => {
-    await addLabel(linear.accessor(), [], ['FIN-9'], context({ flags: { label: 'L9' } }))
-    expect(await variablesOf('IssueUpdate')).toEqual([
-      { id: 'ISSUE9', input: { labelIds: ['L9'] } },
-    ])
-  })
-
-  it('takes label and project ids as typed', async () => {
-    const accessor = linear.accessor()
-    await addLabel(accessor, [], ['ENG-2'], context({ flags: { label: 'L1' } }))
-    await setProject(accessor, [], ['ENG-2'], context({ flags: { project: 'PROJ1' } }))
-    expect(await linear.count('TeamLabels')).toBe(0)
-    expect(await linear.count('TeamProjects')).toBe(0)
+  it('updates labels and priority in one mutation', async () => {
+    const result = await writtenIssue(
+      await update(
+        linear.accessor(),
+        [],
+        ['ENG-2'],
+        context({
+          flags: {
+            priority: 'urgent',
+            assignee: '@me',
+            add_label: ['chore'],
+            remove_label: ['bug'],
+          },
+        }),
+      ),
+    )
+    expect(result).toMatchObject({ priority: 1, assignee_id: 'USER1', label_ids: ['L2'] })
   })
 })

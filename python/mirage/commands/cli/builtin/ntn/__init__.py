@@ -28,6 +28,7 @@ from mirage.commands.cli.builtin.ntn.pages.edit import edit
 from mirage.commands.cli.builtin.ntn.pages.get import get
 from mirage.commands.cli.builtin.ntn.pages.trash import trash
 from mirage.commands.cli.builtin.ntn.whoami import whoami
+from mirage.commands.cli.constants import CLAP_VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler, GroupedCommand
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.core.notion.config import NotionConfig
@@ -83,6 +84,7 @@ OUTPUT_GROUP = ("--json", "--plain", "--notion-version")
 NTN = CLI(
     spec=CommandSpec(
         name="ntn",
+        arguments=(CLAP_VERSION_OPTION,),
         description="Notion CLI (Beta)",
         # Upstream is a clap program, so this one answers in clap's voice:
         # its help layout and its refusal for a missing operand are pinned

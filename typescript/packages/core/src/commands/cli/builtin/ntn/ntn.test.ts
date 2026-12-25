@@ -174,7 +174,12 @@ async function checkInvalidOptions(notion: NotionWorkspace): Promise<void> {
       expect(result.exitCode).toBe(2)
     }
     expect((await ws.shell('ntn api help')).exitCode).toBe(0)
-    const edit = await ws.shell(`ntn pages edit --json --plai ${TOP} --content X`)
+    const abbreviated = await ws.shell(`ntn pages edit --json --plai ${TOP} --content X`)
+    expect(abbreviated.exitCode).toBe(2)
+    expect(abbreviated.stderrText).toContain("unexpected argument '--plai'")
+    expect(abbreviated.stderrText).toContain("tip: a similar argument exists: '--plain'")
+    expect(abbreviated.stderrText).toContain('Usage: ntn pages edit --json --plain <PAGE_ID>')
+    const edit = await ws.shell(`ntn pages edit --json --plain ${TOP} --content X`)
     expect(edit.exitCode).toBe(2)
     expect(edit.stderrText).toContain("'--json' cannot be used with '--plain'")
     expect(await notion.run.requests()).toEqual([])

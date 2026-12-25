@@ -295,7 +295,7 @@
       "command": "gh repo rename --help | head -4",
       "expect": {
         "exit": 0,
-        "stdout": "usage: gh repo rename [-R [HOST/]OWNER/REPO] [-y[={true,false}]] [-h] [<new-name>]\n\nRename a repository\n\n",
+        "stdout": "Rename a repository\n\nUSAGE\n  gh repo rename [<new-name>] [flags]\n",
         "stderr": ""
       }
     },
@@ -2466,7 +2466,7 @@
       "command": "gh help | head -1; gh help repo fork | grep -c -- --default-branch-only; gh help repo nosuch | head -1",
       "expect": {
         "exit": 0,
-        "stdout": "usage: gh [-h] {auth,help,version (--version),api,issue,pr,pr-artifact,repo,release,run,workflow,search,cache,gist,label,org,ruleset (rs),secret,variable} ...\n2\nusage: gh repo [-h] {list (ls),clone,view,create (new),fork,rename,edit,delete,archive,sync,unarchive,autolink,deploy-key,gitignore,license} ...\n",
+        "stdout": "GitHub CLI\n1\nManage repositories\n",
         "stderr": ""
       }
     },
@@ -2583,7 +2583,7 @@
       "command": "gh auth token --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: gh auth token [-h HOSTNAME] [-u USER] [--help]\n\nToken display is unavailable in Mirage\n\noptions:\n  -h HOSTNAME, --hostname HOSTNAME  The hostname of the GitHub instance authenticated with\n  -u USER, --user USER              The account selector; tokens are never printed\n  --help                            Show this help and exit\n",
+        "stdout": "Token display is unavailable in Mirage\n\nUSAGE\n  gh auth token [flags]\n\nFLAGS\n      --help              Show this help and exit\n  -h, --hostname string   The hostname of the GitHub instance authenticated with\n  -u, --user string       The account selector; tokens are never printed\n",
         "stderr": ""
       }
     },
@@ -3376,7 +3376,7 @@
       "command": "gh repo new --help | head -1 | cut -d ' ' -f1-4; gh release new --help | head -1 | cut -d ' ' -f1-4; gh rs ls --help | head -1 | cut -d ' ' -f1-4",
       "expect": {
         "exit": 0,
-        "stdout": "usage: gh repo create\nusage: gh release create\nusage: gh ruleset list\n",
+        "stdout": "Create a repository\nCreate a release\nList GitHub rulesets for\n",
         "stderr": ""
       }
     },
@@ -3768,6 +3768,17 @@
         "exit": 1,
         "stdout": "",
         "stderr": "no browser found\n"
+      }
+    },
+    {
+      "id": "gh_pr_list_usage",
+      "seq": 19127961,
+      "targets": ["cli-gh"],
+      "command": "gh pr list --help | grep -A1 ^USAGE",
+      "expect": {
+        "exit": 0,
+        "stdout": "USAGE\n  gh pr list [flags]\n",
+        "stderr": ""
       }
     }
   ]

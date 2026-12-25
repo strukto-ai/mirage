@@ -307,8 +307,18 @@ async def owners_list(
     texts: list[str],
     ctx: Context,
 ) -> CommandOutput:
-    rows = await list_owners(accessor)
-    return shown(FlagView(ctx.flags, ctx.spec), rows), IOResult()
+    fl = FlagView(ctx.flags, ctx.spec)
+    limit = fl.as_int("limit")
+    after = fl.as_str("after")
+    if limit is None and after is None:
+        return shown(fl, await list_owners(accessor)), IOResult()
+    params = {"limit": str(PAGE_SIZE if limit is None else limit)}
+    if after is not None:
+        params["after"] = after
+    return _page(
+        fl,
+        await hubspot_call(accessor, "GET", "/crm/v3/owners", params=params),
+    )
 
 
 def _link(row: Row) -> Row:

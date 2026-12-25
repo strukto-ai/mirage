@@ -9,7 +9,7 @@
       "command": "airtable --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: airtable [-h] {base,table,record,comment} ...\n\nAirtable Web API client\n\ncommands:\n  base     Read bases\n  table    Read table schemas\n  record   Read and write records\n  comment  Read and add record comments\n\noptions:\n  -h, --help  Show this help and exit\n",
+        "stdout": "usage: airtable [-h] {base,table,record,comment} ...\n\nAirtable Web API client\n\ncommands:\n  base     Read bases\n  table    Read table schemas\n  record   Read and write records\n  comment  Read and add record comments\n\noptions:\n  -h, --help  Show this help and exit\n\nMirage command. Example\n  airtable base list\n",
         "stderr": ""
       }
     },

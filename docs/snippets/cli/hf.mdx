@@ -8,15 +8,16 @@ This list is generated from Mirage's registered command tree.
 | --- | --- |
 | `hf auth whoami` | Find out which huggingface.co account you are logged in as |
 | `hf auth list` | List all stored access tokens |
-| `hf repo create` | Create a new repo on huggingface.co |
-| `hf repo tag create` | Create a tag for a repo |
-| `hf repo tag list` | List tags for a repo |
-| `hf repo tag delete` | Delete a tag from a repo |
+| `hf repos create` | Create a new repo on the Hub |
+| `hf repos delete-files` | Delete files from a repo on the Hub |
+| `hf repos tag create` | Create a tag for a repo |
+| `hf repos tag list` | List tags for a repo |
+| `hf repos tag delete` | Delete a tag from a repo |
 | `hf repo-files delete` | Delete files from a repo on the Hub |
 | `hf download` | Download files from the Hub |
 | `hf upload` | Upload a file or a folder to the Hub. Recommended for single-commit uploads |
 | `hf env` | Print information about the environment |
-| `hf version` | Print information about the hf version |
+| `hf version` | Print information about the hf version. Aliases: `--version`. |
 {/* END GENERATED CLI COMMANDS */}
 
 ## Usage
@@ -31,8 +32,8 @@ hf upload acme/model /work/config.json config.json --commit-message 'Widen the m
 ```
 
 `/work` must be a writable workspace mount. Each upload is one commit,
-including all files selected from a directory. `--repo-type` selects models,
-datasets or spaces; `--revision` selects a branch, tag or commit.
+including all files selected from a directory. Set `--type` or `--repo-type` to
+`model`, `dataset` or `space`. Use `--revision` to select a branch, tag or commit.
 
 Local paths resolve against the shell's working directory. With no source,
 `hf upload acme/model` reads `./model`. Downloads, uploads and cache files
@@ -41,19 +42,23 @@ use workspace operations rather than the host filesystem.
 ### Repositories and tags
 
 ```bash
-hf repo create acme/new-model --private
-hf repo tag create acme/model v1.0
-hf repo tag list acme/model
-hf repo tag delete acme/model v1.0
-hf repo-files delete acme/model '*.tmp'
+hf repos create acme/new-model --private
+hf repos create acme/demo --type space --space-sdk gradio
+hf repos tag create acme/model v1.0
+hf repos tag list acme/model
+hf repos tag delete acme/model v1.0 --yes
+hf repos delete-files acme/model '*.tmp'
 ```
 
-For spaces, use `--repo-type space` and `--space_sdk`. `--exist-ok` accepts
-an existing repository. Deleting matching files creates one commit.
+When creating a Space, specify its SDK with `--space-sdk`. Use `--exist-ok`
+to accept an existing repository. Deleting matching files creates one commit.
+
+The Hub CLI also accepts `hf repo` as an alias for `hf repos`. It has
+deprecated `hf repo-files delete` in favor of `hf repos delete-files`.
 
 ### Select files and cache downloads
 
-`--include`, `--exclude`, `--delete` and `repo-files delete` use Hub glob
+`--include`, `--exclude`, `--delete` and `repos delete-files` use Hub glob
 semantics: `*` crosses `/`, `[!a]` negates a character class, and a trailing
 `/` names a folder. Directory uploads exclude `.git` and `.cache/huggingface`.
 Single-file uploads ignore the include/exclude/delete filters with warnings.

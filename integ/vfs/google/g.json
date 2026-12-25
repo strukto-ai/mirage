@@ -21,7 +21,7 @@
         "gdrive"
       ],
       "clear_cache": true,
-      "command": "gws docs write --document doc00000000000000000000000000000000000000001 --text 'hello gdoc'",
+      "command": "gws docs +write --document doc00000000000000000000000000000000000000001 --text 'hello gdoc'",
       "expect": {
         "exit": 0,
         "stdout": "{\"documentId\":\"doc00000000000000000000000000000000000000001\",\"replies\":[{}],\"writeControl\":{\"requiredRevisionId\":\"rev-1\"}}",
@@ -133,7 +133,7 @@
         "gdrive"
       ],
       "clear_cache": true,
-      "command": "D=$(cat /data/Plan.gdoc.json | jq -r .documentId) && gws docs write --document $D --text 'from drive' | jq -c '.replies'",
+      "command": "D=$(cat /data/Plan.gdoc.json | jq -r .documentId) && gws docs +write --document $D --text 'from drive' | jq -c '.replies'",
       "expect": {
         "exit": 0,
         "stdout": "[{}]\n",
@@ -189,7 +189,7 @@
         "gdrive"
       ],
       "clear_cache": true,
-      "command": "gws sheets append --spreadsheet sheet000000000000000000000000000000000000001 --range Sheet1 --values 'a,b,c'",
+      "command": "gws sheets +append --spreadsheet sheet000000000000000000000000000000000000001 --values 'a,b,c'",
       "expect": {
         "exit": 0,
         "stdout": "{\"spreadsheetId\":\"sheet000000000000000000000000000000000000001\",\"updates\":{\"spreadsheetId\":\"sheet000000000000000000000000000000000000001\",\"updatedRange\":\"Sheet1!A1:C1\",\"updatedRows\":1,\"updatedColumns\":3,\"updatedCells\":3}}",
@@ -203,7 +203,7 @@
         "gdrive"
       ],
       "clear_cache": true,
-      "command": "gws sheets read --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A1:C1'",
+      "command": "gws sheets +read --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A1:C1'",
       "expect": {
         "exit": 0,
         "stdout": "{\"range\":\"Sheet1!A1:C1\",\"majorDimension\":\"ROWS\",\"values\":[[\"a\",\"b\",\"c\"]]}",
@@ -444,7 +444,7 @@
       "command": "gws --help | grep -c 'API commands'",
       "expect": {
         "exit": 0,
-        "stdout": "9\n",
+        "stdout": "8\n",
         "stderr": ""
       }
     },
@@ -469,7 +469,7 @@
         "gdrive"
       ],
       "clear_cache": true,
-      "command": "gws sheets write --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A2:C2' --values 'x,y,z' > /dev/null && gws sheets read --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A2:C2'",
+      "command": "gws sheets spreadsheets values update --params '{\"spreadsheetId\":\"sheet000000000000000000000000000000000000001\",\"range\":\"Sheet1!A2:C2\",\"valueInputOption\":\"USER_ENTERED\"}' --json '{\"values\":[[\"x\",\"y\",\"z\"]]}' > /dev/null && gws sheets +read --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A2:C2'",
       "expect": {
         "exit": 0,
         "stderr": "",
@@ -497,7 +497,7 @@
         "gdrive"
       ],
       "clear_cache": true,
-      "command": "S=$(cat /data/Board.gsheet.json | jq -r .spreadsheetId) && gws sheets append --spreadsheet $S --range Sheet1 --values 'x,y' > /dev/null && gws sheets read --spreadsheet $S --range 'Sheet1!A1:B1'",
+      "command": "S=$(cat /data/Board.gsheet.json | jq -r .spreadsheetId) && gws sheets +append --spreadsheet $S --values 'x,y' > /dev/null && gws sheets +read --spreadsheet $S --range 'Sheet1!A1:B1'",
       "expect": {
         "exit": 0,
         "stdout": "{\"range\":\"Sheet1!A1:B1\",\"majorDimension\":\"ROWS\",\"values\":[[\"x\",\"y\"]]}",

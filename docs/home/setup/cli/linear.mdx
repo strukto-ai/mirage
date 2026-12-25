@@ -14,7 +14,8 @@ import License from '/snippets/cli/license/linear.mdx'
   <span title="Cloudflare" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><img noZoom src="/images/cloudflare-logo.svg" alt="" className="w-4 h-4 m-0" /></span>
 </div>
 
-Mirage's Linear commands draw partly on [schpet/linear-cli](https://github.com/schpet/linear-cli); the references below define the supported grammar.
+Mirage implements a subset of [schpet/linear-cli v3.1.0](https://github.com/schpet/linear-cli/tree/02571d34be662e5487204841fb80bf23ed79b4f0).
+Run `linear issue --help` to see the available commands.
 
 Create an API key in [Linear setup](/home/setup/linear), then register it on an
 existing `ws`.
@@ -50,6 +51,32 @@ existing `ws`.
     ```
   </Tab>
 </Tabs>
+
+## Find issues
+
+Use `linear team list` to find a team key. By default, `linear issue list`
+shows your unstarted issues. Use `-A` for all assignees or `-U` for unassigned
+issues. Repeat `--state` to include several states and `--label` to require
+every named label.
+
+```bash
+linear issue list --team ENG -A --state started --state unstarted --label bug
+linear issue list --team ENG --all-states --assignee @me --cycle active --json
+linear issue list --team ENG -U --all-states --updated-after 2026-01-01
+```
+
+Date filters include the specified instant. A date without a time starts
+at midnight UTC. Use `linear issue list --help` for all available filters.
+
+## Read an issue
+
+Replace `ENG-42` with a key from your workspace.
+
+```bash
+linear issue view ENG-42
+linear issue view ENG-42 --json | jq -r '.state.name'
+linear issue comment list ENG-42 --json | jq -r '.[].body'
+```
 
 ## SDK guides
 

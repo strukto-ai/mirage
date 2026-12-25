@@ -18,6 +18,7 @@
 # See licenses/third_party/schpet-linear-cli.txt for the permission notice.
 
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from enum import Enum
 from typing import Any, Literal, NotRequired, Required, TypedDict
 
@@ -31,13 +32,19 @@ from mirage.core.linear.paginate import (
 )
 from mirage.core.linear.queries import (
     COMMENT_CREATE_MUTATION,
+    COMMENT_LIST_QUERY,
+    COMMENT_TEAM_QUERY,
     COMMENT_UPDATE_MUTATION,
+    FILTERED_ISSUES_QUERY,
     INCOMING_RELATIONS_QUERY,
     ISSUE_COMMENTS_QUERY,
+    ISSUE_CONNECTIONS,
     ISSUE_CREATE_MUTATION,
+    ISSUE_DETAIL_FIELDS,
     ISSUE_LOOKUP_QUERY,
     ISSUE_QUERY,
     ISSUE_SEARCH_QUERY,
+    ISSUE_TEAM_QUERY,
     ISSUE_UPDATE_MUTATION,
     OUTGOING_RELATIONS_QUERY,
     PROJECT_ISSUES_QUERY,
@@ -65,6 +72,20 @@ async def list_teams(
     )
 
 
+async def filtered_teams(accessor: LinearAccessor) -> list[dict[str, Any]]:
+    """The teams the account shows: all of them, or those in ``team_ids``.
+
+    Args:
+        accessor (LinearAccessor): linear accessor.
+    """
+    teams = await list_teams(accessor)
+    if not accessor.config.team_ids:
+        return teams
+    return [
+        team for team in teams if team.get("id") in accessor.config.team_ids
+    ]
+
+
 async def list_team_members(
     accessor: LinearAccessor,
     team_id: str,
@@ -79,18 +100,48 @@ async def list_team_members(
     )
 
 
-async def list_team_issues(
+async def list_filtered_issues(
+    accessor: LinearAccessor,
+    team_id: str,
+    filters: dict[str, Any],
+    priority: bool,
+    limit: int | None,
+) -> list[dict[str, Any]]:
+    sort = [{"workflowState": {"order": "Ascending"}}]
+    if priority:
+        sort.append({"priority": {"order": "Descending", "nulls": "last"}})
+    sort.append({"manual": {"order": "Ascending", "nulls": "last"}})
+    scoped = {**filters, "team": {"id": {"eq": team_id}}}
+    return await paginate_connection(
+        accessor,
+        FILTERED_ISSUES_QUERY,
+        {"filter": scoped, "sort": sort},
+        ("issues",),
+        limit,
+    )
+
+
+def team_issue_pages(
     accessor: LinearAccessor,
     team_id: str,
     limit: int | None = None,
-) -> list[dict[str, Any]]:
-    return await paginate_connection(
+) -> AsyncGenerator[list[dict[str, Any]], None]:
+    return connection_pages(
         accessor,
         TEAM_ISSUES_QUERY,
         {"teamId": team_id},
         ("team", "issues"),
         limit,
     )
+
+
+async def list_team_issues(
+    accessor: LinearAccessor,
+    team_id: str,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    async with aclosing(team_issue_pages(accessor, team_id, limit)) as pages:
+        return [row async for page in pages for row in page]
 
 
 def project_issue_pages(
@@ -158,9 +209,11 @@ async def list_team_documents(
 async def resolve_team(
     accessor: LinearAccessor, key_or_id: str
 ) -> dict[str, Any]:
-    teams = await list_teams(accessor)
+    teams = await filtered_teams(accessor)
     for team in teams:
-        if team.get("id") == key_or_id or team.get("key") == key_or_id:
+        if key_or_id.casefold() in (
+            str(team.get(key, "")).casefold() for key in ("id", "key", "name")
+        ):
             return team
     raise enoent(key_or_id)
 
@@ -180,6 +233,23 @@ async def list_issue_comments(
         {"issueId": issue_id},
         ("issue", "comments"),
     )
+
+
+async def check_issue_scope(
+    accessor: LinearAccessor, reference: str, *, comment: bool = False
+) -> None:
+    ids = accessor.config.team_ids
+    if not ids:
+        return
+    query = COMMENT_TEAM_QUERY if comment else ISSUE_TEAM_QUERY
+    data = await graphql_request(accessor, query, {"id": reference})
+    issue = (
+        (data.get("comment") or {}).get("issue")
+        if comment
+        else data.get("issue")
+    )
+    if ((issue or {}).get("team") or {}).get("id") not in ids:
+        raise enoent(reference)
 
 
 async def resolve_issue_id(
@@ -243,7 +313,8 @@ class IssueFields(TypedDict, total=False):
     """The fields a create and an update both set, as Linear names them."""
 
     stateId: str
-    assigneeId: str
+    assigneeId: str | None
+    projectId: str | None
     priority: int
     labelIds: list[str]
     dueDate: str | None
@@ -259,7 +330,6 @@ class IssueCreateInput(IssueFields):
 class IssueUpdateInput(IssueFields, total=False):
     title: str
     description: str
-    projectId: str
 
 
 async def issue_create(
@@ -367,11 +437,23 @@ async def comment_update(
 
 
 async def search_issues(
-    accessor: LinearAccessor, query: str, limit: int = 50
+    accessor: LinearAccessor,
+    query: str,
+    limit: int = 50,
+    *,
+    comments: bool = False,
+    team_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    data = await graphql_request(
-        accessor, ISSUE_SEARCH_QUERY, {"term": query, "first": limit}
-    )
+    variables: dict[str, Any] = {"term": query, "first": limit}
+    if comments:
+        variables["includeComments"] = True
+    if team_id:
+        variables["filter"] = {"team": {"id": {"eq": team_id}}}
+    elif accessor.config.team_ids:
+        variables["filter"] = {
+            "team": {"id": {"in": accessor.config.team_ids}}
+        }
+    data = await graphql_request(accessor, ISSUE_SEARCH_QUERY, variables)
     search = data.get("searchIssues")
     nodes = search.get("nodes") if isinstance(search, dict) else None
     if not isinstance(nodes, list) or not all(
@@ -546,3 +628,72 @@ async def issue_relation_delete(
         )
     if not result["success"]:
         raise LinearAPIError("Linear did not delete the relation")
+
+
+def _selection(name: str, *, more: bool = False) -> str:
+    args = "first: 250" if name == "children" else "first: 50"
+    if more:
+        args += ", after: $after"
+    if name == "comments":
+        args += ", orderBy: createdAt"
+    return (
+        f"{name}({args}) {{ nodes {{ {ISSUE_CONNECTIONS[name]} }} "
+        "pageInfo { hasNextPage endCursor } }"
+    )
+
+
+async def issue_details(
+    accessor: LinearAccessor, key: str, *, comments: bool
+) -> dict[str, Any] | None:
+    """Load the issue and the first pages together. Follow only unfinished connections.
+
+    Args:
+        accessor (LinearAccessor): account for the request.
+        key (str): the issue identifier.
+        comments (bool): whether to request comment threads.
+    """
+    operation = (
+        "GetIssueDetailsWithComments" if comments else "GetIssueDetails"
+    )
+    names = [
+        name for name in ISSUE_CONNECTIONS if name != "comments" or comments
+    ]
+    parts = [_selection(name) for name in names]
+    parts.insert(1, "parent { identifier title state { name color } }")
+    query = (
+        f"query {operation}($id: String!) {{ issue(id: $id) {{ "
+        + ISSUE_DETAIL_FIELDS
+        + " ".join(parts)
+        + " } }"
+    )
+    data = await graphql_request(accessor, query, {"id": key})
+    issue: dict[str, Any] | None = data["issue"]
+    if issue is None:
+        return None
+    for name in names:
+        page = issue[name]
+        rows = []
+        seen: set[str] = set()
+        while True:
+            rows.extend(page["nodes"])
+            cursor = next_cursor(page.get("pageInfo"), seen, name)
+            if cursor is None:
+                break
+            query = (
+                "query IssueDetailsPage($id: String!, $after: String!) { "
+                "issue(id: $id) { " + _selection(name, more=True) + " } }"
+            )
+            data = await graphql_request(
+                accessor, query, {"id": key, "after": cursor}
+            )
+            page = data["issue"][name]
+        issue[name] = rows
+    return issue
+
+
+async def comment_list(
+    accessor: LinearAccessor, key: str
+) -> list[dict[str, Any]]:
+    return await paginate_connection(
+        accessor, COMMENT_LIST_QUERY, {"id": key}, ("issue", "comments")
+    )

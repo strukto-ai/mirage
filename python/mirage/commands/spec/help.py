@@ -184,6 +184,21 @@ def usage_line(
     return "Usage: " + " ".join(bits)
 
 
+def _clap_rows(spec: CommandSpec) -> list[tuple[str, str]]:
+    rows = []
+    for opt in compile_spec(spec).options:
+        label = ", ".join(opt.names)
+        if label.startswith("--"):
+            label = "    " + label
+        if opt.action not in ("store_true", "count"):
+            label += f" <{option_metavar(opt)}>"
+        text = opt.help or ""
+        if opt.choices:
+            text += f" [possible values: {', '.join(opt.choices)}]"
+        rows.append((label, text.strip()))
+    return rows
+
+
 def render_help(
     name: str,
     spec: CommandSpec,
@@ -236,10 +251,24 @@ def render_help(
             else:
                 lines.append(f"  {sub}")
 
+    if clap:
+        arguments = [
+            (operand_slot(arg, arg.nargs in ("+", "*")), arg.help or "")
+            for arg in spec.arguments
+            if not arg.names[0].startswith("-") and positional_name(arg)
+        ]
+        if arguments:
+            lines.extend(("", "Arguments:"))
+            width = max(len(slot) for slot, _ in arguments)
+            lines.extend(
+                f"  {slot.ljust(width)}  {text}".rstrip()
+                for slot, text in arguments
+            )
+
     if compile_spec(spec).options:
         lines.append("")
         lines.append("Options:" if clap else "Flags:")
-        rows = flag_rows(spec)
+        rows = _clap_rows(spec) if clap else flag_rows(spec)
         width = max(len(flag) for flag, _ in rows)
         for flag, desc in rows:
             if desc == "":
@@ -252,7 +281,7 @@ def render_help(
         for argument in spec.arguments
         if not argument.names[0].startswith("-") and argument.help
     ]
-    if operands:
+    if operands and not clap:
         lines.extend(["", "Arguments:"])
         width = max(len(_slot(operand)) for operand in operands)
         for operand in operands:
@@ -388,4 +417,19 @@ def argparse_help(
             )
     if spec.epilog:
         lines.extend(["", spec.epilog.rstrip("\n")])
+    return "\n".join(lines) + "\n"
+
+
+def poppler_help(name: str, spec: CommandSpec) -> str:
+    """Render the supported Poppler switches as a single aligned table."""
+    compiled = compile_spec(spec)
+    operands = (compiled.rest.metavar if compiled.rest else None) or "PDF-file"
+    pdf, _, output = operands.partition(" ")
+    lines = [f"Usage: {name} [options] <{pdf}> {output}".rstrip()]
+    rows: list[tuple[str, str]] = []
+    for option in compiled.options:
+        value = f" <{option.metavar}>" if option.metavar else ""
+        rows.extend((flag + value, option.help or "") for flag in option.names)
+    width = max((len(label) for label, _ in rows), default=0)
+    lines.extend(f"  {label.ljust(width)} : {text}" for label, text in rows)
     return "\n".join(lines) + "\n"

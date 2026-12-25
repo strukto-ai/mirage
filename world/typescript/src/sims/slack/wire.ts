@@ -63,10 +63,26 @@ export interface FileRow {
   blob: Uint8Array | null
 }
 
-// Slack takes a method's arguments in the query string or, on a POST, as a form
-// body. slack-go (and so slack-mcp-server) sends every call the second way and
-// mirage's own client reads with the first, so a read method takes both.
+// Keep JSON types for writes and expose the scalar fields of a read as
+// strings, whether the caller used the query, a form or a JSON body.
 export function argsOf(ctx: Ctx): URLSearchParams {
+  const args = formFields(ctx)
+  if (isJson(ctx)) {
+    for (const [key, value] of Object.entries(obj(ctx.json()))) {
+      args.set(key, typeof value === 'string' ? value : JSON.stringify(value))
+    }
+  }
+  return args
+}
+
+function isJson(ctx: Ctx): boolean {
+  return (
+    ctx.body.length > 0 &&
+    headerOf(ctx.headers, 'content-type')?.startsWith('application/json') === true
+  )
+}
+
+function formFields(ctx: Ctx): URLSearchParams {
   const out = new URLSearchParams(ctx.query)
   if (isFormUrlEncoded(ctx.headers)) {
     for (const [key, value] of new URLSearchParams(ctx.body.toString('utf8'))) {
@@ -78,9 +94,8 @@ export function argsOf(ctx: Ctx): URLSearchParams {
 
 // A write's arguments, which Slack also takes as a JSON body.
 export function fieldsOf(ctx: Ctx): Record<string, JsonValue> {
-  const out: Record<string, JsonValue> = Object.fromEntries(argsOf(ctx))
-  const type = headerOf(ctx.headers, 'content-type')
-  return type?.startsWith('application/json') === true ? { ...out, ...obj(ctx.json()) } : out
+  const out: Record<string, JsonValue> = Object.fromEntries(formFields(ctx))
+  return isJson(ctx) ? { ...out, ...obj(ctx.json()) } : out
 }
 
 function isFormUrlEncoded(headers: Headers): boolean {

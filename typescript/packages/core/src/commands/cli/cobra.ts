@@ -274,3 +274,35 @@ export function unknownCommand(word: string, name: string, node: CommandSpec): s
     near.length > 0 ? `\n\nDid you mean this?\n${near.map((n) => `\t${n}\n`).join('')}` : ''
   return `unknown command ${quoted(word)} for ${quoted(name)}${hint}`
 }
+
+export function cobraHelp(name: string, node: CommandSpec): string {
+  const lines = [node.description ?? name, '', 'USAGE']
+  const children = node.subcommands
+  const api = node.name === 'api' && children.length > 0
+  let use: string
+  if (api) use = `${name} <method> [key=value ...] [flags]`
+  else if (node.arguments.some((arg) => arg.metavar === 'key=value'))
+    use = `${name} [key=value ...] [flags]`
+  else use = (cobraUsage(name, node).split('\n')[0] ?? '').slice('Usage:  '.length)
+  lines.push('  ' + use)
+  if (children.length > 0) {
+    lines.push('', api ? 'METHODS' : 'COMMANDS')
+    const width = Math.max(...children.map((child) => child.name.length))
+    for (const child of children) {
+      const desc = (child.description ?? '').split('\n')[0] ?? ''
+      const label = api ? child.name : child.name + ':'
+      lines.push(('  ' + label.padEnd(width + 2) + ' ' + desc).trimEnd())
+    }
+  }
+  const flags = flagUsages(node).trimEnd()
+  if (flags) lines.push('', 'FLAGS', flags)
+  const inherited = node.arguments.filter(isInherited)
+  if (inherited.length > 0) {
+    lines.push('', 'INHERITED FLAGS')
+    for (const arg of inherited)
+      lines.push(`  ${flagLabel(arg)} [HOST/]OWNER/REPO   ${arg.help ?? ''}`.trimEnd())
+  }
+  if (node.aliases.length > 0) lines.push('', 'ALIASES', '  ' + node.aliases.join(', '))
+  if (node.epilog) lines.push('', node.epilog.trimEnd())
+  return lines.join('\n') + '\n'
+}

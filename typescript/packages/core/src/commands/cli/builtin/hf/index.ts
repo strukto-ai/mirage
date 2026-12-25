@@ -12,21 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
+import { CLI, CLIHandler, OptionalCommandRoot, lazyVerb } from '../../types.ts'
 import { Argument } from '../../../spec/index.ts'
-import { CommandSpec } from '../../../spec/types.ts'
+import { CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { HfAccountAccessor } from '../../../../accessor/hf_hub.ts'
 import { HfConfig } from '../../../../core/hf_hub/config.ts'
 
-// Upstream `hf` is argparse, not clap, so the default UsageStyle already
-// words its refusals ("hf: error: argument ...: invalid choice: 'x'",
-// exit 2). There is no dialect to add for this one.
-
-const REPO_TYPE = new Argument('--repo-type', {
+const REPO_TYPE = new Argument(['--repo-type', '--type'], {
   choices: ['model', 'dataset', 'space'],
   default: 'model',
   metavar: 'REPO_TYPE',
-  help: "Type of repo (defaults to 'model')",
+  help: 'Repository type (model, dataset or space)',
 })
 const REVISION = new Argument('--revision', {
   metavar: 'REVISION',
@@ -54,7 +50,7 @@ const CREATE_PR = new Argument('--create-pr', {
   action: 'store_true',
   help: 'Upload the content as a new Pull Request',
 })
-const QUIET = new Argument('--quiet', {
+const QUIET = new Argument(['-q', '--quiet'], {
   action: 'store_true',
   help: 'Print only the path to the downloaded files',
 })
@@ -77,12 +73,10 @@ const AUTH = new CommandSpec({
   ],
 })
 
-// Upstream spells this one with an underscore, alone among hf's
-// options. Mimicking a program means mimicking its typos.
-const SPACE_SDK = new Argument('--space_sdk', {
+const SPACE_SDK = new Argument('--space-sdk', {
   choices: ['gradio', 'streamlit', 'docker', 'static'],
   metavar: 'SPACE_SDK',
-  help: 'The SDK a Space runs on; required for --repo-type space',
+  help: 'SDK required when creating a Space with --type space',
 })
 
 const TAG = new Argument('TAG')
@@ -126,13 +120,14 @@ const REPO_TAG = new CommandSpec({
   ],
 })
 
-const REPO = new CommandSpec({
-  name: 'repo',
+const REPO = new OptionalCommandRoot({
+  name: 'repos',
+  aliases: ['repo'],
   description: 'Manage repos on the Hub.',
   subcommands: [
     new CommandSpec({
       name: 'create',
-      description: 'Create a new repo on huggingface.co',
+      description: 'Create a new repo on the Hub.',
       arguments: [
         REPO_TYPE,
         PRIVATE,
@@ -148,41 +143,44 @@ const REPO = new CommandSpec({
         REPO_ID,
       ],
     }),
+    deleteFiles('delete-files'),
     REPO_TAG,
   ],
 })
 
-const REPO_FILES = new CommandSpec({
-  name: 'repo-files',
-  description: 'Manage files in a repo on the Hub.',
-  subcommands: [
-    new CommandSpec({
-      name: 'delete',
-      description: 'Delete files from a repo on the Hub',
-      arguments: [
-        REPO_TYPE,
-        REVISION,
-        COMMIT_MESSAGE,
-        COMMIT_DESCRIPTION,
-        CREATE_PR,
-        REPO_ID,
-        new Argument('PATTERNS', { nargs: '+' }),
-      ],
-    }),
-  ],
-})
+function deleteFiles(name: string): CommandSpec {
+  return new CommandSpec({
+    name,
+    description: 'Delete files from a repo on the Hub.',
+    arguments: [
+      REPO_TYPE,
+      REVISION,
+      COMMIT_MESSAGE,
+      COMMIT_DESCRIPTION,
+      CREATE_PR,
+      REPO_ID,
+      new Argument('PATTERNS', { nargs: '+' }),
+    ],
+  })
+}
 
 export const HF = new CLI({
-  spec: new CommandSpec({
+  spec: new OptionalCommandRoot({
     name: 'hf',
-    description: 'hf command helpers',
+    usageStyle: UsageStyle.CLICK,
+    description: 'Hugging Face Hub CLI',
+    epilog: 'Examples\n  $ hf download acme/model config.json --local-dir /work',
     subcommands: [
       AUTH,
       REPO,
-      REPO_FILES,
+      new CommandSpec({
+        name: 'repo-files',
+        description: 'Deprecated. Use repos delete-files.',
+        subcommands: [deleteFiles('delete')],
+      }),
       new CommandSpec({
         name: 'download',
-        description: 'Download files from the Hub',
+        description: 'Download files from the Hub.',
         arguments: [
           REPO_TYPE,
           REVISION,
@@ -236,7 +234,11 @@ export const HF = new CLI({
         ],
       }),
       new CommandSpec({ name: 'env', description: 'Print information about the environment.' }),
-      new CommandSpec({ name: 'version', description: 'Print information about the hf version.' }),
+      new CommandSpec({
+        name: 'version',
+        aliases: ['--version'],
+        description: 'Print information about the hf version.',
+      }),
     ],
   }),
   handlers: {
@@ -246,19 +248,23 @@ export const HF = new CLI({
     'auth list': new CLIHandler({
       fn: lazyVerb(async () => (await import('./auth.ts')).listCmd),
     }),
-    'repo create': new CLIHandler({
+    'repos create': new CLIHandler({
       fn: lazyVerb(async () => (await import('./repo.ts')).createCmd),
       write: true,
     }),
-    'repo tag create': new CLIHandler({
+    'repos tag create': new CLIHandler({
       fn: lazyVerb(async () => (await import('./repo.ts')).tagCreateCmd),
       write: true,
     }),
-    'repo tag list': new CLIHandler({
+    'repos tag list': new CLIHandler({
       fn: lazyVerb(async () => (await import('./repo.ts')).tagListCmd),
     }),
-    'repo tag delete': new CLIHandler({
+    'repos tag delete': new CLIHandler({
       fn: lazyVerb(async () => (await import('./repo.ts')).tagDeleteCmd),
+      write: true,
+    }),
+    'repos delete-files': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./files.ts')).deleteCmd),
       write: true,
     }),
     'repo-files delete': new CLIHandler({

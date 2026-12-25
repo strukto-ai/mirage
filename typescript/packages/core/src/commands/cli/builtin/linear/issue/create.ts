@@ -12,16 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { jsonBytes } from '../../../../../core/render/json.ts'
+import { stringOf } from '../../../../../utils/records.ts'
 import type { LinearAccessor } from '../../../../../accessor/linear.ts'
 import { issueCreate, resolveTeam } from '../../../../../core/linear/client.ts'
-import { normalizeIssue } from '../../../../../core/linear/normalize.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import { stringOf } from '../../../../../utils/records.ts'
-import { descriptionOf, issueFields } from '../util.ts'
+import { confirmation, markdownInput, issueFields } from '../util.ts'
 
 export async function create(
   accessor: LinearAccessor,
@@ -30,8 +28,8 @@ export async function create(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const team = await resolveTeam(accessor.transport, fl.asStr('team', ''))
-  const description = await descriptionOf(fl.asStr('description'), ctx.stdin)
+  const team = await resolveTeam(accessor, fl.asStr('team', ''))
+  const description = await markdownInput(fl, ctx, 'description')
   const teamId = stringOf(team, 'id')
   const issue = await issueCreate(accessor.transport, {
     teamId,
@@ -39,5 +37,11 @@ export async function create(
     description,
     fields: await issueFields(accessor, fl, teamId),
   })
-  return [jsonBytes(normalizeIssue(issue)), new IOResult()]
+  const message = `Created issue ${stringOf(issue, 'identifier')}: ${stringOf(issue, 'title')}`
+  return [
+    confirmation(message, issue),
+    new IOResult({
+      stderr: new TextEncoder().encode(`Creating issue in ${stringOf(team, 'key')}\n`),
+    }),
+  ]
 }

@@ -248,7 +248,16 @@ LICENSES = {
     "pdfinfo": Licensing(BEHAVIOR_ONLY, (POPPLER, PDF_OXIDE)),
     "pdftotext": Licensing(BEHAVIOR_ONLY, (POPPLER, PDF_OXIDE)),
     "search": Licensing("None; Mirage's own command"),
-    "slack": Licensing("MIT (OpenClaw)", (OPENCLAW,)),
+    "slack": Licensing(
+        "Apache-2.0",
+        (
+            Project(
+                "[Slack CLI](https://github.com/slackapi/slack-cli) 4.17.0",
+                "Command-line behavior reference for `slack api`",
+                "[Apache-2.0](https://github.com/slackapi/slack-cli/blob/v4.17.0/LICENSE)",
+            ),
+        ),
+    ),
     "trello": Licensing(SERVICE_API),
     "tvly": Licensing(
         "MIT",

@@ -16,7 +16,8 @@
 // its lib/suggestSimilar.js (MIT; see licenses/third_party/commander.txt), the
 // parser tvly 1.0.2 is built on.
 
-import type { Argument, CommandSpec } from '../spec/types.ts'
+import { compileSpec, positionalName, positionalRequired } from '../spec/compile.ts'
+import { type Argument, CommandSpec, type CommandSpecInit } from '../spec/types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
 // tvly exits 2 for every refusal commander raises (src/cli.ts maps each
@@ -137,4 +138,85 @@ export function excessArguments(words: readonly string[], verb?: string): string
     `error: too many arguments${target}. Expected 0 arguments but got ` +
     `${String(words.length)}: ${words.join(', ')}.\n`
   )
+}
+
+/** A single handler that routes its own verbs, including a shorthand. */
+export class CommanderCommand extends CommandSpec {
+  readonly topics: readonly CommandSpec[]
+  readonly groupOptions: readonly Argument[]
+
+  constructor(
+    init: CommandSpecInit & {
+      topics?: readonly CommandSpec[]
+      groupOptions?: readonly Argument[]
+    } = {},
+  ) {
+    super(init)
+    this.topics = Object.freeze([...(init.topics ?? [])])
+    this.groupOptions = Object.freeze([...(init.groupOptions ?? [])])
+    Object.freeze(this)
+  }
+}
+
+function operands(node: CommandSpec): Argument[] {
+  if (node instanceof CommanderCommand) return []
+  const cs = compileSpec(node)
+  return [...cs.positional, ...(cs.rest === null ? [] : [cs.rest])]
+}
+
+function synopsis(node: CommandSpec): string {
+  return operands(node)
+    .map((operand) => {
+      let label = positionalName(operand)
+      if (label.startsWith('<') || label.startsWith('[')) return label
+      if (operand.nargs === '+' || operand.nargs === '*') label += '...'
+      return positionalRequired(operand) ? `<${label}>` : `[${label}]`
+    })
+    .join(' ')
+}
+
+export function commanderHelp(name: string, node: CommandSpec): string {
+  const topics = node instanceof CommanderCommand ? node.topics : node.subcommands
+  const visible = node instanceof CommanderCommand ? node.groupOptions : compileSpec(node).options
+  const tail = topics.length > 0 ? '[command]' : synopsis(node)
+  const lines = [`Usage: ${name} [options] ${tail}`.trimEnd()]
+  if (node.description) lines.push('', node.description)
+  const args = operands(node).map((arg) => [arg.names[0] ?? '', arg.help ?? ''] as const)
+  const options: [string, string][] = []
+  for (const opt of visible) {
+    let description = opt.help ?? ''
+    if (opt.names.includes('--help')) description = 'display help for command'
+    else if (opt.env) description += ` (env: ${opt.env})`
+    options.push([optionFlags(opt), description])
+  }
+  const children: [string, string][] = []
+  for (const child of topics) {
+    let label = child.name
+    if (!(child instanceof CommanderCommand) && compileSpec(child).options.length > 0)
+      label += ' [options]'
+    const fields = synopsis(child)
+    if (fields) label += ' ' + fields
+    children.push([label, child.description ?? ''])
+  }
+  if (
+    children.length > 0 &&
+    !(node instanceof CommanderCommand) &&
+    !topics.some((c) => c.name === 'help')
+  )
+    children.push(['help [command]', 'display help for command'])
+  const width = Math.max(0, ...[...args, ...options, ...children].map(([key]) => key.length))
+  for (const [heading, rows] of [
+    ['Arguments', args],
+    ['Options', options],
+    ['Commands', children],
+  ] as const) {
+    if (rows.length > 0)
+      lines.push(
+        '',
+        heading + ':',
+        ...rows.map(([key, text]) => ('  ' + key.padEnd(width) + '  ' + text).trimEnd()),
+      )
+  }
+  if (node.epilog) lines.push('', node.epilog.trimEnd())
+  return lines.join('\n') + '\n'
 }

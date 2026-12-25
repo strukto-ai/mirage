@@ -90,6 +90,19 @@
         "stdout": "/ranked/dog/big/3.txt:0.8165\na big brown dog\n/ranked/dog/small/4.txt:0.4082\na small white dog\nrc=0\n/ranked/cat/small/2.txt:0.8165\na small grey cat\nrc=0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "qdrant_search_unsupported_root",
+      "seq": 640044,
+      "targets": [
+        "qdrant"
+      ],
+      "command": "search dog",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "search: /: Operation not supported\n"
+      }
     }
   ]
 }

@@ -661,6 +661,18 @@ async function projection(at: string): Promise<void> {
   const firstTeam = obj(arr(obj(data(narrowTeams.body).teams).nodes)[0])
   eq('narrow Teams keeps only id and name', Object.keys(firstTeam), ['id', 'name'])
 
+  const byName = await rawGraphql(at, {
+    query: `query ResolveTeam($reference: String!) {
+      teams(filter: {or: [{key: {eqIgnoreCase: $reference}}, {name: {eqIgnoreCase: $reference}}]}) {
+        nodes { id }
+      }
+    }`,
+    variables: { reference: 'platform' },
+  })
+  eq('a team reference matches a key or name regardless of case', data(byName.body), {
+    teams: { nodes: [{ id: 'team_plat' }] },
+  })
+
   const fullIssues = await rawGraphql(at, {
     query: `query TeamIssues($teamId: String!) {
       team(id: $teamId) {
@@ -732,6 +744,38 @@ async function projection(at: string): Promise<void> {
     Object.keys(obj(arr(obj(obj(data(cycleWithoutUrl.body).team).cycles).nodes)[0])),
     ['id', 'name'],
   )
+
+  const details = await rawGraphql(at, {
+    query: `{
+      issue(id: "PLAT-1") {
+        branchName
+        cycle { number isActive }
+        team { activeCycle { number } }
+        comments(first: 1, orderBy: createdAt) { nodes { id } pageInfo { hasNextPage } }
+      }
+    }`,
+  })
+  eq('issue details project the active cycle and paginated comments', data(details.body), {
+    issue: {
+      branchName: 'plat-1-add-the-search-api',
+      cycle: { number: 2, isActive: true },
+      team: { activeCycle: { number: 2 } },
+      comments: { nodes: [{ id: 'cmt_plat1_1' }], pageInfo: { hasNextPage: true } },
+    },
+  })
+
+  const search = await rawGraphql(at, {
+    query: `{
+      plain: searchIssues(term: "stubbed") { nodes { id } }
+      comments: searchIssues(term: "stubbed", includeComments: true) { nodes { id } }
+      otherTeam: searchIssues(term: "stubbed", includeComments: true, filter: { team: { key: { eq: "WEB" } } }) { nodes { id } }
+    }`,
+  })
+  eq('search opts into comments and honors team scope', data(search.body), {
+    plain: { nodes: [] },
+    comments: { nodes: [{ id: 'iss_plat_1' }] },
+    otherTeam: { nodes: [] },
+  })
 
   // Aliases, named fragments, inline fragments, @include/@skip, variable defaults, operationName.
   const multiDoc = `

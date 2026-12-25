@@ -2,7 +2,7 @@
   "passing": {
     "commands": [
       "cat /logs/events.jsonl && cat /slack/channels/ops__C1/2026-01-01/chat.jsonl",
-      "printf '%s\\n' '{\"error_count\":3,\"slowest_service\":\"billing-svc\",\"max_latency_ms\":528,\"owner\":\"payments-team\"}' > report.json && slack send-message --channel C2 --text '{\"error_count\":3,\"slowest_service\":\"billing-svc\",\"max_latency_ms\":528,\"owner\":\"payments-team\"}'"
+      "printf '%s\\n' '{\"error_count\":3,\"slowest_service\":\"billing-svc\",\"max_latency_ms\":528,\"owner\":\"payments-team\"}' > report.json && slack api chat.postMessage channel=C2 text='{\"error_count\":3,\"slowest_service\":\"billing-svc\",\"max_latency_ms\":528,\"owner\":\"payments-team\"}'"
     ],
     "expected_reward": 1.0
   },

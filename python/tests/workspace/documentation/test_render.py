@@ -234,7 +234,7 @@ async def test_vfs_md_reads_read_where_no_command_changes_files():
     assert row(
         markdown, "## Limitations of Unix Commands for VFS", "/slack"
     ).startswith("Read only: no command changes files.")
-    assert "slack send-message" not in markdown
+    assert "slack api chat.postMessage" not in markdown
 
 
 @pytest.mark.asyncio

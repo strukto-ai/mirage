@@ -8,11 +8,11 @@ icon: /images/slack-logo.svg
 import Reference from '/snippets/cli/slack.mdx'
 import License from '/snippets/cli/license/slack.mdx'
 
-Read and send Slack messages, share files, manage reactions and pins, and look up members or search messages. The action names follow [OpenClaw](https://github.com/openclaw/openclaw); `search`, `list-members`, `list-channels` and the scheduled message commands are Mirage extensions.
+Read and send messages, share files and search with the [Slack CLI](https://docs.slack.dev/tools/slack-cli/reference/commands/slack_api/). Mirage supports a subset of `slack api` and takes credentials from the install.
 
 ## Setup
 
-Use the bot and user token scopes in [Slack setup](/home/setup/slack). The bot token handles ordinary actions; `search` needs `searchToken`.
+Use the bot and user token scopes in [Slack setup](/home/setup/slack). The bot token handles ordinary actions. The `search.*` methods require a user token in `searchToken`.
 
 ```typescript
 import { SLACK, Workspace } from '@struktoai/mirage-node'
@@ -37,7 +37,7 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `slack` installed
 
     Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    slack (20): send-message edit-message delete-message upload-file read-messages open-conversation list-channels schedule-message list-scheduled-messages delete-scheduled-message react reactions pin-message unpin-message list-pins member-info list-members list-files emoji-list search
+    slack (1): api
   </Tab>
   <Tab title="Raw">
     ```markdown
@@ -50,7 +50,7 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `slack` installed
 
     Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
 
-    slack (20): send-message edit-message delete-message upload-file read-messages open-conversation list-channels schedule-message list-scheduled-messages delete-scheduled-message react reactions pin-message unpin-message list-pins member-info list-members list-files emoji-list search
+    slack (1): api
     ```
   </Tab>
 </Tabs>

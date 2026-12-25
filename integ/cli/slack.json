@@ -7,7 +7,7 @@
       "command": "slack --help | head -n 1",
       "expect": {
         "exit": 0,
-        "stdout": "usage: slack [-h] {send-message,edit-message,delete-message,upload-file,read-messages,open-conversation,list-channels,schedule-message,list-scheduled-messages,delete-scheduled-message,react,reactions,pin-message,unpin-message,list-pins,member-info,list-members,list-files,emoji-list,search} ...\n",
+        "stdout": "Slack CLI\n",
         "stderr": ""
       }
     },
@@ -19,28 +19,28 @@
       "expect": {
         "exit": 1,
         "stdout": "",
-        "stderr": "slack: 'frobnicate' is not a slack command. See 'slack --help'.\n"
+        "stderr": "unknown command \"frobnicate\" for \"slack\"\n\nUsage:  slack <command> <subcommand> [flags]\n\nAvailable commands:\n  api\n\n"
       }
     },
     {
-      "id": "sl_missing_required",
+      "id": "sl_invalid_argument",
       "seq": 564002,
       "targets": ["cli-slack"],
-      "command": "slack send-message --text hi",
+      "command": "slack api chat.postMessage bad",
       "expect": {
-        "exit": 2,
+        "exit": 1,
         "stdout": "",
-        "stderr": "slack send-message: option '--channel' is required\nTry 'slack send-message --help' for more information.\n"
+        "stderr": "invalid parameter \"bad\": must be in key=value format (invalid_arguments)\n"
       }
     },
     {
       "id": "sl_member_info",
       "seq": 564003,
       "targets": ["cli-slack"],
-      "command": "slack member-info --user U8",
+      "command": "slack api users.info user=U8 | jq -r .user.name",
       "expect": {
         "exit": 0,
-        "stdout": "{\"id\":\"U8\",\"name\":\"marcus\",\"real_name\":\"Marcus Webb\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Marcus Webb\",\"display_name\":\"\",\"email\":\"marcus@kestrel.example.com\"},\"is_admin\":false}",
+        "stdout": "marcus\n",
         "stderr": ""
       }
     },
@@ -48,10 +48,10 @@
       "id": "sl_list_members_query",
       "seq": 564004,
       "targets": ["cli-slack"],
-      "command": "slack list-members --query priya",
+      "command": "slack api users.list | jq -r '.members[] | select(.name == \"priya\") | .id'",
       "expect": {
         "exit": 0,
-        "stdout": "[{\"id\":\"U7\",\"name\":\"priya\",\"real_name\":\"Priya Nair\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Priya Nair\",\"display_name\":\"\",\"email\":\"priya@kestrel.example.com\"},\"is_admin\":false}]",
+        "stdout": "U7\n",
         "stderr": ""
       }
     },
@@ -59,10 +59,10 @@
       "id": "sl_list_members_deleted",
       "seq": 564005,
       "targets": ["cli-slack"],
-      "command": "slack list-members --query iris",
+      "command": "slack api users.list | jq -c '[.members[] | select(.deleted) | .name] | index(\"iris\") != null'",
       "expect": {
         "exit": 0,
-        "stdout": "[]",
+        "stdout": "true\n",
         "stderr": ""
       }
     },
@@ -70,7 +70,7 @@
       "id": "sl_read_messages",
       "seq": 564006,
       "targets": ["cli-slack"],
-      "command": "slack read-messages --channel C1 --limit 2 | jq length",
+      "command": "slack api conversations.history channel=C1 limit=2 | jq '.messages | length'",
       "expect": {
         "exit": 0,
         "stdout": "2\n",
@@ -81,7 +81,7 @@
       "id": "sl_reactions",
       "seq": 564007,
       "targets": ["cli-slack"],
-      "command": "slack reactions --channel C1 --ts 1763394838.000142 | jq -c '[.reactions[].name]'",
+      "command": "slack api reactions.get channel=C1 timestamp=1763394838.000142 | jq -c '[.message.reactions[].name]'",
       "expect": {
         "exit": 0,
         "stdout": "[\"tada\",\"clap\"]\n",
@@ -92,7 +92,7 @@
       "id": "sl_react",
       "seq": 564008,
       "targets": ["cli-slack"],
-      "command": "slack react --channel C1 --ts 1766165985.000426 --emoji eyes",
+      "command": "slack api reactions.add channel=C1 timestamp=1766165985.000426 name=eyes",
       "expect": {
         "exit": 0,
         "stdout": "{\"ok\":true}",
@@ -103,7 +103,7 @@
       "id": "sl_react_missing",
       "seq": 564009,
       "targets": ["cli-slack"],
-      "command": "slack react --channel C1 --ts 9999.9999 --emoji shrug 2>/dev/null; echo exit=$?",
+      "command": "slack api reactions.add channel=C1 timestamp=9999.9999 name=shrug >/dev/null 2>/dev/null; echo exit=$?",
       "expect": {
         "exit": 0,
         "stdout": "exit=1\n",
@@ -114,7 +114,7 @@
       "id": "sl_pin_message",
       "seq": 564010,
       "targets": ["cli-slack"],
-      "command": "slack pin-message --channel C1 --ts 1766165985.000426",
+      "command": "slack api pins.add channel=C1 timestamp=1766165985.000426",
       "expect": {
         "exit": 0,
         "stdout": "{\"ok\":true}",
@@ -125,7 +125,7 @@
       "id": "sl_list_pins",
       "seq": 564011,
       "targets": ["cli-slack"],
-      "command": "slack list-pins --channel C1 | jq -r '.[0].message.ts'",
+      "command": "slack api pins.list channel=C1 | jq -r '.items[0].message.ts'",
       "expect": {
         "exit": 0,
         "stdout": "1766165985.000426\n",
@@ -136,10 +136,10 @@
       "id": "sl_unpin_message",
       "seq": 564012,
       "targets": ["cli-slack"],
-      "command": "slack unpin-message --channel C1 --ts 1766165985.000426 && slack list-pins --channel C1",
+      "command": "slack api pins.remove channel=C1 timestamp=1766165985.000426 && slack api pins.list channel=C1",
       "expect": {
         "exit": 0,
-        "stdout": "{\"ok\":true}[]",
+        "stdout": "{\"ok\":true}{\"ok\":true,\"items\":[]}",
         "stderr": ""
       }
     },
@@ -147,10 +147,10 @@
       "id": "sl_emoji_list",
       "seq": 564013,
       "targets": ["cli-slack"],
-      "command": "slack emoji-list",
+      "command": "slack api emoji.list | jq -r .emoji.shipit",
       "expect": {
         "exit": 0,
-        "stdout": "{\"shipit\":\"https://emoji.example/shipit.png\",\"partyparrot\":\"alias:parrot\"}",
+        "stdout": "https://emoji.example/shipit.png\n",
         "stderr": ""
       }
     },
@@ -158,7 +158,7 @@
       "id": "sl_send_message",
       "seq": 564014,
       "targets": ["cli-slack"],
-      "command": "slack send-message --channel C1 --text shipping",
+      "command": "slack api chat.postMessage --json '{\"channel\":\"C1\",\"text\":\"shipping\"}'",
       "expect": {
         "exit": 0,
         "stdout": "{\"ok\":true,\"channel\":\"C1\",\"ts\":\"1775000000.000001\",\"message\":{\"type\":\"message\",\"user\":\"UBOT\",\"text\":\"shipping\",\"ts\":\"1775000000.000001\"}}",
@@ -169,7 +169,7 @@
       "id": "sl_send_thread_reply",
       "seq": 564015,
       "targets": ["cli-slack"],
-      "command": "slack send-message --channel C1 --thread-ts 1766165985.000426 --text acknowledged",
+      "command": "slack api chat.postMessage --data 'channel=C1&thread_ts=1766165985.000426&text=acknowledged'",
       "expect": {
         "exit": 0,
         "stdout": "{\"ok\":true,\"channel\":\"C1\",\"ts\":\"1775000000.000002\",\"message\":{\"type\":\"message\",\"user\":\"UBOT\",\"text\":\"acknowledged\",\"ts\":\"1775000000.000002\",\"thread_ts\":\"1766165985.000426\"}}",
@@ -180,7 +180,7 @@
       "id": "sl_search",
       "seq": 564016,
       "targets": ["cli-slack"],
-      "command": "slack search --query 'from:@priya Quokka' | jq -r '.messages.matches[].ts'",
+      "command": "slack api search.messages query='from:@priya Quokka' | jq -r '.messages.matches[].ts'",
       "expect": {
         "exit": 0,
         "stdout": "1767888155.000553\n1767691369.000536\n",
@@ -191,7 +191,7 @@
       "id": "sl_search_total",
       "seq": 564017,
       "targets": ["cli-slack"],
-      "command": "slack search --query Quokka | jq -r '.messages.total'",
+      "command": "slack api search.messages query=Quokka | jq -r '.messages.total'",
       "expect": {
         "exit": 0,
         "stdout": "4\n",
@@ -202,10 +202,10 @@
       "id": "sl_sent_messages_persist",
       "seq": 564018,
       "targets": ["cli-slack"],
-      "command": "slack read-messages --channel C1 --limit 2 | jq -r '.[].text'",
+      "command": "slack api conversations.history channel=C1 limit=2 | jq -r '.messages[].text'",
       "expect": {
         "exit": 0,
-        "stdout": "we hit our uptime target this month, 91 percent\nshipping\n",
+        "stdout": "shipping\nwe hit our uptime target this month, 91 percent\n",
         "stderr": ""
       }
     },
@@ -213,7 +213,7 @@
       "id": "sl_reaction_persists",
       "seq": 564019,
       "targets": ["cli-slack"],
-      "command": "slack reactions --channel C1 --ts 1766165985.000426 | jq -c '[.reactions[].name]'",
+      "command": "slack api reactions.get channel=C1 timestamp=1766165985.000426 | jq -c '[.message.reactions[].name]'",
       "expect": {
         "exit": 0,
         "stdout": "[\"pray\",\"heart\",\"eyes\"]\n",
@@ -224,7 +224,7 @@
       "id": "sl_sent_message_searchable",
       "seq": 564020,
       "targets": ["cli-slack"],
-      "command": "slack search --query acknowledged | jq -r '.messages.total'",
+      "command": "slack api search.messages query=acknowledged | jq -r '.messages.total'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -235,7 +235,7 @@
       "id": "slack_search_bare_channel_scope",
       "seq": 9901223,
       "targets": ["cli-slack"],
-      "command": "slack search --query '\"deploying\" in:engineering' | jq -r '.messages.total'",
+      "command": "slack api search.messages query='\"deploying\" in:engineering' | jq -r '.messages.total'",
       "expect": {
         "exit": 0,
         "stdout": "4\n",
@@ -246,7 +246,7 @@
       "id": "slack_search_hash_channel_scope",
       "seq": 9901224,
       "targets": ["cli-slack"],
-      "command": "slack search --query '\"deploying\" in:#engineering' | jq -r '.messages.total'",
+      "command": "slack api search.messages query='\"deploying\" in:#engineering' | jq -r '.messages.total'",
       "expect": {
         "exit": 0,
         "stdout": "4\n",
@@ -259,7 +259,7 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "slack read-messages --channel C1 --limit 0 | jq length",
+      "command": "slack api conversations.history channel=C1 limit=0 | jq '.messages | length'",
       "expect": {
         "exit": 0,
         "stdout": "91\n",
@@ -270,7 +270,7 @@
       "id": "sl_upload_file",
       "seq": 564021,
       "targets": ["cli-slack"],
-      "command": "printf 'reply text\\n' > /scratch/reply.txt && slack upload-file --channel C1 --file /scratch/reply.txt --initial-comment here",
+      "command": "printf 'reply text\\n' > /scratch/reply.txt && ticket=$(slack api files.getUploadURLExternal filename=\"$(basename \"/scratch/reply.txt\")\" length=$(wc -c < \"/scratch/reply.txt\")) && curl -fsS --data-binary '@/scratch/reply.txt' \"$(echo \"$ticket\" | jq -r .upload_url)\" >/dev/null && slack api files.completeUploadExternal channel_id=C1 files=\"$(echo \"$ticket\" | jq -c '[{id:.file_id}]')\" initial_comment=here",
       "expect": {
         "exit": 0,
         "stdout": "{\"ok\":true,\"files\":[{\"id\":\"FU000001\",\"title\":\"reply.txt\"}]}",
@@ -281,7 +281,7 @@
       "id": "sl_uploaded_file_posts_its_comment",
       "seq": 564022,
       "targets": ["cli-slack"],
-      "command": "slack read-messages --channel C1 --limit 1 | jq -r '.[0].text, .[0].files[0].name'",
+      "command": "slack api conversations.history channel=C1 limit=1 | jq -r '.messages[0].text, .messages[0].files[0].name'",
       "expect": {
         "exit": 0,
         "stdout": "here\nreply.txt\n",
@@ -303,7 +303,7 @@
       "id": "sl_upload_file_in_a_thread",
       "seq": 564024,
       "targets": ["cli-slack"],
-      "command": "slack upload-file --channel C1 --file /scratch/reply.txt --thread-ts 1766165985.000426 >/dev/null && slack read-messages --channel C1 --thread-ts 1766165985.000426 --limit 1 | jq -r '.[0].thread_ts'",
+      "command": "ticket=$(slack api files.getUploadURLExternal filename=\"$(basename \"/scratch/reply.txt\")\" length=$(wc -c < \"/scratch/reply.txt\")) && curl -fsS --data-binary '@/scratch/reply.txt' \"$(echo \"$ticket\" | jq -r .upload_url)\" >/dev/null && slack api files.completeUploadExternal channel_id=C1 files=\"$(echo \"$ticket\" | jq -c '[{id:.file_id}]')\" thread_ts=1766165985.000426 >/dev/null && slack api conversations.replies channel=C1 ts=1766165985.000426 limit=1 | jq -r '.messages[-1].thread_ts'",
       "expect": {
         "exit": 0,
         "stdout": "1766165985.000426\n",
@@ -311,21 +311,21 @@
       }
     },
     {
-      "id": "sl_upload_file_missing",
+      "id": "sl_upload_invalid_length",
       "seq": 564025,
       "targets": ["cli-slack"],
-      "command": "slack upload-file --channel C1 --file /scratch/nope.wav",
+      "command": "slack api files.getUploadURLExternal filename=bad length=oops",
       "expect": {
         "exit": 1,
-        "stdout": "",
-        "stderr": "slack upload-file: read /scratch/nope.wav: No such file or directory\n"
+        "stdout": "{\"ok\":false,\"error\":\"invalid_arguments\"}",
+        "stderr": "The following error was returned by the files.getUploadURLExternal Slack API method\n\ninvalid_arguments\n"
       }
     },
     {
       "id": "sl_upload_file_keeps_binary_bytes",
       "seq": 564026,
       "targets": ["cli-slack"],
-      "command": "printf '\\000\\001\\377\\376\\200#\\n' > '/scratch/#blob.bin' && slack upload-file --channel C1 --file '/scratch/#blob.bin' >/dev/null && cmp '/scratch/#blob.bin' '/slack/channels/general__C1/2026-03-31/files/#blob__FU000003.bin' && echo same",
+      "command": "printf '\\000\\001\\377\\376\\200#\\n' > '/scratch/#blob.bin' && ticket=$(slack api files.getUploadURLExternal filename=\"$(basename \"/scratch/#blob.bin\")\" length=$(wc -c < \"/scratch/#blob.bin\")) && curl -fsS --data-binary '@/scratch/#blob.bin' \"$(echo \"$ticket\" | jq -r .upload_url)\" >/dev/null && slack api files.completeUploadExternal channel_id=C1 files=\"$(echo \"$ticket\" | jq -c '[{id:.file_id}]')\" >/dev/null && cmp '/scratch/#blob.bin' '/slack/channels/general__C1/2026-03-31/files/#blob__FU000003.bin' && echo same",
       "expect": {
         "exit": 0,
         "stdout": "same\n",
@@ -336,7 +336,7 @@
       "id": "sl_upload_file_long_comment",
       "seq": 564027,
       "targets": ["cli-slack"],
-      "command": "slack upload-file --channel C1 --file /scratch/reply.txt --initial-comment \"$(printf '%20000s' '' | tr ' ' x)\" >/dev/null && slack read-messages --channel C1 --limit 1 | jq '.[0].text | length'",
+      "command": "ticket=$(slack api files.getUploadURLExternal filename=\"$(basename \"/scratch/reply.txt\")\" length=$(wc -c < \"/scratch/reply.txt\")) && curl -fsS --data-binary '@/scratch/reply.txt' \"$(echo \"$ticket\" | jq -r .upload_url)\" >/dev/null && slack api files.completeUploadExternal channel_id=C1 files=\"$(echo \"$ticket\" | jq -c '[{id:.file_id}]')\" initial_comment=\"$(printf '%20000s' '' | tr ' ' x)\" >/dev/null && slack api conversations.history channel=C1 limit=1 | jq '.messages[0].text | length'",
       "expect": {
         "exit": 0,
         "stdout": "20000\n",
@@ -344,32 +344,90 @@
       }
     },
     {
-      "id": "sl_edit_and_delete_message",
-      "seq": 9940002,
+      "id": "sl_get_query_and_form_encoding",
+      "seq": 564028,
       "targets": ["cli-slack"],
-      "command": "ts=$(slack send-message --channel C1 --text draft | jq -r .ts); slack edit-message --channel C1 --ts \"$ts\" --text final | jq -c '{ok,text}'; slack read-messages --channel C1 --limit 1 | jq -r '.[0].text'; slack delete-message --channel C1 --ts \"$ts\" | jq -c '{ok}'; slack read-messages --channel C1 --limit 1 | jq -r --arg ts \"$ts\" '.[0].ts != $ts'; slack delete-message --channel C1 --ts \"$ts\"; echo rc=$?; slack edit-message --channel C1 --ts 1766165985.000426 --text nope; echo rc=$?",
+      "command": "slack api api.test -X GET text='x = y' | jq -r .args.text; slack api api.test --data 'text=x+%3D+y' | jq -r .args.text",
       "expect": {
         "exit": 0,
-        "stdout": "{\"ok\":true,\"text\":\"final\"}\nfinal\n{\"ok\":true}\ntrue\nrc=1\nrc=1\n",
-        "stderr": "slack delete-message: Slack API error (chat.delete): message_not_found\nslack edit-message: Slack API error (chat.update): cant_update_message\n"
+        "stdout": "x = y\nx = y\n",
+        "stderr": ""
       }
     },
     {
-      "id": "sl_read_dm_by_person",
-      "seq": 110000243,
+      "id": "sl_json_fields_keep_types",
+      "seq": 564029,
       "targets": ["cli-slack"],
-      "command": "u=$(slack list-channels --types im | jq -r '.[0].user'); d=$(slack list-channels --types im | jq -r '.[0].id'); [ \"$(slack read-messages --channel \"$u\" --limit 2)\" = \"$(slack read-messages --channel \"$d\" --limit 2)\" ] && echo same; slack read-messages --channel U404; echo rc=$?",
+      "command": "slack api api.test '{\"items\":[1,true,null]}' | jq -c .args.items",
       "expect": {
         "exit": 0,
-        "stdout": "same\nrc=1\n",
-        "stderr": "slack read-messages: no direct message with U404\n"
+        "stdout": "[1,true,null]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_method_help_example",
+      "seq": 564030,
+      "targets": ["cli-slack"],
+      "command": "slack api chat.postMessage --help | tail -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "  slack api chat.postMessage channel=C0123 text=\"Hello team\"\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_help_api",
+      "seq": 564031,
+      "targets": ["cli-slack"],
+      "command": "slack help api | grep -c 'slack api <method> \\[key=value \\.\\.\\.\\] \\[flags\\]'",
+      "expect": { "exit": 0, "stdout": "1\n", "stderr": "" }
+    },
+    {
+      "id": "sl_flags_before_method",
+      "seq": 564032,
+      "targets": ["cli-slack"],
+      "command": "slack -s api -X GET --data 'text=hello+there' api.test --no-color | jq -r .args.text; slack api --json '{\"nested\":[1,true]}' api.test | jq -c .args.nested",
+      "expect": { "exit": 0, "stdout": "hello there\n[1,true]\n", "stderr": "" }
+    },
+    {
+      "id": "sl_missing_method",
+      "seq": 564033,
+      "targets": ["cli-slack"],
+      "command": "slack api -X GET",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "requires at least 1 arg(s), only received 0\n"
+      }
+    },
+    {
+      "id": "sl_edit_and_delete_message",
+      "seq": 9940002,
+      "targets": ["cli-slack"],
+      "command": "ts=$(slack api chat.postMessage channel=C1 text=draft | jq -r .ts); slack api chat.update channel=C1 ts=\"$ts\" text=final | jq -c '{ok,text}'; slack api conversations.history channel=C1 limit=1 | jq -r '.messages[0].text'; slack api chat.delete channel=C1 ts=\"$ts\" | jq -c '{ok}'; slack api conversations.history channel=C1 limit=1 | jq -r --arg ts \"$ts\" '.messages[0].ts != $ts'; slack api chat.delete channel=C1 ts=\"$ts\"; echo rc=$?; slack api chat.update channel=C1 ts=1766165985.000426 text=nope; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"ok\":true,\"text\":\"final\"}\nfinal\n{\"ok\":true}\ntrue\n{\"ok\":false,\"error\":\"message_not_found\"}rc=1\n{\"ok\":false,\"error\":\"cant_update_message\"}rc=1\n",
+        "stderr": "The following error was returned by the chat.delete Slack API method\n\nmessage_not_found\nThe following error was returned by the chat.update Slack API method\n\ncant_update_message\n"
+      }
+    },
+    {
+      "id": "sl_read_dm_by_channel",
+      "seq": 110000243,
+      "targets": ["cli-slack"],
+      "command": "d=$(slack api conversations.list types=im | jq -r '.channels[0].id'); slack api conversations.history channel=\"$d\" limit=2 | jq '.messages | length'; slack api conversations.history channel=D404; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n{\"ok\":false,\"error\":\"channel_not_found\"}rc=1\n",
+        "stderr": "The following error was returned by the conversations.history Slack API method\n\nchannel_not_found\n"
       }
     },
     {
       "id": "sl_message_to_a_person_lands_in_their_dm",
       "seq": 110000244,
       "targets": ["cli-slack"],
-      "command": "slack send-message --channel U1 --text 'lunch?' >/dev/null && slack read-messages --channel U1 --limit 1 | jq -r '.[0].text'",
+      "command": "d=$(slack api conversations.open users=U1 | jq -r .channel.id); slack api chat.postMessage channel=U1 text='lunch?' >/dev/null && slack api conversations.history channel=\"$d\" limit=1 | jq -r '.messages[0].text'",
       "expect": {
         "exit": 0,
         "stdout": "lunch?\n",
@@ -380,7 +438,7 @@
       "id": "sl_read_thread",
       "seq": 110000245,
       "targets": ["cli-slack"],
-      "command": "ts=$(slack send-message --channel C2 --text parent | jq -r .ts); slack send-message --channel C2 --thread-ts \"$ts\" --text first >/dev/null; slack send-message --channel C2 --thread-ts \"$ts\" --text second --reply-broadcast >/dev/null; slack read-messages --channel C2 --thread-ts \"$ts\" | jq -r '.[].text'; slack read-messages --channel C2 --thread-ts \"$ts\" --limit 1 | jq -r '.[].text'",
+      "command": "ts=$(slack api chat.postMessage channel=C2 text=parent | jq -r .ts); slack api chat.postMessage channel=C2 thread_ts=\"$ts\" text=first >/dev/null; slack api chat.postMessage channel=C2 thread_ts=\"$ts\" text=second reply_broadcast=true >/dev/null; slack api conversations.replies channel=C2 ts=\"$ts\" | jq -r '.messages[].text'; slack api conversations.replies channel=C2 ts=\"$ts\" limit=1 | jq -r '.messages[-1].text'",
       "expect": {
         "exit": 0,
         "stdout": "parent\nfirst\nsecond\nsecond\n",
@@ -391,10 +449,10 @@
       "id": "sl_read_messages_after",
       "seq": 110000246,
       "targets": ["cli-slack"],
-      "command": "a=$(slack send-message --channel C3 --text one | jq -r .ts); b=$(slack send-message --channel C3 --text two | jq -r .ts); slack read-messages --channel C3 --after \"$a\" | jq -r '.[].text'; slack read-messages --channel C3 --after \"$a\" --before \"$b\" | jq -c .",
+      "command": "a=$(slack api chat.postMessage channel=C3 text=one | jq -r .ts); b=$(slack api chat.postMessage channel=C3 text=two | jq -r .ts); slack api conversations.history channel=C3 oldest=\"$a\" | jq -r '.messages[].text'; slack api conversations.history channel=C3 oldest=\"$a\" latest=\"$b\" | jq -c .",
       "expect": {
         "exit": 0,
-        "stdout": "two\n[]\n",
+        "stdout": "two\n{\"ok\":true,\"messages\":[],\"has_more\":false,\"response_metadata\":{\"next_cursor\":\"\"}}\n",
         "stderr": ""
       }
     },
@@ -402,21 +460,21 @@
       "id": "sl_open_group_dm",
       "seq": 110000247,
       "targets": ["cli-slack"],
-      "command": "g=$(slack open-conversation --users U1,U2 | jq -r .channel.id); slack send-message --channel \"$g\" --text 'both of you' >/dev/null; slack read-messages --channel \"$g\" | jq -r '.[].text'; [ \"$(slack open-conversation --users U2,U1 | jq -r .channel.id)\" = \"$g\" ] && echo reused; slack open-conversation --users U404; echo rc=$?",
+      "command": "g=$(slack api conversations.open users=U1,U2 | jq -r .channel.id); slack api chat.postMessage channel=\"$g\" text='both of you' >/dev/null; slack api conversations.history channel=\"$g\" | jq -r '.messages[].text'; [ \"$(slack api conversations.open users=U2,U1 | jq -r .channel.id)\" = \"$g\" ] && echo reused; slack api conversations.open users=U404; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "both of you\nreused\nrc=1\n",
-        "stderr": "slack open-conversation: Slack API error (conversations.open): user_not_found\n"
+        "stdout": "both of you\nreused\n{\"ok\":false,\"error\":\"user_not_found\"}rc=1\n",
+        "stderr": "The following error was returned by the conversations.open Slack API method\n\nuser_not_found\n"
       }
     },
     {
       "id": "sl_list_channels",
       "seq": 110000248,
       "targets": ["cli-slack"],
-      "command": "slack list-channels --query product | jq -r '.[].name'",
+      "command": "slack api conversations.list types=public_channel,private_channel | jq -r '.channels[] | select(.name | contains(\"product\")) | .name'",
       "expect": {
         "exit": 0,
-        "stdout": "product-runtime\n",
+        "stdout": "product-reply\nproduct-runtime\n",
         "stderr": ""
       }
     },
@@ -424,29 +482,29 @@
       "id": "sl_schedule_message",
       "seq": 110000249,
       "targets": ["cli-slack"],
-      "command": "at=$(( $(date +%s) + 3600 )); id=$(slack schedule-message --channel C1 --text 'call Ana' --post-at $at | jq -r .scheduled_message_id); slack list-scheduled-messages --channel C1 | jq -c '[.[] | {text}]'; slack delete-scheduled-message --channel C1 --id \"$id\" | jq -c .; slack list-scheduled-messages | jq -c .; slack schedule-message --channel C1 --text late --post-at 1; echo rc=$?",
+      "command": "at=$(( $(date +%s) + 3600 )); id=$(slack api chat.scheduleMessage channel=C1 text='call Ana' post_at=$at | jq -r .scheduled_message_id); slack api chat.scheduledMessages.list channel=C1 | jq -c '[.scheduled_messages[] | {text}]'; slack api chat.deleteScheduledMessage channel=C1 scheduled_message_id=\"$id\" | jq -c .; slack api chat.scheduledMessages.list | jq -c .scheduled_messages; slack api chat.scheduleMessage channel=C1 text=late post_at=1; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "[{\"text\":\"call Ana\"}]\n{\"ok\":true}\n[]\nrc=1\n",
-        "stderr": "slack schedule-message: Slack API error (chat.scheduleMessage): time_in_past\n"
+        "stdout": "[{\"text\":\"call Ana\"}]\n{\"ok\":true}\n[]\n{\"ok\":false,\"error\":\"time_in_past\"}rc=1\n",
+        "stderr": "The following error was returned by the chat.scheduleMessage Slack API method\n\ntime_in_past\n"
       }
     },
     {
       "id": "sl_refusals_name_what_slack_names",
       "seq": 110000289,
       "targets": ["cli-slack"],
-      "command": "slack open-conversation --users U1,U2,U3,U4,U5,U6,U7,U8,U9; slack list-scheduled-messages --channel C404; slack delete-scheduled-message --channel C404 --id Q1; slack delete-scheduled-message --channel C1 --id Q404",
+      "command": "slack api conversations.open users=U1,U2,U3,U4,U5,U6,U7,U8,U9; slack api chat.scheduledMessages.list channel=C404; slack api chat.deleteScheduledMessage channel=C404 scheduled_message_id=Q1; slack api chat.deleteScheduledMessage channel=C1 scheduled_message_id=Q404",
       "expect": {
         "exit": 1,
-        "stdout": "",
-        "stderr": "slack open-conversation: Slack API error (conversations.open): too_many_users\nslack list-scheduled-messages: Slack API error (chat.scheduledMessages.list): invalid_channel\nslack delete-scheduled-message: Slack API error (chat.deleteScheduledMessage): channel_not_found\nslack delete-scheduled-message: Slack API error (chat.deleteScheduledMessage): invalid_scheduled_message_id\n"
+        "stdout": "{\"ok\":false,\"error\":\"too_many_users\"}{\"ok\":false,\"error\":\"invalid_channel\"}{\"ok\":false,\"error\":\"channel_not_found\"}{\"ok\":false,\"error\":\"invalid_scheduled_message_id\"}",
+        "stderr": "The following error was returned by the conversations.open Slack API method\n\ntoo_many_users\nThe following error was returned by the chat.scheduledMessages.list Slack API method\n\ninvalid_channel\nThe following error was returned by the chat.deleteScheduledMessage Slack API method\n\nchannel_not_found\nThe following error was returned by the chat.deleteScheduledMessage Slack API method\n\ninvalid_scheduled_message_id\n"
       }
     },
     {
       "id": "sl_search_by_words",
       "seq": 110000290,
       "targets": ["cli-slack"],
-      "command": "slack send-message --channel C1 --text 'The water heater in 6C was replaced' >/dev/null; for q in 'replaced heater' '\"water heater\"' '\"heater water\"' 'heater -replaced' 'heate' 'heate*' 'heater in:#general' 'heater -in:#general' 'the replacing OR heaters' 'heater will'; do slack search --query \"$q\" | jq -r .messages.total; done",
+      "command": "slack api chat.postMessage channel=C1 text='The water heater in 6C was replaced' >/dev/null; for q in 'replaced heater' '\"water heater\"' '\"heater water\"' 'heater -replaced' 'heate' 'heate*' 'heater in:#general' 'heater -in:#general' 'the replacing OR heaters' 'heater will'; do slack api search.messages query=\"$q\" | jq -r .messages.total; done",
       "expect": {
         "exit": 0,
         "stdout": "1\n1\n0\n0\n0\n1\n1\n0\n1\n0\n",
@@ -457,7 +515,7 @@
       "id": "sl_scheduled_message_arrives",
       "seq": 110000291,
       "targets": ["cli-slack"],
-      "command": "g=$(slack open-conversation --users U3,U4 | jq -r .channel.id); slack schedule-message --channel \"$g\" --text later --post-at $(( $(date +%s) + 3600 )) >/dev/null; slack read-messages --channel \"$g\" | jq length; slack schedule-message --channel \"$g\" --text 'on time' --post-at $(( $(date +%s) + 3 )) >/dev/null; n=0; until slack read-messages --channel \"$g\" | grep -q 'on time' || [ $n = 100 ]; do n=$((n+1)); sleep 0.1; done; slack read-messages --channel \"$g\" | jq -r '.[].text'; slack list-scheduled-messages --channel \"$g\" | jq -r '.[].text'",
+      "command": "g=$(slack api conversations.open users=U3,U4 | jq -r .channel.id); slack api chat.scheduleMessage channel=\"$g\" text=later post_at=$(( $(date +%s) + 3600 )) >/dev/null; slack api conversations.history channel=\"$g\" | jq '.messages | length'; slack api chat.scheduleMessage channel=\"$g\" text='on time' post_at=$(( $(date +%s) + 3 )) >/dev/null; n=0; until slack api conversations.history channel=\"$g\" | grep -q 'on time' || [ $n = 100 ]; do n=$((n+1)); sleep 0.1; done; slack api conversations.history channel=\"$g\" | jq -r '.messages[].text'; slack api chat.scheduledMessages.list channel=\"$g\" | jq -r '.scheduled_messages[].text'",
       "expect": {
         "exit": 0,
         "stdout": "0\non time\nlater\n",
@@ -468,10 +526,10 @@
       "id": "sl_scheduled_reply_and_a_long_list",
       "seq": 110000296,
       "targets": ["cli-slack"],
-      "command": "g=$(slack open-conversation --users U5,U6 | jq -r .channel.id); p=$(slack send-message --channel \"$g\" --text plan | jq -r .ts); slack schedule-message --channel \"$g\" --thread-ts \"$p\" --text 'in the thread' --post-at $(( $(date +%s) + 3 )) >/dev/null; n=0; until [ \"$(slack list-scheduled-messages --channel \"$g\" | jq length)\" = 0 ] || [ $n = 100 ]; do n=$((n+1)); sleep 0.1; done; slack read-messages --channel \"$g\" | jq -r '.[].text'; slack read-messages --channel \"$g\" --thread-ts \"$p\" | jq -r '.[].text'; n=0; while [ $n -lt 101 ]; do n=$((n+1)); slack schedule-message --channel \"$g\" --text later --post-at $(( $(date +%s) + 3600 + n )) >/dev/null; done; slack list-scheduled-messages --channel \"$g\" | jq length",
+      "command": "g=$(slack api conversations.open users=U5,U6 | jq -r .channel.id); p=$(slack api chat.postMessage channel=\"$g\" text=plan | jq -r .ts); slack api chat.scheduleMessage channel=\"$g\" thread_ts=\"$p\" text='in the thread' post_at=$(( $(date +%s) + 3 )) >/dev/null; n=0; until [ \"$(slack api chat.scheduledMessages.list channel=\"$g\" | jq '.scheduled_messages | length')\" = 0 ] || [ $n = 100 ]; do n=$((n+1)); sleep 0.1; done; slack api conversations.history channel=\"$g\" | jq -r '.messages[].text'; slack api conversations.replies channel=\"$g\" ts=\"$p\" | jq -r '.messages[].text'; n=0; while [ $n -lt 101 ]; do n=$((n+1)); slack api chat.scheduleMessage channel=\"$g\" text=later post_at=$(( $(date +%s) + 3600 + n )) >/dev/null; done; page=$(slack api chat.scheduledMessages.list channel=\"$g\"); echo \"$page\" | jq '.scheduled_messages | length'; slack api chat.scheduledMessages.list channel=\"$g\" cursor=\"$(echo \"$page\" | jq -r .response_metadata.next_cursor)\" | jq '.scheduled_messages | length'",
       "expect": {
         "exit": 0,
-        "stdout": "plan\nplan\nin the thread\n101\n",
+        "stdout": "plan\nplan\nin the thread\n100\n1\n",
         "stderr": ""
       }
     },
@@ -479,7 +537,7 @@
       "id": "sl_search_pages",
       "seq": 110000297,
       "targets": ["cli-slack"],
-      "command": "slack search --query '\"deploying\"' --count 1 --page 2 | jq -c '[.messages.paging.page, .messages.paging.count, (.messages.matches | length)]'",
+      "command": "slack api search.messages query='\"deploying\"' count=1 page=2 | jq -c '[.messages.paging.page, .messages.paging.count, (.messages.matches | length)]'",
       "expect": {
         "exit": 0,
         "stdout": "[2,1,1]\n",
@@ -490,10 +548,10 @@
       "id": "sl_read_a_thread_past_one_page",
       "seq": 110000298,
       "targets": ["cli-slack"],
-      "command": "p=$(slack send-message --channel C2 --text start | jq -r .ts); n=0; while [ $n -lt 205 ]; do n=$((n+1)); slack send-message --channel C2 --thread-ts \"$p\" --text \"r$n\" >/dev/null; done; for after in 0 \"$p\"; do slack read-messages --channel C2 --thread-ts \"$p\" --limit 300 --after \"$after\" | jq -c '[length, (map(.text) | unique | length), .[0].text, .[-1].text]'; done; slack read-messages --channel C2 --thread-ts \"$p\" --limit 300 | jq -c '[length, (map(.text) | unique | length), .[0].text, .[-1].text]'",
+      "command": "p=$(slack api chat.postMessage channel=C2 text=start | jq -r .ts); n=0; while [ $n -lt 205 ]; do n=$((n+1)); slack api chat.postMessage channel=C2 thread_ts=\"$p\" text=\"r$n\" >/dev/null; done; page=$(slack api conversations.replies channel=C2 ts=\"$p\" limit=200); echo \"$page\" | jq -c '[.has_more,.messages[0].text,.messages[-1].text]'; slack api conversations.replies channel=C2 ts=\"$p\" limit=200 cursor=\"$(echo \"$page\" | jq -r .response_metadata.next_cursor)\" | jq -c '[.has_more,.messages[0].text,.messages[-1].text]'",
       "expect": {
         "exit": 0,
-        "stdout": "[206,206,\"start\",\"r205\"]\n[205,205,\"r1\",\"r205\"]\n[206,206,\"start\",\"r205\"]\n",
+        "stdout": "[true,\"start\",\"r205\"]\n[false,\"start\",\"r5\"]\n",
         "stderr": ""
       }
     },
@@ -501,29 +559,29 @@
       "id": "sl_list_files",
       "seq": 110000530,
       "targets": ["cli-slack"],
-      "command": "slack list-files --count 2 | jq -c '[.paging.count, .paging.page, (.files | length)]'; slack list-files --channel C1 | jq -r '.files[0].name'; slack list-files --user U404; slack list-files --channel C404",
+      "command": "slack api files.list count=2 | jq -c '[.paging.count, .paging.page, (.files | length)]'; slack api files.list channel=C1 | jq -r '.files[0].name'; slack api files.list user=U404; slack api files.list channel=C404",
       "expect": {
         "exit": 1,
-        "stdout": "[2,1,2]\nreply.txt\n",
-        "stderr": "slack list-files: Slack API error (files.list): user_not_found\nslack list-files: Slack API error (files.list): channel_not_found\n"
+        "stdout": "[2,1,2]\nreply.txt\n{\"ok\":false,\"error\":\"user_not_found\"}{\"ok\":false,\"error\":\"channel_not_found\"}",
+        "stderr": "The following error was returned by the files.list Slack API method\n\nuser_not_found\nThe following error was returned by the files.list Slack API method\n\nchannel_not_found\n"
       }
     },
     {
       "id": "sl_list_members_of_a_channel",
       "seq": 110000531,
       "targets": ["cli-slack"],
-      "command": "slack list-members --channel C2 | jq -c '[.[].id]'; slack list-members --channel C2 --query a | jq -r '.[0].name'; slack list-members --channel C404",
+      "command": "slack api conversations.members channel=C2 | jq -c '.members | sort'; slack api conversations.members channel=C404",
       "expect": {
         "exit": 1,
-        "stdout": "[\"U1\",\"U11\",\"U13\",\"U14\",\"U16\",\"U17\",\"U2\",\"U3\",\"U4\",\"U7\",\"U8\"]\nalice\n",
-        "stderr": "slack list-members: Slack API error (conversations.members): channel_not_found\n"
+        "stdout": "[\"U1\",\"U10\",\"U11\",\"U12\",\"U13\",\"U14\",\"U15\",\"U16\",\"U17\",\"U2\",\"U3\",\"U4\",\"U6\",\"U7\",\"U8\",\"U9\"]\n{\"ok\":false,\"error\":\"channel_not_found\"}",
+        "stderr": "The following error was returned by the conversations.members Slack API method\n\nchannel_not_found\n"
       }
     },
     {
       "id": "sl_member_info_is_your_own",
       "seq": 110000532,
       "targets": ["cli-slack"],
-      "command": "slack member-info | jq -r .name",
+      "command": "slack api users.info user=\"$(slack api auth.test | jq -r .user_id)\" | jq -r .user.name",
       "expect": {
         "exit": 0,
         "stdout": "mirage-integ\n",
@@ -534,7 +592,7 @@
       "id": "sl_a_thread_is_a_file",
       "seq": 110000533,
       "targets": ["cli-slack"],
-      "command": "p=$(slack send-message --channel C2 --text 'who has the keys' | jq -r .ts); slack send-message --channel C2 --thread-ts $p --text 'front desk' > /dev/null; f=$(ls /slack/channels/*__C2/*/threads/$p.jsonl); jq -r .text \"$f\"; [ $(stat -c %s \"$f\") = $(wc -c < \"$f\") ] && echo same size; jq -r 'select(.ts == \"'$p'\") | .reply_count' \"${f%/threads/*}/chat.jsonl\"",
+      "command": "p=$(slack api chat.postMessage channel=C2 text='who has the keys' | jq -r .ts); slack api chat.postMessage channel=C2 thread_ts=$p text='front desk' > /dev/null; f=$(ls /slack/channels/*__C2/*/threads/$p.jsonl); jq -r .text \"$f\"; [ $(stat -c %s \"$f\") = $(wc -c < \"$f\") ] && echo same size; jq -r 'select(.ts == \"'$p'\") | .reply_count' \"${f%/threads/*}/chat.jsonl\"",
       "expect": {
         "exit": 0,
         "stdout": "who has the keys\nfront desk\nsame size\n1\n",
@@ -547,7 +605,7 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "slack member-info --user U17 | jq -c '[.profile.display_name, .tz, .tz_label, .tz_offset, .is_admin]'",
+      "command": "slack api users.info user=U17 | jq -c '.user | [.profile.display_name, .tz, .tz_label, .tz_offset, .is_admin]'",
       "expect": {
         "exit": 0,
         "stdout": "[\"Noah N.\",\"Asia/Kolkata\",\"India Standard Time\",19800,true]\n",
@@ -560,7 +618,7 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "ts=$(slack send-message --channel C2 --text 'plinth spotted' | jq -r .ts); links() { slack search --query plinth | jq -r '.messages.matches[].permalink' | sed -E \"s|^https://[a-z0-9-]+\\.slack\\.com|slack|; s/p${ts/./}/pROOT/; s/$ts/ROOT/; s/p[0-9]+/pREPLY/\"; }; links; slack send-message --channel C2 --thread-ts $ts --text 'plinth moved' > /dev/null; links",
+      "command": "ts=$(slack api chat.postMessage channel=C2 text='plinth spotted' | jq -r .ts); links() { slack api search.messages query=plinth | jq -r '.messages.matches[].permalink' | sed -E \"s|^https://[a-z0-9-]+\\.slack\\.com|slack|; s/p${ts/./}/pROOT/; s/$ts/ROOT/; s/p[0-9]+/pREPLY/\"; }; links; slack api chat.postMessage channel=C2 thread_ts=$ts text='plinth moved' > /dev/null; links",
       "expect": {
         "exit": 0,
         "stdout": "slack/archives/C2/pROOT\nslack/archives/C2/pREPLY?thread_ts=ROOT\nslack/archives/C2/pROOT?thread_ts=ROOT\n",
@@ -573,7 +631,7 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "slack search --query zzqxnothing | jq -c '.messages | [.total, .pagination.first, .pagination.last, .pagination.page_count]'",
+      "command": "slack api search.messages query=zzqxnothing | jq -c '.messages | [.total, .pagination.first, .pagination.last, .pagination.page_count]'",
       "expect": {
         "exit": 0,
         "stdout": "[0,1,0,0]\n",
@@ -586,11 +644,11 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "ts=$(slack send-message --channel C2 --text 'react to me' | jq -r .ts); slack react --channel C2 --ts $ts --emoji :eyes:; slack react --channel C2 --ts $ts --emoji ''; slack react --channel C2 --ts '' --emoji eyes; slack react --channel C404 --ts '' --emoji ''; slack react --channel C2 --ts $ts --emoji eyes; slack react --channel C2 --ts $ts --emoji eyes",
+      "command": "ts=$(slack api chat.postMessage channel=C2 text='react to me' | jq -r .ts); slack api reactions.add channel=C2 timestamp=$ts name=:eyes:; slack api reactions.add channel=C2 timestamp=$ts name=''; slack api reactions.add channel=C2 timestamp='' name=eyes; slack api reactions.add channel=C404 timestamp='' name=''; slack api reactions.add channel=C2 timestamp=$ts name=eyes; slack api reactions.add channel=C2 timestamp=$ts name=eyes",
       "expect": {
         "exit": 1,
-        "stdout": "{\"ok\":true}",
-        "stderr": "slack react: Slack API error (reactions.add): invalid_name\nslack react: Slack API error (reactions.add): invalid_name\nslack react: Slack API error (reactions.add): bad_timestamp\nslack react: Slack API error (reactions.add): channel_not_found\nslack react: Slack API error (reactions.add): already_reacted\n"
+        "stdout": "{\"ok\":false,\"error\":\"invalid_name\"}{\"ok\":false,\"error\":\"invalid_name\"}{\"ok\":false,\"error\":\"bad_timestamp\"}{\"ok\":false,\"error\":\"channel_not_found\"}{\"ok\":true}{\"ok\":false,\"error\":\"already_reacted\"}",
+        "stderr": "The following error was returned by the reactions.add Slack API method\n\ninvalid_name\nThe following error was returned by the reactions.add Slack API method\n\ninvalid_name\nThe following error was returned by the reactions.add Slack API method\n\nbad_timestamp\nThe following error was returned by the reactions.add Slack API method\n\nchannel_not_found\nThe following error was returned by the reactions.add Slack API method\n\nalready_reacted\n"
       }
     },
     {
@@ -599,7 +657,7 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "slack react --channel C6 --ts 1762259676.000007 --emoji eyes; slack reactions --channel C6 --ts 1762259676.000007 | jq -c '[.reactions[].name]'",
+      "command": "slack api reactions.add channel=C6 timestamp=1762259676.000007 name=eyes; slack api reactions.get channel=C6 timestamp=1762259676.000007 | jq -c '[.message.reactions[].name]'",
       "expect": {
         "exit": 0,
         "stdout": "{\"ok\":true}[\"eyes\"]\n",
@@ -612,7 +670,7 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "for q in 'during:2026-01' 'on:2026-01-08' 'ON:2026-1-8' 'on:1/8/2026' 'after:2026-01-06' 'before:2026/01/08' 'on:2026-01-06 on:2026-01-08' '-on:2026-01-08' 'after:2025 before:2027' 'during:2025' 'on:today' 'on:tomorrow' 'before:zzz' 'during:12/2026' '-during:zzz'; do slack search --query \"Quokka $q\" | jq -r .messages.total; done",
+      "command": "for q in 'during:2026-01' 'on:2026-01-08' 'ON:2026-1-8' 'on:1/8/2026' 'after:2026-01-06' 'before:2026/01/08' 'on:2026-01-06 on:2026-01-08' '-on:2026-01-08' 'after:2025 before:2027' 'during:2025' 'on:today' 'on:tomorrow' 'before:zzz' 'during:12/2026' '-during:zzz'; do slack api search.messages query=\"Quokka $q\" | jq -r .messages.total; done",
       "expect": {
         "exit": 0,
         "stdout": "4\n3\n3\n3\n3\n1\n4\n1\n4\n0\n0\n0\n0\n0\n4\n",
@@ -625,7 +683,7 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "for a in '--count 3 --page 2' '--count 101' '--page 101' '--page 99' '--count 0'; do slack search --query '\"deploying\"' $a | jq -c '.messages.pagination | [.page, .per_page, .page_count, .first, .last, .warnings]'; done",
+      "command": "for a in 'count=3 page=2' 'count=101' 'page=101' 'page=99' 'count=0'; do slack api search.messages query='\"deploying\"' $a | jq -c '.messages.pagination | [.page, .per_page, .page_count, .first, .last, .warnings]'; done",
       "expect": {
         "exit": 0,
         "stdout": "[2,3,2,4,4,null]\n[1,20,1,1,4,[\"max_count_limit\"]]\n[1,20,1,1,4,[\"max_page_limit\"]]\n[99,20,1,1961,1960,[\"max_total_pages\"]]\n[1,0,0,1,0,null]\n",
@@ -638,11 +696,11 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "slack search --query ''; slack search --query ' '",
+      "command": "slack api search.messages query=''; slack api search.messages query=' '",
       "expect": {
         "exit": 1,
-        "stdout": "",
-        "stderr": "slack search: Slack API error (search.messages): no_query\nslack search: Slack API error (search.messages): no_query\n"
+        "stdout": "{\"ok\":false,\"error\":\"no_query\"}{\"ok\":false,\"error\":\"no_query\"}",
+        "stderr": "The following error was returned by the search.messages Slack API method\n\nno_query\nThe following error was returned by the search.messages Slack API method\n\nno_query\n"
       }
     },
     {
@@ -651,11 +709,11 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "m='--channel C2 --ts 1763805556.000194'; before=$(slack reactions $m | jq -r .text); slack delete-message $m; slack edit-message $m --text mine; [ \"$(slack reactions $m | jq -r .text)\" = \"$before\" ] && echo kept",
+      "command": "m='channel=C2 ts=1763805556.000194'; before=$(slack api reactions.get ${m/ts=/timestamp=} | jq -r .message.text); slack api chat.delete $m; slack api chat.update $m text=mine; [ \"$(slack api reactions.get ${m/ts=/timestamp=} | jq -r .message.text)\" = \"$before\" ] && echo kept",
       "expect": {
         "exit": 0,
-        "stdout": "kept\n",
-        "stderr": "slack delete-message: Slack API error (chat.delete): cant_delete_message\nslack edit-message: Slack API error (chat.update): cant_update_message\n"
+        "stdout": "{\"ok\":false,\"error\":\"cant_delete_message\"}{\"ok\":false,\"error\":\"cant_update_message\"}kept\n",
+        "stderr": "The following error was returned by the chat.delete Slack API method\n\ncant_delete_message\nThe following error was returned by the chat.update Slack API method\n\ncant_update_message\n"
       }
     },
     {
@@ -664,7 +722,7 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "m='--channel C2 --ts 1763805556.000194'; slack react $m --emoji fire > /dev/null; slack react $m --emoji eyes > /dev/null; slack reactions $m | jq -c '.reactions[] | [.name, .count, (.users | length)]'",
+      "command": "m='channel=C2 timestamp=1763805556.000194'; slack api reactions.add $m name=fire > /dev/null; slack api reactions.add $m name=eyes > /dev/null; slack api reactions.get $m | jq -c '.message.reactions[] | [.name, .count, (.users | length)]'",
       "expect": {
         "exit": 0,
         "stdout": "[\"fire\",2,2]\n[\"eyes\",1,1]\n",
@@ -677,7 +735,7 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "for q in 'FROM:<@U7>' '-FROM:<@U7>' 'IN:<#C7>' '-IN:<#C1>'; do slack search --query \"Quokka $q\" | jq -r .messages.total; done",
+      "command": "for q in 'FROM:<@U7>' '-FROM:<@U7>' 'IN:<#C7>' '-IN:<#C1>'; do slack api search.messages query=\"Quokka $q\" | jq -r .messages.total; done",
       "expect": {
         "exit": 0,
         "stdout": "2\n2\n2\n3\n",
@@ -690,11 +748,11 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "at=$(( $(date +%s) + 3600 )); id=$(slack schedule-message --channel C2 --text keep --post-at $at | jq -r .scheduled_message_id); slack delete-scheduled-message --channel C1 --id $id; slack list-scheduled-messages --channel C2 | jq -r '.[].text'; slack delete-scheduled-message --channel C2 --id $id | jq -c .; slack list-scheduled-messages --channel C2 | jq length",
+      "command": "at=$(( $(date +%s) + 3600 )); id=$(slack api chat.scheduleMessage channel=C2 text=keep post_at=$at | jq -r .scheduled_message_id); slack api chat.deleteScheduledMessage channel=C1 scheduled_message_id=$id; slack api chat.scheduledMessages.list channel=C2 | jq -r '.scheduled_messages[].text'; slack api chat.deleteScheduledMessage channel=C2 scheduled_message_id=$id | jq -c .; slack api chat.scheduledMessages.list channel=C2 | jq '.scheduled_messages | length'",
       "expect": {
         "exit": 0,
-        "stdout": "keep\n{\"ok\":true}\n0\n",
-        "stderr": "slack delete-scheduled-message: Slack API error (chat.deleteScheduledMessage): invalid_scheduled_message_id\n"
+        "stdout": "{\"ok\":false,\"error\":\"invalid_scheduled_message_id\"}keep\n{\"ok\":true}\n0\n",
+        "stderr": "The following error was returned by the chat.deleteScheduledMessage Slack API method\n\ninvalid_scheduled_message_id\n"
       }
     },
     {
@@ -703,11 +761,11 @@
       "targets": [
         "cli-slack"
       ],
-      "command": "slack member-info --user U8 | jq -c '[.profile.display_name, .tz, .is_admin]'; slack member-info --user UBOT | jq -c '[.is_bot, .deleted, .is_admin]'; slack member-info --user U404",
+      "command": "slack api users.info user=U8 | jq -c '.user | [.profile.display_name, .tz, .is_admin]'; slack api users.info user=UBOT | jq -c '.user | [.is_bot, .deleted, .is_admin]'; slack api users.info user=U404",
       "expect": {
         "exit": 1,
-        "stdout": "[\"\",null,false]\n[true,false,false]\n",
-        "stderr": "slack member-info: Slack API error (users.info): user_not_found\n"
+        "stdout": "[\"\",null,false]\n[true,false,false]\n{\"ok\":false,\"error\":\"user_not_found\"}",
+        "stderr": "The following error was returned by the users.info Slack API method\n\nuser_not_found\n"
       }
     }
   ]

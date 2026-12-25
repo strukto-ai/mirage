@@ -178,8 +178,16 @@ async def test_invalid_options_never_reach_notion(notion_workspace):
             result = await ws.shell(f"ntn api {args}")
             assert result.exit_code == 2
         assert (await ws.shell("ntn api help")).exit_code == 0
-        edit = await ws.shell(
+        abbreviated = await ws.shell(
             f"ntn pages edit --json --plai {TOP} --content X"
+        )
+        assert abbreviated.exit_code == 2
+        message = await materialize(abbreviated.stderr)
+        assert b"unexpected argument '--plai'" in message
+        assert b"tip: a similar argument exists: '--plain'" in message
+        assert b"Usage: ntn pages edit --json --plain <PAGE_ID>" in message
+        edit = await ws.shell(
+            f"ntn pages edit --json --plain {TOP} --content X"
         )
         assert edit.exit_code == 2
         stderr = await materialize(edit.stderr)

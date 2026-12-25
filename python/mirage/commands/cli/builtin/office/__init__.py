@@ -14,12 +14,13 @@
 
 from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.office.run import office_stream, run_command
+from mirage.commands.cli.constants import VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler, HelpCommandRoot
-from mirage.commands.cli.walk import find_child, node_help
+from mirage.commands.cli.walk import find_child
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import ByteSource, CommandOutput, IOResult
 from mirage.types import JsonValue, PathSpec
 
 # Descriptions and argument help as OfficeCLI 1.0.161 (iOfficeAI,
@@ -39,6 +40,63 @@ JSON_FLAG = Argument(
 )
 
 
+def _help_rows(title: str, rows: list[tuple[str, str]]) -> str:
+    width = max(len(label) for label, _ in rows)
+    return (
+        f"{title}:\n"
+        + "".join(
+            f"  {label.ljust(width)}  {description}\n"
+            for label, description in rows
+        )
+        + "\n"
+    )
+
+
+def _command_help(name: str, node: CommandSpec) -> str:
+    root = bool(node.subcommands)
+    description = node.description or ""
+    usage = [name]
+    if root:
+        description = description.replace(node.name, name)
+        if node.epilog:
+            description += "\n\n  " + node.epilog.replace(node.name, name)
+        usage.append("[command]")
+    else:
+        usage.append(node.name)
+    arguments: list[tuple[str, str]] = []
+    options: list[tuple[str, str]] = []
+    for arg in node.arguments:
+        label = arg.names[0]
+        if not label.startswith("-"):
+            slot = f"<{arg.metavar or label.lower()}>"
+            usage.append(f"[{slot}]" if arg.nargs == "?" else slot)
+            arguments.append((slot, arg.help or ""))
+        elif label != "--version":
+            if arg.action != "store_true":
+                label += f" <{arg.metavar or label.lstrip('-')}>"
+            options.append((label, arg.help or ""))
+    options.append(("-?, -h, --help", "Show help and usage information"))
+    if root:
+        options.append(("--version", "Show version information"))
+    page = f"Description:\n  {description}\n\nUsage:\n  {' '.join(usage)} [options]\n\n"
+    if arguments:
+        page += _help_rows("Arguments", arguments)
+    page += _help_rows("Options", options)
+    if root:
+        commands = []
+        for child in node.subcommands:
+            slots = [
+                f"<{arg.metavar or arg.names[0].lower()}>"
+                for arg in child.arguments
+                if not arg.names[0].startswith("-")
+            ]
+            commands.append(
+                (" ".join([child.name, *slots]), child.description or "")
+            )
+        page += _help_rows("Commands", commands)
+    return page
+
+
 async def run_help(
     accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
 ) -> tuple[ByteSource | None, IOResult]:
@@ -49,13 +107,13 @@ async def run_help(
     root = OFFICECLI.spec
     name = ctx.cli_name or root.name
     if not texts and not (json and jsonl):
-        usage = node_help(root.name, root).replace(root.name, name)
+        usage = _command_help(name, root)
         return usage.encode(), IOResult()
     commands: dict[str, JsonValue] = {}
     for word in texts[:2]:
         child = find_child(root, word.lower())
         if child and child.name != "help":
-            commands[child.name] = node_help(f"{name} {child.name}", child)
+            commands[child.name] = _command_help(name, child)
     config: dict[str, JsonValue] = {
         "name": name,
         "topics": list(texts),
@@ -66,9 +124,68 @@ async def run_help(
     return office_stream("office-help", config, [], ctx)
 
 
+class OfficeCommandRoot(HelpCommandRoot):
+    def format_error(
+        self, name: str, argv: list[str], message: str
+    ) -> CommandOutput:
+        """OfficeCLI prints diagnostics on stderr and usage on stdout."""
+        child = find_child(self, argv[0]) if argv else None
+        if child is None:
+            lines = ["Required command was not provided."]
+            lines.extend(
+                f"Unrecognized command or argument '{word}'." for word in argv
+            )
+            page = ("\n" if argv else "") + _command_help(name, self)
+        else:
+            missing = message.partition(
+                "the following arguments are required: "
+            )[2]
+            count = len(missing.strip().split(", ")) if missing else 0
+            unknown = (
+                "unrecognized option '" in message
+                or "invalid option -- '" in message
+            )
+            if unknown and len(argv) == 2:
+                # System.CommandLine fills a filename slot even with a dashed
+                # word. Count it for diagnostics without running a writer.
+                count = (
+                    sum(
+                        1
+                        for arg in child.arguments
+                        if not arg.names[0].startswith("-")
+                        and arg.nargs != "?"
+                    )
+                    - 1
+                )
+            page = _command_help(name, child)
+            if count > 0:
+                lines = [
+                    f"Required argument missing for command: '{child.name}'."
+                ] * count
+            elif unknown:
+                option = message.splitlines()[0].partition(
+                    "unrecognized option '"
+                )[2]
+                word = option.removesuffix("'") if option else argv[-1]
+                if child.name in ("add", "set") or len(argv) == 2:
+                    error = f"Error: Unrecognized option '{word}'.\n"
+                    return None, IOResult(exit_code=1, stderr=error.encode())
+                lines = [f"Unrecognized command or argument '{word}'."]
+                page = "\n" + page
+            else:
+                line = message.splitlines()[0].removeprefix(
+                    f"{name} {child.name}: "
+                )
+                lines = [line]
+        stderr = "\n".join(lines) + "\n\n"
+        return page.encode(), IOResult(exit_code=1, stderr=stderr.encode())
+
+
 OFFICECLI = CLI(
-    spec=HelpCommandRoot(
+    spec=OfficeCommandRoot(
         name="officecli",
+        allow_abbrev=False,
+        arguments=(VERSION_OPTION,),
         description=(
             "officecli: AI-friendly CLI for Office documents "
             "(.docx, .xlsx, .pptx)"
@@ -112,6 +229,7 @@ OFFICECLI = CLI(
             ),
             CommandSpec(
                 name="create",
+                allow_abbrev=False,
                 description="Create a blank Office document",
                 arguments=(
                     Argument(
@@ -130,6 +248,8 @@ OFFICECLI = CLI(
             ),
             CommandSpec(
                 name="raw",
+                allow_abbrev=False,
+                allow_dashed_operands=True,
                 description="View raw XML of a document part",
                 arguments=(
                     FILE,
@@ -158,6 +278,8 @@ OFFICECLI = CLI(
             ),
             CommandSpec(
                 name="get",
+                allow_abbrev=False,
+                allow_dashed_operands=True,
                 description="Get a document node by path",
                 arguments=(
                     FILE,
@@ -178,6 +300,7 @@ OFFICECLI = CLI(
             ),
             CommandSpec(
                 name="query",
+                allow_abbrev=False,
                 description=(
                     "Query document elements with CSS-like selectors"
                 ),
@@ -206,6 +329,7 @@ OFFICECLI = CLI(
             ),
             CommandSpec(
                 name="set",
+                allow_abbrev=False,
                 description="Modify a document node's properties",
                 arguments=(
                     FILE,
@@ -225,6 +349,7 @@ OFFICECLI = CLI(
             ),
             CommandSpec(
                 name="add",
+                allow_abbrev=False,
                 description="Add a new element to the document",
                 arguments=(
                     FILE,
@@ -299,6 +424,7 @@ OFFICECLI = CLI(
             ),
             CommandSpec(
                 name="remove",
+                allow_abbrev=False,
                 description="Remove an element from the document",
                 arguments=(
                     FILE,
@@ -312,6 +438,7 @@ OFFICECLI = CLI(
             ),
             CommandSpec(
                 name="move",
+                allow_abbrev=False,
                 description="Move an element to a new position or parent",
                 arguments=(
                     FILE,
@@ -363,6 +490,7 @@ OFFICECLI = CLI(
             ),
             CommandSpec(
                 name="swap",
+                allow_abbrev=False,
                 description="Swap two elements in the document",
                 arguments=(
                     Argument(
@@ -386,6 +514,7 @@ OFFICECLI = CLI(
             ),
             CommandSpec(
                 name="batch",
+                allow_abbrev=False,
                 description=(
                     "Execute multiple commands from a JSON array in a "
                     "single pass"

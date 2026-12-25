@@ -12,10 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { CLAP_VERSION_OPTION } from '../../constants.ts'
 import { HubSpotAccessor } from '../../../../accessor/hubspot.ts'
 import { HubSpotConfig } from '../../../../core/hubspot/config.ts'
 import { ACTIVITIES } from '../../../../core/hubspot/constants.ts'
-import { Argument, CommandSpec } from '../../../spec/types.ts'
+import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
 const FORMAT = new Argument('--format', {
@@ -53,6 +54,8 @@ const DRY_RUN = new Argument('--dry-run', {
 export const HUBSPOT = new CLI({
   spec: new CommandSpec({
     name: 'hubspot',
+    usageStyle: UsageStyle.CLAP,
+    arguments: [CLAP_VERSION_OPTION],
     description: 'Read and change HubSpot CRM records',
     subcommands: [
       new CommandSpec({
@@ -198,7 +201,11 @@ export const HUBSPOT = new CLI({
         name: 'owners',
         description: 'Users who can own records',
         subcommands: [
-          new CommandSpec({ name: 'list', description: 'List owners', arguments: [FORMAT] }),
+          new CommandSpec({
+            name: 'list',
+            description: 'List owners',
+            arguments: [...PAGE, FORMAT],
+          }),
         ],
       }),
       new CommandSpec({

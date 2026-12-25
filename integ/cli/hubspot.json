@@ -7,7 +7,7 @@
       "command": "hubspot --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: hubspot [-h] {objects,properties,pipelines,associations,owners,activities} ...\n\nRead and change HubSpot CRM records\n\ncommands:\n  objects       CRM records\n  properties    The properties of an object type\n  pipelines     Deal and ticket pipelines\n  associations  Links between records\n  owners        Users who can own records\n  activities    Calls, emails, notes, meetings and tasks\n\noptions:\n  -h, --help  Show this help and exit\n",
+        "stdout": "Read and change HubSpot CRM records\n\nUsage: hubspot [OPTIONS] <COMMAND>\n\nCommands:\n  objects       CRM records\n  properties    The properties of an object type\n  pipelines     Deal and ticket pipelines\n  associations  Links between records\n  owners        Users who can own records\n  activities    Calls, emails, notes, meetings and tasks\n\nOptions:\n  -V, --version  Print version\n  -h, --help     Show this help and exit\n",
         "stderr": ""
       }
     },
@@ -18,7 +18,7 @@
       "command": "hubspot objects search --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: hubspot objects search --type TYPE [--filter FILTER] [--properties PROPERTIES] [--sort SORT] [--sort-dir {asc,desc}] [--limit LIMIT] [--after AFTER] [--format {jsonl,json,table}] [-h]\n\nFind records by their properties\n\noptions:\n  --type TYPE                  Object type, such as contacts or deals (required)\n  --filter FILTER              Conditions joined by AND, such as amount>1000; repeat for OR (repeatable)\n  --properties PROPERTIES      Properties to read, separated by commas\n  --sort SORT                  Property to sort by\n  --sort-dir {asc,desc}        Sort direction (default desc)\n  --limit LIMIT                Most rows to read, up to 100\n  --after AFTER                Cursor of the page to read\n  --format {jsonl,json,table}  How to print the result (default jsonl)\n  -h, --help                   Show this help and exit\n",
+        "stdout": "Find records by their properties\n\nUsage: hubspot objects search [OPTIONS] --type <TYPE>\n\nOptions:\n      --type <TYPE>              Object type, such as contacts or deals\n      --filter <FILTER>          Conditions joined by AND, such as amount>1000; repeat for OR\n      --properties <PROPERTIES>  Properties to read, separated by commas\n      --sort <SORT>              Property to sort by\n      --sort-dir <SORT_DIR>      Sort direction (default desc) [possible values: asc, desc]\n      --limit <LIMIT>            Most rows to read, up to 100\n      --after <AFTER>            Cursor of the page to read\n      --format <FORMAT>          How to print the result (default jsonl) [possible values: jsonl, json, table]\n  -h, --help                     Show this help and exit\n",
         "stderr": ""
       }
     },
@@ -547,7 +547,7 @@
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "hubspot objects list: option '--type' is required\nTry 'hubspot objects list --help' for more information.\n"
+        "stderr": "error: the following required arguments were not provided:\n  --type <TYPE>\n\nUsage: hubspot objects list --type <TYPE>\n\nFor more information, try '--help'.\n"
       }
     },
     {
@@ -820,6 +820,28 @@
         "exit": 1,
         "stdout": "",
         "stderr": "hubspot owners list: HubSpot page has no results array\n"
+      }
+    },
+    {
+      "id": "hs_owners_take_one",
+      "seq": 110000469,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot owners list --limit 1 --format json | jq -r '.data[0].id, .meta.next'",
+      "expect": {
+        "exit": 0,
+        "stdout": "71\n72\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_owners_after",
+      "seq": 110000470,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot owners list --after 72 | jq -r .id",
+      "expect": {
+        "exit": 0,
+        "stdout": "72\n",
+        "stderr": ""
       }
     }
   ]

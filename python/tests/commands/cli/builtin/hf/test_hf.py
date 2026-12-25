@@ -14,6 +14,7 @@
 
 import pytest
 
+from mirage import Workspace
 from mirage.accessor.hf_hub import HfAccountAccessor
 from mirage.commands.cli.builtin.hf import HF
 from mirage.commands.cli.builtin.hf.accessor import repo_type_of
@@ -56,16 +57,14 @@ def test_declares_a_config_model_because_it_is_an_account_cli():
     assert HF.config_model is HfConfig
 
 
-def test_uses_the_argparse_dialect():
-    """Upstream `hf` is argparse, not clap, so there is no dialect to
-    add for it: the default already words its refusals."""
-    assert HF.spec.usage_style is UsageStyle.ARGPARSE
+def test_uses_the_click_dialect():
+    assert HF.spec.usage_style is UsageStyle.CLICK
 
 
 def test_the_verb_tree_is_the_one_upstream_offers():
     assert [c.name for c in HF.spec.subcommands] == [
         "auth",
-        "repo",
+        "repos",
         "repo-files",
         "download",
         "upload",
@@ -74,7 +73,27 @@ def test_the_verb_tree_is_the_one_upstream_offers():
     ]
 
 
+def test_repo_alias_and_repository_options():
+    repos = next(
+        group for group in HF.spec.subcommands if group.name == "repos"
+    )
+    assert repos.aliases == ("repo",)
+    assert [leaf.name for leaf in repos.subcommands] == [
+        "create",
+        "delete-files",
+        "tag",
+    ]
+    options = [
+        name for arg in repos.subcommands[0].arguments for name in arg.names
+    ]
+    assert {"--type", "--repo-type", "--space-sdk"} <= set(options)
+    assert "--space_sdk" not in options
+
+
 def test_write_verbs_are_marked_write():
+    assert HF.handlers["repos create"].write
+    assert HF.handlers["repos delete-files"].write
+    assert HF.handlers["repo-files delete"].write
     assert HF.handlers["upload"].write is True
     assert HF.handlers["download"].write is True
     assert HF.handlers["env"].write is False
@@ -95,3 +114,94 @@ def test_repo_type_refuses_an_unknown_kind():
 
 def test_the_install_accessor_is_the_account():
     assert HF.accessor is HfAccountAccessor
+
+
+@pytest.mark.asyncio
+async def test_click_help_uses_the_installed_name_at_each_level():
+    ws = Workspace({})
+    ws.register_cli("hub", HF, {})
+    try:
+        for line, usage in (
+            ("hub --help", "hub [OPTIONS] [COMMAND] [ARGS]..."),
+            ("hub repos -h", "hub repos [OPTIONS] [COMMAND] [ARGS]..."),
+            ("hub repos tag -h", "hub repos tag [OPTIONS] COMMAND [ARGS]..."),
+            (
+                "hub download -h",
+                "hub download [OPTIONS] REPO_ID [FILENAMES]...",
+            ),
+            ("hub repos create --help", "hub repos create [OPTIONS] REPO_ID"),
+            (
+                "hub repos delete-files -h",
+                "hub repos delete-files [OPTIONS] REPO_ID PATTERNS...",
+            ),
+        ):
+            result = await ws.shell(line)
+            text = (await materialize(result.stdout)).decode()
+            assert result.exit_code == 0
+            assert text.splitlines()[0] == f"Usage: {usage}"
+            assert "Options:" in text
+            assert "-h, --help" in text
+            if line == "hub --help":
+                assert "Main commands:" in text
+                assert "Help commands:" in text
+                assert "$ hub download" in text
+            if line == "hub repos create --help":
+                assert "Arguments:\n  REPO_ID  [required]" in text
+                assert "--space-sdk" in text
+        manual = await ws.shell("man hub-download")
+        assert manual.exit_code == 0
+        assert (
+            b"hub download [OPTIONS] REPO_ID [FILENAMES]..."
+            in await materialize(manual.stdout)
+        )
+        missing = await ws.shell("hub repos create --private")
+        assert missing.exit_code == 2
+        assert b"REPO_ID" in await materialize(missing.stderr)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_click_errors_use_the_installed_name_and_supported_tree():
+    ws = Workspace({})
+    ws.register_cli("hub", HF, {})
+    try:
+        for command in (
+            "hub",
+            "hub auth",
+            "hub repos",
+            "hub repos tag",
+            "hub repo-files",
+            *(f"hub {path}" for path in HF.handlers),
+        ):
+            result = await ws.shell(f"{command} --zz-mirage-invalid")
+            error = (await materialize(result.stderr)).decode()
+            assert result.exit_code == 2
+            assert not await materialize(result.stdout)
+            assert error.startswith(f"Usage: {command} [OPTIONS]")
+            assert f"Try '{command} --help' for help." in error
+            assert "Error: No such option '--zz-mirage-invalid'." in error
+            if command != "hub":
+                assert f"Run '{command} --help' for full details." in error
+        for line, expected in (
+            ("repos bogus", "Error: No such command 'bogus'."),
+            (
+                "download --type",
+                "Error: Option '--type' requires an argument.",
+            ),
+            ("download --max-workers x", "'x' is not a valid integer."),
+            (
+                "repos create --type bad",
+                "'bad' is not one of 'model', 'dataset', 'space'.",
+            ),
+            (
+                "repos create --private=x",
+                "Error: Option '--private' does not take a value.",
+            ),
+            ("repos create --space_sdk", "Did you mean: --space-sdk?"),
+        ):
+            result = await ws.shell(f"hub {line}")
+            assert result.exit_code == 2
+            assert expected in (await materialize(result.stderr)).decode()
+    finally:
+        await ws.close()

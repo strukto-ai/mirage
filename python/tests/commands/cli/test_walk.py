@@ -20,8 +20,13 @@ from mirage.commands.cli import CLI, CLIHandler, walk
 from mirage.commands.cli.builtin.ast_grep import AST_GREP
 from mirage.commands.cli.builtin.gh import GH
 from mirage.commands.cli.builtin.git import GIT
+from mirage.commands.cli.builtin.gws import GWS
 from mirage.commands.cli.builtin.himalaya import HIMALAYA
+from mirage.commands.cli.builtin.hubspot import HUBSPOT
+from mirage.commands.cli.builtin.linear import LINEAR
 from mirage.commands.cli.builtin.ntn import NTN
+from mirage.commands.cli.builtin.office import OFFICECLI
+from mirage.commands.cli.builtin.slack import SLACK
 from mirage.commands.cli.builtin.tvly import TVLY
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.walk import (
@@ -33,6 +38,7 @@ from mirage.commands.cli.walk import (
     leaf_parse,
     node_help,
     owns_argv,
+    parse_leaf,
     supplied_env_names,
 )
 from mirage.commands.spec.parser import parse_command
@@ -1284,3 +1290,73 @@ def test_leaf_parse_refuses_an_abbreviation_under_cobra():
         abbreviations=rules.abbreviations,
     )
     assert parsed.invalid_options == ["--ho"]
+
+
+@pytest.mark.parametrize(
+    ("cli", "line", "invalid"),
+    [
+        (
+            HIMALAYA,
+            "message delete 20 --zz-mirage-invalid",
+            "--zz-mirage-invalid",
+        ),
+        (HIMALAYA, "message delete --jso", "--jso"),
+        (HIMALAYA, "attachment download 1 --bogus", "--bogus"),
+        (HIMALAYA, "flag set --bogus", "--bogus"),
+        (NTN, "pages get --jso", "--jso"),
+        (NTN, "api --meth", "--meth"),
+        (LINEAR, "issue view PLAT-1 --jso", "--jso"),
+    ],
+)
+def test_clap_rejects_undeclared_options_before_dispatch(cli, line, invalid):
+    result = walk(cli.spec.name, cli.spec, line.split(), "/")
+    parsed = parse_leaf(cli, result, "/", cli.spec.name)
+    assert parsed.invalid_options == [invalid]
+
+
+@pytest.mark.parametrize(
+    ("line", "operands"),
+    [
+        ("envelope search subject --dashed", ["subject", "--dashed"]),
+        ("message delete -- --literal", ["--literal"]),
+        ("message send -- --raw", ["--raw"]),
+        ("message delete 20 --json", ["20"]),
+    ],
+)
+def test_clap_preserves_declared_dashed_operands(line, operands):
+    result = walk("himalaya", HIMALAYA.spec, line.split(), "/")
+    parsed = parse_leaf(HIMALAYA, result, "/", "himalaya")
+    assert not parsed.invalid_options
+    assert [word for word, _ in parsed.args] == operands
+
+
+@pytest.mark.parametrize(
+    "cli",
+    [AST_GREP, GWS, HIMALAYA, HUBSPOT, LINEAR, NTN, OFFICECLI, SLACK, TVLY],
+)
+def test_version_uses_the_install_name_without_running_a_handler(cli):
+    version = walk("tool", cli.spec, ["--version"])
+    assert version.leaf is None
+    assert version.exit_code == 0
+    assert version.output.startswith(b"tool version ")
+    assert version.output.endswith(b" (Mirage)\n")
+    if cli.spec.name in {"ast-grep", "linear", "ntn", "himalaya", "hubspot"}:
+        assert walk("tool", cli.spec, ["-V"]).output == version.output
+
+
+def test_native_help_shapes_and_exact_clap_switches():
+    assert walk("ntn", NTN.spec, ["--hel"]).exit_code == 2
+    assert walk(
+        "chat", SLACK.spec, ["--no-color", "--version"]
+    ).output.startswith(b"chat version ")
+    root = walk("hub", GH.spec, ["--help"]).output
+    assert b"USAGE\n  hub <command> <subcommand> [flags]" in root
+    assert b"COMMANDS\n" in root
+    assert (
+        b"Usage: tvly [options] [command]"
+        in walk("tvly", TVLY.spec, ["--help"]).output
+    )
+    page = walk("chat", SLACK.spec, ["help", "api"]).output
+    assert b"USAGE\n  chat api <method> [key=value ...] [flags]" in page
+    assert b"METHODS\n" in page
+    assert page == walk("chat", SLACK.spec, ["api", "-h"]).output

@@ -63,7 +63,19 @@ describe('trello tree', () => {
     for (const path of ['board list', 'board show', 'card show', 'card comments']) {
       expect(TRELLO.handlers[path]?.write).toBe(false)
     }
-    expect(compileSpec(leaf('card', 'show')).rest).not.toBeNull()
+    for (const [group, verb, name] of [
+      ['board', 'show', 'BOARD_ID'],
+      ['board', 'members', 'BOARD_ID'],
+      ['list', 'list', 'BOARD_ID'],
+      ['label', 'list', 'BOARD_ID'],
+      ['card', 'list', 'LIST_ID'],
+      ['card', 'show', 'CARD_ID'],
+      ['card', 'comments', 'CARD_ID'],
+    ] as const) {
+      const compiled = compileSpec(leaf(group, verb))
+      expect(compiled.rest).toBeNull()
+      expect(compiled.positional.map((arg) => arg.names[0])).toEqual([name])
+    }
     expect(compileSpec(leaf('board', 'list')).rest).toBeNull()
     expect(compileSpec(leaf('card', 'create')).rest).toBeNull()
     expect(

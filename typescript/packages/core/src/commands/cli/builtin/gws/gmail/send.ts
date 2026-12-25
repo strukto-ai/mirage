@@ -19,7 +19,7 @@ import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
-import { extrasOf } from './util.ts'
+import { extrasOf, previewMessage } from './util.ts'
 
 export async function send(
   accessor: GoogleApiAccessor,
@@ -28,6 +28,7 @@ export async function send(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
+  if (fl.asBool('dry_run')) return previewMessage(accessor.tokenManager)
   const result = await sendMessage(
     accessor.tokenManager,
     fl.asStr('to', ''),

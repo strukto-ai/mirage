@@ -24,6 +24,8 @@ from mirage.accessor.responses import (
 )
 from mirage.core.slack.config import SlackConfig
 from mirage.core.time_range import TimeRange
+from mirage.secrets.summary import mask_values
+from mirage.vfs.secrets import reveal_secret
 
 
 class SlackAccessor(SessionAccessor):
@@ -45,3 +47,12 @@ class SlackAccessor(SessionAccessor):
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
         return (self.bodies, self.answers)
+
+    def mask(self, text: str) -> str:
+        return mask_values(
+            text,
+            (
+                reveal_secret(self.config.token),
+                reveal_secret(self.config.search_token) or "",
+            ),
+        )

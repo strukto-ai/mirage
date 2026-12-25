@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { eacces } from '../../errors/fs.ts'
+import { maskValues } from '../../secrets/summary.ts'
 import type { PathSpec } from '../../types.ts'
 import { windowFor } from '../../utils/ranges.ts'
 import { CommandAnswers } from '../../accessor/responses.ts'
@@ -42,6 +43,7 @@ export class SlackApiError extends ApiError {
     public readonly needed: string | null = null,
     public readonly provided: string | null = null,
     status: number | null = null,
+    public readonly payload: SlackResponse | null = null,
   ) {
     super(formatSlackErrorMessage(endpoint, slackError, needed, provided), status)
     this.name = 'SlackApiError'
@@ -88,6 +90,7 @@ function errorOf(endpoint: string, response: Response, text: string): SlackApiEr
       payload.needed ?? null,
       payload.provided ?? null,
       response.status,
+      payload,
     )
   }
   return new SlackApiError(endpoint, `HTTP ${String(response.status)}`, null, null, response.status)
@@ -101,6 +104,8 @@ function checked(endpoint: string, raw: unknown): SlackResponse {
       data.error ?? 'unknown_error',
       data.needed ?? null,
       data.provided ?? null,
+      null,
+      data,
     )
   }
   return data
@@ -108,6 +113,7 @@ function checked(endpoint: string, raw: unknown): SlackResponse {
 
 export interface SlackTransport {
   call(endpoint: string, params?: Record<string, string>, body?: unknown): Promise<SlackResponse>
+  mask?(text: string): string
   downloadFile?(url: string, offset?: number, size?: number | null): Promise<Uint8Array>
   downloadFileStream?(url: string, signal?: AbortSignal): AsyncIterable<Uint8Array>
   uploadBytes?(url: string, data: Uint8Array): Promise<void>
@@ -148,12 +154,16 @@ export abstract class HttpSlackTransport implements SlackTransport {
   ): Promise<SlackResponse> {
     const base = this.baseUrl().replace(/\/$/, '')
     const auth = await this.authHeaders(endpoint)
+    const form = body instanceof URLSearchParams
+    const contentType = form
+      ? 'application/x-www-form-urlencoded'
+      : 'application/json; charset=utf-8'
     const send = (read: 'json' | 'text') =>
       apiRequest(body === undefined ? 'GET' : 'POST', `${base}/${endpoint}`, {
         errorOf: (response, text) => errorOf(endpoint, response, text),
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...auth },
+        headers: { 'Content-Type': contentType, ...auth },
         ...(params === undefined ? {} : { params }),
-        ...(body === undefined ? {} : { json: body }),
+        ...(form ? { body: body.toString() } : { json: body }),
         read,
         fetchFn: this.fetch,
         timeout: this.timeout,
@@ -237,6 +247,9 @@ export class NodeSlackTransport extends HttpSlackTransport {
         ? this.searchToken
         : this.token
     return { Authorization: `Bearer ${token}` }
+  }
+  mask(text: string): string {
+    return maskValues(text, [this.token, this.searchToken ?? ''])
   }
   searchAvailable(): boolean {
     if (this.searchToken !== undefined && this.searchToken !== '') return true

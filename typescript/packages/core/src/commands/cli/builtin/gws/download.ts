@@ -49,13 +49,6 @@ function extension(mime: string): string {
   return EXTENSIONS.find(([part]) => mime.includes(part))?.[1] ?? 'bin'
 }
 
-export function validationError(message: string): CommandOutput {
-  return [
-    render({ error: { code: 400, message, reason: 'validationError' } }),
-    new IOResult({ exitCode: 3, stderr: ENC.encode(`error[validation]: ${message}\n`) }),
-  ]
-}
-
 /** Keep the original spelling and its checked destination together. */
 export function outputPath(
   ctx: Context,

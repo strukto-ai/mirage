@@ -301,6 +301,17 @@
         "stdout": "[[\":+1:\",1,true],[\"fire\",1,true]]\n{\"ok\":true}\n1510934682009600000\n{\"ok\":true}\n0\nexit=1\nexit=1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "dc_mirage_example",
+      "seq": 9940006,
+      "targets": ["cli-discord"],
+      "command": "discord --help | tail -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "  discord read --channel CHANNEL_ID --limit 5\n",
+        "stderr": ""
+      }
     }
   ]
 }

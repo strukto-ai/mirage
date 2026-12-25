@@ -51,7 +51,7 @@ from mirage.commands.cli.builtin.tvly.render import (
     truthy,
     utf16_slice,
 )
-from mirage.commands.cli.walk import node_help
+from mirage.commands.cli.walk import find_child, node_help
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import UsageStyle
@@ -593,12 +593,18 @@ async def research(
         texts (list[str]): the verb and its operands.
         ctx (Context): the invocation context.
     """
-    if not texts:
+    fl = FlagView(ctx.flags, ctx.spec)
+    if not texts or fl.as_bool("help"):
         if ctx.spec is None:
             raise RuntimeError("research needs its spec")
-        page = node_help("tvly research", ctx.spec, UsageStyle.COMMANDER)
-        return page.encode(), IOResult()
-    fl = FlagView(ctx.flags, ctx.spec)
+        name = f"{ctx.cli_name or 'tvly'} research"
+        node = ctx.spec
+        if texts:
+            topic = find_child(node, texts[0]) or find_child(node, "run")
+            if topic is not None:
+                node = topic
+                name += " " + node.name
+        return node_help(name, node, UsageStyle.COMMANDER).encode(), IOResult()
     verb, words = route(texts)
     if verb != "run":
         refused = refused_option(

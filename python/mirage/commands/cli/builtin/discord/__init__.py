@@ -39,6 +39,7 @@ from mirage.core.discord.config import DiscordConfig
 DISCORD = CLI(
     spec=CommandSpec(
         name="discord",
+        epilog="Mirage command. Example\n  discord read --channel CHANNEL_ID --limit 5",
         description="Discord REST API client",
         subcommands=(
             CommandSpec(

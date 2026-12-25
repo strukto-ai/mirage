@@ -7,10 +7,9 @@
         "cli-tvly"
       ],
       "command": "tvly --help | head -n 1",
-      "conformance_skip": "help: Mirage renders its argparse-layout page for every dialect but CLAP; commander's layout (and the setup verbs init, login, update) are not virtualized",
       "expect": {
         "exit": 0,
-        "stdout": "usage: tvly [--json] [-h] {auth,search,extract,crawl,map,research} ...\n",
+        "stdout": "Usage: tvly [options] [command]\n",
         "stderr": ""
       }
     },
@@ -21,10 +20,9 @@
         "cli-tvly"
       ],
       "command": "tvly search --help | head -n 1",
-      "conformance_skip": "help: Mirage renders its argparse-layout page for every dialect but CLAP; commander's layout is not virtualized",
       "expect": {
         "exit": 0,
-        "stdout": "usage: tvly search [--depth value] [--max-results n] [--topic value] [--time-range value] [--start-date value] [--end-date value] [--include-domains list] [--exclude-domains list] [--country value] [--include-answer [value]] [--include-raw-content [value]] [--include-images] [--include-image-descriptions] [--chunks-per-source n] [--auto-parameters] [--cache-fallback] [--days n] [--exact-match] [--fetch-timeout n] [--filter-by-language] [--filter-by-published-date] [--include-domains-mode value] [--include-favicon] [--include-published-date] [--include-usage] [--language value] [--max-age-hours n] [--safe-search] [--max-chars n] [-o [file]] [--client-name name] [--json] [-h] [queries ...]\n",
+        "stdout": "Usage: tvly search [options] [queries...]\n",
         "stderr": ""
       }
     },
@@ -830,10 +828,9 @@
         "cli-tvly"
       ],
       "command": "tvly research | head -n 1",
-      "conformance_skip": "help: Mirage renders its argparse-layout page; commander's research group page is not virtualized",
       "expect": {
         "exit": 0,
-        "stdout": "usage: tvly research [--model model] [--no-wait] [--stream] [--output-schema file] [--citation-format format] [-o [file]] [--poll-interval n] [--timeout n] [--client-name name] [--json] [-h] [query ...]\n",
+        "stdout": "Usage: tvly research [options] [command]\n",
         "stderr": ""
       }
     },
@@ -938,6 +935,110 @@
       "expect": {
         "exit": 0,
         "stdout": "{\n  \"query\": \"shell terminal\",\n  \"follow_up_questions\": null,\n  \"answer\": null,\n  \"images\": [],\n  \"results\": [],\n  \"response_time\": 0.42,\n  \"request_id\": \"req-search-shell\"\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tvly_research_group_help_head",
+      "seq": 572072,
+      "targets": [
+        "cli-tvly"
+      ],
+      "command": "tvly research --help | head -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Usage: tvly research [options] [command]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tvly_research_run_help_head",
+      "seq": 572073,
+      "targets": [
+        "cli-tvly"
+      ],
+      "command": "tvly research run --help | head -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Usage: tvly research run [options] [query]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tvly_research_status_help_head",
+      "seq": 572074,
+      "targets": [
+        "cli-tvly"
+      ],
+      "command": "tvly research status --help | head -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Usage: tvly research status [options] <request_id>\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tvly_research_poll_help_head",
+      "seq": 572075,
+      "targets": [
+        "cli-tvly"
+      ],
+      "command": "tvly research poll --help | head -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Usage: tvly research poll [options] <request_id>\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tvly_extract_help_head",
+      "seq": 572076,
+      "targets": [
+        "cli-tvly"
+      ],
+      "command": "tvly extract --help | head -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Usage: tvly extract [options] <urls...>\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tvly_crawl_help_head",
+      "seq": 572077,
+      "targets": [
+        "cli-tvly"
+      ],
+      "command": "tvly crawl --help | head -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Usage: tvly crawl [options] <url>\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tvly_map_help_head",
+      "seq": 572078,
+      "targets": [
+        "cli-tvly"
+      ],
+      "command": "tvly map --help | head -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Usage: tvly map [options] <url>\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tvly_auth_help_head",
+      "seq": 572079,
+      "targets": [
+        "cli-tvly"
+      ],
+      "command": "tvly auth --help | head -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Usage: tvly auth [options]\n",
         "stderr": ""
       }
     }

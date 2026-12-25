@@ -15,13 +15,8 @@
 import json
 from typing import cast
 
-from mirage.accessor.google_api import GoogleApiAccessor
-from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.gsheets.write import update_values
-from mirage.core.render.json import compact_json_bytes
-from mirage.io.types import ByteSource, IOResult
-from mirage.types import JsonValue, PathSpec
+from mirage.types import JsonValue
 
 
 def values_from_flags(fl: FlagView) -> JsonValue:
@@ -40,19 +35,3 @@ def values_from_flags(fl: FlagView) -> JsonValue:
     if values_csv:
         return cast(JsonValue, [values_csv.split(",")])
     raise ValueError("--values or --json-values is required")
-
-
-async def write(
-    accessor: GoogleApiAccessor,
-    paths: list[PathSpec],
-    texts: list[str],
-    ctx: Context,
-) -> tuple[ByteSource | None, IOResult]:
-    fl = FlagView(ctx.flags, ctx.spec)
-    result = await update_values(
-        accessor.token_manager,
-        fl.as_str("spreadsheet", ""),
-        fl.as_str("range", ""),
-        values_from_flags(fl),
-    )
-    return compact_json_bytes(result), IOResult()
