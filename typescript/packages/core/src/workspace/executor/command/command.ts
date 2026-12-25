@@ -654,7 +654,6 @@ async function runCrossMount(
       aggregateFor(cmdName, operandMounts(registry, cmdName, csScopes)),
       makeCheckUnlink(registry, sessionAccess(session)),
       follow,
-      registry.diff,
       registry.ids,
       mergeSignals(signal, context.frame.abortSignal),
       executeFn === undefined

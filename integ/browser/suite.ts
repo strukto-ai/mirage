@@ -21,7 +21,6 @@ import { asyncContextIsolatesTasks } from '@struktoai/mirage-core/utils/async_co
 import { CLI, CLIHandler } from '@struktoai/mirage-core/commands/cli/types'
 import { CommandSpec } from '@struktoai/mirage-core/commands/spec/types'
 import { IOResult } from '@struktoai/mirage-core/io/types'
-import { DiffRequest } from '@struktoai/mirage-core/rs/diff_worker'
 import {
   buildRuntime,
   JobConsole,
@@ -249,140 +248,56 @@ const CHECKS: [string, Check][] = [
   ],
   ...POLICY_CHECKS,
   [
-    'diff workers are reused, expire while idle and belong to their workspace',
+    'diff runs where the page may start no worker',
     async (ws) => {
       const NativeWorker = globalThis.Worker
-      const started: Worker[] = []
-      const stopped = new Set<Worker>()
-      globalThis.Worker = class extends NativeWorker {
-        constructor(url: string | URL, options?: WorkerOptions) {
-          super(url, options)
-          started.push(this)
-        }
-
-        override terminate(): void {
-          super.terminate()
-          stopped.add(this)
-        }
-      }
-      const peer = workspace()
-      try {
-        const command = 'echo a > /data/a; echo b > /data/b; diff /data/a /data/b'
-        const expected = [1, '1c1\n< a\n---\n> b\n', '']
-        equal(await shell(ws, command), expected)
-        equal(await shell(ws, 'diff /data/a /data/b'), expected)
-        equal(started.length, 1)
-        equal(await shell(peer, command), expected)
-        equal(started.length, 2)
-        await peer.close()
-        equal(stopped.size, 1)
-        equal(await shell(ws, 'diff /data/a /data/b'), expected)
-        equal(started.length, 2)
-        await settle(async () => stopped.size === 2)
-        equal(await shell(ws, 'diff /data/a /data/b'), expected)
-        equal(started.length, 3)
-        await ws.close()
-        equal(stopped.size, 3)
-      } finally {
-        await Promise.allSettled([ws.close(), peer.close()])
-        globalThis.Worker = NativeWorker
-      }
-    },
-  ],
-  [
-    'diff reports unavailable workers and recovers when creation becomes available',
-    async (ws) => {
-      const NativeWorker = globalThis.Worker
-      let attempts = 0
       globalThis.Worker = new Proxy(NativeWorker, {
         construct() {
-          attempts += 1
           throw new DOMException('worker creation denied', 'SecurityError')
         },
       })
       try {
-        const denied = await shell(ws, 'echo a > /data/a; echo b > /data/b; diff /data/a /data/b')
-        equal(denied.slice(0, 2), [2, ''])
-        equal(denied[2].includes('worker creation denied'), true)
-        equal(attempts, 1)
+        equal(await shell(ws, 'echo a > /data/a; echo b > /data/b; diff /data/a /data/b'), [
+          1,
+          '1c1\n< a\n---\n> b\n',
+          '',
+        ])
       } finally {
         globalThis.Worker = NativeWorker
       }
-      equal(await shell(ws, 'diff /data/a /data/b'), [1, '1c1\n< a\n---\n> b\n', ''])
     },
   ],
   [
     'an active diff can be cancelled while the page remains responsive and reused',
     async (ws) => {
       equal(await shell(ws, 'echo a > /data/a; echo b > /data/b'), [0, '', ''])
-      const encode = new TextEncoder()
-      await ws.vfs.write(
-        '/data/old',
-        encode.encode(
-          Array.from({ length: 100_000 }, (_, index) => `old-${String(index)}\n`).join(''),
-        ),
-      )
-      await ws.vfs.write(
-        '/data/new',
-        encode.encode(
-          Array.from({ length: 100_000 }, (_, index) => `new-${String(index)}\n`).join(''),
-        ),
-      )
-      const NativeWorker = globalThis.Worker
+      // Lines so alike that a comparison of the two files takes long.
+      const noise = (seed: number): Uint8Array => {
+        let state = seed
+        const lines = Array.from({ length: 100_000 }, () => {
+          state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
+          return `${String((state >>> 8) % 50)}\n`
+        })
+        return new TextEncoder().encode(lines.join(''))
+      }
+      await ws.vfs.write('/data/old', noise(1))
+      await ws.vfs.write('/data/new', noise(2))
       const abort = new AbortController()
-      let cancel: ReturnType<typeof setTimeout> | undefined
-      let armed = false
       let ticks = 0
-      let terminations = 0
       const timer = setInterval(() => {
         ticks += 1
+        if (ticks === 5) abort.abort()
       }, 1)
-      globalThis.Worker = class extends NativeWorker {
-        override postMessage(message: unknown, transfer: Transferable[]): void
-        override postMessage(message: unknown, options?: StructuredSerializeOptions): void
-        override postMessage(
-          message: unknown,
-          options?: Transferable[] | StructuredSerializeOptions,
-        ): void {
-          if (Array.isArray(options)) super.postMessage(message, options)
-          else super.postMessage(message, options)
-          if (
-            typeof message !== 'object' ||
-            message === null ||
-            !('name' in message) ||
-            message.name !== 'diffDispatch' ||
-            !('args' in message) ||
-            !Array.isArray(message.args)
-          )
-            return
-          const request = DiffRequest.safeParse(message.args[0])
-          if (request.success && request.data.kind === 'end' && request.data.index === 1) {
-            armed = true
-            ticks = 0
-            cancel = setTimeout(() => abort.abort(), 15)
-          }
-        }
-
-        override terminate(): void {
-          super.terminate()
-          terminations += 1
-        }
-      }
       try {
         equal(
           await aborted(shell(ws, 'diff /data/old /data/new', { signal: abort.signal })),
           'AbortError',
         )
-        equal(armed, true)
-        equal(ticks > 0, true)
-        equal(terminations, 1)
+        equal(ticks >= 5, true)
         equal(await shell(ws, 'diff /data/a /data/b'), [1, '1c1\n< a\n---\n> b\n', ''])
       } finally {
-        clearTimeout(cancel)
         clearInterval(timer)
         abort.abort()
-        await ws.close()
-        globalThis.Worker = NativeWorker
       }
     },
   ],
@@ -526,7 +441,7 @@ const CHECKS: [string, Check][] = [
     },
   ],
   [
-    'bundled computation workers execute searches, jq, sort and diff',
+    'the page runs searches, jq, sort and diff',
     async (ws) => {
       equal(await shell(ws, "printf 'bbb\\n' | rg --count-matches 'a*|b+'"), [0, '4\n', ''])
       equal(await shell(ws, "printf 'abc\\n' | grep b"), [0, 'abc\n', ''])

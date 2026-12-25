@@ -1,6 +1,6 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal
 
 from mirage.io.types import ByteSource
 
@@ -58,9 +58,3 @@ class PairResult:
     output: tuple[ByteSource, ...]
     status: Literal[0, 1, 2]
     stderr: tuple[bytes, ...]
-
-
-class DiffComputer(Protocol):
-    async def compare(
-        self, options: DiffOptions, old: InputFactory, new: InputFactory
-    ) -> PairResult: ...

@@ -138,7 +138,6 @@ export async function runFind(
       [],
       follow,
       undefined,
-      undefined,
       expr,
     )
   const mounts = mountView(vfs)
@@ -184,7 +183,6 @@ export async function runFind(
             signal,
             [],
             follow,
-            undefined,
             undefined,
             step.limited,
           )

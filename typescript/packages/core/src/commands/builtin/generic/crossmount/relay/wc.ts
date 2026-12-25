@@ -90,7 +90,6 @@ export async function recount(
     undefined,
     undefined,
     undefined,
-    undefined,
     env,
   )
   return { scope: run.scope, data: new Uint8Array(0), io }

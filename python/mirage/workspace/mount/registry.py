@@ -59,7 +59,6 @@ from mirage.mount.constants import KERNEL_CACHE_SECONDS
 from mirage.observe.observer import Observer
 from mirage.policy import Decisions, MountRootPolicy, Policies
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
-from mirage.rs.diff_types import DiffComputer
 from mirage.runtime.base import Runtime
 from mirage.runtime.constants import CODE_MODE
 from mirage.runtime.stored import StoredValues
@@ -198,7 +197,6 @@ class MountRegistry:
             Callable[[SessionState, frozenset[str]], Awaitable[None]] | None
         ) = None
         self.observer: Observer | None = None
-        self.diff: DiffComputer | None = None
         self._mounts: list[MountEntry] = []
         self._ram_stores: list[RAMVFS] | None = None
         # Moves with every change to the mount table, so a copy of it

@@ -96,7 +96,6 @@ import {
   type MachineResources,
 } from '../../execution/types.ts'
 import type { SessionProcesses } from '../../execution/process/session.ts'
-import { DiffPool } from '../../rs/diff_pool.ts'
 import { HOST } from '../../runtime/constants.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import {
@@ -385,7 +384,6 @@ export class Workspace {
   readonly vfs: WorkspaceFiles
   private readonly toolTables = new Map<string | null, MirageToolOperations>()
   private readonly reads = new Map<string, FileVersionTracker>()
-  private readonly diffPool = new DiffPool()
   private readonly shellExecutions = new Set<ShellExecution>()
   private readonly registrations = new Map<AbortController, Promise<unknown>>()
   private readonly toolListeners = new Set<() => void>()
@@ -586,7 +584,6 @@ export class Workspace {
       this.clock,
       this.ids,
     )
-    this.registry.diff = this.diffPool
     this.registry.tools.machines = new Map(Object.entries(handles))
     this.registry.sessionProcesses = (session) => this.sessionProcesses(session)
     this.registry.fillEnv = (session, names) => this.fillTreeEnv(session, names)
@@ -3785,7 +3782,6 @@ export class Workspace {
 
   private async tearDown(dropState: boolean, pause: ReadonlySet<string> | null): Promise<void> {
     this.#connections.close()
-    this.diffPool.stop()
     const executions = [...this.shellExecutions]
     for (const execution of executions) execution.cancel()
     const registrations = [...this.registrations]
@@ -3817,7 +3813,6 @@ export class Workspace {
         ownsStateStore: this.ownsStateStore,
         stateStore: this.stateStoreInternal,
         closers: [
-          () => this.diffPool.close(),
           () =>
             executionErrors.length > 0
               ? Promise.reject(

@@ -145,11 +145,6 @@
       "node": "./dist/generated/worker_wasm.js",
       "default": "./dist/generated/no_worker_wasm.js"
     },
-    "#computation-worker": {
-      "types": "./src/generated/computation_worker.d.ts",
-      "workerd": "./dist/generated/no_worker.js",
-      "default": "./dist/generated/computation_worker.js"
-    },
     "#pyodide-worker": {
       "types": "./src/generated/pyodide_worker.d.ts",
       "workerd": "./dist/generated/no_worker.js",

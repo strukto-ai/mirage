@@ -295,7 +295,7 @@ function writeWorkerLoader() {
   copyFileSync(new URL('./worker-wasm.mjs', import.meta.url), new URL('worker_wasm.js', built))
   writeFileSync(
     new URL('worker_wasm.d.ts', built),
-    "/** @internal */\nexport declare function workerWasm(role: 'wasi' | 'diff' | 'pyodide' | 'server'): Record<string, unknown>\n",
+    "/** @internal */\nexport declare function workerWasm(role: 'wasi' | 'pyodide' | 'server'): Record<string, unknown>\n",
   )
   writeFileSync(new URL('no_worker_wasm.js', built), 'export function workerWasm() { return {} }\n')
 }

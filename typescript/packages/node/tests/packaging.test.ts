@@ -1053,38 +1053,18 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
   })
 
   it('keeps worker and rs closures isolated from eager chunks and within byte budgets', () => {
-    const cases: {
-      entry: string
-      maxBytes: number
-      maxFiles: number
-      followDynamic?: boolean
-    }[] = [
-      {
-        entry: 'concurrency/worker_entry.js',
-        maxBytes: 100 * 1024,
-        maxFiles: 15,
-        followDynamic: true,
-      },
-      {
-        entry: 'concurrency/worker_entry.js',
-        maxBytes: 60 * 1024,
-        maxFiles: 1,
-        followDynamic: false,
-      },
-      { entry: 'rs/diff_worker.js', maxBytes: 80 * 1024, maxFiles: 20 },
+    const cases = [
       { entry: 'rs/stream.js', maxBytes: 80 * 1024, maxFiles: 20 },
       { entry: 'rs/shell.js', maxBytes: 100 * 1024, maxFiles: 12 },
       { entry: 'runtime/wasm/worker.js', maxBytes: 150 * 1024, maxFiles: 1 },
       { entry: 'runtime/python/pyodide/worker.js', maxBytes: 600 * 1024, maxFiles: 2 },
     ]
-    const staticRelRe = /(?:from\s*|import\s+)['"](\.[^'"]+)['"]/g
-    for (const { entry, maxBytes, maxFiles, followDynamic = true } of cases) {
+    for (const { entry, maxBytes, maxFiles } of cases) {
       const entryPath = join(CORE_NODE, entry)
       expect(existsSync(entryPath), `missing worker entry: ${entry}`).toBe(true)
       const seen = new Set<string>()
       let bytes = 0
       const stack = [entryPath]
-      const re = followDynamic ? REL_IMPORT_RE : staticRelRe
       while (stack.length > 0) {
         const cur = resolve(stack.pop() ?? '')
         if (seen.has(cur)) continue
@@ -1092,7 +1072,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         seen.add(cur)
         const text = readFileSync(cur, 'utf8')
         bytes += Buffer.byteLength(text, 'utf8')
-        for (const match of text.matchAll(re)) {
+        for (const match of text.matchAll(REL_IMPORT_RE)) {
           const next = resolve(dirname(cur), match[1] ?? '')
           if (next.endsWith('.js') || next.endsWith('.mjs')) stack.push(next)
         }
@@ -1134,11 +1114,10 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
     const asciiFiles = [
       ...listFiles(join(CORE_NODE, '_chunks')),
       ...listFiles(join(NODE_DIST, '_chunks')),
-      join(CORE_NODE, 'concurrency/worker_entry.js'),
       join(CORE_NODE, 'runtime/wasm/worker.js'),
       join(CORE_NODE, 'runtime/python/pyodide/worker.js'),
     ]
-    expect(asciiFiles.length).toBeGreaterThanOrEqual(5)
+    expect(asciiFiles.length).toBeGreaterThanOrEqual(4)
     for (const file of asciiFiles) {
       assertPureAscii(file)
     }

@@ -89,4 +89,4 @@ options; a CLI doesn't need them.
 | `ctx.shell` | `await ctx.shell(line)` runs another line in the calling session and returns its `IOResult`. Calling it after the command returns raises an error. |
 | `ctx.processes` | The session's processes, as `ps` and `jobs` see them. |
 | `ctx.ids` | The workspace's source of generated names and random values, so a seeded workspace replays them. |
-| `ctx.runtime`, `ctx.diff`, `ctx.find` | Not set for a CLI; they serve interpreter commands, `diff` and `find`. Run code through `ctx.shell` instead. |
+| `ctx.runtime`, `ctx.find` | Not set for a CLI; they serve interpreter commands and `find`. Run code through `ctx.shell` instead. |

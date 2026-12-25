@@ -33,7 +33,6 @@ from mirage.errors.fs import eisdir
 from mirage.io.spool import spooled
 from mirage.io.stream import close_quietly, ensure_stream
 from mirage.io.types import ByteSource, IOResult
-from mirage.rs.diff_types import DiffComputer
 from mirage.rs.find import FindExpr
 from mirage.runtime.types import DispatchFn, ShellFn
 from mirage.types import FileType, PathSpec
@@ -85,7 +84,6 @@ async def run_dispatch(
     stdin: ByteSource | None = None,
     argv: tuple[str, ...] = (),
     follow: FollowOperands | None = None,
-    diff: DiffComputer | None = None,
     ids: IdSource | None = None,
     find: FindExpr | None = None,
     env: dict[str, str] | None = None,
@@ -117,7 +115,6 @@ async def run_dispatch(
         argv (tuple[str, ...]): Original argument spellings for diagnostics.
         follow (FollowOperands | None): the line's operand resolution,
             which its globs' matches take too.
-        diff (DiffComputer | None): the workspace's diff service.
         ids (IdSource | None): where the command draws random values;
             None means the system source.
         find (FindExpr | None): find's parsed expression, which its
@@ -131,7 +128,6 @@ async def run_dispatch(
         cwd=PathSpec(virtual=cwd, directory=cwd, vfs_path=cwd.strip("/")),
         vfs=vfs or Files(dispatch, follow=follow, log_ops=False),
         argv=argv,
-        diff=diff,
         ids=ids if ids is not None else SystemIdSource(),
         find=find,
         env=env,

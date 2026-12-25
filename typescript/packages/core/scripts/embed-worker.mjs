@@ -11,7 +11,6 @@ import { build } from 'esbuild'
 const SOURCE_TYPES = 'declare const source: string\n\nexport default source\n'
 const workers = {
   pyodide_worker: 'runtime/python/pyodide/worker.ts',
-  computation_worker: 'concurrency/worker_entry.ts',
   wasm_worker: 'runtime/wasm/worker.ts',
 }
 const output = new URL('../src/generated/', import.meta.url)

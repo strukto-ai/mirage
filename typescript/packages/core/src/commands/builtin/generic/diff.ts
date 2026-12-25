@@ -15,8 +15,8 @@
 import { chunks } from '../../../io/cooperative.ts'
 import { MemoryExhausted, PipeClosed } from '../../../io/errors.ts'
 import { OutputStream, closeQuietly, ensureStream } from '../../../io/stream.ts'
-import { DiffPool } from '../../../rs/diff_pool.ts'
-import type { DiffComputer, DiffOptions, PairResult } from '../../../rs/diff_types.ts'
+import { comparePair } from '../../../rs/diff.ts'
+import type { DiffOptions, PairResult } from '../../../rs/diff_types.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { byteView, fromByteView, utf8Locale } from '../../../shell/bytes.ts'
 import { refused } from '../../../rs/scan.ts'
@@ -73,10 +73,7 @@ const DEC = new TextDecoder('utf-8', { fatal: false })
  * per byte, as the engine reads them. Mirrors Python's DiffFlags. */
 export interface DiffFlags {
   /** Every pair shares these options. Its own operands determine labels and headers. */
-  readonly options: Omit<
-    { [K in keyof DiffOptions]: Readonly<DiffOptions[K]> },
-    'old_label' | 'new_label' | 'old_header' | 'new_header'
-  >
+  readonly options: Omit<DiffOptions, 'old_label' | 'new_label' | 'old_header' | 'new_header'>
   readonly labels: readonly string[]
   readonly recursive: boolean
   /** -N reads a file missing on either side as empty. */
@@ -423,7 +420,6 @@ class Fatal extends Error {
 }
 
 interface Walk {
-  readonly computer: DiffComputer
   readonly signal: AbortSignal | undefined
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>
   readdir: ReaddirFn
@@ -719,15 +715,9 @@ async function diffPair(
     ? { outcome: 'equal', output: [], status: 0, stderr: [] }
     : options.brief && (await sizesDiffer(walk, [path1, path2], absent))
       ? { outcome: 'different', output: [], status: 1, stderr: [] }
-      : await walk.computer.compare(
+      : await comparePair(
           {
             ...options,
-            // The worker owns mutable arrays. Keep them private to this pair.
-            ignore_lines: [...options.ignore_lines],
-            function_lines: [...options.function_lines],
-            widths: [...options.widths],
-            line_formats: [...options.line_formats],
-            group_formats: [...options.group_formats],
             old_label: name1,
             new_label: name2,
             old_header: headers[0] ?? '',
@@ -1212,12 +1202,8 @@ async function compare(
   const trouble: Uint8Array[] = []
   let parts: readonly ByteSource[]
   let differ = false
-  const owned = ctx.diff === undefined ? new DiffPool() : undefined
-  const computer = ctx.diff ?? owned
-  if (computer === undefined) throw new Error('diff computer is missing')
   try {
     const walk: Walk = {
-      computer,
       signal: ctx.signal,
       stream,
       readdir,
@@ -1391,8 +1377,6 @@ async function compare(
         ]),
       }),
     ]
-  } finally {
-    await owned?.close()
   }
   const out = output(parts)
   if (trouble.length > 0) return [out, new IOResult({ exitCode: 2, stderr: concat(trouble) })]

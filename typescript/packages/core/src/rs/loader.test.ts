@@ -310,32 +310,25 @@ describe('the Node loader', () => {
     `)
   }
 
-  it('reuses defaults in all three source launchers', async () => {
+  it('reuses defaults in both source launchers', async () => {
     const report = await observedWorkers(`
       await import(${source('./stream.ts')})
       await import(${source('./shell.ts')})
       const { WasmExecution } = await import(${source('../runtime/wasm/execution.ts')})
       const { PyodideWorkerClient } = await import(${source('../runtime/python/pyodide/client.ts')})
-      const { Worker } = await import(${source('../concurrency/worker.ts')})
       const port = await new WasmExecution().ready()
       port.terminate()
       const client = await PyodideWorkerClient.create()
       if (client instanceof Error) throw client
       client.close()
-      const diff = new Worker()
-      try {
-        await diff.call('diffDispatch', [{ kind: 'close' }])
-      } finally {
-        await diff.close()
-      }
       report(replies)
     `)
-    expect(report).toEqual([[], [], []])
+    expect(report).toEqual([[], []])
   }, 60_000)
 
   // CI builds core before testing. A source-only run may have just the generated adapters.
   it.skipIf(!existsSync(new URL('../../dist/index.js', import.meta.url)))(
-    'runs the first guest and diff requests without reacquiring packaged defaults',
+    'runs the first guests without reacquiring packaged defaults',
     async () => {
       const entry = (path: string): string => source(`../../dist/${path}.js`)
       const report = await observedWorkers(`
@@ -352,16 +345,13 @@ describe('the Node loader', () => {
       try {
         const code = await wasi.run(['probe'], null, [], new WasiFiles(), async () => {}, async () => {})
         const python = await ws.shell('cd /data && python3 -c "print(42)"')
-        await ws.vfs.write('/data/a', 'same')
-        await ws.vfs.write('/data/b', 'same')
-        const diff = await ws.shell('diff /data/a /data/b')
-        report({ code, stdout: python.stdoutText, diff: diff.exitCode, replies })
+        report({ code, stdout: python.stdoutText, replies })
       } finally {
         await wasi.close()
         await ws.close()
       }
     `)
-      expect(report).toEqual({ code: 0, stdout: '42\n', diff: 0, replies: [[], [], []] })
+      expect(report).toEqual({ code: 0, stdout: '42\n', replies: [[], []] })
     },
     60_000,
   )

@@ -793,7 +793,6 @@ async def _run_cross_mount(
                 cmd_name, _operand_mounts(registry, cmd_name, cross_scopes)
             ),
             check_unlink=make_check_unlink(registry),
-            diff=registry.diff,
             ids=registry.ids,
             follow=follow,
             shell=None

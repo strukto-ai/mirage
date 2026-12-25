@@ -16,7 +16,6 @@ import type { Accessor } from '../accessor/base.ts'
 import { IOResult, type ByteSource, type CommandOutput } from '../io/types.ts'
 import type { EntryGate } from '../policy/types.ts'
 import type { SessionProcesses } from '../execution/process/session.ts'
-import type { DiffComputer } from '../rs/diff_types.ts'
 import type { FindExpr } from '../rs/find.ts'
 import type { CommandRuntime, ShellFn } from '../runtime/types.ts'
 import type { Limit, PathSpec } from '../types.ts'
@@ -51,7 +50,6 @@ export type WalkScopeCharge = (
  * Mirrors Python's `Context`.
  */
 export interface Context {
-  diff?: DiffComputer
   /**
    * Where the command draws generated names and random values (`mktemp`,
    * `shuf`): the workspace's source, so a seeded workspace replays them.

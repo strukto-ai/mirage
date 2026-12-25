@@ -47,7 +47,6 @@ import type { Observer } from '../../observe/observer.ts'
 import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
 import { type Decisions, MountRootPolicy, Policies } from '../../policy/index.ts'
 import type { SessionProcesses } from '../../execution/process/session.ts'
-import type { DiffComputer } from '../../rs/diff_types.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import type { StoredValues } from '../../runtime/stored.ts'
 import { CODE_MODE } from '../../runtime/constants.ts'
@@ -142,7 +141,6 @@ function owningMount(mounts: readonly MountEntry[], path: string): MountEntry | 
 }
 
 export class MountRegistry {
-  diff?: DiffComputer
   private readonly indexConfig: IndexConfig | undefined
   private readonly workspaceId: string | undefined
   // The most rows each RAM index it builds holds, from max_memory; null for

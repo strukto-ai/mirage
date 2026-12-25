@@ -33,11 +33,6 @@ class StreamRefusal(Exception):
         self.output = output
         self.status = status
 
-    def __reduce__(
-        self,
-    ) -> tuple[type["StreamRefusal"], tuple[str, bytes, int]]:
-        return type(self), (self.message, self.output, self.status)
-
 
 class SearchLimit(Exception):
     """A -P line search gave up at PCRE2's match limit.

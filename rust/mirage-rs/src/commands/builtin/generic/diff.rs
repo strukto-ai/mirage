@@ -1,28 +1,43 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
+use std::future::Future;
 use std::hash::BuildHasher;
+use std::ops::Range;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 
 use foldhash::fast::RandomState;
-use std::ops::{Index, Range};
 
 use crate::commands::builtin::generic::cmp::indexed;
 use crate::utils::regex::{Regex, STEPS, Step};
 use crate::utils::width::char_width;
 use crate::{PIECE, Stream, StreamError};
 use serde::Deserialize;
-use similar::{Algorithm, DiffOp, DiffTag, capture_diff, group_diff_ops, udiff::UnifiedHunkHeader};
+use similar::{DiffOp, DiffTag, group_diff_ops, udiff::UnifiedHunkHeader};
 
 mod merged;
+mod search;
 mod typed;
 
 use merged::Part;
+use search::{Pace, Search};
 use typed::{Mode, WIDEST, patterns, typed_bytes};
 
 const BINARY_PROBE_BYTES: usize = 4096;
 /// The lines past which a comparison pins what each side holds once and
-/// searches only between the pins; below it one search covers everything,
-/// and its tables cost about 120 bytes a line.
+/// searches only between the pins; below it one search covers everything.
 const ANCHORED_LINES: usize = 1 << 17;
+/// The bytes of a line that cost a comparison as much as one more line.
+const LINE_BYTES: usize = 32;
+/// What a comparison's tables hold for each line, in bytes.
+const LINE_TABLES: usize = 40;
+/// The most a comparison holds, its inputs and their tables: past it diff
+/// fails as it does once memory runs out.
+#[cfg(not(test))]
+const MAX_HELD: usize = crate::constants::MAX_HELD;
+#[cfg(test)]
+const MAX_HELD: usize = 16 << 20;
 /// The longest run of blanks a line's key spells out under `-E`; a longer
 /// one is its length between two tabs, which no such key holds otherwise,
 /// so a tab stop however wide costs a key a few bytes.
@@ -32,8 +47,8 @@ const FUNCTION_BYTES: usize = 40;
 /// What `-p` looks for: a line that opens with a letter, `$` or `_`.
 const C_FUNCTION: &[u8] = b"^[[:alpha:]$_]";
 /// The output one render step writes at most. A host's `drain_steps` call
-/// stops once it holds a `PIECE`, so what it hands the diff pool stays
-/// within the pool's 64 KiB chunk.
+/// stops once it holds a `PIECE`, so what it hands the host stays within
+/// 64 KiB.
 const WINDOW: usize = (64 << 10) - PIECE;
 
 #[derive(Deserialize)]
@@ -199,7 +214,7 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         }));
     }
     Ok(Box::new(Diff {
-        config,
+        config: Arc::new(config),
         checked,
         formats,
         layout: Layout::new(width),
@@ -210,6 +225,8 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         searching: None,
         pattern: 0,
         paused: false,
+        held: 0,
+        comparing: None,
         marking: None,
         inputs: [Vec::new(), Vec::new()],
         ended: [false; 2],
@@ -276,8 +293,18 @@ impl Formats {
     }
 }
 
+/// What comparing two inputs found: the inputs again, where each of their
+/// lines ends, and the changes, None for a pair that is not text.
+struct Compared {
+    inputs: [Vec<u8>; 2],
+    records: [Vec<usize>; 2],
+    ops: Option<Vec<DiffOp>>,
+}
+
+type Comparing = Pin<Box<dyn Future<Output = Compared> + Send + Sync>>;
+
 struct Diff {
-    config: Config,
+    config: Arc<Config>,
     /// Whether the typed options were read, which `metadata` then reports.
     checked: bool,
     formats: Formats,
@@ -292,6 +319,10 @@ struct Diff {
     pattern: usize,
     /// Whether the last hunk has to wait for a search to resume.
     paused: bool,
+    /// What the inputs and their tables come to, in bytes.
+    held: usize,
+    /// The comparison of the whole inputs, while it runs.
+    comparing: Option<Comparing>,
     /// The pass over the changes `-B` and `-I` set aside, while it runs.
     marking: Option<Marking>,
     inputs: [Vec<u8>; 2],
@@ -305,8 +336,7 @@ struct Diff {
     equal: bool,
 }
 
-/// One input's lines by the offsets `records` keeps: what a comparison
-/// reads, at one number a line.
+/// One input's lines by the offsets `records` keeps.
 struct Lines<'a> {
     bytes: &'a [u8],
     ends: &'a [usize],
@@ -320,17 +350,14 @@ impl<'a> Lines<'a> {
         &self.bytes[self.ends[at]..self.ends[at + 1]]
     }
     /// Each line as the options compare it.
-    fn keys(&self, config: &Config) -> Vec<Cow<'a, [u8]>> {
-        (0..self.len())
-            .map(|at| key(self.line(at), config))
-            .collect()
-    }
-}
-
-impl Index<usize> for Lines<'_> {
-    type Output = [u8];
-    fn index(&self, line: usize) -> &[u8] {
-        self.line(line)
+    async fn keys(&self, config: &Config, pace: &mut Pace) -> Vec<Cow<'a, [u8]>> {
+        let mut keys = Vec::with_capacity(self.len());
+        for at in 0..self.len() {
+            let line = self.line(at);
+            keys.push(key(line, config));
+            pace.spend(1 + line.len()).await;
+        }
+        keys
     }
 }
 
@@ -355,9 +382,10 @@ impl Numbered {
 /// Numbers the lines through one table of four bytes a slot: each slot names
 /// the first line holding a text, so a text is kept once and only as an
 /// offset.
-fn numbered<'a>(
+async fn numbered<'a>(
     old: (usize, impl Fn(usize) -> &'a [u8]),
     new: (usize, impl Fn(usize) -> &'a [u8]),
+    pace: &mut Pace,
 ) -> Numbered {
     let (old_len, total) = (old.0, old.0 + new.0);
     let text = |at: usize| {
@@ -391,6 +419,7 @@ fn numbered<'a>(
         numbers[at] = number as u32;
         let count = &mut held[number][usize::from(at >= old_len)];
         *count = (*count + 1).min(2);
+        pace.spend(1 + line.len() / LINE_BYTES).await;
     }
     held.shrink_to_fit();
     Numbered {
@@ -402,20 +431,22 @@ fn numbered<'a>(
 
 /// The longest run of lines each side holds once that stands in the same
 /// order on both, as (old, new) positions.
-fn pins(numbered: &Numbered) -> Vec<(u32, u32)> {
+async fn pins(numbered: &Numbered, pace: &mut Pace) -> Vec<(u32, u32)> {
     let (old, new) = numbered.sides();
     let mut in_new = vec![0u32; numbered.held.len()];
     for (at, number) in new.iter().enumerate() {
         if numbered.on_both_once(*number) {
             in_new[*number as usize] = at as u32;
         }
+        pace.spend(1).await;
     }
-    let pairs: Vec<(u32, u32)> = old
-        .iter()
-        .enumerate()
-        .filter(|(_, number)| numbered.on_both_once(**number))
-        .map(|(at, number)| (at as u32, in_new[*number as usize]))
-        .collect();
+    let mut pairs = Vec::new();
+    for (at, number) in old.iter().enumerate() {
+        if numbered.on_both_once(*number) {
+            pairs.push((at as u32, in_new[*number as usize]));
+        }
+        pace.spend(1).await;
+    }
     drop(in_new);
     let mut tails: Vec<u32> = Vec::new();
     let mut before = vec![u32::MAX; pairs.len()];
@@ -436,6 +467,7 @@ fn pins(numbered: &Numbered) -> Vec<(u32, u32)> {
         } else {
             tails[length] = at as u32;
         }
+        pace.spend(1).await;
     }
     let mut chain = Vec::with_capacity(tails.len());
     let mut at = tails.last().copied().unwrap_or(u32::MAX);
@@ -461,18 +493,21 @@ fn push_equal(ops: &mut Vec<DiffOp>, old_index: usize, new_index: usize, count: 
 
 /// One stretch between pins. Nothing in it can match when no line of its old
 /// side stands anywhere in the new input, so that takes no search.
-fn search_between(
+async fn search_between(
     numbered: &Numbered,
     old_range: Range<usize>,
     new_range: Range<usize>,
+    search: &mut Search,
     ops: &mut Vec<DiffOp>,
+    pace: &mut Pace,
 ) {
     let (old, new) = numbered.sides();
     let matchless = old[old_range.clone()]
         .iter()
         .all(|number| numbered.held[*number as usize][1] == 0);
+    pace.spend(old_range.len()).await;
     if !matchless {
-        for op in capture_diff(Algorithm::Myers, old, old_range, new, new_range) {
+        for op in search.changes(old, old_range, new, new_range, pace).await {
             match op {
                 DiffOp::Equal {
                     old_index,
@@ -510,23 +545,136 @@ fn search_between(
 /// keeps a line for is kept for a stretch at a time. A change cannot slide
 /// across a pin, which would take a second copy of that line, and a pinned
 /// line that changed order is reported as removed and added.
-fn anchored_ops(numbered: &Numbered) -> Vec<DiffOp> {
+async fn anchored_ops(numbered: &Numbered, search: &mut Search, pace: &mut Pace) -> Vec<DiffOp> {
     let (old, new) = numbered.sides();
-    let chain = pins(numbered);
+    let chain = pins(numbered, pace).await;
     let mut ops = Vec::new();
     let (mut at_old, mut at_new) = (0, 0);
     for pin in chain.iter().map(Some).chain([None]) {
         let (to_old, to_new) =
             pin.map_or((old.len(), new.len()), |(o, n)| (*o as usize, *n as usize));
         if at_old < to_old || at_new < to_new {
-            search_between(numbered, at_old..to_old, at_new..to_new, &mut ops);
+            let (old_range, new_range) = (at_old..to_old, at_new..to_new);
+            search_between(numbered, old_range, new_range, search, &mut ops, pace).await;
         }
         if pin.is_some() {
             push_equal(&mut ops, to_old, to_new, 1);
         }
         (at_old, at_new) = (to_old + 1, to_new + 1);
+        pace.spend(1).await;
     }
     ops
+}
+
+/// An input without the carriage return that ends a line or the input.
+async fn without_returns(input: &[u8], pace: &mut Pace) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len());
+    let mut from = 0;
+    for at in memchr::memchr_iter(b'\r', input) {
+        if input.get(at + 1).is_none_or(|next| *next == b'\n') {
+            out.extend_from_slice(&input[from..at]);
+            pace.spend(1 + (at - from) / LINE_BYTES).await;
+            from = at + 1;
+        }
+    }
+    out.extend_from_slice(&input[from..]);
+    out
+}
+
+/// Where each line of an input ends, 0 first.
+async fn line_ends(input: &[u8], pace: &mut Pace) -> Vec<usize> {
+    let mut ends = Vec::with_capacity(memchr::memchr_iter(b'\n', input).count() + 2);
+    ends.push(0);
+    for at in memchr::memchr_iter(b'\n', input) {
+        ends.push(at + 1);
+        pace.spend(1).await;
+    }
+    if ends.last() != Some(&input.len()) {
+        ends.push(input.len());
+    }
+    ends
+}
+
+/// The changes between two inputs, each line as the options compare it.
+async fn changes(
+    config: &Config,
+    inputs: &[Vec<u8>; 2],
+    records: &[Vec<usize>; 2],
+    pace: &mut Pace,
+) -> Vec<DiffOp> {
+    let [old, new] = [0, 1].map(|input| Lines {
+        bytes: &inputs[input],
+        ends: &records[input],
+    });
+    let lines = old.len() + new.len();
+    let normalize = config.ignore_case
+        || config.ignore_all_space
+        || config.ignore_space_change
+        || config.ignore_tab_expansion
+        || config.ignore_trailing_space
+        || config.mode == Mode::Ed;
+    let numbers = if normalize {
+        let old_keys = old.keys(config, pace).await;
+        let new_keys = new.keys(config, pace).await;
+        numbered(
+            (old_keys.len(), |at| old_keys[at].as_ref()),
+            (new_keys.len(), |at| new_keys[at].as_ref()),
+            pace,
+        )
+        .await
+    } else {
+        numbered(
+            (old.len(), |at| old.line(at)),
+            (new.len(), |at| new.line(at)),
+            pace,
+        )
+        .await
+    };
+    let mut search = Search::new(numbers.held.len());
+    if !config.minimal && lines >= ANCHORED_LINES {
+        return anchored_ops(&numbers, &mut search, pace).await;
+    }
+    let (old, new) = numbers.sides();
+    search
+        .changes(old, 0..old.len(), new, 0..new.len(), pace)
+        .await
+}
+
+/// Compare two whole inputs, handing the host its turn between slices of
+/// the work.
+async fn compare(config: Arc<Config>, mut inputs: [Vec<u8>; 2]) -> Compared {
+    let mut pace = Pace::default();
+    if config.strip_trailing_cr {
+        for input in &mut inputs {
+            *input = without_returns(input, &mut pace).await;
+        }
+    }
+    let binary = !config.text
+        && inputs
+            .iter()
+            .any(|bytes| bytes[..bytes.len().min(BINARY_PROBE_BYTES)].contains(&0));
+    if binary {
+        return Compared {
+            inputs,
+            records: Default::default(),
+            ops: None,
+        };
+    }
+    let records = [
+        line_ends(&inputs[0], &mut pace).await,
+        line_ends(&inputs[1], &mut pace).await,
+    ];
+    let ops = changes(&config, &inputs, &records, &mut pace).await;
+    Compared {
+        inputs,
+        records,
+        ops: Some(ops),
+    }
+}
+
+/// The refusal of a comparison that would hold too much.
+fn out_of_memory() -> StreamError {
+    StreamError::refusal(b"memory exhausted", 2)
 }
 
 /// How far `-B` and `-I` have read through a comparison's changes.
@@ -890,28 +1038,12 @@ impl Diff {
         Step::Done(Some(text[..kept].to_vec()))
     }
 
-    fn compute(&mut self) {
-        if self.config.strip_trailing_cr {
-            for input in &mut self.inputs {
-                let mut out = Vec::with_capacity(input.len());
-                let mut at = 0;
-                while at < input.len() {
-                    let byte = input[at];
-                    let ends = input.get(at + 1).is_none_or(|next| *next == b'\n');
-                    if !(byte == b'\r' && ends) {
-                        out.push(byte);
-                    }
-                    at += 1;
-                }
-                *input = out;
-            }
-        }
-        if !self.config.text
-            && self
-                .inputs
-                .iter()
-                .any(|bytes| bytes[..bytes.len().min(BINARY_PROBE_BYTES)].contains(&0))
-        {
+    /// Go on from what the comparison found: a pair that is not text is
+    /// named, the changes of any other are marked or settled.
+    fn compared(&mut self, found: Compared) {
+        self.inputs = found.inputs;
+        self.records = found.records;
+        let Some(ops) = found.ops else {
             self.equal = self.inputs[0] == self.inputs[1];
             self.status = if self.equal { 0 } else { 1 };
             if !self.equal && !self.config.brief {
@@ -925,72 +1057,8 @@ impl Diff {
             }
             self.release_inputs();
             return;
-        }
-        for (input, ends) in self.inputs.iter().zip(&mut self.records) {
-            ends.reserve_exact(memchr::memchr_iter(b'\n', input).count() + 2);
-            ends.push(0);
-            ends.extend(memchr::memchr_iter(b'\n', input).map(|at| at + 1));
-            if ends.last() != Some(&input.len()) {
-                ends.push(input.len());
-            }
-        }
-        let old = Lines {
-            bytes: &self.inputs[0],
-            ends: &self.records[0],
         };
-        let new = Lines {
-            bytes: &self.inputs[1],
-            ends: &self.records[1],
-        };
-        let normalize = self.config.ignore_case
-            || self.config.ignore_all_space
-            || self.config.ignore_space_change
-            || self.config.ignore_tab_expansion
-            || self.config.ignore_trailing_space
-            || self.config.mode == Mode::Ed;
-        let filters = self.config.ignore_blank_lines || !self.config.ignore_lines.is_empty();
-        let anchored = !self.config.minimal
-            && (ANCHORED_LINES..u32::MAX as usize).contains(&(old.len() + new.len()));
-        let ops = if old.len() + new.len() >= u32::MAX as usize {
-            if normalize {
-                let (old_keys, new_keys) = (old.keys(&self.config), new.keys(&self.config));
-                capture_diff(
-                    Algorithm::Myers,
-                    &old_keys,
-                    0..old_keys.len(),
-                    &new_keys,
-                    0..new_keys.len(),
-                )
-            } else {
-                capture_diff(Algorithm::Myers, &old, 0..old.len(), &new, 0..new.len())
-            }
-        } else {
-            let numbers = if normalize {
-                let (old_keys, new_keys) = (old.keys(&self.config), new.keys(&self.config));
-                numbered(
-                    (old_keys.len(), |at| old_keys[at].as_ref()),
-                    (new_keys.len(), |at| new_keys[at].as_ref()),
-                )
-            } else {
-                numbered(
-                    (old.len(), |at| old.line(at)),
-                    (new.len(), |at| new.line(at)),
-                )
-            };
-            if anchored {
-                anchored_ops(&numbers)
-            } else {
-                let (old_numbers, new_numbers) = numbers.sides();
-                capture_diff(
-                    Algorithm::Myers,
-                    old_numbers,
-                    0..old_numbers.len(),
-                    new_numbers,
-                    0..new_numbers.len(),
-                )
-            }
-        };
-        if filters {
+        if self.config.ignore_blank_lines || !self.config.ignore_lines.is_empty() {
             self.marking = Some(Marking {
                 marked: Vec::with_capacity(ops.len()),
                 ops,
@@ -1669,6 +1737,11 @@ impl Stream for Diff {
         _: &mut Vec<u8>,
     ) -> Result<(), StreamError> {
         indexed(&self.ended, index)?;
+        let lines = memchr::memchr_iter(b'\n', input).count();
+        self.held += input.len() + lines * LINE_TABLES;
+        if self.held > MAX_HELD {
+            return Err(out_of_memory());
+        }
         let bytes = &mut self.inputs[index];
         let wanted = bytes.len() + input.len();
         if wanted > bytes.capacity() {
@@ -1681,7 +1754,8 @@ impl Stream for Diff {
         indexed(&self.ended, index)?;
         self.ended[index] = true;
         if self.ended == [true, true] {
-            self.compute();
+            let inputs = std::mem::take(&mut self.inputs);
+            self.comparing = Some(Box::pin(compare(self.config.clone(), inputs)));
         }
         Ok(())
     }
@@ -1689,12 +1763,21 @@ impl Stream for Diff {
         (0..2).find(|index| !self.ended[*index])
     }
     fn busy(&self) -> bool {
-        self.marking.is_some()
+        self.comparing.is_some()
+            || self.marking.is_some()
             || !self.pieces.is_empty()
             || !self.ops.is_empty()
             || !self.groups.is_empty()
     }
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        if let Some(comparing) = &mut self.comparing {
+            let mut context = Context::from_waker(Waker::noop());
+            let Poll::Ready(found) = comparing.as_mut().poll(&mut context) else {
+                return Ok(());
+            };
+            self.comparing = None;
+            self.compared(found);
+        }
         self.mark();
         if self.marking.is_none() {
             self.render(out);
@@ -1868,6 +1951,9 @@ impl Stream for Brief {
             self.at[index] = 0;
             held.extend_from_slice(input);
             self.settle();
+            if self.held[0].len() + self.held[1].len() > MAX_HELD {
+                return Err(out_of_memory());
+            }
         }
         Ok(())
     }
@@ -2940,6 +3026,29 @@ mod brief_tests {
     }
 
     #[test]
+    fn a_comparison_past_the_most_it_holds_runs_out_of_memory() {
+        let refusal = |options: &str, input: &[u8]| {
+            let mut stream = crate::open("diff", options.as_bytes()).unwrap();
+            let mut fed = 0;
+            loop {
+                match stream.feed_input(0, input, &mut Vec::new()) {
+                    Ok(()) => fed += input.len(),
+                    Err(err) => return (fed, err.message, err.status),
+                }
+            }
+        };
+        let said = || ("memory exhausted".to_owned(), 2);
+        let (fed, message, status) = refusal("{}", &[b'a'; 1 << 20]);
+        assert_eq!((fed, (message, status)), (super::MAX_HELD, said()));
+        let (fed, message, status) = refusal("{}", &b"a\n".repeat(1 << 10));
+        assert_eq!((message, status), said());
+        assert!(fed < super::MAX_HELD / 10, "short lines cost their tables");
+        let brief = r#"{"brief": true, "ignore_case": true}"#;
+        let (fed, message, status) = refusal(brief, &[b'a'; 1 << 20]);
+        assert_eq!((fed, (message, status)), (super::MAX_HELD, said()));
+    }
+
+    #[test]
     fn a_whole_diff_reads_one_input_then_the_other() {
         let mut stream = crate::open("diff", b"{}").unwrap();
         let mut out = Vec::new();
@@ -2949,19 +3058,39 @@ mod brief_tests {
         assert_eq!(stream.wants(), Some(1));
         stream.end_input(1, &mut out).unwrap();
         assert_eq!(stream.wants(), None);
+        assert!(stream.busy(), "the comparison waits for the host's turns");
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
         assert_eq!(stream.status(), 1);
+        assert_eq!(out, b"1d0\n< a\n");
     }
 }
 
 #[cfg(test)]
 mod anchored_tests {
+    use similar::{Algorithm, capture_diff};
+
     use super::*;
 
     fn anchored(old: &[Vec<u8>], new: &[Vec<u8>]) -> Vec<DiffOp> {
-        anchored_ops(&numbered(
-            (old.len(), |at| old[at].as_slice()),
-            (new.len(), |at| new[at].as_slice()),
-        ))
+        let mut pace = Pace::default();
+        let mut ops = std::pin::pin!(async {
+            let numbers = numbered(
+                (old.len(), |at| old[at].as_slice()),
+                (new.len(), |at| new[at].as_slice()),
+                &mut pace,
+            )
+            .await;
+            let mut search = Search::new(numbers.held.len());
+            anchored_ops(&numbers, &mut search, &mut pace).await
+        });
+        loop {
+            let mut context = Context::from_waker(Waker::noop());
+            if let Poll::Ready(ops) = ops.as_mut().poll(&mut context) {
+                return ops;
+            }
+        }
     }
 
     fn lines(numbers: impl IntoIterator<Item = usize>) -> Vec<Vec<u8>> {

@@ -1,4 +1,3 @@
-import type { DiffComputer } from '../../../../rs/diff_types.ts'
 import type { IdSource } from '../../../../utils/ids.ts'
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -105,7 +104,6 @@ export async function handleCrossMount(
   // The line's operand resolution, which a walk through the dispatcher's
   // globs take.
   follow?: FollowOperands,
-  diff?: DiffComputer,
   ids?: IdSource,
   signal?: AbortSignal,
   // Runs a nested line in the session, for the RELAY generic that runs
@@ -184,7 +182,6 @@ export async function handleCrossMount(
           cwd,
           argv,
           checkUnlink,
-          diff,
           ids,
           signal,
           shell,

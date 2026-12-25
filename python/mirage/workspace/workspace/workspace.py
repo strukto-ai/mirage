@@ -163,7 +163,6 @@ from mirage.policy.types import (
     PolicyCaller,
     policy_caller,
 )
-from mirage.rs.diff_pool import DiffPool
 from mirage.runtime.base import Runtime
 from mirage.runtime.binding import (
     RuntimeContext,
@@ -545,8 +544,6 @@ class Workspace:
             self._clock,
             self._ids,
         )
-        self._diff_pool = DiffPool()
-        self._registry.diff = self._diff_pool
         self._registry.session_processes = self._session_processes
         self._registry.fill_env = self._fill_tree_env
         self._apply_limits(
@@ -2680,7 +2677,6 @@ class Workspace:
         self._closing = True
         self._connections.close()
         self._tools_changed()
-        self._diff_pool.stop()
         executions = list(self._shell_executions)
         for execution in executions:
             execution.cancel()
@@ -2780,7 +2776,6 @@ class Workspace:
             owns_state_store=self._owns_state_store,
             state_store=self._state_store,
             closers=[
-                self._diff_pool.close,
                 self._script_policy.close,
                 self._runtimes.close,
                 # A delete removes the machines Mirage started; a close or

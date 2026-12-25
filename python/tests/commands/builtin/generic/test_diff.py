@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 from collections.abc import AsyncIterator
-from types import SimpleNamespace
 
 import pytest
 
+from mirage.commands.builtin.generic import diff as diff_mod
 from mirage.commands.builtin.generic.diff import (
     DiffFlags,
     diff,
@@ -30,7 +30,6 @@ from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.stream import OutputStream
 from mirage.io.types import IOResult, materialize
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
-from mirage.rs.diff_pool import DiffPool
 from mirage.rs.diff_types import DiffOptions, PairResult
 from mirage.types import FileStat, FileType, Limit, MountMode, PathSpec
 from mirage.utils.timezone import resolve_tz
@@ -204,33 +203,27 @@ async def test_a_read_failing_mid_stream_is_trouble_and_closes_its_input():
         finally:
             closed.append(path.virtual)
 
-    pool = DiffPool()
-    try:
-        failed = [_operand("a", "/d/a"), _operand("b", "/d/b")]
-        out, io = await diff(
-            failed,
-            stream=read,
-            readdir_fn=_readdir,
-            stat_fn=_stat,
-            flags=DiffFlags(),
-            computer=pool,
-        )
-        assert (out, io.exit_code) == (None, 2)
-        assert await materialize(io.stderr) == b"diff: a: Permission denied\n"
-        assert closed == ["/d/a"]
-        same = [_operand("b", "/d/b"), _operand("c", "/d/c")]
-        out, io = await diff(
-            same,
-            stream=read,
-            readdir_fn=_readdir,
-            stat_fn=_stat,
-            flags=DiffFlags(),
-            computer=pool,
-        )
-        assert io.exit_code == 0
-        assert closed == ["/d/a", "/d/b", "/d/c"]
-    finally:
-        await pool.close()
+    failed = [_operand("a", "/d/a"), _operand("b", "/d/b")]
+    out, io = await diff(
+        failed,
+        stream=read,
+        readdir_fn=_readdir,
+        stat_fn=_stat,
+        flags=DiffFlags(),
+    )
+    assert (out, io.exit_code) == (None, 2)
+    assert await materialize(io.stderr) == b"diff: a: Permission denied\n"
+    assert closed == ["/d/a"]
+    same = [_operand("b", "/d/b"), _operand("c", "/d/c")]
+    out, io = await diff(
+        same,
+        stream=read,
+        readdir_fn=_readdir,
+        stat_fn=_stat,
+        flags=DiffFlags(),
+    )
+    assert io.exit_code == 0
+    assert closed == ["/d/a", "/d/b", "/d/c"]
 
 
 def test_switch_words_keep_the_option_words_as_typed():
@@ -646,7 +639,9 @@ async def test_exclusions_and_comparisons_share_one_stdin_cursor():
 
 
 @pytest.mark.asyncio
-async def test_a_from_file_comparison_that_fails_closes_the_ones_before():
+async def test_a_from_file_comparison_that_fails_closes_the_ones_before(
+    monkeypatch,
+):
     closed: list[bool] = []
     calls: list[bool] = []
 
@@ -660,6 +655,7 @@ async def test_a_from_file_comparison_that_fails_closes_the_ones_before():
         kept = OutputStream(_one_empty_chunk(), close)
         return PairResult("different", (kept,), 1, ())
 
+    monkeypatch.setattr(diff_mod, "compare_pair", compare)
     with pytest.raises(ValueError):
         await diff(
             [_operand("y", "/d/y"), _operand("z", "/d/z")],
@@ -667,13 +663,14 @@ async def test_a_from_file_comparison_that_fails_closes_the_ones_before():
             readdir_fn=_readdir,
             stat_fn=_file_stat,
             flags=DiffFlags(from_file=_operand("x", "/d/x")),
-            computer=SimpleNamespace(compare=compare),
         )
     assert closed == [True]
 
 
 @pytest.mark.asyncio
-async def test_a_walk_that_fails_closes_the_output_it_kept():
+async def test_a_walk_that_fails_closes_the_output_it_kept(
+    monkeypatch,
+):
     closed: list[bool] = []
     calls: list[bool] = []
 
@@ -698,13 +695,13 @@ async def test_a_walk_that_fails_closes_the_output_it_kept():
         )
         return FileStat(name=path.virtual, type=kind)
 
+    monkeypatch.setattr(diff_mod, "compare_pair", compare)
     out, io = await diff(
         [_operand("a", "/d/a"), _operand("b", "/d/b")],
         stream=_readdir,
         readdir_fn=readdir,
         stat_fn=stat,
         flags=DiffFlags(recursive=True),
-        computer=SimpleNamespace(compare=compare),
     )
     assert (out, io.exit_code) == (None, 2)
     assert closed == [True]

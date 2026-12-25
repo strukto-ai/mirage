@@ -24,13 +24,11 @@ const srcDir = join(pkgRoot, 'src')
 const nodeSrcDir = resolve(pkgRoot, '..', 'node', 'src')
 
 // Narrow leaf entries and shared main/worker RS modules stay as plain tsc files
-// so CLI spawns, `shell/parse`, `rs/diff_worker`, and lazy `worker_entry`
-// imports never pull the eager core chunk.
+// so CLI spawns, `shell/parse`, and worker imports never pull the eager core
+// chunk.
 export const CORE_NARROW_ENTRIES = [
-  'concurrency/computations.ts',
   'concurrency/limiter.ts',
   'resources/constants.ts',
-  'rs/diff_worker.ts',
   'rs/shell.ts',
   'rs/stream.ts',
   'runtime/js/quickjs/runtime.ts',
@@ -74,11 +72,7 @@ export const CORE_STRATA = [
 ]
 
 // Pure worker-thread entry files (no main-thread importer) built standalone.
-const WORKER_ENTRIES = [
-  'concurrency/worker_entry.ts',
-  'runtime/wasm/worker.ts',
-  'runtime/python/pyodide/worker.ts',
-]
+const WORKER_ENTRIES = ['runtime/wasm/worker.ts', 'runtime/python/pyodide/worker.ts']
 
 // Walk ../node/src so core's Node eager chunk covers the pure core modules
 // @struktoai/mirage-node imports on startup (opt-in side-effect entries are

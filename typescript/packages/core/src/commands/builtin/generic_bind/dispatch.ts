@@ -1,4 +1,3 @@
-import type { DiffComputer } from '../../../rs/diff_types.ts'
 import type { IdSource } from '../../../utils/ids.ts'
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -76,7 +75,6 @@ export async function runDispatch(
   signal?: AbortSignal,
   argv: readonly string[] = [],
   follow?: FollowOperands,
-  diff?: DiffComputer,
   ids?: IdSource,
   find?: FindExpr,
   env?: Record<string, string>,
@@ -91,7 +89,6 @@ export async function runDispatch(
         vfs ?? new Files(dispatch, null, null, { follow: follow ?? null, logOps: false })
       ).servedBy(null),
       argv,
-      ...(diff === undefined ? {} : { diff }),
       ...(ids === undefined ? {} : { ids }),
       ...(find === undefined ? {} : { find }),
       ...(signal === undefined ? {} : { signal }),

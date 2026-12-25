@@ -342,7 +342,6 @@ export async function runOnMount(
         signal,
         [],
         ctx.follow,
-        registry.diff,
         registry.ids,
         undefined,
         opts.env === undefined ? envSnapshot(session) : ownRecord(opts.env),
@@ -370,7 +369,6 @@ export async function runOnMount(
       flagKwargs,
       {
         admission: ctx.admission,
-        ...(registry.diff === undefined ? {} : { diff: registry.diff }),
         ids: registry.ids,
         stdin: opts.stdin ?? null,
         cwd: PathSpec.fromStrPath(session.cwd),
