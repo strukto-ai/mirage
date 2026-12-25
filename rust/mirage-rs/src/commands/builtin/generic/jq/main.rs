@@ -846,6 +846,7 @@ impl Main {
                         .push_back(Message::Debug(Box::new(Formatting::begin(
                             &self.debug,
                             text,
+                            false,
                         ))));
                 }
                 STDERR => self.messages.push_back(Message::Text(payload.to_vec())),
@@ -1722,6 +1723,12 @@ mod tests {
                 "{program}"
             );
         }
+        // jq prints nan as null but counts it as a number, however it prints.
+        for ascii_output in [false, true] {
+            let options = serde_json::json!({ "exit_status": true, "ascii_output": ascii_output });
+            let ran = run(".", &[Source::Bytes(b"nan")], options);
+            assert_eq!((ran.out.as_str(), ran.status), ("null\n", 0));
+        }
         assert_eq!(run("empty", &[Source::Bytes(b"1")], none()).status, 0);
         assert_eq!(run("error", &[Source::Bytes(b"\"x\" 1")], none()).status, 5);
     }
@@ -2126,6 +2133,14 @@ mod tests {
         for (out, _) in calls("[range(100000)] | length", heavy.as_bytes()) {
             assert!(out.lines().count() <= crate::STEPS, "{out}");
         }
+    }
+
+    #[test]
+    fn freeing_a_large_value_takes_many_host_calls() {
+        let made = calls("[range(400000)] as $large | 1", b"1\n");
+        let printed = made.iter().position(|(out, _)| !out.is_empty()).unwrap();
+        let freeing = made.len() - printed;
+        assert!(freeing >= 5, "{freeing} calls free 400,000 numbers");
     }
 
     #[test]

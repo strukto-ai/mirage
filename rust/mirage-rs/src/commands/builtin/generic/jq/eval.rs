@@ -150,7 +150,8 @@ struct InputReply {
 }
 
 enum PrintKind {
-    Output,
+    /// Whether the output is null or false.
+    Output(bool),
     /// Whether the error is a string, and whether the program raised it
     /// with `error` itself.
     Error(bool, bool),
@@ -165,9 +166,10 @@ struct Printing {
 
 impl Printing {
     fn output(value: Value) -> Self {
+        let falsy = !value.truthy();
         Self {
             dumping: Dumping::begin(value),
-            kind: PrintKind::Output,
+            kind: PrintKind::Output(falsy),
         }
     }
 
@@ -225,8 +227,8 @@ pub(super) struct Formatting {
 }
 
 impl Formatting {
-    pub(super) fn begin(options: &format::Config, text: String) -> Self {
-        let printed = vec![u8::from(text == "null" || text == "false")];
+    pub(super) fn begin(options: &format::Config, text: String, falsy: bool) -> Self {
+        let printed = vec![u8::from(falsy)];
         Self {
             formatter: Formatter::printing(options.clone(), text),
             printed,
@@ -236,10 +238,9 @@ impl Formatting {
     }
 
     /// Print `text` next, in the place of the output this printed whole.
-    fn restart(&mut self, options: &format::Config, text: String) {
+    fn restart(&mut self, options: &format::Config, text: String, falsy: bool) {
         self.printed.clear();
-        self.printed
-            .push(u8::from(text == "null" || text == "false"));
+        self.printed.push(u8::from(falsy));
         self.formatter = Formatter::printing(options.clone(), text);
         self.finished = false;
         self.refused = None;
@@ -710,10 +711,10 @@ impl Eval {
         self.worked
     }
 
-    /// Whether its last `drain` ran all the steps it may, rather than stop
-    /// at an output or at the end of the run.
+    /// Whether its last `drain` did all it may, in steps or in values freed,
+    /// rather than stop at an output or at the end of the run.
     pub(super) fn ran_out(&self) -> bool {
-        self.worked as u64 >= self.steps
+        self.worked as u64 >= self.steps || matches!(self.state, State::Retiring(_))
     }
 
     /// Read, run, print or retire while `budget` lasts.
@@ -826,15 +827,15 @@ impl Eval {
                         let printing = self.printing.take().expect("the completed output renderer");
                         vm.retire_output(printing.dumping);
                         match printing.kind {
-                            PrintKind::Output => match &self.print {
+                            PrintKind::Output(falsy) => match &self.print {
                                 None => frame(OUTPUT, text.as_bytes(), out),
                                 Some(options) => {
                                     self.formatting = Some(match self.printed.take() {
                                         Some(mut formatting) => {
-                                            formatting.restart(options, text);
+                                            formatting.restart(options, text, falsy);
                                             formatting
                                         }
-                                        None => Box::new(Formatting::begin(options, text)),
+                                        None => Box::new(Formatting::begin(options, text, falsy)),
                                     });
                                     continue;
                                 }
