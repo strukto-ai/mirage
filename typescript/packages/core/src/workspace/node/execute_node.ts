@@ -727,15 +727,8 @@ export async function executeNode(
         callStack,
         ownDiagnostics,
       )
-    return endShell(
-      executeFn,
-      session,
-      stdin,
-      callStack,
-      () =>
-        deps.sink === undefined
-          ? run()
-          : forkedStatement(run, session, deps.dispatch, deps.sink),
+    return endShell(executeFn, session, stdin, callStack, () =>
+      deps.sink === undefined ? run() : forkedStatement(run, session, deps.dispatch, deps.sink),
     )
   }
   const lineHandle =
