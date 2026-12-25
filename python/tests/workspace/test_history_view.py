@@ -108,6 +108,15 @@ def test_grep_and_tail_bash_history():
     assert "pwd" in _stdout(tail_io)
 
 
+def test_tree_draws_the_history_as_a_file():
+    line = (
+        "tree -ap -L 1 / | grep hist; tree -aF -L 1 / | grep hist;"
+        " tree -ad -L 1 / | grep -c hist; tree -pD -L 1 / | grep -c hist"
+    )
+    drawn = "|-- [-rw-r--r--]  .bash_history\n|-- .bash_history\n0\n0\n"
+    assert _stdout(_exec(_ws(), line)) == drawn
+
+
 @pytest.mark.asyncio
 async def test_a_followed_history_streams_each_new_command():
     # The history registration hands tail_generic a stat, so -f polls

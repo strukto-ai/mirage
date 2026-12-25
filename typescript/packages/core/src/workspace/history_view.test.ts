@@ -117,6 +117,15 @@ describe('history view + builtin', () => {
     await ws.close()
   })
 
+  it('tree draws the history as a file', async () => {
+    const line =
+      'tree -ap -L 1 / | grep hist; tree -aF -L 1 / | grep hist;' +
+      ' tree -ad -L 1 / | grep -c hist; tree -pD -L 1 / | grep -c hist'
+    expect(out(await makeWs().shell(line))).toBe(
+      '|-- [-rw-r--r--]  .bash_history\n|-- .bash_history\n0\n0\n',
+    )
+  })
+
   it('history -c clears only the calling session; file unchanged for others', async () => {
     const ws = makeWs()
     ws.createSession('s2')

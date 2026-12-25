@@ -172,10 +172,12 @@ async def _not_crossed(path: PathSpec, limit: int | None = None) -> list[str]:
 async def _mount_row(
     flags: TreeFlags, cross_stat: StatFn | None, spec: PathSpec
 ) -> FileStat:
-    """A mount root's row. The mount table already says it is a directory,
-    and the backend serving it may not stat its own root (an empty mount,
-    or a prefix store with no marker object), so only -p and -D, which
-    print from the row, ask for the real one.
+    """A mount root's row. The mount is asked for its own, which may cost
+    it a request, where the line prints or sorts by what the row holds,
+    and for a hidden name the line shows: ``/.bash_history``, which every
+    workspace mounts, is one file. Elsewhere it is drawn as a directory,
+    as is one whose backend does not stat its own root (an empty mount, or
+    a prefix store with no marker object).
 
     Args:
         flags (TreeFlags): the options.
@@ -184,14 +186,21 @@ async def _mount_row(
     """
     name = posixpath.basename(spec.virtual.rstrip("/"))
     row = FileStat(name=name, type=FileType.DIRECTORY)
-    if cross_stat is None or not (flags.perms or flags.dates):
+    asks = name.startswith(".") or (
+        flags.perms
+        or flags.dates
+        or flags.owner
+        or flags.group
+        or flags.sort in ("mtime", "ctime")
+    )
+    if cross_stat is None or not (asks and opens_name(flags, name)):
         return row
     try:
         found = await cross_stat(spec)
     except WALK_ERRORS as exc:
         logger.debug("tree: no row for mount %s: %s", spec.virtual, exc)
         return row
-    return replace(found, name=name, type=FileType.DIRECTORY)
+    return replace(found, name=name)
 
 
 def _child_mounts(mounts: MountView | None, directory: str) -> list[str]:
