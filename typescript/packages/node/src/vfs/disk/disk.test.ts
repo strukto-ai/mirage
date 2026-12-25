@@ -627,6 +627,33 @@ describe('DiskVFS — cp -r past a folder it may not open', () => {
   })
 })
 
+describe('DiskVFS — grep of a folder it may not open', () => {
+  // Outputs from GNU grep 3.11 (debian:stable-slim), not run as root.
+  it.skipIf(process.getuid?.() === 0).each([
+    ['grep -c foo shut a', 'a:1\n', 'grep: shut: Permission denied\n'],
+    ['grep -cs foo shut a', 'a:1\n', ''],
+    ['grep -L foo shut', '', 'grep: shut: Permission denied\n'],
+    ['grep -c -d skip foo shut a', 'a:1\n', 'grep: shut: Permission denied\n'],
+    ['grep foo shut/', '', 'grep: shut/: Permission denied\n'],
+    ['grep -c foo mine a', 'mine:0\na:1\n', 'grep: mine: Is a directory\n'],
+  ])('%s', async (line, stdout, stderr) => {
+    await writeFile(join(root, 'a'), 'foo\n')
+    await mkdir(join(root, 'shut'))
+    await mkdir(join(root, 'mine'))
+    await chmod(join(root, 'shut'), 0)
+    await chmod(join(root, 'mine'), 0o700)
+    const ws = new Workspace({ '/w': [res, MountMode.READ] as const })
+    try {
+      await ws.shell('cd /w')
+      const ran = await ws.shell(line)
+      expect([ran.stdoutText, ran.stderrText, ran.exitCode]).toEqual([stdout, stderr, 2])
+    } finally {
+      await chmod(join(root, 'shut'), 0o755)
+      await ws.close()
+    }
+  })
+})
+
 describe('DiskVFS capacity', () => {
   it.skipIf(process.getuid?.() === 0).each([false, true])(
     'reserves actual source bytes when copying from an unlisted folder (%s)',

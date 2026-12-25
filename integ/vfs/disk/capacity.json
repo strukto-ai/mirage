@@ -30,8 +30,19 @@
       }
     },
     {
-      "id": "cp_no_clobber_refuses_inaccessible_destination",
+      "id": "grep_counts_no_folder_it_may_not_open",
       "seq": 4,
+      "targets": ["disk-capacity-permissions"],
+      "command": "grep -c 1 /data/locked /data/plain; echo $?; grep -L 1 /data/locked; echo $?; grep -cs -d skip 1 /data/locked /data/plain; echo $?; grep 1 /data/locked/; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/plain:1\n2\n2\n/data/plain:1\n2\n2\n",
+        "stderr": "grep: /data/locked: Permission denied\ngrep: /data/locked: Permission denied\ngrep: /data/locked/: Permission denied\n"
+      }
+    },
+    {
+      "id": "cp_no_clobber_refuses_inaccessible_destination",
+      "seq": 5,
       "targets": ["disk-capacity-permissions"],
       "command": "cp -n /data/plain /data/locked/hidden; echo $?; chmod 755 /data/locked; wc -c < /data/locked/hidden; chmod 000 /data/locked",
       "expect": {
@@ -42,7 +53,7 @@
     },
     {
       "id": "disk_capacity_chmod_recounts_before_deletion",
-      "seq": 5,
+      "seq": 6,
       "targets": ["disk-capacity-permissions"],
       "command": "chmod 755 /data/locked; rm /data/locked/hidden; df -B1 /data | awk 'NR == 2 { print $3 }'; printf xx > /data/new; echo $?",
       "expect": {
