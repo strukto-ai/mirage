@@ -320,8 +320,8 @@ function staysShell(node: TSNodeLike, session: SessionState): boolean {
   if (node.type !== NT.SUBSHELL) return !forks(node, session)
   let last = node
   while (last.type === NT.SUBSHELL || last.type === NT.LIST) {
-    const inner = last.namedChildren.at(-1)
-    if (inner === undefined) break
+    const inner = last.namedChildren.filter((c) => c.type !== NT.COMMENT).at(-1)
+    if (inner === undefined) return true
     last = inner
   }
   return staysShell(last, session)

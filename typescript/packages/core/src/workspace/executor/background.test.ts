@@ -1102,6 +1102,12 @@ describe('a job writes and holds the streams it was given', () => {
       0,
     ],
     [
+      "{ { ( :; bash -c 'until [ -e go ]; do sleep .01; done' # tail\n) & } > /dev/null; } | cat; echo closed; touch go",
+      'closed\n',
+      '',
+      0,
+    ],
+    [
       "{ { ( :; bash -c 'until [ -e go ]; do sleep .01; done' ) & } > /dev/null; } | cat; echo closed; touch go",
       'closed\n',
       '',

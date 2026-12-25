@@ -400,8 +400,11 @@ def stays_shell(node: TSNodeLike, session: SessionState) -> bool:
     if node.type != NT.SUBSHELL:
         return not forks(node, session)
     last = node
-    while last.type in (NT.SUBSHELL, NT.LIST) and last.named_children:
-        last = last.named_children[-1]
+    while last.type in (NT.SUBSHELL, NT.LIST):
+        commands = [c for c in last.named_children if c.type != NT.COMMENT]
+        if not commands:
+            return True
+        last = commands[-1]
     return stays_shell(last, session)
 
 
