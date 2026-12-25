@@ -20,10 +20,10 @@ import type { Limit } from '../../types.ts'
 import {
   REACHING,
   followed,
-  judged,
   portOf,
   redirectOf,
   replaceFetch,
+  settle,
   targetOf,
   watchNetwork,
 } from './network.ts'
@@ -77,8 +77,8 @@ function heard(): boolean {
  * The page's side of the gateway: each request a listening workspace's line
  * makes clears the network rule, then asks every live workspace's preNetwork
  * once, by host name, since a page resolves no address and cannot tell one
- * task's binding from another's, and `dial` sends it where they were asked
- * about, judged no second time. Its body is counted and cut past the
+ * task's binding from another's, and it goes where they were asked about.
+ * Its body is counted and cut past the
  * tightest Limit, and an upload past it, or of a size the page cannot know,
  * is refused before it is sent. A redirect asks again for where it goes; a
  * page cannot see that, so there one is refused. postNetwork hears how each
@@ -87,14 +87,14 @@ function heard(): boolean {
  */
 async function through(
   owners: ReadonlyMap<Policies, Egress>,
-  dial: typeof fetch,
+  send: typeof fetch,
   asking: RequestInfo | URL,
   init: RequestInit | undefined,
   follows: boolean,
 ): Promise<Response> {
-  const input = judged(asking)
+  const input = settle(asking)
   const target = targetOf(input)
-  if (!REACHING.has(target.protocol)) return dial(input, init)
+  if (!REACHING.has(target.protocol)) return send(input, init)
   const host = target.hostname
   const port = portOf(target)
   const started = Date.now()
@@ -161,7 +161,7 @@ async function through(
   const signal = asked == null ? stop.signal : AbortSignal.any([asked, stop.signal])
   let response: Response
   try {
-    response = await dial(input, { ...init, signal })
+    response = await send(input, { ...init, signal })
   } catch (err) {
     if (timer !== null) clearTimeout(timer)
     await ended(stop.signal.aborted ? 'limit' : 'error', sent ?? 0, 0)
@@ -241,13 +241,13 @@ async function through(
 export function watch(): void {
   if (watching) return
   watching = true
-  const dial = watchNetwork()
+  watchNetwork()
   const send = globalThis.fetch.bind(globalThis)
   const relayed: typeof fetch = async (input, init) => {
     const owners = await listeners()
     if (owners.size === 0) return send(input, init)
     const follows = redirectOf(input, init) === 'follow'
-    return followed((hop, options) => through(owners, dial, hop, options, follows), input, init)
+    return followed((hop, options) => through(owners, send, hop, options, follows), input, init)
   }
   replaceFetch(relayed, () => !heard())
   const Socket = globalThis.WebSocket
