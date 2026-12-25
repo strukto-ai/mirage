@@ -1410,7 +1410,6 @@ export function requirePathsWritable(
   }
 }
 
-/** Bind access to its owner before an asynchronous operation can suspend. */
 /** `access` for a call `caller` makes, naming the streams that caller has open (`SessionAccess.streamAt`). */
 export function accessBy(access: SessionAccess, caller: Caller): SessionAccess {
   const { sessionId, visibility, umask, shopts, mountModes, commandLimits } = access
@@ -1428,6 +1427,7 @@ export function accessBy(access: SessionAccess, caller: Caller): SessionAccess {
   }
 }
 
+/** Bind access to its owner before an asynchronous operation can suspend. */
 export function sessionAccess(session: SessionAccess | null): SessionAccess {
   return (
     session ?? {
