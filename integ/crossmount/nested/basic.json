@@ -416,7 +416,7 @@
       "command": "grep -c ghost /ghost",
       "expect": {
         "exit": 2,
-        "stdout": "",
+        "stdout": "0\n",
         "stderr": "grep: /ghost: Is a directory\n"
       }
     },

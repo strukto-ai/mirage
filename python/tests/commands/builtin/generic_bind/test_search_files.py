@@ -902,16 +902,8 @@ async def test_search_builds_one_query_per_distinct_scope_with_shared_terms() ->
         root.patterns = None
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "grep -rl -m0 transcript /db",
-        "rg -l -m0 --max-filesize 1 transcript /db",
-    ],
-)
-async def test_search_keeps_directory_checks_when_max_count_is_zero(
-    command: str,
-) -> None:
+async def test_rg_keeps_directory_checks_when_max_count_is_zero() -> None:
+    command = "rg -l -m0 --max-filesize 1 transcript /db"
     db = AdmittingSQLiteVFS()
     assert await _shell(db, command) == ("", "", 1)
     [query] = db.admitted
@@ -927,7 +919,10 @@ async def test_grep_lists_files_without_matches_at_max_count_zero() -> None:
     result = await _shell(db, command)
     assert result == await _shell(SQLiteVFS(), command)
     assert set(result[0].splitlines()) == {"/db/a", "/db/child/b", "/db/other"}
-    assert not db.admitted
+    # Without -L, grep looks at no operand.
+    idle = AdmittingSQLiteVFS()
+    assert await _shell(idle, "grep -rl -m0 transcript /db") == ("", "", 1)
+    assert not idle.admitted
 
 
 class PatternSQLiteVFS(SQLiteVFS):

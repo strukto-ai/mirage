@@ -49,7 +49,7 @@ import {
 } from '../grep_pushdown.ts'
 import { lookAhead } from '../look_ahead.ts'
 import { exitCodeFor } from '../grep_scan.ts'
-import { nameEnd, type GrepFlags } from '../grep_binary.ts'
+import type { GrepFlags } from '../grep_binary.ts'
 import { groupsOf, openGrep, streamConfig, streamInput } from '../grep_stream.ts'
 import { OutputStream } from '../../../io/stream.ts'
 import type { OpenStream } from '../../../rs/stream.ts'
@@ -164,6 +164,15 @@ export function recurses(fl: FlagView): boolean {
     logger.debug?.(`grep walks nothing past a refused option: ${err.message}`)
     return false
   }
+}
+
+/**
+ * Whether grep ends before it looks at an operand: under -m 0, which selects no
+ * line, it does not even compile the pattern (grep 3.11). -L, which lists the
+ * files with none selected, goes on. Mirrors Python's `ends_early`.
+ */
+export function endsEarly(f: GrepFlags): boolean {
+  return f.maxCount === 0 && !f.filesWithoutMatch
 }
 
 /**
@@ -293,15 +302,14 @@ export function searchTargetAdmitted(f: GrepFlags, path: PathSpec, info: FileSta
   )
 }
 
-/** A file a line searches, or a name it prints without reading one. */
-interface SearchedFile {
+/** A file a line searches, or a folder it names, which has nothing in it to read. */
+interface Target {
   readonly path: PathSpec
   readonly info: FileStat
   readonly walked: boolean
   /** Which operand's walk found it. */
   readonly operand: number
 }
-type Target = SearchedFile | { readonly listed: Uint8Array }
 
 export async function grepGeneric(
   name: string,
@@ -340,6 +348,10 @@ export async function grepGeneric(
         stderr: ENC.encode(resolution.error ?? `${GREP_NO_PATTERN}\n`),
       }),
     ]
+  if (endsEarly(f)) {
+    const stderr = fl.asBool('unix_byte_offsets') ? ENC.encode(UNIX_BYTE_OFFSETS) : null
+    return [null, new GrepResult({ exitCode: 1, stderr })]
+  }
   if (resolution.neverMatch) f.fixedString = false
   const utf8 = utf8Locale(ctx.env)
   const lookup =
@@ -560,10 +572,9 @@ export async function grepGeneric(
       if (f.skipDirectories === true) return
       if (!f.recursive) {
         later(`${name}: ${p.rawPath}: Is a directory`)
-        // GNU 3.11 still lists it under -L: nothing was read from it, so
-        // nothing in it matched. -q suppresses the row like every other
-        // normal output.
-        if (f.filesWithoutMatch && !f.quiet) yield { listed: ENC.encode(p.rawPath + nameEnd(f)) }
+        // grep 3.11 opens it, reads nothing and goes on, so -c still counts it
+        // and -L still lists it.
+        if (f.countOnly || f.filesWithoutMatch) yield { path: p, info, walked, operand }
         return
       }
       for await (const entry of entries) {
@@ -598,13 +609,13 @@ export async function grepGeneric(
     yield { path: p, info, walked, operand }
   }
 
-  async function* searched({ path: p, info, walked }: SearchedFile): AsyncGenerator<Uint8Array> {
+  async function* searched({ path: p, info, walked }: Target): AsyncGenerator<Uint8Array> {
     const fileIO = new IOResult({ exitCode: 1 })
     try {
       try {
         const show = !f.noFilename && (f.withFilename || walked || paths.length > 1)
         for await (const chunk of search(
-          stream(p),
+          info.type === FileType.DIRECTORY ? resolveSource(null) : stream(p),
           operandLabel(p, f.label ?? GREP_STDIN_LABEL),
           show,
           fileIO,
@@ -667,11 +678,6 @@ export async function grepGeneric(
     )
     try {
       for await (const target of found) {
-        if ('listed' in target) {
-          said()
-          yield target.listed
-          continue
-        }
         try {
           for await (const chunk of searched(target)) {
             said()
@@ -694,9 +700,9 @@ export async function grepGeneric(
   return [owned(run()), io]
 }
 
-/** The file a target reads whole, null for a listing and for stdin. */
-function readWhole(target: Target): readonly [PathSpec, FileStat | null] | null {
-  return 'path' in target && !isStdin(target.path) ? [target.path, target.info] : null
+/** The file a target reads whole, null for a folder and for stdin. */
+function readWhole({ path, info }: Target): readonly [PathSpec, FileStat | null] | null {
+  return info.type === FileType.DIRECTORY || isStdin(path) ? null : [path, info]
 }
 
 /**

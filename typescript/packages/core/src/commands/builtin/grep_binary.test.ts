@@ -17,7 +17,7 @@ import { specOf } from '../spec/builtins.ts'
 import { FlagView } from '../spec/flag_view.ts'
 import type { FlagValue } from '../spec/types.ts'
 import { parseFlags } from './generic/grep.ts'
-import { groupLine, nameEnd } from './grep_binary.ts'
+import { groupLine } from './grep_binary.ts'
 
 function flagsOf(flags: Record<string, FlagValue>) {
   return parseFlags(new FlagView(flags, specOf('grep')))
@@ -34,10 +34,5 @@ describe('grep output framing', () => {
   ])('separates groups only where lines print with context: %j', (flags, line) => {
     // grep 3.11: -A0 still separates groups; -c prints no lines to separate.
     expect(groupLine(flagsOf(flags))).toBe(line)
-  })
-
-  it('ends a listed name in NUL under -Z', () => {
-    expect(nameEnd(flagsOf({}))).toBe('\n')
-    expect(nameEnd(flagsOf({ null: true }))).toBe('\0')
   })
 })

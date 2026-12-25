@@ -109,6 +109,73 @@ it('false flags turn nothing on', async () => {
 })
 
 // Outputs from GNU grep 3.11 (debian:stable-slim), each line in a fresh
+// directory. Mirrors test_grep.py.
+it.each([
+  [
+    "printf 'foo\\n' > a; mkdir d; cp a d/b; grep -c foo d; echo rc=$?",
+    '0\nrc=2\n',
+    'grep: d: Is a directory\n',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir d; cp a d/b; grep -c foo a d 2>&1; echo rc=$?",
+    'a:1\ngrep: d: Is a directory\nd:0\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir d; cp a d/b; grep -c -s foo d a; echo rc=$?",
+    'd:0\na:1\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir d; cp a d/b; for o in -v -H -h -Z --label=X; do grep -cs $o foo d; grep -cs $o foo d a; done | tr '\\0' @",
+    '0\nd:0\na:0\nd:0\nd:0\na:1\n0\n0\n1\n0\nd@0\na@1\n0\nd:0\na:1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir d; cp a d/b; for o in -l -L -q; do grep -c $o foo d a 2>&1; echo rc=$?; done",
+    'grep: d: Is a directory\na\nrc=2\ngrep: d: Is a directory\nd\nrc=2\ngrep: d: Is a directory\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir d; cp a d/b; grep -c -m 0 foo d a; echo rc=$?; grep -u -m 0 '\\(' nope d; echo rc=$?; grep -c -m 0 -L foo d a; echo rc=$?",
+    'rc=1\nrc=1\nd\na\nrc=2\n',
+    'grep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: d: Is a directory\n',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir d; cp a d/b; grep -c -d skip foo d a; echo rc=$?; grep -c --include='*.c' foo d a; echo rc=$?",
+    'a:1\nrc=0\nd:0\nrc=2\n',
+    'grep: d: Is a directory\n',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir d; cp a d/b; grep foo d a 2>&1; echo rc=$?; grep -LZ foo d | tr '\\0' @",
+    'grep: d: Is a directory\na:foo\nrc=2\nd@',
+    'grep: d: Is a directory\n',
+    0,
+  ],
+])('answers %s as GNU grep does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU grep 3.11 (debian:stable-slim), each line in a fresh
 // directory holding a directory m, which mirage mounts on its own, as a
 // second device would be. Mirrors test_grep.py.
 it.each([
@@ -264,6 +331,36 @@ it.each([
     "mkdir d; printf 'bar\\n' > d/b; ln -s ../d d/up; printf 'foo\\n' > m/a; grep -R foo d m/a; echo rc=$?; grep -R zzz d m/a; echo rc=$?",
     'm/a:foo\nrc=0\nrc=1\n',
     'grep: d/up: warning: recursive directory loop\ngrep: d/up: warning: recursive directory loop\n',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir d m/e; cp a d/b; cp a m/e/c; grep -c foo m a m/e d 2>&1; echo rc=$?",
+    'grep: m: Is a directory\nm:0\na:1\ngrep: m/e: Is a directory\nm/e:0\ngrep: d: Is a directory\nd:0\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir m/e; cp a m/e/c; for o in -s -v -h -Z --label=X; do grep -c $o foo a m/e 2> /dev/null; done | tr '\\0' @",
+    'a:1\nm/e:0\na:0\nm/e:0\n1\n0\na@1\nm/e@0\na:1\nm/e:0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir m/e; cp a m/e/c; for o in -l -L -q '-m 0'; do grep -c $o foo m/e a 2>&1; echo rc=$?; done",
+    'grep: m/e: Is a directory\na\nrc=2\ngrep: m/e: Is a directory\nm/e\nrc=2\ngrep: m/e: Is a directory\nrc=0\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; cp a m/b; grep -c foo m; grep -cH foo m; grep -c -d skip foo m a m/b; echo rc=$?",
+    '0\nm:0\na:1\nm/b:1\nrc=0\n',
+    'grep: m: Is a directory\ngrep: m: Is a directory\n',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir m/e; cp a m/e/c; grep -r -m 0 foo nope m/e a; echo rc=$?; grep -u -m 0 '\\(' a m/e; echo rc=$?; grep -r -m 0 -L foo nope a m/e; echo rc=$?",
+    'rc=1\nrc=1\na\nm/e/c\nrc=2\n',
+    'grep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: nope: No such file or directory\n',
     0,
   ],
 ])('answers %s across mounts as GNU grep does', async (line, stdout, stderr, status) => {

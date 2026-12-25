@@ -1101,7 +1101,7 @@ def _query_for(
     )
     # A complete batch can still replace the directory walk at -m0.
     # No regular file can contribute a match. Keep directory diagnostics.
-    if f.max_count == 0 and (isinstance(f, RgFlags) or _prune_grep(f)):
+    if isinstance(f, RgFlags) and f.max_count == 0:
         return query(should_search_file=lambda _key: False)
     root = scope.virtual.rstrip("/")
     inside = [

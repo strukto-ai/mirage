@@ -63,8 +63,3 @@ export function groupLine(f: GrepFlags): string {
   if (separator === null || (f.afterContext === null && f.beforeContext === null)) return ''
   return separator + '\n'
 }
-
-/** What follows a file name -l or -L prints: NUL under -Z. */
-export function nameEnd(f: GrepFlags): string {
-  return f.null === true ? '\0' : '\n'
-}

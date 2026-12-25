@@ -11,10 +11,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import TypedDict, assert_never, cast
 
-from mirage.commands.builtin.grep_binary import (
-    GrepFlags,
-    name_end,
-)
+from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.grep_pattern import (
     inline_patterns,
     matcher_syntax,
@@ -204,6 +201,17 @@ def recurses(fl: FlagView) -> bool:
         return False
 
 
+def ends_early(f: GrepFlags) -> bool:
+    """Whether grep ends before it looks at an operand: under -m 0, which
+    selects no line, it does not even compile the pattern (grep 3.11).
+    -L, which lists the files with none selected, goes on.
+
+    Args:
+        f (GrepFlags): parsed flags.
+    """
+    return f.max_count == 0 and not f.files_without_match
+
+
 def _reads_every_operand(fl: FlagView) -> bool:
     """Whether grep reads each file operand it names, so a binding may
     fetch them together before the matcher runs: not when it walks the
@@ -375,11 +383,12 @@ def line_warnings(fl: FlagView, matcher: LineRegex | None) -> bytes:
 
 
 @dataclass(frozen=True, slots=True)
-class _SearchedFile:
-    """A file a line searches.
+class _Target:
+    """A file a line searches, or a folder it names, which has nothing in it
+    to read.
 
     Args:
-        path (PathSpec): the file.
+        path (PathSpec): the file or folder.
         info (FileStat): its stat.
         walked (bool): whether a walk found it.
         operand (int): which operand's walk found it.
@@ -389,10 +398,6 @@ class _SearchedFile:
     info: FileStat
     walked: bool
     operand: int
-
-
-# A file a line searches, or a name it prints without reading one.
-type _Target = _SearchedFile | bytes
 
 
 async def grep_generic(
@@ -424,6 +429,11 @@ async def grep_generic(
     pattern, never_match = await resolve_pattern(
         texts, fl, operand_stream, GREP_NO_PATTERN
     )
+    if ends_early(f):
+        obsolete = fl.as_bool("unix_byte_offsets")
+        return None, GrepResult(
+            exit_code=1, stderr=UNIX_BYTE_OFFSETS if obsolete else None
+        )
     if never_match:
         f = replace(f, fixed_string=False)
     utf8 = utf8_locale(ctx.env)
@@ -595,8 +605,8 @@ async def grep_generic(
         walked: bool = False,
         chain: tuple[str, ...] = (),
     ) -> Nested[_Target]:
-        """What a line searches below one operand, in order, or a name it
-        prints without reading a file. It reads none."""
+        """What a line searches below one operand, in order. It reads no
+        file."""
         nonlocal paged
         try:
             # The probes below go by `virtual`, which cannot carry the
@@ -644,11 +654,10 @@ async def grep_generic(
                 return
             if not f.recursive:
                 later(f"grep: {p.raw_path}: Is a directory")
-                # GNU 3.11 still lists it under -L: nothing was read
-                # from it, so nothing in it matched. -q suppresses
-                # the row like every other normal output.
-                if f.files_without_match and not f.quiet:
-                    yield p.raw_path.encode() + name_end(f)
+                # grep 3.11 opens it, reads nothing and goes on, so -c still
+                # counts it and -L still lists it.
+                if f.count_only or f.files_without_match:
+                    yield _Target(p, info, walked, operand)
                 return
             async with aclosing(
                 each_entry(entries)
@@ -681,15 +690,19 @@ async def grep_generic(
         if guarded and writes(p):
             later(f"grep: {p.raw_path}: input file is also the output")
             return
-        yield _SearchedFile(p, info, walked, operand)
+        yield _Target(p, info, walked, operand)
 
-    async def searched(target: _SearchedFile) -> AsyncGenerator[bytes, None]:
+    async def searched(target: _Target) -> AsyncGenerator[bytes, None]:
         nonlocal failed, matched
         p, info = target.path, target.info
         file_io = IOResult(exit_code=1)
         try:
             try:
-                source = operand_stream(p)
+                source = (
+                    resolve_source(None)
+                    if info.type == FileType.DIRECTORY
+                    else operand_stream(p)
+                )
                 show = not f.no_filename and (
                     f.with_filename or target.walked or len(paths) > 1
                 )
@@ -758,10 +771,6 @@ async def grep_generic(
         )
         try:
             async for target in found:
-                if isinstance(target, bytes):
-                    said()
-                    yield target
-                    continue
                 try:
                     async with aclosing(searched(target)) as output:
                         async for chunk in output:
@@ -784,12 +793,12 @@ async def grep_generic(
 
 
 def _read_whole(target: _Target) -> tuple[PathSpec, FileStat] | None:
-    """The file a target reads whole, None for a message and for stdin.
+    """The file a target reads whole, None for a folder and for stdin.
 
     Args:
         target (_Target): what the walk found.
     """
-    if isinstance(target, bytes) or is_stdin(target.path):
+    if target.info.type == FileType.DIRECTORY or is_stdin(target.path):
         return None
     return target.path, target.info
 

@@ -838,6 +838,123 @@ def test_dash_a_is_accepted_on_an_explicit_operand(env):
     assert out == "score\n"
 
 
+GNU_GREP = [
+    (
+        "printf 'foo\\n' > a; mkdir d; cp a d/b; grep -c foo d; echo rc=$?",
+        "0\nrc=2\n",
+        "grep: d: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir d; "
+        "cp a d/b; "
+        "grep -c foo a d 2>&1; "
+        "echo rc=$?",
+        "a:1\ngrep: d: Is a directory\nd:0\nrc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir d; "
+        "cp a d/b; "
+        "grep -c -s foo d a; "
+        "echo rc=$?",
+        "d:0\na:1\nrc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir d; "
+        "cp a d/b; "
+        "for o in -v -H -h -Z --label=X; "
+        "do grep -cs $o foo d; "
+        "grep -cs $o foo d a; "
+        "done | tr '\\0' @",
+        "0\nd:0\na:0\nd:0\nd:0\na:1\n0\n0\n1\n0\nd@0\na@1\n0\nd:0\na:1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir d; "
+        "cp a d/b; "
+        "for o in -l -L -q; "
+        "do grep -c $o foo d a 2>&1; "
+        "echo rc=$?; "
+        "done",
+        "grep: d: Is a directory\n"
+        "a\n"
+        "rc=2\n"
+        "grep: d: Is a directory\n"
+        "d\n"
+        "rc=2\n"
+        "grep: d: Is a directory\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir d; "
+        "cp a d/b; "
+        "grep -c -m 0 foo d a; "
+        "echo rc=$?; "
+        "grep -u -m 0 '\\(' nope d; "
+        "echo rc=$?; "
+        "grep -c -m 0 -L foo d a; "
+        "echo rc=$?",
+        "rc=1\nrc=1\nd\na\nrc=2\n",
+        "grep: warning: --unix-byte-offsets (-u) is obsolete\n"
+        "grep: d: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir d; "
+        "cp a d/b; "
+        "grep -c -d skip foo d a; "
+        "echo rc=$?; "
+        "grep -c --include='*.c' foo d a; "
+        "echo rc=$?",
+        "a:1\nrc=0\nd:0\nrc=2\n",
+        "grep: d: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir d; "
+        "cp a d/b; "
+        "grep foo d a 2>&1; "
+        "echo rc=$?; "
+        "grep -LZ foo d | tr '\\0' @",
+        "grep: d: Is a directory\na:foo\nrc=2\nd@",
+        "grep: d: Is a directory\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_GREP)
+async def test_grep_answers_as_gnu_grep_does(line, stdout, stderr, status):
+    # Outputs from GNU grep 3.11 (debian:stable-slim), each line in a fresh
+    # directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
 GNU_GREP_ACROSS = [
     (
         "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep foo a m/b",
@@ -1129,6 +1246,81 @@ GNU_GREP_ACROSS = [
         "m/a:foo\nrc=0\nrc=1\n",
         "grep: d/up: warning: recursive directory loop\n"
         "grep: d/up: warning: recursive directory loop\n",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir d m/e; "
+        "cp a d/b; "
+        "cp a m/e/c; "
+        "grep -c foo m a m/e d 2>&1; "
+        "echo rc=$?",
+        "grep: m: Is a directory\n"
+        "m:0\n"
+        "a:1\n"
+        "grep: m/e: Is a directory\n"
+        "m/e:0\n"
+        "grep: d: Is a directory\n"
+        "d:0\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir m/e; "
+        "cp a m/e/c; "
+        "for o in -s -v -h -Z --label=X; "
+        "do grep -c $o foo a m/e 2> /dev/null; "
+        "done | tr '\\0' @",
+        "a:1\nm/e:0\na:0\nm/e:0\n1\n0\na@1\nm/e@0\na:1\nm/e:0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir m/e; "
+        "cp a m/e/c; "
+        "for o in -l -L -q '-m 0'; "
+        "do grep -c $o foo m/e a 2>&1; "
+        "echo rc=$?; "
+        "done",
+        "grep: m/e: Is a directory\n"
+        "a\n"
+        "rc=2\n"
+        "grep: m/e: Is a directory\n"
+        "m/e\n"
+        "rc=2\n"
+        "grep: m/e: Is a directory\n"
+        "rc=0\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "cp a m/b; "
+        "grep -c foo m; "
+        "grep -cH foo m; "
+        "grep -c -d skip foo m a m/b; "
+        "echo rc=$?",
+        "0\nm:0\na:1\nm/b:1\nrc=0\n",
+        "grep: m: Is a directory\ngrep: m: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir m/e; "
+        "cp a m/e/c; "
+        "grep -r -m 0 foo nope m/e a; "
+        "echo rc=$?; "
+        "grep -u -m 0 '\\(' a m/e; "
+        "echo rc=$?; "
+        "grep -r -m 0 -L foo nope a m/e; "
+        "echo rc=$?",
+        "rc=1\nrc=1\na\nm/e/c\nrc=2\n",
+        "grep: warning: --unix-byte-offsets (-u) is obsolete\n"
+        "grep: nope: No such file or directory\n",
         0,
     ),
 ]
