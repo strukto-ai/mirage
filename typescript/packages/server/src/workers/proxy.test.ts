@@ -408,8 +408,8 @@ describe('WorkerProxy', () => {
   })
 })
 
-// Observe the actual daemon at its Node boundary, before any static imports.
-// The nested diff runs in another worker and must inherit the core module too.
+// Observe the actual daemon at its Node boundary, before any static imports:
+// each worker the daemon hands its modules to, and any thread a worker starts.
 function observeThread(home: string): string {
   const script = `
     import { appendFileSync } from 'node:fs'
@@ -422,7 +422,7 @@ function observeThread(home: string): string {
     threads.Worker = class extends threads.Worker {
       constructor(url, options) {
         super(url, options)
-        if (options.workerData?.mirageWasm?.role === 'diff' && hasCore(options.workerData)) record('diff')
+        record('thread')
       }
     }
     syncBuiltinESMExports()
@@ -471,7 +471,6 @@ describe.each([WorkerType.Process, WorkerType.Thread])('%s workers', (type) => {
         expect((await readFile(join(home, 'modules'), 'utf8')).trim().split('\n')).toEqual([
           'server',
           'server',
-          'diff',
         ])
       }
       const accounts = `${url}/v1/connections`
