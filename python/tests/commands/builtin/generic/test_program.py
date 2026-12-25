@@ -29,10 +29,14 @@ async def _no_dispatch(op, path):
 @pytest.mark.asyncio
 async def test_rg_pattern_file_from_stdin_lowers_to_regexp():
     texts, flags, rest, error = await prepare_program(
-        "rg", ["/in"], {"file": [_typed("-")]}, b"a\nb\n", _no_dispatch
+        "rg",
+        ["/in"],
+        {"file": [_typed("-")], "regexp": ["c"]},
+        b"a\nb\n",
+        _no_dispatch,
     )
     assert error is None
-    assert (texts, flags) == (["/in"], {"file": [], "regexp": ["a", "b"]})
+    assert (texts, flags) == (["/in"], {"file": [], "regexp": ["a", "b", "c"]})
     assert await materialize(rest) == b""
 
 

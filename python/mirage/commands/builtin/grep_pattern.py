@@ -73,39 +73,64 @@ def inline_patterns(
     return tuple(patterns)
 
 
-def pattern_lines(data: bytes) -> list[str]:
+def pattern_lines(name: str, data: bytes) -> list[str]:
     """The patterns a -f file holds, one a line; an empty file holds none.
+    rg takes a CRLF for a line's end, where grep keeps the CR.
 
     Args:
+        name (str): grep, rg or zgrep.
         data (bytes): the file's content.
     """
-    return decode_text(data).removesuffix("\n").split("\n") if data else []
+    text = decode_text(data)
+    if name == "rg":
+        text = text.replace("\r\n", "\n")
+    return text.removesuffix("\n").split("\n") if text else []
+
+
+def typed_patterns(flags: FlagView, files: list[list[str]]) -> list[str]:
+    """The -e values and the -f files' patterns, in the order typed.
+
+    Args:
+        flags (FlagView): typed view over raw flag kwargs.
+        files (list[list[str]]): the patterns of each -f file.
+    """
+    given = iter([pattern] for pattern in flags.as_list("regexp"))
+    read = iter(files)
+    return [
+        pattern
+        for name, _ in flags.occurrences("regexp", "file")
+        for pattern in next(given if name == "regexp" else read, [])
+    ]
 
 
 async def pattern_list(
+    name: str,
     texts: Sequence[str],
     flags: FlagView,
     stream: Callable[[PathSpec], AsyncIterator[bytes]],
     usage: str,
 ) -> list[str]:
-    """Every pattern a line gives: each -e value or the positional as typed,
-    then each line of a -f file. An empty list, from -f files that hold
-    none, matches nothing.
+    """Every pattern a line gives: each -e value and each line of a -f file,
+    or the positional where there are neither. The list is empty where the
+    -f files hold none.
 
     Args:
+        name (str): grep, rg or zgrep.
         texts (Sequence[str]): positional TEXT operands.
         flags (FlagView): typed view over raw flag kwargs.
         stream (Callable[[PathSpec], AsyncIterator[bytes]]): reads a -f
             pattern file.
         usage (str): usage error message when no pattern was supplied.
     """
+    files = [
+        pattern_lines(name, await materialize(stream(file)))
+        for file in flags.as_paths("file")
+    ]
+    if files:
+        return typed_patterns(flags, files)
     patterns = pattern_arguments(texts, flags)
-    files = flags.raw("file")
-    if isinstance(files, (PathSpec, list)):
-        for file in files if isinstance(files, list) else [files]:
-            if isinstance(file, PathSpec):
-                patterns += pattern_lines(await materialize(stream(file)))
-    elif not patterns:
+    # Program-file preparation leaves an empty -f list once it read the files.
+    if not patterns and flags.raw("file") is None:
         raise UsageError(usage)
     return patterns
 
@@ -131,7 +156,7 @@ async def resolve_pattern(
             never_match is True when -f supplied zero patterns, which match
             nothing (-F escaping must be skipped for the sentinel).
     """
-    patterns = await pattern_list(texts, flags, stream, usage)
+    patterns = await pattern_list("grep", texts, flags, stream, usage)
     return ("\n".join(patterns), False) if patterns else (NEVER_MATCH, True)
 
 

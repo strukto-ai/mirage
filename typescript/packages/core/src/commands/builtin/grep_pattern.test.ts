@@ -82,12 +82,13 @@ describe('compilePattern', () => {
 
 describe('patternLines', () => {
   it.each([
-    ['foo\nbar\n', ['foo', 'bar']],
-    ['foo\nbar', ['foo', 'bar']],
-    ['\n', ['']],
-    ['', []],
-  ])('reads one pattern a line from %j', (data, patterns) => {
-    expect(patternLines(ENC.encode(data))).toEqual(patterns)
+    ['grep', 'foo\nbar\n', ['foo', 'bar']],
+    ['grep', 'foo\r\nbar', ['foo\r', 'bar']],
+    ['rg', 'foo\r\nbar\r', ['foo', 'bar\r']],
+    ['rg', '\r\n', ['']],
+    ['rg', '', []],
+  ])('reads one pattern a line for %s from %j', (name, data, patterns) => {
+    expect(patternLines(name, ENC.encode(data))).toEqual(patterns)
   })
 })
 

@@ -50,12 +50,12 @@ describe('rg program files from stdin', () => {
     const [texts, flags, rest, error] = await prepareProgram(
       'rg',
       ['/in'],
-      { file: [typed('-')] },
+      { file: [typed('-')], regexp: ['c'] },
       ENC.encode('a\nb\n'),
       noDispatch,
     )
     expect(error).toBeNull()
-    expect([texts, flags]).toEqual([['/in'], { file: [], regexp: ['a', 'b'] }])
+    expect([texts, flags]).toEqual([['/in'], { file: [], regexp: ['a', 'b', 'c'] }])
     expect(await materialize(rest)).toEqual(new Uint8Array())
   })
 })

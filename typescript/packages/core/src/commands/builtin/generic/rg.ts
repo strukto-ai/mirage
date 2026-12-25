@@ -698,6 +698,9 @@ export async function rgGeneric(
       return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(error) })]
     }
     if (patterns === null) return usage(RG_NO_PATTERN)
+    // -f files that hold no pattern leave ripgrep nothing to search for, so it
+    // reads no operand, whatever the output mode (14.1.1).
+    if (patterns.length === 0) return [null, new IOResult({ exitCode: 1 })]
     pat = await openRg(patterns, f)
   }
   try {

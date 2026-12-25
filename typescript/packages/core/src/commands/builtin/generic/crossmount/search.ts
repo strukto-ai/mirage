@@ -261,19 +261,19 @@ export async function runSearch(
         grep.lineRegexp,
       )
   }
-  if (rg !== null && !rg.listFiles) {
-    const patterns = patternArguments(texts, view)
-    if (patterns.length > 0) {
-      const program = await openRg(patterns, rg)
-      program.stream.close()
-    }
-  }
   const quiet = grep?.quiet ?? rg?.quiet ?? false
   // -q stops at the first match, but --stats and --json count every file.
   const stops = quiet && !(rg !== null && (rg.stats === true || rg.json === true))
   const owners = paths.map((p) => mountView(files)?.rootOf(p.virtual))
   const excluded = excludedBy(mountView(files, false, name))
   const walk = rg === null ? null : walkFilter(rg, undefined, ignores ?? undefined, excluded)
+  if (rg !== null && !rg.listFiles) {
+    const patterns = patternArguments(texts, view)
+    if (patterns.length > 0) {
+      const program = await openRg(patterns, rg)
+      program.stream.close()
+    } else if (Array.isArray(view.raw('file'))) return [null, new IOResult({ exitCode: 1 })]
+  }
   const admit = (path: PathSpec, stat: FileStat): boolean => {
     // rg's own walker filters what lies below its operands.
     if (grep === null) throw new Error(`No traversal filter for ${name}`)

@@ -910,7 +910,13 @@ async def rg_generic(
             and not f.invert
         ):
             inline = inline_patterns(texts, fl)
-        patterns = await pattern_list(texts, fl, operand_stream, RG_NO_PATTERN)
+        patterns = await pattern_list(
+            "rg", texts, fl, operand_stream, RG_NO_PATTERN
+        )
+        # -f files that hold no pattern leave ripgrep nothing to search for,
+        # so it reads no operand, whatever the output mode (14.1.1).
+        if not patterns:
+            return None, IOResult(exit_code=1)
         pat = open_rg(patterns, f)
 
     try:

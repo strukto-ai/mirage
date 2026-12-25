@@ -76,7 +76,7 @@ def stream_config(patterns: list[str], f: RgFlags) -> dict[str, JsonValue]:
         "context_before": f.context_before,
     }
     config.update(
-        patterns=list(patterns),
+        patterns=list(dict.fromkeys(patterns)),
         ban_nul=not (f.text or f.null_data),
         regex_size_limit=f.regex_size_limit,
         dfa_size_limit=f.dfa_size_limit,

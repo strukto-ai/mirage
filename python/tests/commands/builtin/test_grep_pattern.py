@@ -69,16 +69,17 @@ def test_newline_separated_ignore_case():
 
 
 @pytest.mark.parametrize(
-    "data, patterns",
+    "name, data, patterns",
     [
-        (b"foo\nbar\n", ["foo", "bar"]),
-        (b"foo\nbar", ["foo", "bar"]),
-        (b"\n", [""]),
-        (b"", []),
+        ("grep", b"foo\nbar\n", ["foo", "bar"]),
+        ("grep", b"foo\r\nbar", ["foo\r", "bar"]),
+        ("rg", b"foo\r\nbar\r", ["foo", "bar\r"]),
+        ("rg", b"\r\n", [""]),
+        ("rg", b"", []),
     ],
 )
-def test_a_pattern_file_holds_one_pattern_a_line(data, patterns):
-    assert pattern_lines(data) == patterns
+def test_a_pattern_file_holds_one_pattern_a_line(name, data, patterns):
+    assert pattern_lines(name, data) == patterns
 
 
 def test_never_match_pattern_matches_nothing():

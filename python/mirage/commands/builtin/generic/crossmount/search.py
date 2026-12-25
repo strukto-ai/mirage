@@ -366,10 +366,6 @@ async def run_search(
                 context.utf8,
                 grep.line_regexp,
             )
-    if rg is not None and not rg.list_files:
-        patterns = pattern_arguments(texts, view)
-        if patterns:
-            open_rg(patterns, rg).stream.close()
     quiet = grep.quiet if grep is not None else bool(rg and rg.quiet)
     # -q stops at the first match, but --stats and --json count every file.
     stops = quiet and not (rg is not None and (rg.stats or rg.json))
@@ -381,6 +377,12 @@ async def run_search(
 
     excluded = excluded_by(mount_view(vfs, command=name))
     walk = walk_filter(rg, None, ignores, excluded) if rg is not None else None
+    if rg is not None and not rg.list_files:
+        patterns = pattern_arguments(texts, view)
+        if patterns:
+            open_rg(patterns, rg).stream.close()
+        elif view.raw("file") is not None:
+            return None, IOResult(exit_code=1)
 
     def admit(path: PathSpec, info: FileStat) -> bool:
         # rg's own walker filters what lies below its operands.

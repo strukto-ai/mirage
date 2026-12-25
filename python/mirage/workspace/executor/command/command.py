@@ -1609,7 +1609,7 @@ async def handle_command(
                 "type_list"
             )
         )
-        has_program_files = not type_list and bool(
+        has_program_files = bool(
             program_files(cmd_name, candidate.flag_kwargs)
         )
         if composed_search or has_program_files:

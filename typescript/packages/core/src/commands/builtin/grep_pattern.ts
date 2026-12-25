@@ -60,17 +60,33 @@ export function inlinePatterns(
   return patterns
 }
 
-/** The patterns a -f file holds, one a line; an empty file holds none. */
-export function patternLines(data: Uint8Array): string[] {
-  if (data.length === 0) return []
-  const text = decodeText(data)
+/**
+ * The patterns a -f file holds, one a line; an empty file holds none. rg takes
+ * a CRLF for a line's end, where grep keeps the CR.
+ */
+export function patternLines(name: string, data: Uint8Array): string[] {
+  let text = decodeText(data)
+  if (name === 'rg') text = text.replaceAll('\r\n', '\n')
+  if (text === '') return []
   return (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n')
 }
 
+/** The -e values and the -f files' patterns, in the order typed. */
+export function typedPatterns(flags: FlagView, files: readonly string[][]): string[] {
+  const given = flags
+    .asList('regexp')
+    .map((pattern) => [pattern])
+    .values()
+  const read = files.values()
+  return flags
+    .occurrences('regexp', 'file')
+    .flatMap(([name]) => (name === 'regexp' ? given : read).next().value ?? [])
+}
+
 /**
- * Every pattern a line gives: each -e value or the positional as typed, then
- * each line of a -f file (read via the backend stream), or null when it gives
- * none. An empty list, from -f files that hold none, matches nothing.
+ * Every pattern a line gives: each -e value and each line of a -f file (read
+ * via the backend stream), or the positional where there are neither; null
+ * when it gives none. The list is empty where the -f files hold none.
  */
 export async function patternList(
   name: string,
@@ -78,12 +94,9 @@ export async function patternList(
   flags: FlagView,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
 ): Promise<{ patterns: string[] | null; error: string | null }> {
-  const patterns = patternArguments(texts, flags)
-  // `raw` rather than `asList`, mirroring Python's `flags.raw(file_key)`: an
-  // empty -f list still means "-f was supplied".
   const files = flags.raw('file')
-  if (!Array.isArray(files)) return { patterns: patterns.length > 0 ? patterns : null, error: null }
-  for (const file of files) {
+  const read: string[][] = []
+  for (const file of Array.isArray(files) ? files : []) {
     const patternSpec = PathSpec.fromStrPath(file instanceof PathSpec ? file.virtual : file)
     let fileData: Uint8Array
     try {
@@ -93,9 +106,12 @@ export async function patternList(
       const shown = file instanceof PathSpec ? file.rawPath : file
       return { patterns: null, error: `${name}: ${shown}: ${msg}\n` }
     }
-    for (const line of patternLines(fileData)) patterns.push(line)
+    read.push(patternLines(name, fileData))
   }
-  return { patterns, error: null }
+  if (read.length > 0) return { patterns: typedPatterns(flags, read), error: null }
+  const patterns = patternArguments(texts, flags)
+  // Program-file preparation leaves an empty -f list once it read the files.
+  return { patterns: patterns.length > 0 || Array.isArray(files) ? patterns : null, error: null }
 }
 
 // `patternList` as grep and zgrep read it: a newline in an argument separates

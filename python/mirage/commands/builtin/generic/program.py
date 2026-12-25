@@ -2,7 +2,10 @@ from collections.abc import Sequence
 
 from mirage.commands.builtin.generic.grep import parse_flags as grep_flags
 from mirage.commands.builtin.generic.rg import parse_flags as rg_flags
-from mirage.commands.builtin.grep_pattern import pattern_lines
+from mirage.commands.builtin.grep_pattern import (
+    pattern_lines,
+    typed_patterns,
+)
 from mirage.commands.builtin.rg_scan import os_error_text
 from mirage.commands.builtin.utils.paths import dispatch_stat
 from mirage.commands.builtin.utils.stream import is_stdin, resolve_source
@@ -111,13 +114,15 @@ def program_files(name: str, flags: dict[str, FlagValue]) -> list[PathSpec]:
     """The invocation's program files, or an empty list for inline programs.
 
     grep's --exclude-from files count: they are read the same way, once,
-    before routing.
+    before routing. rg reads no pattern to list files or types.
 
     Args:
         name (str): a PROGRAM_FILE_COMMANDS member.
         flags (dict[str, FlagValue]): spec-bound flags with PATH values.
     """
     fl = FlagView(flags, spec=SPECS[name])
+    if name == "rg" and (fl.as_bool("files") or fl.as_bool("type_list")):
+        return []
     files = fl.as_paths(FILE_KEYS[name])
     return [*files, *fl.as_paths("exclude_from")] if name == "grep" else files
 
@@ -296,10 +301,9 @@ async def prepare_program(
     if name in ("grep", "rg", "zgrep"):
         # An empty pattern-file list preserves grep's zero-pattern sentinel.
         out[key] = []
-        out["regexp"] = [
-            *fl.as_list("regexp"),
-            *(line for data in pieces for line in pattern_lines(data)),
-        ]
+        out["regexp"] = typed_patterns(
+            fl, [pattern_lines(name, data) for data in pieces]
+        )
     elif name == "sed":
         expressions = iter(fl.as_list("expression"))
         scripts = iter(decode_text(data) for data in pieces)

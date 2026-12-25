@@ -1,4 +1,4 @@
-import { patternLines } from '../grep_pattern.ts'
+import { patternLines, typedPatterns } from '../grep_pattern.ts'
 import { parseFlags as grepFlags } from './grep.ts'
 import { parseFlags as rgFlags } from './rg.ts'
 import { UsageError } from '../../errors.ts'
@@ -87,10 +87,11 @@ export async function readProgramFile(
 /**
  * The invocation's program files, or an empty list for inline programs.
  * grep's --exclude-from files count: they are read the same way, once, before
- * routing.
+ * routing. rg reads no pattern to list files or types.
  */
 export function programFiles(name: string, bag: Record<string, FlagValue>): PathSpec[] {
   const fl = new FlagView(bag, specOf(name))
+  if (name === 'rg' && (fl.asBool('files') || fl.asBool('type_list'))) return []
   const files = fl.asPaths(FILE_KEYS[name] ?? 'f')
   return name === 'grep' ? [...files, ...fl.asPaths('exclude_from')] : files
 }
@@ -245,7 +246,10 @@ export async function prepareProgram(
   if (isSearchCommand(name) || name === 'zgrep') {
     // An empty pattern-file list preserves grep's zero-pattern sentinel.
     out[key] = []
-    out.regexp = [...fl.asList('regexp'), ...pieces.flatMap(patternLines)]
+    out.regexp = typedPatterns(
+      fl,
+      pieces.map((data) => patternLines(name, data)),
+    )
   } else if (name === 'sed') {
     const expressions = fl.asList('expression').values()
     const scripts = pieces.map((data) => decodeText(data)).values()

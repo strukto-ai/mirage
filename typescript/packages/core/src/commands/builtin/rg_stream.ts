@@ -40,7 +40,7 @@ export function streamConfig(patterns: string[], f: RgFlags): Record<string, Jso
   // out itself; --engine auto hands it the same answer.
   const pcre = f.engine !== 'default'
   return {
-    patterns,
+    patterns: [...new Set(patterns)],
     engine: f.engine,
     ban_nul: !(f.text || f.nullData),
     regex_size_limit: f.regexSizeLimit ?? null,

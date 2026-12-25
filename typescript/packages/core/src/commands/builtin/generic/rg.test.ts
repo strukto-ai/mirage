@@ -1023,7 +1023,24 @@ it.each([
     0,
   ],
   ["printf 'foo\\n' > f; printf 'foo\\n' > pats; rg -f pats -f pats f", 'foo\n', '', 0],
-  ["printf 'foo\\n' > f; printf '' > pats; rg -f pats f; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    "printf 'abab\\nab b\\n' > f; printf 'ab\\n' > p; rg -o -f p -e abab f; echo; rg -o -e abab -f p f; rg -f p -f p -e '(' f",
+    'ab\nab\nab\n\nabab\nab\n',
+    'rg: regex parse error:\n    (?:ab)|(?:()\n           ^\nerror: unclosed group\n',
+    2,
+  ],
+  [
+    "printf 'a\\nb\\nc\\n' > f; printf 'a\\r\\nb\\r\\n' > p; rg -f p f; grep -c -f p f",
+    'a\nb\n0\n',
+    '',
+    1,
+  ],
+  [
+    "printf 'a\\n' > f; : > p; for o in '' -v --files-without-match --stats '-c --include-zero'; do rg $o -f p f nope; echo rc=$?; done; rg -v -f p -t nosuch f; echo rc=$?; rg -v -f p -e b f; rg --files -f nope f",
+    'rc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=2\na\nf\n',
+    'rg: unrecognized file type: nosuch\n',
+    0,
+  ],
   [
     "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; rg --sort path --heading -n foo d",
     'd/a\n1:foo\n\nd/b\n1:foo\n',
@@ -1421,6 +1438,12 @@ it.each([
     "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg --sort path foo .",
     './a:foo\n./m/b:foo\n',
     '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'a\\n' > m/b; : > p; rg -v --stats -f p a m nope; echo rc=$?; rg -v -f p -t nosuch a m; echo rc=$?",
+    'rc=1\nrc=2\n',
+    'rg: unrecognized file type: nosuch\n',
     0,
   ],
   [
