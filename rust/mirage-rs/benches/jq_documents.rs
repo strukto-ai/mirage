@@ -78,7 +78,7 @@ fn events(separator: &str) -> String {
 }
 
 /// The bytes written, their FNV-1a hash and the exit status.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Ran {
     written: usize,
     hash: u64,
@@ -86,6 +86,14 @@ struct Ran {
 }
 
 impl Ran {
+    fn begin() -> Self {
+        Self {
+            written: 0,
+            hash: 0xcbf2_9ce4_8422_2325,
+            status: 0,
+        }
+    }
+
     fn wrote(&mut self, bytes: &[u8]) {
         self.written += bytes.len();
         for byte in bytes {
@@ -100,7 +108,7 @@ fn run(config: &str, input: &[u8], check: bool) -> Ran {
     let mut stream = mirage_rs::open("jq", config.as_bytes()).unwrap();
     let mut chunks = input.chunks(CHUNK);
     let mut out = Vec::new();
-    let mut ran = Ran::default();
+    let mut ran = Ran::begin();
     loop {
         while stream.busy() {
             mirage_rs::drain_steps(&mut *stream, &mut out).unwrap();

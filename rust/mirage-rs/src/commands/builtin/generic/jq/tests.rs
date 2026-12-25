@@ -193,6 +193,7 @@ fn a_light_output_prints_as_the_printer_prints_it() {
     let mut values = vec![
         "null".to_string(),
         "false".into(),
+        "nan".into(),
         "-0".into(),
         "1.000".into(),
         "1E+2".into(),
@@ -219,12 +220,12 @@ fn a_light_output_prints_as_the_printer_prints_it() {
     ] {
         let config: super::format::Config = serde_json::from_value(options.clone()).unwrap();
         for value in &values {
-            let mut printer =
-                super::eval::Formatting::begin(&config, parse_json(value).unwrap().dump());
+            let parsed = parse_json(value).unwrap();
+            let falsy = !parsed.truthy();
+            let mut printer = super::eval::Formatting::begin(&config, parsed.dump(), falsy);
             assert!(printer.run(&mut u64::MAX.clone()).unwrap().is_ok());
             let mut want = Vec::new();
             printer.take(&mut want);
-            let falsy = matches!(value.as_str(), "null" | "false");
             let (_, got) = printed(".", value, options.clone(), 1 << 16);
             assert_eq!(
                 stdout(&got),
