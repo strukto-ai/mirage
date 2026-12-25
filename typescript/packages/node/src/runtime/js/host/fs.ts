@@ -16,7 +16,7 @@ import { Buffer } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
 import type * as fsPromises from 'node:fs/promises'
-import { createRequire } from 'node:module'
+import nodeModule, { createRequire } from 'node:module'
 import { posix } from 'node:path'
 import { type Interface, createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -33,7 +33,7 @@ import { posixStat } from '@struktoai/mirage-core/runtime/stat'
 import { PrefixResolver } from '@struktoai/mirage-core/runtime/resolver'
 import type { VFSEntry, VFSStat } from '@struktoai/mirage-core/runtime/types'
 import { MountMode, type SetAttrFields } from '@struktoai/mirage-core/types'
-import { SERVING } from '@struktoai/mirage-core/utils/async_context'
+import { SERVING, serving } from '@struktoai/mirage-core/utils/async_context'
 import { MAX_SYMLINK_HOPS } from '@struktoai/mirage-core/utils/path'
 import { entryName } from '@struktoai/mirage-core/utils/remnants'
 import { pathMode } from '@struktoai/mirage-core/workspace/files'
@@ -1309,7 +1309,8 @@ class HostFs implements Record<
  * a sync spelling refuses a mounted path, since the workspace answers
  * asynchronously. A path no mount owns reaches node's own function in
  * every spelling, so the rest of the process keeps its filesystem, and
- * so does a call the workspace makes while it serves one (`SERVING`).
+ * so do a call the workspace makes while it serves one (`SERVING`) and
+ * the reads of node's own module loader.
  * ESM named imports of `node:fs/promises` keep node's functions: an ES
  * module binds them at link time, which is also why a node backend's
  * own host I/O never routes back into the workspace.
@@ -1325,11 +1326,10 @@ export function patchNodeFs(ws: Workspace): () => void {
     if (typeof original !== 'function') return
     swapped.push([target, name, original])
     // The patch is for the embedding program's own code. What the workspace
-    // runs while it serves a call is not that code: a backend's client
-    // module loaded on its first use, which node's loader reads
-    // synchronously, or a library of a backend's that reaches the host
-    // through CommonJS `fs`. Under a mount at `/` each of those is spelled
-    // like a mounted path, so it is told apart by `SERVING`.
+    // runs while it serves a call is not that code, such as a library of a
+    // backend's that reaches the host through CommonJS `fs`. Under a mount
+    // at `/` its paths are spelled like mounted ones, so it is told apart
+    // by `SERVING`.
     const own = (node: Fn): Fn => {
       const routed = make(node)
       return (...args) => (SERVING.getStore() === true ? node(...args) : routed(...args))
@@ -1502,7 +1502,20 @@ export function patchNodeFs(ws: Workspace): () => void {
     })
   }
 
+  // node's loader reads a module's file through this same `fs`, whoever
+  // imports it: a backend's or a state store's client on its first use, or a
+  // module of the program's own. The read is node's, never the program's.
+  // Bun has no such hooks, and its loader does not read through `fs`.
+  const loader =
+    typeof nodeModule.registerHooks === 'function'
+      ? nodeModule.registerHooks({
+          resolve: (specifier, context, next) => serving(() => next(specifier, context)),
+          load: (url, context, next) => serving(() => next(url, context)),
+        })
+      : null
+
   return function restore(): void {
+    loader?.deregister()
     for (const [target, name, original] of swapped.reverse()) target[name] = original
   }
 }

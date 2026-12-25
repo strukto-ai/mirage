@@ -20,6 +20,10 @@ import { render } from '@struktoai/mirage-core/test-utils'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { RAMNamespaceStore } from '@struktoai/mirage-core/workspace/mount/namespace/ram'
+import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
+import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
+import { S3WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/s3'
+import { SqlWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/sql'
 import type fs from 'node:fs'
 import {
   existsSync,
@@ -30,13 +34,16 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createServer as createHttpServer } from 'node:http'
 import { createRequire } from 'node:module'
-import { createServer } from 'node:net'
+import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DiskVFS } from '../../../vfs/disk/disk.ts'
+import { PostgresSqlDriver } from '../../../vfs/sql/postgres.ts'
+import { RedisWorkspaceStateStore } from '../../../workspace/store/redis.ts'
 import { Workspace } from '../../../workspace.ts'
 import { patchNodeFs } from './fs.ts'
 
@@ -279,7 +286,6 @@ describe('patchNodeFs — routed calls', () => {
     ['a dry run', (ws) => ws.explain('cat /mine.txt')],
     ['a snapshot', (ws) => ws.snapshot()],
     ['a copy', async (ws) => (await ws.copy()).close()],
-    ['the history', (ws) => ws.history()],
   ])('leaves a call the workspace makes while it serves %s to node', async (_name, serve) => {
     // The patch is for the embedding program's own code. What the workspace
     // runs on the way to an answer is not that code, and under a mount at /
@@ -330,6 +336,64 @@ describe('patchNodeFs — routed calls', () => {
     // The program's own calls stay the mount's, and its sync ones refused.
     expect(await fs.promises.readFile('/mine.txt', 'utf8')).toBe('R')
     expect(() => fs.readFileSync('/mine.txt')).toThrow(/sync fs methods not supported/)
+    await ws.close()
+  })
+
+  it.each<[string, (s3: string) => WorkspaceStateStore, (ws: Workspace) => Promise<unknown>]>([
+    [
+      'Redis',
+      () => new RedisWorkspaceStateStore({ url: 'redis://127.0.0.1:9', root: scratch }),
+      (ws) => ws.jobs(),
+    ],
+    [
+      'Postgres',
+      () => new SqlWorkspaceStateStore(new PostgresSqlDriver('postgres://u:p@127.0.0.1:9/d')),
+      (ws) => ws.jobs(),
+    ],
+    [
+      'S3',
+      (endpoint) =>
+        new RAMWorkspaceStateStore({
+          sessions: new S3WorkspaceStateStore({
+            bucket: 'b',
+            region: 'us-east-1',
+            endpoint,
+            accessKeyId: 'a',
+            secretAccessKey: 's',
+            forcePathStyle: true,
+          }),
+        }),
+      (ws) => ws.delete(),
+    ],
+  ])('reaches a %s store no line or file call opened before', async (_name, store, call) => {
+    // The store's client loads its own modules and reads its own config on
+    // its first use. Nothing listens for the first two stores, and the last
+    // one's server refuses, so the call ends on the server's word.
+    const server = createHttpServer((_request, response) => {
+      response.writeHead(403).end('<Error><Code>AccessDenied</Code></Error>')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { store: store(`http://127.0.0.1:${String(port)}`) },
+    )
+    restore = patchNodeFs(ws)
+    const failure = await call(ws).catch((err: unknown) => err)
+    await ws.close().catch(() => undefined)
+    server.close()
+    const causes = failure instanceof AggregateError ? (failure.errors as unknown[]) : [failure]
+    expect(causes.join()).toMatch(/ECONNREFUSED|AccessDenied/)
+  })
+
+  it('leaves a module to node, whoever imports it', async () => {
+    // node's loader reads a module's file through the `fs` the patch swaps.
+    writeFileSync(join(scratch, 'one.mjs'), "export default 'one'\n")
+    writeFileSync(join(scratch, 'two.cjs'), "module.exports = () => import('./one.mjs')\n")
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    restore = patchNodeFs(ws)
+    const load = requireCjs(join(scratch, 'two.cjs')) as () => Promise<{ default: string }>
+    expect((await load()).default).toBe('one')
     await ws.close()
   })
 

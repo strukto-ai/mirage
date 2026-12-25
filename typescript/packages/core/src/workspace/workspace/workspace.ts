@@ -1493,7 +1493,7 @@ export class Workspace {
   ): Promise<JsonObject[]> {
     const { sessionId, since, last, vfs = false } = options
     const kinds = new Set<unknown>([EVENT_COMMAND, EVENT_RESULT, ...(vfs ? [EVENT_VFS] : [])])
-    const picked = (await serving(() => this.observer.events(sessionId))).filter(
+    const picked = (await this.observer.events(sessionId)).filter(
       (e) =>
         kinds.has(e.type) &&
         (since === undefined || (typeof e.timestamp === 'number' ? e.timestamp : 0) >= since),
@@ -3777,10 +3777,11 @@ export class Workspace {
     }
   }
 
-  private async runClose(
-    dropState: boolean,
-    pause: ReadonlySet<string> | null = null,
-  ): Promise<void> {
+  private runClose(dropState: boolean, pause: ReadonlySet<string> | null = null): Promise<void> {
+    return serving(() => this.tearDown(dropState, pause))
+  }
+
+  private async tearDown(dropState: boolean, pause: ReadonlySet<string> | null): Promise<void> {
     this.#connections.close()
     this.diffPool.stop()
     const executions = [...this.shellExecutions]
