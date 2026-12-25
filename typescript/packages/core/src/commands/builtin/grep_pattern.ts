@@ -15,8 +15,8 @@
 import { materialize } from '../../io/types.ts'
 import { RegexError } from '../../rs/errors.ts'
 import { LineRegex, type LineSyntax } from '../../rs/regex.ts'
-import { decodeText } from '../../shell/bytes.ts'
-import { PathSpec } from '../../types.ts'
+import { decodeText, textView } from '../../shell/bytes.ts'
+import type { PathSpec } from '../../types.ts'
 import { UsageError } from '../errors.ts'
 import type { FlagView } from '../spec/flag_view.ts'
 import { RegexSyntax } from './types.ts'
@@ -41,10 +41,10 @@ export function patternArg(texts: readonly string[], flags: FlagView): string | 
 
 const SURROGATE = /[\ud800-\udfff]/u
 
-function patternArguments(texts: readonly string[], flags: FlagView): readonly string[] {
+/** The -e values, or the positional where there are none, as typed. */
+export function patternArguments(texts: readonly string[], flags: FlagView): string[] {
   const e = flags.asList('regexp')
-  if (e.length > 0) return e
-  return texts[0] === undefined ? [] : [texts[0]]
+  return e.length > 0 ? e : texts.slice(0, 1)
 }
 
 /** Preserve inline argument boundaries before joining the pattern list. */
@@ -60,9 +60,79 @@ export function inlinePatterns(
   return patterns
 }
 
-// Resolve the full pattern list from -e values, the positional, and -f
-// pattern files (read via the backend stream). Shared by the grep, rg, and
-// zgrep generics. When -f supplies zero patterns the NEVER_MATCH sentinel is
+/**
+ * The patterns a -f file holds, one a line; an empty file holds none. rg takes
+ * a CRLF for a line's end, where grep keeps the CR.
+ */
+export function patternLines(name: string, data: Uint8Array): string[] {
+  let text = decodeText(data)
+  if (name === 'rg') text = text.replaceAll('\r\n', '\n')
+  if (text === '') return []
+  return (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n')
+}
+
+/** The -e values and the -f files' patterns, in the order typed. */
+export function typedPatterns(flags: FlagView, files: readonly string[][]): string[] {
+  const given = flags.asList('regexp').map((pattern) => [pattern])
+  return asTyped(flags, given, files)
+}
+
+/**
+ * Where each pattern of grep's list is from, in the order typed: `FILE:LINE`
+ * for a line of a -f file, given with how many it holds, and nothing for one
+ * on the command line, where each line of an -e value is a pattern.
+ */
+export function patternOrigins(
+  flags: FlagView,
+  files: readonly (readonly [PathSpec, number])[],
+): string[] {
+  const given = flags.asList('regexp').map((pattern) => pattern.split('\n').map(() => ''))
+  const read = files.map(([path, count]) =>
+    Array.from({ length: count }, (_, line) => `${path.rawPath}:${String(line + 1)}`),
+  )
+  return asTyped(flags, given, read)
+}
+
+/** What the -e options and the -f files give, in the order typed. */
+function asTyped(flags: FlagView, given: readonly string[][], read: readonly string[][]): string[] {
+  const values = given.values()
+  const files = read.values()
+  return flags
+    .occurrences('regexp', 'file')
+    .flatMap(([name]) => (name === 'regexp' ? values : files).next().value ?? [])
+}
+
+/**
+ * Every pattern a line gives: each -e value and each line of a -f file (read
+ * via the backend stream), or the positional where there are neither; null
+ * when it gives none. The list is empty where the -f files hold none.
+ */
+export async function patternList(
+  name: string,
+  texts: readonly string[],
+  flags: FlagView,
+  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
+): Promise<{ patterns: string[] | null; error: string | null }> {
+  const read: string[][] = []
+  for (const file of flags.asPaths('file')) {
+    let fileData: Uint8Array
+    try {
+      fileData = await materialize(stream(file))
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { patterns: null, error: `${name}: ${file.rawPath}: ${msg}\n` }
+    }
+    read.push(patternLines(name, fileData))
+  }
+  if (read.length > 0) return { patterns: typedPatterns(flags, read), error: null }
+  const patterns = patternArguments(texts, flags)
+  // Program-file preparation keeps the option once it read the files.
+  const none = patterns.length === 0 && flags.raw('file') === undefined
+  return { patterns: none ? null : patterns, error: null }
+}
+
+// `patternList` as grep and zgrep read it: a newline in an argument separates
+// patterns too. When -f supplies zero patterns the NEVER_MATCH sentinel is
 // returned with neverMatch=true (callers must skip -F escaping for it).
 export async function resolvePattern(
   name: string,
@@ -70,45 +140,10 @@ export async function resolvePattern(
   flags: FlagView,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
 ) {
-  let pattern = patternArg(texts, flags)
-  let neverMatch = false
-  // `raw` rather than `asList`, mirroring Python's `flags.raw(file_key)`: an
-  // empty -f list still means "-f was supplied", which is what turns on the
-  // NEVER_MATCH sentinel below.
-  const patternFiles = flags.raw('file')
-  if (Array.isArray(patternFiles)) {
-    for (const file of patternFiles) {
-      const patternSpec = PathSpec.fromStrPath(file instanceof PathSpec ? file.virtual : file)
-      let fileData: Uint8Array
-      try {
-        fileData = await materialize(stream(patternSpec))
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        const shown = file instanceof PathSpec ? file.rawPath : file
-        return { pattern: null, neverMatch: false, error: `${name}: ${shown}: ${msg}\n` }
-      }
-      pattern = mergePatternList(pattern, fileData)
-    }
-    if (pattern === null) {
-      pattern = NEVER_MATCH
-      neverMatch = true
-    }
-  }
-  return { pattern, neverMatch, error: null }
-}
-
-export function mergePatternList(
-  pattern: string | null,
-  fileData: Uint8Array | null,
-): string | null {
-  const parts: string[] = pattern === null ? [] : pattern.split('\n')
-  if (fileData !== null && fileData.length > 0) {
-    let text = decodeText(fileData)
-    if (text.endsWith('\n')) text = text.slice(0, -1)
-    for (const item of text.split('\n')) parts.push(item)
-  }
-  if (parts.length === 0) return null
-  return parts.join('\n')
+  const { patterns, error } = await patternList(name, texts, flags, stream)
+  if (patterns === null) return { pattern: null, neverMatch: false, error }
+  const neverMatch = patterns.length === 0
+  return { pattern: neverMatch ? NEVER_MATCH : patterns.join('\n'), neverMatch, error }
 }
 
 /**
@@ -147,8 +182,8 @@ export function patternWarnings(matcher: LineRegex, prog = 'grep'): string {
 
 /**
  * Compile a pattern list into one matcher; `utf8` means the lines are text
- * under a UTF-8 locale. A refusal is GNU grep's wording, and exits 2 as grep
- * does.
+ * under a UTF-8 locale, and `origins` is from `patternOrigins`. A refusal is
+ * in real grep's words, and exits 2 as grep does.
  */
 export function compilePattern(
   pattern: string,
@@ -158,6 +193,7 @@ export function compilePattern(
   syntax = RegexSyntax.EXTENDED,
   utf8 = false,
   lineRegexp = false,
+  origins: readonly string[] = [],
 ): LineRegex {
   // GNU grep 3.11: -x overrides -w in either order.
   wholeWord = wholeWord && !lineRegexp
@@ -169,9 +205,10 @@ export function compilePattern(
         ? 'basic'
         : 'extended'
   try {
-    return new LineRegex(pattern.split('\n'), kind, ignoreCase, utf8, wholeWord, lineRegexp)
+    const patterns = pattern.split('\n')
+    return new LineRegex(patterns, kind, ignoreCase, utf8, wholeWord, lineRegexp, false, origins)
   } catch (err) {
-    if (err instanceof RegexError) throw new UsageError(`grep: ${err.message}`)
+    if (err instanceof RegexError) throw new UsageError(`grep: ${textView(err.message)}`)
     throw err
   }
 }

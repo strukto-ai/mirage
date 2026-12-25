@@ -16,8 +16,8 @@ import { describe, expect, it } from 'vitest'
 import {
   compilePattern,
   matcherSyntax,
-  mergePatternList,
   NEVER_MATCH,
+  patternLines,
   patternWarnings,
   resolvePattern,
 } from './grep_pattern.ts'
@@ -80,25 +80,15 @@ describe('compilePattern', () => {
   })
 })
 
-describe('mergePatternList', () => {
-  it('file only', () => {
-    expect(mergePatternList(null, ENC.encode('foo\nbar\n'))).toBe('foo\nbar')
-  })
-
-  it('combines flag and file patterns', () => {
-    expect(mergePatternList('x', ENC.encode('y\nz\n'))).toBe('x\ny\nz')
-  })
-
-  it('no file keeps the pattern', () => {
-    expect(mergePatternList('x', null)).toBe('x')
-  })
-
-  it('empty file yields null (GNU: zero patterns)', () => {
-    expect(mergePatternList(null, new Uint8Array())).toBeNull()
-  })
-
-  it('single blank line is one empty pattern', () => {
-    expect(mergePatternList(null, ENC.encode('\n'))).toBe('')
+describe('patternLines', () => {
+  it.each([
+    ['grep', 'foo\nbar\n', ['foo', 'bar']],
+    ['grep', 'foo\r\nbar', ['foo\r', 'bar']],
+    ['rg', 'foo\r\nbar\r', ['foo', 'bar\r']],
+    ['rg', '\r\n', ['']],
+    ['rg', '', []],
+  ])('reads one pattern a line for %s from %j', (name, data, patterns) => {
+    expect(patternLines(name, ENC.encode(data))).toEqual(patterns)
   })
 })
 
@@ -209,7 +199,8 @@ describe('resolvePattern', () => {
       error: 'grep: pats: Permission denied\n',
     })
     const gone = failing('gone')
-    expect(await resolvePattern('zgrep', [], view({ file: ['/w/p'] }), gone)).toEqual({
+    const p = PathSpec.fromStrPath('/w/p')
+    expect(await resolvePattern('zgrep', [], view({ file: [p] }), gone)).toEqual({
       pattern: null,
       neverMatch: false,
       error: 'zgrep: /w/p: gone\n',
@@ -221,7 +212,8 @@ describe('resolvePattern', () => {
       await Promise.resolve()
       yield* []
     }
-    expect(await resolvePattern('grep', [], view({ file: ['/w/empty'] }), empty)).toEqual({
+    const p = PathSpec.fromStrPath('/w/empty')
+    expect(await resolvePattern('grep', [], view({ file: [p] }), empty)).toEqual({
       pattern: NEVER_MATCH,
       neverMatch: true,
       error: null,

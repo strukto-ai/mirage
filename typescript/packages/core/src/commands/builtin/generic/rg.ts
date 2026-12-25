@@ -47,7 +47,7 @@ import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { byteView, decodeText, encodeText, textView } from '../../../shell/bytes.ts'
 import { scanned } from '../../../rs/scan.ts'
-import { inlinePatterns, resolvePattern } from '../grep_pattern.ts'
+import { inlinePatterns, patternList } from '../grep_pattern.ts'
 import {
   compiledHints,
   rgOriginals,
@@ -693,12 +693,15 @@ export async function rgGeneric(
       ? inlinePatterns(texts, fl)
       : null
   if (!f.listFiles) {
-    const resolution = await resolvePattern('rg', texts, fl, stream)
-    if (resolution.error !== null) {
-      return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(resolution.error) })]
+    const { patterns, error } = await patternList('rg', texts, fl, stream)
+    if (error !== null) {
+      return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(error) })]
     }
-    if (resolution.pattern === null) return usage(RG_NO_PATTERN)
-    pat = await openRg(resolution.pattern, resolution.neverMatch, f)
+    if (patterns === null) return usage(RG_NO_PATTERN)
+    // -f files that hold no pattern leave ripgrep nothing to search for, so it
+    // reads no operand, whatever the output mode (14.1.1).
+    if (patterns.length === 0) return [null, new IOResult({ exitCode: 1 })]
+    pat = await openRg(patterns, f)
   }
   try {
     let settled = noneSettled

@@ -127,7 +127,7 @@ fn short_records_bound_allocation_volume_and_live_input() {
         }
         let allocated = filter_memory(
             "rg",
-            br#"{"pattern":"theta","fixed_string":true,"count_only":true}"#,
+            br#"{"patterns":["theta"],"fixed_string":true,"count_only":true}"#,
             br#"{"binary_mode":"text"}"#,
             &rows,
             bytes,
@@ -153,7 +153,7 @@ fn short_records_bound_allocation_volume_and_live_input() {
             let begin = format!(r#"{{"binary_mode":"{mode}","encoding":"windows-1252"}}"#);
             filter_memory(
                 "rg",
-                br#"{"pattern":"theta","count_only":true}"#,
+                br#"{"patterns":["theta"],"count_only":true}"#,
                 begin.as_bytes(),
                 &rows,
                 bytes,
@@ -164,28 +164,28 @@ fn short_records_bound_allocation_volume_and_live_input() {
     for records in [16_384, 131_072] {
         for (config, row, expected) in [
             (
-                br#"{"pattern":"z"}"#.as_slice(),
+                br#"{"patterns":["z"]}"#.as_slice(),
                 b"a\n".as_slice(),
                 Vec::new(),
             ),
             (
-                br#"{"pattern":"a","count_only":true}"#.as_slice(),
+                br#"{"patterns":["a"],"count_only":true}"#.as_slice(),
                 b"a\n".as_slice(),
                 format!("{records}\n").into_bytes(),
             ),
             (
-                br#"{"pattern":"a","count_matches":true}"#.as_slice(),
+                br#"{"patterns":["a"],"count_matches":true}"#.as_slice(),
                 b"a\nz\n".as_slice(),
                 format!("{records}\n").into_bytes(),
             ),
             // Printed lines, as they stand and behind a line number.
             (
-                br#"{"pattern":"a"}"#.as_slice(),
+                br#"{"patterns":["a"]}"#.as_slice(),
                 b"a\n".as_slice(),
                 b"a\n".repeat(records),
             ),
             (
-                br#"{"pattern":"[a-c]+,d","line_numbers":true}"#.as_slice(),
+                br#"{"patterns":["[a-c]+,d"],"line_numbers":true}"#.as_slice(),
                 b"abc,d\n".as_slice(),
                 (1..=records)
                     .flat_map(|number| format!("{number}:abc,d\n").into_bytes())
@@ -204,13 +204,13 @@ fn short_records_bound_allocation_volume_and_live_input() {
 
     for (config, oversized, short, expected) in [
         (
-            br#"{"pattern":"z","count_only":true}"#.as_slice(),
+            br#"{"patterns":["z"],"count_only":true}"#.as_slice(),
             [vec![b'x'; 512 * 1024], b"\n".to_vec()].concat(),
             b"x\n".repeat(32_768),
             Vec::new(),
         ),
         (
-            br#"{"pattern":"a","count_matches":true}"#.as_slice(),
+            br#"{"patterns":["a"],"count_matches":true}"#.as_slice(),
             [vec![b'a'; 32_768], b"\n".to_vec()].concat(),
             b"a\n".repeat(32_768),
             b"65537\n".to_vec(),
@@ -247,7 +247,7 @@ fn short_records_bound_allocation_volume_and_live_input() {
     }
 
     let data = b"a\n".repeat(32768);
-    let mut stream = mirage_rs::open("rg", br#"{"pattern":"z"}"#).unwrap();
+    let mut stream = mirage_rs::open("rg", br#"{"patterns":["z"]}"#).unwrap();
     stream.begin(b"{}").unwrap();
     let mut out = Vec::new();
     ALLOCATED.store(0, Ordering::Relaxed);
@@ -277,8 +277,11 @@ fn short_records_bound_allocation_volume_and_live_input() {
     const CHUNK: usize = 64 * 1024;
     let records = CHUNK * 8;
     let data = [b"x".to_vec(), b"a\n".repeat(records)].concat();
-    let mut stream =
-        mirage_rs::open("rg", br#"{"pattern":"a","count_only":true,"stats":true}"#).unwrap();
+    let mut stream = mirage_rs::open(
+        "rg",
+        br#"{"patterns":["a"],"count_only":true,"stats":true}"#,
+    )
+    .unwrap();
     stream.begin(b"{}").unwrap();
     let mut out = Vec::new();
     let baseline = LIVE.load(Ordering::Relaxed);
@@ -312,7 +315,7 @@ fn short_records_bound_allocation_volume_and_live_input() {
     let data = [vec![b'a'; RECORD], b"\r\nx\r\n".to_vec()].concat();
     let mut stream = mirage_rs::open(
         "rg",
-        br#"{"pattern":"\\r","multiline":true,"crlf":true,"count_only":true}"#,
+        br#"{"patterns":["\\r"],"multiline":true,"crlf":true,"count_only":true}"#,
     )
     .unwrap();
     stream.begin(b"{}").unwrap();
@@ -453,7 +456,7 @@ fn giant_search_record_growth() {
         ),
         (
             "rg",
-            r#"{"pattern":"missing"}"#,
+            r#"{"patterns":["missing"]}"#,
             r#"{"name":"f","binary_mode":"quit"}"#,
         ),
     ] {

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { byteView, encodeText } from '../../shell/bytes.ts'
+import { byteView, encodeText, textView } from '../../shell/bytes.ts'
 import type { SharedInput } from '../../io/async_line_iterator.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import type { IOResult } from '../../io/types.ts'
@@ -28,14 +28,15 @@ import { RegexSyntax } from './types.ts'
 
 /**
  * The mirage-rs grep stream's configuration for a command line; a null
- * pattern is a -f list of no patterns, which matches nothing. Mirrors
- * Python's stream_config.
+ * pattern is a -f list of no patterns, which matches nothing, and `origins`,
+ * from patternOrigins, is for a refusal. Mirrors Python's stream_config.
  */
 export function streamConfig(
   f: GrepFlags,
   pattern: string | null,
   utf8: boolean,
   lookup: SearchLookup = 'none',
+  origins: readonly string[] = [],
 ): Record<string, JsonValue> {
   const patterns: Uint8Array[] = []
   if (pattern !== null) {
@@ -58,6 +59,7 @@ export function streamConfig(
   return {
     lookup,
     patterns: patterns.map((part) => byteView(part)),
+    origins: origins.map((origin) => byteView(origin)),
     syntax,
     ignore_case: f.ignoreCase,
     word: f.wholeWord,
@@ -95,7 +97,7 @@ export async function openGrep(
   try {
     stream = await openStream('grep', config)
   } catch (error) {
-    if (error instanceof StreamRefusal) throw new UsageError(`grep: ${error.message}`)
+    if (error instanceof StreamRefusal) throw new UsageError(`grep: ${textView(error.message)}`)
     throw error
   }
   return [stream, stream.takeStderr()]

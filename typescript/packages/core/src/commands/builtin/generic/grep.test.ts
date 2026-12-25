@@ -202,6 +202,12 @@ it.each([
     'grep: d: Is a directory\n',
     0,
   ],
+  [
+    "printf '[\\n' > $'p\\xff'; for o in -f$'p\\xff' -A$'1\\xff'; do grep $o x p 2>&1 | od -An -tx1 | head -n 1; done",
+    ' 67 72 65 70 3a 20 70 ff 3a 31 3a 20 49 6e 76 61\n 67 72 65 70 3a 20 31 ff 3a 20 69 6e 76 61 6c 69\n',
+    '',
+    0,
+  ],
 ])('answers %s as GNU grep does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -222,6 +228,12 @@ it.each([
 // directory holding a directory m, which mirage mounts on its own, as a
 // second device would be. Mirrors test_grep.py.
 it.each([
+  [
+    "printf 'ab\\n' > a; printf 'ab\\n' > m/b; printf 'ok\\n(\\n[a\\n' > p; : > none; grep -E -e '[' -f p a m; echo rc=$?; grep -c -f none a m nope; echo rc=$?; grep -vc '' a m nope; echo rc=$?; grep -vcx '' a m/b; grep -P -e ab -e ab a m/b",
+    'rc=2\nrc=1\nrc=1\na:1\nm/b:1\na:ab\nm/b:ab\n',
+    'grep: Invalid regular expression\ngrep: p:2: Unmatched ( or \\(\ngrep: p:3: Unmatched [, [^, [:, [., or [=\n',
+    0,
+  ],
   ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep foo a m/b", 'a:foo\nm/b:foo\n', '', 0],
   [
     "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -r foo . | sort",

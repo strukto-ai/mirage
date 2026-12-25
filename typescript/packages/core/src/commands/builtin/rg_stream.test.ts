@@ -35,7 +35,7 @@ function flagsOf(flags: Record<string, FlagValue>): RgFlags {
 
 it('takes both compile limits from the parsed flags', () => {
   const flags = flagsOf({ regex_size_limit: '2K', dfa_size_limit: '4K' })
-  expect(streamConfig('needle', false, flags)).toMatchObject({
+  expect(streamConfig(['needle'], flags)).toMatchObject({
     regex_size_limit: 2048,
     dfa_size_limit: 4096,
   })
@@ -60,7 +60,7 @@ it.each<{
 ])(
   'compiled terms describe safe backend candidates for $pattern ($flags)',
   async ({ pattern, flags, want }) => {
-    const program = await openRg(pattern, false, flagsOf(flags))
+    const program = await openRg([pattern], flagsOf(flags))
     try {
       expect(compiledHints(program.stream).containing).toEqual(want)
     } finally {
@@ -72,7 +72,7 @@ it.each<{
 it.each(['query|', 'query|ab', 'query|a.*b', 'query\\|other', '(?i)query'])(
   'leaves incomplete alternatives in %s to the matcher',
   async (pattern) => {
-    const program = await openRg(pattern, false, flagsOf({ ignore_case: true }))
+    const program = await openRg([pattern], flagsOf({ ignore_case: true }))
     try {
       expect(compiledHints(program.stream).grouped).toBeNull()
     } finally {
@@ -86,7 +86,7 @@ it.each([
   ['Needles', false],
 ] as const)('uses smart case for the grouped literal %s', async (pattern, folds) => {
   const flags = flagsOf({ smart_case: true, word_regexp: true })
-  const program = await openRg(pattern, false, flags)
+  const program = await openRg([pattern], flags)
   try {
     const hints = compiledHints(program.stream)
     expect(hints.grouped ?? hints.containing).toEqual({
@@ -100,7 +100,7 @@ it.each([
 })
 
 it('reports an invalid native pattern as a usage error', async () => {
-  await expect(openRg('(', false, flagsOf({}))).rejects.toBeInstanceOf(UsageError)
+  await expect(openRg(['('], flagsOf({}))).rejects.toBeInstanceOf(UsageError)
 })
 
 it('preserves byte offsets across chunks and settles counts', async () => {
@@ -112,7 +112,7 @@ it('preserves byte offsets across chunks and settles counts', async () => {
     text: true,
     stats: true,
   })
-  const program = await openRg('needle', false, f)
+  const program = await openRg(['needle'], f)
   const tally: Tally = { selected: false }
   async function* source(): AsyncIterable<Uint8Array> {
     yield await Promise.resolve(data.subarray(0, 65536))
@@ -141,7 +141,7 @@ it.each([false, true])(
   'closes a stopped source without reading the next chunk (binary=%s)',
   async (binary) => {
     const f = flagsOf(binary ? {} : { quiet: true, text: true })
-    const program = await openRg('needle', false, f)
+    const program = await openRg(['needle'], f)
     const tally: Tally = { selected: false }
     let closed = false
     let reads = 0
@@ -175,7 +175,7 @@ it.each([false, true])(
 
 it.each([false, true])('searches without retaining unused captures (quiet=%s)', async (quiet) => {
   const f = flagsOf({ line_regexp: true, quiet, text: true })
-  const program = await openRg('(a)'.repeat(10000), false, f)
+  const program = await openRg(['(a)'.repeat(10000)], f)
   const tally: Tally = { selected: false }
   const data = ENC.encode('a'.repeat(10000) + '\n')
   async function* source(): AsyncIterable<Uint8Array> {
@@ -193,14 +193,14 @@ it.each([false, true])('searches without retaining unused captures (quiet=%s)', 
 })
 
 it('reports a capture memory refusal as a usage error', async () => {
-  const opening = openRg('(a)'.repeat(10000), false, flagsOf({ replace: '$1' }))
+  const opening = openRg(['(a)'.repeat(10000)], flagsOf({ replace: '$1' }))
   await expect(opening).rejects.toBeInstanceOf(UsageError)
   await expect(opening).rejects.toThrow(/working memory/)
 })
 
 it('settles final counts without repeated metadata during empty progress', async () => {
   const f = flagsOf({ text: true, stats: true })
-  const program = await openRg('needle', false, f)
+  const program = await openRg(['needle'], f)
   const tally: Tally = { selected: false }
   const metadata = vi.spyOn(program.stream, 'metadata')
   const data = ENC.encode('event=42 status=ok\n'.repeat(10000))
@@ -230,7 +230,7 @@ it('settles final counts without repeated metadata during empty progress', async
 
 it('settles a final count once per file', async () => {
   const f = flagsOf({ count: true })
-  const program = await openRg('needle', false, f)
+  const program = await openRg(['needle'], f)
   const metadata = vi.spyOn(program.stream, 'metadata')
   const data = ENC.encode('needle\nmiss\nneedle')
   async function* source(): AsyncIterable<Uint8Array> {
@@ -255,7 +255,7 @@ it('settles a final count once per file', async () => {
 
 it('keeps the current tally when the consumer closes after visible output', async () => {
   const f = flagsOf({ text: true, stats: true })
-  const program = await openRg('needle', false, f)
+  const program = await openRg(['needle'], f)
   const tally: Tally = { selected: false }
   let closed = false
   async function* source(): AsyncIterable<Uint8Array> {
@@ -289,7 +289,7 @@ it("hands on a chunk's output with one settle for what is held together", async 
   // settled once for it; the next chunk's output is its own. Mirrors
   // test_rg_stream.py, where what is held is joined into one write.
   const f = flagsOf({ text: true })
-  const program = await openRg('needle', false, f)
+  const program = await openRg(['needle'], f)
   const tally: Tally = { selected: false }
   const data = ENC.encode(('needle ' + 'x'.repeat(92) + '\n').repeat(3000))
   async function* source(): AsyncIterable<Uint8Array> {
@@ -332,7 +332,7 @@ it('spends the yield budget on every pull of the input', async () => {
   // pull still spends the budget, so a run of them yields and meets the
   // signal. Mirrors test_rg_stream.py.
   const f = flagsOf({})
-  const program = await openRg('needle', false, f)
+  const program = await openRg(['needle'], f)
   const tally: Tally = { selected: false }
   async function* source(): AsyncIterable<Uint8Array> {
     for (let pull = 0; pull < 5000; pull += 1) yield new Uint8Array(0)

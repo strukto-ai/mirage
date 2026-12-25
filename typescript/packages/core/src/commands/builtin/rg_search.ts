@@ -233,14 +233,14 @@ function* regexLiterals(pattern: string): Generator<string> {
 }
 
 /**
- * Whether -S searches `pattern` without regard to case: it has at least one
- * literal character and none of them is uppercase. `fixedString` is -F,
+ * Whether -S searches `patterns` without regard to case: they have at least
+ * one literal character and none of them is uppercase. `fixedString` is -F,
  * where every character is a literal.
  */
-export function smartCaseFolds(pattern: string, fixedString: boolean): boolean {
+export function smartCaseFolds(patterns: readonly string[], fixedString: boolean): boolean {
   let found = false
-  for (const part of pattern.split('\n')) {
-    for (const ch of fixedString ? Array.from(part) : regexLiterals(part)) {
+  for (const pattern of patterns) {
+    for (const ch of fixedString ? Array.from(pattern) : regexLiterals(pattern)) {
       found = true
       if (/^\p{Uppercase}$/u.test(ch)) return false
     }
@@ -258,10 +258,10 @@ export function smartCaseFolds(pattern: string, fixedString: boolean): boolean {
 // are kept for --stats and --json: the matches in the selected lines, the
 // selected lines, the bytes read before the search stopped, and a binary
 // file's first NUL.
-// Whether the search ignores case: -i, or -S over a pattern with no
-// uppercase literal in it.
-export function foldsCase(pattern: string, fixed: boolean, f: RgFlags): boolean {
-  return f.ignoreCase || (f.smartCase && smartCaseFolds(pattern, fixed))
+// Whether the search ignores case: -i, or -S over patterns with no uppercase
+// literal in them.
+export function foldsCase(patterns: readonly string[], fixed: boolean, f: RgFlags): boolean {
+  return f.ignoreCase || (f.smartCase && smartCaseFolds(patterns, fixed))
 }
 
 export interface Tally {

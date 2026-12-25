@@ -229,6 +229,95 @@
         "n",
         "o"
       ]
+    },
+    {
+      "id": "rg_f_builds_its_list_in_the_order_typed",
+      "seq": 28160050,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( t() { printf 'abab\\nab b\\na b\\n'; }; for o in -on '-on -P' -c; do t | rg $o -f <(echo ab) -e abab -; echo; t | rg $o -e abab -f <(echo ab) -; echo; done; t | rg -on -f <(printf 'a\\r\\nb\\r\\n') -; t | rg -c -f <(printf 'ab\\r\\r\\n') -; echo rc=$?; t | grep -c -f <(printf 'a\\r\\n') -; t | rg -f <(printf 'ab\\nab\\n') -e '(' -; echo rc=$? )",
+      "expect": {
+        "exit": 0,
+        "stdout": "1:ab\n1:ab\n2:ab\n\n1:abab\n2:ab\n\n1:ab\n1:ab\n2:ab\n\n1:abab\n2:ab\n\n2\n\n2\n\n1:a\n1:b\n1:a\n1:b\n2:a\n2:b\n2:b\n3:a\n3:b\nrc=1\n0\nrc=2\n",
+        "stderr": "rg: regex parse error:\n    (?:ab)|(?:()\n           ^\nerror: unclosed group\n"
+      },
+      "flags": [
+        "f",
+        "e",
+        "o",
+        "n",
+        "P",
+        "c"
+      ]
+    },
+    {
+      "id": "rg_f_searches_nothing_for_an_empty_list",
+      "seq": 28160051,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( for o in '' -v -c '-c --include-zero' --files-without-match --passthru --stats --json; do rg $o -f /dev/null /data/a.txt /data/nosuch; echo rc=$?; done; rg -v -f /dev/null -t nosuch /data/a.txt; echo rc=$?; rg -c -f /dev/null -e hello /data/a.txt; grep -c -v -f /dev/null /data/a.txt; rg --files -f /data/nosuch /data/a.txt )",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=2\n1\n5\n/data/a.txt\n",
+        "stderr": "rg: unrecognized file type: nosuch\n"
+      },
+      "flags": [
+        "f",
+        "v",
+        "c",
+        "include_zero",
+        "files_without_match",
+        "passthru",
+        "stats",
+        "json",
+        "files"
+      ]
     }
   ]
 }

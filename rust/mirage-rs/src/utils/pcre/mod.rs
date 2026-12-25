@@ -40,8 +40,12 @@ pub(crate) struct Pcre {
     /// The pattern says where a search began, so it cannot begin at a match
     /// of `hir`.
     tied: bool,
-    /// Whether a match can hold a NUL, so cross a `--null-data` record.
-    pub(crate) matches_nul: bool,
+    /// A match could start inside a CRLF, which a search that moves on steps
+    /// over whole.
+    pub(crate) whole_crlf: bool,
+    /// A match can start past where its attempt began. Under `whole_crlf` the
+    /// pattern itself then steps over a CRLF.
+    pub(crate) keeps: bool,
     groups: usize,
     names: Vec<(String, usize)>,
     bytes: bool,
@@ -101,7 +105,8 @@ impl Pcre {
             hir,
             exact: translated.exact,
             tied: translated.tied,
-            matches_nul: translated.nul,
+            whole_crlf: translated.whole_crlf,
+            keeps: translated.keeps,
             groups: translated.groups + 1,
             names: translated.names,
             bytes: mode.bytes,

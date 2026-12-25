@@ -348,6 +348,48 @@
         "n",
         "o"
       ]
+    },
+    {
+      "id": "grep_f_names_the_file_and_line_of_a_bad_pattern",
+      "seq": 28160056,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/gfb; printf 'ok\\n(\\nok\\n[a\\n(\\n' > /data/gfb/p; ( cd /data/gfb; for o in '-f p' '-e x -f p' '-f p -e [' '-e ( -f p' '-f ./p -f p'; do grep -E $o /data/a.txt; echo \"rc=$?\"; done; grep -E -f - /data/a.txt < p; grep -E -e $'a\\n(' /data/a.txt; grep -f <(echo '[:digit:]') /data/a.txt; grep -F -c -f p /data/a.txt; grep -P -f p /data/a.txt; echo \"rc=$?\" )",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\nrc=2\nrc=2\nrc=2\nrc=2\n0\nrc=2\n",
+        "stderr": "grep: p:2: Unmatched ( or \\(\ngrep: p:4: Unmatched [, [^, [:, [., or [=\ngrep: p:2: Unmatched ( or \\(\ngrep: p:4: Unmatched [, [^, [:, [., or [=\ngrep: p:2: Unmatched ( or \\(\ngrep: p:4: Unmatched [, [^, [:, [., or [=\ngrep: Invalid regular expression\ngrep: Unmatched ( or \\(\ngrep: p:4: Unmatched [, [^, [:, [., or [=\ngrep: ./p:2: Unmatched ( or \\(\ngrep: ./p:4: Unmatched [, [^, [:, [., or [=\ngrep: -:2: Unmatched ( or \\(\ngrep: -:4: Unmatched [, [^, [:, [., or [=\ngrep: Unmatched ( or \\(\ngrep: character class syntax is [[:space:]], not [:space:]\ngrep: the -P option only supports a single pattern\n"
+      },
+      "flags": [
+        "f",
+        "e",
+        "E",
+        "P",
+        "F"
+      ]
     }
   ]
 }

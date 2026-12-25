@@ -45,18 +45,30 @@ const noDispatch = ((op: string, path: PathSpec) => {
 
 const ENC = new TextEncoder()
 
-describe('rg program files from stdin', () => {
+describe('pattern files from stdin', () => {
   it('lowers a -f - to --regexp', async () => {
     const [texts, flags, rest, error] = await prepareProgram(
       'rg',
       ['/in'],
-      { file: [typed('-')] },
+      { file: [typed('-')], regexp: ['c'] },
       ENC.encode('a\nb\n'),
       noDispatch,
     )
     expect(error).toBeNull()
-    expect([texts, flags]).toEqual([['/in'], { file: [], regexp: ['a\nb'] }])
+    expect([texts, flags]).toEqual([['/in'], { file: [], regexp: ['a', 'b', 'c'] }])
     expect(await materialize(rest)).toEqual(new Uint8Array())
+  })
+
+  it('keeps where each pattern of grep is from', async () => {
+    // Each line of an -e value is a pattern too, so it takes a place.
+    const [, flags] = await prepareProgram(
+      'grep',
+      ['/in'],
+      { file: [typed('-')], regexp: ['c\nd'] },
+      ENC.encode('a\nb\n'),
+      noDispatch,
+    )
+    expect(flags).toEqual({ file: ['-:1', '-:2', '', ''], regexp: ['a', 'b', 'c\nd'] })
   })
 })
 
@@ -127,6 +139,12 @@ describe('programFileRefusal', () => {
 // test_program.py.
 it.each([
   ["printf 'a\\n' > f; mkdir d; grep -f d f; echo rc=$?", 'rc=2\n', 'grep: d: Is a directory\n', 0],
+  [
+    "printf 'a\\n' > f; grep -f '' f; echo rc=$?; rg -f '' f; echo rc=$?; sed -f '' f; echo rc=$?",
+    'rc=2\nrc=2\nrc=4\n',
+    "grep: : No such file or directory\nrg: : No such file or directory (os error 2)\nsed: couldn't open file : No such file or directory\n",
+    0,
+  ],
   [
     "printf 'a\\n' > f; grep -f nope f; echo rc=$?",
     'rc=2\n',

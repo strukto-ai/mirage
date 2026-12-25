@@ -1,4 +1,4 @@
-import { mergePatternList } from '../grep_pattern.ts'
+import { patternLines, patternOrigins, typedPatterns } from '../grep_pattern.ts'
 import { parseFlags as grepFlags } from './grep.ts'
 import { parseFlags as rgFlags } from './rg.ts'
 import { UsageError } from '../../errors.ts'
@@ -51,7 +51,7 @@ export const FILE_KEYS: Readonly<Record<string, string>> = {
  * ripgrep 14.1.1, gzip 1.13). Mirrors Python's program_file_refusal.
  */
 export function programFileRefusal(name: string, path: PathSpec, err: unknown): [string, number] {
-  const shown = path.rawPath !== '' ? path.rawPath : path.virtual
+  const shown = path.rawPath
   const strerror = strerrorOf(err)
   const readFailed = isEisdir(err)
   if (name === 'sed') return [`sed: couldn't open file ${shown}: ${strerror}\n`, 4]
@@ -87,10 +87,11 @@ export async function readProgramFile(
 /**
  * The invocation's program files, or an empty list for inline programs.
  * grep's --exclude-from files count: they are read the same way, once, before
- * routing.
+ * routing. rg reads no pattern to list files or types.
  */
 export function programFiles(name: string, bag: Record<string, FlagValue>): PathSpec[] {
   const fl = new FlagView(bag, specOf(name))
+  if (name === 'rg' && (fl.asBool('files') || fl.asBool('type_list'))) return []
   const files = fl.asPaths(FILE_KEYS[name] ?? 'f')
   return name === 'grep' ? [...files, ...fl.asPaths('exclude_from')] : files
 }
@@ -243,12 +244,17 @@ export async function prepareProgram(
   const out = Object.fromEntries(Object.entries(bag).filter(([name]) => name !== key))
   if (isSearchCommand(name)) flagOccurrences(out).push(...flagOccurrences(bag))
   if (isSearchCommand(name) || name === 'zgrep') {
-    const expressions = fl.asList('regexp')
-    let pattern = expressions.length > 0 ? expressions.join('\n') : null
-    for (const data of pieces) pattern = mergePatternList(pattern, data)
-    // An empty pattern-file list preserves grep's zero-pattern sentinel.
-    out[key] = []
-    out.regexp = pattern === null ? [] : [pattern]
+    const read = pieces.map((data) => patternLines(name, data))
+    out.regexp = typedPatterns(fl, read)
+    // Once read, the option holds where each pattern is from, which only grep's
+    // refusal of one says. An empty list still tells no pattern from no -f.
+    out[key] =
+      name === 'rg' || fl.asBool('fixed_strings')
+        ? []
+        : patternOrigins(
+            fl,
+            files.map((path, i) => [path, read[i]?.length ?? 0]),
+          )
   } else if (name === 'sed') {
     const expressions = fl.asList('expression').values()
     const scripts = pieces.map((data) => decodeText(data)).values()

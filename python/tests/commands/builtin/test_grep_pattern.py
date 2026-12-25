@@ -6,7 +6,7 @@ from mirage.commands.builtin.grep_pattern import (
     NEVER_MATCH,
     compile_pattern,
     matcher_syntax,
-    merge_pattern_list,
+    pattern_lines,
     pattern_warnings,
 )
 from mirage.commands.builtin.types import RegexSyntax
@@ -68,24 +68,18 @@ def test_newline_separated_ignore_case():
     assert _selected(pat, "Bar")
 
 
-def test_merge_pattern_list_file_only():
-    assert merge_pattern_list(None, b"foo\nbar\n") == "foo\nbar"
-
-
-def test_merge_pattern_list_combines_flag_and_file():
-    assert merge_pattern_list("x", b"y\nz\n") == "x\ny\nz"
-
-
-def test_merge_pattern_list_no_file_keeps_pattern():
-    assert merge_pattern_list("x", None) == "x"
-
-
-def test_merge_pattern_list_empty_file_is_none():
-    assert merge_pattern_list(None, b"") is None
-
-
-def test_merge_pattern_list_blank_line_matches_all():
-    assert merge_pattern_list(None, b"\n") == ""
+@pytest.mark.parametrize(
+    "name, data, patterns",
+    [
+        ("grep", b"foo\nbar\n", ["foo", "bar"]),
+        ("grep", b"foo\r\nbar", ["foo\r", "bar"]),
+        ("rg", b"foo\r\nbar\r", ["foo", "bar\r"]),
+        ("rg", b"\r\n", [""]),
+        ("rg", b"", []),
+    ],
+)
+def test_a_pattern_file_holds_one_pattern_a_line(name, data, patterns):
+    assert pattern_lines(name, data) == patterns
 
 
 def test_never_match_pattern_matches_nothing():

@@ -201,15 +201,24 @@ def recurses(fl: FlagView) -> bool:
         return False
 
 
-def ends_early(f: GrepFlags) -> bool:
-    """Whether grep ends before it looks at an operand: under -m 0, which
-    selects no line, it does not even compile the pattern (grep 3.11).
-    -L, which lists the files with none selected, goes on.
+def ends_early(f: GrepFlags, pattern: str | None) -> bool:
+    """Whether grep ends before it looks at an operand, as grep 3.11 does
+    where no line can be selected: under -m 0, which does not even compile
+    the pattern, with no pattern, or with only an empty one under -v, which
+    every line holds. -L, which lists the files with none selected, goes on.
 
     Args:
         f (GrepFlags): parsed flags.
+        pattern (str | None): the pattern list, None for one of no patterns.
     """
-    return f.max_count == 0 and not f.files_without_match
+    if f.files_without_match:
+        return False
+    if f.max_count == 0:
+        return True
+    if pattern is None:
+        return not f.invert
+    bounded = f.whole_word or f.line_regexp
+    return f.invert and not pattern.strip("\n") and not bounded
 
 
 def _reads_every_operand(fl: FlagView) -> bool:
@@ -429,7 +438,7 @@ async def grep_generic(
     pattern, never_match = await resolve_pattern(
         texts, fl, operand_stream, GREP_NO_PATTERN
     )
-    if ends_early(f):
+    if ends_early(f, None if never_match else pattern):
         obsolete = fl.as_bool("unix_byte_offsets")
         return None, GrepResult(
             exit_code=1, stderr=UNIX_BYTE_OFFSETS if obsolete else None
@@ -446,7 +455,13 @@ async def grep_generic(
         else "none"
     )
     stream, warning = open_grep(
-        stream_config(f, None if never_match else pattern, utf8, lookup=lookup)
+        stream_config(
+            f,
+            None if never_match else pattern,
+            utf8,
+            lookup=lookup,
+            origins=fl.as_list("file"),
+        )
     )
     # The named operands grep searches are fetched together only once the
     # pattern has compiled, so a line grep refuses reads none of them.
