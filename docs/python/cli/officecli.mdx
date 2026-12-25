@@ -37,25 +37,75 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `officecli` insta
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Commands**
+    **Available commands**
 
-    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
+    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
 
-    officecli (11): help create raw get query set add remove move swap batch
+    **`officecli`**
+
+    ```text
+    usage: officecli [--version] [-h] {help,create,raw,get,query,set,add,remove,move,swap,batch} ...
+
+    officecli: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)
+
+    commands:
+      help    Show the OfficeCLI schema reference for docx, xlsx and pptx
+      create  Create a blank Office document
+      raw     View raw XML of a document part
+      get     Get a document node by path
+      query   Query document elements with CSS-like selectors
+      set     Modify a document node's properties
+      add     Add a new element to the document
+      remove  Remove an element from the document
+      move    Move an element to a new position or parent
+      swap    Swap two elements in the document
+      batch   Execute multiple commands from a JSON array in a single pass
+
+    options:
+      --version   Print version
+      -h, --help  Show this help and exit
+
+    Schema reference: officecli help <format> [verb] [element] [--json]
+    ```
   </Tab>
   <Tab title="Raw">
-    ```markdown
+    ````markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Commands
+    # Available commands
 
-    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
+    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
 
-    officecli (11): help create raw get query set add remove move swap batch
+    ## `officecli`
+
+    ```text
+    usage: officecli [--version] [-h] {help,create,raw,get,query,set,add,remove,move,swap,batch} ...
+
+    officecli: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)
+
+    commands:
+      help    Show the OfficeCLI schema reference for docx, xlsx and pptx
+      create  Create a blank Office document
+      raw     View raw XML of a document part
+      get     Get a document node by path
+      query   Query document elements with CSS-like selectors
+      set     Modify a document node's properties
+      add     Add a new element to the document
+      remove  Remove an element from the document
+      move    Move an element to a new position or parent
+      swap    Swap two elements in the document
+      batch   Execute multiple commands from a JSON array in a single pass
+
+    options:
+      --version   Print version
+      -h, --help  Show this help and exit
+
+    Schema reference: officecli help <format> [verb] [element] [--json]
     ```
+    ````
   </Tab>
 </Tabs>
 </div>

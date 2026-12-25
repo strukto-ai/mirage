@@ -33,9 +33,9 @@ import { PathSpec } from '../../types.ts'
 import { COBRA_EXIT, cobraHelp, cobraRefusal, groupMessage, unknownCommand } from './cobra.ts'
 import {
   COMMANDER_EXIT,
-  CommanderCommand,
   commanderHelp,
   excessArguments,
+  helpChildren,
   missingValue,
   unknownOption,
 } from './commander.ts'
@@ -92,7 +92,7 @@ function verbDisplay(child: CommandSpec): string {
 
 /** The subcommand a word names, by canonical name or alias. */
 export function findChild(node: CommandSpec, word: string): CommandSpec | null {
-  const children = node instanceof CommanderCommand ? node.topics : node.subcommands
+  const children = helpChildren(node)
   return children.find((c) => c.name === word || c.aliases.includes(word)) ?? null
 }
 
@@ -366,9 +366,10 @@ function parseSpecFor(
     found = [new CommandSpec({ ...spec, arguments: [...leaf.arguments, PASSTHROUGH_REST] }), false]
   } else {
     const Spec = leaf.constructor as new (init: CommandSpecInit) => CommandSpec
+    const allowAbbrev = leaf.allowAbbrev && !strictOptions
     const grammar =
-      strictOptions && leaf.allowAbbrev
-        ? new Spec({ ...(leaf as CommandSpecInit), allowAbbrev: false })
+      leaf.usageStyle !== style || leaf.allowAbbrev !== allowAbbrev
+        ? new Spec({ ...(leaf as CommandSpecInit), usageStyle: style, allowAbbrev })
         : leaf
     found =
       !grammar.addHelp || grammar.arguments.some((argument) => argument.names.includes('--help'))
@@ -518,7 +519,7 @@ export function nodeHelp(
 
 /** The node's child rows, as the renderer lists them. */
 export function subcommandRows(node: CommandSpec): [string, string][] {
-  return node.subcommands.map((child) => [verbDisplay(child), child.description ?? ''])
+  return helpChildren(node).map((child) => [verbDisplay(child), child.description ?? ''])
 }
 
 // The node as the renderer shows it, with `--help` filled in. --help is a

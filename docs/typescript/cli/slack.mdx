@@ -33,25 +33,61 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `slack` installed
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Commands**
+    **Available commands**
 
-    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
+    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
 
-    slack (1): api
+    **`slack`**
+
+    ```text
+    Slack CLI
+
+    USAGE
+      slack <command> <subcommand> [flags]
+
+    COMMANDS
+      api:  Call a Slack Web API method
+
+    FLAGS
+      -h, --help          Show this help and exit
+          --no-color      Use plain text output
+      -s, --skip-update   Skip checking for updates
+          --version       Print version
+
+    Run slack help api to list methods and examples.
+    ```
   </Tab>
   <Tab title="Raw">
-    ```markdown
+    ````markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Commands
+    # Available commands
 
-    Each line is a command, its subcommand count and their names. `<command> <subcommand> --help` shows a subcommand's flags.
+    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
 
-    slack (1): api
+    ## `slack`
+
+    ```text
+    Slack CLI
+
+    USAGE
+      slack <command> <subcommand> [flags]
+
+    COMMANDS
+      api:  Call a Slack Web API method
+
+    FLAGS
+      -h, --help          Show this help and exit
+          --no-color      Use plain text output
+      -s, --skip-update   Skip checking for updates
+          --version       Print version
+
+    Run slack help api to list methods and examples.
     ```
+    ````
   </Tab>
 </Tabs>
 </div>

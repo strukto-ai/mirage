@@ -15,7 +15,6 @@
 import { FlagView } from '../../../../spec/flag_view.ts'
 import {
   type GmailPayload,
-  base64UrlDecodeToBytes,
   decodeBody,
   extractHeader,
   getMessageProcessed,
@@ -31,16 +30,6 @@ const ENC = new TextEncoder()
 const TEXT_WARNING = ENC.encode(
   "warning: unknown output format 'text'; falling back to json (valid options: json, table, yaml, csv)\n",
 )
-
-function htmlBody(payload: GmailPayload): string {
-  if (payload.mimeType === 'text/html')
-    return new TextDecoder().decode(base64UrlDecodeToBytes(payload.body?.data ?? ''))
-  for (const part of payload.parts ?? []) {
-    const html = htmlBody(part)
-    if (html) return html
-  }
-  return ''
-}
 
 function previewMessage(messageId: string) {
   return {
@@ -85,7 +74,7 @@ export async function read(
     const raw = await getMessageRaw(accessor.tokenManager, messageId)
     const payload = raw.payload ?? {}
     headers = payload.headers
-    body = fl.asBool('html') ? htmlBody(payload) : decodeBody(payload)
+    body = decodeBody(payload, fl.asBool('html') ? 'text/html' : 'text/plain')
   }
   const lines = []
   if (fl.asBool('headers')) {

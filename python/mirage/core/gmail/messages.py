@@ -145,15 +145,23 @@ def _base64_url_decode_to_bytes(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
 
 
-def _decode_body(payload: GmailPayload) -> str:
-    if payload.get("mimeType") == "text/plain":
-        data = payload.get("body", {}).get("data", "")
-        if data:
-            return _base64_url_decode_to_bytes(data).decode(
-                "utf-8", errors="replace"
-            )
+def _decode_body(payload: GmailPayload, mime_type: str = "text/plain") -> str:
+    """Find the first body of this type outside any attached MIME subtree."""
+    body = payload.get("body", {})
+    if payload.get("filename") or body.get("attachmentId"):
+        return ""
+    disposition = _extract_header(
+        payload.get("headers", []), "Content-Disposition"
+    )
+    if disposition.partition(";")[0].strip().lower() == "attachment":
+        return ""
+    data = body.get("data")
+    if payload.get("mimeType") == mime_type and data:
+        return _base64_url_decode_to_bytes(data).decode(
+            "utf-8", errors="replace"
+        )
     for part in payload.get("parts", []):
-        text = _decode_body(part)
+        text = _decode_body(part, mime_type)
         if text:
             return text
     return ""

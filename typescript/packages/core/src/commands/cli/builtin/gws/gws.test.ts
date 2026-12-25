@@ -890,6 +890,28 @@ describe('gws api passthrough', () => {
   })
 })
 
+it.each([
+  ['--bad', 'No service specified. Usage: office <service>'],
+  ['typo', "Unknown service 'typo'. Known services: drive, sheets"],
+  ['gmail send', "a similar subcommand exists: '+send'"],
+  ['gmail +read --bad', 'Usage: office +read [OPTIONS] --id <ID>'],
+  ['gmail +read --id m --format bad', 'possible values: text, json'],
+  ["drive files list --params '[]'", 'Invalid --params JSON: expected a map'],
+])('reports the same validation error on both streams for %s', async (args, detail) => {
+  const ws = new Workspace({})
+  ws.registerCli('office', GWS, { accessToken: 'fixture' })
+  try {
+    const result = await ws.shell(`office ${args}`)
+    expect(result.exitCode).toBe(3)
+    const { error } = JSON.parse(result.stdoutText) as { error: { message: string } }
+    expect(error).toMatchObject({ code: 400, reason: 'validationError' })
+    expect(error.message).toContain(detail)
+    expect(result.stderrText).toBe(`error[validation]: ${error.message}\n`)
+  } finally {
+    await ws.close()
+  }
+})
+
 describe('gws downloads through the shell', () => {
   const exportCmd = `gws drive files export --params '{"fileId":"f","mimeType":"application/pdf"}'`
 

@@ -16,6 +16,9 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type * as MessagesModule from '../../../../core/gmail/messages.ts'
 import type { GoogleConfig } from '../../../../core/google/config.ts'
 import { materialize } from '../../../../io/types.ts'
+import { MountMode } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { GWS, googleApiAccessor } from './index.ts'
@@ -90,6 +93,75 @@ it('send builds the message from its flags', async () => {
   ])
 })
 
+it('send reads an attachment from the workspace', async () => {
+  mocks.sendMessage.mockResolvedValue({ id: 'sent' })
+  const ws = new Workspace({ '/files': new RAMVFS() }, { mode: MountMode.WRITE })
+  ws.registerCli('gws', GWS, { accessToken: 'fixture' })
+  try {
+    const result = await ws.shell(
+      'printf note > /files/report.txt && gws gmail +send ' +
+        '--to bob@example.com --subject Report --body Hi --attach /files/report.txt',
+    )
+    expect(result.exitCode).toBe(0)
+    expect(mocks.sendMessage.mock.calls[0]?.at(-1)).toMatchObject({
+      attachments: [
+        { filename: 'report.txt', mimeType: 'text/plain', data: new TextEncoder().encode('note') },
+      ],
+    })
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each([
+  ['send', send, mocks.sendMessage],
+  ['reply', reply, mocks.replyMessage],
+  ['reply-all', replyAll, mocks.replyAllMessage],
+  ['forward', forward, mocks.forwardMessage],
+] as const)('%s previews the upload without sending', async (_name, leaf, request) => {
+  const given = leaf === send ? {} : { message_id: 'm1' }
+  const result = await leaf(GMAIL, [], [], flags({ ...given, dry_run: true, body: 'Hi' }))
+  if (result === null) throw new Error('expected a result tuple')
+  expect(request).not.toHaveBeenCalled()
+  expect(result[1].exitCode).toBe(0)
+  expect(await json(result)).toEqual({
+    method: 'POST',
+    dry_run: true,
+    is_multipart_upload: true,
+    query_params: [],
+    url: 'https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send',
+    body: leaf === send ? null : { threadId: 'thread-m1' },
+  })
+  expect(DEC.decode(await result[1].materializeStderr())).toBe(
+    leaf === forward ? 'Note: original attachments not included in dry-run preview\n' : '',
+  )
+})
+
+it('read preview renders headers, HTML and JSON without fetching', async () => {
+  const given = { id: 'demo', dry_run: true }
+  for (const [html, body] of [
+    [false, 'Original message body'],
+    [true, '<p>Original message body</p>'],
+  ] as const) {
+    const result = await read(GMAIL, [], [], flags({ ...given, headers: true, html }))
+    if (result === null) throw new Error('expected a result tuple')
+    expect(result[1].exitCode).toBe(0)
+    expect(DEC.decode(await materialize(result[0]))).toBe(
+      'From: sender@example.com\nTo: you@example.com\nSubject: Original subject\n' +
+        `Date: Thu, 1 Jan 2026 00:00:00 +0000\n---\n${body}\n`,
+    )
+  }
+  const result = await read(GMAIL, [], [], flags({ ...given, format: 'json' }))
+  if (result === null) throw new Error('expected a result tuple')
+  expect(await json(result)).toMatchObject({
+    thread_id: 'thread-demo',
+    message_id: 'demo@example.com',
+  })
+  expect(DEC.decode(await result[1].materializeStderr())).toBe('')
+  expect(mocks.getMessageRaw).not.toHaveBeenCalled()
+  expect(mocks.getMessageProcessed).not.toHaveBeenCalled()
+})
+
 it('read fetches the processed message', async () => {
   mocks.getMessageProcessed.mockImplementation((_tm: unknown, id: string) =>
     Promise.resolve({ id, subject: 'S' }),
@@ -112,6 +184,35 @@ it('read selects text or HTML from message parts', async () => {
   for (const [html, expected] of [
     [false, 'Hi\n'],
     [true, '<p>Hi</p>\n'],
+  ] as const) {
+    const result = await read(GMAIL, [], [], flags({ id: 'm1', html }))
+    if (result === null) throw new Error('expected a result tuple')
+    expect(DEC.decode(await materialize(result[0]))).toBe(expected)
+  }
+})
+
+it.each([false, true])('read skips attachments before the body (has HTML: %s)', async (hasHtml) => {
+  const alternatives = [{ mimeType: 'text/plain', body: { data: 'SGk=' } }]
+  if (hasHtml) alternatives.push({ mimeType: 'text/html', body: { data: 'PHA+SGk8L3A+' } })
+  const file = { mimeType: 'text/html', body: { data: 'ZmlsZQ==' } }
+  mocks.getMessageRaw.mockResolvedValue({
+    payload: {
+      mimeType: 'multipart/mixed',
+      parts: [
+        { ...file, filename: 'report.html' },
+        { ...file, mimeType: 'text/plain', filename: 'report.txt' },
+        {
+          mimeType: 'message/rfc822',
+          headers: [{ name: 'content-disposition', value: 'Attachment; size=4' }],
+          parts: [file],
+        },
+        { mimeType: 'multipart/alternative', parts: alternatives },
+      ],
+    },
+  })
+  for (const [html, expected] of [
+    [false, 'Hi\n'],
+    [true, hasHtml ? '<p>Hi</p>\n' : '\n'],
   ] as const) {
     const result = await read(GMAIL, [], [], flags({ id: 'm1', html }))
     if (result === null) throw new Error('expected a result tuple')

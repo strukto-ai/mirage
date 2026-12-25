@@ -2400,6 +2400,19 @@
         "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: unexpected argument '--zz-mirage-invalid' found\\n\\nUsage: gws +read [OPTIONS] --id <ID>\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
         "stderr": "error[validation]: error: unexpected argument '--zz-mirage-invalid' found\n\nUsage: gws +read [OPTIONS] --id <ID>\n\nFor more information, try '--help'.\n\n"
       }
+    },
+    {
+      "id": "gw_gmail_read_html_attachment",
+      "seq": 110000629,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "printf '<p>file</p>' > /scratch/report.html; id=$(gws gmail +send --to bob@example.com --subject Report --body Hi --attach /scratch/report.html | jq -r .id); gws gmail +read --id $id; gws gmail +read --id $id --html",
+      "expect": {
+        "exit": 0,
+        "stdout": "Hi\n\n",
+        "stderr": "warning: unknown output format 'text'; falling back to json (valid options: json, table, yaml, csv)\nwarning: unknown output format 'text'; falling back to json (valid options: json, table, yaml, csv)\n"
+      }
     }
   ]
 }

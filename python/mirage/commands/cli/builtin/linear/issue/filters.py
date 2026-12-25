@@ -57,9 +57,9 @@ def _date_filter(name: str, value: str) -> str:
 
 
 def _exclusive(fl: FlagView, options: dict[str, str]) -> None:
-    flags = fl.typed_order(*options)
-    if len(flags) > 1:
-        first, second = (options[f] for f in flags[:2])
+    selected = fl.typed_order(*options)
+    if len(selected) > 1:
+        first, second = (options[key] for key in selected[:2])
         raise UsageError(
             f"error: the argument '{first}' cannot be used with '{second}'"
             + FOOTER

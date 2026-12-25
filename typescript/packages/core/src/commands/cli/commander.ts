@@ -158,6 +158,11 @@ export class CommanderCommand extends CommandSpec {
   }
 }
 
+/** Include topics routed by one handler when walking the help tree. */
+export function helpChildren(node: CommandSpec): readonly CommandSpec[] {
+  return node instanceof CommanderCommand ? node.topics : node.subcommands
+}
+
 function operands(node: CommandSpec): Argument[] {
   if (node instanceof CommanderCommand) return []
   const cs = compileSpec(node)
@@ -175,13 +180,15 @@ function synopsis(node: CommandSpec): string {
     .join(' ')
 }
 
-export function commanderHelp(name: string, node: CommandSpec): string {
-  const topics = node instanceof CommanderCommand ? node.topics : node.subcommands
+/** Commander usage, operands and options shared by help and man. */
+export function commanderParts(
+  name: string,
+  node: CommandSpec,
+): [string, [string, string][], [string, string][]] {
   const visible = node instanceof CommanderCommand ? node.groupOptions : compileSpec(node).options
-  const tail = topics.length > 0 ? '[command]' : synopsis(node)
-  const lines = [`Usage: ${name} [options] ${tail}`.trimEnd()]
-  if (node.description) lines.push('', node.description)
-  const args = operands(node).map((arg) => [arg.names[0] ?? '', arg.help ?? ''] as const)
+  const tail = helpChildren(node).length > 0 ? '[command]' : synopsis(node)
+  const usage = `Usage: ${name} [options] ${tail}`.trimEnd()
+  const args: [string, string][] = operands(node).map((arg) => [arg.names[0] ?? '', arg.help ?? ''])
   const options: [string, string][] = []
   for (const opt of visible) {
     let description = opt.help ?? ''
@@ -189,6 +196,14 @@ export function commanderHelp(name: string, node: CommandSpec): string {
     else if (opt.env) description += ` (env: ${opt.env})`
     options.push([optionFlags(opt), description])
   }
+  return [usage, args, options]
+}
+
+export function commanderHelp(name: string, node: CommandSpec): string {
+  const [usage, args, options] = commanderParts(name, node)
+  const lines = [usage]
+  if (node.description) lines.push('', node.description)
+  const topics = helpChildren(node)
   const children: [string, string][] = []
   for (const child of topics) {
     let label = child.name

@@ -42,21 +42,23 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `tvly` installed.
     **`tvly`**
 
     ```text
-    usage: tvly [--json] [-h] {auth,search,extract,crawl,map,research} ...
+    Usage: tvly [options] [command]
 
     Tavily CLI: search, extract, crawl, map, and research from the command line.
 
-    commands:
-      auth      Check authentication status.
-      search    Search the web using Tavily. A result's content is excerpts Tavily selects from the page (one summary at ultra-fast), not the page's text; tvly extract returns the full text.
-      extract   Extract the full text of one or more URLs. Costs 1 credit per 5 successful URLs, 2 per 5 with --extract-depth advanced; failed URLs are free.
-      crawl     Crawl a website starting from URL. Costs what map charges for the pages found plus what extract charges for their content.
-      map       Discover all URLs on a website (no content extraction). Costs 1 credit per 10 URLs found, 2 with --instructions.
-      research  Deep research: run a task, or check one with `research status <id>` or wait for it with `research poll <id>`.
+    Options:
+      --json                         Output as JSON (for agents and scripts)
+      --version                      Print version
+      -h, --help                     display help for command
 
-    options:
-      --json      Output as JSON (for agents and scripts)
-      -h, --help  Show this help and exit
+    Commands:
+      auth [options]                 Check authentication status.
+      search [options] [queries...]  Search the web using Tavily. A result's content is excerpts Tavily selects from the page (one summary at ultra-fast), not the page's text; tvly extract returns the full text.
+      extract [options] <urls...>    Extract the full text of one or more URLs. Costs 1 credit per 5 successful URLs, 2 per 5 with --extract-depth advanced; failed URLs are free.
+      crawl [options] <url>          Crawl a website starting from URL. Costs what map charges for the pages found plus what extract charges for their content.
+      map [options] <url>            Discover all URLs on a website (no content extraction). Costs 1 credit per 10 URLs found, 2 with --instructions.
+      research                       Deep research commands (run, status, poll).
+      help [command]                 display help for command
     ```
   </Tab>
   <Tab title="Raw">
@@ -73,21 +75,23 @@ The [SKILL.md](/home/tools/shell#skill-md) an agent reads with `tvly` installed.
     ## `tvly`
 
     ```text
-    usage: tvly [--json] [-h] {auth,search,extract,crawl,map,research} ...
+    Usage: tvly [options] [command]
 
     Tavily CLI: search, extract, crawl, map, and research from the command line.
 
-    commands:
-      auth      Check authentication status.
-      search    Search the web using Tavily. A result's content is excerpts Tavily selects from the page (one summary at ultra-fast), not the page's text; tvly extract returns the full text.
-      extract   Extract the full text of one or more URLs. Costs 1 credit per 5 successful URLs, 2 per 5 with --extract-depth advanced; failed URLs are free.
-      crawl     Crawl a website starting from URL. Costs what map charges for the pages found plus what extract charges for their content.
-      map       Discover all URLs on a website (no content extraction). Costs 1 credit per 10 URLs found, 2 with --instructions.
-      research  Deep research: run a task, or check one with `research status <id>` or wait for it with `research poll <id>`.
+    Options:
+      --json                         Output as JSON (for agents and scripts)
+      --version                      Print version
+      -h, --help                     display help for command
 
-    options:
-      --json      Output as JSON (for agents and scripts)
-      -h, --help  Show this help and exit
+    Commands:
+      auth [options]                 Check authentication status.
+      search [options] [queries...]  Search the web using Tavily. A result's content is excerpts Tavily selects from the page (one summary at ultra-fast), not the page's text; tvly extract returns the full text.
+      extract [options] <urls...>    Extract the full text of one or more URLs. Costs 1 credit per 5 successful URLs, 2 per 5 with --extract-depth advanced; failed URLs are free.
+      crawl [options] <url>          Crawl a website starting from URL. Costs what map charges for the pages found plus what extract charges for their content.
+      map [options] <url>            Discover all URLs on a website (no content extraction). Costs 1 credit per 10 URLs found, 2 with --instructions.
+      research                       Deep research commands (run, status, poll).
+      help [command]                 display help for command
     ```
     ````
   </Tab>

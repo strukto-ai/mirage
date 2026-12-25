@@ -1041,6 +1041,20 @@
         "stdout": "Usage: tvly auth [options]\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "tvly_research_manual_topics",
+      "seq": 572080,
+      "targets": [
+        "cli-tvly"
+      ],
+      "command": "man tvly-research-status | grep 'tvly research status'; man -k tvly-research- | cut -d' ' -f1",
+      "conformance_skip": "Mirage generates its manual pages from the installed command tree.",
+      "expect": {
+        "exit": 0,
+        "stdout": "       tvly research status [options] <request_id>\ntvly-research-poll\ntvly-research-run\ntvly-research-status\n",
+        "stderr": ""
+      }
     }
   ]
 }

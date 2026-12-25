@@ -148,6 +148,30 @@ async def test_list_reads_both_connections_and_marks_incoming_duplicates(
     ] == [("blocks", "outgoing", "ENG-2"), ("duplicate", "incoming", "ENG-2")]
 
 
+@pytest.mark.asyncio
+async def test_list_hides_incoming_and_outgoing_relations_outside_scope(
+    linear_account,
+):
+    await _relate(linear_account, "ISSUE1", "blocks", "ISSUE2")
+    await _relate(linear_account, "ISSUE1", "blocks", "ISSUE9")
+    await _relate(linear_account, "ISSUE9", "duplicate", "ISSUE1")
+    scoped = linear_account.accessor(team_ids=["TEAM1"])
+    try:
+        result = await rendered(
+            await relation.list_relations(scoped, [], ["ENG-1"], Context())
+        )
+        assert [row["related_issue_key"] for row in result] == ["ENG-2"]
+    finally:
+        await scoped.close()
+
+
+@pytest.mark.asyncio
+async def test_list_requires_one_issue(linear_account, accessor):
+    with pytest.raises(ValueError, match="expected ISSUE"):
+        await relation.list_relations(accessor, [], [], Context())
+    assert await linear_account.asked() == []
+
+
 # Paging past a first page takes more relations than a small world holds,
 # so these two answer each page as Linear would, cursor by cursor.
 @pytest.mark.asyncio

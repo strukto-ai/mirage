@@ -13,10 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.commands.cli.builtin.gws import google_api_accessor
+from mirage import RAMVFS, MountMode, Workspace
+from mirage.commands.cli.builtin.gws import GWS, google_api_accessor
 from mirage.commands.cli.builtin.gws.gmail.forward import forward
 from mirage.commands.cli.builtin.gws.gmail.read import read
 from mirage.commands.cli.builtin.gws.gmail.reply import reply
@@ -24,7 +26,7 @@ from mirage.commands.cli.builtin.gws.gmail.reply_all import reply_all
 from mirage.commands.cli.builtin.gws.gmail.send import send
 from mirage.commands.cli.builtin.gws.gmail.triage import triage
 from mirage.commands.config import Context
-from mirage.core.gmail.send import Extras
+from mirage.core.gmail.send import Attachment, Extras
 from mirage.core.google.config import GoogleConfig
 from mirage.io.types import materialize
 
@@ -61,6 +63,94 @@ async def test_send_builds_a_token_manager_from_the_config(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_send_reads_an_attachment_from_the_workspace(monkeypatch):
+    request = AsyncMock(return_value={"id": "sent"})
+    monkeypatch.setitem(send.__globals__, "send_message", request)
+    ws = Workspace({"/files": RAMVFS()}, mode=MountMode.WRITE)
+    ws.register_cli("gws", GWS, config={"access_token": "fixture"})
+    try:
+        result = await ws.shell(
+            "printf note > /files/report.txt && gws gmail +send "
+            "--to bob@example.com --subject Report --body Hi --attach /files/report.txt"
+        )
+        assert result.exit_code == 0
+        assert request.await_args.args[-1].attachments == (
+            Attachment("report.txt", "text/plain", b"note"),
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "leaf,client",
+    [
+        (send, "send_message"),
+        (reply, "reply_message"),
+        (reply_all, "reply_all_message"),
+        (forward, "forward_message"),
+    ],
+)
+async def test_dry_run_previews_upload_without_sending(
+    monkeypatch, leaf, client
+):
+    request = AsyncMock()
+    monkeypatch.setitem(leaf.__globals__, client, request)
+    flags = {"dry_run": True, "body": "Hi"}
+    if leaf is not send:
+        flags["message_id"] = "m1"
+    out, io = await leaf(GMAIL, [], [], Context(flags=flags))
+    request.assert_not_called()
+    assert io.exit_code == 0
+    assert json.loads(await materialize(out)) == {
+        "method": "POST",
+        "dry_run": True,
+        "is_multipart_upload": True,
+        "query_params": [],
+        "url": "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send",
+        "body": None if leaf is send else {"threadId": "thread-m1"},
+    }
+    assert await io.materialize_stderr() == (
+        b"Note: original attachments not included in dry-run preview\n"
+        if leaf is forward
+        else b""
+    )
+
+
+@pytest.mark.asyncio
+async def test_read_preview_renders_headers_html_and_json(monkeypatch):
+    raw, processed = AsyncMock(), AsyncMock()
+    monkeypatch.setitem(read.__globals__, "get_message_raw", raw)
+    monkeypatch.setitem(read.__globals__, "get_message_processed", processed)
+    flags = {"id": "demo", "dry_run": True}
+    for html, body in (
+        (False, "Original message body"),
+        (True, "<p>Original message body</p>"),
+    ):
+        out, io = await read(
+            GMAIL,
+            [],
+            [],
+            Context(flags={**flags, "headers": True, "html": html}),
+        )
+        assert io.exit_code == 0
+        assert (await materialize(out)).decode() == (
+            "From: sender@example.com\nTo: you@example.com\nSubject: Original subject\n"
+            "Date: Thu, 1 Jan 2026 00:00:00 +0000\n---\n"
+            f"{body}\n"
+        )
+    out, io = await read(
+        GMAIL, [], [], Context(flags={**flags, "format": "json"})
+    )
+    preview = json.loads(await materialize(out))
+    assert preview["thread_id"] == "thread-demo"
+    assert preview["message_id"] == "demo@example.com"
+    assert await io.materialize_stderr() == b""
+    raw.assert_not_called()
+    processed.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_read_fetches_processed_message(monkeypatch):
     async def fake_get(tm, message_id):
         return {"id": message_id, "subject": "S"}
@@ -89,6 +179,49 @@ async def test_read_selects_text_or_html_from_message_parts(monkeypatch):
 
     monkeypatch.setitem(read.__globals__, "get_message_raw", fake_raw)
     for html, expected in ((False, b"Hi\n"), (True, b"<p>Hi</p>\n")):
+        out, io = await read(
+            GMAIL, [], [], Context(flags={"id": "m1", "html": html})
+        )
+        assert io.exit_code == 0
+        assert await materialize(out) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_html", [False, True])
+async def test_read_skips_attachments_before_the_body(monkeypatch, has_html):
+    alternatives = [{"mimeType": "text/plain", "body": {"data": "SGk="}}]
+    if has_html:
+        alternatives.append(
+            {"mimeType": "text/html", "body": {"data": "PHA+SGk8L3A+"}}
+        )
+    file = {"mimeType": "text/html", "body": {"data": "ZmlsZQ=="}}
+    payload = {
+        "mimeType": "multipart/mixed",
+        "parts": [
+            {**file, "filename": "report.html"},
+            {**file, "mimeType": "text/plain", "filename": "report.txt"},
+            {
+                "mimeType": "message/rfc822",
+                "headers": [
+                    {
+                        "name": "content-disposition",
+                        "value": "Attachment; size=4",
+                    }
+                ],
+                "parts": [file],
+            },
+            {"mimeType": "multipart/alternative", "parts": alternatives},
+        ],
+    }
+
+    async def fake_raw(tm, message_id):
+        return {"payload": payload}
+
+    monkeypatch.setitem(read.__globals__, "get_message_raw", fake_raw)
+    for html, expected in (
+        (False, b"Hi\n"),
+        (True, b"<p>Hi</p>\n" if has_html else b"\n"),
+    ):
         out, io = await read(
             GMAIL, [], [], Context(flags={"id": "m1", "html": html})
         )
