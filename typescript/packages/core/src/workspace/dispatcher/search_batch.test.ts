@@ -45,7 +45,13 @@ import type { FileSearchControls } from '../../vfs/types.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { READ_AHEAD_BYTES } from './read_batch.ts'
-import { BatchCollector, FileBatch, SEARCH_PAGE_BYTES, SearchRowsHeld } from './search_batch.ts'
+import {
+  BatchCollector,
+  FileBatch,
+  SEARCH_PAGE_BYTES,
+  SearchCursor,
+  SearchRowsHeld,
+} from './search_batch.ts'
 
 class IndexedRAM extends RAMVFS {
   override readonly searchCoversTree = true
@@ -271,6 +277,26 @@ it.each([
   if (handed === 4) await drain
   else await expect(drain).rejects.toThrow(MemoryExhausted)
   expect(pages).toBe(handed)
+})
+
+it('counts an answer asked for again alone', async () => {
+  const mount = new IndexedRAM([hit('/db/0', '0', 'x'.repeat(1000))])
+  const ws = new Workspace({ '/db': mount }, { maxMemory: 1900 })
+  mount.beforeYield = async () => {
+    if (mount.searches === 1) await ws.registry.dropCaches()
+  }
+  try {
+    const cursor = await ws.dispatch('search_files', '/db', [APPLE_QUERY], {
+      inline_bytes: 1 << 20,
+      prune: true,
+      search_budget: new BatchCollector(1),
+    })
+    expect(cursor).toBeInstanceOf(SearchCursor)
+    expect(mount.searches).toBe(2)
+    await (cursor as SearchCursor).close()
+  } finally {
+    await ws.close()
+  }
 })
 
 it('closes the cursor of pages closed before the first', async () => {

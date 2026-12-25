@@ -383,6 +383,11 @@ export interface DirRules {
   readonly dot: IgnoreRules | null
   readonly git: IgnoreRules | null
   readonly exclude: IgnoreRules | null
+  /**
+   * Each file the store failed to read and what it said, the name empty for the
+   * directory's own listing. ripgrep says nothing of a file it may not read.
+   */
+  readonly failed?: readonly (readonly [string, string])[]
 }
 
 /**

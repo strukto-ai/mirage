@@ -339,10 +339,9 @@ impl<H: Host> Expander<'_, H> {
                     .iter()
                     .position(|b| matches!(b, b'/' | b':'))
                     .map(|at| i + 1 + at);
-                if let (true, Some(named)) = (
-                    end.is_some() || last,
-                    self.tilde_prefix(&text[i..end.unwrap_or(text.len())]),
-                ) {
+                if (end.is_some() || last)
+                    && let Some(named) = self.tilde_prefix(&text[i..end.unwrap_or(text.len())])
+                {
                     out.extend(named);
                     i = end.unwrap_or(text.len());
                     start = false;

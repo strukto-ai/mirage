@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { materialize } from '../../io/types.ts'
+import type { Policy } from '../../policy/base.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -31,8 +32,9 @@ const LIMIT =
 async function run(
   line: string,
   maxEnv: number | string | null = LIMIT,
+  policies: readonly Policy[] = [],
 ): Promise<[string, string, number]> {
-  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE, maxEnv })
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE, maxEnv, policies })
   try {
     const io = await ws.shell(line)
     return [DEC.decode(io.stdout), DEC.decode(await materialize(io.stderr)), io.exitCode]
@@ -80,20 +82,30 @@ describe('max_env', () => {
     expect([out, code]).toEqual(['sub=2 2\n', 0])
   })
 
-  it.each(['x=$(yes)', 'x="a$(yes)"', 'x=`yes`'])(
-    'ends a substitution once its value is past it: %s',
-    async (line) => {
-      // `yes` writes until its reader goes.
-      const [out, err, code] = await run(`${line}; echo after`)
-      expect([out, code]).toEqual(['', 2])
-      expect(err).toBe(
-        `bash: xmalloc: cannot allocate ${String(LIMIT + 1)} bytes (past max_env of ${String(LIMIT)} bytes, a mirage workspace setting)\n`,
-      )
-    },
-  )
+  it.each([
+    'x=$(yes)',
+    'x="a$(yes)"',
+    'x=`yes`',
+    'x=${y:-$(yes)}',
+    'x="a${y-b${HOME:+$(yes)}}"',
+    ': ${x:=$(yes)}',
+    'echo ${x=$(yes)}',
+  ])('ends a substitution once its value is past it: %s', async (line) => {
+    // `yes` writes until its reader goes.
+    const [out, err, code] = await run(`${line}; echo after`)
+    expect([out, code]).toEqual(['', 2])
+    expect(err).toBe(
+      `bash: xmalloc: cannot allocate ${String(LIMIT + 1)} bytes (past max_env of ${String(LIMIT)} bytes, a mirage workspace setting)\n`,
+    )
+  })
 
-  it('shows what a refused substitution said first', async () => {
-    const [, err, code] = await run('x=$(echo why >&2; yes); echo after')
+  it.each<[string, Policy[]]>([
+    ['as it runs', []],
+    // One that looks at a line's output, which is held whole for it.
+    ['once a policy has seen it', [{ postExecute: () => null }]],
+  ])('shows what a refused substitution said first, %s', async (_when, policies) => {
+    const line = 'x=$(echo why >&2; yes | head -n 5000); echo after'
+    const [, err, code] = await run(line, LIMIT, policies)
     expect(code).toBe(2)
     expect(err.startsWith('why\nbash: xmalloc: ')).toBe(true)
   })
@@ -104,6 +116,8 @@ describe('max_env', () => {
     ['x=$(head -c 5000 /dev/zero 2>&1); echo ${#x}', '0\n'],
     // A word that is not a variable's value has no such limit.
     ['echo "$(yes | head -n 5000)" | wc -l', '5000\n'],
+    ['echo "${y:-$(yes | head -n 5000)}" | wc -l', '5000\n'],
+    ['x=${HOME#$(yes | head -n 5000)}; echo $x', '/root\n'],
   ])("counts only a variable's value: %s", async (line, said) => {
     const [out, , code] = await run(line)
     expect([out, code]).toEqual([said, 0])

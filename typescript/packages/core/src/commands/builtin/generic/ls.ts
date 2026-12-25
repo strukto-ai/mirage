@@ -865,6 +865,7 @@ async function operandRow(
     if (
       isWalkError(err) &&
       !isDotWalkError(err) &&
+      !(err instanceof StoreError) &&
       (childMounts?.(path.virtual) ?? []).length > 0
     ) {
       // No backend serves it, but the namespace owes it children,

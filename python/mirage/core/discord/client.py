@@ -118,7 +118,9 @@ async def discord_request(
 
     if method == "GET":
         return await accessor.answers.ask([endpoint, params], send)
-    return await send("none" if method in ("PUT", "DELETE") else "json")
+    return await accessor.answers.change(
+        partial(send, "none" if method in ("PUT", "DELETE") else "json")
+    )
 
 
 async def discord_post_files(

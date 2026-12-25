@@ -28,6 +28,7 @@ from mirage.context.session_context import (
     reset_caller,
 )
 from mirage.core.dropbox.client import DropboxApiError
+from mirage.core.dropbox.constants import RESULT_HEADER
 from mirage.core.dropbox.fs.read import read, read_stream
 from mirage.core.dropbox.fs.readdir import readdir
 from mirage.errors.fs import StaleReadError
@@ -142,7 +143,15 @@ async def test_a_commands_reads_ask_about_their_folder_once_at_most(
 @pytest.mark.asyncio
 async def test_a_row_reads_no_file_whose_name_is_in_another_case(account):
     # Dropbox downloads "/Note.txt" for "/note.txt" and names it as stored.
-    await account.put("/Note.txt", b"hi!")
+    stored = await account.put("/Note.txt", b"hi!")
+    await account.run.answer_next(
+        "POST",
+        DOWNLOAD_ROUTE,
+        200,
+        b"hi!",
+        times=2,
+        headers={RESULT_HEADER: json.dumps(stored)},
+    )
     accessor = account.accessor()
     try:
         with pytest.raises(FileNotFoundError):

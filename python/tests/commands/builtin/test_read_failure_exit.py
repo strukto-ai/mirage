@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -23,6 +24,7 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.io.errors import MemoryExhausted
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileStat, MountMode, PathSpec
+from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
@@ -431,6 +433,12 @@ class LostFileVFS(RAMVFS):
             2,
         ),
         (
+            "rg x /ok/b.txt /far/lost.txt 2>&1",
+            "/ok/b.txt:x\nrg: /far/lost.txt: store unreachable\n",
+            "",
+            2,
+        ),
+        (
             "rg x /far/lost.txt /ok/gone /ok/b.txt",
             "/ok/b.txt:x\n",
             "rg: /far/lost.txt: store unreachable\n"
@@ -602,8 +610,14 @@ async def test_a_lost_store_fails_its_command_alone(line, code, lost):
         (
             "tree /far /ok",
             "/far  [error opening dir]\n/ok\n`-- b.txt\n\n1 directory, 1 file\n",
-            "",
+            "tree: /far: store unreachable\n",
             2,
+        ),
+        (
+            "sed -i s/1/2/ /far/a.txt /ok/b.txt; echo $?; cat /ok/b.txt",
+            "2\n2\n",
+            "sed: can't read /far/a.txt: store unreachable\n",
+            0,
         ),
         (
             "file /far/a.txt /ok/b.txt",
@@ -652,6 +666,116 @@ async def test_a_run_over_several_stores_goes_on_past_a_lost_one(
     assert await result.stdout_str() == out
     assert await result.stderr_str() == err
     assert result.exit_code == code
+    await ws.close()
+
+
+class PatchyVFS(RAMVFS):
+    """A store that fails at one call on one path. It lists one folder at a
+    time, without sizes."""
+
+    index_ttl = 0
+    read_tree = BaseVFS.read_tree
+    fails: tuple[str, str] | None = None
+
+    def check(self, call: str, path: PathSpec) -> None:
+        if self.fails == (call, path.virtual.rstrip("/")):
+            raise RuntimeError("store unreachable")
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> ByteSource:
+        self.check("read", path)
+        return await super().read(path, offset, size)
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        self.check("stat", path)
+        return await super().stat(path)
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        self.check("readdir", path)
+        rows = await super().readdir(path)
+        return [replace(row, size=None) for row in rows]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "call,path,line,out,err",
+    [
+        (
+            "stat",
+            "/far/a.txt",
+            "tree -I in /far /ok",
+            "/far\n`-- sub\n    `-- c.txt\n/ok\n`-- b.txt\n\n"
+            "3 directories, 2 files\n",
+            "tree: /far/a.txt: store unreachable\n",
+        ),
+        (
+            "readdir",
+            "/far/sub",
+            "tree -I in /far /ok",
+            "/far\n|-- a.txt\n`-- sub  [error opening dir]\n/ok\n`-- b.txt\n\n"
+            "3 directories, 2 files\n",
+            "tree: /far/sub: store unreachable\n",
+        ),
+        (
+            "readdir",
+            "/far/sub",
+            "tree /far/sub /ok",
+            "/far/sub  [error opening dir]\n/ok\n`-- b.txt\n\n"
+            "1 directory, 2 files\n",
+            "tree: /far/sub: store unreachable\n",
+        ),
+        (
+            "read",
+            "/far/.gitignore",
+            "tree -I in --gitignore /far /ok",
+            "/far\n|-- a.txt\n`-- sub\n    `-- c.txt\n/ok\n`-- b.txt\n\n"
+            "3 directories, 3 files\n",
+            "tree: /far/.gitignore: store unreachable\n",
+        ),
+        # What the file hides is searched, so a search that goes on says so.
+        (
+            "read",
+            "/far/.ignore",
+            "rg --sort path 1 /far /ok",
+            "/far/a.txt:1\n/far/sub/c.txt:1\n/ok/b.txt:1\n",
+            "rg: /far/.ignore: store unreachable\n",
+        ),
+        (
+            "readdir",
+            "/far",
+            "rg --sort path 1 /far/sub /ok",
+            "/far/sub/c.txt:1\n/ok/b.txt:1\n",
+            "rg: /far: store unreachable\n",
+        ),
+        (
+            "stat",
+            "/far",
+            "ls -d /far /ok",
+            "/ok\n",
+            "ls: cannot access '/far': store unreachable\n",
+        ),
+    ],
+)
+async def test_a_store_that_fails_in_one_place_is_named_there(
+    call, path, line, out, err
+):
+    # /far/in, a mount of its own, makes /far a folder even without its store.
+    far = PatchyVFS()
+    ws = Workspace(
+        {"/far/": far, "/far/in/": RAMVFS(), "/ok/": RAMVFS()},
+        mode=MountMode.WRITE,
+    )
+    await ws.vfs.mkdir("/far/sub")
+    for name in ("/far/a.txt", "/far/sub/c.txt", "/ok/b.txt"):
+        await ws.vfs.write(name, b"1\n")
+    for name in ("/far/.gitignore", "/far/.ignore"):
+        await ws.vfs.write(name, b"a.txt\n")
+    far.fails = (call, path)
+    result = await ws.shell(line)
+    assert await result.stdout_str() == out
+    assert await result.stderr_str() == err
+    assert result.exit_code == 2
     await ws.close()
 
 

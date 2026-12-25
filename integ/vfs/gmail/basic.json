@@ -852,27 +852,20 @@
     },
     {
       "id": "gm_grep_asks_each_question_once",
-      "seq": 10,
+      "seq": 13,
       "targets": [
         "gmail"
       ],
-      "clear_cache": true,
-      "command": "grep -rl Budget /mail/INBOX",
+      "command": "grep -rl Invoice /mail/expenses",
       "expect": {
         "exit": 0,
-        "stdout": "/mail/INBOX/2026-01-05/Q2_Budget_Review__msg0001.gmail.json\n",
+        "stdout": "/mail/expenses/2026-01-07/Invoice_4471__msg0005.gmail.json\n",
         "stderr": "",
         "requests": [
           { "method": "GET", "path": "/gmail/v1/users/me/labels" },
           { "method": "GET", "path": "/gmail/v1/users/me/messages" },
           { "method": "GET", "path": "/gmail/v1/users/me/messages" },
-          { "method": "GET", "path": "/gmail/v1/users/me/messages" },
-          { "method": "GET", "path": "/gmail/v1/users/me/messages/msg0001" },
-          { "method": "GET", "path": "/gmail/v1/users/me/messages/msg0002" },
-          { "method": "GET", "path": "/gmail/v1/users/me/messages/msg0003" },
           { "method": "GET", "path": "/gmail/v1/users/me/messages/msg0005" },
-          { "method": "GET", "path": "/gmail/v1/users/me/messages/msg0001/attachments/att0001" },
-          { "method": "GET", "path": "/gmail/v1/users/me/messages/msg0001/attachments/att0002" },
           { "method": "GET", "path": "/gmail/v1/users/me/messages/msg0005/attachments/att0003" }
         ]
       }

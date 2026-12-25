@@ -291,7 +291,7 @@ export class HttpNotionTransport implements NotionTransport {
       (call.method === 'POST' && (call.path === '/search' || call.path.endsWith('/query')))
     const data = asks
       ? await this.answers.ask([call.method, call.path, params, call.body], send)
-      : await send('json')
+      : await this.answers.change(() => send('json'))
     return (data ?? {}) as Record<string, unknown>
   }
 

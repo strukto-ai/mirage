@@ -53,6 +53,17 @@ pub(super) fn read_error(name: &[u8], failure: &Failure) -> Vec<u8> {
     .concat()
 }
 
+pub(super) fn cannot_read(name: &[u8], failure: &Failure) -> Vec<u8> {
+    [
+        b"sed: can't read ".as_slice(),
+        name,
+        b": ",
+        &failure.text,
+        b"\n",
+    ]
+    .concat()
+}
+
 /// A line and whether a newline ended it.
 pub(super) type Line = (Vec<u8>, bool);
 
@@ -313,11 +324,7 @@ pub(super) struct Notes {
 impl Notes {
     fn unopened(&mut self, name: &[u8], failure: &Failure) {
         self.bad = true;
-        self.stderr.extend_from_slice(b"sed: can't read ");
-        self.stderr.extend_from_slice(name);
-        self.stderr.extend_from_slice(b": ");
-        self.stderr.extend_from_slice(&failure.text);
-        self.stderr.push(b'\n');
+        self.stderr.extend_from_slice(&cannot_read(name, failure));
     }
 }
 

@@ -95,8 +95,8 @@ grep: /linear: the service is down
 ```
 
 It exits as it would for a missing file, `2` here. On one mount, a command ends
-at its service's first failure. A command that writes, such as `cp` or `tar`,
-ends there too.
+at its service's first failure. `cp`, `mv`, `tar`, `zip` and `gzip` end there on
+several mounts too.
 
 In code, every backend's service error extends `ApiError` (`mirage.core.api.errors`,
 `@struktoai/mirage-core/core/api/errors`): the service's message and `status`, the

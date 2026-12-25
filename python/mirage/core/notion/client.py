@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Mapping
+from functools import partial
 from typing import Any
 
 import aiohttp
@@ -116,7 +117,7 @@ async def notion_request(
     data: dict[str, Any] = (
         await accessor.answers.ask([method, path, params, json_body], send)
         if asks
-        else await send("json")
+        else await accessor.answers.change(partial(send, "json"))
     )
     return data
 

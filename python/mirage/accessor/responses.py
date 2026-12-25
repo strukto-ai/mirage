@@ -12,16 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import json
+import math
 import time
 from collections.abc import Awaitable, Callable, Hashable
-from dataclasses import replace
-from functools import partial
 from typing import Any, Generic, Literal, TypeVar
 from weakref import WeakKeyDictionary
 
 from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.cache.index.scope import command_key
+from mirage.concurrency.limiter import FirstDone
 from mirage.context.session_context import CommandKey, current_caller
 from mirage.types import (
     FileChangeKind,
@@ -33,6 +34,11 @@ from mirage.utils.path import parent
 
 K = TypeVar("K", bound=Hashable)
 V = TypeVar("V")
+
+# The longest what a command was answered serves the rest of it. What is made
+# of an answer is kept for the mount's bound from when it lands, so this is
+# the most an answer kept earlier adds to that.
+_ANSWER_SECONDS = 30
 
 
 class ResponseCache(Generic[K, V]):
@@ -53,6 +59,9 @@ class ResponseCache(Generic[K, V]):
             governs it; None keeps it until cleared, 0 keeps nothing.
     """
 
+    # The most seconds an answer is kept, however long a mount lets it.
+    longest: float = math.inf
+
     def __init__(self, ttl: float | None = None) -> None:
         self._ttl = ttl
         self._answers: dict[K, tuple[float | None, V]] = {}
@@ -66,7 +75,11 @@ class ResponseCache(Generic[K, V]):
         Args:
             read (ReadSpec): the mount's read policy.
         """
-        bound = 0 if read.policy is ReadPolicy.FRESH else read.ttl
+        bound = (
+            0
+            if read.policy is ReadPolicy.FRESH
+            else min(read.ttl, self.longest)
+        )
         if self._ttl is None or bound < self._ttl:
             self._ttl = bound
             # Kept under the looser bound, an answer would outlive this one.
@@ -152,8 +165,9 @@ class _Held(Generic[T]):
 
 
 class CommandCache(ResponseCache[str, T]):
-    """Answers kept for the one command that fetched them, and let go once
-    its output is drained (``CommandKey``).
+    """Answers kept for the one command that fetched them, for
+    ``_ANSWER_SECONDS`` at most, and let go once its output is drained
+    (``CommandKey``).
 
     Register it with the accessor (``Accessor.caches``), so a ``fresh``
     mount keeps nothing and every drop of its mount's own caches clears
@@ -163,6 +177,8 @@ class CommandCache(ResponseCache[str, T]):
         max_items (int): the most answers kept for a command.
         max_bytes (int): the most they hold together.
     """
+
+    longest = _ANSWER_SECONDS
 
     def __init__(self, max_items: int, max_bytes: int) -> None:
         super().__init__()
@@ -229,7 +245,7 @@ class CommandCache(ResponseCache[str, T]):
 
 class ListingBodies(CommandCache[bytes]):
     """Files already rendered to size a listing, for the reads of the
-    command that listed them, as long as it trusts the listing.
+    command that listed them.
 
     They hold as many bytes together as a read-ahead does, and as many
     files as a walk's window. A file that does not fit takes the place of
@@ -278,16 +294,11 @@ class ListingBodies(CommandCache[bytes]):
         return kept[1]
 
 
-# The longest an answer serves the command that asked for it. What is made
-# of it is kept for the mount's bound from when it lands, so this is the most
-# an answer kept earlier adds to that.
-_ANSWER_SECONDS = 30
-
-
 class CommandAnswers(CommandCache[str]):
     """What the running command has already asked its service, so it asks
     each question once: a search and the listing after it, or a listing
-    and the reads of its files, often send the same request.
+    and the reads of its files, often send the same request. One asked
+    again before its answer is back waits for that answer.
 
     Only a client a mount governs keeps any, so an account CLI's own asks
     every time. A call that wants what the service holds now
@@ -297,16 +308,22 @@ class CommandAnswers(CommandCache[str]):
 
     def __init__(self) -> None:
         super().__init__(max_items=4096, max_bytes=8 << 20)
+        # The questions whose answers are on their way.
+        self._asked: dict[tuple[CommandKey, str], asyncio.Future[str]] = {}
 
-    def govern(self, read: ReadSpec) -> None:
-        super().govern(replace(read, ttl=min(read.ttl, _ANSWER_SECONDS)))
+    def clear(self) -> None:
+        super().clear()
+        self._asked.clear()
 
     async def ask(
         self,
         question: JsonValue,
         send: Callable[[Literal["json", "text"]], Awaitable[Any]],
+        check: Callable[[Any], Any] = lambda answer: None,
     ) -> Any:
-        """The JSON answer to a question that changes nothing.
+        """The JSON answer to a question that changes nothing. One that does
+        not parse, or that ``check`` refuses, is not kept, so the question
+        may be asked again.
 
         Args:
             question (JsonValue): all the answer depends on: the endpoint
@@ -314,16 +331,76 @@ class CommandAnswers(CommandCache[str]):
             send (Callable[[Literal["json", "text"]], Awaitable[Any]]):
                 sends the request and reads its answer decoded or as text
                 (``api_request``'s ``read``).
+            check (Callable[[Any], Any]): raises for an answer that
+                reports a failure in its body.
         """
-        if not self._ttl or command_key() is None:
-            return await send("json")
+        command = command_key()
+        if not self._ttl or command is None:
+            answer = await send("json")
+            check(answer)
+            return answer
         key = json.dumps(question, sort_keys=True)
-        held = self._of_command()
         read = current_caller().listing_read
-        if held is not None and read is not None and read.direct:
-            held.drop(key)
-        text = await self.get(key, partial(send, "text"))
-        return json.loads(text) if text else None
+        if read is not None and read.direct:
+            held = self._of_command()
+            if held is not None:
+                held.drop(key)
+        else:
+            while True:
+                kept = self._kept(key)
+                if kept is not None:
+                    return _decoded(kept[1])
+                asked = self._asked.get((command, key))
+                if asked is None:
+                    break
+                await FirstDone((asked,))
+                # One whose caller was stopped answers nobody.
+                if not asked.cancelled():
+                    return _decoded(asked.result())
+        mine = asyncio.get_running_loop().create_future()
+        self._asked[command, key] = mine
+        try:
+            text: str = await send("text")
+            answer = _decoded(text)
+            check(answer)
+        except Exception as exc:
+            mine.set_exception(exc)
+            # Seen, so a failure nobody waited for is not logged.
+            mine.exception()
+            raise
+        except BaseException:
+            mine.cancel()
+            raise
+        else:
+            mine.set_result(text)
+            # A change or a newer ask since then is not to be undone.
+            if self._asked.get((command, key)) is mine:
+                self._keep(key, text)
+            return answer
+        finally:
+            if self._asked.get((command, key)) is mine:
+                del self._asked[command, key]
+
+    async def change(self, send: Callable[[], Awaitable[Any]]) -> Any:
+        """The answer to a request that may change what the service holds,
+        after which nothing it answered before still stands.
+
+        Args:
+            send (Callable[[], Awaitable[Any]]): sends the request.
+        """
+        try:
+            return await send()
+        finally:
+            self.clear()
+
+
+def _decoded(text: str) -> Any:
+    """What a JSON answer says, None for an empty one.
+
+    Args:
+        text (str): the answer's body.
+    """
+    return json.loads(text) if text else None
 
 
 # The most folders kept for a command.
@@ -349,6 +426,8 @@ class FoundPaths(ResponseCache[str, bool]):
     below the mount, without slashes around them.
     """
 
+    longest = _ANSWER_SECONDS
+
     def __init__(self) -> None:
         super().__init__()
         self._found: WeakKeyDictionary[CommandKey, _Found] = (
@@ -359,14 +438,21 @@ class FoundPaths(ResponseCache[str, bool]):
         super().clear()
         self._found.clear()
 
-    def note(self, path: str, folder: bool) -> None:
-        """Keep what is at ``path``, as the store just answered or as the
-        command just made it.
-
-        Args:
-            path (str): the path.
-            folder (bool): a folder is there; False for nothing.
+    def collector(self) -> Callable[[str, bool], None]:
+        """Keeps what is at a path, as the store answers or as the command
+        makes it: True for a folder, whose own name is no file, False for
+        nothing. Taken before the store is asked, so an answer a change
+        overtook is dropped.
         """
+        generation = self._generation
+
+        def keep(path: str, folder: bool) -> None:
+            if generation == self._generation:
+                self._note(path, folder)
+
+        return keep
+
+    def _note(self, path: str, folder: bool) -> None:
         command = command_key()
         if command is None or not self._ttl:
             return
@@ -399,7 +485,7 @@ class FoundPaths(ResponseCache[str, bool]):
         read = current_caller().listing_read
         if found is None or (read is not None and read.direct):
             return None
-        since = time.monotonic() - LISTING_TRUST_WINDOW
+        since = time.monotonic() - min(LISTING_TRUST_WINDOW, self._ttl or 0)
         if found.folders.get(path, since) > since:
             return True
         return False if found.absent.get(path, since) > since else None
@@ -414,7 +500,7 @@ class FoundPaths(ResponseCache[str, bool]):
         command = command_key()
         found = None if command is None else self._found.get(command)
         at = None if found is None else found.folders.get(path)
-        return at is not None and time.monotonic() - at < _ANSWER_SECONDS
+        return at is not None and time.monotonic() - at < (self._ttl or 0)
 
     def changed(self, path: str | None, kind: FileChangeKind) -> None:
         # What other commands found may be what this change took.

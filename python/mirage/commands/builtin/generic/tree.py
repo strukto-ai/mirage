@@ -261,6 +261,7 @@ class _TreeOpts:
     resolve: LinkResolve | None = None
     seen: set[str] = field(default_factory=set)
     link_readdir: ReaddirFn | None = None
+    stopped: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -602,18 +603,31 @@ def _sorted(flags: TreeFlags, nodes: list[_TreeNode]) -> list[_TreeNode]:
     return order
 
 
+def _note_failure(stopped: list[str], path: PathSpec, exc: Exception) -> None:
+    """Say what a store said of a path it failed on. tree itself says
+    nothing of one it cannot read.
+
+    Args:
+        stopped (list[str]): the run's stderr, which makes it exit 2.
+        path (PathSpec): the path.
+        exc (Exception): why it could not be read.
+    """
+    if isinstance(exc, StoreError):
+        stopped.append(f"tree: {path.raw_path}: {exc.strerror}")
+
+
 async def _gitignore(
-    read: ReadStreamFn | None, directory: PathSpec, names: Sequence[str]
+    opts: _TreeOpts, directory: PathSpec, names: Sequence[str]
 ) -> list[_Ignore]:
     """The patterns a directory's own .gitignore adds, none when it has
     none or it cannot be read.
 
     Args:
-        read (ReadStreamFn | None): the mount's reader.
+        opts (_TreeOpts): the operand's walk.
         directory (PathSpec): the directory.
         names (Sequence[str]): its listing.
     """
-    if read is None or not any(
+    if opts.read is None or not any(
         posixpath.basename(name) == ".gitignore" for name in names
     ):
         return []
@@ -623,13 +637,13 @@ async def _gitignore(
         directory=virtual,
         resolved=False,
         vfs_path=virtual.strip("/"),
+        raw_path=f"{directory.raw_path.rstrip('/')}/.gitignore",
     )
     try:
-        text = (await materialize(read(path))).decode(errors="replace")
-    except StoreError:
-        raise
+        text = (await materialize(opts.read(path))).decode(errors="replace")
     except WALK_ERRORS as exc:
         logger.debug("tree: cannot read %s: %s", path.virtual, exc)
+        _note_failure(opts.stopped, path, exc)
         return []
     return _gitignore_lines(text, directory.virtual)
 
@@ -709,6 +723,7 @@ async def _open_dir(
         # draw the children would report a readable tree that is not.
         if not (child_mounts and isinstance(exc, MISS_ERRORS)):
             logger.debug("tree: cannot open %s: %s", path.raw_path, exc)
+            _note_failure(opts.stopped, path, exc)
             return _Listing(None, UNOPENABLE_MARK, 1)
         entries = []
     if child_mounts:
@@ -717,7 +732,7 @@ async def _open_dir(
         entries = sorted(entries)
     entries = [e for e in entries if opts.budget.spend(path.virtual)]
     if flags.gitignore:
-        rules = [*rules, *await _gitignore(opts.read, path, entries)]
+        rules = [*rules, *await _gitignore(opts, path, entries)]
     names = _name_matcher(rules)
     all_files = _lets_files_through(flags, opts.root, path.virtual)
 
@@ -736,11 +751,9 @@ async def _open_dir(
         else:
             try:
                 s = await stat(entry_spec)
-            except StoreError:
-                # An entry its store fails to describe is not left out.
-                raise
             except WALK_ERRORS as exc:
                 logger.debug("tree: cannot stat %s: %s", entry, exc)
+                _note_failure(opts.stopped, entry_spec, exc)
                 continue
         if not flags.show_hidden and s.name.startswith("."):
             continue
@@ -753,6 +766,7 @@ async def _open_dir(
                 leads = await opts.target_stat(entry)
             except WALK_ERRORS as exc:
                 logger.debug("tree: cannot stat through %s: %s", entry, exc)
+                _note_failure(opts.stopped, entry_spec, exc)
             is_dir = leads is not None and leads.type == FileType.DIRECTORY
         if flags.dirs_only and not is_dir:
             continue
@@ -1410,6 +1424,7 @@ async def _rendered(
         except FS_ERRORS as exc:
             # A path tree cannot stat is drawn as one not there.
             logger.debug("tree: %s not statted: %s", path.virtual, exc)
+            _note_failure(stopped, spec, exc)
             start = None
         row = start or FileStat(
             name=posixpath.basename(root_label), type=FileType.DIRECTORY
@@ -1443,6 +1458,7 @@ async def _rendered(
             root=path.virtual,
             resolve=links.resolve if links is not None else None,
             link_readdir=link_readdir,
+            stopped=stopped,
         )
         if flags.follow and opts.resolve is not None:
             opts.seen.add(opts.resolve(path.virtual))
@@ -1487,8 +1503,9 @@ async def _rendered(
         # A directory below the root it could not open is marked inline
         # and makes the run exit 2, as tree does, with nothing on stderr.
         failed = failed or root.unopened > 0
-    # A walk past walk_limit draws what it listed and says where it
-    # stopped, exiting 2 as for a directory it could not open.
+    # A walk past walk_limit, or one a store failed on, draws what it
+    # listed and says where it stopped, exiting 2 as for a directory it
+    # could not open.
     io.exit_code = 2 if failed or stopped else 0
     if stopped:
         io.stderr = format_records(stopped)

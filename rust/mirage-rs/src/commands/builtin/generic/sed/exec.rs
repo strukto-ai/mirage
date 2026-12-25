@@ -6,7 +6,7 @@ use crate::utils::regex::posix::{Posix, Spans, Walk};
 use crate::utils::regex::{STEPS, Step};
 
 use super::debug;
-use super::io::{Failure, Feed, Input, Io, Line, LineReader, Notes, read_error};
+use super::io::{Failure, Feed, Input, Io, Line, LineReader, Notes, cannot_read, read_error};
 use super::program::{Address, Command, Part, Program, Subst, Translit};
 use super::text::{Refusal, absolute, convert, list, resolve, unit};
 use crate::constants::{FLUSH, KEPT, MAX_HELD};
@@ -1025,7 +1025,7 @@ impl Machine {
                 }
                 Poll::Ready(Err(failure)) => {
                     self.snapshotted -= lines.iter().map(Vec::len).sum::<usize>();
-                    self.snapshots[index] = Some(if failure.unopened() {
+                    self.snapshots[index] = Some(if failure.unopened() && !reader.started {
                         Lines::Empty
                     } else {
                         Lines::Failed(read_error(&self.reader_files[index], &failure))
@@ -1076,7 +1076,7 @@ impl Machine {
             Poll::Pending => self.edit_reader = Some(reader),
             Poll::Ready(Err(failure)) => {
                 let name = &self.feed.inputs[index].name;
-                if !failure.names(&OPERAND_CONDITIONS) {
+                if !failure.unopened() && !failure.names(&OPERAND_CONDITIONS) {
                     // A failure that is no operand's own ends the run, as
                     // the edit's write does.
                     let line = operand_failure(name, &failure, &failure.text);
@@ -1089,6 +1089,8 @@ impl Machine {
                 // (sed 4.9), where a plain read says it is a directory.
                 let line = if failure.names(&["EISDIR"]) {
                     couldnt(b"edit", name, b"not a regular file")
+                } else if failure.unopened() {
+                    cannot_read(name, &failure)
                 } else {
                     operand_failure(name, &failure, name)
                 };

@@ -290,6 +290,8 @@ interface TreeOpts {
   // Where a link really leads, and the directories -l has been in.
   readonly resolve: LinkResolve | null
   readonly seen: Set<string>
+  // The run's stderr: where a walk stopped short, and why.
+  readonly stopped?: string[]
 }
 
 // A .gitignore's patterns, in order: blank lines and `#` comments are
@@ -576,13 +578,21 @@ async function sorted(flags: TreeFlags, nodes: readonly TreeNode[]): Promise<Tre
   return order
 }
 
+// Say what a store said of a path it failed on, in `stopped`, the run's
+// stderr, which makes it exit 2. tree itself says nothing of one it cannot
+// read. Mirrors Python's `_note_failure`.
+function noteFailure(stopped: string[] | undefined, path: PathSpec, err: unknown): void {
+  if (err instanceof StoreError) stopped?.push(`tree: ${path.rawPath}: ${err.message}`)
+}
+
 // The patterns a directory's own .gitignore adds, none when it has none or
 // it cannot be read. Mirrors Python's `_gitignore`.
 async function gitignore(
-  read: ReadStreamFn | null,
+  treeOpts: TreeOpts,
   directory: PathSpec,
   names: readonly string[],
 ): Promise<Ignore[]> {
+  const { read } = treeOpts
   if (read === null || !names.some((name) => name.endsWith('/.gitignore'))) return []
   const virtual = `${rstripSlash(directory.virtual)}/.gitignore`
   const path = new PathSpec({
@@ -590,13 +600,15 @@ async function gitignore(
     directory: virtual,
     resolved: false,
     vfsPath: stripSlash(virtual),
+    rawPath: `${rstripSlash(directory.rawPath)}/.gitignore`,
   })
   let text: string
   try {
     text = DEC.decode(await materialize(read(path)))
   } catch (err) {
-    if (!isWalkError(err) || err instanceof StoreError) throw err
+    if (!isWalkError(err)) throw err
     logger.debug?.(`tree: cannot read ${virtual}: ${String(err)}`)
+    noteFailure(treeOpts.stopped, path, err)
     return []
   }
   return gitignoreLines(text, directory.virtual)
@@ -701,6 +713,7 @@ async function openDir(
     // when mounts sit under it; swallowing that to draw the children would
     // report a readable tree that is not.
     if (nested.length === 0 || !isMissError(err)) {
+      noteFailure(treeOpts.stopped, path, err)
       return { nodes: null, note: UNOPENABLE_MARK, unopened: 1, crossed: new Set(), rules: [] }
     }
     entries = []
@@ -709,7 +722,7 @@ async function openDir(
   if (flags.sort !== 'none') entries.sort(compareCodePoints)
   const budget = treeOpts.budget
   if (budget !== undefined) entries = entries.filter(() => budget.spend(path.virtual))
-  const found = flags.gitignore ? await gitignore(treeOpts.read, path, entries) : []
+  const found = flags.gitignore ? await gitignore(treeOpts, path, entries) : []
   const rules = found.length > 0 ? [...inherited, ...found] : inherited
   const names = nameMatcher(rules)
   const allFiles = letsFilesThrough(flags, treeOpts.root ?? '', path.virtual)
@@ -732,8 +745,8 @@ async function openDir(
       try {
         s = await stat(sub)
       } catch (err) {
-        // An entry its store fails to describe is not left out.
-        if (!isWalkError(err) || err instanceof StoreError) throw err
+        if (!isWalkError(err)) throw err
+        noteFailure(treeOpts.stopped, sub, err)
         continue
       }
     }
@@ -747,6 +760,7 @@ async function openDir(
       leads = await treeOpts.targetStat(childPath).catch((err: unknown) => {
         if (!isWalkError(err)) throw err
         logger.debug?.(`tree: cannot stat through ${childPath}: ${String(err)}`)
+        noteFailure(treeOpts.stopped, sub, err)
         return null
       })
       isDir = leads !== null && leads.type === FileType.DIRECTORY
@@ -1222,6 +1236,7 @@ async function* rendered(
     } catch (err) {
       // A path tree cannot stat is drawn as one not there.
       if (!isFsError(err)) throw err
+      noteFailure(stopped, spec, err)
     }
     const row =
       start ??
@@ -1254,7 +1269,7 @@ async function* rendered(
       continue
     }
     const budget = new WalkBudget(p, treeOpts.mounts)
-    const opts: TreeOpts = { ...treeOpts, budget, root: p.virtual, seen: new Set() }
+    const opts: TreeOpts = { ...treeOpts, budget, root: p.virtual, seen: new Set(), stopped }
     if (opts.flags.follow && opts.resolve !== null) opts.seen.add(opts.resolve(p.virtual))
     let counted: [number, number]
     if (live) {
@@ -1296,8 +1311,8 @@ async function* rendered(
     // makes the run exit 2, as tree does, with nothing on stderr.
     if (root.unopened > 0) anyError = true
   }
-  // A walk past walkLimit draws what it listed and says where it stopped,
-  // exiting 2 as for a directory it could not open.
+  // A walk past walkLimit, or one a store failed on, draws what it listed and
+  // says where it stopped, exiting 2 as for a directory it could not open.
   io.exitCode = anyError || stopped.length > 0 ? 2 : 0
   if (stopped.length > 0) io.stderr = formatRecords(stopped)
   const du = roots.reduce((sum, root) => sum + root.du, 0)

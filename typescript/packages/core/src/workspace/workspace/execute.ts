@@ -277,8 +277,12 @@ async function answerLine(
  */
 async function drainToSink(sink: JobConsole, result: ExecuteResult): Promise<ExecuteResult> {
   if (result.stdout.byteLength === 0 && result.stderr.byteLength === 0) return result
-  if (result.stdout.byteLength > 0) await sink.emit(Channel.STDOUT, result.stdout)
-  if (result.stderr.byteLength > 0) await sink.emit(Channel.STDERR, result.stderr)
+  try {
+    if (result.stdout.byteLength > 0) await sink.emit(Channel.STDOUT, result.stdout)
+  } finally {
+    // One who stopped reading stdout still hears what the line said.
+    if (result.stderr.byteLength > 0) await sink.emit(Channel.STDERR, result.stderr)
+  }
   return new ExecuteResult(new Uint8Array(), new Uint8Array(), result.exitCode, result.decision)
 }
 

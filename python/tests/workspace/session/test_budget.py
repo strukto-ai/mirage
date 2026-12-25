@@ -1,6 +1,9 @@
+from collections.abc import Sequence
+
 import pytest
 
 from mirage.io.types import materialize
+from mirage.policy import ExecuteResultContext, Policy
 from mirage.shell.array import ShellArray
 from mirage.shell.constants import (
     BASH_VERSINFO,
@@ -38,9 +41,16 @@ def test_entries_count_their_utf8_bytes():
 
 
 async def run(
-    line: str, max_env: int | str | None = LIMIT
+    line: str,
+    max_env: int | str | None = LIMIT,
+    policies: Sequence[Policy] = (),
 ) -> tuple[str, str, int]:
-    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE, max_env=max_env)
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.WRITE,
+        max_env=max_env,
+        policies=policies,
+    )
     try:
         io = await ws.shell(line)
         err = (await materialize(io.stderr)).decode()
@@ -80,7 +90,18 @@ async def test_a_subshell_dies_alone_and_the_variable_keeps_its_value():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("line", ["x=$(yes)", 'x="a$(yes)"', "x=`yes`"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "x=$(yes)",
+        'x="a$(yes)"',
+        "x=`yes`",
+        "x=${y:-$(yes)}",
+        'x="a${y-b${HOME:+$(yes)}}"',
+        ": ${x:=$(yes)}",
+        "echo ${x=$(yes)}",
+    ],
+)
 async def test_a_substitution_ends_once_its_value_is_past_max_env(line):
     # `yes` writes until its reader goes.
     out, err, code = await run(f"{line}; echo after")
@@ -91,9 +112,20 @@ async def test_a_substitution_ends_once_its_value_is_past_max_env(line):
     )
 
 
+class _JudgesOutput(Policy):
+    """One that looks at a line's output, which is held whole for it."""
+
+    async def post_execute(self, ctx: ExecuteResultContext) -> None:
+        return None
+
+
 @pytest.mark.asyncio
-async def test_a_refused_substitution_shows_what_it_said_first():
-    _, err, code = await run("x=$(echo why >&2; yes); echo after")
+@pytest.mark.parametrize("policies", [(), (_JudgesOutput(),)])
+async def test_a_refused_substitution_shows_what_it_said_first(policies):
+    _, err, code = await run(
+        "x=$(echo why >&2; yes | head -n 5000); echo after",
+        policies=policies,
+    )
     assert code == 2 and err.startswith("why\nbash: xmalloc: ")
 
 
@@ -106,6 +138,8 @@ async def test_a_refused_substitution_shows_what_it_said_first():
         ("x=$(head -c 5000 /dev/zero 2>&1); echo ${#x}", "0\n"),
         # A word that is not a variable's value has no such limit.
         ('echo "$(yes | head -n 5000)" | wc -l', "5000\n"),
+        ('echo "${y:-$(yes | head -n 5000)}" | wc -l', "5000\n"),
+        ("x=${HOME#$(yes | head -n 5000)}; echo $x", "/root\n"),
     ],
 )
 async def test_only_a_variables_value_counts_toward_max_env(line, said):

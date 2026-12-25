@@ -40,6 +40,11 @@ from mirage.workspace.session.budget import env_limit
 from mirage.workspace.session.state import frame
 from mirage.workspace.session.task import drive
 
+# ``${x:=WORD}`` gives the variable WORD, ``${x:-WORD}`` and ``${x:+WORD}``
+# are WORD where they use it.
+_ASSIGNS = frozenset({":=", "="})
+_STANDS_IN = frozenset({":-", "-", ":+", "+"})
+
 
 async def child_line(
     context: EvaluationContext,
@@ -200,17 +205,22 @@ class ExpandHost:
 
     def _limit(self, node: ShellNode) -> int | None:
         """The most bytes a substitution's value may hold: max_env where
-        an assignment writes it whole (``x=$(...)``, ``x="a$(...)"``),
-        None anywhere else.
+        it goes whole into a variable (``x=$(...)``, ``x="a$(...)"``,
+        ``x=${y:-$(...)}``, ``${x:=$(...)}``), None anywhere else.
 
         Args:
             node (ShellNode): the substitution.
         """
         above = node.parent
-        while above is not None and above.type in (
-            NT.STRING,
-            NT.CONCATENATION,
-        ):
+        while above is not None:
+            if above.type == NT.EXPANSION:
+                operators = {child.type for child in above.children}
+                if operators & _ASSIGNS:
+                    return env_limit()
+                if not operators & _STANDS_IN:
+                    return None
+            elif above.type not in (NT.STRING, NT.CONCATENATION):
+                break
             above = above.parent
         if above is None or above.type != NT.VARIABLE_ASSIGNMENT:
             return None

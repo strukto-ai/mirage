@@ -556,12 +556,15 @@ async def drain_to_sink(sink: JobConsole, result: IOResult) -> None:
         sink (JobConsole): where the line's output goes.
         result (IOResult): the line's answer, its output still held.
     """
-    for channel, data in (
-        (Channel.STDOUT, await result.materialize_stdout()),
-        (Channel.STDERR, await result.materialize_stderr()),
-    ):
-        if data:
-            await sink.emit(channel, data)
+    out = await result.materialize_stdout()
+    err = await result.materialize_stderr()
+    try:
+        if out:
+            await sink.emit(Channel.STDOUT, out)
+    finally:
+        # One who stopped reading stdout still hears what the line said.
+        if err:
+            await sink.emit(Channel.STDERR, err)
     result.stdout = result.stderr = None
 
 

@@ -63,6 +63,7 @@ import { currentCaller, withCaller } from '../../../../context/session_context.t
 import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
 import { isFsError } from '../../../../errors/fs.ts'
 import { fsErrorLine } from '../../../../errors/render.ts'
+import { StoreError } from '../../../../errors/types.ts'
 import { byteView, encodeText } from '../../../../shell/bytes.ts'
 import { Channel } from '../../../../shell/console/index.ts'
 import { interleaved } from '../../../../shell/console/utils.ts'
@@ -471,10 +472,16 @@ export async function runSearch(
         mapped = maps
         turns = rest
         // ripgrep's parallel walker names a missing path before it searches
-        // any. One ends the look ahead, so it is the last.
+        // any. One ends the look ahead, so it is the last. A store that fails
+        // is named in its turn.
         const last = found.at(-1)
         const path = paths[found.length - 1]
-        if (last instanceof Error && path !== undefined && runsParallel(rg)) {
+        if (
+          last instanceof Error &&
+          !(last instanceof StoreError) &&
+          path !== undefined &&
+          runsParallel(rg)
+        ) {
           missing = found.length - 1
           yield { path, walked: false, error: last }
         }

@@ -244,6 +244,29 @@ async def test_a_command_looks_once_at_each_folder_it_makes(accessor):
     assert "dst" in asked
 
 
+@pytest.mark.asyncio
+async def test_a_slashed_mkdir_vouches_for_no_file_of_its_name(accessor):
+    # A store may hold "csv" beside the keys under "csv/". The slash skipped
+    # the look at the file, which the name without it still means.
+    driver, _ = make_remembering_driver(FakeStore({"csv": b"x"}))
+    stat, mkdir = make_stat(driver), make_mkdir(driver)
+    async with command_scope():
+        await mkdir(accessor, spec("/csv/"), parents=True)
+        row = await stat(accessor, spec("/csv"))
+        assert row.type is FileType.FILE
+        with pytest.raises(NotADirectoryError):
+            await mkdir(accessor, spec("/csv/sub"), parents=True)
+
+
+def test_mkdir_refuses_a_parent_it_may_not_look_for(accessor):
+    # The store holds no file "rd", and does not say whether it is a folder.
+    store = FakeStore()
+    store.refused.add("rd/")
+    with pytest.raises(PermissionError):
+        asyncio.run(make_mkdir(make_driver(store))(accessor, spec("/rd/new")))
+    assert store.puts == []
+
+
 def test_mkdir_refuses_a_missing_parent_without_parents(accessor):
     # mkdir(2) makes one directory under one that exists; only `-p`
     # makes the chain, so a guest's os.mkdir under a missing parent is

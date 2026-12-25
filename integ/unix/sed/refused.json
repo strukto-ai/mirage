@@ -1,0 +1,31 @@
+{
+  "cases": [
+    {
+      "id": "sed_inplace_edits_the_rest_when_a_service_refuses_one",
+      "seq": 962315,
+      "targets": [
+        "dropbox"
+      ],
+      "clear_cache": true,
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/2/files/download",
+          "status": 409,
+          "body": {
+            "error_summary": "restricted_content/...",
+            "error": {
+              ".tag": "restricted_content"
+            }
+          }
+        }
+      ],
+      "command": "echo one > /data2/sr.txt; sed -i s/one/two/ /data/a.txt /data2/sr.txt; echo rc=$?; cat /data2/sr.txt; rm /data2/sr.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\ntwo\n",
+        "stderr": "sed: can't read /data/a.txt: Dropbox download /a.txt → 409 {\"error_summary\":\"restricted_content/...\",\"error\":{\".tag\":\"restricted_content\"}}\n"
+      }
+    }
+  ]
+}

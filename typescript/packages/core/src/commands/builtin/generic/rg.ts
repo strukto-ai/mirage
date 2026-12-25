@@ -41,7 +41,7 @@ import {
   walkRefusal,
 } from '../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
-import { SearchIndexError, WalkLimitError } from '../../../errors/types.ts'
+import { SearchIndexError, StoreError, WalkLimitError } from '../../../errors/types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
@@ -492,7 +492,7 @@ class DispatchReader implements IgnoreReader {
       const [data] = await this.vfs.dispatch('read', target)
       return await materialize(data as ByteSource)
     } catch (err) {
-      if (!isFsError(err)) throw err
+      if (!isFsError(err) || err instanceof StoreError) throw err
       logger.debug?.(`rg: cannot read ignore file ${path}: ${String(err)}`)
       return null
     }
@@ -503,7 +503,7 @@ class DispatchReader implements IgnoreReader {
       const [entries] = await this.vfs.dispatch('readdir', toPathspec(dir))
       return new Set((entries as string[]).map((entry) => gnuBasename(rstripSlash(entry) || entry)))
     } catch (err) {
-      if (!isFsError(err)) throw err
+      if (!isFsError(err) || err instanceof StoreError) throw err
       logger.debug?.(`rg: cannot list ${dir}: ${String(err)}`)
       return null
     }

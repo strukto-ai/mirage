@@ -126,12 +126,13 @@ export async function handleCrossMount(
         stdin: paths.some((p) => isStdin(p)) ? input : (options?.stdin ?? null),
       })
     if (searchName !== null) {
+      const named = namingFailures(dispatch)
       return await runSearch(
         { name: searchName, paths: scopes, texts: textArgs, flags: flagKwargs },
         {
-          dispatch: namingFailures(dispatch),
+          dispatch: named,
           runNative,
-          files: vfs,
+          files: vfs?.over(named),
           cwd,
           utf8: utf8Locale(sessionView?.snapshot()),
           signal,

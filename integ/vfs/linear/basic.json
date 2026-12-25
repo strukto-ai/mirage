@@ -485,7 +485,7 @@
         "linear"
       ],
       "clear_cache": true,
-      "command": "mkdir /scratch/d; echo design > /scratch/d/n.txt; T=/issues/teams/PLAT__Platform__team_plat; grep -r design $T/issues /scratch/d; echo rc=$?; rg design $T/issues /scratch/d; echo rc=$?; sed -n p $T/team.json /scratch/d/n.txt; echo rc=$?; ls $T /scratch/d; echo rc=$?; rm -r /scratch/d",
+      "command": "mkdir /scratch/d; echo design > /scratch/d/n.txt; T=/issues/teams/PLAT__Platform__team_plat; grep -r design $T/issues /scratch/d; echo rc=$?; rg design $T/issues /scratch/d; echo rc=$?; sed -n p $T/team.json /scratch/d/n.txt; echo rc=$?; ls $T /scratch/d; echo rc=$?; ls -d $T /scratch/d; echo rc=$?; tree $T /scratch/d; echo rc=$?; rm -r /scratch/d",
       "faults": [
         {
           "method": "POST",
@@ -498,13 +498,13 @@
               }
             ]
           },
-          "times": 6
+          "times": 8
         }
       ],
       "expect": {
         "exit": 0,
-        "stdout": "/scratch/d/n.txt:design\nrc=2\n/scratch/d/n.txt:design\nrc=2\ndesign\nrc=2\n/scratch/d:\nn.txt\nrc=2\n",
-        "stderr": "grep: /issues/teams/PLAT__Platform__team_plat/issues: the service is down\nrg: /issues/teams/PLAT__Platform__team_plat/issues: the service is down\nsed: can't read /issues/teams/PLAT__Platform__team_plat/team.json: the service is down\nls: cannot access '/issues/teams/PLAT__Platform__team_plat': the service is down\n"
+        "stdout": "/scratch/d/n.txt:design\nrc=2\n/scratch/d/n.txt:design\nrc=2\ndesign\nrc=2\n/scratch/d:\nn.txt\nrc=2\n/scratch/d\nrc=2\n/issues/teams/PLAT__Platform__team_plat  [error opening dir]\n/scratch/d\n`-- n.txt\n\n1 directory, 1 file\nrc=2\n",
+        "stderr": "grep: /issues/teams/PLAT__Platform__team_plat/issues: the service is down\nrg: /issues/teams/PLAT__Platform__team_plat/issues: the service is down\nsed: can't read /issues/teams/PLAT__Platform__team_plat/team.json: the service is down\nls: cannot access '/issues/teams/PLAT__Platform__team_plat': the service is down\nls: cannot access '/issues/teams/PLAT__Platform__team_plat': the service is down\ntree: /issues/teams/PLAT__Platform__team_plat: the service is down\n"
       }
     }
   ]
