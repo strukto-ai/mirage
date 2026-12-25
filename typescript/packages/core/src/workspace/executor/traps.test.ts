@@ -343,6 +343,12 @@ it.each([
   [`echo hi | { trap cat ERR; exec < f; true | false; }`, 'file\n'],
   [`echo hi | ( trap cat ERR; exec < f; false )`, 'file\n'],
   [`echo hi | bash -c 'trap cat ERR; exec < f; false'`, 'file\n'],
+  ['echo hi | { trap cat EXIT; exec < f; }', 'file\n'],
+  ['echo hi | { trap cat EXIT; exec < f; echo ${nope?x}; }', 'file\n'],
+  ['f() { echo hi | { trap cat EXIT; exec < f; return 3; }; }; f', 'file\n'],
+  ["echo hi | bash -c 'trap cat EXIT; exec < f; exit 3'", 'file\n'],
+  ["echo hi | bash -c 'set -e; trap cat EXIT; exec < f; false; :'", 'file\n'],
+  ['echo hi | { trap cat ERR; exec < f && false; }', 'file\n'],
   [`echo hi | { g() { trap 'echo "[$(cat)]"' RETURN; exec < f; }; g; }`, '[file]\n'],
   [`echo hi | { trap 'cat; trap - RETURN' RETURN; source ./s; }`, 'file\n'],
   // A pipeline stage's action gets what its commands left.

@@ -67,6 +67,8 @@ it.each([
   ['echo hi | { exec < f; for i in $(cat); do echo $i; done; }', 'file\n'],
   ['for i in 1; do exec < f; for ((j=$(wc -l); j < 3; j++)); do echo $j; done; done', '1\n2\n'],
   ['echo hi | case hi in $(cat)) echo matched;; esac', 'matched\n'],
+  ["printf 'a\\nb\\n' | cat 2>$(read x; echo e)", 'b\n'],
+  ["printf 'a\\nb\\n' | cat 2>`read x; echo e`", 'b\n'],
   // A copy of the input a child shell closes stays open in its parent.
   ['echo hi | { x=$(exec 3<&0); cat; }', 'hi\n'],
   ['echo hi | { cat <(exec 3<&0); cat; }', 'hi\n'],
@@ -112,6 +114,7 @@ describe.each([
     ['cat <(PROGRAM); x=', 'a []\nb []\n'],
     ["x=$(find / -maxdepth 0 -exec bash /p ';')", 'a []\nb []\n'],
     [`x=$(awk 'BEGIN { system("bash /p") }')`, 'a []\nb []\n'],
+    ['x=$(true < /f; PROGRAM)', 'a []\nb []\n'],
     // What the line itself hands it still arrives.
     ['x=$(echo in | PROGRAM)', 'a [in]\nb [in]\n'],
     ['x=$(PROGRAM <<< in)', 'a [in]\nb [in]\n'],
@@ -122,6 +125,7 @@ describe.each([
     ['exec 3<&0; x=$(exec <&3; PROGRAM)', 'a [b]\n'],
     // So does what `exec <` opened, as before.
     ['exec < /f; x=$(PROGRAM)', 'a [file]\n'],
+    ['exec < /f; x=$(bash /p)', 'a [file]\n'],
   ])('takes no inherited input: %s', async (line, expected) => {
     const ws = new Workspace(
       { '/': new RAMVFS() },

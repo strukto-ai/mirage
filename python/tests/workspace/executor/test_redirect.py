@@ -2037,6 +2037,8 @@ async def test_an_input_keeps_the_file_its_redirect_opened(line, stdout):
         # A descriptor copied onto itself is no redirect; one named by its
         # path is.
         ("exec < f; { exec < g; } 0<&0; cat", "gee\n"),
+        ("exec < f; { exec < g; } 0<&0-; cat", "gee\n"),
+        ("exec 5> o; { echo x >&5; } 5>&5-; echo y >&5; cat o", "x\ny\n"),
         ("echo hi | { { exec < g; } <&0; cat; }", "gee\n"),
         ("{ exec > o; } 1>&1; echo x; cat o >&2", ""),
         ("exec < f; { exec < g; } < /dev/stdin; cat", "file\n"),

@@ -143,12 +143,12 @@ def named_descriptor(
 
 def redirect_operations(redirect: Redirect) -> tuple[Redirect, ...]:
     """The descriptor operations a redirect makes, in order: a move
-    (`3>&4-`) duplicates its source, then closes it.
+    (`3>&4-`) duplicates its source, then closes it, unless it is itself.
 
     Args:
         redirect (Redirect): the expanded redirect.
     """
-    if not redirect.move:
+    if not redirect.move or redirect.target == redirect.fd:
         return (redirect,)
     return (
         redirect,

@@ -1705,7 +1705,7 @@ async def _handle_redirect(
                     )
             continue
         # `N>&N` moves nothing, so an `exec` under it outlasts it.
-        if r.move or r.target != r.fd:
+        if r.target != r.fd:
             expanded.extend(redirect_operations(r))
         unusable = _unusable(r)
         if unusable is not None:

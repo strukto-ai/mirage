@@ -357,6 +357,18 @@ async def test_an_exit_or_signal_action_counts_its_own_lines():
             "echo hi | bash -c 'trap cat ERR; exec < f; false'",
             "file\n",
         ),
+        ("echo hi | { trap cat EXIT; exec < f; }", "file\n"),
+        ("echo hi | { trap cat EXIT; exec < f; echo ${nope?x}; }", "file\n"),
+        (
+            "f() { echo hi | { trap cat EXIT; exec < f; return 3; }; }; f",
+            "file\n",
+        ),
+        ("echo hi | bash -c 'trap cat EXIT; exec < f; exit 3'", "file\n"),
+        (
+            "echo hi | bash -c 'set -e; trap cat EXIT; exec < f; false; :'",
+            "file\n",
+        ),
+        ("echo hi | { trap cat ERR; exec < f && false; }", "file\n"),
         (
             """echo hi | { g() { trap 'echo "[$(cat)]"' RETURN; exec < f; }; g; }""",
             "[file]\n",

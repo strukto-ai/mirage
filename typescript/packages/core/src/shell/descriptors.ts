@@ -115,7 +115,7 @@ export function namedDescriptor(
  * duplicates its source, then closes it.
  */
 export function redirectOperations(redirect: Redirect): readonly Redirect[] {
-  if (!redirect.move) return [redirect]
+  if (!redirect.move || redirect.target === redirect.fd) return [redirect]
   return [
     redirect,
     new Redirect({ fd: redirect.target as number, target: FD_CLOSE, kind: redirect.kind }),

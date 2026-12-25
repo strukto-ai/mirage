@@ -1338,7 +1338,7 @@ async function runRedirects(
       continue
     }
     // `N>&N` moves nothing, so an `exec` under it outlasts it.
-    if (r.move || r.target !== r.fd) expanded.push(...redirectOperations(r))
+    if (r.target !== r.fd) expanded.push(...redirectOperations(r))
     const refused = unusable(r)
     if (refused !== null) return opened.failed(refused)
     if (typeof r.target === 'number') {
