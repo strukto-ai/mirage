@@ -33,7 +33,7 @@ import { posixPhrase } from '../../errors/posix.ts'
 import type { BytePipe } from '../../io/pipe.ts'
 import { share, SharedInput } from '../../io/async_line_iterator.ts'
 import { chunks as byteChunks } from '../../io/cooperative.ts'
-import { PipeClosed } from '../../io/errors.ts'
+import { MemoryExhausted, PipeClosed } from '../../io/errors.ts'
 import { spooledPair } from '../../io/spool.ts'
 import { asyncChain, discardStreams } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -1262,6 +1262,37 @@ async function landOutput(
   return [stdout, unwound]
 }
 
+/**
+ * Write out the file of a redirect-only substitution, `$(<file)`.
+ *
+ * As in bash, a directory gives nothing and no message. A store that stops
+ * answering keeps what came before, and is reported as one that does not open
+ * is, where bash says nothing of a disk that fails. Mirrors Python's
+ * `_capture_file`.
+ *
+ * @param recorder what takes the substitution's output.
+ * @param source the file, open.
+ * @param redirect the redirect that names it.
+ */
+async function captureFile(
+  recorder: PipeRecorder,
+  source: Input,
+  redirect: Redirect,
+): Promise<IOResult> {
+  if (source === UNREADABLE) return new IOResult()
+  try {
+    await pump(recorder, Channel.STDOUT, source)
+  } catch (error) {
+    if (isEisdir(error)) return new IOResult()
+    if (error instanceof PipeClosed || error instanceof MemoryExhausted || isAborting(error)) {
+      throw error
+    }
+    await recorder.emit(Channel.STDERR, redirectErrorLine(ensureScope(redirect.target), error))
+    return new IOResult({ exitCode: 1 })
+  }
+  return new IOResult()
+}
+
 async function runRedirects(
   owned: SharedInput[],
   executeNode: ExecuteNodeFn,
@@ -1285,6 +1316,7 @@ async function runRedirects(
   const session = context.session
   const badFd = unsupportedDescriptor(redirects)
   if (badFd !== null) return shellFailure(badDescriptorLine(badFd))
+  const captured = captureInput ? redirects[0] : undefined
   const [inputs, outputs, closed] = openDescriptors(context, stdin)
   const opened = new Opened(dispatch, session, sink, stdin, inputs, outputs, closed)
   const { files, targets } = opened
@@ -1406,7 +1438,7 @@ async function runRedirects(
   try {
     const given = inputs.get(0) ?? null
     if (command === null) {
-      if (captureInput && given !== UNREADABLE) await pump(recorder, Channel.STDOUT, given)
+      if (captured !== undefined) io = await captureFile(recorder, given, captured)
     } else {
       let result: Awaited<ReturnType<typeof executeNode>> | undefined
       try {

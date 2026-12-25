@@ -808,6 +808,66 @@ describe('handleRedirect numeric targets', () => {
   })
 })
 
+/** A store that fails once it has sent the first part of a file. */
+class StopsAnswering extends RAMVFS {
+  override read(): Promise<ByteSource> {
+    return Promise.resolve(
+      // eslint-disable-next-line @typescript-eslint/require-await
+      (async function* () {
+        yield encode('first\n')
+        throw new Error('503 Service Unavailable')
+      })(),
+    )
+  }
+}
+
+describe('a redirect-only substitution of a file that cannot be read', () => {
+  // bash 5.2.37 reads nothing of a directory and says nothing of it.
+  it.each([
+    ['x=$(</dir); echo "[$x] $?"', '[] 0\n', ''],
+    ['echo "<$(</dir)>"', '<>\n', ''],
+    ['exec 3</dir; x=$(</dev/fd/3); echo "[$x] $?"', '[] 0\n', ''],
+    ['x=$(</dir) || echo or; echo after', 'after\n', ''],
+    ['x=$(cat </dir); echo "[$x] $?"', '[] 1\n', 'cat: -: Is a directory\n'],
+    [
+      'x=$(</far/f); echo "[$x] $?"',
+      '[first] 1\n',
+      'bash: line 1: /far/f: 503 Service Unavailable\n',
+    ],
+    [
+      'exec 3</far/f; x=$(</dev/fd/3); echo "[$x] $?"',
+      '[first] 1\n',
+      'bash: line 1: /dev/fd/3: 503 Service Unavailable\n',
+    ],
+  ])('leaves it what came: %s', async (line, said, err) => {
+    const far = new StopsAnswering()
+    far.store.files.set('/f', encode('x'))
+    const ws = new Workspace({ '/': new RAMVFS(), '/far': far }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(`mkdir /dir; ${line}`)
+      expect([io.stdoutText, io.exitCode]).toEqual([said, 0])
+      expect(io.stderrText).toBe(err)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('ends its line past max_memory', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.WRITE, maxMemory: '24MB', maxEnv: null },
+    )
+    try {
+      await ws.shell("head -c 14000000 /dev/zero | tr '\\0' a > /big")
+      const io = await ws.shell('x=$(</big); echo after')
+      expect([io.stdoutText, io.exitCode]).toEqual(['', 1])
+      expect(io.stderrText).toContain('memory exhausted')
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
 // GNU bash 5.2.37 pinned: both `cat < missing` and `echo x > /nosuchdir/f`
 // answer "bash: line 1: <target>: No such file or directory", exit 1, and
 // never name the command.

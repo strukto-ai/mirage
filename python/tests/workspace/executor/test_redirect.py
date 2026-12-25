@@ -819,6 +819,72 @@ async def test_stdin_missing_source_skips_later_output_redirect():
     assert (await ws.shell("test -e /data/late")).exit_code == 1
 
 
+class _StopsAnswering(RAMVFS):
+    """A store that fails once it has sent the first part of a file."""
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> ByteSource:
+        async def chunks() -> AsyncIterator[bytes]:
+            yield b"first\n"
+            raise RuntimeError("503 Service Unavailable")
+
+        return chunks()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,said,err",
+    [
+        ('x=$(</dir); echo "[$x] $?"', "[] 0\n", ""),
+        ('echo "<$(</dir)>"', "<>\n", ""),
+        ('exec 3</dir; x=$(</dev/fd/3); echo "[$x] $?"', "[] 0\n", ""),
+        ("x=$(</dir) || echo or; echo after", "after\n", ""),
+        ('x=$(cat </dir); echo "[$x] $?"', "[] 1\n", "cat: -: Is a directory"),
+        (
+            'x=$(</far/f); echo "[$x] $?"',
+            "[first] 1\n",
+            "bash: line 1: /far/f: 503 Service Unavailable",
+        ),
+        (
+            'exec 3</far/f; x=$(</dev/fd/3); echo "[$x] $?"',
+            "[first] 1\n",
+            "bash: line 1: /dev/fd/3: 503 Service Unavailable",
+        ),
+    ],
+)
+async def test_a_file_that_cannot_be_read_leaves_its_substitution(
+    line, said, err
+):
+    # bash 5.2.37 reads nothing of a directory and says nothing of it.
+    far = _StopsAnswering()
+    far._store.files["/f"] = b"x"
+    ws = Workspace({"/": RAMVFS(), "/far": far}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(f"mkdir /dir; {line}")
+        assert (await io.stdout_str(), io.exit_code) == (said, 0)
+        assert (await io.stderr_str()).rstrip("\n") == err
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_substitution_past_max_memory_ends_its_line():
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.WRITE,
+        max_memory="24MB",
+        max_env=None,
+    )
+    try:
+        await ws.shell("head -c 14000000 /dev/zero | tr '\\0' a > /big")
+        io = await ws.shell("x=$(</big); echo after")
+        assert (await io.stdout_str(), io.exit_code) == ("", 1)
+        assert "memory exhausted" in await io.stderr_str()
+    finally:
+        await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_stdin_missing_source_does_not_prefix_first_word_of_line():
     # Regression: the failure used to unwind to the workspace-level
