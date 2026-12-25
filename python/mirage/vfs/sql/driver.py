@@ -22,6 +22,7 @@ import threading
 from collections.abc import Sequence
 from typing import Literal, TypeAlias, cast
 
+from mirage.bridge.sync import serving
 from mirage.core.sql.constants import SCHEMA
 from mirage.vfs.sql.types import SqlDialect, SqlRow, SqlStatement, SqlValue
 
@@ -337,6 +338,12 @@ class SqliteDriver:
         )
 
     def _open(self) -> sqlite3.Connection:
+        # Opening looks at the file with ``os``. That is the workspace's own
+        # call, whoever awaits the statement that needs the database first.
+        with serving():
+            return self._connection()
+
+    def _connection(self) -> sqlite3.Connection:
         if self._owner and self._closed:
             raise RuntimeError("SqliteDriver is closed")
         if self._db is None:

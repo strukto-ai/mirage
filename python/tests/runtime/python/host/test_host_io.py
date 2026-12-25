@@ -314,6 +314,31 @@ with Workspace(
 """
 
 
+# A SQLite state store whose file is opened by a call that runs no line and
+# no file operation. Opening it looks at the file, and sent into the
+# workspace, that look waited on the store it was opening.
+SQL_STORE = """
+import asyncio
+import tempfile
+from pathlib import Path
+
+from mirage import MountMode, Workspace
+from mirage.vfs.ram import RAMVFS
+from mirage.vfs.sql.driver import SqliteDriver
+from mirage.workspace.store.sql import SqlWorkspaceStateStore
+
+state = Path(tempfile.mkdtemp()).resolve() / "state.db"
+
+with Workspace(
+    {"/": RAMVFS()},
+    mode=MountMode.WRITE,
+    store=SqlWorkspaceStateStore(SqliteDriver(str(state))),
+) as ws:
+    print("jobs", asyncio.run(ws.jobs()))
+print("kept", state.exists())
+"""
+
+
 async def chunks(seen: list[bool]) -> AsyncIterator[bytes]:
     """A backend-shaped stream that records the bypass as it yields."""
     for text in (b"a", b"b"):
@@ -489,6 +514,16 @@ class TestServing:
             "mounted False",
             "kept []",
         ]
+
+    def test_a_sql_store_opens_its_file_on_the_host_whoever_awaits_it(self):
+        proc = subprocess.run(
+            [sys.executable, "-c", SQL_STORE],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["jobs []", "kept True"]
 
     def test_the_workspace_reaches_the_host_while_it_serves_a_call(self):
         proc = subprocess.run(
