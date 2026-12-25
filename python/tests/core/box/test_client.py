@@ -12,8 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import base64
 import hashlib
+from contextlib import aclosing
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -24,6 +26,7 @@ from mirage.core.box.client import (
     BoxTokenManager,
     api_base_of,
     box_get_bytes,
+    box_get_stream,
     box_upload_session,
     conflict_of,
     token_url_of,
@@ -53,6 +56,16 @@ def test_urls_derive_from_endpoint_override():
     assert token_url_of(config) == "http://127.0.0.1:5096/oauth2/token"
     assert api_base_of(config) == "http://127.0.0.1:5096/2.0"
     assert upload_base_of(config) == "http://127.0.0.1:5096/2.0"
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_stops_early_ends_the_download(endless_download):
+    url, left = endless_download
+    tm = BoxTokenManager(BoxConfig(access_token="tok", endpoint=url))
+    async with aclosing(box_get_stream(tm, f"{url}/content")) as chunks:
+        await anext(chunks)
+    await asyncio.wait_for(left.wait(), 10)
+    await tm.pool.close()
 
 
 def test_token_manager_requires_some_credentials():

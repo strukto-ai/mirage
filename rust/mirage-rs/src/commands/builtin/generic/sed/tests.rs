@@ -292,6 +292,28 @@ fn an_input_that_does_not_open_is_reported_and_read_past() {
 }
 
 #[test]
+fn an_input_its_store_fails_on_is_reported_and_read_past() {
+    let fault = |after| Fault {
+        after,
+        errno: "",
+        text: "the store is down",
+    };
+    let run = faulted("p", fault(0), &[("/one", "one\n")]);
+    assert_eq!(
+        (run.out.as_str(), run.err.as_str(), run.status),
+        ("one\n", "sed: can't read /in0: the store is down\n", 2)
+    );
+    let mut host = Host::with(&[("/in0", "first\n"), ("/one", "one\n")], "");
+    host.faults.insert("/in0".into(), fault(6));
+    let config = json!({"pieces": expressions(&["p"]), "inputs": ["/in0", "/one"], "quiet": true});
+    let run = run_host(config, host);
+    assert_eq!(
+        (run.out.as_str(), run.err.as_str(), run.status),
+        ("first\n", "sed: read error on /in0: the store is down\n", 4)
+    );
+}
+
+#[test]
 fn a_file_that_does_not_open_is_named_ahead_of_held_output() {
     // GNU sed 4.9 `sed p a missing b 2>&1`: its standard output waits for
     // a whole block, so the error goes first; -u writes each line at once.

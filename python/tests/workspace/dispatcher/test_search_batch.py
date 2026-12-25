@@ -324,6 +324,21 @@ async def test_ends_a_page_once_its_rows_hold_a_megabyte() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "ends,sizes",
+    [
+        (lambda path: True, [1, 1, 2, 4, 8, 9, 9, 6]),
+        # A page goes on past the names it may not end at.
+        (lambda path: path.virtual > "/02", [4, 4, 8, 9, 9, 6]),
+    ],
+)
+async def test_pages_double_for_a_search_that_may_stop(ends, sizes) -> None:
+    stream = _rows(*(hit(f"/{n:02}", f"{n:02}", b"x") for n in range(40)))
+    pages = BatchCollector(9, ends_at=ends).pages(stream, 1 << 30)
+    assert [len(page.rows) async for page in pages] == sizes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "first,second",
     [("whole", "whole"), ("whole", "paged"), ("paged", "whole")],
 )
@@ -624,6 +639,34 @@ async def test_search_asks_again_when_a_cache_drop_lands_while_it_runs() -> (
         assert mount.searches == 2
         assert await result.stdout_str() == "/db/a\n"
         assert result.exit_code == 0
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("below,searches", [(True, 1), (False, 2)])
+async def test_a_paged_search_outlives_a_change_below_its_folder(
+    below: bool, searches: int
+) -> None:
+    mount = IndexedRAM([hit("/db/a", "a", b"apple\n")])
+    mount.search_in_walk_order = True
+    mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])
+    ws = Workspace({"/db": (mount, MountMode.WRITE)})
+    landed: list[None] = []
+
+    async def change_once() -> None:
+        if not landed:
+            landed.append(None)
+            if below:
+                await ws.vfs.write("/db/b", b"new\n")
+            else:
+                await ws.registry.drop_caches()
+
+    mount.before_yield = change_once
+    try:
+        result = await ws.shell("rg -l apple /db")
+        assert await result.stdout_str() == "/db/a\n"
+        assert (result.exit_code, mount.searches) == (0, searches)
     finally:
         await ws.close()
 

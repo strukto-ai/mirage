@@ -174,14 +174,31 @@ def check_env_fits(
         )
 
 
-def check_env(
-    session: SessionState, before: int, after: int, held: int = 0
-) -> None:
-    """Refuse a write that grows a session's shell state past max_env.
+def env_exhausted(size: int, limit: int, said: bytes = b"") -> ExitSignal:
+    """The end of a shell that would hold more than max_env.
 
     Bash fails as it does when it cannot allocate, a fatal error, and the
     message says the bound is a setting, so an agent does not take it for
-    a broken shell. A write that does not grow passes unchecked.
+    a broken shell.
+
+    Args:
+        size (int): the bytes that did not fit.
+        limit (int): max_env.
+        said (bytes): what a substitution whose value did not fit wrote
+            to stderr first.
+    """
+    message = (
+        f"bash: xmalloc: cannot allocate {size} bytes (past max_env of "
+        f"{limit} bytes, a mirage workspace setting)\n"
+    )
+    return ExitSignal(ENV_EXHAUSTED_STATUS, stderr=said + encode_text(message))
+
+
+def check_env(
+    session: SessionState, before: int, after: int, held: int = 0
+) -> None:
+    """Refuse a write that grows a session's shell state past max_env
+    (:func:`env_exhausted`). A write that does not grow passes unchecked.
 
     Args:
         session (SessionState): the session written.
@@ -198,10 +215,4 @@ def check_env(
     if limit is None or after <= before:
         return
     if env_bytes(session) + held - before + after > limit:
-        raise ExitSignal(
-            ENV_EXHAUSTED_STATUS,
-            stderr=encode_text(
-                f"bash: xmalloc: cannot allocate {after} bytes (past "
-                f"max_env of {limit} bytes, a mirage workspace setting)\n"
-            ),
-        )
+        raise env_exhausted(after, limit)

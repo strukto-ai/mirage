@@ -26,6 +26,7 @@ import { runUnzip } from './unzip.ts'
 import { runWc } from './wc.ts'
 import { runZip } from './zip_cmd.ts'
 import { DISPATCH_BUILDERS, RELAY_COMMANDS } from '../constants.ts'
+import { namingFailures } from '../utils.ts'
 import { runDispatch } from '../../../generic_bind/dispatch.ts'
 import { ReadAhead } from '../../../generic_bind/files.ts'
 import type { CrossResult, RunSingle } from '../types.ts'
@@ -85,6 +86,13 @@ export async function runRelay(
       stdin,
       resolveHint: scopes[0] ?? null,
     })
+  // A command that writes ends at a store that fails: a look at what it would
+  // write over must not read as nothing there. sed writes back only what it
+  // has read.
+  if (cmdName === 'sed' || DISPATCH_BUILDERS.get(cmdName)?.write !== true) {
+    dispatch = namingFailures(dispatch)
+    vfs = vfs?.over(dispatch)
+  }
   if (cmdName === 'sed')
     return runSed(scopes, textArgs, flagKwargs, dispatch, stdin, cwd, argv, sessionView?.snapshot())
   if (cmdName === 'wc')

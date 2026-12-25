@@ -16,7 +16,11 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from mirage.accessor.base import SessionAccessor
-from mirage.accessor.responses import ListingBodies, ResponseCache
+from mirage.accessor.responses import (
+    CommandAnswers,
+    ListingBodies,
+    ResponseCache,
+)
 from mirage.core.linear.config import LinearConfig
 
 
@@ -37,6 +41,7 @@ class LinearAccessor(SessionAccessor):
         self.config = config
         self.capped = capped
         self.bodies = ListingBodies()
+        self.answers = CommandAnswers()
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.bodies,)
+        return (self.bodies, self.answers)

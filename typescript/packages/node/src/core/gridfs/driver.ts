@@ -281,4 +281,5 @@ export const DRIVER: ObjectStoreDriver<GridFSAccessor, GridFSAccessor> = {
   copyFile,
   probePrefix,
   isNotFound,
+  found: (accessor) => accessor.found,
 }

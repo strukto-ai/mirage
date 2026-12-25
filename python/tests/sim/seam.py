@@ -1246,6 +1246,11 @@ def route_discord(network: Network, fake: FakeDiscordApi) -> Iterator[None]:
     with ExitStack() as stack:
         for module, name, new in (
             (discord_readdir, "list_guilds", conn.list_guilds),
+            (
+                discord_readdir,
+                "list_messages_for_day",
+                conn.list_messages_for_day,
+            ),
             (discord_readdir, "list_channels", conn.list_channels),
             (discord_readdir, "list_members", conn.list_members),
             (

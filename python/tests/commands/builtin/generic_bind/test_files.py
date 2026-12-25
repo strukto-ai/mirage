@@ -384,7 +384,7 @@ async def test_tail_reads_an_empty_file_without_rechecking_its_seek_size():
         assert result.exit_code == 0
         assert await result.stdout_str() == ""
         assert vfs.windows == [(0, None, None)]
-        assert vfs.probes == 2
+        assert vfs.probes == 1
 
 
 @pytest.mark.asyncio

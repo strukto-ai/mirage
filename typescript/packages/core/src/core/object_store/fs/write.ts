@@ -36,7 +36,9 @@ import {
 } from '../../../errors/fs.ts'
 import * as kp from '../../../utils/key_prefix.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
+import { getLogger } from '../../../utils/log.ts'
 import { ancestors, gnuBasename, norm, parent } from '../../../utils/path.ts'
+import { stripSlash } from '../../../utils/slash.ts'
 import { isDir } from '../../../utils/stat_view.ts'
 import {
   type CreateFn,
@@ -51,6 +53,8 @@ import {
 } from '../driver.ts'
 import { ConditionLostError } from '../errors.ts'
 import { makeStat, provesDirectory } from './stat.ts'
+
+const logger = getLogger('mirage.core.object_store.fs.write')
 
 /** Describe only the facts confirmed by a successful object write. */
 export function writtenStat(path: PathSpec, meta: ObjectMeta | null): FileStat | null {
@@ -256,9 +260,12 @@ async function fileAbove<A extends Accessor, C>(
   parents: boolean,
 ): Promise<string | null> {
   const prefix = driver.keyPrefixOf(accessor)
+  const found = driver.found?.(accessor)
   const { conn, close } = await driver.connect(accessor)
   try {
     for (const ancestor of ancestors(norm(path.mountPath))) {
+      const key = stripSlash(ancestor)
+      if (found?.folder(key) === true || found?.look(key) === false) continue
       let held: ObjectMeta | null
       try {
         held = await driver.head(conn, kp.apply(prefix, ancestor))
@@ -278,7 +285,14 @@ async function fileAbove<A extends Accessor, C>(
 
 /** Build the marker-object mkdir over one driver. */
 export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): MkdirFn<A> {
-  const stat = makeStat(driver)
+  const look = makeStat(driver)
+  const stat: StatFn<A> = async (accessor, path) => {
+    // A folder the command found or made is still there.
+    const key = stripSlash(path.mountPath)
+    return driver.found?.(accessor).folder(key) === true
+      ? new FileStat({ name: gnuBasename(key), type: FileType.DIRECTORY })
+      : look(accessor, path)
+  }
   return async function mkdir(accessor, path, parents = false) {
     const row = await rowAt(stat, accessor, path)
     if (row !== null && !(parents && isDir(row))) {
@@ -290,25 +304,28 @@ export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
       throw eexist(path)
     }
     if (row === null) {
-      const above = await fileAbove(driver, accessor, path, parents)
-      // A directory cannot sit under a file, and a marker below one made
-      // both unreadable. mkdir(2) blames the operand; the walk `-p` makes
-      // stops at the file and names it.
-      if (above !== null) throw enotdir(parents ? kp.mountedPath(path, above) : path)
-      const up = parent(norm(path.mountPath))
       // mkdir(2) makes one directory, under one that exists; only `-p`
       // makes the chain, so a marker under a missing parent answers
       // ENOENT however the caller reached it. A store without markers
       // holds no empty directory, so a parent made a moment ago has no
       // row to find.
-      if (
-        !parents &&
-        driver.markersSupported !== false &&
-        up !== '/' &&
-        (await rowAt(stat, accessor, kp.mountedPath(path, up))) === null
-      ) {
-        throw enoent(path)
+      const up = parent(norm(path.mountPath))
+      let orphan = false
+      if (!parents && driver.markersSupported !== false && up !== '/') {
+        try {
+          orphan = (await rowAt(stat, accessor, kp.mountedPath(path, up))) === null
+        } catch (err) {
+          // Refused below under the name the caller typed.
+          if (!isEacces(err)) throw err
+          logger.debug?.(`mkdir cannot look up ${up}: ${String(err)}`)
+        }
       }
+      const above = await fileAbove(driver, accessor, path, parents)
+      // A directory cannot sit under a file, and a marker below one made
+      // both unreadable. mkdir(2) blames the operand; the walk `-p` makes
+      // stops at the file and names it.
+      if (above !== null) throw enotdir(parents ? kp.mountedPath(path, above) : path)
+      if (orphan) throw enoent(path)
     }
     if (driver.markersSupported === false) {
       // The store refuses the marker client-side (hf: create_dir is
@@ -340,6 +357,7 @@ export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
       if (row !== null && (await driver.head(conn, pfx)) !== null) return
       for (const dir of made.reverse()) {
         await driver.put(conn, kp.applyDir(prefix, dir), new Uint8Array(0))
+        driver.found?.(accessor).note(stripSlash(dir), true)
       }
     } finally {
       await close()

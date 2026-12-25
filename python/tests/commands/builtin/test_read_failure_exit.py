@@ -378,8 +378,8 @@ class LostVFS(RAMVFS):
         ("grep -D skip x /far/a.txt /ok/b.txt", "/ok/b.txt:x\n", "grep"),
         ("grep -d skip x /far/a.txt /ok/b.txt", "/ok/b.txt:x\n", "grep"),
         ("grep --include='*.md' x /far/a.txt /ok/b.txt", "", "grep"),
-        ("rg x /ok/b.txt /far/a.txt", "/ok/b.txt:x\n", "rg"),
-        ("rg x /far/a.txt /ok/b.txt", "", "rg"),
+        ("rg x /ok/b.txt /far/a.txt", "/ok/b.txt:x\n", "rg: /far/a.txt"),
+        ("rg x /far/a.txt /ok/b.txt", "/ok/b.txt:x\n", "rg: /far/a.txt"),
     ],
 )
 async def test_a_search_that_fails_before_an_operand_exits_2(line, out, err):
@@ -427,12 +427,21 @@ class LostFileVFS(RAMVFS):
             "rg x /ok/b.txt /ok/gone /far/lost.txt",
             "/ok/b.txt:x\n",
             "rg: /ok/gone: No such file or directory (os error 2)\n"
-            "rg: store unreachable\n",
+            "rg: /far/lost.txt: store unreachable\n",
+            2,
+        ),
+        (
+            "rg x /far/lost.txt /ok/gone /ok/b.txt",
+            "/ok/b.txt:x\n",
+            "rg: /far/lost.txt: store unreachable\n"
+            "rg: /ok/gone: No such file or directory (os error 2)\n",
             2,
         ),
     ],
 )
-async def test_rg_ends_at_the_operand_its_store_fails_on(line, out, err, code):
+async def test_rg_inside_one_store_ends_at_the_operand_it_fails_on(
+    line, out, err, code
+):
     ws = Workspace(
         {"/far/": LostFileVFS(), "/ok/": RAMVFS()}, mode=MountMode.WRITE
     )
@@ -525,7 +534,6 @@ async def test_a_program_too_large_to_hold_fails_its_command(line, code):
         ("sort -c /far/a.txt", 2),
         ("sort /ok/b.txt /far/a.txt", 2),
         ("jq -e . /far/a.txt", 2),
-        ("jq -es . /ok/b.txt /far/a.txt", 2),
     ],
 )
 @pytest.mark.parametrize(
@@ -542,6 +550,108 @@ async def test_a_lost_store_fails_its_command_alone(line, code, lost):
     result = await ws.shell(f"{line}; echo after=$?")
     assert await result.stdout_str() == f"after={code}\n"
     assert (await result.stderr_str()).endswith(f": {lost}\n")
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,out,err,code",
+    [
+        (
+            "sed -n p /far/a.txt /ok/b.txt",
+            "1\n",
+            "sed: can't read /far/a.txt: store unreachable\n",
+            2,
+        ),
+        (
+            "jq -es . /ok/b.txt /far/a.txt",
+            "[\n  1\n]\n",
+            "jq: error: Could not open file /far/a.txt: store unreachable\n",
+            2,
+        ),
+        (
+            "fold /far/a.txt /ok/b.txt",
+            "1\n",
+            "fold: /far/a.txt: store unreachable\n",
+            1,
+        ),
+        (
+            "zgrep 1 /far/a.txt /ok/b.txt",
+            "/ok/b.txt:1\n",
+            "gzip: /far/a.txt: store unreachable\n",
+            2,
+        ),
+        (
+            "grep -r 1 /far /ok",
+            "/ok/b.txt:1\n",
+            "grep: /far: store unreachable\n",
+            2,
+        ),
+        (
+            "rg 1 /far /ok",
+            "/ok/b.txt:1\n",
+            "rg: /far: store unreachable\n",
+            2,
+        ),
+        (
+            "ls /far /ok",
+            "/ok:\nb.txt\n",
+            "ls: cannot access '/far': store unreachable\n",
+            2,
+        ),
+        (
+            "tree /far /ok",
+            "/far  [error opening dir]\n/ok\n`-- b.txt\n\n1 directory, 1 file\n",
+            "",
+            2,
+        ),
+        (
+            "file /far/a.txt /ok/b.txt",
+            "/far/a.txt: cannot open `/far/a.txt' (store unreachable)\n"
+            "/ok/b.txt:  ASCII text\n",
+            "",
+            0,
+        ),
+        (
+            "realpath /far/a.txt /ok/b.txt",
+            "/ok/b.txt\n",
+            "realpath: /far/a.txt: store unreachable\n",
+            1,
+        ),
+        (
+            "zcmp /ok/b.txt /far/a.txt",
+            "",
+            "/usr/bin/zdiff: 96: cannot open /far/a.txt: store unreachable\n",
+            2,
+        ),
+        (
+            "tar -cf /ok/x.tar /ok/b.txt /far/a.txt",
+            "",
+            "tar: store unreachable\n",
+            1,
+        ),
+        (
+            "zip -q /ok/x.zip /ok/b.txt /far/a.txt",
+            "",
+            "zip: store unreachable\n",
+            1,
+        ),
+    ],
+)
+async def test_a_run_over_several_stores_goes_on_past_a_lost_one(
+    line, out, err, code
+):
+    # An archive that left the file out would pass for a whole one, so tar
+    # and zip end there.
+    far = LostVFS()
+    ws = Workspace({"/far/": far, "/ok/": RAMVFS()}, mode=MountMode.WRITE)
+    for path in ("/far/a.txt", "/ok/b.txt"):
+        await ws.vfs.write(path, b"1\n")
+    far.lost = RuntimeError("store unreachable")
+    result = await ws.shell(line)
+    assert await result.stdout_str() == out
+    assert await result.stderr_str() == err
+    assert result.exit_code == code
     await ws.close()
 
 

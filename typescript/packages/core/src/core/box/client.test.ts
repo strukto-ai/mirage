@@ -15,13 +15,14 @@
 import { ByteSpool } from '../../io/spool.ts'
 import { boxUploadSession } from './client.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BoxTokenManager, boxGetBytes, conflictOf } from './client.ts'
+import { BoxTokenManager, boxGetBytes, boxGetStream, conflictOf } from './client.ts'
 import { BOX_TOKEN_URL } from './constants.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { setCurrentEvaluation } from '../../context/session_context.ts'
 import { EvaluationContext } from '../../workspace/evaluation.ts'
 import { SessionState } from '../../workspace/session/session.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
+import { endlessBody } from '../../test-utils.ts'
 
 const CCG_CONFIG = { clientId: 'cid', clientSecret: 'csec', enterpriseId: '123456' }
 
@@ -124,6 +125,19 @@ async function getBytes(
   const init = vi.mocked(fetch).mock.calls[0]?.[1]
   return { out, sent: (init?.headers ?? {}) as Record<string, string> }
 }
+
+describe('boxGetStream', () => {
+  it('cancels the body when its reader stops early', async () => {
+    const { body, cancelled } = endlessBody()
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(body)))
+    const tm = new BoxTokenManager({ accessToken: 'devtok' })
+    for await (const chunk of boxGetStream(tm, 'https://api.box.com/2.0/files/1/content')) {
+      expect(chunk.length).toBe(4)
+      break
+    }
+    expect(cancelled()).toBe(true)
+  })
+})
 
 describe('boxGetBytes', () => {
   it('sends the window as a Range header', async () => {

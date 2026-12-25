@@ -19,9 +19,11 @@ import {
   FakeAccessor,
   FakeStore,
   makeDriver,
+  makeRememberingDriver,
   MODIFIED,
   spec,
 } from '../../../../tests/core/object_store/fakes.ts'
+import { commandScope } from '../../../cache/index/scope.ts'
 import { makeStat } from './stat.ts'
 
 const accessor = new FakeAccessor()
@@ -36,6 +38,23 @@ describe('object_store stat', () => {
     expect(st.fingerprint).toBe('fp-a.txt')
     expect(st.revision).toBe('rev-a.txt')
     expect(st.extra).toEqual({ etag: 'fp-a.txt' })
+  })
+
+  it.each([
+    // A folder, or a name nothing stands at, is looked at once.
+    ['/dir', ['dir', 'dir/']],
+    ['/none', ['none', 'none/']],
+    // A file is what a stat is asked for most: its row must be live.
+    ['/a.txt', ['a.txt', 'a.txt']],
+  ])('stats %s twice in one command', async (path, asked) => {
+    const seen = makeRememberingDriver(new FakeStore({ 'a.txt': 'hi', 'dir/f': 'x' }))
+    const stat = makeStat(seen.driver)
+    const answer = (): Promise<unknown> => stat(accessor, spec(path)).catch(() => null)
+    await commandScope(async () => {
+      const first = await answer()
+      expect(await answer()).toEqual(first)
+    })
+    expect(seen.asked).toEqual(asked)
   })
 
   it('answers the root as a directory without connecting', async () => {

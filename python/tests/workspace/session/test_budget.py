@@ -80,6 +80,40 @@ async def test_a_subshell_dies_alone_and_the_variable_keeps_its_value():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("line", ["x=$(yes)", 'x="a$(yes)"', "x=`yes`"])
+async def test_a_substitution_ends_once_its_value_is_past_max_env(line):
+    # `yes` writes until its reader goes.
+    out, err, code = await run(f"{line}; echo after")
+    assert (out, code) == ("", 2)
+    assert err == (
+        f"bash: xmalloc: cannot allocate {LIMIT + 1} bytes (past max_env of "
+        f"{LIMIT} bytes, a mirage workspace setting)\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_refused_substitution_shows_what_it_said_first():
+    _, err, code = await run("x=$(echo why >&2; yes); echo after")
+    assert code == 2 and err.startswith("why\nbash: xmalloc: ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,said",
+    [
+        # Neither the newlines it ends in nor its NUL bytes are its value.
+        ("x=$(yes '' | head -n 5000); echo ${#x}", "0\n"),
+        ("x=$(head -c 5000 /dev/zero 2>&1); echo ${#x}", "0\n"),
+        # A word that is not a variable's value has no such limit.
+        ('echo "$(yes | head -n 5000)" | wc -l', "5000\n"),
+    ],
+)
+async def test_only_a_variables_value_counts_toward_max_env(line, said):
+    out, _, code = await run(line)
+    assert (out, code) == (said, 0)
+
+
+@pytest.mark.asyncio
 async def test_a_lifted_max_env_lets_the_state_grow():
     out, _, code = await run(
         "x=a; for i in 1 2 3 4 5 6 7 8 9 10; do x=$x$x; done; echo ${#x}",

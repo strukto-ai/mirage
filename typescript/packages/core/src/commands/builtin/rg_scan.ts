@@ -193,7 +193,7 @@ export interface IgnoreReader {
 const GIT_DIR = '.git'
 
 // The last name, in walk order, that can hold a folder's rules (`dirRules`).
-function lastRuleName(sources: IgnoreSources): string {
+export function lastRuleName(sources: IgnoreSources): string {
   const custom = sources.custom?.split('/')[0] ?? GIT_DIR
   return [GIT_DIR, '.gitignore', '.ignore', custom].sort(compareCodePoints).at(-1) ?? GIT_DIR
 }

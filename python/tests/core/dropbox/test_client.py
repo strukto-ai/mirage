@@ -12,8 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Mapping
+from contextlib import aclosing
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -191,6 +193,21 @@ async def test_a_stream_hands_its_headers_before_the_first_chunk():
     assert type(events[0]) is dict
     assert events[0]["dropbox-api-result"] == RESULT
     assert events[1:] == [b"hello"]
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_stops_early_ends_the_download(endless_download):
+    url, left = endless_download
+    tm = DropboxTokenManager(make_config(endpoint=url))
+    with patch(
+        "mirage.core.dropbox.client.dropbox_auth_headers",
+        new_callable=AsyncMock,
+        return_value={},
+    ):
+        async with aclosing(dropbox_download_stream(tm, "/a.txt")) as chunks:
+            await anext(chunks)
+    await asyncio.wait_for(left.wait(), 10)
+    await tm.pool.close()
 
 
 @pytest.mark.parametrize(

@@ -14,17 +14,23 @@
 
 import type { Db, MongoClient } from 'mongodb'
 import { Accessor } from '@struktoai/mirage-core/accessor/index'
+import { FoundPaths, type ResponseCache } from '@struktoai/mirage-core/accessor/responses'
 import { loadOptionalPeer } from '@struktoai/mirage-core/utils/optional_peer'
 import { DEFAULT_TIMEOUT } from '@struktoai/mirage-core/core/api/constants'
 import type { GridFSConfig } from '../vfs/gridfs/config.ts'
 
 export class GridFSAccessor extends Accessor {
   readonly config: GridFSConfig
+  readonly found = new FoundPaths()
   private clientPromise: Promise<MongoClient> | null = null
 
   constructor(config: GridFSConfig) {
     super()
     this.config = config
+  }
+
+  override caches(): readonly ResponseCache<unknown, unknown>[] {
+    return [this.found]
   }
 
   async client(): Promise<MongoClient> {

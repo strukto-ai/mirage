@@ -37,7 +37,7 @@ import {
   WRITE_RETRY_STATUSES,
 } from './constants.ts'
 import { callerSignal } from '../../context/session_context.ts'
-import { apiRequest, apiStream } from '../api/client.ts'
+import { apiRequest, apiStream, type AskFn } from '../api/client.ts'
 import { TokenManager as OAuthTokenManager } from '../api/oauth.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import type { Clock } from '../../utils/clock.ts'
@@ -260,12 +260,20 @@ export async function googleRequest(
   })
 }
 
+/**
+ * GET a JSON resource.
+ *
+ * @param ask asks for a mount's running command, once a question; absent sends
+ *   every time.
+ */
 export async function googleGet(
   tm: TokenManager,
   url: string,
   params?: Record<string, string | number>,
+  ask?: AskFn,
 ): Promise<unknown> {
-  return googleRequest(tm, 'GET', url, { params })
+  const send = (read: 'json' | 'text') => googleRequest(tm, 'GET', url, { params, read })
+  return ask === undefined ? send('json') : ask([url, params], send)
 }
 
 export async function googlePost(tm: TokenManager, url: string, json: unknown): Promise<unknown> {

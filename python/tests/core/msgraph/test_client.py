@@ -1,3 +1,6 @@
+import asyncio
+from contextlib import aclosing
+
 import pytest
 from aioresponses import aioresponses
 from yarl import URL
@@ -13,6 +16,7 @@ from mirage.core.msgraph.client import (
     graph_headers,
     graph_list,
     graph_post_monitor,
+    graph_stream,
     id_segment,
 )
 from mirage.core.msgraph.config import MsGraphConfig
@@ -224,6 +228,15 @@ async def test_graph_batch_sends_relative_urls_and_answers_in_order():
         (200, {"value": [1]}, 0.0),
         (0, {}, 0.0),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_stops_early_ends_the_download(endless_download):
+    url, left = endless_download
+    async with _accessor() as account:
+        async with aclosing(graph_stream(account, f"{url}/content")) as chunks:
+            await anext(chunks)
+        await asyncio.wait_for(left.wait(), 10)
 
 
 @pytest.mark.parametrize(

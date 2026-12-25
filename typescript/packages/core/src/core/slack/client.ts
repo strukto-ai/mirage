@@ -15,6 +15,7 @@
 import { eacces } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import { windowFor } from '../../utils/ranges.ts'
+import { CommandAnswers } from '../../accessor/responses.ts'
 import { apiRequest, apiStream } from '../api/client.ts'
 import { ApiError, errorBody } from '../api/errors.ts'
 
@@ -122,9 +123,12 @@ export interface SlackTransport {
   // transport's user; unimplemented reads the same. The python twin compares
   // `search_token`.
   searcher?(): SlackTransport | null
+  /** What the running command has already asked, for a mount's client. */
+  readonly answers?: CommandAnswers
 }
 
 export abstract class HttpSlackTransport implements SlackTransport {
+  readonly answers = new CommandAnswers()
   // Indirection so tests can inject a fake fetch without subclass plumbing,
   // read on each call so a client built before the host wraps fetch still
   // sends through the wrapper that judges its network rule and policies.
@@ -144,14 +148,18 @@ export abstract class HttpSlackTransport implements SlackTransport {
   ): Promise<SlackResponse> {
     const base = this.baseUrl().replace(/\/$/, '')
     const auth = await this.authHeaders(endpoint)
-    const raw = await apiRequest(body === undefined ? 'GET' : 'POST', `${base}/${endpoint}`, {
-      errorOf: (response, text) => errorOf(endpoint, response, text),
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...auth },
-      ...(params === undefined ? {} : { params }),
-      ...(body === undefined ? {} : { json: body }),
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-    })
+    const send = (read: 'json' | 'text') =>
+      apiRequest(body === undefined ? 'GET' : 'POST', `${base}/${endpoint}`, {
+        errorOf: (response, text) => errorOf(endpoint, response, text),
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...auth },
+        ...(params === undefined ? {} : { params }),
+        ...(body === undefined ? {} : { json: body }),
+        read,
+        fetchFn: this.fetch,
+        timeout: this.timeout,
+      })
+    const raw =
+      body === undefined ? await this.answers.ask([endpoint, params], send) : await send('json')
     return checked(endpoint, raw)
   }
 

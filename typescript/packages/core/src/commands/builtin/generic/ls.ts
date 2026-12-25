@@ -63,6 +63,7 @@ import {
   strerrorOf,
 } from '../../../errors/fs.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
+import { StoreError } from '../../../errors/types.ts'
 import { followedStat } from '../../../view/namespace_view.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { respellOne, posixNormpath } from '../../../utils/path.ts'
@@ -170,6 +171,12 @@ interface Operand {
 
 function isLsError(err: unknown): boolean {
   return isWalkError(err) || classify(err) === 'EIO'
+}
+
+// Whether a directory is refused whole: the session may not open it, or its
+// store does not list it.
+function unopened(err: unknown): boolean {
+  return isEacces(err) || err instanceof StoreError
 }
 
 function errText(err: unknown): string {
@@ -753,13 +760,14 @@ async function statEntries(
     if (budget !== undefined) entries = entries.filter(() => budget.spend(dir.virtual))
   } catch (err) {
     // A directory whose own `.` and `..` did not resolve is not one the
-    // namespace can owe children to, and one the session may not open is
-    // refused whole: the names the namespace owes it (a link in it, a mount
-    // below it) are as much its listing as the backend's are.
+    // namespace can owe children to, and one the session may not open, or
+    // its store does not list, is refused whole: the names the namespace
+    // owes it (a link in it, a mount below it) are as much its listing as
+    // the backend's are.
     if (
       !isWalkError(err) ||
       isDotWalkError(err) ||
-      isEacces(err) ||
+      unopened(err) ||
       (childMounts?.(dir.virtual) ?? []).length === 0
     )
       throw err
@@ -931,7 +939,7 @@ async function probeOperand(
     // GNU 9.7 stats an operand before it opens one: a stat that fails is what
     // it names, and a directory it may not read is worded apart, the entry
     // being there.
-    const verb = found !== null && isEacces(err) ? 'cannot open directory' : 'cannot access'
+    const verb = found !== null && unopened(err) ? 'cannot open directory' : 'cannot access'
     const refusal: LsWarning = {
       message: `ls: ${verb} '${shown}': ${errText(refused ?? err)}`,
       serious: commandLineArg,

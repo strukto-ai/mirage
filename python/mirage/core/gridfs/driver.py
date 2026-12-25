@@ -313,4 +313,5 @@ DRIVER: ObjectStoreDriver[GridFSAccessor, GridFSAccessor] = ObjectStoreDriver(
     copy_file=_copy_file,
     probe_prefix=_probe_prefix,
     is_not_found=_is_not_found,
+    found=lambda accessor: accessor.found,
 )

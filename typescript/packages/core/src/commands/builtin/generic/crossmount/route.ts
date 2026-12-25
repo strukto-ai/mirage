@@ -25,7 +25,7 @@ import { isFsError } from '../../../../errors/fs.ts'
 import { strategyFor } from './detect.ts'
 import { runFanout } from './fanout/index.ts'
 import type { AggregateFn } from '../../../config.ts'
-import { runOperands, mergeOperandIos } from './utils.ts'
+import { runOperands, mergeOperandIos, namingFailures } from './utils.ts'
 import {
   Strategy,
   type Cmd,
@@ -129,7 +129,7 @@ export async function handleCrossMount(
       return await runSearch(
         { name: searchName, paths: scopes, texts: textArgs, flags: flagKwargs },
         {
-          dispatch,
+          dispatch: namingFailures(dispatch),
           runNative,
           files: vfs,
           cwd,

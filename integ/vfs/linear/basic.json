@@ -457,6 +457,55 @@
         "stdout": "588\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ln_grep_asks_each_question_once",
+      "seq": 560098,
+      "targets": [
+        "linear"
+      ],
+      "clear_cache": true,
+      "command": "grep -rl design /issues/teams/PLAT__Platform__team_plat/issues",
+      "expect": {
+        "exit": 0,
+        "stdout": "/issues/teams/PLAT__Platform__team_plat/issues/PLAT-1__iss_plat_1/comments.jsonl\n",
+        "stderr": "",
+        "requests": [
+          { "method": "POST", "path": "/graphql" },
+          { "method": "POST", "path": "/graphql" },
+          { "method": "POST", "path": "/graphql" },
+          { "method": "POST", "path": "/graphql" }
+        ]
+      }
+    },
+    {
+      "id": "ln_a_service_that_fails_leaves_the_other_mount_answered",
+      "seq": 560103,
+      "targets": [
+        "linear"
+      ],
+      "clear_cache": true,
+      "command": "mkdir /scratch/d; echo design > /scratch/d/n.txt; T=/issues/teams/PLAT__Platform__team_plat; grep -r design $T/issues /scratch/d; echo rc=$?; rg design $T/issues /scratch/d; echo rc=$?; sed -n p $T/team.json /scratch/d/n.txt; echo rc=$?; ls $T /scratch/d; echo rc=$?; rm -r /scratch/d",
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 400,
+          "body": {
+            "errors": [
+              {
+                "message": "the service is down"
+              }
+            ]
+          },
+          "times": 6
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": "/scratch/d/n.txt:design\nrc=2\n/scratch/d/n.txt:design\nrc=2\ndesign\nrc=2\n/scratch/d:\nn.txt\nrc=2\n",
+        "stderr": "grep: /issues/teams/PLAT__Platform__team_plat/issues: the service is down\nrg: /issues/teams/PLAT__Platform__team_plat/issues: the service is down\nsed: can't read /issues/teams/PLAT__Platform__team_plat/team.json: the service is down\nls: cannot access '/issues/teams/PLAT__Platform__team_plat': the service is down\n"
+      }
     }
   ]
 }

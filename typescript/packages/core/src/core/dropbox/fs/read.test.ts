@@ -15,6 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { captureRead, runWithWriteContext } from '../../../cache/context.ts'
+import { commandScope } from '../../../cache/index/scope.ts'
 import type { WriteContext } from '../../../cache/types.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import type { JsonValue } from '../../../types.ts'
@@ -30,6 +31,7 @@ import { readdir } from './readdir.ts'
 const ENC = new TextEncoder()
 const DOWNLOAD_ROUTE = '/2/files/download'
 const LIST_ROUTE = '/2/files/list_folder'
+const METADATA_ROUTE = '/2/files/get_metadata'
 const DATA = ENC.encode('0123456789')
 // The row a listing names for a file: Dropbox downloads by path, so it only
 // says a file is there.
@@ -113,6 +115,53 @@ describe('dropbox read', () => {
     await account.run.recordRequests('dropbox-api-arg', 'range')
     await read(account.accessor(), NOTE_PATH, { offset: 1, size: 2 }, NOTE)
     expect(await downloads()).toEqual([['/note.txt', 'bytes=1-2']])
+  })
+
+  // Their rows name the files, and a listing of the command names the folder too.
+  it.each([
+    [false, 1],
+    [true, 0],
+  ])(
+    "asks about the folder of a command's reads once at most (listed: %s)",
+    async (seen, asked) => {
+      const names = ['a', 'b', 'c']
+      for (const name of names) await account.put(`/docs/${name}`, ENC.encode(name))
+      const accessor = account.accessor()
+      const root = new PathSpec({ virtual: '/', directory: '/', vfsPath: '' })
+      const found = await commandScope(async () => {
+        if (seen) await readdir(accessor, root)
+        await account.run.recordRequests()
+        return Promise.all(
+          names.map((name) =>
+            read(
+              accessor,
+              new PathSpec({
+                virtual: `/docs/${name}`,
+                directory: '/docs',
+                vfsPath: `docs/${name}`,
+              }),
+              undefined,
+              new FileStat({ name, type: FileType.FILE }),
+            ),
+          ),
+        )
+      })
+      expect(found).toEqual(names.map((name) => ENC.encode(name)))
+      expect(await account.run.headers('POST', METADATA_ROUTE)).toHaveLength(asked)
+    },
+  )
+
+  it('reads no file whose name is in another case than its row', async () => {
+    // Dropbox downloads "/Note.txt" for "/note.txt" and names it as stored.
+    await account.put('/Note.txt', ENC.encode('hi!'))
+    const accessor = account.accessor()
+    await expect(read(accessor, NOTE_PATH, undefined, NOTE)).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    const stream = async (): Promise<void> => {
+      for await (const chunk of readStream(accessor, NOTE_PATH, NOTE)) void chunk
+    }
+    await expect(stream()).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   // Twin of test_a_window_held_to_a_version_fails_once_the_file_changed: a

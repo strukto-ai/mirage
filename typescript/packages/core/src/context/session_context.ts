@@ -109,8 +109,17 @@ export interface PinnedHead {
   spent: boolean
 }
 
+/** Identity for scratch data shared only by calls within one command. */
+export interface CommandKey {
+  readonly started: number
+}
+
 /** Whether this read may use a listing and whether it did. */
 export interface ListingRead {
+  /**
+   * Ask the service, for what it holds now, past what the running command
+   * keeps of its earlier answers.
+   */
   readonly direct: boolean
   readonly path?: string
   reused: boolean
@@ -172,6 +181,9 @@ export interface Caller {
   readonly commandSink: readonly [OpRecord[] | null, OpRecord[]] | null
   // When the running command started.
   readonly started: number | null
+  // What scratch data of the running command's is kept under, for as long as a
+  // call or a stream of its own holds this caller.
+  readonly commandKey: CommandKey | null
   // The running command's name, which its walks resolve their walkLimit by.
   readonly command: string | null
   // The running registered command's own limit, the layer under the
@@ -270,6 +282,7 @@ const UNBOUND: Caller = {
   landingVersions: null,
   heldAs: null,
   started: null,
+  commandKey: null,
   command: null,
   declared: null,
   enclosing: null,

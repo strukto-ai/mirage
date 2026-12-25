@@ -29,6 +29,7 @@ import {
 } from '../../../types.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { eisdir, enoent, isFsError, isMissError, isWalkError } from '../../../errors/fs.ts'
+import { StoreError } from '../../../errors/types.ts'
 import type { Context } from '../../config.ts'
 import type { LinkResolve, MountView } from '../../../view/types.ts'
 import { decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
@@ -594,7 +595,7 @@ async function gitignore(
   try {
     text = DEC.decode(await materialize(read(path)))
   } catch (err) {
-    if (!isWalkError(err)) throw err
+    if (!isWalkError(err) || err instanceof StoreError) throw err
     logger.debug?.(`tree: cannot read ${virtual}: ${String(err)}`)
     return []
   }
@@ -731,7 +732,8 @@ async function openDir(
       try {
         s = await stat(sub)
       } catch (err) {
-        if (!isWalkError(err)) throw err
+        // An entry its store fails to describe is not left out.
+        if (!isWalkError(err) || err instanceof StoreError) throw err
         continue
       }
     }

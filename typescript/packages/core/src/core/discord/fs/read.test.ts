@@ -14,7 +14,6 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiscordAccessor } from '../../../accessor/discord.ts'
-import { LISTING_TRUST_WINDOW } from '../../../cache/index/constants.ts'
 import { commandScope } from '../../../cache/index/scope.ts'
 import { FileStat, FileType, PathSpec, ReadPolicy } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
@@ -128,10 +127,17 @@ function readChat(accessor: DiscordAccessor): Promise<Uint8Array> {
   return read(accessor, spec(CHAT, '/mnt/discord'), chatRow, dayRow)
 }
 
+/** An accessor a mount governs, which keeps what a command asked. */
+function governed(policy: ReadPolicy = ReadPolicy.BOUNDED): DiscordAccessor {
+  const accessor = guild.accessor()
+  accessor.govern?.({ policy, ttl: 600 })
+  return accessor
+}
+
 describe('a read after its day listing', () => {
   // Twin of test_a_read_takes_the_day_its_listing_fetched.
   it('takes the messages the listing fetched', async () => {
-    const accessor = guild.accessor()
+    const accessor = governed()
     await commandScope(async () => {
       await listDay(accessor)
       expect(decoder.decode(await readChat(accessor))).toContain('hello')
@@ -139,9 +145,9 @@ describe('a read after its day listing', () => {
     expect(await guild.dayFetches()).toHaveLength(1)
   })
 
-  // Twin of test_only_the_last_listed_day_is_kept_for_one_read.
-  it('keeps only the last listed day, for one read', async () => {
-    const accessor = guild.accessor()
+  // Twin of test_a_command_fetches_each_day_once.
+  it('fetches each day once, whatever is listed in between', async () => {
+    const accessor = governed()
     await commandScope(async () => {
       await listDay(accessor)
       await readChat(accessor)
@@ -151,23 +157,20 @@ describe('a read after its day listing', () => {
     })
     expect(await guild.dayFetches()).toEqual([
       [GENERAL, DATE],
-      [GENERAL, DATE],
       [GENERAL, '2024-01-14'],
-      [GENERAL, DATE],
     ])
   })
 
   // Twin of test_a_dropped_or_expired_day_is_fetched_again.
   it.each(['forget', 'fresh', 'late'])('fetches the day again after %s', async (drop) => {
-    const accessor = guild.accessor()
-    if (drop === 'fresh') accessor.govern?.({ policy: ReadPolicy.FRESH, ttl: 600 })
+    const accessor = governed(drop === 'fresh' ? ReadPolicy.FRESH : ReadPolicy.BOUNDED)
     const realNow = Date.now.bind(Date)
     try {
       await commandScope(async () => {
         await listDay(accessor)
         if (drop === 'forget') accessor.forget?.()
         if (drop === 'late') {
-          vi.spyOn(Date, 'now').mockImplementation(() => realNow() + LISTING_TRUST_WINDOW * 1000)
+          vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 30_000)
         }
         await readChat(accessor)
       })
@@ -184,7 +187,7 @@ describe('a read after its day listing', () => {
   ]
 
   it.each(scopes)('fetches the day again for a read in %s', async (_name, scope) => {
-    const accessor = guild.accessor()
+    const accessor = governed()
     await scope(() => listDay(accessor))
     await scope(() => readChat(accessor))
     expect(await guild.dayFetches()).toHaveLength(2)

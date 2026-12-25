@@ -22,6 +22,7 @@ import {
   dropboxUpload,
 } from './client.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
+import { endlessBody } from '../../test-utils.ts'
 
 const BODY = '0123456789'
 
@@ -139,6 +140,16 @@ describe('dropboxDownloadStream', () => {
     expect(events[0] instanceof Headers).toBe(false)
     expect((events[0] as Record<string, string>)['dropbox-api-result']).toBe(RESULT)
     expect(events.slice(1)).toEqual(['hello'])
+  })
+
+  it('cancels the body when its reader stops early', async () => {
+    const { body, cancelled } = endlessBody()
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(body)))
+    for await (const chunk of dropboxDownloadStream(tokenManager(), '/a.txt')) {
+      expect(chunk.length).toBe(4)
+      break
+    }
+    expect(cancelled()).toBe(true)
   })
 
   // A caller that refuses the response from its headers (a name in another

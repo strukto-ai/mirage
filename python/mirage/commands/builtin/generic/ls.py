@@ -47,7 +47,12 @@ from mirage.errors.classify import is_entry_error
 from mirage.errors.constants import MISS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import enoent, fs_strerror, strerror_of
 from mirage.errors.posix import posix_phrase
-from mirage.errors.types import DotWalkError, DotWalkLoop, FsCondition
+from mirage.errors.types import (
+    DotWalkError,
+    DotWalkLoop,
+    FsCondition,
+    StoreError,
+)
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs import open_stream
 from mirage.rs.scan import loop_refused, scan, scanned
@@ -580,6 +585,16 @@ class Operand:
     row: FileStat | None
     groups: list[tuple[PathSpec, list[FileStat]]]
     notes: tuple[tuple[int, LsWarning], ...] = ()
+
+
+def _unopened(exc: BaseException) -> bool:
+    """Whether a directory is refused whole: the session may not open it, or
+    its store does not list it.
+
+    Args:
+        exc (BaseException): what listing it raised.
+    """
+    return isinstance(exc, (PermissionError, StoreError))
 
 
 def _err_text(exc: BaseException) -> str:
@@ -1318,12 +1333,14 @@ async def probe_operand(
             refused = _err_text(stat_exc)
         if found is not None and found.type != FileType.DIRECTORY:
             return Operand(path, _as_operand(found, path), []), warnings
+        unopened = _unopened(exc)
         if (
-            # A directory the session may not open is refused whole: the
-            # names the namespace owes it (a link in it, a mount below it)
-            # are as much its listing as the backend's are.
+            # A directory the session may not open, or its store does not
+            # list, is refused whole: the names the namespace owes it (a
+            # link in it, a mount below it) are as much its listing as the
+            # backend's are.
             not isinstance(exc, WALK_ERRORS)
-            or isinstance(exc, PermissionError)
+            or unopened
             or child_mounts is None
             or not child_mounts(path.virtual)
         ):
@@ -1333,7 +1350,7 @@ async def probe_operand(
             reason = _err_text(exc) if refused is None else refused
             verb = (
                 "cannot open directory"
-                if found is not None and isinstance(exc, PermissionError)
+                if found is not None and unopened
                 else "cannot access"
             )
             refusal = LsWarning(

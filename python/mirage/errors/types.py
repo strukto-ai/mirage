@@ -196,6 +196,28 @@ class QuotaExceededError(OSError):
     """
 
 
+class StoreError(OSError):
+    """A store's own failure (an SDK's error, an HTTP status) at one path.
+
+    Raised where one run reads several mounts, so the run reports a store
+    that failed as it does a missing file and goes on with the others. It
+    has no errno: a command prints the store's words alone. Mirrors the TS
+    ``StoreError``.
+
+    Args:
+        path (str): the virtual path the store was asked about.
+        words (str): what the store said.
+    """
+
+    strerror: str
+
+    def __init__(self, path: str, words: str) -> None:
+        super().__init__(None, words, path)
+
+    def __str__(self) -> str:
+        return self.strerror
+
+
 class MoveError(Exception):
     """A failed source removal after a confirmed copy.
 

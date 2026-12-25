@@ -26,8 +26,11 @@ import {
   FakeAccessor,
   FakeStore,
   makeDriver,
+  makeRememberingDriver,
   spec,
 } from '../../../../tests/core/object_store/fakes.ts'
+import { commandScope } from '../../../cache/index/scope.ts'
+import { makeStat } from './stat.ts'
 import { makeCreate, makeMkdir, makeTruncate, makeWrite, makeReplace } from './write.ts'
 import { ABSENT_WRITE, type WriteContext } from '../../../cache/types.ts'
 import { runWithWriteContext } from '../../../cache/context.ts'
@@ -266,6 +269,23 @@ describe('object_store write', () => {
       'n/',
       'n/m/',
     ])
+  })
+
+  it('looks once at each folder a command makes', async () => {
+    // `cp -r` stats each folder of its target before it makes it.
+    const { driver, asked } = makeRememberingDriver(new FakeStore({ 'src/x': 'x' }))
+    const [stat, mkdir] = [makeStat(driver), makeMkdir(driver)]
+    await commandScope(async () => {
+      for (const path of ['/dst', '/dst/a', '/dst/a/b']) {
+        await expect(stat(accessor, spec(path))).rejects.toMatchObject({ code: 'ENOENT' })
+        await mkdir(accessor, spec(path))
+      }
+    })
+    expect(asked).toEqual(['dst', 'dst/', 'dst/a', 'dst/a/', 'dst/a/b', 'dst/a/b/'])
+    // They may be gone before another command.
+    asked.length = 0
+    await commandScope(() => mkdir(accessor, spec('/dst/c')))
+    expect(asked).toContain('dst')
   })
 
   it('mkdir refuses a missing parent without parents', async () => {

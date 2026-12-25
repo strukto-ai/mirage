@@ -189,6 +189,26 @@
           }
         }
       }
+    },
+    {
+      "id": "slack_grep_day_asks_each_question_once",
+      "seq": 520038,
+      "targets": [
+        "slack"
+      ],
+      "clear_cache": true,
+      "command": "grep -rc deploy /slack/channels/engineering__C3/2026-01-19 | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/slack/channels/engineering__C3/2026-01-19/chat.jsonl:1\n/slack/channels/engineering__C3/2026-01-19/threads/1768819073.000650.jsonl:0\n",
+        "stderr": "",
+        "requests": [
+          { "method": "GET", "path": "/api/conversations.list" },
+          { "method": "GET", "path": "/api/conversations.history" },
+          { "method": "GET", "path": "/api/conversations.history" },
+          { "method": "GET", "path": "/api/conversations.replies" }
+        ]
+      }
     }
   ]
 }

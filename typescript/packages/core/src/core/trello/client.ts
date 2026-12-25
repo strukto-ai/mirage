@@ -14,6 +14,7 @@
 
 import { asArray } from '../../utils/records.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { CommandAnswers } from '../../accessor/responses.ts'
 import { apiRequest } from '../api/client.ts'
 import { ApiError } from '../api/errors.ts'
 import type { TrelloConfig } from './config.ts'
@@ -37,9 +38,12 @@ export interface TrelloTransport {
     params?: Record<string, string>,
     body?: unknown,
   ): Promise<unknown>
+  /** What the running command has already asked, for a mount's client. */
+  readonly answers?: CommandAnswers
 }
 
 export class HttpTrelloTransport implements TrelloTransport {
+  readonly answers = new CommandAnswers()
   // Read on each call, so a client built before the host wraps fetch still
   // sends through the wrapper that judges its network rule and policies.
   protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
@@ -61,16 +65,19 @@ export class HttpTrelloTransport implements TrelloTransport {
     params?: Record<string, string>,
     body?: unknown,
   ): Promise<unknown> {
-    // auth first, so a caller's params can overwrite key/token
-    return apiRequest(method, `${this.baseUrl}${path}`, {
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-      params: { key: this.apiKey, token: this.apiToken, ...params },
-      ...(body !== undefined
-        ? { json: body, headers: { 'Content-Type': 'application/json; charset=utf-8' } }
-        : {}),
-      errorOf: (response, text) => new TrelloApiError(path, response.status, text),
-    })
+    const send = (read: 'json' | 'text') =>
+      apiRequest(method, `${this.baseUrl}${path}`, {
+        fetchFn: this.fetch,
+        timeout: this.timeout,
+        // auth first, so a caller's params can overwrite key/token
+        params: { key: this.apiKey, token: this.apiToken, ...params },
+        ...(body !== undefined
+          ? { json: body, headers: { 'Content-Type': 'application/json; charset=utf-8' } }
+          : {}),
+        read,
+        errorOf: (response, text) => new TrelloApiError(path, response.status, text),
+      })
+    return method === 'GET' ? this.answers.ask([path, params], send) : send('json')
   }
 }
 

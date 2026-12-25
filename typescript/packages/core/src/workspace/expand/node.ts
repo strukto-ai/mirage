@@ -19,12 +19,13 @@ import { CallStack } from '../../shell/call_stack.ts'
 import { PLAIN_WORD, PLAIN_WORD_TYPES } from '../../shell/constants.ts'
 import { parse } from '../../shell/parse/parse.ts'
 import { ProgramNode, type ParsedProgram, shellNode } from '../../shell/parse/program.ts'
-import type { TSNodeLike } from '../../shell/types.ts'
+import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import type { FilterStream } from '../../types.ts'
 import { markGlobs } from '../../utils/glob_walk.ts'
 import { childContext, type EvaluationContext } from '../evaluation.ts'
 import { recordStatus } from '../executor/statement.ts'
 import type { ProcessSubLine } from '../frame.ts'
+import { envLimit } from '../session/budget.ts'
 import type { SessionState } from '../session/session.ts'
 import { frame } from '../session/state.ts'
 import { drive, type TaskHost } from '../session/task.ts'
@@ -40,7 +41,8 @@ import type { ExecuteFn } from './types.ts'
  * does a `break` from a loop the caller is in. `span` is the pair's span
  * within the node, for a backtick region holding several; `records` the
  * child shell's variables, the copy the expansion made where the
- * substitution stood.
+ * substitution stood; `limit` the most bytes its value may hold, for one that
+ * goes whole into a variable (`Capture`).
  */
 export async function childLine(
   context: EvaluationContext,
@@ -51,6 +53,7 @@ export async function childLine(
   span?: readonly [number, number] | null,
   options: NonNullable<Parameters<ProcessSubLine>[1]> & {
     records?: ShellVars
+    limit?: number | null
     read?: readonly string[]
   } = {},
 ): Promise<IOResult> {
@@ -89,6 +92,16 @@ export class ExpandHost implements TaskHost {
     return this.program === null ? node : this.program.wrap(node)
   }
 
+  /**
+   * The most bytes a substitution's value may hold: max_env where an assignment
+   * writes it whole (`x=$(...)`, `x="a$(...)"`), null anywhere else.
+   */
+  private limit(node: ShellTreeNode): number | null {
+    let above = node.parent
+    while (above?.type === NT.STRING || above?.type === NT.CONCATENATION) above = above.parent
+    return above?.type === NT.VARIABLE_ASSIGNMENT ? envLimit() : null
+  }
+
   async substitute(
     shell: Shell,
     body: string,
@@ -106,6 +119,7 @@ export class ExpandHost implements TaskHost {
       span,
       {
         records: new ShellVars(shell),
+        limit: this.limit(node),
         ...(read === null ? {} : { read }),
         started: (process) => {
           context.frame.writers.push([null, process.record.id.pid])

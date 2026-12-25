@@ -21,7 +21,12 @@ from typing import Any, TypedDict, cast
 import aiohttp
 
 from mirage.accessor.slack import SlackAccessor
-from mirage.core.api.client import api_request, api_stream, status_error
+from mirage.core.api.client import (
+    ReadMode,
+    api_request,
+    api_stream,
+    status_error,
+)
 from mirage.core.api.errors import ApiError, error_body
 from mirage.core.slack.config import SlackConfig
 from mirage.errors.fs import eacces
@@ -151,14 +156,22 @@ async def _request(
     params: dict[str, Any] | None = None,
     body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    data = await api_request(
-        "GET" if body is None else "POST",
-        f"{accessor.config.base_url.rstrip('/')}/{endpoint}",
-        error_of=partial(_error_of, method=endpoint),
-        headers=slack_headers(accessor.config, endpoint),
-        params=params,
-        json_body=body,
-        session=accessor.pool,
+    async def send(read: ReadMode) -> Any:
+        return await api_request(
+            "GET" if body is None else "POST",
+            f"{accessor.config.base_url.rstrip('/')}/{endpoint}",
+            error_of=partial(_error_of, method=endpoint),
+            headers=slack_headers(accessor.config, endpoint),
+            params=params,
+            json_body=body,
+            read=read,
+            session=accessor.pool,
+        )
+
+    data = (
+        await accessor.answers.ask([endpoint, params], send)
+        if body is None
+        else await send("json")
     )
     return _checked(endpoint, data)
 

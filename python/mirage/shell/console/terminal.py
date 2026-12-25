@@ -278,6 +278,63 @@ class Terminal(JobConsole):
             self.attaching = None
 
 
+class Capture(Terminal):
+    """What a command substitution writes, kept for its value.
+
+    A value that goes whole into a variable may hold ``limit`` bytes.
+    Past them the variable would refuse it, so nothing more is kept:
+    ``full`` ends the substitution, as bash's ends once bash fails to
+    allocate its value, and what writes on finds its reader gone.
+
+    Args:
+        limit (int | None): the most bytes the value may hold, None for
+            no limit.
+        full (Callable[[], None]): called once the value passes it.
+    """
+
+    def __init__(
+        self,
+        limit: int | None = None,
+        full: Callable[[], None] = lambda: None,
+    ) -> None:
+        super().__init__()
+        self.limit = limit
+        self.over = False
+        self._full = full
+        # The value so far: the output less its NUL bytes and the newlines
+        # it ends in, which count once anything follows them.
+        self._size = 0
+        self._newlines = 0
+
+    async def put(self, channel: Channel, data: bytes, job: bool) -> None:
+        if channel == Channel.STDOUT and self.limit is not None:
+            if not self.over and self._grown(data) > self.limit:
+                self.over = True
+                self.chunks = deque(
+                    held for held in self.chunks if held[0] != Channel.STDOUT
+                )
+                self.held = sum(len(kept) for _, kept, _ in self.chunks)
+                self._full()
+                # What was asked to end ends here, not where it waits next.
+                await asyncio.sleep(0)
+            if self.over:
+                raise PipeClosed()
+        await super().put(channel, data, job)
+
+    def _grown(self, data: bytes) -> int:
+        """The value's size with a chunk at its end.
+
+        Args:
+            data (bytes): the chunk.
+        """
+        end = len(data.rstrip(b"\n\0"))
+        if end:
+            self._size += self._newlines + end - data.count(0, 0, end)
+            self._newlines = 0
+        self._newlines += data.count(b"\n", end)
+        return self._size
+
+
 class JobSide(JobConsole):
     """Where the background jobs write on a terminal.
 

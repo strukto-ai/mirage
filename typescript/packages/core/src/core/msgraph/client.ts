@@ -17,6 +17,7 @@ import { type ByteWindow } from '../../utils/ranges.ts'
 import { asObject, stringOf } from '../../utils/records.ts'
 import {
   apiRequest,
+  bodyChunks,
   headerDelay,
   stallTimeout,
   type ApiRequestOptions,
@@ -217,11 +218,13 @@ export async function* graphStream(
     const headers = auth ? await graphHeaders(config) : {}
     response = await stallTimeout(config.timeout)(url, { method: 'GET', headers })
     if (RETRY_STATUSES.has(response.status) && attempt < config.maxRetries) {
+      await response.body?.cancel()
       await sleep(headerDelay(response, attempt, policy(config)) * 1000)
       attempt += 1
       continue
     }
     if (response.status === 401 && auth && !refreshed && typeof config.accessToken === 'function') {
+      await response.body?.cancel()
       refreshed = true
       continue
     }
@@ -229,12 +232,7 @@ export async function* graphStream(
     break
   }
   if (response.body === null) return
-  const reader = response.body.getReader()
-  for (;;) {
-    const result = await reader.read()
-    if (result.done) return
-    yield result.value
-  }
+  yield* bodyChunks(response.body, undefined, false)
 }
 
 export async function graphPost(

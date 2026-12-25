@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Accessor } from './base.ts'
+import type { ResponseCache } from './responses.ts'
 import type { NotionTransport } from '../core/notion/client.ts'
 import type { NotionConfig } from '../core/notion/config.ts'
 
@@ -23,5 +24,9 @@ export class NotionAccessor<T extends NotionTransport = NotionTransport> extends
     readonly config?: NotionConfig,
   ) {
     super()
+  }
+
+  override caches(): readonly ResponseCache<unknown, unknown>[] {
+    return this.transport.answers === undefined ? [] : [this.transport.answers]
   }
 }

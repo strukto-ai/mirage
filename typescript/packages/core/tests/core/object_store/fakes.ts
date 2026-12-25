@@ -16,8 +16,9 @@
 // python twin is tests/core/object_store/conftest.py.
 
 import { Accessor } from '../../../src/accessor/base.ts'
+import { FoundPaths } from '../../../src/accessor/responses.ts'
 import { unnamedFsError } from '../../../src/errors/fs.ts'
-import { PathSpec } from '../../../src/types.ts'
+import { PathSpec, ReadPolicy } from '../../../src/types.ts'
 import { rstripSlash, stripSlash } from '../../../src/utils/slash.ts'
 import { compareCodePoints } from '../../../src/utils/sort.ts'
 import type {
@@ -220,6 +221,29 @@ export function makeDriver(store: FakeStore): ObjectStoreDriver<FakeAccessor, Fa
     probePrefix,
     isNotFound,
   }
+}
+
+/** A driver whose accessor keeps what a command found, with the keys and prefixes the store is asked about. */
+export function makeRememberingDriver(store: FakeStore): {
+  driver: ObjectStoreDriver<FakeAccessor, FakeStore>
+  asked: string[]
+} {
+  const asked: string[] = []
+  const found = new FoundPaths()
+  found.govern({ policy: ReadPolicy.BOUNDED, ttl: 600 })
+  const driver = {
+    ...makeDriver(store),
+    head: (conn: FakeStore, key: string) => {
+      asked.push(key)
+      return head(conn, key)
+    },
+    probePrefix: (conn: FakeStore, pfx: string) => {
+      asked.push(pfx)
+      return probePrefix(conn, pfx)
+    },
+    found: () => found,
+  }
+  return { driver, asked }
 }
 
 export async function codeOf(promise: Promise<unknown>): Promise<string> {

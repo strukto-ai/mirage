@@ -31,6 +31,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS, MISS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import eisdir, enoent
+from mirage.errors.types import StoreError
 from mirage.io.async_line_iterator import char_width
 from mirage.io.stream import OutputStream, async_chain
 from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
@@ -625,6 +626,8 @@ async def _gitignore(
     )
     try:
         text = (await materialize(read(path))).decode(errors="replace")
+    except StoreError:
+        raise
     except WALK_ERRORS as exc:
         logger.debug("tree: cannot read %s: %s", path.virtual, exc)
         return []
@@ -733,6 +736,9 @@ async def _open_dir(
         else:
             try:
                 s = await stat(entry_spec)
+            except StoreError:
+                # An entry its store fails to describe is not left out.
+                raise
             except WALK_ERRORS as exc:
                 logger.debug("tree: cannot stat %s: %s", entry, exc)
                 continue

@@ -52,6 +52,9 @@ export type ExecuteFn = (
     span?: readonly [number, number]
     handed?: HandOff
     substitution?: boolean
+    // The most bytes a substitution's value may hold, for one that goes whole
+    // into a variable (`Capture`).
+    limit?: number | null
     records?: ShellVars
     read?: readonly string[]
     sink?: JobConsole

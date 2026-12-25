@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { AskFn } from '../api/client.ts'
 import type { TokenManager } from '../google/client.ts'
 import * as history from './history.ts'
 import * as labels from './labels.ts'
@@ -36,20 +37,27 @@ export interface GmailApi {
 export class GmailClient implements GmailApi {
   readonly tokenManager: TokenManager
 
-  constructor(tokenManager: TokenManager) {
+  /**
+   * @param ask asks for a mount's running command, once a question; absent
+   *   sends every time.
+   */
+  constructor(
+    tokenManager: TokenManager,
+    private readonly ask?: AskFn,
+  ) {
     this.tokenManager = tokenManager
   }
 
   listLabels(): Promise<GmailLabel[]> {
-    return labels.listLabels(this.tokenManager)
+    return labels.listLabels(this.tokenManager, this.ask)
   }
 
   listMessages(opts: ListMessagesOptions = {}): Promise<GmailMessageStub[]> {
-    return messages.listMessages(this.tokenManager, opts)
+    return messages.listMessages(this.tokenManager, opts, this.ask)
   }
 
   getMessageRaw(messageId: string): Promise<GmailMessageRaw> {
-    return messages.getMessageRaw(this.tokenManager, messageId)
+    return messages.getMessageRaw(this.tokenManager, messageId, this.ask)
   }
 
   getAttachment(messageId: string, attachmentId: string, size: number): Promise<Uint8Array> {

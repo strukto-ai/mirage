@@ -297,6 +297,23 @@ it('ends a page once its rows hold a megabyte', async () => {
 })
 
 it.each([
+  [() => true, [1, 1, 2, 4, 8, 9, 9, 6]],
+  // A page goes on past the names it may not end at.
+  [(path: PathSpec) => path.virtual > '/02', [4, 4, 8, 9, 9, 6]],
+])('doubles the pages of a search that may stop', async (endsAt, sizes) => {
+  const stream = (async function* () {
+    for (let n = 0; n < 40; n++) {
+      const name = String(n).padStart(2, '0')
+      yield await Promise.resolve(hit(`/${name}`, name, 'x'))
+    }
+  })()
+  const pages: number[] = []
+  const collector = new BatchCollector(9, undefined, endsAt)
+  for await (const page of collector.pages(stream, 1 << 30)) pages.push(page.rows.length)
+  expect(pages).toEqual(sizes)
+})
+
+it.each([
   ['whole', 'whole'],
   ['whole', 'paged'],
   ['paged', 'whole'],
@@ -579,6 +596,32 @@ it('asks the search again when a cache drop lands while it runs', async () => {
     expect(mount.searches).toBe(2)
     expect(stdoutStr(result)).toBe('/db/a\n')
     expect(result.exitCode).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each([
+  ['below', 1],
+  ['above', 2],
+])('asks a paged search again only after a change %s its folder', async (where, searches) => {
+  const mount = Object.assign(new IndexedRAM([hit('/db/a', 'a', 'apple\n')]), {
+    searchInWalkOrder: true,
+  })
+  mount.store.files.set('/a', encode('apple\n'))
+  mount.store.files.set('/b', encode('other\n'))
+  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] })
+  let landed = false
+  mount.beforeYield = async () => {
+    if (landed) return
+    landed = true
+    if (where === 'below') await ws.vfs.write('/db/b', 'new\n')
+    else await ws.registry.dropCaches(null)
+  }
+  try {
+    const result = await ws.shell('rg -l apple /db')
+    expect(stdoutStr(result)).toBe('/db/a\n')
+    expect([result.exitCode, mount.searches]).toEqual([0, searches])
   } finally {
     await ws.close()
   }

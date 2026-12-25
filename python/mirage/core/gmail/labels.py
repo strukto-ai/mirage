@@ -14,6 +14,7 @@
 
 from typing import NotRequired, TypedDict, cast
 
+from mirage.core.api.client import AskFn
 from mirage.core.google.client import TokenManager, gmail_base, google_get
 
 
@@ -23,15 +24,19 @@ class GmailLabel(TypedDict):
     type: NotRequired[str]
 
 
-async def list_labels(token_manager: TokenManager) -> list[GmailLabel]:
+async def list_labels(
+    token_manager: TokenManager, ask: AskFn | None = None
+) -> list[GmailLabel]:
     """List all Gmail labels.
 
     Args:
         token_manager (TokenManager): manages OAuth2 tokens.
+        ask (AskFn | None): asks for a mount's running command, once a
+            question; None sends every time.
 
     Returns:
         list[dict]: list of label objects.
     """
     url = f"{gmail_base(token_manager)}/users/me/labels"
-    data = await google_get(token_manager, url)
+    data = await google_get(token_manager, url, ask=ask)
     return cast(list[GmailLabel], data.get("labels", []))

@@ -12,12 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Iterable
 from typing import Any
 
 from bson.codec_options import CodecOptions
 from pymongo.asynchronous.database import AsyncDatabase
 
 from mirage.accessor.mongodb import MongoClientAccessor
+from mirage.accessor.responses import FoundPaths, ResponseCache
 from mirage.vfs.gridfs.config import GridFSConfig
 
 
@@ -25,6 +27,10 @@ class GridFSAccessor(MongoClientAccessor):
     def __init__(self, config: GridFSConfig) -> None:
         super().__init__(config.uri, config.timeout)
         self.config = config
+        self.found = FoundPaths()
+
+    def caches(self) -> Iterable[ResponseCache[Any, Any]]:
+        return (self.found,)
 
     def db(self) -> AsyncDatabase[dict[str, Any]]:
         # A date without its zone would read as the host's local time.

@@ -35,6 +35,7 @@ from mirage.commands.builtin.utils.stream import (
 from mirage.commands.config import Context
 from mirage.commands.quote import quote_text
 from mirage.errors.constants import FS_ERRORS
+from mirage.errors.fs import strerror_of
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import utf8_locale
 from mirage.types import FileStat, PathSpec, ReaddirFn, ReadStreamFn, StatFn
@@ -52,6 +53,18 @@ SECOND_LINE = 96
 
 def _refusal(line: str) -> tuple[None, IOResult]:
     return None, IOResult(exit_code=2, stderr=f"{PROGRAM}: {line}\n".encode())
+
+
+def _unopened(exc: OSError) -> str:
+    """What the script's shell says of a file it cannot open: its own words
+    for one not there, the failure's for any other.
+
+    Args:
+        exc (OSError): the failure.
+    """
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+        return NOT_A_FILE
+    return strerror_of(exc)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,9 +181,9 @@ async def zcompare_generic(
             continue
         try:
             await stat(operand)
-        except FS_ERRORS:
+        except FS_ERRORS as exc:
             name = operand.raw_path
-            return _refusal(f"{line}: cannot open {name}: {NOT_A_FILE}")
+            return _refusal(f"{line}: cannot open {name}: {_unopened(exc)}")
     plan = _plan(first, second, lone)
     piped = next((p for p in plan.paths if p.raw_path == "-"), None)
 

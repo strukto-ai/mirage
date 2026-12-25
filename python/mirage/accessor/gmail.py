@@ -16,7 +16,12 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from mirage.accessor.google_api import GoogleApiAccessor
-from mirage.accessor.responses import ListingBodies, ResponseCache
+from mirage.accessor.responses import (
+    CommandAnswers,
+    ListingBodies,
+    ResponseCache,
+)
+from mirage.core.gmail.api import GmailApi, GmailClient
 from mirage.core.google.client import TokenManager
 from mirage.vfs.gmail.config import GmailConfig
 
@@ -41,6 +46,11 @@ class GmailAccessor(GoogleApiAccessor):
         super().__init__(config, token_manager)
         self.capped = capped
         self.bodies = ListingBodies()
+        self.answers = CommandAnswers()
+
+    @property
+    def gmail(self) -> GmailApi:
+        return GmailClient(self.token_manager, self.answers.ask)
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.bodies,)
+        return (self.bodies, self.answers)

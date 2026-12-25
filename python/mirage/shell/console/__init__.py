@@ -21,7 +21,13 @@ if TYPE_CHECKING:
     from mirage.shell.console.job_console import JobConsole
     from mirage.shell.console.ram import RAMConsoleStore
     from mirage.shell.console.store import ConsoleStore
-    from mirage.shell.console.terminal import JobOutput, JobSide, Tee, Terminal
+    from mirage.shell.console.terminal import (
+        Capture,
+        JobOutput,
+        JobSide,
+        Tee,
+        Terminal,
+    )
     from mirage.shell.console.types import (
         Channel,
         ConsoleChunk,
@@ -36,6 +42,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.shell.console.ram": ("RAMConsoleStore",),
     "mirage.shell.console.store": ("ConsoleStore",),
     "mirage.shell.console.terminal": (
+        "Capture",
         "JobOutput",
         "JobSide",
         "Tee",
@@ -53,6 +60,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
 __all__ = [
     "EXIT_OUTCOME",
     "KILLED_OUTCOME",
+    "Capture",
     "Channel",
     "ConsoleChunk",
     "ConsoleStore",

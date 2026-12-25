@@ -38,18 +38,25 @@ export const SEARCH_PAGE_BYTES = 1024 * 1024
 const PAGES_HELD = 3
 
 /**
- * What a failure of a search index becomes. It ends the search of its folder
- * alone, unless the command was stopped, its memory is full or a policy is
- * broken.
+ * Whether a failure ends the whole command, not only the folder or the store it
+ * was met in: the command was stopped, its memory is full or a policy is
+ * broken. Mirrors Python's `ends_command`.
  */
-export function indexFailure(error: unknown): unknown {
-  if (
+export function endsCommand(error: unknown): boolean {
+  return (
     error instanceof MemoryExhausted ||
     error instanceof PolicyError ||
     error instanceof CommandTimeoutError ||
     hasAborted(callerSignal())
   )
-    return error
+}
+
+/**
+ * What a failure of a search index becomes: the end of its folder's search
+ * alone, unless it ends the command. Mirrors Python's `index_failure`.
+ */
+export function indexFailure(error: unknown): unknown {
+  if (endsCommand(error)) return error
   const message = fsStrerror(error) ?? (error instanceof Error ? error.message : String(error))
   return new SearchIndexError(message, { cause: error })
 }
@@ -144,10 +151,14 @@ export class BatchCollector {
   /**
    * @param pageFiles the most files one page may name; null collects the whole answer.
    * @param held what the command's other searches hold beside this one's rows.
+   * @param endsAt for a search that may stop at any file, whether a page may
+   *   end at one. Its first page is then one file, and each page after it as
+   *   many as all before it. Null fills every page.
    */
   constructor(
     public pageFiles: number | null = null,
     private readonly held = new SearchRowsHeld(),
+    private readonly endsAt: ((path: PathSpec) => boolean) | null = null,
   ) {}
 
   /**
@@ -166,11 +177,19 @@ export class BatchCollector {
     const pageFiles = this.pageFiles ?? WALK_ROWS
     const budget = new YieldBudget(callerSignal())
     let last = false
+    let seen = 0
     while (!last) {
       const rows: FileEntry[] = []
       let size = 0
       let files = 0
-      while (rows.length < WALK_ROWS && files < pageFiles && size < SEARCH_PAGE_BYTES) {
+      let ends = 0
+      const most = this.endsAt === null ? pageFiles : Math.max(1, seen)
+      while (
+        rows.length < WALK_ROWS &&
+        files < pageFiles &&
+        ends < most &&
+        size < SEARCH_PAGE_BYTES
+      ) {
         const pause = budget.run()
         if (pause !== undefined) await pause
         try {
@@ -189,11 +208,14 @@ export class BatchCollector {
           this.held.keepOnPage(bytes)
           size += bytes
           rows.push(row as FileEntry)
-          if (entry.stat?.type !== FileType.DIRECTORY) files += 1
+          if (entry.stat?.type === FileType.DIRECTORY) continue
+          files += 1
+          if (this.endsAt?.(entry.path) !== false) ends += 1
         } catch (error) {
           throw indexFailure(error)
         }
       }
+      seen += files
       yield { rows, last }
     }
   }

@@ -59,6 +59,14 @@ ReadMode = Literal[
     "json", "none", "bytes", "bytes_response", "text", "location", "response"
 ]
 
+# Asks a service a question that changes nothing: what the answer depends on,
+# and what sends the request and reads its answer decoded or as text
+# (``CommandAnswers.ask``).
+AskFn: TypeAlias = Callable[
+    [JsonValue, Callable[[Literal["json", "text"]], Awaitable[Any]]],
+    Awaitable[Any],
+]
+
 
 def lowered_headers(headers: CIMultiDictProxy[str]) -> dict[str, str]:
     """A response's headers as a plain map, names lower-cased.

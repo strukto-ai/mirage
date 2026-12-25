@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { CommandKey } from '../cache/index/scope.ts'
+import type { CommandKey } from '../context/session_context.ts'
 import { Accessor } from './base.ts'
 import type { RedisStoreLike } from '../vfs/redis/store.ts'
 

@@ -30,6 +30,7 @@ import { NamespaceReader } from '../../../../workspace/dispatcher/reader.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { Channel } from '../../../../shell/console/index.ts'
 import { interleaved } from '../../../../shell/console/utils.ts'
+import { BatchedRAM } from '../../../../test-utils.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -785,6 +786,26 @@ it('stats the operands of a search across mounts together', async () => {
 })
 
 // Twin of test_operands_that_share_a_path_keep_their_own_stats.
+it.each([false, true])(
+  'reads a mount below the operand of rg together (beside a link: %s)',
+  async (linked) => {
+    // rg passes over a link, so one under the operand changes nothing.
+    const store = new BatchedRAM()
+    const ws = new Workspace({ '/w': new RAMVFS(), '/w/db': store }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('mkdir /w/docs')
+      if (linked) await ws.shell('ln -s /w/db /w/docs/link')
+      const result = await ws.shell('rg -l [abc] /w')
+      expect(result.stdoutText).toBe('/w/db/a\n/w/db/b\n/w/db/secret/c\n')
+      expect(result.exitCode).toBe(0)
+      expect(store.batches.length).toBeGreaterThan(0)
+      expect(store.reads).toEqual([])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
 it('keeps the own stat of operands that share a path', async () => {
   const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

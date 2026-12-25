@@ -16,7 +16,7 @@ import type { PathSpec } from '../types.ts'
 import { classify } from './classify.ts'
 import { ERRNO_ARMS, OPERAND_CONDITIONS, READ_FAILURES } from './constants.ts'
 import { posixPhrase } from './posix.ts'
-import { CommandTimeoutError } from './types.ts'
+import { CommandTimeoutError, StoreError } from './types.ts'
 import type {
   DotWalkError,
   FsError,
@@ -358,6 +358,7 @@ export function isNoMount(err: unknown): boolean {
 // same reason that tuple does: the dispatcher and the executor's probes both
 // read it and neither may import the other.
 export function isMissError(exc: unknown): boolean {
+  if (exc instanceof StoreError) return false
   const code = (exc as { code?: string } | null | undefined)?.code
   if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') return true
   if (typeof code === 'string') return false
@@ -442,9 +443,11 @@ export function isAborting(err: unknown): boolean {
 }
 
 // The phrase a command line ends with for a failed operand, read from the
-// error's stamped code (Python's fs_strerror). Null for anything outside
+// error's stamped code (Python's fs_strerror), or the store's words of a
+// StoreError. Null for anything else outside
 // OPERAND_CONDITIONS, so the chokepoint leaves the raw message untouched.
 export function fsStrerror(err: unknown): string | null {
+  if (err instanceof StoreError) return err.message
   if (err === null || typeof err !== 'object') return null
   const code = (err as { code?: unknown }).code
   if (typeof code !== 'string') return null

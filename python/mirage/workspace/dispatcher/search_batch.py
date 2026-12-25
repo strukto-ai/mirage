@@ -49,15 +49,25 @@ SEARCH_PAGE_BYTES = 1024 * 1024
 PAGES_HELD = 3
 
 
-def index_failure(exc: Exception) -> Exception:
-    """What a failure of a search index becomes. It ends the search of its
-    folder alone, unless the command was stopped, its memory is full or a
+def ends_command(exc: Exception) -> bool:
+    """Whether a failure ends the whole command, not only the folder or the
+    store it was met in: the command was stopped, its memory is full or a
     policy is broken.
+
+    Args:
+        exc (Exception): the failure.
+    """
+    return isinstance(exc, (MemoryExhausted, PolicyError)) or is_aborting(exc)
+
+
+def index_failure(exc: Exception) -> Exception:
+    """What a failure of a search index becomes: the end of its folder's
+    search alone, unless it ends the command.
 
     Args:
         exc (Exception): what the index raised.
     """
-    if isinstance(exc, (MemoryExhausted, PolicyError)) or is_aborting(exc):
+    if ends_command(exc):
         return exc
     failed = SearchIndexError(fs_strerror(exc) or str(exc))
     failed.__cause__ = exc
@@ -179,14 +189,20 @@ class BatchCollector:
             collects the whole answer.
         held (SearchRowsHeld | None): what the command's other searches
             hold beside this one's rows.
+        ends_at (Callable[[PathSpec], bool] | None): for a search that may
+            stop at any file, whether a page may end at one. Its first page
+            is then one file, and each page after it as many as all before
+            it. None fills every page.
     """
 
     def __init__(
         self,
         page_files: int | None = None,
         held: SearchRowsHeld | None = None,
+        ends_at: Callable[[PathSpec], bool] | None = None,
     ) -> None:
         self.page_files = page_files
+        self.ends_at = ends_at
         self._held = SearchRowsHeld() if held is None else held
         # The bytes counted for a whole answer.
         self._kept = 0
@@ -217,12 +233,15 @@ class BatchCollector:
         page_files = WALK_ROWS if self.page_files is None else self.page_files
         budget = YieldBudget()
         last = False
+        seen = 0
         while not last:
             rows: list[FileEntry] = []
-            size = files = 0
+            size = files = ends = 0
+            most = page_files if self.ends_at is None else max(1, seen)
             while (
                 len(rows) < WALK_ROWS
                 and files < page_files
+                and ends < most
                 and size < SEARCH_PAGE_BYTES
             ):
                 await budget.run()
@@ -241,11 +260,15 @@ class BatchCollector:
                         or entry.stat.type is not FileType.DIRECTORY
                     ):
                         files += 1
+                        ends += self.ends_at is None or self.ends_at(
+                            entry.path
+                        )
                 except StopAsyncIteration:
                     last = True
                     break
                 except Exception as exc:
                     raise index_failure(exc)
+            seen += files
             yield SearchPage(rows, last)
 
     def let_go(self) -> None:

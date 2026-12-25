@@ -15,6 +15,7 @@
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from mirage.core.api.client import AskFn
 from mirage.core.gmail import history, labels, messages
 from mirage.core.google.client import TokenManager
 
@@ -54,12 +55,19 @@ class GmailApi(Protocol):
 @dataclass(frozen=True, slots=True)
 class GmailClient:
     """The live ``GmailApi``: one token manager, one wire call per
-    method."""
+    method.
+
+    Args:
+        token_manager (TokenManager): the account's tokens and pool.
+        ask (AskFn | None): asks for a mount's running command, once a
+            question; None sends every time.
+    """
 
     token_manager: TokenManager
+    ask: AskFn | None = None
 
     async def list_labels(self) -> list[labels.GmailLabel]:
-        return await labels.list_labels(self.token_manager)
+        return await labels.list_labels(self.token_manager, self.ask)
 
     async def list_messages(
         self,
@@ -68,13 +76,15 @@ class GmailClient:
         max_results: int = 50,
     ) -> list[messages.GmailMessageStub]:
         return await messages.list_messages(
-            self.token_manager, label_id, query, max_results
+            self.token_manager, label_id, query, max_results, self.ask
         )
 
     async def get_message_raw(
         self, message_id: str
     ) -> messages.GmailMessageRaw:
-        return await messages.get_message_raw(self.token_manager, message_id)
+        return await messages.get_message_raw(
+            self.token_manager, message_id, self.ask
+        )
 
     async def get_attachment(
         self, message_id: str, attachment_id: str, size: int

@@ -322,16 +322,12 @@ async def run_search(
         mounts is not None
         and any(mounts.descendants(p.virtual) for p in paths)
     )
-    # A link can change the owner without appearing in the mount table.
+    # A link that is followed can change the owner without appearing in the
+    # mount table. rg passes over any other.
     linked = (
         rg is not None
-        and links is not None
-        and any(
-            any(link_names(p.virtual))
-            if link_names is not None
-            else links.subtree(p.virtual)
-            for p in paths
-        )
+        and link_names is not None
+        and any(any(link_names(p.virtual)) for p in paths)
     )
     operand_origin = context.operand_origin
     followed = operand_origin is not None and any(

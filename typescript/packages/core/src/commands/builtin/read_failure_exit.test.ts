@@ -281,10 +281,10 @@ describe('a search that fails before it reads an operand', () => {
     ["grep --include='*.md' x /far/a.txt /ok/b.txt", '', 'grep: store unreachable\n'],
     ['grep x /ok/b.txt /far/*.txt', '/ok/b.txt:x\n', 'grep: store unreachable\n'],
     ['egrep x /ok/b.txt /far/*.txt', '/ok/b.txt:x\n', 'grep: store unreachable\n'],
-    ['zgrep x /ok/b.txt /far/*.txt', '', 'zgrep: store unreachable\n'],
-    ['rg x /ok/b.txt /far/*.txt', '/ok/b.txt:x\n', 'rg: store unreachable\n'],
-    ['rg x /ok/b.txt /far/a.txt', '/ok/b.txt:x\n', 'rg: store unreachable\n'],
-    ['rg x /far/a.txt /ok/b.txt', '', 'rg: store unreachable\n'],
+    ['zgrep x /ok/b.txt /far/*.txt', '', 'zgrep: /far: store unreachable\n'],
+    ['rg x /ok/b.txt /far/*.txt', '/ok/b.txt:x\n', 'rg: /far/*.txt: store unreachable\n'],
+    ['rg x /ok/b.txt /far/a.txt', '/ok/b.txt:x\n', 'rg: /far/a.txt: store unreachable\n'],
+    ['rg x /far/a.txt /ok/b.txt', '/ok/b.txt:x\n', 'rg: /far/a.txt: store unreachable\n'],
   ])('%s exits 2 and the line goes on', async (line, out, err) => {
     const far = new LostVFS()
     const ws = new Workspace({ '/far': far, '/ok': new RAMVFS() }, { mode: MountMode.WRITE })
@@ -316,10 +316,18 @@ describe('a search that fails before it reads an operand', () => {
     [
       'rg x /ok/b.txt /ok/gone /far/lost.txt',
       '/ok/b.txt:x\n',
-      'rg: /ok/gone: No such file or directory (os error 2)\nrg: store unreachable\n',
+      'rg: /ok/gone: No such file or directory (os error 2)\n' +
+        'rg: /far/lost.txt: store unreachable\n',
       2,
     ],
-  ])('%s ends at the operand its store fails on', async (line, out, err, code) => {
+    [
+      'rg x /far/lost.txt /ok/gone /ok/b.txt',
+      '/ok/b.txt:x\n',
+      'rg: /far/lost.txt: store unreachable\n' +
+        'rg: /ok/gone: No such file or directory (os error 2)\n',
+      2,
+    ],
+  ])('inside one store ends at the operand it fails on: %s', async (line, out, err, code) => {
     const ws = new Workspace(
       { '/far': new LostFileVFS(), '/ok': new RAMVFS() },
       { mode: MountMode.WRITE },
@@ -401,7 +409,6 @@ describe.each([new Error('store unreachable'), new MemoryExhausted()])(
       ['sort -c /far/a.txt', 2],
       ['sort /ok/b.txt /far/a.txt', 2],
       ['jq -e . /far/a.txt', 2],
-      ['jq -es . /ok/b.txt /far/a.txt', 2],
     ])('fails its command alone: %s', async (line, code) => {
       const far = new LostVFS()
       const ws = new Workspace({ '/far': far, '/ok': new RAMVFS() }, { mode: MountMode.WRITE })
@@ -415,6 +422,50 @@ describe.each([new Error('store unreachable'), new MemoryExhausted()])(
     })
   },
 )
+
+// An archive that left the file out would pass for a whole one, so tar and zip
+// end there.
+it.each<[string, string, string, number]>([
+  ['sed -n p /far/a.txt /ok/b.txt', '1\n', "sed: can't read /far/a.txt: store unreachable\n", 2],
+  [
+    'jq -es . /ok/b.txt /far/a.txt',
+    '[\n  1\n]\n',
+    'jq: error: Could not open file /far/a.txt: store unreachable\n',
+    2,
+  ],
+  ['fold /far/a.txt /ok/b.txt', '1\n', 'fold: /far/a.txt: store unreachable\n', 1],
+  ['zgrep 1 /far/a.txt /ok/b.txt', '/ok/b.txt:1\n', 'gzip: /far/a.txt: store unreachable\n', 2],
+  ['grep -r 1 /far /ok', '/ok/b.txt:1\n', 'grep: /far: store unreachable\n', 2],
+  ['rg 1 /far /ok', '/ok/b.txt:1\n', 'rg: /far: store unreachable\n', 2],
+  ['ls /far /ok', '/ok:\nb.txt\n', "ls: cannot access '/far': store unreachable\n", 2],
+  ['tree /far /ok', '/far  [error opening dir]\n/ok\n`-- b.txt\n\n1 directory, 1 file\n', '', 2],
+  [
+    'file /far/a.txt /ok/b.txt',
+    "/far/a.txt: cannot open `/far/a.txt' (store unreachable)\n/ok/b.txt:  ASCII text\n",
+    '',
+    0,
+  ],
+  ['realpath /far/a.txt /ok/b.txt', '/ok/b.txt\n', 'realpath: /far/a.txt: store unreachable\n', 1],
+  [
+    'zcmp /ok/b.txt /far/a.txt',
+    '',
+    '/usr/bin/zdiff: 96: cannot open /far/a.txt: store unreachable\n',
+    2,
+  ],
+  ['tar -cf /ok/x.tar /ok/b.txt /far/a.txt', '', 'tar: store unreachable\n', 1],
+  ['zip -q /ok/x.zip /ok/b.txt /far/a.txt', '', 'zip: store unreachable\n', 1],
+])('a run over several stores goes on past a lost one: %s', async (line, out, err, code) => {
+  const far = new LostVFS()
+  const ws = new Workspace({ '/far': far, '/ok': new RAMVFS() }, { mode: MountMode.WRITE })
+  for (const path of ['/far/a.txt', '/ok/b.txt'])
+    await ws.vfs.write(path, new TextEncoder().encode('1\n'))
+  far.lost = new Error('store unreachable')
+  const io = await ws.shell(line)
+  expect(io.stdoutText).toBe(out)
+  expect(io.stderrText).toBe(err)
+  expect(io.exitCode).toBe(code)
+  await ws.close()
+})
 
 it.each([
   ['cmp', '/ok/b.txt'],

@@ -1348,7 +1348,7 @@ class Levels {
       }),
     )
   }
-  /** The folders a walk in name order opens, in the order it does, passing over those named in `skips`. */
+  /** The folders a walk opens, in the order it does, which is its listings', passing over those named in `skips`. */
   async walked(
     reads: SiblingReads,
     root: string,
@@ -1405,6 +1405,27 @@ describe('SiblingReads', () => {
     expect([...levels.asked].sort()).toEqual(opened)
     expect(levels.peak).toBe(width)
   })
+
+  it.each([true, false])(
+    'reads ahead in the order the walk opens folders (by name: %s)',
+    async (byName) => {
+      // A search opens them as their folder lists them, by name or not.
+      const tree = folders('/m', 5, 2)
+      if (!byName) for (const names of Object.values(tree)) names.reverse()
+      const levels = new Levels(tree)
+      const reads = new SiblingReads(() => 3, { byName })
+      const opened = await levels.walked(reads, '/m')
+      await reads.close()
+      expect([...levels.asked].sort()).toEqual(Object.keys(tree).sort())
+      expect([...opened].sort()).toEqual(Object.keys(tree).sort())
+      expect(levels.peak).toBe(3)
+      for (const folder of Object.keys(tree)) {
+        const below = (order: readonly string[]): string[] =>
+          order.filter((at) => at.slice(0, at.lastIndexOf('/')) === folder)
+        expect(below(levels.asked)).toEqual(below(opened))
+      }
+    },
+  )
 
   it('reads ahead only the folders the walk opens', async () => {
     const tree = folders('/m', 3, 2)

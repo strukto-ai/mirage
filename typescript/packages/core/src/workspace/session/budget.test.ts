@@ -80,6 +80,35 @@ describe('max_env', () => {
     expect([out, code]).toEqual(['sub=2 2\n', 0])
   })
 
+  it.each(['x=$(yes)', 'x="a$(yes)"', 'x=`yes`'])(
+    'ends a substitution once its value is past it: %s',
+    async (line) => {
+      // `yes` writes until its reader goes.
+      const [out, err, code] = await run(`${line}; echo after`)
+      expect([out, code]).toEqual(['', 2])
+      expect(err).toBe(
+        `bash: xmalloc: cannot allocate ${String(LIMIT + 1)} bytes (past max_env of ${String(LIMIT)} bytes, a mirage workspace setting)\n`,
+      )
+    },
+  )
+
+  it('shows what a refused substitution said first', async () => {
+    const [, err, code] = await run('x=$(echo why >&2; yes); echo after')
+    expect(code).toBe(2)
+    expect(err.startsWith('why\nbash: xmalloc: ')).toBe(true)
+  })
+
+  it.each([
+    // Neither the newlines it ends in nor its NUL bytes are its value.
+    ["x=$(yes '' | head -n 5000); echo ${#x}", '0\n'],
+    ['x=$(head -c 5000 /dev/zero 2>&1); echo ${#x}', '0\n'],
+    // A word that is not a variable's value has no such limit.
+    ['echo "$(yes | head -n 5000)" | wc -l', '5000\n'],
+  ])("counts only a variable's value: %s", async (line, said) => {
+    const [out, , code] = await run(line)
+    expect([out, code]).toEqual([said, 0])
+  })
+
   it('lets the state grow when lifted', async () => {
     const [out, , code] = await run(
       'x=a; for i in 1 2 3 4 5 6 7 8 9 10; do x=$x$x; done; echo ${#x}',

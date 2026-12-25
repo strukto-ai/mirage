@@ -18,7 +18,7 @@ from mirage.accessor.slack import SlackAccessor
 from mirage.core.hierarchy.fs.stat import StatHook, make_stat
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.slack.client import refusals_denied
-from mirage.core.slack.history import sized_thread_jsonl
+from mirage.core.slack.history import get_thread_jsonl
 from mirage.core.slack.scope import detect_scope
 from mirage.core.time_range import day_stat, guard_day
 from mirage.errors.fs import enoent
@@ -45,10 +45,11 @@ async def _thread(
     if entry.size is not None:
         return entry
     with refusals_denied(path):
-        body = await sized_thread_jsonl(
+        body = await get_thread_jsonl(
             accessor,
             str(entry.extra["channel_id"]),
             str(entry.extra["thread_ts"]),
+            accessor.time_range,
         )
     return replace(entry, size=len(body))
 

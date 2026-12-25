@@ -17,6 +17,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from mirage.context.session_context import (
+    CommandKey,
     bind_caller,
     current_caller,
     reset_caller,
@@ -25,16 +26,15 @@ from mirage.context.session_context import (
 _sequence = itertools.count(1)
 
 
-class CommandKey:
-    """Identity for scratch data shared only by calls within one command."""
-
-
-_active: dict[int, CommandKey] = {}
-
-
 def command_key() -> CommandKey | None:
-    started = sole_command_started()
-    return _active.get(started) if started is not None else None
+    """The running command's identity, None outside any command.
+
+    A stream pulled after its command returned still runs as that command,
+    so what is kept under the key lasts until the output is drained. Mirrors
+    TS ``commandKey``, which answers None where the browser storage cannot
+    tell one live command from another.
+    """
+    return current_caller().command_key
 
 
 def tick() -> int:
@@ -70,11 +70,12 @@ async def command_scope() -> AsyncIterator[None]:
     nested command (a ``$(...)``, a function body) gets its own later
     stamp, and the outer one comes back when it ends.
     """
-    started = tick()
-    _active[started] = CommandKey()
-    token = bind_caller(current_caller().changed({"command_started": started}))
+    token = bind_caller(
+        current_caller().changed(
+            {"command_started": tick(), "command_key": CommandKey()}
+        )
+    )
     try:
         yield
     finally:
         reset_caller(token)
-        del _active[started]

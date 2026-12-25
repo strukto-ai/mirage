@@ -79,6 +79,10 @@ class DropboxVFS(BaseVFS):
 
     reads_ranges: bool = True
 
+    @property
+    def _pins_ranges(self) -> bool:
+        return getattr(self.read, "__func__", None) is DropboxVFS.read
+
     def __init__(self, config: DropboxConfig) -> None:
         super().__init__()
         self.config = config

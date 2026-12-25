@@ -35,6 +35,7 @@ from mirage.commands.builtin.generic.crossmount.types import (
 )
 from mirage.commands.builtin.generic.crossmount.utils import (
     merge_operand_ios,
+    naming_failures,
     run_operands,
 )
 from mirage.commands.builtin.utils.stream import is_stdin, resolve_source
@@ -195,7 +196,7 @@ async def handle_cross_mount(
                     flags=flag_kwargs,
                 ),
                 SearchContext(
-                    dispatch=dispatch,
+                    dispatch=naming_failures(dispatch),
                     run_native=run_single,
                     files=vfs,
                     cwd=cwd,

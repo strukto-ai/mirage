@@ -1,11 +1,35 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { graphBatch, graphGet, graphList, retryAfter } from './client.ts'
+import { graphBatch, graphGet, graphList, graphStream, retryAfter } from './client.ts'
 import { resolveMsGraphConfig } from './config.ts'
+import { endlessBody } from '../../test-utils.ts'
 
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+describe('graphStream', () => {
+  it('cancels the body when its reader stops early, and that of a refused try', async () => {
+    const refused = [endlessBody(), endlessBody()]
+    const served = endlessBody()
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(refused[0]?.body, { status: 429, headers: { 'Retry-After': '0' } }),
+        )
+        .mockResolvedValueOnce(new Response(refused[1]?.body, { status: 401 }))
+        .mockResolvedValueOnce(new Response(served.body)),
+    )
+    const config = resolveMsGraphConfig({ accessToken: () => 'token' })
+    for await (const chunk of graphStream(config, 'https://x.test/content')) {
+      expect(chunk.length).toBe(4)
+      break
+    }
+    expect([...refused, served].map(({ cancelled }) => cancelled())).toEqual([true, true, true])
+  })
 })
 
 describe('Microsoft Graph client', () => {

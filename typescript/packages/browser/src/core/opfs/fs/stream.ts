@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { bodyChunks } from '@struktoai/mirage-core/core/api/client'
 import { recordStream } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
@@ -34,12 +35,9 @@ export async function* readStream(
   }
   const file = await handle.getFile()
   const rec = recordStream('read', path.virtual, VFSName.OPFS)
-  const reader = file.stream().getReader()
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    if (rec !== null) rec.bytes += value.byteLength
-    yield value
+  for await (const chunk of bodyChunks(file.stream(), undefined, false)) {
+    if (rec !== null) rec.bytes += chunk.byteLength
+    yield chunk
   }
 
   if (rec !== null) rec.complete = true

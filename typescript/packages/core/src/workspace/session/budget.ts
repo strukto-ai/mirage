@@ -18,6 +18,7 @@ import type { CallStack } from '../../shell/call_stack.ts'
 import { ExitSignal } from '../../shell/errors.ts'
 import type { ShellValue } from '../../shell/variable.ts'
 import { createAsyncContext } from '../../utils/async_context.ts'
+import { concat } from '../../utils/bytes.ts'
 import { byteLength } from '../../utils/sanitize.ts'
 import { ENV_EXHAUSTED_STATUS } from './constants.ts'
 import type { SessionState } from './session.ts'
@@ -146,24 +147,32 @@ export function checkEnvFits(session: SessionState, limit: number | null, added 
 }
 
 /**
+ * The end of a shell that would hold `size` bytes past max_env. Bash fails as
+ * it does when it cannot allocate, a fatal error, and the message says the
+ * bound is a setting, so an agent does not take it for a broken shell. `said`
+ * is what a substitution whose value did not fit wrote to stderr first.
+ * Mirrors Python's `env_exhausted`.
+ */
+export function envExhausted(
+  size: number,
+  limit: number,
+  said: Uint8Array = new Uint8Array(),
+): ExitSignal {
+  const message =
+    `bash: xmalloc: cannot allocate ${String(size)} bytes (past max_env of ` +
+    `${String(limit)} bytes, a mirage workspace setting)\n`
+  return new ExitSignal(ENV_EXHAUSTED_STATUS, concat([said, encodeText(message)]))
+}
+
+/**
  * Refuse a write that grows a session's shell state past max_env, from
- * `before` to `after` bytes for the entry written. Bash fails as it does when
- * it cannot allocate, a fatal error, and the message says the bound is a
- * setting, so an agent does not take it for a broken shell. A write that does
- * not grow passes unchecked. `held` is bytes the session holds outside what
- * `envBytes` counts, such as a function's own positional parameters. Mirrors
- * Python's `check_env`.
+ * `before` to `after` bytes for the entry written (`envExhausted`). A write
+ * that does not grow passes unchecked. `held` is bytes the session holds
+ * outside what `envBytes` counts, such as a function's own positional
+ * parameters. Mirrors Python's `check_env`.
  */
 export function checkEnv(session: SessionState, before: number, after: number, held = 0): void {
   const limit = envLimit()
   if (limit === null || after <= before) return
-  if (envBytes(session) + held - before + after > limit) {
-    throw new ExitSignal(
-      ENV_EXHAUSTED_STATUS,
-      encodeText(
-        `bash: xmalloc: cannot allocate ${String(after)} bytes (past max_env of ` +
-          `${String(limit)} bytes, a mirage workspace setting)\n`,
-      ),
-    )
-  }
+  if (envBytes(session) + held - before + after > limit) throw envExhausted(after, limit)
 }

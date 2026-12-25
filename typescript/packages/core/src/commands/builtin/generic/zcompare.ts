@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { isFsError } from '../../../errors/fs.ts'
+import { isEnoent, isEnotdir, isFsError, strerrorOf } from '../../../errors/fs.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import { utf8Locale } from '../../../shell/bytes.ts'
 import { PathSpec, type ReadStreamFn, type ReaddirFn, type StatFn } from '../../../types.ts'
@@ -29,6 +29,14 @@ const NOT_A_FILE = 'No such file'
 const PROGRAM = '/usr/bin/zdiff'
 const FIRST_LINE = 92
 const SECOND_LINE = 96
+
+/**
+ * What the script's shell says of a file it cannot open: its own words for one
+ * not there, the failure's for any other. Mirrors Python's `_unopened`.
+ */
+function unopened(error: unknown): string {
+  return isEnoent(error) || isEnotdir(error) ? NOT_A_FILE : strerrorOf(error)
+}
 
 function refusal(line: string): [null, IOResult] {
   return [
@@ -119,7 +127,7 @@ export async function zcompareGeneric(
       await stat(operand)
     } catch (error) {
       if (!isFsError(error)) throw error
-      return refusal(`${String(line)}: cannot open ${operand.rawPath}: ${NOT_A_FILE}`)
+      return refusal(`${String(line)}: cannot open ${operand.rawPath}: ${unopened(error)}`)
     }
   }
   const { sides, decoded } = plan(first, second, lone)

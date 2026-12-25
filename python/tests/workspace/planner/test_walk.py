@@ -1405,8 +1405,8 @@ class _Levels:
     async def walked(
         self, reads: SiblingReads, root: str, skips: tuple[str, ...] = ()
     ) -> list[str]:
-        """The folders a walk in name order opens, in the order it does,
-        passing over those named in ``skips``."""
+        """The folders a walk opens, in the order it does, which is its
+        listings', passing over those named in ``skips``."""
         mount = _Mount()
         listing, stat = tree_walk(
             self.read_tree, mount.readdir, mount.stat, False, reads=reads
@@ -1452,6 +1452,26 @@ async def test_a_walk_lists_each_folder_once_and_no_wider_than_its_mount(
     assert opened == sorted(levels.tree)
     assert sorted(levels.asked) == opened
     assert levels.peak == width
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by_name", [True, False])
+async def test_a_walk_reads_ahead_in_the_order_it_opens_folders(by_name):
+    # A search opens them as their folder lists them, by name or not.
+    tree = _folders("/m", 5, 2)
+    if not by_name:
+        tree = {folder: names[::-1] for folder, names in tree.items()}
+    levels = _Levels(tree)
+    async with aclosing(SiblingReads(lambda _: 3, by_name=by_name)) as reads:
+        opened = await levels.walked(reads, "/m")
+    assert sorted(levels.asked) == sorted(opened) == sorted(tree)
+    assert levels.peak == 3
+    for folder in tree:
+        asked, met = (
+            [at for at in order if at.rpartition("/")[0] == folder]
+            for order in (levels.asked, opened)
+        )
+        assert asked == met
 
 
 @pytest.mark.asyncio

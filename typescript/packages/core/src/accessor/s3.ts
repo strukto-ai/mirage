@@ -18,6 +18,7 @@ import { type NetworkRule, networkBound } from '../io/network.ts'
 import { currentRequest } from '../io/web/request.ts'
 import type { S3Config } from '../vfs/s3/config.ts'
 import { Accessor } from './base.ts'
+import { FoundPaths, type ResponseCache } from './responses.ts'
 
 /** What an SDK client sends its requests over. */
 export type S3Connections = S3Client['config']['requestHandler'] & { destroy(): void }
@@ -29,6 +30,7 @@ export interface BorrowedConnections {
 
 export class S3Accessor extends Accessor {
   readonly config: S3Config
+  readonly found = new FoundPaths()
   // Apart for each network rule, so none carries a read its rule would refuse.
   private readonly connections = new Map<NetworkRule | null, Promise<S3Connections>>()
   private borrowers = 0
@@ -37,6 +39,10 @@ export class S3Accessor extends Accessor {
   constructor(config: S3Config) {
     super()
     this.config = config
+  }
+
+  override caches(): readonly ResponseCache<unknown, unknown>[] {
+    return [this.found]
   }
 
   /**

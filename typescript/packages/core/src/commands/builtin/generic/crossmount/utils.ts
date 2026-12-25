@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { abortable } from '../../../../utils/abort.ts'
-import { discardStreams } from '../../../../io/stream.ts'
+import { closeQuietly, discardStreams, OutputStream } from '../../../../io/stream.ts'
 import { chunks } from '../../../../io/cooperative.ts'
 import { concat as concatBytes } from '../../../../utils/bytes.ts'
 import { isStdin } from '../../utils/stream.ts'
@@ -22,8 +22,16 @@ import type { LinkView } from '../../../../view/types.ts'
 import { virtualKey } from '../../utils/paths.ts'
 import { ROOT_CWD } from '../../../constants.ts'
 import { OPERAND_CONCURRENCY } from '../../constants.ts'
-import { isFsError } from '../../../../errors/fs.ts'
+import { classify } from '../../../../errors/classify.ts'
+import { OPERAND_CONDITIONS } from '../../../../errors/constants.ts'
+import { isFsError, strerrorOf } from '../../../../errors/fs.ts'
 import { fsErrorLine } from '../../../../errors/render.ts'
+import {
+  GlobLimitError,
+  SearchIndexError,
+  StoreError,
+  WalkLimitError,
+} from '../../../../errors/types.ts'
 import { IOResult, materialize, type ByteSource, type PathRecord } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { FileStat } from '../../../../types.ts'
@@ -42,9 +50,69 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import { currentCaller, withCaller } from '../../../../context/session_context.ts'
 import { CycleError } from '../../../../utils/path.ts'
 import type { NamespaceReader } from '../../../../workspace/dispatcher/reader.ts'
+import { endsCommand } from '../../../../workspace/dispatcher/search_batch.ts'
 import { getLogger } from '../../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.crossmount.utils')
+
+/**
+ * What a failure becomes in a run over several mounts: a store's own is a
+ * `StoreError` at its path. One the command line has a word for, a limit, and
+ * one that ends the command stay as they are. Mirrors Python's
+ * `_store_failure`.
+ */
+function storeFailure(err: unknown, path: PathSpec): unknown {
+  const condition = classify(err)
+  if (
+    (condition !== null && OPERAND_CONDITIONS.has(condition)) ||
+    err instanceof GlobLimitError ||
+    err instanceof SearchIndexError ||
+    err instanceof WalkLimitError ||
+    endsCommand(err)
+  )
+    return err
+  logger.debug?.(`the store of ${path.virtual} failed`, err)
+  return new StoreError(path.virtual, strerrorOf(err), { cause: err })
+}
+
+async function* streamNamingFailures(
+  source: AsyncIterable<Uint8Array>,
+  path: PathSpec,
+): AsyncGenerator<Uint8Array> {
+  try {
+    yield* source
+  } catch (err) {
+    throw storeFailure(err, path)
+  }
+}
+
+/**
+ * `dispatch` for one run over several mounts, which reports a store that fails
+ * as it does a missing file and goes on with the others. A run on one mount
+ * ends at such a failure, and the fan-out goes on from there. A walk refused
+ * beforehand (`before_full_walk`) ends the command in the refusal's own words.
+ * Mirrors Python's `naming_failures`.
+ */
+export function namingFailures(dispatch: DispatchFn): DispatchFn {
+  return async (name, path, args, kwargs, report) => {
+    let answer: [unknown, IOResult]
+    try {
+      answer = await dispatch(name, path, args, kwargs, report)
+    } catch (err) {
+      throw name === 'before_full_walk' ? err : storeFailure(err, path)
+    }
+    const [result, io] = answer
+    if (
+      name !== 'read' ||
+      typeof result !== 'object' ||
+      result === null ||
+      !(Symbol.asyncIterator in result)
+    )
+      return answer
+    const source = result as AsyncIterable<Uint8Array>
+    return [new OutputStream(streamNamingFailures(source, path), () => closeQuietly(source)), io]
+  }
+}
 
 // A path with the links above its final name followed and the name kept as it
 // is, where a call on the name itself lands; a loop above it leaves the path

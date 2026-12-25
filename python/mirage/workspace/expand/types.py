@@ -51,6 +51,7 @@ class ExecuteFn(Protocol):
         span: tuple[int, int] | None = None,
         handed: HandOff | None = None,
         substitution: bool = False,
+        limit: int | None = None,
         records: ShellVars | None = None,
         read: list[str] | None = None,
         sink: JobConsole | None = None,

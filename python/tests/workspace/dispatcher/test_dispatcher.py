@@ -16,6 +16,7 @@ import asyncio
 import dataclasses
 import errno
 import inspect
+import math
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -27,6 +28,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from mirage import ReadDirOptions
+from mirage.accessor.responses import CommandAnswers
 from mirage.cache.errors import Unshared
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX, IndexCacheStore, IndexConfig
@@ -2012,12 +2014,13 @@ async def test_a_direct_read_neither_serves_nor_keeps_the_cache():
 
 
 class _FollowedRAM(RAMVFS):
-    def __init__(self, after) -> None:
+    def __init__(self, after, end: float = 0) -> None:
         super().__init__()
         self._after = after
+        self._end = end
 
     async def follow(self, path, n, interval, index=NULL_INDEX):
-        return followed_day([{"ts": "1"}], 1, 0, 0.001, self._after)
+        return followed_day([{"ts": "1"}], 1, self._end, 0.001, self._after)
 
 
 async def _nothing_after(last):
@@ -2058,6 +2061,40 @@ async def test_a_waiting_follow_closes_through_the_mount(after):
 
 
 @pytest.mark.asyncio
+async def test_a_follow_polls_past_what_its_command_was_answered():
+    # Its polls come as its lines are pulled, after the call and after its
+    # command's scope: each still asks the service live.
+    answers = CommandAnswers()
+    answers.govern(ReadSpec(policy=ReadPolicy.BOUNDED, ttl=600))
+    asked = 0
+
+    async def send(read):
+        nonlocal asked
+        asked += 1
+        return f'[{{"ts": "{asked}"}}]'
+
+    async def after(last):
+        return await answers.ask(["day"], send)
+
+    vfs = _FollowedRAM(after, end=math.inf)
+    vfs._store.dirs.add("/")
+    vfs._store.files["/day"] = b'{"ts":"1"}\n'
+    ws = Workspace({"/m": vfs}, mode=MountMode.WRITE)
+    try:
+        async with command_scope():
+            assert await after(None) == await after(None) == [{"ts": "1"}]
+            stream, _ = await ws.dispatch(
+                "follow", PathSpec.from_str_path("/m/day"), n=1, interval=0.001
+            )
+            lines = [await anext(stream), await anext(stream)]
+        lines.append(await anext(stream))
+        await stream.aclose()
+        assert lines == [f'{{"ts":"{n}"}}\n'.encode() for n in (1, 2, 3)]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_fresh_stat_asks_past_a_stale_listing():
     # The index holds a listing up to its TTL old: `wc -c` and `cmp -s`
     # take the size from a stat that asks the backend now.
@@ -2077,6 +2114,68 @@ async def test_a_fresh_stat_asks_past_a_stale_listing():
         assert (listed.size, now.size) == (3, 6)
         out = await ws.shell("wc -c /m/f")
         assert await out.stdout_str() == "6 /m/f\n"
+    finally:
+        await ws.close()
+
+
+class _AskedRAM(RAMVFS):
+    """RAM with an index, as a service has, that notes each stat it is
+    asked, True for one asked live."""
+
+    index_ttl = 600
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: list[bool] = []
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        read = current_caller().listing_read
+        self.asked.append(read is not None and read.direct)
+        return await super().stat(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options,live",
+    [
+        ({}, False),
+        ({"fresh": True}, True),
+        # A seek checks the answer again as it reads.
+        ({"fresh": True, "reuse_probe": True}, False),
+    ],
+)
+async def test_a_stat_that_checks_a_listing_is_asked_live(options, live):
+    vfs = _AskedRAM()
+    ws = Workspace({"/m": vfs}, mode=MountMode.WRITE)
+    try:
+        await ws.vfs.write("/m/f", b"data\n")
+        vfs.asked.clear()
+        path = PathSpec.from_str_path("/m/f")
+        async with command_scope():
+            await ws.dispatch("stat", path, **options)
+        assert vfs.asked == [live]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_size_check_takes_a_listing_its_own_command_fetched():
+    vfs = _AskedRAM()
+    ws = Workspace({"/m": vfs}, mode=MountMode.WRITE)
+    try:
+        await ws.vfs.write("/m/f", b"data\n")
+        path = PathSpec.from_str_path("/m/f")
+        check = {"fresh": True, "reuse_listing": True}
+        async with command_scope():
+            await ws.dispatch("readdir", PathSpec.from_str_path("/m"))
+            vfs.asked.clear()
+            row, _ = await ws.dispatch("stat", path, **check)
+            assert (row.size, vfs.asked) == (5, [])
+            await ws.dispatch("stat", path, fresh=True)
+            assert vfs.asked == [True]
+        async with command_scope():
+            await ws.dispatch("stat", path, **check)
+            assert vfs.asked == [True, True]
     finally:
         await ws.close()
 

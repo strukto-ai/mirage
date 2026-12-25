@@ -213,6 +213,10 @@ VFS.
 | `bounded` | Without asking the VFS, for `ttl` seconds: 600 by default. The default. |
 | `fresh` | Only after the VFS confirms the file did not change, by ETag or version. |
 
+Under `bounded`, a command that needs one answer from a service such as Linear
+or Gmail twice asks for it once, and uses it for at most 30 seconds. Under
+`fresh`, it asks every time.
+
 | `write` | A write |
 | --- | --- |
 | `unconditional` | Replaces the file; the last write wins. The default. |

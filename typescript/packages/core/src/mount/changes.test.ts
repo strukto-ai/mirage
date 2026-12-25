@@ -112,6 +112,22 @@ describe('RecentChanges', () => {
     }
   })
 
+  it.each([
+    ['/', true],
+    ['/data', true],
+    ['/data/d/', true],
+    ['/data/d/f', false],
+    ['/data/dd', false],
+  ])('tells a change of %s at or above a path from one below it', (changed, reached) => {
+    for (const age of [0, 1]) {
+      const clock = new ManualClock()
+      const changes = new RecentChanges(clock, 1)
+      changes.note(changed)
+      clock.advance(age)
+      expect(changes.reachedSince(0, ['/data/d'], true)).toBe(reached)
+    }
+  })
+
   // Twin of test_a_change_before_the_count_reaches_nothing_read_after_it.
   it('counts no change before the count as reaching what was read after it', () => {
     const changes = new RecentChanges(new ManualClock(), 1)

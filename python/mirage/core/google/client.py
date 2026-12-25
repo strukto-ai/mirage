@@ -21,6 +21,7 @@ import aiohttp
 
 from mirage.core.api.client import (
     ApiResponse,
+    AskFn,
     ErrorOf,
     ReadMode,
     RetryPolicy,
@@ -351,9 +352,25 @@ async def google_get(
     token_manager: TokenManager,
     url: str,
     params: dict[str, Any] | None = None,
+    ask: AskFn | None = None,
 ) -> dict[str, Any]:
-    data: dict[str, Any] = await google_request(
-        token_manager, "GET", url, params=params
+    """GET a JSON resource.
+
+    Args:
+        token_manager (TokenManager): OAuth2 token manager.
+        url (str): API URL.
+        params (dict[str, Any] | None): query parameters.
+        ask (AskFn | None): asks for a mount's running command, once a
+            question; None sends every time.
+    """
+
+    async def send(read: ReadMode) -> Any:
+        return await google_request(
+            token_manager, "GET", url, params=params, read=read
+        )
+
+    data: dict[str, Any] = (
+        await send("json") if ask is None else await ask([url, params], send)
     )
     return data
 

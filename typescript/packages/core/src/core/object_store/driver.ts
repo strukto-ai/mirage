@@ -14,6 +14,7 @@
 
 import type { ByteSource } from '../../io/types.ts'
 import type { Accessor } from '../../accessor/base.ts'
+import type { FoundPaths } from '../../accessor/responses.ts'
 import { conditionBasis, keepSent, stale } from '../../cache/context.ts'
 import {
   type ConditionSupport,
@@ -296,6 +297,11 @@ export interface ObjectStoreDriver<A extends Accessor, C> {
    * mount saw, else the one listed.
    */
   deletePrefixIf?: (conn: C, pfx: string, known: KnownVersions) => Promise<void>
+  /**
+   * Where the accessor keeps what the running command found, so stat and mkdir
+   * look at one path once; undefined asks the store every time.
+   */
+  found?: (accessor: A) => FoundPaths
 }
 
 /** The refusal for a one-path op whose condition lost. Mirrors Python's `refused`. */

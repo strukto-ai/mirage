@@ -433,16 +433,20 @@ function needsMore(bound: number | undefined, limit: number | undefined): boolea
   return bound !== undefined && (limit === undefined || limit > bound)
 }
 
-/** Where a walk is: which operand it is in, and the directory. */
+/**
+ * Where a walk is: which operand it is in, the directory, and, for a walk that
+ * goes by listing, the positions of the folders on its path in their listings.
+ */
 interface Place {
   run: number
   virtual: string
+  stands?: readonly number[]
 }
 
 /**
- * The listings a walk in name order reads ahead of itself: the directories
- * it has met and not opened yet, asked in the order it opens them, as many at
- * a time as their mount reads at once. A listing read ahead names more of
+ * The listings a walk reads ahead of itself: the directories it has met and
+ * not opened yet, asked in the order it opens them, as many at a time as their
+ * mount reads at once. A listing read ahead names more of
  * them, so the window runs on into the levels below, and past an operand's
  * last one into the operands after it. A directory the walk passes over after
  * all (an ignore file named it) costs a listing it does not use, and the
@@ -458,18 +462,24 @@ interface Place {
  * level the walk shows, whose directories it does not open; `enters` whether
  * the walk opens a directory it meets, by the directory's virtual path and its
  * row; `whole` that the walk reads each operand as one subtree (`subtree`), so
- * it is those that are read ahead; `signal` the line's abort. Mirrors Python's
- * `SiblingReads`.
+ * it is those that are read ahead; `byName` that the walk opens a folder's
+ * directories in name order, false in the order the folder's listing names
+ * them; `signal` the line's abort. Mirrors Python's `SiblingReads`.
  */
 export class SiblingReads {
   readonly operands: PathSpec[] = []
   readonly whole: boolean
+  readonly byName: boolean
   readonly pending = new Map<string, { place: Place; answer: Promise<LevelOutcome> }>()
   // By operand, then by component, as the walk opens them, a directory after
   // the one holding it and before that one's next sibling; the one it opens
   // next is last. An operand has no depth of its own and takes the last one's.
   private readonly met: { place: Place; remainingDepth: number | undefined }[] = []
   private readonly runs = new Map<string, number>()
+  // The positions of the directories met and those holding them, where the
+  // walk goes by listing, and the ones it is in.
+  private readonly stands = new Map<string, readonly number[]>()
+  private readonly inside: string[] = []
   private at: Place = { run: 0, virtual: '' }
   private limit: number | undefined
   private depth: number | undefined
@@ -492,12 +502,14 @@ export class SiblingReads {
       maxDepth?: number | null
       enters?: ((virtual: string, row: FileStat) => boolean) | null
       whole?: boolean
+      byName?: boolean
       signal?: AbortSignal | undefined
     } = {},
   ) {
     this.maxDepth = options.maxDepth ?? null
     this.enters = options.enters ?? null
     this.whole = options.whole ?? false
+    this.byName = options.byName ?? true
     this.signal = options.signal
     if (width !== undefined) this.stopped = mergeSignals(this.signal, this.stop.signal)
     for (const operand of options.operands ?? []) this.add(operand)
@@ -630,8 +642,16 @@ export class SiblingReads {
     const run = this.operands.length
     this.runs.set(virtual, run)
     this.operands.push(operand)
-    this.insert([{ place: { run, virtual }, remainingDepth: undefined }])
+    this.stands.set(virtual, [])
+    this.insert([{ place: this.place(run, virtual), remainingDepth: undefined }])
     return run
+  }
+
+  /** Where a directory stands in the order the walk opens them. */
+  private place(run: number, virtual: string): Place {
+    if (this.byName) return { run, virtual }
+    const inside = this.at.run === run ? this.at.stands : undefined
+    return { run, virtual, stands: this.stands.get(virtual) ?? inside ?? [] }
   }
 
   /** Move on to `path`, in this operand, or in the one it is or is in where the walk has left this one. */
@@ -652,7 +672,15 @@ export class SiblingReads {
       !within(virtual, operand.virtual)
     )
       run = this.add(path)
-    this.at = { run, virtual }
+    this.at = this.place(run, virtual)
+    if (!this.byName) {
+      for (let last = this.inside.at(-1); last !== undefined; last = this.inside.at(-1)) {
+        if (within(virtual, last)) break
+        this.inside.pop()
+        this.stands.delete(last)
+      }
+      this.inside.push(virtual)
+    }
     return this.at
   }
 
@@ -676,7 +704,7 @@ export class SiblingReads {
     const task = (caller === null ? read() : bindCaller(caller, read)).then(
       (answer): LevelOutcome => {
         this.running.delete(task)
-        if (answer !== null && !this.whole) this.meet(place, answer[0], remainingDepth)
+        if (answer !== null && !this.whole) this.meet(place, answer[0], answer[1], remainingDepth)
         // Ahead of the walk, which asks for more itself once it has charged a
         // listing it waits for.
         if (asyncContextIsolatesTasks && this.pending.has(keyOf(place))) this.fill(readTree)
@@ -695,6 +723,7 @@ export class SiblingReads {
   private meet(
     place: Place,
     rows: Map<string, FileStat>,
+    names: readonly string[] | undefined,
     remainingDepth: number | undefined,
   ): void {
     const operand = this.operands[place.run]
@@ -703,18 +732,20 @@ export class SiblingReads {
     const depth = base.slice(rstripSlash(operand.virtual).length).split('/').length - 1
     if (this.maxDepth !== null && depth >= this.maxDepth) return
     const left = remainingDepth === undefined ? undefined : Math.max(1, remainingDepth - 1)
-    const below = [...rows]
-      .filter(
-        ([name, row]) =>
-          row.type === FileType.DIRECTORY &&
-          (this.enters === null || this.enters(base + name, row)),
-      )
-      .map(([name]) => name)
-      .sort(compareCodePoints)
-      .reverse()
+    const above = this.stands.get(place.virtual)
+    if (!this.byName && above === undefined) return
+    const below: string[] = []
+    for (const [position, name] of [...(names ?? rows.keys())].entries()) {
+      const row = rows.get(name)
+      if (row?.type !== FileType.DIRECTORY) continue
+      if (this.enters !== null && !this.enters(base + name, row)) continue
+      if (!this.byName) this.stands.set(base + name, [...(above ?? []), position])
+      below.push(name)
+    }
+    if (this.byName) below.sort(compareCodePoints)
     this.insert(
-      below.map((name) => ({
-        place: { run: place.run, virtual: base + name },
+      below.reverse().map((name) => ({
+        place: this.place(place.run, base + name),
         remainingDepth: left ?? 1,
       })),
     )
@@ -757,6 +788,7 @@ export class SiblingReads {
       const { place, remainingDepth } = next
       if (comparePlaces(place, this.at) <= 0) {
         this.met.pop()
+        if (!this.inside.includes(place.virtual)) this.stands.delete(place.virtual)
         continue
       }
       const width = Math.floor(this.width(place.virtual))
@@ -785,7 +817,9 @@ export class SiblingReads {
   /** Let go of listings the walk went past; `close` waits for those still read. */
   private drop(passed: readonly string[]): void {
     for (const key of passed) {
-      void this.pending.get(key)?.answer.then(logFailure)
+      const read = this.pending.get(key)
+      void read?.answer.then(logFailure)
+      if (read !== undefined) this.stands.delete(read.place.virtual)
       this.pending.delete(key)
     }
   }
@@ -807,7 +841,12 @@ function keyOf(place: Place): string {
 }
 
 function comparePlaces(a: Place, b: Place): number {
-  return a.run - b.run || compareComponents(a.virtual, b.virtual)
+  if (a.run !== b.run) return a.run - b.run
+  if (a.stands === undefined || b.stands === undefined)
+    return compareComponents(a.virtual, b.virtual)
+  const differ = a.stands.findIndex((stand, level) => stand !== b.stands?.[level])
+  if (differ < 0) return a.stands.length - b.stands.length
+  return (a.stands[differ] ?? 0) - (b.stands[differ] ?? -1)
 }
 
 function within(virtual: string, root: string): boolean {

@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { lookup, type DropboxEntry } from './api.ts'
-import { soleCommandStarted } from '../../cache/index/scope.ts'
+import { commandKey } from '../../cache/index/scope.ts'
 import { enoent } from '../../errors/fs.ts'
-import type { PathSpec } from '../../types.ts'
+import type { FileStat, PathSpec } from '../../types.ts'
 import { rawPathOf } from '../../utils/key_prefix.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import type { DropboxAccessor } from '../../accessor/dropbox.ts'
@@ -43,38 +43,91 @@ export function spelledOtherwise(
   return typeof named === 'string' && named !== key.slice(key.lastIndexOf('/') + 1)
 }
 
+/** The folders the running command has found spelled exactly, null outside a command. */
+function provenFolders(accessor: DropboxAccessor): Set<string> | null {
+  const command = commandKey()
+  if (command === null) return null
+  let folders = accessor.proven.get(command)
+  if (folders === undefined) {
+    folders = new Set()
+    accessor.proven.set(command, folders)
+  }
+  return folders
+}
+
+/**
+ * Note the folders a listing of the running command named, which its reads
+ * below them need not ask about. Mirrors Python's `prove_folders`.
+ *
+ * @param folders their Dropbox paths, spelled as listed.
+ */
+export function proveFolders(accessor: DropboxAccessor, folders: Iterable<string>): void {
+  const proven = provenFolders(accessor)
+  if (proven === null) return
+  for (const folder of folders) proven.add(folder)
+}
+
+/** The metadata at one component, null when nothing is there. */
+async function named(
+  accessor: DropboxAccessor,
+  path: PathSpec,
+  at: string,
+): Promise<DropboxEntry | null> {
+  const entry = (await lookup(accessor.tokenManager, at)) ?? null
+  if (typeof entry?.name === 'string' && entry.name !== at.slice(at.lastIndexOf('/') + 1)) {
+    throw enoent(path.virtual)
+  }
+  return entry
+}
+
 /**
  * Validate existing components below the configured root, never accepting case
  * aliases. A folder the running command has found spelled exactly already is
- * not asked about again (`DropboxAccessor.proven`), so a walk's reads share the
- * folders above them instead of each asking for every one. Only such a folder
- * is remembered, and only for the command, which its start stamp names: a
- * streamed read runs as its output is pulled, after the command's own scope
- * has closed, and still carries the stamp. The final name is always asked,
- * since its entry is the answer. Mirrors Python's `check_path`.
+ * not asked about again (`DropboxAccessor.proven`), and calls that reach it
+ * together ask once, so a walk's reads share the folders above them instead of
+ * each asking for every one. Only a folder is remembered, and only for the
+ * command: a streamed read runs as its output is pulled, after the command's
+ * own scope has closed, and is still its own. The final name is asked, since
+ * its entry is the answer, unless the caller has its row. Mirrors Python's
+ * `check_path`.
+ *
+ * @param row what is at the path, as a listing or a stat named it.
  */
 export async function checkPath(
   accessor: DropboxAccessor,
   path: PathSpec,
+  row: FileStat | null = null,
 ): Promise<DropboxEntry | null> {
   const key = stripSlash(rawPathOf(path))
   const parts = key === '' ? [] : key.split('/')
-  const started = soleCommandStarted()
-  let proven = new Set<string>()
-  if (started !== null) {
-    if (accessor.proven?.started !== started) accessor.proven = { started, folders: proven }
-    proven = accessor.proven.folders
-  }
+  const last = parts.pop()
+  const proven = provenFolders(accessor)
   let at = accessor.rootPath
-  let entry: DropboxEntry | null = null
-  for (const [i, part] of parts.entries()) {
+  for (const part of parts) {
     at = `${at}/${part}`
-    const folder = i < parts.length - 1
-    if (folder && proven.has(at)) continue
-    entry = await lookup(accessor.tokenManager, at)
-    if (entry == null) return null
-    if (typeof entry.name === 'string' && entry.name !== part) throw enoent(path.virtual)
-    if (folder) proven.add(at)
+    const folder = at
+    if (proven?.has(folder) === true) continue
+    const ask = async (): Promise<boolean> => {
+      if (proven?.has(folder) === true) return true
+      if ((await named(accessor, path, folder)) === null) return false
+      proven?.add(folder)
+      return true
+    }
+    if (!(await (proven === null ? ask() : accessor.checks.withLock(folder, ask)))) return null
   }
+  if (last === undefined || row !== null) return null
+  at = `${at}/${last}`
+  const entry = await named(accessor, path, at)
+  if (entry?.['.tag'] === 'folder') proven?.add(at)
   return entry
+}
+
+/**
+ * Validate a folder about to be listed (`checkPath`), unless the running
+ * command has found it already. Mirrors Python's `check_folder`.
+ */
+export async function checkFolder(accessor: DropboxAccessor, path: PathSpec): Promise<void> {
+  if (provenFolders(accessor)?.has(dropboxPathOf(accessor, path)) !== true) {
+    await checkPath(accessor, path)
+  }
 }

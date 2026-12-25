@@ -17,8 +17,11 @@ from collections.abc import Iterable
 from typing import Any
 
 from mirage.accessor.base import SessionAccessor
-from mirage.accessor.responses import ListingBodies, ResponseCache
-from mirage.cache.index.constants import LISTING_TRUST_WINDOW
+from mirage.accessor.responses import (
+    CommandAnswers,
+    ListingBodies,
+    ResponseCache,
+)
 from mirage.core.slack.config import SlackConfig
 from mirage.core.time_range import TimeRange
 
@@ -31,6 +34,7 @@ class SlackAccessor(SessionAccessor):
         self.config = config
         self.time_range = time_range
         self.bodies = ListingBodies()
+        self.answers = CommandAnswers()
         # The words of the workspace's names and the channels search
         # covers while a search fetches them, so the patterns of one grep
         # share one users.list and one channel listing.
@@ -38,12 +42,6 @@ class SlackAccessor(SessionAccessor):
             asyncio.Future[tuple[frozenset[str], frozenset[str] | None] | None]
             | None
         ) = None
-        # The thread a command's stat read for its size, kept for the read
-        # of it that follows in the same command, and which thread that is.
-        self.sized_thread: ResponseCache[tuple[int, str, str], bytes] = (
-            ResponseCache(ttl=LISTING_TRUST_WINDOW)
-        )
-        self.sized_thread_key: tuple[int, str, str] | None = None
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.sized_thread, self.bodies)
+        return (self.bodies, self.answers)

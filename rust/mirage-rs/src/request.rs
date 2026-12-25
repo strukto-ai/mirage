@@ -593,6 +593,9 @@ pub(crate) struct Reply {
     /// The condition that failure names (`ENOENT`, `EISDIR`, ...), when
     /// the host's vocabulary names one.
     pub(crate) errno: Option<String>,
+    /// Whether that failure is the store's own, which hands over nothing of
+    /// an input it fails on, rather than one of the file.
+    pub(crate) store: bool,
     /// A failed operand's diagnostic as the host words it, whole.
     pub(crate) line: Option<String>,
     /// The file a flush of every file failed on.

@@ -47,6 +47,7 @@ from mirage.types import FileStat, FileType, Limit, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.mount.spec import Mount
+from tests.fixtures.vfs_io import BatchedRAM
 
 
 async def _file(
@@ -840,6 +841,26 @@ async def test_a_search_across_mounts_stats_its_operands_together():
             b"grep: /b/nope: No such file or directory\n",
         )
         assert counts[1] == 2
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("linked", [False, True])
+async def test_rg_above_a_mount_reads_it_together_beside_a_link(linked):
+    # rg passes over a link, so one under the operand changes nothing.
+    store = BatchedRAM()
+    ws = Workspace({"/w": RAMVFS(), "/w/db": store}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("mkdir /w/docs")
+        if linked:
+            await ws.shell("ln -s /w/db /w/docs/link")
+        result = await ws.shell("rg -l [abc] /w")
+        assert (result.exit_code, result.stdout) == (
+            0,
+            b"/w/db/a\n/w/db/b\n/w/db/secret/c\n",
+        )
+        assert store.batches and not store.reads
     finally:
         await ws.close()
 

@@ -140,7 +140,7 @@ async def test_a_file_created_after_the_listing_is_found(line, after, dropbox):
             "",
             "cat /dbx/f* /dbx/missing",
             1,
-            ["list_folder", "get_metadata", "download"],
+            ["list_folder", "download"],
         ),
         ("ls /dbx", "cat /dbx/missing", 1, ["get_metadata"]),
         (
@@ -195,7 +195,6 @@ async def test_glob_append_preserves_existing_target_and_sibling(dropbox):
     assert _routes(await dropbox.run.requests()) == [
         "list_folder",
         "list_folder",
-        "get_metadata",
         "download",
         "get_metadata",
         "upload",

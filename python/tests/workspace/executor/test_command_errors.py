@@ -63,7 +63,7 @@ async def test_lazy_errors_remain_on_the_producer(error, tail, expected):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["find", "du", "ls -R"])
 async def test_nested_mount_failure_keeps_the_line(name, caplog):
-    caplog.set_level(logging.DEBUG, logger="mirage.workspace")
+    caplog.set_level(logging.DEBUG, logger="mirage")
     error = RuntimeError("remote failure")
 
     async def failing_readdir(accessor, path, **kwargs):
@@ -92,10 +92,15 @@ async def test_nested_mount_failure_keeps_the_line(name, caplog):
             for record in caplog.records
         )
         result = await ws.shell(f"{name} /")
-        assert result.stderr == f"{name.split()[0]}: remote failure\n".encode()
+        said = (
+            "ls: cannot open directory '/bad'"
+            if name == "ls -R"
+            else name.split()[0]
+        )
+        assert result.stderr == f"{said}: remote failure\n".encode()
         assert result.exit_code == 1
-        # A mount's own find or du fails alone; the other mounts answer.
-        assert (b"/good" in result.stdout) == (name != "ls -R")
+        # The mount fails alone; the other mounts answer.
+        assert b"/good" in result.stdout
     finally:
         await ws.close()
 

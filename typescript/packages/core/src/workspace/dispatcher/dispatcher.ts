@@ -962,6 +962,11 @@ interface Call {
   /** A size check may use this command's live fingerprinted stat under the same writer hold. */
   reuseProbe?: boolean
   /**
+   * A size check may take the size from a listing this command fetched itself,
+   * as a `fresh` mount does.
+   */
+  reuseListing?: boolean
+  /**
    * The path before a link at its final name was followed, the one a
    * listing's names are spelled under; null when nothing was followed.
    */
@@ -1492,6 +1497,7 @@ export class Dispatcher {
       warm,
       fresh,
       reuse_probe: reuseProbe,
+      reuse_listing: reuseListing,
       ...own
     } = (kwargs ?? {}) as {
       stream?: unknown
@@ -1501,10 +1507,15 @@ export class Dispatcher {
       warm?: unknown
       fresh?: unknown
       reuse_probe?: unknown
+      reuse_listing?: unknown
     }
     if (name === 'read' && (stream !== undefined || direct !== undefined || warm !== undefined))
       kwargs = own
-    if (name === 'stat' && (fresh !== undefined || reuseProbe !== undefined)) kwargs = own
+    if (
+      name === 'stat' &&
+      (fresh !== undefined || reuseProbe !== undefined || reuseListing !== undefined)
+    )
+      kwargs = own
     if (name === 'read_many') {
       const { paths, first_lines, last_lines } = (kwargs ?? {}) as {
         paths?: PathSpec[]
@@ -1610,6 +1621,7 @@ export class Dispatcher {
     call.warm = isWarm
     call.fresh = name === 'stat' && fresh === true
     call.reuseProbe = call.fresh && reuseProbe === true
+    call.reuseListing = call.fresh && reuseListing === true
     call.seat = name === 'write' ? seat : null
     await this.refuseRename(call)
     if (report) report.path = call.path.virtual
@@ -2068,8 +2080,6 @@ export class Dispatcher {
     // A versioned driver may be changed outside workspace operations.
     const version = explicit ? mount.vfs.listingStatVersion() : null
     const changes = this.namespace.registry.changes
-    let count = changes.count
-    let links = this.namespace.symlinkTargets()
     const searcher = (call.caller ?? currentCaller()).session
     const covering = (): boolean =>
       prune &&
@@ -2087,34 +2097,41 @@ export class Dispatcher {
 
     const collector = call.kwargs?.search_budget
     if (collector instanceof BatchCollector && !covering()) collector.pageFiles = null
-    const answer: SearchAnswer = {
-      call,
-      mount,
-      explicit,
-      scope,
-      prefix,
-      version,
-      links,
-      count,
-      searcher,
-      covering,
-      policyGeneration,
-      letGo: () => {
-        if (collector instanceof BatchCollector) collector.letGo()
-      },
-    }
-    let result = await collect()
-    if (result !== null && !Array.isArray(result)) {
-      // A paged answer is a snapshot, which no write makes stale.
+    const ask = async (): Promise<
+      [SearchAnswer, (FileEntry | MissingPathError)[] | SearchCursor | null]
+    > => {
+      const answer: SearchAnswer = {
+        call,
+        mount,
+        explicit,
+        scope,
+        prefix,
+        version,
+        links: this.namespace.symlinkTargets(),
+        count: changes.count,
+        searcher,
+        covering,
+        policyGeneration,
+        letGo: () => {
+          if (collector instanceof BatchCollector) collector.letGo()
+        },
+      }
+      const result = await collect()
+      if (result === null || Array.isArray(result))
+        return [answer, result as (FileEntry | MissingPathError)[] | null]
       const pages = (result as AsyncIterable<SearchPage>)[Symbol.asyncIterator]()
       const cursor = new SearchCursor(pages, (rows, after) => this.heldBatch(answer, rows, after))
       await cursor.turn()
-      return cursor
+      return [answer, cursor]
     }
+    let [answer, result] = await ask()
+    // A change below the scope leaves a paged answer, a snapshot, what it was.
+    // One at the scope or above it, a cache drop, leaves nothing the answer
+    // holds fit to read.
     if (
       result !== null &&
       !explicit &&
-      changes.reachedSince(count, [scope]) &&
+      changes.reachedSince(answer.count, [scope], result instanceof SearchCursor) &&
       this.policies.generation === policyGeneration &&
       sessionVisibility(this.access) === call.vis &&
       !mount.retiring &&
@@ -2122,20 +2139,17 @@ export class Dispatcher {
       !(await this.policies.wantsFor('preVfs', this.sessionId())) &&
       !(await this.policies.wantsFor('postVfs', this.sessionId()))
     ) {
-      // A change under the scope landed while the mount searched (a write,
-      // a cache drop), so the answer cannot prune the walk. Ask once more,
-      // which costs one search where the walk reads every file, as long as
-      // the search is still admitted as it was (no policy, hide or mount
-      // changed since) and no file policy applies to the session now, which
-      // a fresh search would have to answer to.
-      count = changes.count
-      links = this.namespace.symlinkTargets()
-      result = await collect()
+      // The change landed while the mount searched, so the answer cannot stand
+      // in for the walk. Ask once more, which costs one search where the walk
+      // reads every file, as long as the search is still admitted as it was (no
+      // policy, hide or mount changed since) and no file policy applies to the
+      // session now, which a fresh search would have to answer to.
+      if (result instanceof SearchCursor) await result.close()
+      ;[answer, result] = await ask()
     }
-    answer.count = count
-    answer.links = links
-    if (result === null || this.namespace.tryMountFor(scope) !== mount) return null
-    return this.heldBatch(answer, result as (FileEntry | MissingPathError)[])
+    if (result === null || result instanceof SearchCursor) return result
+    if (this.namespace.tryMountFor(scope) !== mount) return null
+    return this.heldBatch(answer, result)
   }
 
   /**
@@ -2569,6 +2583,15 @@ export class Dispatcher {
       name === 'read' || name === 'stat'
         ? ([changes.count, this.policies.generation, this.namespace.symlinkTargets()] as const)
         : null
+    if (
+      call.reuseListing === true &&
+      mount.cacheManager?.listedThisCommand(parent(call.path.virtual)) === true
+    ) {
+      call.fresh = false
+    }
+    // A read past the file cache, a poll and a stat that checks a listing want
+    // what the service holds now, past what its client keeps too.
+    const live = call.direct || name === 'follow' || (call.fresh && call.reuseProbe !== true)
     let ran: Awaited<ReturnType<typeof this.callBackend>>
     try {
       const [answer, records] = await commandRecords(async (mine) => {
@@ -2576,7 +2599,7 @@ export class Dispatcher {
           call.fresh
             ? this.freshCall(call, mount, vfs, scope, mode)
             : this.callBackend(call, mount, vfs, scope, mode)
-        const result = call.direct
+        const result = live
           ? await bindCaller(
               {
                 ...currentCaller(),

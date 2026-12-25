@@ -13,17 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Accessor } from './base.ts'
-import { ResponseCache } from './responses.ts'
-import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
+import type { ResponseCache } from './responses.ts'
 import { TimeRange } from '../core/time_range.ts'
 import { NodeDiscordTransport, type DiscordTransport } from '../core/discord/client.ts'
-import type { DiscordMessage } from '../core/discord/types.ts'
 import type { DiscordConfig } from '../core/discord/config.ts'
 
 export class DiscordAccessor extends Accessor {
   readonly timeRange: TimeRange
   readonly timeout: number | undefined
-  readonly listedDay = new ResponseCache<string, DiscordMessage[]>(LISTING_TRUST_WINDOW)
   constructor(
     public readonly transport: DiscordTransport,
     config: { startTime?: string | null; endTime?: string | null; timeout?: number } = {},
@@ -34,7 +31,7 @@ export class DiscordAccessor extends Accessor {
   }
 
   override caches(): readonly ResponseCache<unknown, unknown>[] {
-    return [this.listedDay]
+    return this.transport.answers === undefined ? [] : [this.transport.answers]
   }
 }
 

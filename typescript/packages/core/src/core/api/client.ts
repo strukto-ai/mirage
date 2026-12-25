@@ -295,6 +295,16 @@ export type ReadMode =
   | 'response'
 
 /**
+ * Asks a service a question that changes nothing: what the answer depends on,
+ * and what sends the request and reads its answer decoded or as text
+ * (`CommandAnswers.ask`).
+ */
+export type AskFn = (
+  question: unknown,
+  send: (read: 'json' | 'text') => Promise<unknown>,
+) => Promise<unknown>
+
+/**
  * `base` and `path` joined by one slash, with each defined `query` entry
  * URI-encoded onto the end; an undefined value is left out.
  */

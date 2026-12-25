@@ -128,6 +128,10 @@ export class CacheManager {
     // `excludedPrefixes`, so a RAM store can check ownership itself.
     private readonly ownsByPrefix = false,
     private readonly listingBodies = false,
+    // Drops what a change made untrue of the answers the mount's client keeps,
+    // with every drop of the mount's own caches: the path that changed, below
+    // the mount, null for a change that names none; undefined drops nothing.
+    private readonly forget?: (path: string | null, kind: FileChangeKind) => void,
   ) {
     this.fileCache = fileCache
     this.index = index
@@ -181,12 +185,16 @@ export class CacheManager {
    * Retire every in-flight read and every remembered probe answer.
    *
    * The one step every cache drop takes: a read that began before it must not
-   * stamp the cache after it, and a probe answer from before it must not be
-   * served after it.
+   * stamp the cache after it, and an answer from before it, a probe's or one
+   * the client keeps, must not be served after it.
+   *
+   * @param key the path that changed; null when the drop names none.
+   * @param kind how it changed.
    */
-  retire(): void {
+  retire(key: string | null = null, kind: FileChangeKind = FileChangeKind.UNKNOWN): void {
     this.readGeneration += 1
     this.probed.clear()
+    this.forget?.(key === null ? null : mountKey(key, this.prefix), kind)
   }
 
   // A re-list found children gone: the backend changed under the command, so
@@ -988,7 +996,7 @@ export class CacheManager {
     leaf: boolean,
     probed: FileStat | null,
   ): Promise<void> {
-    this.retire()
+    this.retire(key, kind)
     const started = commandStarted()
     if (probed !== null && started !== null) {
       this.probed.set(key, [started, this.readGeneration, probed])

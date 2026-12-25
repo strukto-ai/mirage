@@ -484,7 +484,7 @@ it('tail reads an empty file without rechecking its seek size', async () => {
   const result = await ws.shell('tail -c 2 /m/f')
   expect([result.exitCode, DEC.decode(result.stdout)]).toEqual([0, ''])
   expect(vfs.windows).toEqual([[0, null, undefined]])
-  expect(vfs.probes).toBe(2)
+  expect(vfs.probes).toBe(1)
 })
 
 it('tail rechecks when a directory also reads as empty', async () => {

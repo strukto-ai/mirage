@@ -22,7 +22,7 @@ import { rstripSlash } from '../../utils/slash.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import { asObject, pickString } from '../../utils/records.ts'
 import { callerSignal } from '../../context/session_context.ts'
-import { apiRequest, stallTimeout } from '../api/client.ts'
+import { apiRequest, bodyChunks, stallTimeout } from '../api/client.ts'
 import { DEFAULT_TIMEOUT } from '../api/constants.ts'
 import { TokenManager as OAuthTokenManager } from '../api/oauth.ts'
 import { BOX_API_BASE, BOX_TOKEN_URL, BOX_UPLOAD_BASE, TOKEN_BUFFER_SECONDS } from './constants.ts'
@@ -269,12 +269,7 @@ export async function* boxGetStream(
     throw new BoxApiError(`Box GET ${url} → ${String(r.status)} ${text}`, r.status)
   }
   if (r.body === null) return
-  const reader = r.body.getReader()
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    yield value
-  }
+  yield* bodyChunks(r.body, undefined, false)
 }
 
 export async function boxPostJson(

@@ -16,7 +16,8 @@ import { eacces, enoent } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import { mimeTypeFor } from '../../utils/filetype.ts'
 import { pickString } from '../../utils/records.ts'
-import { NO_RETRY, apiRequest, type RetryPolicy } from '../api/client.ts'
+import { CommandAnswers } from '../../accessor/responses.ts'
+import { NO_RETRY, apiRequest, type ReadMode, type RetryPolicy } from '../api/client.ts'
 import { DISCORD_API, GONE_STATUS, MAX_RETRIES, REFUSED_STATUSES } from './constants.ts'
 import { ApiError, errorBody } from '../api/errors.ts'
 
@@ -89,9 +90,12 @@ export interface DiscordTransport {
     body: Record<string, unknown>,
     files: readonly DiscordFile[],
   ): Promise<unknown>
+  /** What the running command has already asked, for a mount's client. */
+  readonly answers?: CommandAnswers
 }
 
 export abstract class HttpDiscordTransport implements DiscordTransport {
+  readonly answers = new CommandAnswers()
   // Read on each call, so a client built before the host wraps fetch still
   // sends through the wrapper that judges its network rule and policies.
   protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
@@ -111,16 +115,19 @@ export abstract class HttpDiscordTransport implements DiscordTransport {
     const headers: Record<string, string> = { ...auth }
     const json = method === 'POST' || method === 'PATCH' ? (body ?? {}) : undefined
     if (json !== undefined) headers['content-type'] = 'application/json'
-    return apiRequest(method, base + endpoint, {
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-      headers,
-      ...(params !== undefined ? { params } : {}),
-      ...(json === undefined ? {} : { json }),
-      read: method === 'PUT' || method === 'DELETE' ? 'none' : 'json',
-      retry: method === 'GET' ? RATE_LIMIT_RETRY : NO_RETRY,
-      errorOf: (response, text) => discordError(endpoint, response, text),
-    })
+    const send = (read: ReadMode) =>
+      apiRequest(method, base + endpoint, {
+        fetchFn: this.fetch,
+        timeout: this.timeout,
+        headers,
+        ...(params !== undefined ? { params } : {}),
+        ...(json === undefined ? {} : { json }),
+        read,
+        retry: method === 'GET' ? RATE_LIMIT_RETRY : NO_RETRY,
+        errorOf: (response, text) => discordError(endpoint, response, text),
+      })
+    if (method === 'GET') return this.answers.ask([endpoint, params], send)
+    return send(method === 'PUT' || method === 'DELETE' ? 'none' : 'json')
   }
 
   /**

@@ -237,7 +237,7 @@ class CommandFiles:
     ]
     read_many: Callable[..., Awaitable[None]]
     read_operands: Callable[..., None]
-    reads_every: Callable[[Callable[[str], bool] | None], None]
+    reads_every: Callable[..., None]
     reads_files: Callable[[Iterable[PathSpec]], None]
     reads_next: Callable[[PathSpec, FileStat | None], None]
     searched: Callable[[], bool]
@@ -483,6 +483,7 @@ class ReadAhead:
         self.every = False
         self.every_operand = False
         self.reads: Callable[[str], bool] | None = None
+        self.left: Callable[[str], int | None] | None = None
         self.unheld: weakref.WeakSet[asyncio.Future[ReadBatch]] = (
             weakref.WeakSet()
         )
@@ -490,7 +491,11 @@ class ReadAhead:
         self.walked: _Run | None = None
         self.noted(list(paths))
 
-    def reads_every(self, reads: Callable[[str], bool] | None = None) -> None:
+    def reads_every(
+        self,
+        reads: Callable[[str], bool] | None = None,
+        left: Callable[[str], int | None] | None = None,
+    ) -> None:
         """Say the command reads every file its walk lists (a search no
         hint narrows), so a walk reads ahead from its first file, that file
         among them, rather than once it has read two in a row; or, given
@@ -500,9 +505,13 @@ class ReadAhead:
         Args:
             reads (Callable[[str], bool] | None): whether the walk reads a
                 listed file, by virtual path; None for every one.
+            left (Callable[[str], int | None] | None): how many more files
+                the walk may read once it has read this one, None for no
+                bound.
         """
         self.every = True
         self.reads = reads
+        self.left = left
         self.width = max(self.width, self.warm_width)
 
     def reads_tree(
@@ -826,8 +835,16 @@ class ReadAhead:
                     name not in self.specs and (wanted is None or wanted(name))
                 )
             )
+            most = width
+            left = (
+                None if told or self.left is None else self.left(path.virtual)
+            )
+            if left is not None:
+                # What is on its way counts, and the file being read does not.
+                due = sum(cast(int, run.at(n)) > at for n in run.warming)
+                most = min(width, max(0, left - due) + (start == at))
             window, scanned = _fetch_window(
-                run, start, width, self._end(run), reads
+                run, start, most, self._end(run), reads
             )
             found = {
                 n: row
@@ -1392,7 +1409,8 @@ def file_size(
     size the stat does not know, a file on a store that keeps permission
     bits). A directory fails with EISDIR as ``dir_aware_stat`` has it.
 
-    A listing may be stale. Check its size against a fresh backend stat.
+    A listing may be stale. Check its size against a fresh backend stat,
+    unless this command fetched the listing itself.
     A version-bound seek can use this command's live probe instead, since
     the range read checks its fingerprint. A batch stat from the
     backend (``batch_stat``) already supplies that check. If the size
@@ -1434,7 +1452,11 @@ def file_size(
             if ctx.vfs is None:
                 return size
             now, _ = await ctx.vfs.dispatch(
-                "stat", path, fresh=True, reuse_probe=seeking
+                "stat",
+                path,
+                fresh=True,
+                reuse_probe=seeking,
+                reuse_listing=True,
             )
             if seeking and size == 0:
                 return None
@@ -1979,11 +2001,12 @@ def command_files(
         prune: bool,
         kept: bool = True,
         page_files: int | None = None,
+        ends_at: Callable[[PathSpec], bool] | None = None,
     ) -> FileBatch | SearchCursor | None:
         # An answer the command drops (an ask whether the mount refuses)
         # holds nothing of the allowance its kept answers share.
         held = search_rows if kept else SearchRowsHeld()
-        collector = BatchCollector(page_files, held)
+        collector = BatchCollector(page_files, held, ends_at)
         try:
             batch = cast(
                 FileBatch | SearchCursor | None,

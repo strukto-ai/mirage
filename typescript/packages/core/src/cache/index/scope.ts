@@ -12,19 +12,26 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { currentCaller, liveCallers, bindCaller } from '../../context/session_context.ts'
+import {
+  bindCaller,
+  type CommandKey,
+  currentCaller,
+  liveCallers,
+} from '../../context/session_context.ts'
 
 let sequence = 0
 
-export interface CommandKey {
-  readonly started: number
-}
-
-const active = new Map<number, CommandKey>()
-
+/**
+ * The running command's identity, null outside any command and where the
+ * fallback storage holds more than one, since it cannot tell which one asks. A
+ * stream pulled after its command returned still runs as that command, so what
+ * is kept under the key lasts until the output is drained.
+ */
 export function commandKey(): CommandKey | null {
-  const started = soleCommandStarted()
-  return started === null ? null : (active.get(started) ?? null)
+  const keys = new Set(
+    liveCallers().flatMap((caller) => (caller.commandKey === null ? [] : [caller.commandKey])),
+  )
+  return keys.size === 1 ? (keys.values().next().value ?? null) : null
 }
 
 /**
@@ -78,10 +85,5 @@ export function soleCommandStarted(): number | null {
  */
 export async function commandScope<T>(fn: () => Promise<T>): Promise<T> {
   const started = tick()
-  active.set(started, { started })
-  try {
-    return await bindCaller({ ...currentCaller(), started }, fn)
-  } finally {
-    active.delete(started)
-  }
+  return bindCaller({ ...currentCaller(), started, commandKey: { started } }, fn)
 }

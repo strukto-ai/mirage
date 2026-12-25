@@ -13,13 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import posixpath
+from collections.abc import Iterable
 from typing import Any
 
 from mirage.accessor.dropbox import DropboxAccessor
-from mirage.cache.index.scope import sole_command_started
+from mirage.cache.index.scope import command_key
 from mirage.core.dropbox.api import lookup
 from mirage.errors.fs import enoent
-from mirage.types import PathSpec
+from mirage.types import FileStat, PathSpec
 from mirage.utils.key_prefix import raw_path_of
 
 
@@ -53,44 +54,102 @@ def spelled_otherwise(path: PathSpec, entry: dict[str, Any] | None) -> bool:
     )
 
 
+def _proven_folders(accessor: DropboxAccessor) -> set[str] | None:
+    """The folders the running command has found spelled exactly, None
+    outside a command.
+
+    Args:
+        accessor (DropboxAccessor): the mount's backend.
+    """
+    command = command_key()
+    if command is None:
+        return None
+    return accessor.proven.setdefault(command, set())
+
+
+def prove_folders(accessor: DropboxAccessor, folders: Iterable[str]) -> None:
+    """Note the folders a listing of the running command named, which its
+    reads below them need not ask about.
+
+    Args:
+        accessor (DropboxAccessor): the mount's backend.
+        folders (Iterable[str]): their Dropbox paths, spelled as listed.
+    """
+    proven = _proven_folders(accessor)
+    if proven is not None:
+        proven.update(folders)
+
+
+async def _named(
+    accessor: DropboxAccessor, path: PathSpec, at: str
+) -> dict[str, Any] | None:
+    """The metadata at one component, None when nothing is there.
+
+    Args:
+        accessor (DropboxAccessor): the mount's backend.
+        path (PathSpec): operand whose virtual spelling a refusal names.
+        at (str): the component's Dropbox path.
+    """
+    entry = await lookup(accessor.token_manager, at)
+    named = None if entry is None else entry.get("name")
+    if isinstance(named, str) and named != posixpath.basename(at):
+        raise enoent(path)
+    return entry
+
+
 async def check_path(
-    accessor: DropboxAccessor, path: PathSpec
+    accessor: DropboxAccessor, path: PathSpec, row: FileStat | None = None
 ) -> dict[str, Any] | None:
     """Validate each existing component without accepting service case aliases.
 
     A folder the running command has found spelled exactly already is not
-    asked about again (``DropboxAccessor.proven``), so a walk's reads share
-    the folders above them instead of each asking for every one. Only such
-    a folder is remembered, and only for the command, which its start stamp
-    names: a streamed read runs as its output is pulled, after the
-    command's own scope has closed, and still carries the stamp. The final
-    name is always asked, since its entry is the answer.
+    asked about again (``DropboxAccessor.proven``), and calls that reach
+    it together ask once, so a walk's reads share the folders above them
+    instead of each asking for every one. Only a folder is remembered,
+    and only for the command: a streamed read runs as its output is
+    pulled, after the command's own scope has closed, and is still its
+    own. The final name is asked, since its entry is the answer, unless
+    the caller has its row.
 
     Args:
         accessor (DropboxAccessor): backend and configured root.
         path (PathSpec): operand whose virtual spelling a refusal names.
+        row (FileStat | None): what is at the path, as a listing or a
+            stat named it.
     """
     key = raw_path_of(path).strip("/")
     parts = key.split("/") if key else []
-    started = sole_command_started()
-    proven: set[str] = set()
-    if started is not None:
-        if accessor.proven is None or accessor.proven[0] != started:
-            accessor.proven = (started, proven)
-        proven = accessor.proven[1]
+    proven = _proven_folders(accessor)
     at = accessor.root_path
-    entry = None
-    for i, part in enumerate(parts):
+    for part in parts[:-1]:
         at = f"{at}/{part}"
-        folder = i < len(parts) - 1
-        if folder and at in proven:
-            continue
-        entry = await lookup(accessor.token_manager, at)
-        if entry is None:
-            return None
-        named = entry.get("name")
-        if isinstance(named, str) and named != part:
-            raise enoent(path)
-        if folder:
+        if proven is None:
+            if await _named(accessor, path, at) is None:
+                return None
+        elif at not in proven:
+            async with accessor.checks.with_lock(at):
+                if at not in proven:
+                    if await _named(accessor, path, at) is None:
+                        return None
+                    proven.add(at)
+    if not parts or row is not None:
+        return None
+    at = f"{at}/{parts[-1]}"
+    entry = await _named(accessor, path, at)
+    if proven is not None and entry is not None:
+        if entry.get(".tag") == "folder":
             proven.add(at)
     return entry
+
+
+async def check_folder(accessor: DropboxAccessor, path: PathSpec) -> None:
+    """Validate a folder about to be listed (``check_path``), unless the
+    running command has found it already.
+
+    Args:
+        accessor (DropboxAccessor): backend and configured root.
+        path (PathSpec): the folder, whose spelling a refusal names.
+    """
+    proven = _proven_folders(accessor)
+    if proven is None or dropbox_path_of(accessor, path) not in proven:
+        await check_path(accessor, path)

@@ -431,6 +431,7 @@ export class MountRegistry {
   }
 
   private attachManager(m: MountEntry): void {
+    const kept = m.accessor.caches?.() ?? []
     m.cacheManager = new CacheManager(
       this.cacheStore,
       m.indexStore,
@@ -454,7 +455,12 @@ export class MountRegistry {
       () => this.excludedPrefixes(m),
       keepsVersions(m.write),
       true,
-      m.accessor.caches?.().some((cache) => cache instanceof ListingBodies) ?? false,
+      kept.some((cache) => cache instanceof ListingBodies),
+      kept.length === 0
+        ? undefined
+        : (path, kind) => {
+            for (const cache of kept) cache.changed(path, kind)
+          },
     )
   }
 

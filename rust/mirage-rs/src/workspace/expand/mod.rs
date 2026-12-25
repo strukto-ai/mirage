@@ -293,45 +293,67 @@ impl<H: Host> Expander<'_, H> {
     }
 
     /// An assignment's value: no field splitting, and a tilde prefix at
-    /// its start and after each unquoted `:` (`PATH=/a:~/b`).
+    /// its start and after each unquoted `:` (`PATH=/a:~/b`). Only typed
+    /// text is looked through for one: an expansion's value, which can be
+    /// megabytes long, is moved or copied whole.
     pub async fn assignment(&mut self, node: usize) -> Result<Vec<u8>, Fault> {
-        let chunks = self.chunks(node, false).await?;
-        let mut bytes: Vec<(u8, bool)> = Vec::new();
-        for chunk in &chunks {
-            match chunk {
-                Chunk::Piece(piece) => {
-                    let literal = !piece.quoted && !piece.split;
-                    bytes.extend(piece.text.iter().map(|&b| (b, literal)));
-                }
-                Chunk::Break(joiner) => bytes.extend(joiner.iter().map(|&b| (b, false))),
-            }
-        }
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut i = 0;
+        let mut parts = self
+            .chunks(node, false)
+            .await?
+            .into_iter()
+            .map(|chunk| match chunk {
+                Chunk::Piece(piece) => (piece.text, !piece.quoted && !piece.split),
+                Chunk::Break(joiner) => (joiner, false),
+            })
+            .filter(|(text, _)| !text.is_empty())
+            .peekable();
+        let mut out = Vec::new();
         let mut start = true;
-        while i < bytes.len() {
-            let (byte, literal) = bytes[i];
-            if start && literal && byte == b'~' {
-                let end = (i + 1..bytes.len())
-                    .find(|&j| !bytes[j].1 || bytes[j].0 == b'/' || bytes[j].0 == b':')
-                    .unwrap_or(bytes.len());
-                let boundary =
-                    end == bytes.len() || (bytes[end].1 && matches!(bytes[end].0, b'/' | b':'));
-                let prefix: Vec<u8> = bytes[i..end].iter().map(|(b, _)| *b).collect();
-                if boundary {
-                    if let Some(named) = self.tilde_prefix(&prefix) {
-                        out.extend(named);
-                        i = end;
-                        start = false;
-                        continue;
-                    }
+        while let Some((mut text, literal)) = parts.next() {
+            if literal {
+                while let Some((more, _)) = parts.next_if(|(_, literal)| *literal) {
+                    text.extend(more);
+                }
+                start = self.tildes(&text, start, parts.peek().is_none(), &mut out);
+            } else {
+                start = false;
+                if out.is_empty() {
+                    out = text;
+                } else {
+                    out.extend(text);
                 }
             }
-            start = literal && byte == b':';
-            out.push(byte);
-            i += 1;
         }
         Ok(out)
+    }
+
+    /// Add a stretch of an assignment's typed text to `out`, each tilde
+    /// prefix in it expanded: one stands at the value's `start` or after a
+    /// `:`, and runs to a `/`, a `:` or the value's end, which is this
+    /// text's when it is the `last`. Whether the next text follows a `:`.
+    fn tildes(&mut self, text: &[u8], mut start: bool, last: bool, out: &mut Vec<u8>) -> bool {
+        let mut i = 0;
+        while i < text.len() {
+            if start && text[i] == b'~' {
+                let end = text[i + 1..]
+                    .iter()
+                    .position(|b| matches!(b, b'/' | b':'))
+                    .map(|at| i + 1 + at);
+                if let (true, Some(named)) = (
+                    end.is_some() || last,
+                    self.tilde_prefix(&text[i..end.unwrap_or(text.len())]),
+                ) {
+                    out.extend(named);
+                    i = end.unwrap_or(text.len());
+                    start = false;
+                    continue;
+                }
+            }
+            start = text[i] == b':';
+            out.push(text[i]);
+            i += 1;
+        }
+        start
     }
 
     /// A brace word's words: its literal tokens form the template, every

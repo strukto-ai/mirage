@@ -28,7 +28,7 @@ Three layers set them:
 | --- | --- | --- | --- |
 | A loop that never ends | [`command_limits` `@line` `timeout_seconds`](#line-time) | 600 seconds | exit 124, `line: timed out after 600s` |
 | A fork bomb, `b() { b \| b; }; b` | `processes.max` | 128 per session | exit 254, `bash: fork: Resource temporarily unavailable` |
-| A variable that keeps doubling, `x=$x$x` | `max_env` | `2MB` per session | exit 2, `bash: xmalloc: cannot allocate N bytes (past max_env of N bytes, a mirage workspace setting)` |
+| A variable that keeps doubling, `x=$x$x`, or takes a huge output, `x=$(cat big.log)` | `max_env` | `2MB` per session | exit 2, `bash: xmalloc: cannot allocate N bytes (past max_env of N bytes, a mirage workspace setting)` |
 | A file or a command's output held in memory | [`max_memory`](#memory) | `96MB` per workspace | an error such as `grep: memory exhausted`; a write to a RAM file fails with `Disk quota exceeded` |
 | One API reply read whole | `max_body_bytes` | `64MB` | the call fails |
 | A command printing a huge result | [`command_limits`](#command-output) `max_lines` | 2,000 lines for `cat`, `grep`, `rg`, `head` and `tail` | the output is cut, with a notice on stderr; the exit code is kept |
@@ -44,6 +44,7 @@ What each limit counts:
 
 - **`max_env`:** bytes in a session's variables, functions, aliases and
   positional parameters, plus 1 per array element and parameter.
+  - `x=$(...)` stops its command once the output is past the limit.
   - A session that would start over it, from `env`, a profile or a
     snapshot, is refused.
 - **`processes.max`:** pipeline stages, subshells and background jobs

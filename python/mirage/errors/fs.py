@@ -32,6 +32,7 @@ from mirage.errors.types import (
     QuotaExceededError,
     ReadOnlyError,
     StaleWriteError,
+    StoreError,
     WalkDeclinedError,
 )
 from mirage.types import PathSpec
@@ -494,13 +495,15 @@ def with_inner(raw: str, inner: str) -> str:
 def fs_strerror(exc: BaseException) -> str | None:
     """The phrase a command line ends with for a failed operand.
 
-    None for anything but an OSError naming a condition in
-    ``OPERAND_CONDITIONS``: the line then carries the exception's own
-    words. Mirrors TS ``fsStrerror``.
+    A ``StoreError``'s is the store's words. None for anything else but an
+    OSError naming a condition in ``OPERAND_CONDITIONS``: the line then
+    carries the exception's own words. Mirrors TS ``fsStrerror``.
 
     Args:
         exc (BaseException): the failure.
     """
+    if isinstance(exc, StoreError):
+        return exc.strerror
     if not isinstance(exc, OSError):
         return None
     condition = classify(exc)

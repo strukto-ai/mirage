@@ -1156,4 +1156,5 @@ DRIVER: ObjectStoreDriver[S3Accessor, S3Conn] = ObjectStoreDriver(
     move_file_if=_move_file_if,
     move_prefix_if=_move_prefix_if,
     delete_prefix_if=_delete_prefix_if,
+    found=lambda accessor: accessor.found,
 )
