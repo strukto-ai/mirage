@@ -37,7 +37,7 @@ from mirage.execution.types import MachineName
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput, share
 from mirage.io.cooperative import chunks as byte_chunks
-from mirage.io.errors import PipeClosed
+from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.pipe import BytePipe
 from mirage.io.spool import spooled_pair
 from mirage.io.stream import async_chain, discard_streams
@@ -1624,6 +1624,40 @@ async def _land_output(
     return stdout, unwound
 
 
+async def _capture_file(
+    recorder: PipeRecorder, source: _Input, redirect: Redirect
+) -> IOResult:
+    """Write out the file of a redirect-only substitution, ``$(<file)``.
+
+    As in bash, a directory gives nothing and no message. A store that
+    stops answering keeps what came before, and is reported as one that
+    does not open is, where bash says nothing of a disk that fails.
+
+    Args:
+        recorder (PipeRecorder): what takes the substitution's output.
+        source (_Input): the file, open.
+        redirect (Redirect): the redirect that names it.
+
+    Returns:
+        IOResult: the substitution's status.
+    """
+    if isinstance(source, _Unreadable):
+        return IOResult()
+    try:
+        await pump(recorder, Channel.STDOUT, source)
+    except IsADirectoryError:
+        return IOResult()
+    except (PipeClosed, MemoryExhausted):
+        raise
+    except Exception as exc:
+        if is_aborting(exc):
+            raise
+        line = _redirect_error_line(_ensure_scope(redirect.target), exc)
+        await recorder.emit(Channel.STDERR, line)
+        return IOResult(exit_code=1)
+    return IOResult()
+
+
 async def _handle_redirect(
     owned: list[SharedInput],
     execute_node: Callable[..., Awaitable[RedirectResult]],
@@ -1647,6 +1681,7 @@ async def _handle_redirect(
     bad_fd = unsupported_descriptor(redirects)
     if bad_fd is not None:
         return _shell_failure(bad_descriptor_line(bad_fd))
+    captured = redirects[0] if capture_input else None
     inputs, outputs, closed = _open_descriptors(context, stdin)
     opened = _Opened(dispatch, session, sink, stdin, inputs, outputs, closed)
     expanded: list[Redirect] = []
@@ -1803,9 +1838,11 @@ async def _handle_redirect(
     produced: MachineName | None = None
     try:
         if command is None:
-            if capture_input and not isinstance(inputs[0], _Unreadable):
-                await pump(recorder, Channel.STDOUT, inputs[0])
-            io = IOResult()
+            io = (
+                IOResult()
+                if captured is None
+                else await _capture_file(recorder, inputs[0], captured)
+            )
         else:
             result: (
                 tuple[ByteSource | None, IOResult, ExecutionNode] | None
