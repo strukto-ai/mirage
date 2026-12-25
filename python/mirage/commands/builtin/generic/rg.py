@@ -714,11 +714,9 @@ async def maps_ahead(
 ) -> tuple[bool, list[_T], AsyncGenerator[_T, None]]:
     """``maps_files`` for operands still being looked up, what is found of
     those looked at for it, and what is found of them all to take in turn.
-    One that is not a file settles it, so nothing waits for the rest, and a
-    store that fails on an operand ends the search there, not ahead of the
-    others. ripgrep's parallel walker names a missing path before it
-    searches any, so the look goes on past one, but where the first match
-    ends the search, which may need none of the rest.
+    The first that is not a file settles it, so nothing waits for the rest,
+    and a store that fails on an operand ends the search there, not ahead
+    of the others.
 
     Args:
         f (RgFlags): the parsed flags.
@@ -728,15 +726,11 @@ async def maps_ahead(
     """
     found: list[_T] = []
     failure: Exception | None = None
-    names = runs_parallel(f) and not _stops_at_match(f)
     if f.mmap is None and named <= MAPPED_PATHS:
         try:
             async for look in looks:
                 found.append(look)
-                known = row(look)
-                if names and isinstance(known, OSError):
-                    continue
-                if not maps_files(f, [known]):
+                if not maps_files(f, [row(look)]):
                     break
         except Exception as exc:
             failure = exc

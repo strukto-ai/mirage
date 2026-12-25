@@ -599,7 +599,7 @@ async def run_search(
         asked = set(plain) if ahead is not None else set()
         turns = ahead
         mapped = rg is not None and rg.mmap is True
-        missing: set[int] = set()
+        missing: int | None = None
         try:
             # Standard input among them rules out mapping the rest.
             if (
@@ -610,12 +610,12 @@ async def run_search(
                 mapped, found, turns = await maps_ahead(
                     rg, len(paths), ahead, lambda row: row
                 )
-                # ripgrep's parallel walker looks its paths up before it
-                # searches any, and names a missing one then.
-                for at, row in enumerate(found):
-                    if isinstance(row, OSError) and runs_parallel(rg):
-                        missing.add(at)
-                        yield OwnedScope(paths[at], error=row)
+                # ripgrep's parallel walker names a missing path before it
+                # searches any. One ends the look ahead, so it is the last.
+                last = found[-1] if found else None
+                if isinstance(last, OSError) and runs_parallel(rg):
+                    missing = len(found) - 1
+                    yield OwnedScope(paths[missing], error=last)
             for at, path in enumerate(paths):
                 if not walks:
                     yield OwnedScope(path)
@@ -625,7 +625,7 @@ async def run_search(
                     if turns is not None and at in asked
                     else None
                 )
-                if at in missing:
+                if at == missing:
                     continue
                 budget = (
                     None if rg and rg.list_files else WalkBudget(path, mounts)

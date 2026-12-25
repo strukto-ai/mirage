@@ -896,7 +896,8 @@ it('walks an operand of a search across mounts before later stats land', async (
 it.each([
   ['grep', { recursive: true }],
   ['rg', { sort: 'path' }],
-] as const)('waits on no later operand stat once its reader stops (%s)', async (name, flags) => {
+  ['rg', {}],
+] as const)('waits on no later operand stat once its reader stops (%s %o)', async (name, flags) => {
   const stalled = deferred<undefined>()
   const dispatch: DispatchFn = async (op, path) => {
     if (op === 'stat' && path.virtual === '/m2/b') await stalled.promise

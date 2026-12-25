@@ -2649,15 +2649,11 @@ GNU_RG_ACROSS = [
         "rg foo a m/nope m/b 2>&1; "
         "echo rc=$?; "
         "rg foo nope m a 2>&1; "
-        "rg foo a nope m/nope 2>&1; "
         "rg --files m/b nope 2>&1",
         "rg: m/nope: No such file or directory (os error 2)\n"
         "a:foo\n"
         "rc=2\n"
         "rg: nope: No such file or directory (os error 2)\n"
-        "a:foo\n"
-        "rg: nope: No such file or directory (os error 2)\n"
-        "rg: m/nope: No such file or directory (os error 2)\n"
         "a:foo\n"
         "rg: nope: No such file or directory (os error 2)\n"
         "m/b\n",

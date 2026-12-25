@@ -1673,8 +1673,8 @@ it.each([
     0,
   ],
   [
-    "printf 'foo\\n' > a; printf 'bar\\n' > m/b; rg foo a m/nope m/b 2>&1; echo rc=$?; rg foo nope m a 2>&1; rg foo a nope m/nope 2>&1; rg --files m/b nope 2>&1",
-    'rg: m/nope: No such file or directory (os error 2)\na:foo\nrc=2\nrg: nope: No such file or directory (os error 2)\na:foo\nrg: nope: No such file or directory (os error 2)\nrg: m/nope: No such file or directory (os error 2)\na:foo\nrg: nope: No such file or directory (os error 2)\nm/b\n',
+    "printf 'foo\\n' > a; printf 'bar\\n' > m/b; rg foo a m/nope m/b 2>&1; echo rc=$?; rg foo nope m a 2>&1; rg --files m/b nope 2>&1",
+    'rg: m/nope: No such file or directory (os error 2)\na:foo\nrc=2\nrg: nope: No such file or directory (os error 2)\na:foo\nrg: nope: No such file or directory (os error 2)\nm/b\n',
     '',
     2,
   ],

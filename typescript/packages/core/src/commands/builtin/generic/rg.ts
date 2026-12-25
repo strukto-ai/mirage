@@ -541,14 +541,11 @@ export function mapsFiles(
 }
 
 // mapsFiles for operands still being looked up, what is found of those looked
-// at for it, and what is found of them all to take in turn. One that is not a
-// file settles it, so nothing waits for the rest, and a store that fails on an
-// operand ends the search there, not ahead of the others. ripgrep's parallel
-// walker names a missing path before it searches any, so the look goes on past
-// one, but where the first match ends the search, which may need none of the
-// rest. `named` is how many paths the line names, `looks` what is found of
-// each, in order, and `row` the stat in what is found of one. Mirrors Python's
-// maps_ahead.
+// at for it, and what is found of them all to take in turn. The first that is
+// not a file settles it, so nothing waits for the rest, and a store that fails
+// on an operand ends the search there, not ahead of the others. `named` is how
+// many paths the line names, `looks` what is found of each, in order, and
+// `row` the stat in what is found of one. Mirrors Python's maps_ahead.
 export async function mapsAhead<T>(
   f: RgFlags,
   named: number,
@@ -557,15 +554,12 @@ export async function mapsAhead<T>(
 ): Promise<[mapped: boolean, found: readonly T[], turns: AsyncGenerator<T>]> {
   const found: T[] = []
   let failure: { error: unknown } | null = null
-  const names = runsParallel(f) && !stopsAtMatch(f)
   if (typeof f.mmap !== 'boolean' && named <= MAPPED_PATHS) {
     try {
       // Not for await, whose break would end the lookups.
       for (let next = await looks.next(); next.done !== true; next = await looks.next()) {
         found.push(next.value)
-        const known = row(next.value)
-        if (names && known instanceof Error) continue
-        if (!mapsFiles(f, [known])) break
+        if (!mapsFiles(f, [row(next.value)])) break
       }
     } catch (error) {
       failure = { error }
