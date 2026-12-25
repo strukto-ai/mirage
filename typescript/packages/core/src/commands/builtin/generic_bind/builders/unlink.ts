@@ -21,6 +21,7 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles } from '../files.ts'
 import { linksOf } from '../../utils/links.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 const unlink: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
@@ -32,7 +33,6 @@ const unlink: CommandFn = async (_accessor, paths, _texts, ctx) => {
   }
   const p = resolved[0]
   if (p === undefined) throw missingOperandError('unlink', null)
-  const enc = new TextEncoder()
   const links = linksOf(ctx) ?? null
   // unlink(2) never follows, so a trailing slash on a link operand is
   // refused rather than resolved: GNU answers `unlink dlink/` and
@@ -44,7 +44,7 @@ const unlink: CommandFn = async (_accessor, paths, _texts, ctx) => {
       null,
       new IOResult({
         exitCode: 1,
-        stderr: enc.encode(`unlink: cannot unlink '${p.rawPath}': ${posixPhrase('ENOTDIR')}\n`),
+        stderr: encodeText(`unlink: cannot unlink '${p.rawPath}': ${posixPhrase('ENOTDIR')}\n`),
       }),
     ]
   }
@@ -58,7 +58,7 @@ const unlink: CommandFn = async (_accessor, paths, _texts, ctx) => {
       null,
       new IOResult({
         exitCode: 1,
-        stderr: enc.encode(
+        stderr: encodeText(
           `unlink: cannot unlink '${p.rawPath}': ${fsStrerror(err) ?? String(err)}\n`,
         ),
       }),
@@ -69,7 +69,7 @@ const unlink: CommandFn = async (_accessor, paths, _texts, ctx) => {
       null,
       new IOResult({
         exitCode: 1,
-        stderr: enc.encode(`unlink: cannot unlink '${p.rawPath}': ${posixPhrase('EISDIR')}\n`),
+        stderr: encodeText(`unlink: cannot unlink '${p.rawPath}': ${posixPhrase('EISDIR')}\n`),
       }),
     ]
   }
@@ -81,7 +81,7 @@ const unlink: CommandFn = async (_accessor, paths, _texts, ctx) => {
       null,
       new IOResult({
         exitCode: 1,
-        stderr: enc.encode(`unlink: cannot unlink '${p.rawPath}': ${String(fsStrerror(err))}\n`),
+        stderr: encodeText(`unlink: cannot unlink '${p.rawPath}': ${String(fsStrerror(err))}\n`),
       }),
     ]
   }

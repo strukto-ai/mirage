@@ -1,0 +1,179 @@
+{
+  "cases": [
+    {
+      "id": "a_filter_names_a_missing_file_by_its_bytes",
+      "seq": 28160063,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && { awk 1 $'no\\xff'; echo x | awk -v f=$'no\\xff/x' '{ print > f }'; sed p $'no\\xff'; sed -f $'no\\xff' a.txt; grep -H hello $'no\\xff'; cmp a.txt $'no\\xff'; diff a.txt $'no\\xff'; } 2>&1 | od -An -tx1",
+      "expect": {
+        "exit": 0,
+        "stdout": " 61 77 6b 3a 20 63 61 6e 6e 6f 74 20 6f 70 65 6e\n 20 22 6e 6f ff 22 20 28 4e 6f 20 73 75 63 68 20\n 66 69 6c 65 20 6f 72 20 64 69 72 65 63 74 6f 72\n 79 29 0a 61 77 6b 3a 20 63 61 6e 6e 6f 74 20 6f\n 70 65 6e 20 22 6e 6f ff 2f 78 22 20 66 6f 72 20\n 6f 75 74 70 75 74 20 28 4e 6f 20 73 75 63 68 20\n 66 69 6c 65 20 6f 72 20 64 69 72 65 63 74 6f 72\n 79 29 0a 73 65 64 3a 20 63 61 6e 27 74 20 72 65\n 61 64 20 6e 6f ff 3a 20 4e 6f 20 73 75 63 68 20\n 66 69 6c 65 20 6f 72 20 64 69 72 65 63 74 6f 72\n 79 0a 73 65 64 3a 20 63 6f 75 6c 64 6e 27 74 20\n 6f 70 65 6e 20 66 69 6c 65 20 6e 6f ff 3a 20 4e\n 6f 20 73 75 63 68 20 66 69 6c 65 20 6f 72 20 64\n 69 72 65 63 74 6f 72 79 0a 67 72 65 70 3a 20 6e\n 6f ff 3a 20 4e 6f 20 73 75 63 68 20 66 69 6c 65\n 20 6f 72 20 64 69 72 65 63 74 6f 72 79 0a 63 6d\n 70 3a 20 6e 6f ff 3a 20 4e 6f 20 73 75 63 68 20\n 66 69 6c 65 20 6f 72 20 64 69 72 65 63 74 6f 72\n 79 0a 64 69 66 66 3a 20 6e 6f ff 3a 20 4e 6f 20\n 73 75 63 68 20 66 69 6c 65 20 6f 72 20 64 69 72\n 65 63 74 6f 72 79 0a\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_decompressor_names_a_missing_file_by_its_bytes",
+      "seq": 28160064,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && { gzip $'no\\xff'; gunzip $'no\\xff'; zcat $'no\\xff'; zgrep a $'no\\xff'; unzip $'no\\xff'; } 2>&1 | od -An -tx1",
+      "expect": {
+        "exit": 0,
+        "stdout": " 67 7a 69 70 3a 20 6e 6f ff 3a 20 4e 6f 20 73 75\n 63 68 20 66 69 6c 65 20 6f 72 20 64 69 72 65 63\n 74 6f 72 79 0a 67 7a 69 70 3a 20 6e 6f ff 2e 67\n 7a 3a 20 4e 6f 20 73 75 63 68 20 66 69 6c 65 20\n 6f 72 20 64 69 72 65 63 74 6f 72 79 0a 67 7a 69\n 70 3a 20 6e 6f ff 2e 67 7a 3a 20 4e 6f 20 73 75\n 63 68 20 66 69 6c 65 20 6f 72 20 64 69 72 65 63\n 74 6f 72 79 0a 67 7a 69 70 3a 20 6e 6f ff 2e 67\n 7a 3a 20 4e 6f 20 73 75 63 68 20 66 69 6c 65 20\n 6f 72 20 64 69 72 65 63 74 6f 72 79 0a 75 6e 7a\n 69 70 3a 20 20 63 61 6e 6e 6f 74 20 66 69 6e 64\n 20 6f 72 20 6f 70 65 6e 20 6e 6f ff 2c 20 6e 6f\n ff 2e 7a 69 70 20 6f 72 20 6e 6f ff 2e 5a 49 50\n 2e 0a\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_converter_names_a_missing_file_by_its_bytes",
+      "seq": 28160065,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && { iconv $'no\\xff'; rev $'no\\xff'; strings $'no\\xff'; jq . $'no\\xff'; } 2>&1 | od -An -tx1",
+      "expect": {
+        "exit": 0,
+        "stdout": " 69 63 6f 6e 76 3a 20 63 61 6e 6e 6f 74 20 6f 70\n 65 6e 20 69 6e 70 75 74 20 66 69 6c 65 20 60 6e\n 6f ff 27 3a 20 4e 6f 20 73 75 63 68 20 66 69 6c\n 65 20 6f 72 20 64 69 72 65 63 74 6f 72 79 0a 72\n 65 76 3a 20 63 61 6e 6e 6f 74 20 6f 70 65 6e 20\n 6e 6f ff 3a 20 4e 6f 20 73 75 63 68 20 66 69 6c\n 65 20 6f 72 20 64 69 72 65 63 74 6f 72 79 0a 73\n 74 72 69 6e 67 73 3a 20 27 6e 6f ff 27 3a 20 4e\n 6f 20 73 75 63 68 20 66 69 6c 65 0a 6a 71 3a 20\n 65 72 72 6f 72 3a 20 43 6f 75 6c 64 20 6e 6f 74\n 20 6f 70 65 6e 20 66 69 6c 65 20 6e 6f ff 3a 20\n 4e 6f 20 73 75 63 68 20 66 69 6c 65 20 6f 72 20\n 64 69 72 65 63 74 6f 72 79 0a\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "the_shell_names_a_missing_file_by_its_bytes",
+      "seq": 28160066,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && { cat < $'no\\xff'; source $'no\\xff'; echo x > $'no\\xff/x'; xargs $'no\\xff' < a.txt; type $'no\\xff'; } 2>&1 | od -An -tx1",
+      "expect": {
+        "exit": 0,
+        "stdout": " 62 61 73 68 3a 20 6c 69 6e 65 20 31 3a 20 6e 6f\n ff 3a 20 4e 6f 20 73 75 63 68 20 66 69 6c 65 20\n 6f 72 20 64 69 72 65 63 74 6f 72 79 0a 62 61 73\n 68 3a 20 6c 69 6e 65 20 31 3a 20 6e 6f ff 3a 20\n 4e 6f 20 73 75 63 68 20 66 69 6c 65 20 6f 72 20\n 64 69 72 65 63 74 6f 72 79 0a 62 61 73 68 3a 20\n 6c 69 6e 65 20 31 3a 20 6e 6f ff 2f 78 3a 20 4e\n 6f 20 73 75 63 68 20 66 69 6c 65 20 6f 72 20 64\n 69 72 65 63 74 6f 72 79 0a 78 61 72 67 73 3a 20\n 6e 6f ff 3a 20 4e 6f 20 73 75 63 68 20 66 69 6c\n 65 20 6f 72 20 64 69 72 65 63 74 6f 72 79 0a 62\n 61 73 68 3a 20 6c 69 6e 65 20 31 3a 20 74 79 70\n 65 3a 20 6e 6f ff 3a 20 6e 6f 74 20 66 6f 75 6e\n 64 0a\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "rg_names_a_missing_file_as_text",
+      "seq": 28160067,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && { rg hello $'no\\xff'; rg -f $'no\\xff' a.txt; rg --ignore-file $'no\\xff' zzz a.txt; rg hello $'\\xe9t\\xe9' $'\\xc3\\xa9\\xff'; } 2>&1 | od -An -tx1",
+      "expect": {
+        "exit": 0,
+        "stdout": " 72 67 3a 20 6e 6f ef bf bd 3a 20 49 4f 20 65 72\n 72 6f 72 20 66 6f 72 20 6f 70 65 72 61 74 69 6f\n 6e 20 6f 6e 20 6e 6f ef bf bd 3a 20 4e 6f 20 73\n 75 63 68 20 66 69 6c 65 20 6f 72 20 64 69 72 65\n 63 74 6f 72 79 20 28 6f 73 20 65 72 72 6f 72 20\n 32 29 0a 72 67 3a 20 6e 6f ef bf bd 3a 20 4e 6f\n 20 73 75 63 68 20 66 69 6c 65 20 6f 72 20 64 69\n 72 65 63 74 6f 72 79 20 28 6f 73 20 65 72 72 6f\n 72 20 32 29 0a 72 67 3a 20 6e 6f ef bf bd 3a 20\n 4e 6f 20 73 75 63 68 20 66 69 6c 65 20 6f 72 20\n 64 69 72 65 63 74 6f 72 79 20 28 6f 73 20 65 72\n 72 6f 72 20 32 29 0a 72 67 3a 20 ef bf bd 74 ef\n bf bd 3a 20 4e 6f 20 73 75 63 68 20 66 69 6c 65\n 20 6f 72 20 64 69 72 65 63 74 6f 72 79 20 28 6f\n 73 20 65 72 72 6f 72 20 32 29 0a 72 67 3a 20 c3\n a9 ef bf bd 3a 20 4e 6f 20 73 75 63 68 20 66 69\n 6c 65 20 6f 72 20 64 69 72 65 63 74 6f 72 79 20\n 28 6f 73 20 65 72 72 6f 72 20 32 29 0a\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { encodeText } from '../../../shell/bytes.ts'
 const TOKEN = /%\{([^}]*)\}|%%|\\([nrt\\])/g
 const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t', '\\': '\\' }
 
@@ -15,10 +16,7 @@ export function renderWriteOut(
     if (name === 'stdout' || name === 'stderr') stream = name === 'stderr' ? 1 : 0
     else if (name === 'onerror') {
       if (values.exitcode === '0')
-        return [
-          new TextEncoder().encode(streams[0].join('')),
-          new TextEncoder().encode(streams[1].join('')),
-        ]
+        return [encodeText(streams[0].join('')), encodeText(streams[1].join(''))]
     } else if (name !== undefined) {
       if (Object.hasOwn(values, name)) streams[stream].push(values[name] ?? '')
       else streams[1].push(`curl: unknown --write-out variable: '${name}'\n`)
@@ -27,8 +25,5 @@ export function renderWriteOut(
     cursor = match.index + match[0].length
   }
   streams[stream].push(template.slice(cursor))
-  return [
-    new TextEncoder().encode(streams[0].join('')),
-    new TextEncoder().encode(streams[1].join('')),
-  ]
+  return [encodeText(streams[0].join('')), encodeText(streams[1].join(''))]
 }

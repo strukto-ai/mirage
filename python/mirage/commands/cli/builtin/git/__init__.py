@@ -72,6 +72,7 @@ from mirage.commands.cli.walk import find_node, node_help
 from mirage.commands.config import Context
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 # `-C` is git's own before-anything-else option, so it sits on the root
@@ -943,15 +944,15 @@ async def help_cmd(
     if found is None:
         return None, IOResult(
             exit_code=1,
-            stderr=(
+            stderr=encode_text(
                 f"git: '{' '.join(texts)}' is not a git command. "
                 "See 'git --help'.\n"
-            ).encode(),
+            ),
         )
     node, path = found
-    return node_help(
-        " ".join(("git", *path)), node, GIT.spec.usage_style
-    ).encode(), IOResult()
+    return encode_text(
+        node_help(" ".join(("git", *path)), node, GIT.spec.usage_style)
+    ), IOResult()
 
 
 # The git program tree. No config_model: local git needs no credentials,

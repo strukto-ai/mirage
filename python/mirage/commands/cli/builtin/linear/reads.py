@@ -45,6 +45,7 @@ from mirage.core.linear.projects import project_summaries
 from mirage.core.render.json import compact_json_text, json_bytes
 from mirage.errors.fs import enoent
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 
@@ -302,7 +303,8 @@ def _dates(rows: list[dict[str, Any]]) -> None:
 
 def _view_error(message: str, code: int = 2) -> tuple[None, IOResult]:
     return None, IOResult(
-        stderr=f"✗ Failed to view issue: {message}\n".encode(), exit_code=code
+        stderr=encode_text(f"✗ Failed to view issue: {message}\n"),
+        exit_code=code,
     )
 
 

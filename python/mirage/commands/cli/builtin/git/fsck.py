@@ -25,6 +25,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.constants import WALK_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileType, PathSpec
 from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
@@ -202,8 +203,8 @@ def check(
         if unreachable or dangling
         else ""
     )
-    return stdout.encode(), IOResult(
-        exit_code=1 if errors else 0, stderr="".join(errors).encode()
+    return encode_text(stdout), IOResult(
+        exit_code=1 if errors else 0, stderr=encode_text("".join(errors))
     )
 
 
@@ -250,13 +251,15 @@ async def fsck(
         if not roots:
             head = await read_optional(ctx.vfs, location.gitdir.join("HEAD"))
             branch = (
-                (head or b"").decode().strip().removeprefix("ref: refs/heads/")
+                decode_text(head or b"")
+                .strip()
+                .removeprefix("ref: refs/heads/")
             )
             notice = (
                 f"notice: HEAD points to an unborn branch ({branch})\n"
                 "notice: No default references\n"
             )
-            io.stderr = notice.encode() + await io.materialize_stderr()
+            io.stderr = encode_text(notice) + await io.materialize_stderr()
         return out, io
     except ChecksumMismatch as exc:
         return fatal(GitError(str(exc)))

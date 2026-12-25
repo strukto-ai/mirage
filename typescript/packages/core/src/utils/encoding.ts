@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { encodeText } from '../shell/bytes.ts'
+
 // The byte-order marks, each with the encoding it names.
 export const BOMS: readonly (readonly [Uint8Array, string])[] = [
   [new Uint8Array([0xef, 0xbb, 0xbf]), 'UTF-8'],
@@ -32,10 +34,17 @@ export function bomOf(data: Uint8Array): readonly [Uint8Array, string] | null {
   return null
 }
 
-/** Percent-encode every byte but letters, digits and `-._~`, RFC 3986's unreserved characters. */
+/**
+ * Percent-encode every byte but letters, digits and `-._~`, RFC 3986's
+ * unreserved characters. A raw byte rides in `text` as its surrogate escape.
+ */
 export function percentEncoded(text: string): string {
-  return encodeURIComponent(text).replace(
-    /[!'()*]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
+  let out = ''
+  for (const byte of encodeText(text)) {
+    const char = String.fromCharCode(byte)
+    out += /[A-Za-z0-9\-._~]/.test(char)
+      ? char
+      : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`
+  }
+  return out
 }

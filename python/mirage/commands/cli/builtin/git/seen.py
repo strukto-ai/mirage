@@ -35,6 +35,7 @@ from mirage.commands.cli.builtin.git.pathspec import visible_path
 from mirage.commands.cli.builtin.git.repo import Repo
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.context.session_context import current_caller
+from mirage.shell.bytes import decode_text
 from mirage.workspace.files import reader_of
 
 T = TypeVar("T")
@@ -251,7 +252,7 @@ def shown_items(
     assert isinstance(repo, Repo)
     where = place_of(repo, tree.id) if base is None else base
     for entry in decoded(tree).iteritems():
-        name = entry.path.decode("utf-8", "surrogateescape")
+        name = decode_text(entry.path)
         if visible_path(repo.location, posixpath.join(where, name)):
             yield entry
 
@@ -279,7 +280,7 @@ def shown_raw(repo: BaseRepo, obj: ShaFile, name: str | None = None) -> bytes:
     assert isinstance(repo, Repo)
     kept = Tree()
     for entry in obj.iteritems():
-        part = entry.path.decode("utf-8", "surrogateescape")
+        part = decode_text(entry.path)
         if visible_path(repo.location, posixpath.join(base, part)):
             kept.add(entry.path, entry.mode, entry.sha)
     return kept.as_raw_string()
@@ -307,9 +308,7 @@ def shown_entries(
     location = repo.location
     shown: dict[bytes, Entry] = {}
     for path, (mode, sha) in entries.items():
-        relative = posixpath.join(
-            base, path.decode("utf-8", "surrogateescape")
-        )
+        relative = posixpath.join(base, decode_text(path))
         if not visible_path(location, relative):
             continue
         shown[path] = (mode, sha)
@@ -407,7 +406,7 @@ def _sightings(repo: Repo) -> Iterator[tuple[bytes, str]]:
         return True
 
     for name, sha in staged:
-        relative = name.decode("utf-8", "surrogateescape")
+        relative = decode_text(name)
         if (
             relative
             and visible_path(location, relative)
@@ -423,9 +422,7 @@ def _sightings(repo: Repo) -> Iterator[tuple[bytes, str]]:
         if not isinstance(tree, Tree):
             return
         for entry in tree.iteritems():
-            relative = posixpath.join(
-                base, entry.path.decode("utf-8", "surrogateescape")
-            )
+            relative = posixpath.join(base, decode_text(entry.path))
             if not visible_path(location, relative):
                 continue
             if entry.mode == TREE:

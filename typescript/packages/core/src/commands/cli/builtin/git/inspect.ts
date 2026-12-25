@@ -12,7 +12,7 @@ import {
   subject,
 } from './format.ts'
 import { CommitGraph } from './graph.ts'
-import { encodeText } from '../../../../shell/bytes.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import git from 'isomorphic-git'
 import { VERSION } from '../../../../version.ts'
 
@@ -187,7 +187,7 @@ export async function remote(
     compareCodePoints(a.remote, b.remote),
   )
   const cfg = await configLines(
-    new TextDecoder().decode(await readFile(repo.vfs, repo.location.commondir.join('config'))),
+    decodeText(await readFile(repo.vfs, repo.location.commondir.join('config'))),
   )
   const lines: string[] = []
   for (const row of rows) {
@@ -198,7 +198,7 @@ export async function remote(
       for (const url of push.length ? push : urls) lines.push(`${row.remote}\t${url} (push)`)
     }
   }
-  return [ENC.encode(lines.length ? `${lines.join('\n')}\n` : ''), new IOResult()]
+  return [encodeText(lines.length ? `${lines.join('\n')}\n` : ''), new IOResult()]
 }
 
 /** Apply the longest matching URL prefix once, as Git does. */
@@ -277,17 +277,17 @@ export async function remoteGetUrl(texts: string[], ctx: Context): Promise<Comma
   const fl = new FlagView(parseToKwargs(parsed), GET_URL)
   const repo = await opened(ctx, new FlagView(ctx.flags))
   const cfg = await configLines(
-    new TextDecoder().decode(await readFile(repo.vfs, repo.location.commondir.join('config'))),
+    decodeText(await readFile(repo.vfs, repo.location.commondir.join('config'))),
   )
   const [urls, push] = remoteUrls(cfg, name)
   if (!urls.length)
     return [
       null,
-      new IOResult({ exitCode: 2, stderr: ENC.encode(`error: No such remote '${name}'\n`) }),
+      new IOResult({ exitCode: 2, stderr: encodeText(`error: No such remote '${name}'\n`) }),
     ]
   let selected = fl.typedOrder('push', 'no_push').at(-1) === 'push' ? push : urls
   if (fl.typedOrder('all', 'no_all').at(-1) !== 'all') selected = selected.slice(0, 1)
-  return [ENC.encode(selected.map((url) => `${url}\n`).join('')), new IOResult()]
+  return [encodeText(selected.map((url) => `${url}\n`).join('')), new IOResult()]
 }
 
 /**
@@ -392,7 +392,7 @@ export async function checkRefFormat(
   if (names.length !== 1 || typed === undefined) throw usage
   const name = normalize ? normalized(typed) : typed
   if (!validRefname(name, onelevel, pattern)) return [null, new IOResult({ exitCode: 1 })]
-  return [normalize ? ENC.encode(`${name}\n`) : null, new IOResult()]
+  return [normalize ? encodeText(`${name}\n`) : null, new IOResult()]
 }
 
 /** `check-ref-format --branch`: print the branch name a word gives. */
@@ -408,7 +408,7 @@ async function checkBranch(ctx: Context, fl: FlagView, name: string): Promise<Co
     }
   }
   if (!validBranchName(resolved)) throw new GitError(`'${name}' is not a valid branch name`)
-  return [ENC.encode(`${resolved}\n`), new IOResult()]
+  return [encodeText(`${resolved}\n`), new IOResult()]
 }
 
 export async function mergeBase(
@@ -548,7 +548,7 @@ export async function showRef(
   }
   if (quiet) return [null, new IOResult({ exitCode: names.length ? 0 : 1 })]
   const lines = await showRefLines(repo, table, names, fl)
-  return [ENC.encode(lines.join('')), new IOResult({ exitCode: names.length ? 0 : 1 })]
+  return [encodeText(lines.join('')), new IOResult({ exitCode: names.length ? 0 : 1 })]
 }
 
 export async function revList(
@@ -583,7 +583,7 @@ async function listed(
   const walk = await walked(repo, starts, flags, hidden)
   const commits = inPrintOrder(walk, flags)
   const count = fl.asBool('count')
-  if (fl.asBool('quiet')) return [ENC.encode(count ? '0\n' : ''), new IOResult()]
+  if (fl.asBool('quiet')) return [encodeText(count ? '0\n' : ''), new IOResult()]
   if (count && !flags.graph) return [ENC.encode(`${String(commits.length)}\n`), new IOResult()]
   const boundary = new Set<string>()
   for (const commit of walk.boundary) boundary.add(commit.oid)
@@ -1182,7 +1182,7 @@ export async function revParse(
   const fl = new FlagView(ctx.flags)
   let out: RevParseOutput | undefined
   const done = (): Uint8Array | null =>
-    out === undefined || out.rows.length === 0 ? null : ENC.encode(out.rows.join(''))
+    out === undefined || out.rows.length === 0 ? null : encodeText(out.rows.join(''))
   try {
     optionOperand(ctx, texts, loneHelp(ctx, texts))
     const argv = ctx.argv ?? []
@@ -1223,15 +1223,15 @@ export async function revParse(
     const stopped = await revParseWords(out, line[Symbol.iterator]())
     if (stopped !== null) {
       const refused = fatal(stopped)
-      if (refused !== null) return [ENC.encode(out.rows.join('')), refused[1]]
+      if (refused !== null) return [encodeText(out.rows.join('')), refused[1]]
     }
     if (out.fallback !== null && !out.shown) await showRevision(out, out.fallback)
     if (out.verify) {
       if (out.counted.length !== 1) throw new SingleRevisionError()
       out.rows.push(...out.counted)
     }
-    const stderr = out.errors.length > 0 ? ENC.encode(out.errors.join('')) : null
-    return [ENC.encode(out.rows.join('')), new IOResult({ stderr })]
+    const stderr = out.errors.length > 0 ? encodeText(out.errors.join('')) : null
+    return [encodeText(out.rows.join('')), new IOResult({ stderr })]
   } catch (err) {
     if (!(err instanceof GitError) || out === undefined) {
       if (err instanceof GitError) return fatal(err)

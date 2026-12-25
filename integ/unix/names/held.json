@@ -1,0 +1,43 @@
+{
+  "cases": [
+    {
+      "id": "a_file_named_in_another_byte_is_compared_and_searched",
+      "seq": 28160070,
+      "targets": [
+        "ram"
+      ],
+      "command": "mkdir -p /data/nm && cd /data/nm && printf 'a\\nb\\n' > $'g\\xff' && echo b > f && { grep -H a $'g\\xff'; rg -H a $'g\\xff'; rg --sort path -c b .; diff -q f $'g\\xff'; diff -u --label $'l\\xff' --label m f $'g\\xff'; ls; } | od -An -tx1",
+      "expect": {
+        "exit": 0,
+        "stdout": " 67 ff 3a 61 0a 67 ff 3a 61 0a 2e 2f 66 3a 31 0a\n 2e 2f 67 ff 3a 31 0a 46 69 6c 65 73 20 66 20 61\n 6e 64 20 67 ff 20 64 69 66 66 65 72 0a 2d 2d 2d\n 20 6c ff 0a 2b 2b 2b 20 6d 0a 40 40 20 2d 31 20\n 2b 31 2c 32 20 40 40 0a 2b 61 0a 20 62 0a 66 0a\n 67 ff 0a\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_file_named_in_another_byte_is_summed_packed_and_listed",
+      "seq": 28160071,
+      "targets": [
+        "ram"
+      ],
+      "command": "cd /data/nm && { md5sum $'g\\xff' | tee sums; md5sum -c sums; sha256sum --tag $'g\\xff'; gzip -k $'g\\xff'; mv $'g\\xff.gz' z.gz; rm $'g\\xff'; gunzip -N z.gz; ls; tree --noreport -J; } | od -An -tx1",
+      "expect": {
+        "exit": 0,
+        "stdout": " 64 64 38 63 36 61 33 39 35 62 35 64 64 33 36 63\n 35 36 64 32 33 32 37 35 30 32 38 66 35 32 36 63\n 20 20 67 ff 0a 67 ff 3a 20 4f 4b 0a 53 48 41 32\n 35 36 20 28 67 ff 29 20 3d 20 39 31 31 31 36 39\n 64 64 61 61 66 31 34 36 61 66 66 35 33 39 66 35\n 38 63 32 36 63 34 38 39 61 66 33 62 38 39 32 64\n 66 66 30 66 65 32 38 33 63 31 63 32 36 34 63 36\n 35 61 65 35 61 61 35 39 61 32 0a 66 0a 67 ff 0a\n 73 75 6d 73 0a 5b 0a 20 20 7b 22 74 79 70 65 22\n 3a 22 64 69 72 65 63 74 6f 72 79 22 2c 22 6e 61\n 6d 65 22 3a 22 2e 22 2c 22 63 6f 6e 74 65 6e 74\n 73 22 3a 5b 0a 20 20 20 20 7b 22 74 79 70 65 22\n 3a 22 66 69 6c 65 22 2c 22 6e 61 6d 65 22 3a 22\n 66 22 7d 2c 0a 20 20 20 20 7b 22 74 79 70 65 22\n 3a 22 66 69 6c 65 22 2c 22 6e 61 6d 65 22 3a 22\n 67 ff 22 7d 2c 0a 20 20 20 20 7b 22 74 79 70 65\n 22 3a 22 66 69 6c 65 22 2c 22 6e 61 6d 65 22 3a\n 22 73 75 6d 73 22 7d 0a 20 20 5d 7d 0a 0a 5d 0a\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "a_link_and_a_field_keep_a_byte_that_is_not_utf8",
+      "seq": 28160072,
+      "targets": [
+        "ram"
+      ],
+      "command": "cd /data/nm && { ln -s $'to\\xff' l; readlink l; find . -name $'*\\xff'; tar -cf t.tar $'g\\xff'; awk '{ print FILENAME }' $'g\\xff'; wc -l $'g\\xff'; basename $'d/\\xff'; } | od -An -tx1; rm -r /data/nm",
+      "expect": {
+        "exit": 0,
+        "stdout": " 74 6f ff 0a 2e 2f 67 ff 0a 67 ff 0a 67 ff 0a 32\n 20 67 ff 0a ff 0a\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

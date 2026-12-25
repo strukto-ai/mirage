@@ -1,6 +1,8 @@
 import re
 from collections.abc import Mapping
 
+from mirage.shell.bytes import encode_text
+
 TOKEN = re.compile(r"%\{([^}]*)\}|%%|\\([nrt\\])")
 ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\"}
 
@@ -28,9 +30,9 @@ def render_write_out(
             stream = int(name == "stderr")
         elif name == "onerror":
             if values["exitcode"] == "0":
-                return "".join(streams[0]).encode(), "".join(
-                    streams[1]
-                ).encode()
+                return encode_text("".join(streams[0])), encode_text(
+                    "".join(streams[1])
+                )
         elif name is not None:
             if name in values:
                 streams[stream].append(values[name])
@@ -44,4 +46,4 @@ def render_write_out(
             streams[stream].append("%")
         cursor = match.end()
     streams[stream].append(template[cursor:])
-    return "".join(streams[0]).encode(), "".join(streams[1]).encode()
+    return encode_text("".join(streams[0])), encode_text("".join(streams[1]))

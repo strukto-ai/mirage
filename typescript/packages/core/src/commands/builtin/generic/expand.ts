@@ -21,7 +21,7 @@ import type { Context } from '../../config.ts'
 import { stdinStream, streamOutput } from '../utils/stream.ts'
 import { inOrder, reportedStream } from '../utils/operands.ts'
 import { openStream } from '../../../rs/stream.ts'
-import { byteView } from '../../../shell/bytes.ts'
+import { byteView, encodeText } from '../../../shell/bytes.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 
 interface ExpandFlags {
@@ -64,10 +64,7 @@ export async function convertTabs(
     })
   } catch (error) {
     if (!(error instanceof StreamRefusal)) throw error
-    return [
-      null,
-      new IOResult({ exitCode: 1, stderr: new TextEncoder().encode(`${error.message}\n`) }),
-    ]
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(`${error.message}\n`) })]
   }
   const io = new IOResult()
   const source =

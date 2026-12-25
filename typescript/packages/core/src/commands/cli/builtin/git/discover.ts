@@ -26,11 +26,10 @@ import { readFile, readOptional, statOf } from './io.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { gitBool } from './util.ts'
+import { decodeText } from '../../../../shell/bytes.ts'
 
 const GITDIR_PREFIX = 'gitdir:'
 const COMMON_DIR = 'commondir'
-
-const DEC = new TextDecoder('utf-8', { fatal: false })
 
 /**
  * Read a `.git` file and return the directory it points at.
@@ -40,7 +39,7 @@ const DEC = new TextDecoder('utf-8', { fatal: false })
  * submodule, so the real git directory sits outside the tree being worked in.
  */
 async function followGitfile(vfs: Files, gitfile: PathSpec): Promise<PathSpec> {
-  const line = DEC.decode(await readFile(vfs, gitfile)).trim()
+  const line = decodeText(await readFile(vfs, gitfile)).trim()
   if (!line.startsWith(GITDIR_PREFIX)) throw new InvalidGitFileError(gitfile.virtual)
   const target = line.slice(GITDIR_PREFIX.length).trim()
   if (target === '') throw new InvalidGitFileError(gitfile.virtual)
@@ -66,7 +65,7 @@ async function followGitfile(vfs: Files, gitfile: PathSpec): Promise<PathSpec> {
 async function commonDir(vfs: Files, gitdir: PathSpec): Promise<PathSpec> {
   const data = await readOptional(vfs, gitdir.join(COMMON_DIR))
   if (data === null) return gitdir
-  const target = DEC.decode(data).trim()
+  const target = decodeText(data).trim()
   return target === '' ? gitdir : PathSpec.fromStrPath(target, undefined, gitdir)
 }
 

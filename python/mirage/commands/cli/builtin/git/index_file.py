@@ -25,13 +25,18 @@ from dulwich.index import (
     write_index_dict,
 )
 
-from mirage.commands.cli.builtin.git.errors import ResolveIndexError
+from mirage.commands.cli.builtin.git.errors import (
+    CorruptIndexError,
+    GitError,
+    ResolveIndexError,
+)
 from mirage.commands.cli.builtin.git.io import (
     lstat,
     read_optional,
     write_file,
 )
 from mirage.commands.cli.builtin.git.types import IndexState
+from mirage.shell.bytes import decode_text
 from mirage.types import FileStat, PathSpec
 from mirage.view.types import MountView
 from mirage.workspace.files import Files
@@ -154,6 +159,15 @@ async def read_index(vfs: Files, gitdir: PathSpec) -> IndexState:
         return IndexState(
             entries={}, conflicts={}, merging=merging is not None
         )
+    # A broken file in git's words, pinned against git 2.50.1: a header and
+    # a SHA-1 are the least it holds.
+    if len(data) < 32:
+        raise GitError(".git/index: index file smaller than expected")
+    if data[:4] != b"DIRC":
+        raise CorruptIndexError(f"bad signature 0x{data[:4].hex()}")
+    version = int.from_bytes(data[4:8], "big")
+    if version not in (2, 3, 4):
+        raise CorruptIndexError(f"bad index version {version}")
     # Cast because dulwich types the parameter as BinaryIO while reading
     # it through the buffer protocol, which BytesIO satisfies.
     parsed = read_index_dict(cast(BinaryIO, BytesIO(data)))
@@ -211,6 +225,4 @@ def refuse_unresolved(state: IndexState) -> None:
     """
     if not state.conflicts:
         return
-    raise ResolveIndexError(
-        [path.decode("utf-8", errors="replace") for path in state.conflicts]
-    )
+    raise ResolveIndexError([decode_text(path) for path in state.conflicts])

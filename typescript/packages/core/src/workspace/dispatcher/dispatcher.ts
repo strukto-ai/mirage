@@ -5222,6 +5222,7 @@ export class Dispatcher {
     path: PathSpec,
     bytes: Uint8Array,
   ): Promise<void> {
+    mount.requireSpelled(name, path, call.args, call.kwargs)
     const held = stage.held(path.virtual)
     let row = held === null ? await this.holdable(call, path) : null
     if (name === 'create' && (held !== null || row !== null)) return
@@ -5761,9 +5762,10 @@ export class Dispatcher {
   /**
    * Whether a write joins the batch its caller makes, or leaves it to land on
    * its own. It joins when its bytes are whole, its mount writes a batch
-   * (`MountEntry.batchesWrite`) and no other write holds its name: a write
-   * that would wait for a name leaves first, so a batch never waits on a
-   * write that waits on the batch. Mirrors Python's `_joins_batch`.
+   * (`MountEntry.batchesWrite`) and can hold its name, and no other write
+   * holds that name: a write that would wait for a name leaves first, so a
+   * batch never waits on a write that waits on the batch. Mirrors Python's
+   * `_joins_batch`.
    */
   private joinsBatch(
     call: Call,
@@ -5776,6 +5778,7 @@ export class Dispatcher {
     if (
       data instanceof Uint8Array &&
       mount.batchesWrite() &&
+      mount.spells(call.path.virtual) &&
       !keys.some((key) => this.state.writers.held(key))
     )
       return true

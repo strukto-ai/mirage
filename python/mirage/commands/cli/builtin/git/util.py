@@ -39,7 +39,7 @@ from mirage.commands.spec.compile import compile_spec
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
 from mirage.io.types import ByteSource, IOResult
-from mirage.shell.bytes import byte_char
+from mirage.shell.bytes import byte_char, decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
@@ -345,10 +345,10 @@ def fatal(exc: GitError) -> tuple[ByteSource | None, IOResult]:
         exc (GitError): the error to render.
     """
     body = f"{exc}\n" if exc.prefix is None else f"{exc.prefix}: {exc}\n"
-    data = body.encode()
+    data = encode_text(body)
     if exc.stream == STDOUT:
         return data, IOResult(exit_code=exc.exit_code)
-    told = exc.report.encode() if exc.report else None
+    told = encode_text(exc.report) if exc.report else None
     return told, IOResult(exit_code=exc.exit_code, stderr=data)
 
 
@@ -374,7 +374,7 @@ def git_bool(values: Sequence[bytes], key: str, default: bool) -> bool:
     for value in values:
         parsed = maybe_bool(value)
         if parsed is None:
-            raise BadConfigValueError(value.decode(errors="replace"), key)
+            raise BadConfigValueError(decode_text(value), key)
         answer = parsed
     return answer
 
@@ -674,7 +674,7 @@ def without_section(
     block: list[bytes] = []
     dropping = continued = inside = holding = False
     word = b""
-    want = (section.encode(), name.encode())
+    want = (encode_text(section), encode_text(name))
     for line in data.splitlines(keepends=True):
         value = line
         head = b""

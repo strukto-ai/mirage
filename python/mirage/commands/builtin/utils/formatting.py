@@ -30,6 +30,7 @@ from mirage.commands.builtin.utils.identity import (
     owner_name,
 )
 from mirage.commands.builtin.utils.strftime import gnu_strftime
+from mirage.shell.bytes import encode_text
 from mirage.types import (
     DEVICE_NUMBERS_KEY,
     LINK_TARGET_KEY,
@@ -689,7 +690,7 @@ def escape_find_name(text: str) -> str:
         elif " " < ch < "\x7f":
             out.append(ch)
         else:
-            out.append("".join(f"\\{byte:03o}" for byte in ch.encode()))
+            out.append("".join(f"\\{byte:03o}" for byte in encode_text(ch)))
     return "".join(out)
 
 

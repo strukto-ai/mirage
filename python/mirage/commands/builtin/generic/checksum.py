@@ -48,7 +48,7 @@ from mirage.rs import StreamRefusal, open_stream, run_stream
 from mirage.rs.scan import refused
 from mirage.rs.stream import reduce_stream
 from mirage.runtime.types import DispatchFn
-from mirage.shell.bytes import byte_view, encode_text
+from mirage.shell.bytes import byte_view, encode_text, text_view
 from mirage.types import JsonValue, PathSpec, PolymorphicReadFn, StatFn
 from mirage.utils.key_prefix import mount_key, mount_prefix_of
 from mirage.utils.path import resolve_path
@@ -652,7 +652,7 @@ def _check_list_error(prog: str, path: PathSpec, exc: BaseException) -> bytes:
         if isinstance(exc, IsADirectoryError)
         else (fs_strerror(exc) or str(exc))
     )
-    return f"{prog}: {label}: {detail}\n".encode()
+    return encode_text(f"{prog}: {label}: {detail}\n")
 
 
 async def _hash_check(
@@ -704,6 +704,7 @@ async def _hash_check(
                 continue
             parsed_lines += 1
             expected_hash, filename, named, shown = record.parsed
+            filename, shown = text_view(filename), text_view(shown)
             target = _check_target(filename, cwd, mount_prefix)
             try:
                 digest = await hash_source(

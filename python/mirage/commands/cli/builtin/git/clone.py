@@ -31,6 +31,8 @@ from mirage.commands.cli.builtin.git.errors import (
     EmptyTreeNameError,
     GitError,
     InvalidPathError,
+    UncreatableDirectoryError,
+    UncreatableFilesError,
     UsageError,
 )
 from mirage.commands.cli.builtin.git.fetch import (
@@ -81,6 +83,7 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import FileType, PathSpec
 from mirage.utils.clock import system_now
 
@@ -268,9 +271,9 @@ async def clone(
             raise
         refusal = str(exc) if exc.prefix is None else f"{exc.prefix}: {exc}"
         return None, IOResult(
-            exit_code=exc.exit_code, stderr=f"{notes}{refusal}\n".encode()
+            exit_code=exc.exit_code, stderr=encode_text(f"{notes}{refusal}\n")
         )
-    return None, IOResult(stderr=notes.encode())
+    return None, IOResult(stderr=encode_text(notes))
 
 
 async def _populate(
@@ -400,18 +403,22 @@ async def _populate(
         await write_file(
             vfs,
             gitdir.join(tracking),
-            f"ref: refs/remotes/{remote}/{adv.head[len(BRANCH_PREFIX) :]}\n".encode(),
+            encode_text(
+                f"ref: refs/remotes/{remote}/{adv.head[len(BRANCH_PREFIX) :]}\n"
+            ),
         )
         await append(
             vfs,
             gitdir,
             f"logs/{tracking}",
-            entry(ZERO, adv.refs[adv.head].encode(), IDENTITY, now, reason),
+            entry(
+                ZERO, encode_text(adv.refs[adv.head]), IDENTITY, now, reason
+            ),
         )
     await write_file(
         vfs,
         gitdir.join("config"),
-        _config(url, remote, branch, one).encode(),
+        encode_text(_config(url, remote, branch, one)),
     )
     if local and not fl.as_bool("quiet"):
         notes += "done.\n"
@@ -439,8 +446,15 @@ async def _populate(
             tree = await asyncio.to_thread(
                 commit_entries, repo, ObjectID(commit.encode())
             )
-            await switch_to(vfs, repo, location, {}, tree)
-        except (InvalidPathError, EmptyTreeNameError) as exc:
+            refused = await switch_to(vfs, repo, location, {}, tree)
+            if refused:
+                raise UncreatableFilesError(refused)
+        except (
+            InvalidPathError,
+            EmptyTreeNameError,
+            UncreatableFilesError,
+            UncreatableDirectoryError,
+        ) as exc:
             raise CloneCheckoutError(notes, exc) from exc
     return notes
 

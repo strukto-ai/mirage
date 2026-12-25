@@ -21,7 +21,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import materialize
 from mirage.rs.errors import RegexError
 from mirage.rs.regex import LineRegex, LineSyntax
-from mirage.shell.bytes import decode_text, text_view
+from mirage.shell.bytes import decode_text, encode_text, text_view
 from mirage.types import PathSpec
 
 _SURROGATE = re.compile(r"[\ud800-\udfff]")
@@ -236,9 +236,9 @@ def pattern_warnings(matcher: LineRegex, prog: str = "grep") -> bytes:
         matcher (LineRegex): the compiled pattern list.
         prog (str): the name the warning carries.
     """
-    return "".join(
-        f"{prog}: warning: {w}\n" for w in matcher.warnings
-    ).encode()
+    return encode_text(
+        "".join(f"{prog}: warning: {w}\n" for w in matcher.warnings)
+    )
 
 
 def compile_pattern(

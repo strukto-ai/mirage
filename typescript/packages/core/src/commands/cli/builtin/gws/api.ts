@@ -40,6 +40,7 @@ import { render, validationError } from './format.ts'
 import { download, outputPath } from './download.ts'
 import type { GwsMethod } from './methods.ts'
 import { GWS_METHODS, SERVICE_BASES, gwsMethodDescription } from './methods.ts'
+import { encodeText, lossyText } from '../../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -125,7 +126,7 @@ export function fillPath(
     // ("en.usa#holiday@group.v.calendar.google.com") is the sharp case,
     // since "#" opens a fragment and the request would reach
     // /calendars/en.usa instead.
-    let encoded = segments.map(encodeURIComponent).join('/')
+    let encoded = segments.map((one) => encodeURIComponent(lossyText(one))).join('/')
     if (preview)
       encoded = encoded.replace(
         /[-_.~!'()*]/g,
@@ -263,7 +264,7 @@ export async function runGwsMethod(
     const error = { code: err.status, message: err.message, reason: err.reason }
     return [
       render({ error }),
-      new IOResult({ exitCode: 1, stderr: ENC.encode(`error[api]: ${err.message}\n`) }),
+      new IOResult({ exitCode: 1, stderr: encodeText(`error[api]: ${err.message}\n`) }),
     ]
   }
 }
@@ -389,7 +390,7 @@ async function paginate(
     token = String(next)
     // A token handed back again would page the same answers forever.
     if (followed.has(token)) {
-      io = new IOResult({ exitCode: 1, stderr: ENC.encode(`gws: next page repeats ${token}\n`) })
+      io = new IOResult({ exitCode: 1, stderr: encodeText(`gws: next page repeats ${token}\n`) })
       break
     }
     followed.add(token)

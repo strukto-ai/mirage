@@ -14,6 +14,7 @@
 
 import { rstripNewlines } from '../../utils/text.ts'
 import { concat } from '../../utils/bytes.ts'
+import { encodeText } from '../../shell/bytes.ts'
 
 export function concatAggregate(results: [path: string, data: Uint8Array][]): Uint8Array {
   const chunks = results.map(([, data]) => data)
@@ -21,7 +22,6 @@ export function concatAggregate(results: [path: string, data: Uint8Array][]): Ui
 }
 
 export function headerAggregate(results: [path: string, data: Uint8Array][]): Uint8Array {
-  const enc = new TextEncoder()
   const chunks: Uint8Array[] = []
   for (let i = 0; i < results.length; i++) {
     const entry = results[i]
@@ -30,7 +30,7 @@ export function headerAggregate(results: [path: string, data: Uint8Array][]): Ui
     if (results.length > 1) {
       let header = `==> ${path} <==\n`
       if (i > 0) header = '\n' + header
-      chunks.push(enc.encode(header))
+      chunks.push(encodeText(header))
     }
     chunks.push(data)
   }
@@ -38,7 +38,6 @@ export function headerAggregate(results: [path: string, data: Uint8Array][]): Ui
 }
 
 export function prefixAggregate(results: [path: string, data: Uint8Array][]): Uint8Array {
-  const enc = new TextEncoder()
   const dec = new TextDecoder()
   const lines: string[] = []
   for (const [path, data] of results) {
@@ -49,5 +48,5 @@ export function prefixAggregate(results: [path: string, data: Uint8Array][]): Ui
     }
   }
   if (lines.length === 0) return new Uint8Array(0)
-  return enc.encode(lines.join('\n') + '\n')
+  return encodeText(lines.join('\n') + '\n')
 }

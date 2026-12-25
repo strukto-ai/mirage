@@ -22,6 +22,7 @@ import { CPUS, HOSTNAME } from '../constants.ts'
 import { threadLimit } from '../utils/threads.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { extraOperandError } from '../../spec/usage.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 const DIGITS = /^[0-9]+$/
@@ -36,14 +37,14 @@ function nproc(
   const ignore = fl.asStr('ignore')
   if (ignore !== undefined && !DIGITS.test(ignore)) {
     const line = `nproc: invalid number: '${quoteText(ignore)}'\n`
-    return [null, new IOResult({ exitCode: 1, stderr: ENC.encode(line) })]
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(line) })]
   }
   const extra = texts[0]
   if (extra !== undefined) throw extraOperandError('nproc', extra)
   const machine = fl.asStr('machine')
   if (machine !== undefined && machine !== HOSTNAME) {
     const line = `nproc: ${quoteText(machine)}: no such machine\n`
-    return [null, new IOResult({ exitCode: 1, stderr: ENC.encode(line) })]
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(line) })]
   }
   const count = fl.asBool('all') ? CPUS : threadLimit(ctx.env ?? {}, CPUS)
   return [ENC.encode(`${String(Math.max(1, count - Number(ignore ?? 0)))}\n`), new IOResult()]

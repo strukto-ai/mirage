@@ -36,6 +36,7 @@ from mirage.core.google.client import (
     google_get,
     google_post,
 )
+from mirage.shell.bytes import lossy_text
 from mirage.utils.filetype import mime_type_for
 
 
@@ -66,7 +67,7 @@ MAILBOX = re.compile(r'(?:"(?:\\.|[^"\\])*"|[^,"])+')
 
 
 def _attachment_part(attachment: Attachment) -> MIMEBase:
-    name = attachment.filename
+    name = lossy_text(attachment.filename)
     mime_type = attachment.mime_type or mime_type_for(name)
     maintype, _, subtype = mime_type.partition("/")
     part = MIMEBase(maintype, subtype)

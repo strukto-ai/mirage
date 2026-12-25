@@ -26,6 +26,7 @@ from mirage.commands.quote import quote_text
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 CONTEXT = "id: --context (-Z) works only on an SELinux-enabled kernel\n"
@@ -99,6 +100,6 @@ async def id_cmd(
             err.append(f"id: cannot find name for {kind} ID {number}\n")
         shown = label if use_name and label is not None else str(number)
         out.append(shown + ("\0\0" if many else end))
-    return "".join(out).encode() or None, IOResult(
-        exit_code=1 if err else 0, stderr="".join(err).encode()
+    return encode_text("".join(out)) or None, IOResult(
+        exit_code=1 if err else 0, stderr=encode_text("".join(err))
     )

@@ -85,6 +85,7 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.utils.clock import system_now
 
@@ -196,12 +197,12 @@ def build_tag(
         when (int): the timestamp, in epoch seconds.
     """
     tag = Tag()
-    tag.name = name.encode()
+    tag.name = encode_text(name)
     tag.object = (type(target), target.id)
     tag.tagger = tagger
     tag.tag_time = when
     tag.tag_timezone = 0
-    tag.message = f"{message}\n".encode() if message else b""
+    tag.message = encode_text(f"{message}\n") if message else b""
     repo.object_store.add_object(tag)
     return tag
 
@@ -270,7 +271,7 @@ async def tag(
         err: list[str] = []
         doomed: list[tuple[str, Ref]] = []
         for name in operands:
-            ref = Ref(f"{TAG_PREFIX}{name}".encode())
+            ref = Ref(encode_text(f"{TAG_PREFIX}{name}"))
             if ref not in known:
                 err.append(f"error: {TagNotFoundError(name)}\n")
                 continue
@@ -284,17 +285,19 @@ async def tag(
         seen = Counter(ref for _name, ref in doomed)
         repeated = sorted(ref for ref, count in seen.items() if count > 1)
         if repeated:
-            blamed = RefUpdateConflictError(repeated[0].decode())
+            blamed = RefUpdateConflictError(decode_text(repeated[0]))
             err.append(f"error: {blamed}\n")
-            return None, IOResult(exit_code=1, stderr="".join(err).encode())
+            return None, IOResult(
+                exit_code=1, stderr=encode_text("".join(err))
+            )
         shas = [repo.refs[ref] for _name, ref in doomed]
         ids = await Abbreviator(repo).learn(shas)
         for (name, ref), sha in zip(doomed, shas, strict=True):
-            await delete_ref(vfs, location.commondir, ref.decode())
+            await delete_ref(vfs, location.commondir, decode_text(ref))
             gone = ids.cut(sha, abbrev_for(repo))
             out.append(f"Deleted tag '{name}' (was {gone})\n")
-        return "".join(out).encode(), IOResult(
-            exit_code=1 if err else 0, stderr="".join(err).encode()
+        return encode_text("".join(out)), IOResult(
+            exit_code=1 if err else 0, stderr=encode_text("".join(err))
         )
     if flags.listing or flags.lines is not None or filtered or not operands:
         # git reads a -n count while building the format it lists
@@ -341,7 +344,7 @@ async def tag(
     name = operands[0]
     if not valid_ref_name(name):
         raise InvalidTagNameError(name)
-    ref = Ref(f"{TAG_PREFIX}{name}".encode())
+    ref = Ref(encode_text(f"{TAG_PREFIX}{name}"))
     if ref in known and not flags.force:
         raise TagExistsError(name)
     if flags.annotate and flags.message is None:
@@ -364,16 +367,16 @@ async def tag(
     # After the object is built, which is git's order: an annotated
     # tag whose ref cannot be locked has already been written to the
     # database and is left there unreferenced.
-    held = blocking_ref(known, ref.decode())
+    held = blocking_ref(known, decode_text(ref))
     if held is not None:
-        raise RefLockError(ref.decode(), held)
+        raise RefLockError(decode_text(ref), held)
     shown = (
         None if was is None else await short_id(repo, was, abbrev_for(repo))
     )
-    await write_ref(vfs, location.commondir, ref.decode(), pointed)
+    await write_ref(vfs, location.commondir, decode_text(ref), pointed)
     if shown is None:
         return None, IOResult()
-    return f"Updated tag '{name}' (was {shown})\n".encode(), IOResult()
+    return encode_text(f"Updated tag '{name}' (was {shown})\n"), IOResult()
 
 
 def tag_read_only(

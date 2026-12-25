@@ -90,6 +90,7 @@ class SqlVFS(BaseVFS):
     reads_ranges: bool = True
     refuses_taken: bool = True
     local: bool = True
+    byte_names: bool = True
     walk_limit: int = LOCAL_WALK_LIMIT
 
     def __init__(

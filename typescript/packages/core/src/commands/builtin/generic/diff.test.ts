@@ -4362,3 +4362,21 @@ it('takes a backend failing an exclude file as trouble', async () => {
     2,
   ])
 })
+
+describe('a name that is not UTF-8', () => {
+  it.each([
+    ["diff -q f $'g\\xff'", 1, 'Files f and g\xff differ\n', ''],
+    ["diff --label $'l\\xff' --label m -u f $'g\\xff' | head -n 2", 0, '--- l\xff\n+++ m\n', ''],
+    ["diff f $'no\\xff'", 2, '', 'diff: no\xff: No such file or directory\n'],
+  ])('heads a diff: %s', async (line, code, out, err) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+    const text = (bytes: Uint8Array): string => Buffer.from(bytes).toString('latin1')
+    try {
+      await ws.shell("cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'")
+      const io = await ws.shell(line)
+      expect([io.exitCode, text(io.stdout), text(io.stderr)]).toEqual([code, out, err])
+    } finally {
+      await ws.close()
+    }
+  })
+})

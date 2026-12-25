@@ -346,3 +346,10 @@ def test_flag_object_refuses(
     with pytest.raises(ValueError) as caught:
         flag_object(inputs, _view(*typed), texts)
     assert str(caught.value) == reason
+
+
+def test_a_value_that_is_not_utf8_is_text_in_json():
+    assert json_object(['{"q\udcff": "a\udcff"}']) == {"q\ufffd": "a\ufffd"}
+    flags = FlagView(FlagBag({"q": "a\udcff"}), None)
+    inputs = (FlagInput("--q", "q", "str"),)
+    assert flag_object(inputs, flags, []) == {"q": "a\ufffd"}

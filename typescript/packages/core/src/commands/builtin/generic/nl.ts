@@ -17,15 +17,13 @@ import type { JsonValue, PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { chainOutput, closeStream, openStream, type OpenStream } from '../../../rs/stream.ts'
-import { byteView, utf8Locale } from '../../../shell/bytes.ts'
+import { byteView, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { stdinStream } from '../utils/stream.ts'
 import { reportedStream } from '../utils/operands.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { specOf } from '../../spec/builtins.ts'
-
-const ENC = new TextEncoder()
 
 // The options mirage-rs validates as GNU does, each occurrence in the order
 // the line typed them.
@@ -78,7 +76,7 @@ async function* numbered(
   } catch (err) {
     if (!(err instanceof StreamRefusal)) throw err
     io.exitCode = 1
-    io.stderr = ENC.encode(`${err.message}\n`)
+    io.stderr = encodeText(`${err.message}\n`)
     return
   }
   try {

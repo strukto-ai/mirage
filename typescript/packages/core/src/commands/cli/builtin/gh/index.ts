@@ -26,6 +26,7 @@ import { adminSpecs, repoGroupSpecs } from './admin.ts'
 import { flag, JQ, JSON as JSON_FIELDS, REPO, TEMPLATE } from './args.ts'
 import { searchHandlers, searchSpec } from './search.ts'
 import type { RepoEditField } from './types.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 const LIMIT_30 = new Argument(['-L', '--limit'], {
   type: 'int',
@@ -1257,7 +1258,7 @@ function helpCmd(
       .sort(compareCodePoints)
     const asked = texts.map((word) => `\`${word}\``).join(' ')
     const usage = `Usage:  gh <command> <subcommand> [flags]\n\nAvailable commands:\n${names.join('')}`
-    return [null, new IOResult({ stderr: ENC.encode(`Unknown help topic [${asked}]\n${usage}`) })]
+    return [null, new IOResult({ stderr: encodeText(`Unknown help topic [${asked}]\n${usage}`) })]
   }
   return [ENC.encode(nodeHelp(['gh', ...path].join(' '), node, GH.spec.usageStyle)), new IOResult()]
 }

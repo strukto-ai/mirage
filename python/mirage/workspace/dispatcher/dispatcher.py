@@ -5253,7 +5253,8 @@ class Dispatcher:
         to land on its own.
 
         It joins when its bytes are whole, its mount writes a batch
-        (``MountEntry.batches_write``) and no other write holds its name:
+        (``MountEntry.batches_write``) and can hold its name, and no other
+        write holds that name:
         a write that would wait for a name leaves first, so a batch never
         waits on a write that waits on the batch. A staged unit's landing
         holds every name of its batch itself, so its writes wait on none.
@@ -5269,6 +5270,7 @@ class Dispatcher:
         if (
             isinstance(call.kwargs.get("data"), bytes)
             and mount.batches_write()
+            and mount.spells(call.path.virtual)
             and (
                 call.names_held
                 or not any(self._writers.held(key) for key in keys)
@@ -5421,8 +5423,9 @@ class Dispatcher:
     ) -> Any:
         """Hold a write of a file's bytes in its unit's stage.
 
-        The file is checked as the write would be: a folder there, or no
-        folder to make it in, refuses it now. An append to a file the
+        The file is checked as the write would be: a folder there, no
+        folder to make it in, or a name the mount cannot hold refuses it
+        now. An append to a file the
         unit has not otherwise written holds only what it adds, so it
         lands as an append; any other write holds the whole content, made
         from what the unit holds or the store has, with the version the
@@ -5493,6 +5496,7 @@ class Dispatcher:
             path (PathSpec): the file it writes.
             data (bytes): the bytes it writes, read whole.
         """
+        mount.require_spelled(name, path, call.kwargs)
         held = stage.held(path.virtual)
         row = None if held is not None else await self._holdable(call, path)
         if name == "create" and (held is not None or row is not None):

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from mirage.commands.cli.builtin.git.tree import Tree
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.io.types import ByteSource
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 
 # One comparison: the old side's entries, then the new side's.
@@ -57,7 +57,7 @@ def entry_path(location: RepoLocation, name: bytes) -> PathSpec:
         location (RepoLocation): the discovered repository.
         name (bytes): Git's repository-relative name.
     """
-    return location.worktree.join(name.decode("utf-8", "surrogateescape"))
+    return location.worktree.join(decode_text(name))
 
 
 def deltas(

@@ -86,13 +86,12 @@ import {
 } from './cp.ts'
 import type { FlagView } from '../../spec/flag_view.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
-import { MoveError } from '../../../errors/types.ts'
+import { InvalidNameError, MoveError } from '../../../errors/types.ts'
 import type { FsCondition } from '../../../errors/types.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.mv')
-
-const ENC = new TextEncoder()
 
 // Bound on the --exchange staging-name probe.
 const HOLDING_ATTEMPTS = 100
@@ -200,6 +199,12 @@ function replaceError(src: PathSpec, target: PathSpec, reason: string, across: b
     return `mv: inter-device move failed: '${src.rawPath}' to '${target.rawPath}'; unable to remove target: ${reason}`
   }
   return `mv: cannot overwrite '${target.rawPath}': ${reason}`
+}
+
+// The line for a rename refused with EINVAL, which mv takes for a directory
+// moved below itself. Mirrors Python's _into_itself.
+function intoItself(src: PathSpec, target: PathSpec): string {
+  return `mv: cannot move '${src.rawPath}' to a subdirectory of itself, '${target.rawPath}'`
 }
 
 // GNU's line for a source mv could not move onto its target. Mirrors
@@ -409,7 +414,7 @@ export async function mvGeneric(
   if (flags.targetDir !== null) {
     const err = await targetDirError('mv', following, dst)
     if (err !== null) {
-      return [null, new IOResult({ stderr: ENC.encode(`${err}\n`), exitCode: 1 })]
+      return [null, new IOResult({ stderr: encodeText(`${err}\n`), exitCode: 1 })]
     }
     dstIsDir = true
     dstExists = true
@@ -534,9 +539,7 @@ export async function mvGeneric(
     const busy =
       typedName(src) === '.' || typedName(src) === '..' || mountRoot?.(src.virtual) === true
     if (!busy && keyOf(target).startsWith(keyOf(src) + '/')) {
-      errors.push(
-        `mv: cannot move '${src.rawPath}' to a subdirectory of itself, '${target.rawPath}'`,
-      )
+      errors.push(intoItself(src, target))
       continue
     }
     const probe =
@@ -808,6 +811,10 @@ export async function mvGeneric(
           }
           continue
         }
+        if (err instanceof InvalidNameError) {
+          errors.push(intoItself(src, target))
+          continue
+        }
         // A backend rename that refuses (e.g. a destination whose parent
         // chain is not all directories) is one failed operand, not an
         // aborted command: GNU reports it and keeps going with the
@@ -828,7 +835,7 @@ export async function mvGeneric(
       lines.push(line)
     }
   }
-  const output: ByteSource | null = lines.length > 0 ? ENC.encode(lines.join('\n') + '\n') : null
+  const output: ByteSource | null = lines.length > 0 ? encodeText(lines.join('\n') + '\n') : null
   return [
     output,
     new IOResult({

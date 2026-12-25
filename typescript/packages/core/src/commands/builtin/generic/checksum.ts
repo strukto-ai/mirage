@@ -18,7 +18,7 @@ import { ByteSpool } from '../../../io/spool.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused } from '../../../rs/scan.ts'
 import { openStreamSync, reduceStream, runStream } from '../../../rs/stream.ts'
-import { byteView } from '../../../shell/bytes.ts'
+import { byteView, encodeText, textView } from '../../../shell/bytes.ts'
 import { UsageError } from '../../errors.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
@@ -117,7 +117,7 @@ async function hashSource(
 }
 
 async function report(io: IOResult, prog: string, path: PathSpec, err: unknown): Promise<void> {
-  io.stderr = concat([await materialize(io.stderr), ENC.encode(fsErrorLine(prog, path, err))])
+  io.stderr = concat([await materialize(io.stderr), encodeText(fsErrorLine(prog, path, err))])
   io.exitCode = 1
 }
 
@@ -164,7 +164,7 @@ export async function hashOperands(
       }
     } catch (err) {
       if (!isFsError(err)) throw err
-      parts.push(ENC.encode(fsErrorLine(prog, p, err)))
+      parts.push(encodeText(fsErrorLine(prog, p, err)))
       io.exitCode = 1
       continue
     }
@@ -300,7 +300,7 @@ function cksumMode(fl: FlagView): [boolean, string | undefined] {
 }
 
 function failure(message: string): IOResult {
-  return new IOResult({ exitCode: 1, stderr: ENC.encode(`${message}\n`) })
+  return new IOResult({ exitCode: 1, stderr: encodeText(`${message}\n`) })
 }
 
 /**
@@ -416,20 +416,20 @@ function hashLine(
   if (parsed.encoding === 'raw') return digest
   const ending = parsed.zero ? '\0' : '\n'
   if (SUMS.has(parsed.algorithm)) {
-    return concat([digest, ENC.encode(`${named ? ` ${label}` : ''}${ending}`)])
+    return concat([digest, encodeText(`${named ? ` ${label}` : ''}${ending}`)])
   }
   const escape = !parsed.zero && /[\\\n\r]/.test(label)
   const lead = escape ? '\\' : ''
   const shown = escape ? escapedName(label) : label
   if (parsed.tag) {
     return concat([
-      ENC.encode(`${lead}${tag(parsed.algorithm)} (${shown}) = `),
+      encodeText(`${lead}${tag(parsed.algorithm)} (${shown}) = `),
       digest,
-      ENC.encode(ending),
+      encodeText(ending),
     ])
   }
   const marker = parsed.binary ? '*' : ' '
-  return concat([ENC.encode(lead), digest, ENC.encode(` ${marker}${shown}${ending}`)])
+  return concat([encodeText(lead), digest, encodeText(` ${marker}${shown}${ending}`)])
 }
 
 // The recorded name resolves against the command's cwd, exactly like GNU
@@ -526,8 +526,9 @@ async function hashCheck(
         continue
       }
       parsedAny = true
-      const [expected, filename, named, shown] = record.parsed
-      const target = checkTarget(filename, ctx.cwd.virtual, mountPrefix)
+      const [expected, filename, named, verdict] = record.parsed
+      const shown = textView(verdict)
+      const target = checkTarget(textView(filename), ctx.cwd.virtual, mountPrefix)
       let digest: string
       try {
         digest = DEC.decode(await hashSource(listedFile(listed, target), named))
@@ -536,7 +537,7 @@ async function hashCheck(
         // GNU --ignore-missing skips only absence; a permission or
         // transport-shaped failure still reports and fails the check.
         if (parsed.ignoreMissing && isMissingPath(error)) continue
-        await errors.append(ENC.encode(fsErrorLine(name, target, error)))
+        await errors.append(encodeText(fsErrorLine(name, target, error)))
         if (!parsed.status) await checkNote(output, `${shown}: FAILED open or read`)
         readFailures += 1
         continue
@@ -628,7 +629,7 @@ async function* checkLines(
 }
 
 async function checkNote(store: ByteSpool, line: string): Promise<void> {
-  await store.append(ENC.encode(`${line}\n`))
+  await store.append(encodeText(`${line}\n`))
 }
 
 // Verify each operand as a checksum list, stdin when there is none: GNU

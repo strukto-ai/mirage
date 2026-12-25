@@ -20,8 +20,7 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { Argument, CommandSpec } from '../../spec/types.ts'
 import { failed, listed, shown } from './call.ts'
 import { GET_PROMPT, LIST_PROMPTS } from './constants.ts'
-
-const ENCODER = new TextEncoder()
+import { encodeText, lossyText } from '../../../shell/bytes.ts'
 
 /**
  * The two subcommands a server's prompts become: one lists them and the
@@ -81,9 +80,9 @@ export async function getPrompt(
     const cut = pair.indexOf('=')
     if (cut < 1) {
       const message = `${GET_PROMPT}: --arg: expected KEY=VALUE, got '${pair}'\n`
-      return [null, new IOResult({ exitCode: 2, stderr: ENCODER.encode(message) })]
+      return [null, new IOResult({ exitCode: 2, stderr: encodeText(message) })]
     }
-    args[pair.slice(0, cut)] = pair.slice(cut + 1)
+    args[lossyText(pair.slice(0, cut))] = lossyText(pair.slice(cut + 1))
   }
   let result
   try {
@@ -94,5 +93,5 @@ export async function getPrompt(
   const text = result.messages
     .map((message) => `${message.role}: ${shown(message.content)}`)
     .join('\n')
-  return [ENCODER.encode(text === '' || text.endsWith('\n') ? text : `${text}\n`), new IOResult()]
+  return [encodeText(text === '' || text.endsWith('\n') ? text : `${text}\n`), new IOResult()]
 }

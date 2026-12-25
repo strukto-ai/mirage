@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import { byteChar } from '../../../../shell/bytes.ts'
+import { byteChar, encodeText } from '../../../../shell/bytes.ts'
 import { compileSpec } from '../../../spec/compile.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 
@@ -62,8 +62,6 @@ const VALUE_ESCAPES: Readonly<Record<string, string>> = {
 }
 const QUOTED_HEADER = /^\s*\[([A-Za-z0-9.-]+)\s+"((?:[^"\\\n]|\\.)*)"\s*\]/
 const DOTTED_HEADER = /^\s*\[([A-Za-z0-9-]+)\.([^\]\s]*)\]/
-
-const ENC = new TextEncoder()
 
 /**
  * Where repository discovery begins for this invocation.
@@ -317,9 +315,9 @@ export function requireVfs(ctx: Context): Files {
  */
 export function fatal(exc: GitError): CommandFnResult {
   const body = exc.prefix === null ? `${exc.message}\n` : `${exc.prefix}: ${exc.message}\n`
-  const data = ENC.encode(body)
+  const data = encodeText(body)
   if (exc.stream === 'stdout') return [data, new IOResult({ exitCode: exc.exitCode })]
-  const told = exc.report === '' ? null : ENC.encode(exc.report)
+  const told = exc.report === '' ? null : encodeText(exc.report)
   return [told, new IOResult({ exitCode: exc.exitCode, stderr: data })]
 }
 

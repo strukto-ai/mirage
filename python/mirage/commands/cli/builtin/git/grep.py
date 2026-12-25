@@ -72,6 +72,7 @@ from mirage.rs.regex import (
 )
 from mirage.shell.bytes import (
     byte_view,
+    decode_text,
     encode_text,
     from_byte_view,
     utf8_locale,
@@ -613,7 +614,7 @@ async def grep(
     read: dict[str, int] = {}
     for revision, entries in sources:
         for path, (mode, oid) in sorted(entries.items()):
-            relative = path.decode("utf-8", "surrogateescape")
+            relative = decode_text(path)
             # Every source is what the session sees already, at the
             # place its tree stands.
             if mode not in (REGULAR, EXECUTABLE) or (

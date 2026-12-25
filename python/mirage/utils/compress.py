@@ -31,6 +31,7 @@ from mirage.rs.stream import (
     open_stream,
     stream_output_chunks,
 )
+from mirage.shell.bytes import byte_view, text_view
 from mirage.types import JsonValue
 
 
@@ -182,8 +183,12 @@ def _failure(
 def _facts(
     stream: OpenStream, on_facts: Callable[[GzipFacts], None] | None
 ) -> None:
-    if on_facts is not None:
-        on_facts(GzipFacts.model_validate_json(stream.metadata()))
+    if on_facts is None:
+        return
+    facts = GzipFacts.model_validate_json(stream.metadata())
+    if facts.name is not None:
+        facts.name = text_view(facts.name)
+    on_facts(facts)
 
 
 def _raised(
@@ -265,7 +270,7 @@ async def gzip_compress_stream(
             "operation": "encode",
             "format": "gzip",
             "level": level,
-            "name": name,
+            "name": byte_view(name),
             "mtime": mtime,
         },
     )

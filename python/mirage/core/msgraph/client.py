@@ -28,6 +28,7 @@ from mirage.core.api.client import RetryPolicy, api_request, header_delay
 from mirage.core.api.errors import ApiError, error_body
 from mirage.core.msgraph.config import MsGraphConfig, graph_api
 from mirage.core.msgraph.constants import MAX_BACKOFF, RETRY_STATUSES
+from mirage.shell.bytes import lossy_text
 from mirage.utils.ranges import ByteWindow
 from mirage.utils.records import as_object, string_of
 from mirage.vfs.secrets import reveal_secret
@@ -48,7 +49,7 @@ def id_segment(value: str) -> str:
     Args:
         value (str): the identifier, unescaped.
     """
-    return quote(value, safe="!*'()")
+    return quote(lossy_text(value), safe="!*'()")
 
 
 def encoded_path(path: str) -> str:

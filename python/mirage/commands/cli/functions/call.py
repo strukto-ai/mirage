@@ -29,6 +29,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import ecma_json_text
 from mirage.io.types import IOResult
+from mirage.shell.bytes import encode_text
 from mirage.shell.join import shell_join
 from mirage.types import JsonValue, PathSpec
 
@@ -102,11 +103,11 @@ async def call_function(
         arguments = flag_object(inputs, FlagView(ctx.flags, ctx.spec), texts)
     except ValueError as error:
         return None, IOResult(
-            exit_code=2, stderr=f"{name}: {error}\n".encode()
+            exit_code=2, stderr=encode_text(f"{name}: {error}\n")
         )
     if ctx.shell is None:
         said = f"{name}: needs a session to run in\n"
-        return None, IOResult(exit_code=1, stderr=said.encode())
+        return None, IOResult(exit_code=1, stderr=encode_text(said))
     ran = await ctx.shell(
         shell_join([INTERPRETER, "-c", program(source, function, arguments)])
     )

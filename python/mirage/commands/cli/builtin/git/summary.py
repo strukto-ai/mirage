@@ -20,6 +20,7 @@ from dulwich.objects import Blob, Commit, ObjectID
 from mirage.commands.cli.builtin.git.constants import GITLINK
 from mirage.commands.cli.builtin.git.dates import plural
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.utils.width import text_width
 
 ROOT_COMMIT = "(root-commit) "
@@ -144,7 +145,7 @@ def diffstat(
             insertions, deletions = _count_lines(old_data, new_data, ignore)
         stats.append(
             FileStat(
-                path=path.decode("utf-8", errors="replace"),
+                path=decode_text(path),
                 insertions=insertions,
                 deletions=deletions,
                 binary=binary,
@@ -187,7 +188,7 @@ def _fitted_name(path: str, column: int) -> str:
     slash = tail.find(SLASH)
     if slash >= 0:
         tail = tail[slash:]
-    return ELIDED + tail.decode("utf-8", "surrogateescape")
+    return ELIDED + decode_text(tail)
 
 
 def stat_table(stats: list[FileStat], width: int = STAT_WIDTH) -> list[str]:
@@ -305,7 +306,7 @@ def report(
         shown (str): the commit's id as it prints (``short_id``).
         root (bool): whether this is the repository's first commit.
     """
-    title = commit.message.decode("utf-8", errors="replace").split("\n")[0]
+    title = decode_text(commit.message).split("\n")[0]
     where = branch if branch is not None else "detached HEAD"
     marker = ROOT_COMMIT if root else ""
-    return f"[{where} {marker}{shown}] {title}\n".encode() + changes
+    return encode_text(f"[{where} {marker}{shown}] {title}\n") + changes

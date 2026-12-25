@@ -47,7 +47,7 @@ from mirage.io.spool import ByteSpool
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import OpenStream, Served, open_stream, serve_requests
-from mirage.shell.bytes import byte_view, utf8_locale
+from mirage.shell.bytes import byte_view, encode_text, utf8_locale
 from mirage.types import JsonValue, PathSpec, ReadStreamFn
 from mirage.utils.ranges import window_sizes
 
@@ -255,7 +255,7 @@ async def tac(
         )
     except StreamRefusal as refusal:
         return None, IOResult(
-            exit_code=1, stderr=f"{refusal.message}\n".encode()
+            exit_code=1, stderr=encode_text(f"{refusal.message}\n")
         )
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)

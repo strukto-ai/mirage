@@ -87,22 +87,18 @@ def mapped_identity(identity: str, entries: tuple[MailmapEntry, ...]) -> str:
 
 
 async def load_mailmap(
-    vfs: Files, location: RepoLocation, exact: bool = False
+    vfs: Files, location: RepoLocation
 ) -> tuple[MailmapEntry, ...]:
-    """Read the worktree mailmap through the workspace data plane.
+    """Read the worktree mailmap through the workspace data plane, every
+    byte kept, so a name that is not UTF-8 matches byte for byte as git's
+    does.
 
     Args:
         vfs (Files): the session's files.
         location (RepoLocation): discovered repository.
-        exact (bool): keep every byte, as ``decode_text`` reads object
-            headers, so a name that is not UTF-8 matches byte for byte as
-            git's does; otherwise such a byte reads as U+FFFD, as the log
-            family reads identities.
     """
     data = await read_optional(vfs, location.worktree.join(".mailmap")) or b""
-    return parse_mailmap(
-        decode_text(data) if exact else data.decode("utf-8", "replace")
-    )
+    return parse_mailmap(decode_text(data))
 
 
 def use_mailmap(fl: FlagView, enabled: bool) -> bool:

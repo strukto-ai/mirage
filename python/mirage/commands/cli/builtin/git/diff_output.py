@@ -77,7 +77,7 @@ from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.commands.cli.builtin.git.util import maybe_bool, multivar
 from mirage.commands.spec.constants import INT_VALUE
 from mirage.commands.spec.flag_view import FlagView
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.workspace.files import Files
 
 RENAME_SCORE = 50
@@ -194,7 +194,7 @@ def _prefixes_of(
     """
     source, target = "a/", "b/"
     if config.get("noprefix") is not None and maybe_bool(
-        (config["noprefix"] or "").encode()
+        encode_text(config["noprefix"] or "")
     ):
         source, target = "", ""
     source = config.get("srcprefix") or source
@@ -225,8 +225,8 @@ async def prefix_config(
     values: dict[str, str | None] = {}
     cfg = await read_config(vfs, location)
     for name in ("noprefix", "srcprefix", "dstprefix"):
-        found = multivar(cfg, (b"diff",), name.encode())
-        values[name] = found[-1].decode() if found else None
+        found = multivar(cfg, (b"diff",), encode_text(name))
+        values[name] = decode_text(found[-1]) if found else None
     return values
 
 
@@ -433,7 +433,7 @@ def compare(
     changed = sorted(
         p for p in set(before) | set(after) if before.get(p) != after.get(p)
     )
-    names = {p.decode("utf-8", errors="surrogateescape"): p for p in changed}
+    names = {decode_text(p): p for p in changed}
     codes = {
         name: (
             "A"
@@ -604,8 +604,8 @@ def render_changes(
         for side in (row.old, row.new)
     )
     for row in rows:
-        name = row.path.decode("utf-8", errors="surrogateescape")
-        origin = row.old_path.decode("utf-8", errors="surrogateescape")
+        name = decode_text(row.path)
+        origin = decode_text(row.old_path)
         shown = quote_path(name, False, fully)
         status = f"R{row.score:03d}" if row.status == "R" else row.status
         nul = flags.terminator == "\0"
@@ -921,7 +921,7 @@ def limited(
         path: entry
         for path, entry in found.items()
         if pathspec_selects(
-            path.decode("utf-8", errors="surrogateescape"),
+            decode_text(path),
             pathspecs,
             stat.S_ISDIR(entry[0]),
         )
@@ -1178,7 +1178,7 @@ def commit_result(
     lines = []
     for path in sorted(common) if names or flags.raw else []:
         status = "".join(m[path].status for m in maps)
-        name = path.decode("utf-8", errors="surrogateescape")
+        name = decode_text(path)
         shown = (
             name
             if flags.terminator == "\0"
@@ -1309,7 +1309,7 @@ def combined_patch(
             continue
         deleted = new is None
         created = not deleted and all(row.status == "A" for row in changes)
-        name = path.decode("utf-8", errors="surrogateescape")
+        name = decode_text(path)
         width = abbrev_for(repo) if index_width is None else index_width
         out.append(
             f"diff --{'cc' if dense else 'combined'} "
@@ -1368,7 +1368,7 @@ def text_lines(data: bytes) -> list[str]:
     Args:
         data (bytes): the blob's bytes.
     """
-    *whole, rest = data.decode("utf-8", errors="replace").split("\n")
+    *whole, rest = decode_text(data).split("\n")
     return [line + "\n" for line in whole] + ([rest] if rest else [])
 
 
@@ -1427,7 +1427,7 @@ def join_output(
 ) -> bytes:
     if not bodies:
         return header
-    line = separator_line(commit, kind, flags).encode()
+    line = encode_text(separator_line(commit, kind, flags))
     blocks = []
     for index, body in enumerate(bodies):
         if body is None:
@@ -1440,7 +1440,7 @@ def join_output(
                 full = cut(commit.id, width)
                 parent = cut(commit.parents[index], width)
             head = head.replace(
-                full.encode(), f"{full} (from {parent})".encode(), 1
+                encode_text(full), encode_text(f"{full} (from {parent})"), 1
             )
         gap = line if head and (body or is_combined(commit, flags)) else b""
         if not body and head and not gap and empty_summary:

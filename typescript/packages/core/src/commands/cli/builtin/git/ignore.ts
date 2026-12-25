@@ -18,11 +18,10 @@ import { readOptional } from './io.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import type { RepoLocation } from './types.ts'
 import { rstripChars } from '../../../../utils/text.ts'
+import { decodeText } from '../../../../shell/bytes.ts'
 
 export const GITIGNORE = '.gitignore'
 export const INFO_EXCLUDE = 'info/exclude'
-
-const DEC = new TextDecoder('utf-8', { fatal: false })
 
 /** One parsed `.gitignore` line. */
 export interface Rule {
@@ -112,10 +111,13 @@ function translate(pattern: string, anchored: boolean): string {
   return out
 }
 
-/** Parse one `.gitignore` file's contents into rules, in file order. */
+/** Parse one `.gitignore` file's contents into rules, in file order, past a byte order mark. */
 export function parseRules(text: string): Rule[] {
   const rules: Rule[] = []
-  for (const [index, raw] of text.split('\n').entries()) {
+  for (const [index, raw] of text
+    .replace(/^\uFEFF/, '')
+    .split('\n')
+    .entries()) {
     // Trailing spaces are not part of a pattern unless escaped, and a blank or
     // commented line is not a pattern at all.
     let line = raw.replace(/\r$/, '')
@@ -224,7 +226,7 @@ export class IgnoreStack {
    */
   push(prefix: string, patterns: Uint8Array): IgnoreStack {
     return new IgnoreStack(
-      [...this.filters, [prefix, parseRules(DEC.decode(patterns))]],
+      [...this.filters, [prefix, parseRules(decodeText(patterns))]],
       this.commandLine,
     )
   }
@@ -235,7 +237,7 @@ export class IgnoreStack {
    * @param patterns the rules, one per line
    */
   commanded(patterns: Uint8Array): IgnoreStack {
-    return new IgnoreStack(this.filters, parseRules(DEC.decode(patterns)))
+    return new IgnoreStack(this.filters, parseRules(decodeText(patterns)))
   }
 
   /**
@@ -302,10 +304,10 @@ export async function loadIgnoreFiles(vfs: Files, location: RepoLocation): Promi
     const source = exclude.virtual.startsWith(top)
       ? exclude.virtual.slice(top.length)
       : exclude.virtual
-    files.push({ prefix: '', source, rules: parseRules(DEC.decode(privateRules)) })
+    files.push({ prefix: '', source, rules: parseRules(decodeText(privateRules)) })
   }
   const root = await readOptional(vfs, location.worktree.join(GITIGNORE))
   if (root !== null)
-    files.push({ prefix: '', source: GITIGNORE, rules: parseRules(DEC.decode(root)) })
+    files.push({ prefix: '', source: GITIGNORE, rules: parseRules(decodeText(root)) })
   return files
 }

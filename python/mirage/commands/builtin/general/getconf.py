@@ -19,6 +19,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.memory import memory_budget
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 USAGE = (
@@ -509,13 +510,13 @@ async def getconf(
             + "\n"
             for name, value in GETCONF_VARIABLES
         ]
-        return "".join(lines).encode(), IOResult()
+        return encode_text("".join(lines)), IOResult()
     if not texts or len(texts) > 2:
         return None, IOResult(exit_code=2, stderr=USAGE)
     row = variable(texts[0])
     if row is None:
         err = f"getconf: Unrecognized variable `{texts[0]}'\n"
-        return None, IOResult(exit_code=2, stderr=err.encode())
+        return None, IOResult(exit_code=2, stderr=encode_text(err))
     name, value = row[0], live_value(*row)
     if (name in PATH_VARIABLES) != (len(texts) == 2):
         return None, IOResult(exit_code=2, stderr=USAGE)
@@ -525,5 +526,5 @@ async def getconf(
         and not await path_exists(ctx, texts[1])
     ):
         err = f"getconf: pathconf: {texts[1]}: No such file or directory\n"
-        return None, IOResult(exit_code=3, stderr=err.encode())
+        return None, IOResult(exit_code=3, stderr=encode_text(err))
     return f"{UNDEFINED if value is None else value}\n".encode(), IOResult()

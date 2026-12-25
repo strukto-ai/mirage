@@ -1668,3 +1668,24 @@ it.each([
     await ws.close()
   }
 })
+
+describe('a name that is not UTF-8', () => {
+  it.each([
+    [
+      'tree -J --noreport .',
+      0,
+      '[\n  {"type":"directory","name":".","contents":[\n    {"type":"file","name":"f"},\n    {"type":"file","name":"g\xff"}\n  ]}\n\n]\n',
+      '',
+    ],
+  ])('keeps its byte in JSON: %s', async (line, code, out, err) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+    const text = (bytes: Uint8Array): string => Buffer.from(bytes).toString('latin1')
+    try {
+      await ws.shell("cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'")
+      const io = await ws.shell(line)
+      expect([io.exitCode, text(io.stdout), text(io.stderr)]).toEqual([code, out, err])
+    } finally {
+      await ws.close()
+    }
+  })
+})

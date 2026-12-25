@@ -292,7 +292,7 @@ def _peeled(repo: BaseRepo, obj: RefObject) -> RefObject | None:
             return None
         target = head[len(OBJECT_HEADER) :].decode("ascii", "replace").strip()
         # Only a store that does not hash what it holds can loop.
-        if target in seen or not visible_object(repo, target.encode()):
+        if target in seen or not visible_object(repo, encode_text(target)):
             return None
         seen.add(target)
         shown = ref_object(repo, target)
@@ -362,9 +362,7 @@ def ref_table(repo: BaseRepo) -> dict[str, str]:
     for key in repo.refs.allkeys():
         raw = repo.refs.read_loose_ref(key)
         if raw is not None:
-            table[key.decode("utf-8", "replace")] = raw.decode(
-                "utf-8", "replace"
-            )
+            table[decode_text(key)] = decode_text(raw)
     return table
 
 
@@ -467,7 +465,7 @@ async def worktree_heads(repo: Repo) -> dict[str, str]:
 
     async def note(gitdir: PathSpec, path: str) -> None:
         data = await read_optional(vfs, gitdir.join(f"{HEAD_FILE}"))
-        text = (data or b"").decode("utf-8", "replace").strip()
+        text = decode_text(data or b"").strip()
         if text.startswith(SYMREF_PREFIX):
             heads.setdefault(text[len(SYMREF_PREFIX) :].strip(), path)
 
@@ -488,7 +486,7 @@ async def worktree_heads(repo: Repo) -> dict[str, str]:
         data = await read_optional(vfs, linked.join(GITDIR_FILE))
         if data is None:
             continue
-        path = data.decode("utf-8", "replace").strip()
+        path = decode_text(data).strip()
         await note(
             linked, path[: -len("/.git")] if path.endswith("/.git") else path
         )
@@ -521,7 +519,7 @@ def _detached_label(repo: BaseRepo, target: str, moved: bytes) -> str:
         if root == moved:
             return target
     elif target != "HEAD" and root is None and len(found) == 1:
-        obj = repo.object_store[repo.refs[Ref(found[0].encode())]]
+        obj = repo.object_store[repo.refs[Ref(encode_text(found[0]))]]
         while isinstance(obj, Tag):
             obj = repo.object_store[obj.object[1]]
         if obj.id == moved:
@@ -550,7 +548,7 @@ async def detached_line(repo: Repo, head: HeadRef) -> str:
     )
     for row in reversed((log or b"").splitlines()):
         record, _, message = row.partition(b"\t")
-        text = message.decode("utf-8", "replace")
+        text = decode_text(message)
         if not text.startswith(CHECKOUT_MOVE) or " to " not in text:
             continue
         target = text[len(CHECKOUT_MOVE) :].split(" to ", 1)[1]
@@ -648,7 +646,7 @@ async def ref_listing(
                 repo.dispatch, repo.location.gitdir.join(f"{name}")
             )
             if data:
-                table[name] = data.decode("utf-8", "replace").split("\n", 1)[0]
+                table[name] = decode_text(data).split("\n", 1)[0]
     known = known_names(table, names)
     items, errors = await asyncio.to_thread(
         listed_refs, repo, table, wanted, fields
@@ -682,11 +680,11 @@ async def ref_listing(
         ),
         head=head_ref(table),
         abbrev=abbrev_for(repo),
-        mailmap=await load_mailmap(repo.dispatch, repo.location, exact=True)
+        mailmap=await load_mailmap(repo.dispatch, repo.location)
         if mailmapped(fields)
         else (),
         date=date,
-        suffixes=tuple(value.decode("utf-8", "replace") for value in suffixes),
+        suffixes=tuple(decode_text(value) for value in suffixes),
     )
     widths = abbreviation_requests(fields, items, ctx)
     if widths:
@@ -758,11 +756,7 @@ def configured_sort(cfg: ConfigFile, verb: bytes) -> tuple[str, ...]:
         verb (bytes): ``tag`` or ``branch``.
     """
     values = config_values(cfg, (verb,), b"sort")
-    return (
-        tuple(v.decode("utf-8", "replace") for v in values)
-        if values
-        else ("refname",)
-    )
+    return tuple(decode_text(v) for v in values) if values else ("refname",)
 
 
 def listing_result(
@@ -784,5 +778,5 @@ def listing_result(
         )
     return encode_text(out), IOResult(
         exit_code=stopped.exit_code if stopped is not None else 0,
-        stderr=stderr.encode(),
+        stderr=encode_text(stderr),
     )

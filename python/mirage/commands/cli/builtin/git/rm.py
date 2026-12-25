@@ -60,6 +60,7 @@ from mirage.commands.cli.builtin.git.worktree import UNTRACKED_NO, scan
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import FileType, PathSpec
 from mirage.workspace.files import Files
 
@@ -203,15 +204,15 @@ async def refuse_lost_work(
         paths (list[str]): the selected paths that hold an index entry.
         cached (bool): whether ``--cached`` was given.
     """
-    chosen = {path.encode(): entries[path.encode()] for path in paths}
+    chosen = {encode_text(path): entries[encode_text(path)] for path in paths}
     unstaged = await work_changes(vfs, location.worktree, chosen, found)
     hidden = await shadowed(vfs, location.worktree, paths, unstaged)
     both: list[str] = []
     staged: list[str] = []
     local: list[str] = []
     for path in paths:
-        entry = chosen[path.encode()]
-        recorded = tree.get(path.encode())
+        entry = chosen[encode_text(path)]
+        recorded = tree.get(encode_text(path))
         staged_changes = (
             recorded is None
             or recorded[1] != entry.sha
@@ -308,7 +309,7 @@ async def rm(
     selected = select(location, start, texts, tracked, flags)
     if not flags.force:
         checkable = [
-            path for path in selected if path.encode() in state.entries
+            path for path in selected if encode_text(path) in state.entries
         ]
         found = await scan(
             vfs,
@@ -345,9 +346,9 @@ async def rm(
     # deletion leaves the entry staged exactly as it stood rather
     # than staging a removal that never happened.
     for path in selected:
-        state.entries.pop(path.encode(), None)
-        state.conflicts.pop(path.encode(), None)
+        state.entries.pop(encode_text(path), None)
+        state.conflicts.pop(encode_text(path), None)
     await write_index(vfs, location.gitdir, state)
     if flags.quiet:
         return None, IOResult()
-    return lines.encode(), IOResult()
+    return encode_text(lines), IOResult()

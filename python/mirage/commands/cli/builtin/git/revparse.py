@@ -70,6 +70,7 @@ from mirage.commands.cli.builtin.git.types import (
     RevOp,
 )
 from mirage.commands.cli.builtin.git.util import multivar
+from mirage.shell.bytes import decode_text, encode_text
 
 ANCESTOR = "~"
 PARENT = "^"
@@ -471,7 +472,7 @@ def object_at(repo: BaseRepo, revision: str) -> ShaFile:
     Raises:
         KeyError: when no object carries that id.
     """
-    wanted = revision.encode()
+    wanted = encode_text(revision)
     try:
         return repo[ObjectID(wanted)]
     except KeyError:
@@ -594,7 +595,7 @@ def _at_path(repo: BaseRepo, rev: str, path: str, revision: str) -> ShaFile:
     relative = path.removesuffix("/")
     try:
         _mode, sha = holder.lookup_path(
-            lambda oid: decoded(repo.object_store[oid]), relative.encode()
+            lambda oid: decoded(repo.object_store[oid]), encode_text(relative)
         )
     except (KeyError, NotTreeError, ValueError) as exc:
         raise PathNotInRevisionError(path, rev, _on_disk(repo, path)) from exc
@@ -658,7 +659,7 @@ def _in_index(repo: BaseRepo, spec: str) -> ShaFile:
     state = run_async_from_sync(
         read_index(repo.dispatch, repo.location.gitdir), repo.loop
     )
-    key = path.encode()
+    key = encode_text(path)
     stages = [state.entries.get(key)]
     conflicted = state.conflicts.get(key)
     stages.extend(
@@ -716,12 +717,12 @@ def tracking_ref(
         branch (str): the branch's short name.
         known (frozenset[str]): every name that resolves, for ``.``.
     """
-    section = (b"branch", branch.encode())
+    section = (b"branch", encode_text(branch))
     remotes = multivar(cfg, section, b"remote")
     merges = multivar(cfg, section, b"merge")
     if not remotes or not merges:
         return None
-    remote, merged = remotes[-1].decode(), merges[0].decode()
+    remote, merged = decode_text(remotes[-1]), decode_text(merges[0])
     target = _fetched_as(cfg, remote, merged)
     if target is not None:
         return RefUpstream(ref=target, remote=remote, merge=merged)
@@ -739,8 +740,8 @@ def _fetched_as(cfg: ConfigFile, remote: str, name: str) -> str | None:
         remote (str): the remote's name.
         name (str): the ref on the remote.
     """
-    for text in multivar(cfg, (b"remote", remote.encode()), b"fetch"):
-        spec = parse_refspec(text.decode())
+    for text in multivar(cfg, (b"remote", encode_text(remote)), b"fetch"):
+        spec = parse_refspec(decode_text(text))
         if spec.src.startswith("^"):
             continue
         target = mapped(spec, name)
@@ -751,7 +752,7 @@ def _fetched_as(cfg: ConfigFile, remote: str, name: str) -> str | None:
 
 def _head_branch(repo: Repo) -> str | None:
     raw = repo.refs.read_loose_ref(Ref(HEAD.encode())) or b""
-    text = raw.decode("utf-8", "replace")
+    text = decode_text(raw)
     if not text.startswith(SYMREF_PREFIX):
         return None
     return text[len(SYMREF_PREFIX) :].strip().removeprefix(BRANCH_PREFIX)
@@ -786,7 +787,7 @@ def _logged_id(repo: Repo, stem: str, count: int, revision: str) -> str:
     """
     branch = _head_branch(repo) if not stem else None
     shown = stem or branch or HEAD
-    known = [ref.decode(errors="replace") for ref in repo.refs.allkeys()]
+    known = [decode_text(ref) for ref in repo.refs.allkeys()]
     full = f"{BRANCH_PREFIX}{branch}" if branch else None
     for ref in [full] if full else refs_named(known, shown):
         rows = _log_rows(repo, ref)
@@ -813,7 +814,7 @@ def _previous_branch(repo: Repo, count: int, revision: str) -> str:
     """
     seen = 0
     for row in reversed(_log_rows(repo, HEAD) or []):
-        message = row.partition(b"\t")[2].decode("utf-8", "replace")
+        message = decode_text(row.partition(b"\t")[2])
         if not message.startswith(MOVED_FROM):
             continue
         seen += 1
@@ -839,7 +840,7 @@ def _selected_branch(repo: Repo, stem: str) -> str:
             raise SelectorError("HEAD does not point to a branch")
         return branch
     if (
-        repo.refs.read_loose_ref(Ref(f"{BRANCH_PREFIX}{stem}".encode()))
+        repo.refs.read_loose_ref(Ref(encode_text(f"{BRANCH_PREFIX}{stem}")))
         is None
     ):
         raise SelectorError(f"no such branch: '{stem}'")
@@ -853,13 +854,13 @@ def _push_remote(cfg: ConfigFile, branch: str) -> str:
         cfg (ConfigFile): the repository's config.
         branch (str): the branch's short name.
     """
-    section = (b"branch", branch.encode())
+    section = (b"branch", encode_text(branch))
     named = (
         multivar(cfg, section, b"pushremote")
         or multivar(cfg, (b"remote",), b"pushdefault")
         or multivar(cfg, section, b"remote")
     )
-    return named[-1].decode() if named else "origin"
+    return decode_text(named[-1]) if named else "origin"
 
 
 def _pushed_as(cfg: ConfigFile, remote: str, branch: str) -> str | None:
@@ -873,12 +874,12 @@ def _pushed_as(cfg: ConfigFile, remote: str, branch: str) -> str | None:
     Raises:
         SelectorError: a refspec is malformed, or none takes the branch.
     """
-    texts = multivar(cfg, (b"remote", remote.encode()), b"push")
+    texts = multivar(cfg, (b"remote", encode_text(remote)), b"push")
     if not texts:
         return None
     specs = []
     for raw in texts:
-        text = raw.decode()
+        text = decode_text(raw)
         spec = parse_refspec(text)
         if spec.dst and ("*" in spec.src) != ("*" in spec.dst):
             raise SelectorError(f"invalid refspec '{text}'")
@@ -905,15 +906,15 @@ def _upstream_of(repo: Repo, branch: str) -> tuple[ConfigFile, RefUpstream]:
     cfg = run_async_from_sync(
         read_config(repo.dispatch, repo.location), repo.loop
     )
-    section = (b"branch", branch.encode())
+    section = (b"branch", encode_text(branch))
     merges = multivar(cfg, section, b"merge")
     if not multivar(cfg, section, b"remote") or not merges:
         raise SelectorError(f"no upstream configured for branch '{branch}'")
-    known = frozenset(ref.decode() for ref in repo.refs.allkeys())
+    known = frozenset(decode_text(ref) for ref in repo.refs.allkeys())
     found = tracking_ref(cfg, branch, known)
     if found is None:
         raise SelectorError(
-            f"upstream branch '{merges[0].decode()}' not stored as a "
+            f"upstream branch '{decode_text(merges[0])}' not stored as a "
             "remote-tracking branch"
         )
     return cfg, found
@@ -935,8 +936,8 @@ def _push_target(repo: Repo, branch: str, revision: str) -> str:
         read_config(repo.dispatch, repo.location), repo.loop
     )
     modes = multivar(cfg, (b"push",), b"default")
-    mode = modes[-1].decode().lower() if modes else "simple"
-    section = (b"branch", branch.encode())
+    mode = decode_text(modes[-1]).lower() if modes else "simple"
+    section = (b"branch", encode_text(branch))
     remote = _push_remote(cfg, branch)
     destination = _pushed_as(cfg, remote, branch)
     if destination is not None:
@@ -962,7 +963,7 @@ def _push_target(repo: Repo, branch: str, revision: str) -> str:
     pushes = multivar(cfg, section, b"pushremote") or multivar(
         cfg, (b"remote",), b"pushdefault"
     )
-    away = pushes[-1].decode() if pushes else upstream.remote
+    away = decode_text(pushes[-1]) if pushes else upstream.remote
     if _fetched_as(cfg, away, f"{BRANCH_PREFIX}{branch}") is None:
         raise SelectorError(
             f"push destination '{BRANCH_PREFIX}{branch}' on remote "
@@ -1043,7 +1044,7 @@ def note_ambiguity(repo: BaseRepo, name: str) -> None:
     """
     if not isinstance(repo, Repo) or repo.ambiguous is None:
         return
-    known = (ref.decode(errors="replace") for ref in repo.refs.allkeys())
+    known = (decode_text(ref) for ref in repo.refs.allkeys())
     # A root ref's file is one more name git's rules find, ahead of the
     # rest.
     root = 0 if root_ref(repo, name) is None else 1
@@ -1088,7 +1089,7 @@ def _named_object(repo: BaseRepo, name: str, revision: str) -> ShaFile:
         revision (str): the whole revision, which a failure names.
     """
     name = expand_selector(repo, name, revision)
-    known = [ref.decode(errors="replace") for ref in repo.refs.allkeys()]
+    known = [decode_text(ref) for ref in repo.refs.allkeys()]
     named = refs_named(known, name)
     # git's first rule is the name in the git directory itself, so a
     # root ref's file wins over a branch or tag of the same name.
@@ -1098,7 +1099,7 @@ def _named_object(repo: BaseRepo, name: str, revision: str) -> ShaFile:
         obj = _object_by_id(repo, root, revision)
     elif named:
         try:
-            sha = repo.refs[Ref(named[0].encode())]
+            sha = repo.refs[Ref(encode_text(named[0]))]
         except KeyError as exc:
             raise AmbiguousArgumentError(revision) from exc
         note_ambiguity(repo, name)
@@ -1134,7 +1135,7 @@ def tag_object(repo: BaseRepo, stem: str) -> Tag | None:
         repo (BaseRepo): the opened repository.
         stem (str): the revision before the peel.
     """
-    ref = Ref(f"{TAG_PREFIX}{stem}".encode())
+    ref = Ref(encode_text(f"{TAG_PREFIX}{stem}"))
     try:
         found = (
             repo.object_store[ObjectID(repo.refs[ref])]

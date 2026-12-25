@@ -85,7 +85,6 @@ const SHORT_PREFIXES = [TAG_PREFIX, BRANCH_PREFIX, REMOTE_PREFIX, 'refs/']
 const WORKTREES = 'worktrees'
 const GITDIR_FILE = 'gitdir'
 const CHECKOUT_MOVE = 'checkout: moving from '
-const DEC = new TextDecoder()
 
 /** A ref beside HEAD rather than under `refs/`, pseudorefs excluded. */
 export function isRootRef(name: string): boolean {
@@ -329,7 +328,7 @@ export async function worktreeHeads(repo: Repo): Promise<Map<string, string>> {
   const { gitdir, commondir, worktree } = repo.location
   const note = async (dir: PathSpec, path: string): Promise<void> => {
     const data = await readOptional(repo.vfs, dir.join(HEAD_FILE))
-    const text = DEC.decode(data ?? new Uint8Array()).trim()
+    const text = decodeText(data ?? new Uint8Array()).trim()
     if (text.startsWith(SYMREF_PREFIX)) {
       const ref = text.slice(SYMREF_PREFIX.length).trim()
       if (!heads.has(ref)) heads.set(ref, path)
@@ -346,7 +345,7 @@ export async function worktreeHeads(repo: Repo): Promise<Map<string, string>> {
     const linked = root.join(entryName(entry))
     const data = await readOptional(repo.vfs, linked.join(GITDIR_FILE))
     if (data === null) continue
-    const path = DEC.decode(data).trim()
+    const path = decodeText(data).trim()
     await note(linked, path.endsWith('/.git') ? path.slice(0, -'/.git'.length) : path)
   }
   return heads
@@ -386,7 +385,7 @@ async function detachedLabel(repo: Repo, target: string, moved: string): Promise
  */
 export async function detachedLine(repo: Repo, head: HeadRef): Promise<string> {
   const log = await readOptional(repo.vfs, repo.location.gitdir.join('logs/HEAD'))
-  const rows = DEC.decode(log ?? new Uint8Array())
+  const rows = decodeText(log ?? new Uint8Array())
     .split('\n')
     .filter(Boolean)
   for (const row of rows.reverse()) {
@@ -465,7 +464,7 @@ export async function refListing(
     for (const name of names) {
       if (name === HEAD_FILE || !isRootRef(name)) continue
       const data = await readOptional(repo.vfs, repo.location.gitdir.join(name))
-      if (data?.length) table.set(name, DEC.decode(data).split('\n', 1)[0] ?? '')
+      if (data?.length) table.set(name, decodeText(data).split('\n', 1)[0] ?? '')
     }
   }
   const known = knownNames(table, names)
@@ -497,7 +496,7 @@ export async function refListing(
     headDescription: '',
     abbrev: repo.abbrev,
     abbreviations: new Map(),
-    mailmap: mailmapped(fields) ? await loadMailmap(repo.vfs, repo.location, true) : [],
+    mailmap: mailmapped(fields) ? await loadMailmap(repo.vfs, repo.location) : [],
     date,
     suffixes: suffixes.length ? suffixes : await values('versionsort.prereleasesuffix'),
   }
@@ -570,6 +569,6 @@ export function listingResult(
       stopped.prefix === null ? `${stopped.message}\n` : `${stopped.prefix}: ${stopped.message}\n`
   return [
     encodeText(out),
-    new IOResult({ exitCode: stopped?.exitCode ?? 0, stderr: new TextEncoder().encode(stderr) }),
+    new IOResult({ exitCode: stopped?.exitCode ?? 0, stderr: encodeText(stderr) }),
   ]
 }

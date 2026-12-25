@@ -46,7 +46,7 @@ from mirage.rs.stream import (
     open_stream,
     serve_requests,
 )
-from mirage.shell.bytes import byte_view
+from mirage.shell.bytes import byte_view, encode_text, lossy_text
 from mirage.types import LINK_TARGET_KEY, JsonValue, PathSpec, ReadStreamFn
 from mirage.utils.clock import system_now
 from mirage.view.types import LinkView
@@ -225,7 +225,8 @@ def _link_table(
     links: LinkView | None,
 ) -> dict[str, JsonValue]:
     """Each symlink in the namespace and what it points at, which jq's
-    search paths resolve through; empty for a program with no search.
+    search paths resolve through; empty for a program with no search. jq
+    holds a path as text, with U+FFFD for what is not UTF-8.
 
     Args:
         expression (str): jq program text.
@@ -238,7 +239,7 @@ def _link_table(
     ):
         return {}
     return {
-        path: str(stat.extra.get(LINK_TARGET_KEY, ""))
+        lossy_text(path): lossy_text(str(stat.extra.get(LINK_TARGET_KEY, "")))
         for path, stat in links.subtree("/")
     }
 
@@ -470,7 +471,7 @@ def run_config(
         "zone": zone,
         "prog_origin": origin,
         **({} if limit is None else {"memory": limit}),
-        "inputs": list(inputs),
+        "inputs": [byte_view(name) for name in inputs],
     }
 
 
@@ -578,22 +579,24 @@ async def jq_generic(
         return yield_bytes(plan), IOResult()
     options = plan.config
     program_file = plan.program
+    cwd = lossy_text(ctx.cwd.virtual)
+    home = (env or {}).get("HOME")
     if isinstance(program_file, PathSpec):
         try:
             data = await read_flag_file(program_file)
         except FS_ERRORS as exc:
             line, code = program_file_refusal("jq", program_file, exc)
-            return None, IOResult(exit_code=code, stderr=line.encode())
+            return None, IOResult(exit_code=code, stderr=encode_text(line))
         if b"\0" in data:
             return None, IOResult(
                 exit_code=ERROR_SYSTEM,
                 stderr=b"jq: program file contains NUL bytes\n",
             )
         expression = data.decode(errors="replace")
-        origin: str | None = posixpath.dirname(program_file.virtual)
+        origin = lossy_text(posixpath.dirname(program_file.virtual))
     else:
         expression = program_file
-        origin = ctx.cwd.virtual
+        origin = cwd
     env_text = json.dumps(dict(env or {}))
     zone = local_zone(env)
     operands = list(paths)
@@ -613,14 +616,14 @@ async def jq_generic(
         table = _link_table(expression, options, links_of(ctx))
         options = {
             **options,
-            "cwd": ctx.cwd.virtual,
+            "cwd": cwd,
             "links": table,
             "linked": await link_modules(
                 expression,
                 options,
                 origin,
-                ctx.cwd.virtual,
-                (env or {}).get("HOME"),
+                cwd,
+                None if home is None else lossy_text(home),
                 read_flag_file,
                 table,
             ),
@@ -634,7 +637,7 @@ async def jq_generic(
         if not COMPILE_REPORT.search(exc.message):
             raise
         return None, IOResult(
-            exit_code=ERROR_COMPILE, stderr=f"{exc.message}\n".encode()
+            exit_code=ERROR_COMPILE, stderr=encode_text(f"{exc.message}\n")
         )
     config = run_config(
         expression.strip(), options, env_text, zone, origin, names

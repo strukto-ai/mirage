@@ -15,6 +15,7 @@
 import asyncio
 import functools
 import os
+import sys
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -793,3 +794,8 @@ async def test_rg_under_a_max_depth_scans_no_deeper_than_the_walk(tmp_path):
         assert not admitted[-1].should_search_file("a.txt")
     finally:
         await ws.close()
+
+
+def test_only_a_linux_disk_takes_any_byte_in_a_name():
+    # macOS keeps names as text.
+    assert DiskVFS.byte_names is (sys.platform == "linux")

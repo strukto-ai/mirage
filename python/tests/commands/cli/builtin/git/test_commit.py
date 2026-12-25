@@ -18,12 +18,17 @@ from pathlib import Path
 import pytest
 from dulwich.repo import Repo
 
-from mirage.commands.cli.builtin.git.commit import DEFAULT_EMAIL, identity
+from mirage.commands.cli.builtin.git.commit import (
+    DEFAULT_EMAIL,
+    NOT_UTF8,
+    identity,
+)
 from mirage.commands.spec.flag_view import FlagView
 from mirage.types import HiddenVars, Visibility
 from mirage.view.types import SessionView
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.state import seed_var, session_view
+from tests.commands.cli.builtin.git.conftest import odd_names
 from tests.commands.cli.builtin.git.conftest import run as run
 
 SUMMARY = re.compile(rb"^\[main [0-9a-f]{7,}\] (.+)$", re.M)
@@ -304,3 +309,22 @@ async def test_all_refuses_an_unreadable_file_in_git_words(
         b"error: unable to index file 'a.txt'\n"
         b"fatal: updating files failed\n",
     )
+
+
+@pytest.mark.asyncio
+async def test_a_message_that_is_not_utf8_is_stored_as_latin_1_reads_it():
+    # Pinned against git 2.50.1, the reflog keeping the bytes as typed.
+    async with odd_names() as shell:
+        code, out, err = await shell(
+            "cd /r/a; git commit --allow-empty -m $'m\\xff' "
+            "--author $'N\\xff <n@x>'"
+        )
+        assert (code, out.split(b"] ")[1]) == (0, "m\u00ff\n".encode())
+        assert err == NOT_UTF8.encode()
+        assert await shell("git log -1 --format='%s %an'") == (
+            0,
+            "m\u00ff N\u00ff\n".encode(),
+            b"",
+        )
+        code, out, _ = await shell("git reflog -1")
+        assert out.endswith(b"commit: m\xff\n")

@@ -36,7 +36,7 @@ import {
   type RequestHost,
   type Served,
 } from '../../../../rs/stream.ts'
-import { byteView, utf8Locale } from '../../../../shell/bytes.ts'
+import { byteView, encodeText, utf8Locale } from '../../../../shell/bytes.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import { windowSizes } from '../../../../utils/ranges.ts'
@@ -51,8 +51,6 @@ import {
 } from '../../utils/operands.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.builders.tac')
-
-const ENC = new TextEncoder()
 
 /** The last window a ranged operand is read in (`windowSizes`), as an object
  * store's reads grow. */
@@ -199,7 +197,7 @@ const tac: CommandFn = async (_accessor, paths, _texts, ctx) => {
     })
   } catch (err) {
     if (!(err instanceof StreamRefusal)) throw err
-    return [null, new IOResult({ exitCode: 1, stderr: ENC.encode(`${err.message}\n`) })]
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(`${err.message}\n`) })]
   }
   // The separator is refused before any operand is touched; the engine is
   // closed if resolving them fails before the output takes it over.

@@ -31,6 +31,7 @@ import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { mountView } from '../../utils/links.ts'
 import { rstripSlash, stripSlash } from '../../../../utils/slash.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 // The tests whose verdict on one entry decides what the walk reads below it,
 // or that read a listing a mount boundary splits: no mount's own find can
@@ -234,8 +235,6 @@ export async function runFind(
       ...(row.actions !== undefined ? { actions: row.actions } : {}),
     })),
   )
-  const body = new TextEncoder().encode(
-    merged.records.map((record) => `${record.path.rawPath}\n`).join(''),
-  )
+  const body = encodeText(merged.records.map((record) => `${record.path.rawPath}\n`).join(''))
   return [body, merged]
 }

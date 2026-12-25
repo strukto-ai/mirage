@@ -20,7 +20,7 @@ pub(super) struct State {
 
 /// A line that names a file: its digest in lowercase hex, the file's name,
 /// the digest to compute (`blake2b-N` for a shorter BLAKE2b), and the name
-/// as a verdict shows it.
+/// as a verdict shows it. A name has one character for each of its bytes.
 pub(super) struct Parsed {
     pub(super) digest: String,
     pub(super) name: String,

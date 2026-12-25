@@ -21,7 +21,9 @@ import {
   primeStream,
 } from '../../../io/stream.ts'
 import type { ByteSource } from '../../../io/types.ts'
+import { byteView } from '../../../shell/bytes.ts'
 import { makeAbortError, mergeSignals } from '../../../utils/abort.ts'
+import { percentEncoded } from '../../../utils/encoding.ts'
 import { HttpConnectError, HttpTimeoutError } from '../errors.ts'
 import { HTTP_TIMEOUT_SECONDS } from './constants.ts'
 import { type CookieJar, cookieValue, sameOrigin } from './cookie.ts'
@@ -78,6 +80,22 @@ function hop(resp: Response, url: string, method: string, body: ByteSource): Htt
 
 export function isHttpError(resp: HttpResponse): boolean {
   return resp.status >= 400
+}
+
+/**
+ * A typed URL with each byte that is not UTF-8 as `%XX`, as curl and wget send
+ * one in a path. Mirrors Python's `_percent_bytes`.
+ */
+function percentBytes(url: string): string {
+  return url.replace(
+    /[\udc80-\udcff]/gu,
+    (raw) => `%${(raw.charCodeAt(0) - 0xdc00).toString(16).toUpperCase()}`,
+  )
+}
+
+/** A form's name or value as it goes in the body. Mirrors Python's `_form_text`. */
+function formText(text: string): string {
+  return percentEncoded(text).replaceAll('%20', '+')
 }
 
 function endpoint(url: string): { host: string; port: number } {
@@ -187,9 +205,10 @@ async function* streamed(
  * command.
  */
 export async function httpRequest(
-  url: string,
+  typedUrl: string,
   options: HttpRequestOptions = {},
 ): Promise<HttpResponse> {
+  const url = percentBytes(typedUrl)
   const timeoutMs =
     options.timeoutMs === undefined ? HTTP_TIMEOUT_SECONDS * 1000 : options.timeoutMs
   const verify = options.verify !== false
@@ -234,7 +253,10 @@ export async function httpRequest(
       }
       const init: RequestInit = {
         method,
-        headers: sent,
+        // Headers go out as the bytes typed, whatever they spell.
+        headers: Object.fromEntries(
+          Object.entries(sent).map(([name, value]) => [byteView(name), byteView(value)]),
+        ),
         signal: mergeSignals(controller.signal, caller) ?? controller.signal,
         redirect: 'manual',
       }
@@ -335,10 +357,9 @@ export function httpFormRequest(
   } = {},
 ): Promise<HttpResponse> {
   const method = opts.method ?? 'POST'
-  const form = new URLSearchParams()
-  for (const [k, v] of Object.entries(opts.formData ?? {})) {
-    form.append(k, v)
-  }
+  const form = Object.entries(opts.formData ?? {}).map(
+    ([name, value]) => `${formText(name)}=${formText(value)}`,
+  )
   const headers: Record<string, string> = {
     'Content-Type': 'application/x-www-form-urlencoded',
     ...(opts.headers ?? {}),
@@ -346,7 +367,7 @@ export function httpFormRequest(
   return httpRequest(url, {
     method,
     headers,
-    body: new TextEncoder().encode(form.toString()),
+    body: new TextEncoder().encode(form.join('&')),
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
     ...(opts.followRedirects !== undefined ? { followRedirects: opts.followRedirects } : {}),
     ...(opts.verify !== undefined ? { verify: opts.verify } : {}),

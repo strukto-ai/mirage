@@ -41,12 +41,10 @@ import {
 import { EBADF, EINVAL, ELOOP, ENOENT, ENOTDIR, EPIPE, ESPIPE, LINK_REFUSAL, OK } from './errors.ts'
 import { packDirent } from './list.ts'
 import { filetypeOf, packFdstat, packFilestat, packPrestat } from './stat.ts'
+import { decodeText, encodeText } from '../../shell/bytes.ts'
 import { INTERRUPTED_STATUS } from '../../shell/constants.ts'
 import { concat } from '../../utils/bytes.ts'
 import { rstripSlash } from '../../utils/slash.ts'
-
-const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 
 type FdKind = 'stdin' | 'stdout' | 'stderr' | 'dir' | 'file' | 'host'
 
@@ -306,7 +304,7 @@ export class WasiFs {
   private pathArg(dirfd: number, ptr: number, length: number): string | null {
     const entry = this.fds.get(dirfd)
     if (entry?.kind !== 'dir') return null
-    const rel = DEC.decode(this.load(ptr, length))
+    const rel = decodeText(this.load(ptr, length))
     if (rel === '') throw enoent(rel)
     const joined = rel.startsWith('/') ? rel : `${entry.path.replace(/\/$/, '')}/${rel}`
     const parts = joined.split('/')
@@ -357,7 +355,7 @@ export class WasiFs {
   private strings(ptrs: number, buf: number, items: readonly string[]): number {
     let at = buf
     for (const [index, item] of items.entries()) {
-      const encoded = ENC.encode(`${item}\0`)
+      const encoded = encodeText(`${item}\0`)
       this.storeU32(ptrs + index * 4, at)
       this.store(at, encoded)
       at += encoded.byteLength
@@ -369,7 +367,7 @@ export class WasiFs {
     this.storeU32(countPtr, items.length)
     this.storeU32(
       sizePtr,
-      items.reduce((total, item) => total + ENC.encode(item).byteLength + 1, 0),
+      items.reduce((total, item) => total + encodeText(item).byteLength + 1, 0),
     )
     return OK
   }
@@ -484,14 +482,14 @@ export class WasiFs {
   fd_prestat_get(fd: number, buf: number): number {
     const entry = this.fds.get(fd)
     if (entry?.preopen !== true) return EBADF
-    this.store(buf, packPrestat(ENC.encode(entry.path).byteLength))
+    this.store(buf, packPrestat(encodeText(entry.path).byteLength))
     return OK
   }
 
   fd_prestat_dir_name(fd: number, ptr: number, length: number): number {
     const entry = this.fds.get(fd)
     if (entry?.preopen !== true) return EBADF
-    this.store(ptr, ENC.encode(entry.path).subarray(0, length))
+    this.store(ptr, encodeText(entry.path).subarray(0, length))
     return OK
   }
 
@@ -745,7 +743,7 @@ export class WasiFs {
       const dirent = entry.dirents[i]
       if (dirent === undefined) break
       const [name, filetype] = dirent
-      const record = packDirent(i, ENC.encode(name), filetype).subarray(0, bufLen - filled)
+      const record = packDirent(i, encodeText(name), filetype).subarray(0, bufLen - filled)
       out.push(record)
       filled += record.byteLength
     }
@@ -869,7 +867,7 @@ export class WasiFs {
   ): number {
     const path = this.pathArg(dirfd, ptr, length)
     if (path === null) return EBADF
-    const raw = ENC.encode(this.fs.readlink(path)).subarray(0, bufLen)
+    const raw = encodeText(this.fs.readlink(path)).subarray(0, bufLen)
     this.store(buf, raw)
     // preview1 truncates rather than refusing a short buffer, and reports
     // what it wrote; a guest that wants the whole target retries with a
@@ -893,7 +891,7 @@ export class WasiFs {
   ): number {
     // The old pair is the target string, not a path to resolve: a link
     // stores what was typed.
-    const target = DEC.decode(this.load(oldPtr, oldLength))
+    const target = decodeText(this.load(oldPtr, oldLength))
     const path = this.pathArg(dirfd, newPtr, newLength)
     if (path === null) return EBADF
     this.fs.symlink(path, target)

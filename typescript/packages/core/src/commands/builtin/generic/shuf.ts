@@ -41,10 +41,9 @@ import {
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { type IdSource, SystemIdSource } from '../../../utils/ids.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.shuf')
-
-const ENC = new TextEncoder()
 
 // A `-o` reached a backend wired without a write op, which is a wiring fault
 // rather than anything the command line did wrong, so it is thrown as a bare
@@ -287,7 +286,7 @@ async function sampleItems(
     const budget = new YieldBudget(signal)
     for (const item of items) {
       await budget.run()
-      const raw = ENC.encode(item)
+      const raw = encodeText(item)
       const entry = new Uint8Array(16)
       const view = new DataView(entry.buffer)
       view.setBigUint64(0, BigInt(data.size), true)
@@ -330,7 +329,7 @@ async function* drawn(result: ByteSource, io: IOResult): AsyncGenerator<Uint8Arr
   } catch (error) {
     if (!(error instanceof RandomSourceError)) throw error
     io.exitCode = 1
-    io.stderr = ENC.encode(`${error.message}\n`)
+    io.stderr = encodeText(`${error.message}\n`)
   } finally {
     await closeQuietly(result)
   }
@@ -377,7 +376,7 @@ export async function shufGeneric(
         null,
         new IOResult({
           exitCode: 1,
-          stderr: ENC.encode(`shuf: extra operand '${quoteText(word)}'${TRY_HELP}\n`),
+          stderr: encodeText(`shuf: extra operand '${quoteText(word)}'${TRY_HELP}\n`),
         }),
       ]
     }
@@ -413,7 +412,7 @@ export async function shufGeneric(
         null,
         new IOResult({
           exitCode: 1,
-          stderr: ENC.encode(`shuf: extra operand '${quoteText(word)}'${TRY_HELP}\n`),
+          stderr: encodeText(`shuf: extra operand '${quoteText(word)}'${TRY_HELP}\n`),
         }),
       ]
     }
@@ -436,7 +435,7 @@ export async function shufGeneric(
         result = await primeStream(result)
       } catch (error) {
         if (!(error instanceof RandomSourceError)) throw error
-        return [null, new IOResult({ exitCode: 1, stderr: ENC.encode(`${error.message}\n`) })]
+        return [null, new IOResult({ exitCode: 1, stderr: encodeText(`${error.message}\n`) })]
       }
     }
     result = drawn(result, io)
@@ -450,7 +449,7 @@ export async function shufGeneric(
         null,
         new IOResult({
           exitCode: 1,
-          stderr: ENC.encode(`shuf: ${output.rawPath}: ${String(fsStrerror(err))}\n`),
+          stderr: encodeText(`shuf: ${output.rawPath}: ${String(fsStrerror(err))}\n`),
         }),
       ]
     } finally {

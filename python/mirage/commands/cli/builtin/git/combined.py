@@ -19,6 +19,7 @@ from mirage.commands.cli.builtin.git.opcodes import (
     comparison_key,
     line_opcodes,
 )
+from mirage.shell.bytes import decode_text, encode_text
 
 # Measured against git 2.47.3 and 2.50.1. Both print a -U0 hunk that
 # reaches past the last line with every count one short, so dropping a
@@ -149,8 +150,8 @@ def _compare_sides(
     for index, lines in enumerate(parents):
         bit = 1 << index
         for tag, lo, hi, start, stop in line_opcodes(
-            [line.encode() for line in lines],
-            [line.encode() for line in result],
+            [encode_text(line) for line in lines],
+            [encode_text(line) for line in result],
             ignore,
         ):
             if tag == "equal":
@@ -346,7 +347,7 @@ def _bare(line: str, ignore: str) -> str:
         ignore (str): whitespace comparison mode.
     """
     if ignore:
-        return comparison_key(line.encode(), ignore).decode()
+        return decode_text(comparison_key(encode_text(line), ignore))
     return line[:-1] if line.endswith("\n") else line
 
 
@@ -608,9 +609,11 @@ def _funcname(line: str | None) -> str:
     """
     if line is None:
         return ""
-    head = line.encode()[:COMMENT_BYTES].split(b"\n", 1)[0].split(b"\0", 1)[0]
+    head = (
+        encode_text(line)[:COMMENT_BYTES].split(b"\n", 1)[0].split(b"\0", 1)[0]
+    )
     end = max((i for i, c in enumerate(head) if c not in GIT_SPACE), default=0)
-    return " " + head[:end].decode(errors="replace") if end else ""
+    return " " + decode_text(head[:end]) if end else ""
 
 
 def _eol(line: str) -> str:

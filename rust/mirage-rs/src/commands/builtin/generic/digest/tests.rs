@@ -411,3 +411,11 @@ fn a_list_starts_from_what_the_one_before_left() {
     assert_eq!(record["parsed"], serde_json::Value::Null);
     assert_eq!(record["tag"], "SM3");
 }
+
+#[test]
+fn a_listed_name_has_a_character_for_each_of_its_bytes() {
+    let config = serde_json::json!({ "algorithm": "md5", "check_lines": true });
+    let line = [&b"900150983cd24fb0d6963f7d28e17f72"[..], b"  g\xff\n"].concat();
+    let record: serde_json::Value = serde_json::from_slice(&digest(config, &[&line])).unwrap();
+    assert_eq!(record["parsed"][1], "g\u{ff}");
+}

@@ -55,8 +55,8 @@ import {
 } from './transport.ts'
 import type { ReadOnlyRefusal, Refspec } from './types.ts'
 import { checkSwitches } from './util.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
 const FETCH_HEAD = 'FETCH_HEAD'
 const ALL_TAGS = 'refs/tags/*:refs/tags/*'
 const TERM_COLUMNS = 80
@@ -472,7 +472,7 @@ export async function configuredHeaders(
   const values: string[] = []
   if (ctx.env?.HOME || ctx.env?.GIT_CONFIG_GLOBAL !== undefined) {
     for (const { data } of await globalSources(ctx, false))
-      for (const line of await configLines(new TextDecoder().decode(data)))
+      for (const line of await configLines(decodeText(data)))
         if (line.path === 'http.extraheader') values.push(line.value ?? '')
   }
   if (repo !== null)
@@ -618,10 +618,10 @@ export async function fetch(
   const reason = ['fetch', ...leafArgs(ctx.argv ?? [], 'fetch')].join(' ')
   taken.sort((a, b) => Number(b.merge) - Number(a.merge))
   const [rows, rejected] = await updateRefs(fetched, taken, reason, !bare, blocked)
-  await writeFile(repo.vfs, location.gitdir.join(FETCH_HEAD), ENC.encode(fetchHead(url, taken)))
+  await writeFile(repo.vfs, location.gitdir.join(FETCH_HEAD), encodeText(fetchHead(url, taken)))
   const shown = [...pruned, ...rows.filter((line) => line.code !== '=' || fl.asBool('verbose'))]
   const err = errors + (fl.asBool('quiet') ? '' : summaryLines(url, shown, fetched.abbrev))
-  return [null, new IOResult({ exitCode: rejected ? 1 : 0, stderr: ENC.encode(err) })]
+  return [null, new IOResult({ exitCode: rejected ? 1 : 0, stderr: encodeText(err) })]
 }
 
 /**

@@ -42,7 +42,7 @@ from mirage.errors.types import FsCondition
 from mirage.io.stream import OutputStream
 from mirage.io.types import ByteSource, IOResult, PathRecord
 from mirage.rs.find import FindExpr, parse_find_expression
-from mirage.shell.bytes import utf8_locale
+from mirage.shell.bytes import encode_text, utf8_locale
 from mirage.types import (
     FileStat,
     FileType,
@@ -377,7 +377,7 @@ async def find_generic(
     utf8 = utf8_locale(ctx.env)
 
     def say(line: str) -> None:
-        io.add_stderr((line + "\n").encode())
+        io.add_stderr(encode_text(line + "\n"))
         io.exit_code = 1
 
     async def stream() -> AsyncIterator[bytes]:
@@ -473,7 +473,7 @@ async def find_generic(
                         search.virtual,
                         search.raw_path,
                     ):
-                        yield (row + "\n").encode()
+                        yield encode_text(row + "\n")
                         records.append(
                             PathRecord(
                                 _matched_path(row, search),
@@ -635,9 +635,9 @@ async def find_generic(
                             for key in keys
                         ]
                         if rows:
-                            yield "".join(
-                                f"{row}\n" for row, _ in rows
-                            ).encode()
+                            yield encode_text(
+                                "".join(f"{row}\n" for row, _ in rows)
+                            )
                         records.extend(
                             PathRecord(
                                 _matched_path(row, search),

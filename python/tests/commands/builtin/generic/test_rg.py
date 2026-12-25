@@ -20,12 +20,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.stream import OutputStream
 from mirage.rs.stream import OpenStream
-from mirage.types import (
-    Limit,
-    MountMode,
-    PathSpec,
-    WalkErrno,
-)
+from mirage.types import Limit, MountMode, PathSpec, WalkErrno
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
@@ -3002,3 +2997,35 @@ async def test_a_refused_folder_is_not_listed_to_word_the_empty_search():
     assert await _drain_async(output) == b""
     assert b"index went away" in await _drain_async(io.stderr)
     assert (io.exit_code, listed) == (2, [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "code", "out", "err"),
+    [
+        ("rg -H a $'g\\xff'", 0, b"g\xff:a\n", b""),
+        (
+            "rg a $'no\\xff'",
+            2,
+            b"",
+            b"rg: no\xef\xbf\xbd: IO error for operation on no\xef\xbf\xbd: "
+            b"No such file or directory (os error 2)\n",
+        ),
+    ],
+)
+async def test_a_name_that_is_not_utf8_is_raw_in_a_row_and_replaced_in_words(
+    line: str, code: int, out: bytes, err: bytes
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
+    try:
+        await ws.shell(
+            "cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'"
+        )
+        io = await ws.shell(line)
+        assert (
+            io.exit_code,
+            await io.materialize_stdout(),
+            await io.materialize_stderr(),
+        ) == (code, out, err)
+    finally:
+        await ws.close()

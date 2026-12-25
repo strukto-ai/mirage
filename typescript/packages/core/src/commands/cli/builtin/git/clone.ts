@@ -26,6 +26,8 @@ import {
   EmptyTreeNameError,
   GitError,
   InvalidPathError,
+  UncreatableDirectoryError,
+  UncreatableFilesError,
   UsageError,
 } from './errors.ts'
 import { configuredHeaders, fetchObjects, ignoreFunny, wanted } from './fetch.ts'
@@ -49,8 +51,8 @@ import { systemNow } from '../../../../utils/clock.ts'
 import { SYSTEM_IDS } from '../../../../utils/ids.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
 const LOCAL_DEPTH_WARNING = 'warning: --depth is ignored in local clones; use file:// instead.\n'
 
 /** The directory git names a clone after when none is given. */
@@ -192,10 +194,10 @@ export async function clone(
     const refusal = err.prefix === null ? err.message : `${err.prefix}: ${err.message}`
     return [
       null,
-      new IOResult({ exitCode: err.exitCode, stderr: ENC.encode(`${notes}${refusal}\n`) }),
+      new IOResult({ exitCode: err.exitCode, stderr: encodeText(`${notes}${refusal}\n`) }),
     ]
   }
-  return [null, new IOResult({ stderr: ENC.encode(notes) })]
+  return [null, new IOResult({ stderr: encodeText(notes) })]
 }
 
 /**
@@ -313,11 +315,11 @@ async function populate(
     await writeFile(
       vfs,
       gitdir.join(tracking),
-      ENC.encode(`ref: refs/remotes/${remote}/${adv.head.slice(BRANCH_PREFIX.length)}\n`),
+      encodeText(`ref: refs/remotes/${remote}/${adv.head.slice(BRANCH_PREFIX.length)}\n`),
     )
     await append(vfs, gitdir, `logs/${tracking}`, entry(ZERO, headOid, IDENTITY, now, reason))
   }
-  await writeFile(vfs, gitdir.join('config'), ENC.encode(config(url, remote, branch, one)))
+  await writeFile(vfs, gitdir.join('config'), encodeText(config(url, remote, branch, one)))
   if (local && !fl.asBool('quiet')) notes += 'done.\n'
   if (commit === null) {
     if (advertised.refs.size && !fl.asBool('no_checkout'))
@@ -337,9 +339,15 @@ async function populate(
   await append(vfs, gitdir, 'logs/HEAD', line)
   if (!fl.asBool('no_checkout')) {
     try {
-      await switchTo(repo, vfs, new Map(), await commitEntries(repo, commit))
+      const refused = await switchTo(repo, vfs, new Map(), await commitEntries(repo, commit))
+      if (refused.length > 0) throw new UncreatableFilesError(refused)
     } catch (err) {
-      if (err instanceof InvalidPathError || err instanceof EmptyTreeNameError)
+      if (
+        err instanceof InvalidPathError ||
+        err instanceof EmptyTreeNameError ||
+        err instanceof UncreatableFilesError ||
+        err instanceof UncreatableDirectoryError
+      )
         throw new CloneCheckoutError(notes, err)
       throw err
     }

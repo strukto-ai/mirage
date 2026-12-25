@@ -38,6 +38,7 @@ from mirage.core.hf_hub.constants import (
     RESOLVE_SEGMENTS,
     RETRY_STATUSES,
 )
+from mirage.shell.bytes import lossy_text
 from mirage.types import JsonValue
 from mirage.utils.ranges import ByteWindow
 from mirage.vfs.secrets import reveal_secret
@@ -112,7 +113,7 @@ def rev_segment(revision: str) -> str:
     Returns:
         str: the revision as one encoded segment.
     """
-    return quote(revision, safe="")
+    return quote(lossy_text(revision), safe="")
 
 
 def api_url(endpoint: str, repo_type: str, repo_id: str, suffix: str) -> str:
@@ -193,7 +194,7 @@ def quote_path(path: str) -> str:
     Returns:
         str: the encoded path.
     """
-    return quote(path.lstrip("/"))
+    return quote(lossy_text(path.lstrip("/")))
 
 
 def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:

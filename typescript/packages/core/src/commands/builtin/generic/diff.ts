@@ -18,7 +18,7 @@ import { OutputStream, closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { comparePair } from '../../../rs/diff.ts'
 import type { DiffOptions, PairResult } from '../../../rs/diff_types.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
-import { byteView, fromByteView, utf8Locale } from '../../../shell/bytes.ts'
+import { byteView, encodeText, fromByteView, utf8Locale } from '../../../shell/bytes.ts'
 import { refused } from '../../../rs/scan.ts'
 import { openStreamSync } from '../../../rs/stream.ts'
 import type { Argument } from '../../spec/types.ts'
@@ -271,7 +271,7 @@ async function readInOrder(
     } catch (err) {
       if (isFsError(err)) return [patterns, [formatFsError('diff', err, [source]), 2]]
       if (!(err instanceof ApiError)) throw err
-      return [patterns, [ENC.encode(`diff: ${err.message}\n`), 2]]
+      return [patterns, [encodeText(`diff: ${err.message}\n`), 2]]
     }
     for (const line of text.split('\n')) if (line !== '') patterns.push([line, nocase])
   }
@@ -718,10 +718,10 @@ async function diffPair(
       : await comparePair(
           {
             ...options,
-            old_label: name1,
-            new_label: name2,
-            old_header: headers[0] ?? '',
-            new_header: headers[1] ?? '',
+            old_label: byteView(name1),
+            new_label: byteView(name2),
+            old_header: byteView(headers[0] ?? ''),
+            new_header: byteView(headers[1] ?? ''),
           },
           () => side(walk, path1, absent[0]),
           () => side(walk, path2, absent[1]),
@@ -730,12 +730,12 @@ async function diffPair(
   if (result.outcome === 'equal' && identical && result.status === 0)
     return {
       ...result,
-      output: [...result.output, ENC.encode(`Files ${name1} and ${name2} are identical\n`)],
+      output: [...result.output, encodeText(`Files ${name1} and ${name2} are identical\n`)],
     }
   if (result.outcome === 'different' && options.brief && result.status === 1)
     return {
       ...result,
-      output: [ENC.encode(`Files ${name1} and ${name2} differ\n`)],
+      output: [encodeText(`Files ${name1} and ${name2} differ\n`)],
     }
   return result
 }
@@ -877,10 +877,10 @@ function linkPair(
 ): [Uint8Array | null, boolean] {
   if (texts[0] !== null && texts[1] !== null) {
     if (texts[0] !== texts[1])
-      return [ENC.encode(`Symbolic links ${a.rawPath} and ${b.rawPath} differ\n`), true]
+      return [encodeText(`Symbolic links ${a.rawPath} and ${b.rawPath} differ\n`), true]
     if (!walk.flags.identical) return [null, false]
     const said = `Files ${labelled(walk, a, 0)} and ${labelled(walk, b, 1)} are identical\n`
-    return [ENC.encode(said), false]
+    return [encodeText(said), false]
   }
   const names = rows.map((row) => (row === null ? 'symbolic link' : kindName(row)))
   return [mismatch(walk, a, b, [names[0] ?? '', names[1] ?? '']), true]
@@ -896,13 +896,13 @@ function mismatch(
   b: PathSpec,
   names: readonly [string, string],
 ): Uint8Array {
-  return ENC.encode(
+  return encodeText(
     `File ${labelled(walk, a, 0)} is a ${names[0]} while file ${labelled(walk, b, 1)} is a ${names[1]}\n`,
   )
 }
 
 function noSuch(path: PathSpec): Uint8Array {
-  return ENC.encode(`diff: ${path.rawPath}: ${posixPhrase('ENOENT')}\n`)
+  return encodeText(`diff: ${path.rawPath}: ${posixPhrase('ENOENT')}\n`)
 }
 
 // An entry's stat, as diff's stat follows it; null, and the entry named in
@@ -915,7 +915,7 @@ async function entryRow(walk: Walk, path: PathSpec): Promise<FileStat | null> {
     row = await walk.stat(path)
   } catch (err) {
     if (!isFsError(err)) throw err
-    walk.trouble.push(ENC.encode(`diff: ${path.rawPath}: ${String(fsStrerror(err))}\n`))
+    walk.trouble.push(encodeText(`diff: ${path.rawPath}: ${String(fsStrerror(err))}\n`))
     return null
   }
   if (row.type === FileType.SYMLINK) {
@@ -962,12 +962,12 @@ async function* diffDirs(
     const inA = nameA !== null
     const inB = nameB !== null
     if (nameB === null && !flags.newFile) {
-      parts.push(ENC.encode(`Only in ${left}: ${nameA ?? ''}\n`))
+      parts.push(encodeText(`Only in ${left}: ${nameA ?? ''}\n`))
       yield true
       continue
     }
     if (nameA === null && !flags.newFirst) {
-      parts.push(ENC.encode(`Only in ${right}: ${nameB ?? ''}\n`))
+      parts.push(encodeText(`Only in ${right}: ${nameB ?? ''}\n`))
       yield true
       continue
     }
@@ -1003,7 +1003,7 @@ async function* diffDirs(
     const gone: Absent = [!inA, !inB]
     if ((aDir || !inA) && (bDir || !inB)) {
       if (!flags.recursive) {
-        parts.push(ENC.encode(`Common subdirectories: ${childA.rawPath} and ${childB.rawPath}\n`))
+        parts.push(encodeText(`Common subdirectories: ${childA.rawPath} and ${childB.rawPath}\n`))
         continue
       }
       if (
@@ -1013,7 +1013,7 @@ async function* diffDirs(
         )
       ) {
         const named = inA ? childA : childB
-        walk.trouble.push(ENC.encode(`diff: ${named.rawPath}: recursive directory loop\n`))
+        walk.trouble.push(encodeText(`diff: ${named.rawPath}: recursive directory loop\n`))
         continue
       }
       yield diffDirs(walk, parts, childA, childB, gone, opened)
@@ -1030,7 +1030,7 @@ async function* diffDirs(
         (pair.outcome === 'different' || (options.mode === 'sides' && !options.suppress_common))
       )
         parts.push(
-          ENC.encode(
+          encodeText(
             `diff${walk.switches} ${quoteHeaderName(labelled(walk, childA, 0))} ${quoteHeaderName(labelled(walk, childB, 1))}\n`,
           ),
         )
@@ -1144,7 +1144,7 @@ export async function diffGeneric(
         // The first comparison read stdin to its end and closed it, so
         // each side that names it now fails, a pair of two as well.
         for (const dash of dashes)
-          errors.push(ENC.encode(`diff: ${dash.rawPath}: Bad file descriptor\n`))
+          errors.push(encodeText(`diff: ${dash.rawPath}: Bad file descriptor\n`))
         status = 2
         continue
       }
@@ -1345,7 +1345,7 @@ async function compare(
     if (err instanceof StreamRefusal)
       return [
         err.output,
-        new IOResult({ exitCode: 2, stderr: ENC.encode(`diff: ${err.message}\n`) }),
+        new IOResult({ exitCode: 2, stderr: encodeText(`diff: ${err.message}\n`) }),
       ]
     if (!isFsError(err)) {
       if (
@@ -1361,7 +1361,7 @@ async function compare(
         null,
         new IOResult({
           exitCode: 2,
-          stderr: ENC.encode(`diff: ${err instanceof Error ? err.message : String(err)}\n`),
+          stderr: encodeText(`diff: ${err instanceof Error ? err.message : String(err)}\n`),
         }),
       ]
     }

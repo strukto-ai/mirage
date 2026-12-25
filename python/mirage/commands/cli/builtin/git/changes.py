@@ -62,6 +62,7 @@ from mirage.commands.cli.builtin.git.worktree import (
 )
 from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.fs import fs_strerror
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.view.types import MountView
 from mirage.workspace.files import Files, reader_of
@@ -304,7 +305,7 @@ def staged_letters(
     shas: dict[str, bytes] = {}
     kinds: dict[str, int] = {}
     for path, entry in entries.items():
-        name = path.decode("utf-8", errors="replace")
+        name = decode_text(path)
         recorded = tree.get(path)
         if recorded is None:
             staged[name] = ADDED
@@ -318,7 +319,7 @@ def staged_letters(
             staged[name] = MODIFIED
     for path, (mode, sha) in tree.items():
         if path not in entries and path not in conflicts:
-            name = path.decode("utf-8", errors="replace")
+            name = decode_text(path)
             staged[name] = DELETED
             shas[name] = sha
             kinds[name] = S_IFMT(mode)
@@ -335,7 +336,7 @@ def conflict_codes(
     """
     codes: dict[str, str] = {}
     for path, entry in conflicts.items():
-        name = path.decode("utf-8", errors="replace")
+        name = decode_text(path)
         stages = (
             entry.ancestor is not None,
             entry.this is not None,
@@ -566,7 +567,7 @@ async def work_changes(
     changes: dict[str, str] = {}
     mounts = mount_view(vfs)
     for path, entry in entries.items():
-        name = path.decode("utf-8", errors="replace")
+        name = decode_text(path)
         if entry.mode == GITLINK:
             if embedded is None or name not in found.repos:
                 continue
@@ -645,7 +646,7 @@ async def work_entries(
             for the caller to drop. None walks the whole tree.
     """
     tracked = {
-        path.decode("utf-8", errors="replace")
+        decode_text(path)
         for path in (set(state.entries) | set(state.conflicts))
     }
     found = await scan(vfs, location, tracked, UNTRACKED_NO, roots=roots)
@@ -657,7 +658,7 @@ async def work_entries(
     store = repo.object_store
     assert isinstance(store, VfsObjectStore)
     for path in [*state.entries, *state.conflicts]:
-        name = path.decode("utf-8", errors="replace")
+        name = decode_text(path)
         # A gitlink reads as the commit its repository has out, marked
         # dirty when that repository has changes of its own, as git diff
         # shows it.
@@ -665,7 +666,7 @@ async def work_entries(
         if moved is not None:
             if moved.head is not None:
                 dirty = DIRTY if "content" in moved.note else ""
-                entries[path] = (GITLINK, f"{moved.head}{dirty}".encode())
+                entries[path] = (GITLINK, encode_text(f"{moved.head}{dirty}"))
             continue
         info = found.files.get(name)
         if path in state.conflicts:
@@ -862,7 +863,7 @@ async def collect(
     tracked = decoded(visible_entries(location, state.entries))
     tracked |= decoded(visible_entries(location, state.conflicts))
     gitlinks = frozenset(
-        path.decode("utf-8", errors="replace")
+        decode_text(path)
         for path, entry in state.entries.items()
         if entry.mode == GITLINK
     )
@@ -892,7 +893,7 @@ async def collect(
     # replaced; a row names the path itself, which is what a hide is
     # written against.
     originals = {
-        raw.decode("utf-8", errors="replace"): raw
+        decode_text(raw): raw
         for raw in (*state.entries, *state.conflicts, *(head or {}))
     }
 

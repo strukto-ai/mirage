@@ -49,6 +49,7 @@ from mirage.runtime.handles import (
 )
 from mirage.runtime.handles.constants import READ_CHUNK
 from mirage.runtime.handles.mode import READ, OpenMode
+from mirage.shell.bytes import encode_text
 from mirage.types import LIVE_KEY, FileStat, FileType, PathSpec
 from mirage.utils.dates import ns_to_iso
 from mirage.utils.key_prefix import under_path
@@ -536,7 +537,8 @@ class MountCore:
         s = await self._row(path, follow, ctx)
         if is_link(s):
             target = await self._op(self._files.readlink(self.resolve(path)))
-            return self.attrs(s, len(self.shown_target(path, target).encode()))
+            shown = encode_text(self.shown_target(path, target))
+            return self.attrs(s, len(shown))
         return self.attrs(s)
 
     async def _row(

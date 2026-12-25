@@ -39,6 +39,6 @@ def percent_encoded(text: str) -> str:
     3986's unreserved characters.
 
     Args:
-        text (str): the text.
+        text (str): the text, a raw byte riding as its surrogate escape.
     """
-    return quote(text, safe="")
+    return quote(text, safe="", errors="surrogateescape")

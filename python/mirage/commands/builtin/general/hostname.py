@@ -21,6 +21,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.synopsis import SYNOPSES
 from mirage.commands.spec.usage import usage_exit_code, usage_hint
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 # What each display option prints, as a Debian host with no DNS domain
@@ -59,7 +60,7 @@ async def hostname(
     machine = fl.as_str("machine")
     if machine is not None and machine != HOSTNAME:
         line = f"hostname: {quote_text(machine)}: no such machine\n"
-        return None, IOResult(exit_code=1, stderr=line.encode())
+        return None, IOResult(exit_code=1, stderr=encode_text(line))
     typed = fl.typed_order(*DISPLAY)
     if len(texts) > 1 or (texts and typed):
         return None, IOResult(

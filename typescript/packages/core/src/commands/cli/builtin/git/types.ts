@@ -148,6 +148,16 @@ export interface IndexEntry {
   readonly stage: number
 }
 
+/** What a mutation hands back to the index, before the stat cache is filled. */
+export interface StagedEntry {
+  readonly oid: string
+  readonly mode: number
+  readonly size: number
+  /** The fingerprint the entry keeps, as `withFingerprint` sets it; 0 for none. */
+  readonly dev?: number
+  readonly ino?: number
+}
+
 /** Whichever of the three merge stages a conflicted path has. */
 export interface ConflictedEntry {
   readonly ancestor: IndexEntry | null

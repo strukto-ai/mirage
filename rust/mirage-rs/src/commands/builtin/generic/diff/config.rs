@@ -40,10 +40,15 @@ pub(super) struct Config {
     /// holds once.
     pub(super) minimal: bool,
     pub(super) utf8: bool,
-    pub(super) old_label: String,
-    pub(super) new_label: String,
-    pub(super) old_header: String,
-    pub(super) new_header: String,
+    /// Each side's name in a report, and its line above the hunks.
+    #[serde(deserialize_with = "crate::latin1")]
+    pub(super) old_label: Vec<u8>,
+    #[serde(deserialize_with = "crate::latin1")]
+    pub(super) new_label: Vec<u8>,
+    #[serde(deserialize_with = "crate::latin1")]
+    pub(super) old_header: Vec<u8>,
+    #[serde(deserialize_with = "crate::latin1")]
+    pub(super) new_header: Vec<u8>,
     /// The columns between tab stops.
     #[serde(deserialize_with = "crate::saturating_usize")]
     pub(super) tab_size: usize,
@@ -80,8 +85,8 @@ impl Default for Config {
             utf8: false,
             old_label: "a".into(),
             new_label: "b".into(),
-            old_header: String::new(),
-            new_header: String::new(),
+            old_header: Vec::new(),
+            new_header: Vec::new(),
             tab_size: 8,
             line_formats: ["%l\n", "%l\n", "%l\n"].map(String::from),
             group_formats: ["%<", "%>", "%=", "%<%>"].map(String::from),

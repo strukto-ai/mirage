@@ -43,6 +43,7 @@ from mirage.io.stream import (
     close_quietly,
 )
 from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
@@ -287,7 +288,7 @@ async def _data_piece(
         silent (bool): whether -s is on.
     """
     if kind == "data_raw":
-        return value.encode()
+        return encode_text(value)
     if kind == "data_urlencode":
         # `=` is looked for before `@`: `name=content` encodes the
         # content, `name@file` a file's, and a bare value all of it.
@@ -299,12 +300,12 @@ async def _data_piece(
         raw = (
             await _read_at(DATA_SPELLING[kind], content, ctx, silent)
             if sep >= 0 and value[sep] == "@"
-            else content.encode()
+            else encode_text(content)
         )
         encoded = url_encoded(raw)
-        return (f"{name}={encoded}" if name else encoded).encode()
+        return encode_text(f"{name}={encoded}" if name else encoded)
     if not value.startswith("@"):
-        return value.encode()
+        return encode_text(value)
     raw = await _read_at(DATA_SPELLING[kind], value[1:], ctx, silent)
     if kind == "data":
         return raw.translate(None, DATA_STRIPPED)
@@ -352,9 +353,9 @@ def basic_auth(user: str, stdin: bytes) -> tuple[str, bytes]:
     """
     prompt = b""
     if ":" not in user:
-        prompt = f"Enter host password for user '{user}':\n".encode()
+        prompt = encode_text(f"Enter host password for user '{user}':\n")
         user = f"{user}:{stdin[:-1].decode(errors='replace')}"
-    token = base64.b64encode(user.encode()).decode()
+    token = base64.b64encode(encode_text(user)).decode()
     return f"Basic {token}", prompt
 
 
@@ -440,7 +441,7 @@ def said(quiet: bool, text: str) -> bytes:
             without ``-S``, wget ``-q``).
         text (str): the message, newline included.
     """
-    return b"" if quiet else text.encode()
+    return b"" if quiet else encode_text(text)
 
 
 def _timed_out(
@@ -780,7 +781,7 @@ async def curl(
                 )
             )
             dumped.append(_dump(response_lines(hop), "< "))
-        trace = "".join(dumped).encode()
+        trace = encode_text("".join(dumped))
     # -i, -I and -D all show every hop's header block (curl 8.14.1); the
     # body a redirect carried is never written, only the final one.
     blocks = "".join(_dump(response_lines(hop)) for hop in hops).encode()

@@ -930,13 +930,8 @@ impl Diff {
         let (mode, brief) = (self.config.mode, self.config.brief);
         if found.binary {
             if !self.equal && !brief {
-                self.text(
-                    format!(
-                        "Binary files {} and {} differ\n",
-                        self.config.old_label, self.config.new_label
-                    )
-                    .into_bytes(),
-                );
+                let (old, new) = (&self.config.old_label, &self.config.new_label);
+                self.text([b"Binary files ", &old[..], b" and ", new, b" differ\n"].concat());
             }
             self.release_inputs();
             return;
@@ -947,9 +942,10 @@ impl Diff {
                 (&self.inputs[1], &self.config.new_label),
             ] {
                 if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-                    self.stderr.extend_from_slice(
-                        format!("diff: {}: No newline at end of file\n\n", label).as_bytes(),
-                    );
+                    self.stderr.extend_from_slice(b"diff: ");
+                    self.stderr.extend_from_slice(label);
+                    self.stderr
+                        .extend_from_slice(b": No newline at end of file\n\n");
                     self.status = 2;
                 }
             }
@@ -973,7 +969,7 @@ impl Diff {
                 (marks[1], &config.new_header, &config.new_label),
             ] {
                 let named = if header.is_empty() { label } else { header };
-                self.text([mark, named.as_bytes(), b"\n"].concat());
+                self.text([mark, named, b"\n"].concat());
             }
         }
         if mode == Mode::Sides {

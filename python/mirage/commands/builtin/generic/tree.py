@@ -1752,9 +1752,9 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TreeFlags | IOResult:
             return IOResult(
                 exit_code=1,
                 stdout=(",".join(_SORTS) + "\n").encode(),
-                stderr=(
+                stderr=encode_text(
                     f"tree: Sort type '{typed}' not valid, should be one of: "
-                ).encode(),
+                ),
             )
         sort = typed
     time_format = fl.as_str("timefmt")

@@ -189,7 +189,7 @@ export function parseFlags(bag: Record<string, FlagValue>): TreeFlags | IOResult
       return new IOResult({
         exitCode: 1,
         stdout: ENC.encode(`${SORTS.join(',')}\n`),
-        stderr: ENC.encode(`tree: Sort type '${typed}' not valid, should be one of: `),
+        stderr: encodeText(`tree: Sort type '${typed}' not valid, should be one of: `),
       })
     sort = known
   }
@@ -1119,15 +1119,23 @@ const JSON_TYPES: ReadonlyMap<FileType, string> = new Map([
   [FileType.FIFO, 'fifo'],
 ])
 
+// A name as JSON text, a byte that is not UTF-8 left as it is where
+// JSON.stringify would escape its stand-in.
+function jsonName(name: string): string {
+  return JSON.stringify(name).replace(/\\(?:\\|u(dc[89a-f][0-9a-f]))/g, (text, raw?: string) =>
+    raw === undefined ? text : String.fromCharCode(Number.parseInt(raw, 16)),
+  )
+}
+
 // One entry's own fields as -J writes them, its object left open. Mirrors
 // Python's `_json_fields`.
 function jsonFields(flags: TreeFlags, node: TreeNode, root: boolean): string {
   const name = flags.fullPath || root ? node.spec.rawPath : node.stat.name
   const kind = JSON_TYPES.get(node.stat.type) ?? 'file'
-  let text = `{"type":"${kind}","name":${JSON.stringify(name)}`
+  let text = `{"type":"${kind}","name":${jsonName(name)}`
   if (node.stat.type === FileType.SYMLINK) {
     const target = node.stat.extra[LINK_TARGET_KEY]
-    text += `,"target":${JSON.stringify(typeof target === 'string' ? target : '')}`
+    text += `,"target":${jsonName(typeof target === 'string' ? target : '')}`
   }
   if (flags.perms) {
     const mode = (posixMode(node.stat) & 0o7777).toString(8).padStart(4, '0')
@@ -1333,10 +1341,10 @@ async function* rendered(
     if (flags.noIndent) {
       const entries = roots.map((root) => jsonEntry(flags, root))
       if (!flags.noReport) entries.push(report)
-      yield ENC.encode(`[${entries.join(',')}]\n`)
+      yield encodeText(`[${entries.join(',')}]\n`)
     } else {
       const body = roots.map((root) => `  ${jsonEntry(flags, root)}`).join(',\n')
-      yield ENC.encode(`[\n${body}${flags.noReport ? '\n' : `\n,\n  ${report}`}\n]\n`)
+      yield encodeText(`[\n${body}${flags.noReport ? '\n' : `\n,\n  ${report}`}\n]\n`)
     }
   } else {
     const lines: string[] = []

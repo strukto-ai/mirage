@@ -94,8 +94,6 @@ import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.cp')
 
-const ENC = new TextEncoder()
-
 const UPDATE_MODES = ['all', 'none', 'none-fail', 'older'] as const
 // What --sparse and --reflink take, in the order cp lists each.
 const SPARSE_MODES = ['never', 'auto', 'always'] as const
@@ -768,7 +766,7 @@ export function prompter(
 // stderr_of.
 export function stderrOf(errors: readonly string[]): Uint8Array | null {
   if (errors.length === 0) return null
-  return ENC.encode(errors.map((line) => (line.endsWith('? ') ? line : `${line}\n`)).join(''))
+  return encodeText(errors.map((line) => (line.endsWith('? ') ? line : `${line}\n`)).join(''))
 }
 
 function isPrimitiveCopy(strategy: CopyStrategy): strategy is PrimitiveCopy {
@@ -3529,7 +3527,7 @@ export async function cpGeneric(
     created.add(keyOf(target))
   }
   await keeper?.finish()
-  const output: ByteSource | null = lines.length > 0 ? ENC.encode(lines.join('\n') + '\n') : null
+  const output: ByteSource | null = lines.length > 0 ? encodeText(lines.join('\n') + '\n') : null
   return [
     output,
     new IOResult({

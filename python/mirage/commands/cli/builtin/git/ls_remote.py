@@ -64,6 +64,7 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.utils.fnmatch import fnmatch
 from mirage.workspace.files import Files
@@ -104,11 +105,11 @@ def _default_remote(cfg: ConfigFile, branch: str | None) -> str:
         branch (str | None): the checked-out branch.
     """
     if branch is not None:
-        named = multivar(cfg, (b"branch", branch.encode()), b"remote")
+        named = multivar(cfg, (b"branch", encode_text(branch)), b"remote")
         if named:
-            return named[-1].decode()
+            return decode_text(named[-1])
     names = [
-        section[1].decode()
+        decode_text(section[1])
         for section in cfg.sections()
         if len(section) == 2 and section[0] == b"remote"
     ]
@@ -236,12 +237,14 @@ async def ls_remote(
         if location is not None:
             branch = (await read_head(vfs, location.gitdir)).branch
         remote = _default_remote(cfg, branch)
-    urls = multivar(cfg, (b"remote", remote.encode()), b"url")
+    urls = multivar(cfg, (b"remote", encode_text(remote)), b"url")
     if named is None and not urls:
         raise GitError(NOTHING_CONFIGURED)
-    url = rewrite_url(urls[0].decode() if urls else remote, url_rules(cfg)[0])
+    url = rewrite_url(
+        decode_text(urls[0]) if urls else remote, url_rules(cfg)[0]
+    )
     if fl.as_bool("get_url"):
-        return f"{url}\n".encode(), IOResult()
+        return encode_text(f"{url}\n"), IOResult()
     start = start_point(fl)
     if location is not None:
         bare = await is_bare(vfs, location)
@@ -269,7 +272,7 @@ async def ls_remote(
             lines.append(f"ref: {targets[name]}\t{name}\n")
         lines.append(f"{oid}\t{name}\n")
     told = named is None and not fl.as_bool("quiet")
-    stderr = f"From {display_url(url)}\n".encode() if told else None
+    stderr = encode_text(f"From {display_url(url)}\n") if told else None
     code = NOTHING_LISTED if fl.as_bool("exit_code") and not rows else 0
-    out = "".join(lines).encode()
+    out = encode_text("".join(lines))
     return out or None, IOResult(exit_code=code, stderr=stderr)

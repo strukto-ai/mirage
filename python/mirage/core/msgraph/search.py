@@ -21,6 +21,7 @@ from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.client import GraphError, graph_list
 from mirage.core.msgraph.drive import DriveLoc, iter_tree
+from mirage.shell.bytes import lossy_text
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mounted_path
 
@@ -49,7 +50,7 @@ async def files_containing(
             with the drive item it searches from.
         text (str): the whole word searched for.
     """
-    quoted = quote(text.replace("'", "''"), safe="!*'()")
+    quoted = quote(lossy_text(text).replace("'", "''"), safe="!*'()")
     found: list[PathSpec] = []
     try:
         for directory, loc in scopes:

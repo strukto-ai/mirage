@@ -1,0 +1,18 @@
+{
+  "targets": [
+    "git-ram"
+  ],
+  "cases": [
+    {
+      "id": "git_shows_a_name_that_is_not_utf8_by_its_bytes",
+      "seq": 28160075,
+      "note": "Pinned against git 2.50.1, which takes the names through update-index: the message is stored as Latin-1 reads it, the reflog keeps its bytes. disk is left out, since a Mac's refuses such a name.",
+      "command": "(git init -q -b main /repo/odd && cd /repo/odd && mkdir d && echo x > $'d/\\xff' && echo x > $'l\\xff' && echo z > z.txt && git add -A && git diff --cached --stat && git commit -m $'two \\xff' | tail -n 4; git log --format=%s; git reflog | cut -d' ' -f2- | od -An -tx1; git ls-files; git cat-file -p HEAD:d; git show --stat --format= HEAD; echo y > $'d/\\xff'; git add -A; git diff --cached; git diff --cached --name-status; git checkout $'no\\xff' 2>&1 | od -An -tx1; git show $'HEAD:no\\xff' 2>&1 | od -An -tx1); rm -rf /repo/odd",
+      "expect": {
+        "exit": 0,
+        "stdout": " \"d/\\377\" | 1 +\n \"l\\377\"  | 1 +\n z.txt    | 1 +\n 3 files changed, 3 insertions(+)\n 3 files changed, 3 insertions(+)\n create mode 100644 \"d/\\377\"\n create mode 100644 \"l\\377\"\n create mode 100644 z.txt\ntwo ÿ\n 48 45 41 44 40 7b 30 7d 3a 20 63 6f 6d 6d 69 74\n 20 28 69 6e 69 74 69 61 6c 29 3a 20 74 77 6f 20\n ff 0a\n\"d/\\377\"\n\"l\\377\"\nz.txt\n100644 blob 587be6b4c3f93f93c489c0111bba5596147a26cb\t\"\\377\"\n \"d/\\377\" | 1 +\n \"l\\377\"  | 1 +\n z.txt    | 1 +\n 3 files changed, 3 insertions(+)\ndiff --git \"a/d/\\377\" \"b/d/\\377\"\nindex 587be6b..975fbec 100644\n--- \"a/d/\\377\"\n+++ \"b/d/\\377\"\n@@ -1 +1 @@\n-x\n+y\nM\t\"d/\\377\"\n 65 72 72 6f 72 3a 20 70 61 74 68 73 70 65 63 20\n 27 6e 6f ff 27 20 64 69 64 20 6e 6f 74 20 6d 61\n 74 63 68 20 61 6e 79 20 66 69 6c 65 28 73 29 20\n 6b 6e 6f 77 6e 20 74 6f 20 67 69 74 0a\n 66 61 74 61 6c 3a 20 70 61 74 68 20 27 6e 6f ff\n 27 20 64 6f 65 73 20 6e 6f 74 20 65 78 69 73 74\n 20 69 6e 20 27 48 45 41 44 27 0a\n",
+        "stderr": "Warning: commit message did not conform to UTF-8.\nYou may want to amend it after fixing the message, or set the config\nvariable i18n.commitEncoding to the encoding your project uses.\n"
+      }
+    }
+  ]
+}

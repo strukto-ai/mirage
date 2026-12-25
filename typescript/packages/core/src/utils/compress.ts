@@ -16,6 +16,7 @@ import * as z from 'zod'
 import { yieldBytes } from '../io/stream.ts'
 import { StreamRefusal } from '../rs/errors.ts'
 import { closeStream, openStream, streamOutputChunks, type OpenStream } from '../rs/stream.ts'
+import { byteView, textView } from '../shell/bytes.ts'
 import type { JsonValue } from '../types.ts'
 import { materialize } from '../io/types.ts'
 
@@ -78,7 +79,11 @@ export interface CodecNotes {
 
 const gzipFacts = z
   .object({
-    name: z.string().nullable().default(null),
+    name: z
+      .string()
+      .transform((view) => textView(view))
+      .nullable()
+      .default(null),
     mtime: z.number().int().default(0),
     header: z.number().int().default(0),
     compressed: z.number().int().default(0),
@@ -189,7 +194,7 @@ export function gzipCompressStream(
     operation: 'encode',
     format: 'gzip',
     level: level ?? -1,
-    name,
+    name: byteView(name),
     mtime,
   })
 }

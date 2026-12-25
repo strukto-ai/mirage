@@ -22,7 +22,7 @@ from mirage.commands.cli.builtin.git.errors import (
     UnsupportedPathspecError,
 )
 from mirage.commands.cli.builtin.git.types import RepoLocation
-from mirage.shell.bytes import byte_view
+from mirage.shell.bytes import byte_view, decode_text
 from mirage.utils.fnmatch import fnmatch
 from mirage.workspace.files import reader_of
 
@@ -318,7 +318,7 @@ def decoded(paths: Iterable[bytes]) -> set[str]:
     Args:
         paths (Iterable[bytes]): index, conflict or tree keys.
     """
-    return {path.decode("utf-8", errors="replace") for path in paths}
+    return {decode_text(path) for path in paths}
 
 
 def visible_entries(
@@ -333,7 +333,5 @@ def visible_entries(
     return {
         path: entry
         for path, entry in entries.items()
-        if visible_path(
-            location, path.decode("utf-8", errors="surrogateescape")
-        )
+        if visible_path(location, decode_text(path))
     }

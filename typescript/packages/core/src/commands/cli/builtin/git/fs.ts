@@ -38,11 +38,11 @@ import { posixNormpath } from '../../../../utils/path.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.fs')
 
 const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 const LOOSE = /\/objects\/([0-9a-f]{2})\/([0-9a-f]{38})$/
 /** What a packed object that cannot be read is served as: nothing inflates from it. */
 const UNREADABLE = new Uint8Array([0x78, 0x00])
@@ -471,7 +471,7 @@ async function anyObject(packs: Packs, oid: string): Promise<Packed | null> {
   const raw = inflate(stored)
   const space = raw.indexOf(0x20)
   const nul = raw.indexOf(0)
-  return { type: DEC.decode(raw.subarray(0, space)), content: raw.subarray(nul + 1) }
+  return { type: decodeText(raw.subarray(0, space)), content: raw.subarray(nul + 1) }
 }
 
 /**
@@ -682,11 +682,11 @@ export function gitFs(
       if (packed === null) throw err
       bytes = storedZlib(wrapped(packed.type, packed.content))
     }
-    return encoding === undefined ? bytes : DEC.decode(bytes)
+    return encoding === undefined ? bytes : decodeText(bytes)
   }
 
   const writeFile = async (path: string, data: Uint8Array | string) => {
-    await writePath(source, route(path), typeof data === 'string' ? ENC.encode(data) : data)
+    await writePath(source, route(path), typeof data === 'string' ? encodeText(data) : data)
   }
 
   const stat = async (path: string) => new GitStat(await source.stat(route(path)))

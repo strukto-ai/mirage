@@ -24,8 +24,8 @@ import type { FlagValue } from '../../../../spec/types.ts'
 import { specOf } from '../../../../spec/builtins.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { recordSeparator } from '../../../utils/lines.ts'
+import { encodeText } from '../../../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
 function hasActiveFlags(flagKwargs: Record<string, FlagValue>): boolean {
@@ -48,7 +48,7 @@ async function* recordEnded(source: ByteSource, separator: number): AsyncIterabl
 function respellFetchStderr(stderr: Uint8Array, cmdName: string, scope: PathSpec): Uint8Array {
   const lines = DEC.decode(stderr).split('\n')
   const respelled = lines.map((line) => revoiceFsErrorLine(line, Cmd.CAT, cmdName, scope))
-  return ENC.encode(respelled.join('\n'))
+  return encodeText(respelled.join('\n'))
 }
 
 // Run a stream command (`cmd files...` == `cat files... | cmd`). Each

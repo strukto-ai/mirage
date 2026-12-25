@@ -91,6 +91,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   override readonly readsRanges: boolean = true
   override readonly refusesTaken: boolean = true
   override readonly local: boolean = true
+  override readonly byteNames: boolean = true
   override walkLimit: number = LOCAL_WALK_LIMIT
   override readonly accessor: SqlAccessor
   override readonly usage: StorageUsage | null

@@ -21,6 +21,7 @@ import { bodyLimit, checkMemory, memoryRoom } from '../../io/memory.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { DEFAULT_TIMEOUT } from './constants.ts'
 import { errorBody, ResponseTooLargeError } from './errors.ts'
+import { byteView, lossyText } from '../../shell/bytes.ts'
 
 export const ERROR_BODY_BYTES = 64 * 1024
 
@@ -151,7 +152,7 @@ export async function* apiStream(
       response = await doFetch(url, {
         method: options.method ?? 'GET',
         ...(options.json === undefined ? {} : { body: JSON.stringify(options.json) }),
-        ...(options.headers === undefined ? {} : { headers: options.headers }),
+        ...(options.headers === undefined ? {} : { headers: wireHeaders(options.headers) }),
         ...(signal === undefined ? {} : { signal }),
       })
     } catch (err) {
@@ -318,10 +319,21 @@ export function buildUrl(
   const params: string[] = []
   for (const [k, v] of Object.entries(query)) {
     if (v === undefined) continue
-    params.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+    // A service takes text: a byte that is not UTF-8 goes over as U+FFFD.
+    params.push(`${encodeURIComponent(k)}=${encodeURIComponent(lossyText(String(v)))}`)
   }
   const qs = params.length > 0 ? `?${params.join('&')}` : ''
   return `${trimmed}${cleanPath}${qs}`
+}
+
+/**
+ * Headers as fetch sends them, one character a byte: it refuses a value past
+ * U+00FF, where aiohttp sends the value's own bytes.
+ */
+export function wireHeaders(headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [name, byteView(lossyText(value))]),
+  )
 }
 
 /**
@@ -540,7 +552,7 @@ export async function apiRequest(
       for (const each of value) target.searchParams.append(name, each)
     } else target.searchParams.set(name, String(value))
   }
-  const headers: Record<string, string> = { ...options.headers }
+  const headers = wireHeaders(options.headers ?? {})
   if (options.window !== undefined) {
     const range = rangeHeader(options.window.offset, options.window.size)
     if (range !== null) headers.Range = range

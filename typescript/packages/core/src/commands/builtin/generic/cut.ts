@@ -20,12 +20,10 @@ import type { CommandFnResult, Context } from '../../config.ts'
 import { closeStream, openStream, openStreamSync } from '../../../rs/stream.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused } from '../../../rs/scan.ts'
-import { byteView, utf8Locale } from '../../../shell/bytes.ts'
+import { byteView, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { resolveSource, streamOutput } from '../utils/stream.ts'
 import { inOrder, operandsIo, reportedStream, splitInOrder } from '../utils/operands.ts'
 import type { FlagView } from '../../spec/flag_view.ts'
-
-const ENC = new TextEncoder()
 
 export const OPTIONS: readonly string[] = [
   'bytes',
@@ -127,7 +125,7 @@ export async function cutGeneric(
         await closeStream(current)
       }
     }
-    const parts = order.map((p) => (typeof p === 'string' ? ENC.encode(p) : p))
+    const parts = order.map((p) => (typeof p === 'string' ? encodeText(p) : p))
     const opened = (p: PathSpec): AsyncIterable<Uint8Array> => {
       const reuse = fresh
       fresh = false
@@ -151,7 +149,7 @@ export async function cutGeneric(
   } catch (error) {
     engine.close()
     const message = error instanceof Error ? error.message : String(error)
-    return [null, new IOResult({ exitCode: 1, stderr: ENC.encode(`${message}\n`) })]
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(`${message}\n`) })]
   }
   return [streamOutput(engine, source, ctx.signal), new IOResult()]
 }

@@ -25,8 +25,8 @@ import { extraOperandError } from '../../spec/usage.ts'
 import { CommandName, type FlagValue } from '../../spec/types.ts'
 import { type IdSource, SystemIdSource, randomBelow } from '../../../utils/ids.ts'
 import { rstripChars } from '../../../utils/text.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 const DEFAULT_TEMPLATE = 'tmp.XXXXXXXXXX'
 // How many names a create draws before it gives up with EEXIST.
@@ -199,13 +199,13 @@ export async function mktempGeneric(
       null,
       new IOResult({
         exitCode: 1,
-        stderr: ENC.encode(
+        stderr: encodeText(
           `mktemp: failed to create ${kind} via template '${quoteText(template)}': ${String(fsStrerror(error))}\n`,
         ),
       }),
     ]
   }
-  return [ENC.encode(name + '\n'), new IOResult()]
+  return [encodeText(name + '\n'), new IOResult()]
 }
 
 /** A mktemp line creates its file unless `-u`. Mirrors Python's `facts`. */

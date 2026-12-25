@@ -52,8 +52,8 @@ import type { ReadOnlyRefusal, RepoLocation } from './types.ts'
 import { opened } from './session.ts'
 import { checkSwitches, verbUsage } from './util.ts'
 import { systemNow } from '../../../../utils/clock.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
 const REFS_PREFIX = 'refs/'
 
 /**
@@ -116,7 +116,7 @@ async function setSymbolic(
   if (held !== null) throw new SymbolicRefLockError(name, held)
   const before = await objectOf(repo, table, name)
   const owner = ownerOf(repo.location, name)
-  await writeFile(repo.vfs, owner.join(name), ENC.encode(`${SYMREF_PREFIX}${target}\n`))
+  await writeFile(repo.vfs, owner.join(name), encodeText(`${SYMREF_PREFIX}${target}\n`))
   const after = await objectOf(repo, table, target)
   const log = owner.join(LOGS_DIR, name)
   if (after === null || !(await logged(repo.vfs, repo.location, name, log))) return
@@ -186,5 +186,5 @@ export async function symbolicRef(
   const shown = switched(fl, 'short', false)
     ? shortenRef(found.name, new Set(table.keys()), false)
     : found.name
-  return [ENC.encode(`${shown}\n`), new IOResult()]
+  return [encodeText(`${shown}\n`), new IOResult()]
 }

@@ -95,7 +95,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.rs.errors import RegexError, SearchLimit
 from mirage.rs.regex import LineRegex, PosixRegex, posix_regex
-from mirage.shell.bytes import byte_view, decode_text, utf8_locale
+from mirage.shell.bytes import byte_view, decode_text, encode_text, utf8_locale
 from mirage.types import PathSpec
 from mirage.utils.dates import iso_timestamp
 from mirage.workspace.files import Files
@@ -427,7 +427,7 @@ def parse_flags(
             needle = (
                 _pickaxe_pattern(search, ignore_case, utf8)
                 if fl.as_bool("pickaxe_regex")
-                else search.encode()
+                else encode_text(search)
             )
         pickaxe = Pickaxe(
             needle=needle,
@@ -701,7 +701,7 @@ async def decoration_for(
         elif not isinstance(value, str):
             style = Decoration.SHORT
         else:
-            style = decoration_style(value.encode())
+            style = decoration_style(encode_text(value))
             if style is None:
                 raise InvalidDecorateError(value)
     if style is None and pretty.kind != "raw":
@@ -796,7 +796,7 @@ def _ref_label(name: bytes, full: bool) -> str:
         name (bytes): the full ref name.
         full (bool): keep the whole name.
     """
-    text = name.decode("utf-8", errors="replace")
+    text = decode_text(name)
     if name.startswith(LOCAL_TAG_PREFIX):
         return f"tag: {text if full else text[len(LOCAL_TAG_PREFIX) :]}"
     if full:
@@ -1262,7 +1262,7 @@ def _ident_matches(
     """
     # The map is read as text, so the identity is looked up the same way;
     # one it leaves alone is matched as its own bytes.
-    text = ident.decode("utf-8", "replace")
+    text = decode_text(ident)
     mapped = mapped_identity(text, mailmap)
     subject = decode_text(ident) if mapped == text else mapped
     return any(_hits(pattern, subject) for pattern in patterns)

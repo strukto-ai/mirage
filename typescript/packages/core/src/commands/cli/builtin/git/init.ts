@@ -18,6 +18,7 @@ import { DEFAULT_BRANCH } from './constants.ts'
 import { validRefName } from './refs.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { startPoint, requireVfs } from './util.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 /** Write a new git directory's skeleton, keeping what is there. */
 export async function layOut(
@@ -35,8 +36,7 @@ export async function layOut(
   }
   for (const [name, text] of Object.entries(files)) {
     const path = gitdir.join(name)
-    if ((await readOptional(vfs, path)) === null)
-      await writeFile(vfs, path, new TextEncoder().encode(text))
+    if ((await readOptional(vfs, path)) === null) await writeFile(vfs, path, encodeText(text))
   }
 }
 
@@ -120,8 +120,5 @@ export async function init(
     existing && fl.asStr('initial_branch')
       ? `warning: re-init: ignored --initial-branch=${branch}\n`
       : ''
-  return [
-    new TextEncoder().encode(fl.asBool('quiet') ? '' : text),
-    new IOResult({ stderr: new TextEncoder().encode(warning) }),
-  ]
+  return [encodeText(fl.asBool('quiet') ? '' : text), new IOResult({ stderr: encodeText(warning) })]
 }

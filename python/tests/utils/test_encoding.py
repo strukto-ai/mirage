@@ -26,3 +26,4 @@ def test_percent_encoded_keeps_only_the_unreserved_characters():
     assert percent_encoded("aZ9-._~") == "aZ9-._~"
     assert percent_encoded("a b/c!'()*") == "a%20b%2Fc%21%27%28%29%2A"
     assert percent_encoded("é") == "%C3%A9"
+    assert percent_encoded("p\udcff") == "p%FF"

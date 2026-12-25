@@ -28,6 +28,7 @@ from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition, NoMountError
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import FileType, PathSpec
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,7 @@ def _refused(source: PathSpec, target: PathSpec, why: str) -> IOResult:
         f"link: cannot create link '{quote_text(target.raw_path)}' "
         f"to '{quote_text(source.raw_path)}': {why}\n"
     )
-    return IOResult(exit_code=1, stderr=line.encode())
+    return IOResult(exit_code=1, stderr=encode_text(line))
 
 
 @command("link", vfs=None, spec=SPECS["link"], write=True)

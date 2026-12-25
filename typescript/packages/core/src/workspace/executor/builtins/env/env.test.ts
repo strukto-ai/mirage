@@ -17,6 +17,9 @@ import { IOResult } from '../../../../io/types.ts'
 import { JobConsole } from '../../../../shell/console/job_console.ts'
 import { SessionState } from '../../../session/session.ts'
 import { handleEnv } from './env.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace.ts'
+import { MountMode } from '../../../../types.ts'
 
 describe('env', () => {
   it('runs its command where the statement writes', async () => {
@@ -28,4 +31,14 @@ describe('env', () => {
     await handleEnv(shell, ['yes'], new SessionState({ sessionId: 's1' }), null, sink)
     expect(shell).toHaveBeenCalledWith('yes', expect.objectContaining({ sink }))
   })
+})
+
+it('leaves a name that is not UTF-8 out of its command', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+  try {
+    const io = await ws.shell("env -i A=1 $'B\\xff=2' printenv")
+    expect([io.exitCode, io.stdoutText]).toEqual([0, 'A=1\n'])
+  } finally {
+    await ws.close()
+  }
 })

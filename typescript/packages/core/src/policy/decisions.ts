@@ -45,6 +45,7 @@ import type {
 } from './types.ts'
 import { DryRun, Scope } from './types.ts'
 import type { RouteContext } from './types.ts'
+import { encodeText } from '../shell/bytes.ts'
 
 const ABANDONED: Abandoned = { kind: 'abandoned' }
 
@@ -104,8 +105,7 @@ export async function decisionId(
   cwd: string,
   argv: readonly string[],
 ): Promise<string> {
-  const enc = new TextEncoder()
-  const parts = [sessionId, cwd, ...argv].map((part) => enc.encode(part + '\0'))
+  const parts = [sessionId, cwd, ...argv].map((part) => encodeText(part + '\0'))
   const bytes = concat(parts)
   return (await sha256Hex(bytes)).slice(0, 12)
 }

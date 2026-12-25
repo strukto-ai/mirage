@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 // Mirrors python/tests/commands/builtin/generic/test_gzip.py.
 
-import { expect, it } from 'vitest'
+import { expect, it, describe } from 'vitest'
 import { compressionCases } from '../../../../tests/fixtures/compression.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { parseFlags as parseLineFlags } from '../../../workspace/executor/command/flags.ts'
@@ -23,8 +23,10 @@ import { type LinkResolver } from '../utils/links.ts'
 import { inputInfo } from './decompress.ts'
 import { gzipGeneric, parseFlags } from './gzip.ts'
 import { gunzip } from '../../../utils/compress.ts'
-import { FileStat, FileType, PathSpec } from '../../../types.ts'
+import { FileStat, FileType, PathSpec, MountMode } from '../../../types.ts'
 import { materialize } from '../../../io/types.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 
 compressionCases('gzip')
 
@@ -246,4 +248,22 @@ it('reads what a followed link leads to', async () => {
     resolver,
   )
   expect(info?.mode).toBe(0o100600)
+})
+
+describe('a name that is not UTF-8', () => {
+  it.each([
+    ["gzip $'g\\xff'; head -c 13 $'g\\xff.gz' | tail -c 3", 0, 'g\xff\0', ''],
+    ["gzip $'g\\xff'; mv $'g\\xff.gz' x.gz; gzip -dN x.gz; ls", 0, 'f\ng\xff\n', ''],
+    ["gzip $'no\\xff'", 1, '', 'gzip: no\xff: No such file or directory\n'],
+  ])('is kept in the member: %s', async (line, code, out, err) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+    const text = (bytes: Uint8Array): string => Buffer.from(bytes).toString('latin1')
+    try {
+      await ws.shell("cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'")
+      const io = await ws.shell(line)
+      expect([io.exitCode, text(io.stdout), text(io.stderr)]).toEqual([code, out, err])
+    } finally {
+      await ws.close()
+    }
+  })
 })

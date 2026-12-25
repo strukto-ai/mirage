@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DiscordAccessor } from '../../accessor/discord.ts'
+import { lossyText } from '../../shell/bytes.ts'
 
 export async function addReaction(
   accessor: DiscordAccessor,
@@ -20,7 +21,7 @@ export async function addReaction(
   messageId: string,
   emoji: string,
 ): Promise<void> {
-  const encoded = encodeURIComponent(emoji)
+  const encoded = encodeURIComponent(lossyText(emoji))
   await accessor.transport.call(
     'PUT',
     `/channels/${channelId}/messages/${messageId}/reactions/${encoded}/@me`,

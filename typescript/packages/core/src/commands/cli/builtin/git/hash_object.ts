@@ -29,9 +29,9 @@ import { opened } from './session.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, startPoint, requireVfs } from './util.ts'
+import { byteView, decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
-const DEC = new TextDecoder('latin1')
 const HEX_ID = /^[0-9a-f]{40}$/
 // fsck's ident: a name, an email in angle brackets, a time and a zone.
 const IDENT = /^[^<>\n]*<[^<>\n]*> [0-9]+ [+-][0-9]{4}$/
@@ -43,7 +43,7 @@ const IDENT = /^[^<>\n]*<[^<>\n]*> [0-9]+ [+-][0-9]{4}$/
  * object, type and name. Mirrors Python's well_formed.
  */
 function wellFormed(kind: string, data: Uint8Array): boolean {
-  const text = DEC.decode(data)
+  const text = byteView(data)
   if (kind === 'tree') {
     let at = 0
     let prior: string | null = null
@@ -142,7 +142,7 @@ export async function hashObject(
   }
   const names = [...texts]
   if (fl.asBool('stdin_paths')) {
-    const listed = new TextDecoder().decode((await readStdinAsync(ctx.stdin)) ?? new Uint8Array())
+    const listed = decodeText((await readStdinAsync(ctx.stdin)) ?? new Uint8Array())
     for (const item of listed.split('\n').filter((line) => line !== '')) names.push(item)
   }
   for (const name of names) contents.push(await content(vfs, base, name))
@@ -161,7 +161,7 @@ export async function hashObject(
   const ids: string[] = []
   for (const data of contents) ids.push(await objectId(kind, data))
   const out = ids.map((id) => `${id}\n`).join('')
-  return [out === '' ? null : ENC.encode(out), new IOResult()]
+  return [out === '' ? null : encodeText(out), new IOResult()]
 }
 
 /**
