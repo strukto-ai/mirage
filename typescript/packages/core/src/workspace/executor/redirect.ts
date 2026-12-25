@@ -1322,6 +1322,7 @@ async function runRedirects(
   const opened = new Opened(dispatch, session, sink, stdin, inputs, outputs, closed)
   const { files, targets } = opened
   const expanded: Redirect[] = []
+  let namesStdin = false
   const admissionStdin =
     guard === undefined ? stdin : await redirectStdin(dispatch, redirects, context, stdin)
   for (const raw of redirects) {
@@ -1340,6 +1341,7 @@ async function runRedirects(
     }
     // `N>&N` moves nothing, so an `exec` under it outlasts it.
     if (r.target !== r.fd) expanded.push(...redirectOperations(r))
+    else if (r.fd === FD_STDIN) namesStdin = true
     const refused = unusable(r)
     if (refused !== null) return opened.failed(refused)
     if (typeof r.target === 'number') {
@@ -1437,9 +1439,9 @@ async function runRedirects(
   )
   const borrowed = session.borrowed
   const inherited = context.frame.inherited
+  // A program is given the input its line names (`<&3`).
+  if (namesStdin || claimed.has(FD_STDIN)) context.frame.inherited = null
   if (claimed.has(FD_STDIN)) {
-    // A program is given the input its line names (`<&3`).
-    context.frame.inherited = null
     // The input it replaced stays open till the redirect ends.
     session.borrowed = [
       ...borrowed,

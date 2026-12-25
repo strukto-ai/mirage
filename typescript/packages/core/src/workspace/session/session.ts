@@ -447,6 +447,15 @@ async function settle(child: Substitution): Promise<void> {
 }
 
 /**
+ * End a kept process substitution's pipe without waiting for its command,
+ * which may be reading an input that stays open. Mirrors Python's _let_go.
+ */
+function letGo(child: Substitution): void {
+  endPipe(child)
+  void settle(child)
+}
+
+/**
  * A holder's end lets go of the substitutions it held
  * (`SessionState.holdSubstitutions`): the last holder of one its shell let go
  * of ends its pipe, and goes on without waiting for its command, as bash's
@@ -455,10 +464,7 @@ async function settle(child: Substitution): Promise<void> {
 export function letGoHeld(held: Substitution[]): void {
   for (const child of held) {
     child.holds -= 1
-    if (child.holds === 0 && child.letGo) {
-      endPipe(child)
-      void settle(child)
-    }
+    if (child.holds === 0 && child.letGo) letGo(child)
   }
 }
 
@@ -1342,8 +1348,9 @@ export class SessionState {
   /**
    * End every process substitution this shell kept, as the shell ends,
    * each run out first unless `wait` is false or its line was cancelled. One
-   * a job still holds is the job's to end, unless they are stopped. Mirrors
-   * Python's end_substitutions.
+   * a job still holds is the job's to end, unless they are stopped. A `<( )`
+   * may be reading an input that stays open, so it goes on with no reader, as
+   * bash waits for none. Mirrors Python's end_substitutions.
    */
   async endSubstitutions(wait = true): Promise<void> {
     this.closed = true
@@ -1352,6 +1359,8 @@ export class SessionState {
     if (wait) {
       for (const child of ending) child.letGo ||= child.holds > 0
       ending = ending.filter((child) => child.holds === 0)
+      for (const child of ending) if (child.endpoint.readable) letGo(child)
+      ending = ending.filter((child) => !child.endpoint.readable)
     }
     for (const child of ending) {
       endPipe(child)

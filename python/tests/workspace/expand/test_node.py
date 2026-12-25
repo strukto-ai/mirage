@@ -108,6 +108,7 @@ async def test_a_substitution_reads_the_input_of_its_shell(line, expected):
         await ws.shell("echo file > /f; cd /")
         io = await asyncio.wait_for(ws.shell(line), 10)
         assert (await io.stdout_str(), io.exit_code) == (expected, 0)
+        assert await io.stderr_str() == ""
     finally:
         await ws.close()
 
@@ -153,6 +154,8 @@ async def test_a_substitution_leaves_a_pipe_still_being_written():
         ("PROGRAM; x=", "b\na []\n"),
         ("exec 3<&0; x=$(PROGRAM <&3)", "a [b]\n"),
         ("exec 3<&0; x=$({ PROGRAM; } <&3)", "a [b]\n"),
+        ("x=$(PROGRAM <&0)", "a [b]\n"),
+        ("x=$({ PROGRAM; } <&0)", "a [b]\n"),
         ("exec 3<&0; x=$(exec <&3; PROGRAM)", "a [b]\n"),
         # So does what `exec <` opened, as before.
         ("exec < /f; x=$(PROGRAM)", "a [file]\n"),
@@ -267,4 +270,30 @@ async def test_a_substitution_a_redirect_shadows_stays_open(line, expected):
         io = await ws.shell(line)
         assert (await io.stdout_str(), io.exit_code) == (expected, 0)
     finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "( exec 3< <(cat) ); echo x",
+        "x=$(exec 3< <(cat); exec 3<&-); echo x",
+        "bash -c 'exec 3< <(cat)'; echo x",
+    ],
+)
+async def test_a_shell_ends_without_a_substitution_that_waits_for_input(line):
+    waiting = asyncio.Event()
+
+    async def idle():
+        await waiting.wait()
+        yield b""
+
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await asyncio.wait_for(ws.shell(line, stdin=idle()), 5)
+        assert (await io.stdout_str(), io.exit_code) == ("x\n", 0)
+        await asyncio.wait_for(ws.close(), 5)
+    finally:
+        waiting.set()
         await ws.close()

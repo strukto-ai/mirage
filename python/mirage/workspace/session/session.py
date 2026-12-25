@@ -124,14 +124,27 @@ def _end_pipe(child: Substitution) -> None:
 
 
 async def _settle(child: Substitution) -> None:
-    """Give a kept process substitution's path back once it has run out.
+    """Give a process substitution's path back, its command ended.
 
     Args:
-        child (Substitution): the substitution, its pipe ended.
+        child (Substitution): the substitution.
     """
-    await asyncio.gather(child.task, return_exceptions=True)
     await close_readers(child.endpoint)
     child.release()
+
+
+def _let_go(child: Substitution) -> None:
+    """End a kept process substitution's pipe without waiting for its
+    command, which may be reading an input that stays open.
+
+    Args:
+        child (Substitution): the substitution.
+    """
+    _end_pipe(child)
+    loop = asyncio.get_running_loop()
+    # Handed to the loop only then: a workspace that closes waits for what
+    # it was handed before it stops the command.
+    child.task.add_done_callback(lambda _: soon(loop, _settle(child)))
 
 
 def let_go_held(held: list[Substitution]) -> None:
@@ -146,8 +159,7 @@ def let_go_held(held: list[Substitution]) -> None:
     for child in held:
         child.holds -= 1
         if not child.holds and child.let_go:
-            _end_pipe(child)
-            soon(asyncio.get_running_loop(), _settle(child))
+            _let_go(child)
 
 
 # The file-creation mask a fresh shell starts with, as bash's.
@@ -966,9 +978,12 @@ class SessionState:
         ends and its descriptors close (``closed``).
 
         One a job still holds is the job's to end, unless they are stopped.
+        A ``<( )`` may be reading an input that stays open, so it goes on
+        with no reader, as bash waits for none.
 
         Args:
-            wait (bool): wait for each to run out; False stops them.
+            wait (bool): wait for each ``>( )`` to run out; False stops
+                them all.
         """
         self.closed = True
         ending, self.substitutions = self.substitutions, []
@@ -976,6 +991,10 @@ class SessionState:
             for child in ending:
                 child.let_go = child.let_go or bool(child.holds)
             ending = [child for child in ending if not child.holds]
+            for child in ending:
+                if child.endpoint.readable:
+                    _let_go(child)
+            ending = [child for child in ending if not child.endpoint.readable]
         for child in ending:
             _end_pipe(child)
             if not wait:

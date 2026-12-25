@@ -125,6 +125,8 @@ describe.each([
     ['PROGRAM; x=', 'b\na []\n'],
     ['exec 3<&0; x=$(PROGRAM <&3)', 'a [b]\n'],
     ['exec 3<&0; x=$({ PROGRAM; } <&3)', 'a [b]\n'],
+    ['x=$(PROGRAM <&0)', 'a [b]\n'],
+    ['x=$({ PROGRAM; } <&0)', 'a [b]\n'],
     ['exec 3<&0; x=$(exec <&3; PROGRAM)', 'a [b]\n'],
     // So does what `exec <` opened, as before.
     ['exec < /f; x=$(PROGRAM)', 'a [file]\n'],
@@ -217,6 +219,30 @@ it.each([
       0,
     ])
   } finally {
+    await ws.close()
+  }
+})
+
+it.each([
+  '( exec 3< <(cat) ); echo x',
+  'x=$(exec 3< <(cat); exec 3<&-); echo x',
+  "bash -c 'exec 3< <(cat)'; echo x",
+])('ends a shell without a substitution that waits for input: %s', async (line) => {
+  const { ws } = makeIntegrationWS()
+  let end = (): void => undefined
+  const ended = new Promise<void>((resolve) => {
+    end = resolve
+  })
+  async function* idle(): AsyncGenerator<Uint8Array> {
+    await ended
+    yield new Uint8Array(0)
+  }
+  try {
+    const io = await ws.shell(line, { stdin: idle() })
+    expect(new TextDecoder().decode(await materialize(io.stdout))).toBe('x\n')
+    await ws.close()
+  } finally {
+    end()
     await ws.close()
   }
 })

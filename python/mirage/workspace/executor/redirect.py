@@ -1686,6 +1686,7 @@ async def _handle_redirect(
     inputs, outputs, closed = _open_descriptors(context, stdin)
     opened = _Opened(dispatch, session, sink, stdin, inputs, outputs, closed)
     expanded: list[Redirect] = []
+    names_stdin = False
     admission_stdin = (
         await redirect_stdin(dispatch, redirects, context, stdin)
         if guard is not None
@@ -1708,6 +1709,8 @@ async def _handle_redirect(
         # `N>&N` moves nothing, so an `exec` under it outlasts it.
         if r.target != r.fd:
             expanded.extend(redirect_operations(r))
+        elif r.fd == FD_STDIN:
+            names_stdin = True
         unusable = _unusable(r)
         if unusable is not None:
             return await opened.failed(unusable)
@@ -1834,9 +1837,10 @@ async def _handle_redirect(
     held = {field: getattr(session, field) for field in unbound}
     borrowed = session._borrowed
     inherited = context.frame.inherited
-    if FD_STDIN in claimed:
+    if names_stdin or FD_STDIN in claimed:
         # A program is given the input its line names (`<&3`).
         context.frame.inherited = None
+    if FD_STDIN in claimed:
         # The input it replaced stays open till the redirect ends.
         session._borrowed = [
             *borrowed,

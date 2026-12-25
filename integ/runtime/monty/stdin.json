@@ -50,6 +50,13 @@
             "exit": 0,
             "stdout": "a []\nb []\n"
           }
+        },
+        {
+          "command": "printf 'a\\nb\\n' | while read -r l; do x=$(python3 -c 'print((stdin or b\"\").decode(), end=\"\")' <&0); echo \"$l [$x]\"; done",
+          "expect": {
+            "exit": 0,
+            "stdout": "a [b]\n"
+          }
         }
       ]
     }
