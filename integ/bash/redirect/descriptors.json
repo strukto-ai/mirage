@@ -2127,7 +2127,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "( exec 3>&1; x=$( { sleep 0.4; echo late >&3; } >/dev/null & ); echo \"x=$x\"; sleep 0.6; { { sleep 0.4; echo late >&3; } >/dev/null & } | cat; echo piped; sleep 0.6; x=$( { { { sleep 0.2; echo in >&3; } >/dev/null & } | cat; } 3>&1 ); echo \"x=$x\" )",
+      "command": "mkdir -p /data/xhold; w() { until [ -e /data/xhold/$1 ]; do sleep 0.05; done; }; ( exec 3>&1; x=$( { w a; echo late >&3; echo b > /data/xhold/b; } >/dev/null & ); echo \"x=$x\"; echo a > /data/xhold/a; w b; { { w c; echo late >&3; echo d > /data/xhold/d; } >/dev/null & } | cat; echo piped; echo c > /data/xhold/c; w d; x=$( { { { w e; echo in >&3; } >/dev/null & } | cat; echo e > /data/xhold/e; } 3>&1 ); echo \"x=$x\" ); rm -r /data/xhold",
       "expect": {
         "exit": 0,
         "stdout": "x=\nlate\npiped\nlate\nx=in\n",
@@ -2162,7 +2162,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "x=$( exec 2>&1 > /dev/null; { sleep 0.2; exec 3>&2 2> /dev/null; sleep 0.2; echo late >&3; } & ); echo \"x=$x\"",
+      "command": "mkdir -p /data/xhold; w() { until [ -e /data/xhold/$1 ]; do sleep 0.05; done; }; x=$( exec 2>&1 > /dev/null; { exec 3>&2 2> /dev/null; w a; echo late >&3; } & echo a > /data/xhold/a ); echo \"x=$x\"; rm -r /data/xhold",
       "expect": {
         "exit": 0,
         "stdout": "x=late\n",
@@ -2197,7 +2197,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "{ x=$( exec 1>&2; { sleep 0.4; echo late; } & ); echo \"x=$x\"; sleep 0.6; x=$( y=$( { sleep 0.4; echo gone; } > /dev/null & ) 2>&1; echo \"y=$y\" ); echo \"$x\"; } 2>&1",
+      "command": "mkdir -p /data/xhold; w() { until [ -e /data/xhold/$1 ]; do sleep 0.05; done; }; { x=$( exec 1>&2; { w a; echo late; echo b > /data/xhold/b; } & ); echo \"x=$x\"; echo a > /data/xhold/a; w b; x=$( y=$( { w c; echo gone; echo d > /data/xhold/d; } > /dev/null & ) 2>&1; echo \"y=$y\" ); echo \"$x\"; echo c > /data/xhold/c; w d; } 2>&1; rm -r /data/xhold",
       "expect": {
         "exit": 0,
         "stdout": "x=\nlate\ny=\n",
@@ -2232,7 +2232,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "{ { { sleep 0.3; echo end > /data/fd.done; } & } > /dev/null; } | { cat; cat /data/fd.done; rm /data/fd.done; }",
+      "command": "mkdir -p /data/xhold; w() { until [ -e /data/xhold/$1 ]; do sleep 0.05; done; }; { { { w a; echo end > /data/xhold/b; } & } > /dev/null; } | { echo a > /data/xhold/a; cat; cat /data/xhold/b; }; rm -r /data/xhold",
       "expect": {
         "exit": 0,
         "stdout": "end\n",

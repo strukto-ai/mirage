@@ -1550,15 +1550,15 @@ JOB_STREAMS = [
         0,
     ),
     (
-        "x=$( { { { sleep .1; echo a >&3; } > /dev/null & } | cat; "
-        '} 3>&1 ); echo "x=$x"',
+        "x=$( { { { until [ -e go ]; do sleep .01; done; echo a >&3; } "
+        '> /dev/null & } | cat; touch go; } 3>&1 ); echo "x=$x"',
         "x=a\n",
         "",
         0,
     ),
     (
-        "x=$( { { { sleep .1; echo a >&2; } > /dev/null & } | cat; "
-        '} 2>&1 ); echo "x=$x"',
+        "x=$( { { { until [ -e go ]; do sleep .01; done; echo a >&2; } "
+        '> /dev/null & } | cat; touch go; } 2>&1 ); echo "x=$x"',
         "x=a\n",
         "",
         0,

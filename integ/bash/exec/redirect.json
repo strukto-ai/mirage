@@ -744,7 +744,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(d={mount}/exec_jobs; mkdir -p $d; exec 3>&1; { sleep 0.2; echo before; } & exec >$d/f; echo after & wait; { exec >$d/g; echo inside & wait; } >$d/h; { exec >&3; echo back & wait; } 2>$d/i; cat $d/f $d/g $d/h $d/i; rm -r $d)",
+      "command": "(d={mount}/exec_jobs; mkdir -p $d; exec 3>&1; { until [ -e $d/go ]; do sleep 0.05; done; echo before; } & exec >$d/f; echo go >$d/go; echo after & wait; { exec >$d/g; echo inside & wait; } >$d/h; { exec >&3; echo back & wait; } 2>$d/i; cat $d/f $d/g $d/h $d/i; rm -r $d)",
       "expect": {
         "exit": 0,
         "stdout": "before\nback\nafter\ninside\n",
@@ -814,7 +814,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/fd && cd /data/fd && { exec > f; seq 1 20000; } | true; wc -l < f; { sleep 0.2; exec > g; seq 1 20000; } | true; wc -l < g; rm -r /data/fd",
+      "command": "mkdir -p /data/xhold; w() { until [ -e /data/xhold/$1 ]; do sleep 0.05; done; }; { exec > /data/xhold/f; seq 1 20000; } | true; wc -l < /data/xhold/f; { w go; exec > /data/xhold/g; seq 1 20000; } | echo go > /data/xhold/go; wc -l < /data/xhold/g; rm -r /data/xhold",
       "expect": {
         "exit": 0,
         "stdout": "20000\n20000\n",
@@ -849,7 +849,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/fd && cd /data/fd && echo x > f; exec 5>&1; { exec 1< f; echo hi; echo rc=$? >&5; read l <&1; echo \"$l\" >&5; } 1>&-; rm -r /data/fd",
+      "command": "mkdir -p /data/xhold && cd /data/xhold && echo x > f; exec 5>&1; { exec 1< f; echo hi; echo rc=$? >&5; read l <&1; echo \"$l\" >&5; } 1>&-; rm -r /data/xhold",
       "expect": {
         "exit": 0,
         "stdout": "rc=1\nx\n",
