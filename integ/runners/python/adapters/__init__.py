@@ -86,21 +86,13 @@ from mirage.vfs.discord.discord import DiscordVFS
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.dropbox import DropboxConfig, DropboxVFS
 from mirage.vfs.email.email import EmailVFS
-from mirage.vfs.gcal.config import GCalConfig
-from mirage.vfs.gcal.gcal import GCalVFS
 from mirage.vfs.gcs import GCSVFS, GCSConfig
-from mirage.vfs.gdocs.config import GDocsConfig
-from mirage.vfs.gdocs.gdocs import GDocsVFS
 from mirage.vfs.gdrive.config import GoogleDriveConfig
 from mirage.vfs.gdrive.gdrive import GoogleDriveVFS
 from mirage.vfs.github import GitHubConfig, GitHubVFS
 from mirage.vfs.gmail.config import GmailConfig
 from mirage.vfs.gmail.gmail import GmailVFS
 from mirage.vfs.gridfs import GridFSConfig, GridFSVFS
-from mirage.vfs.gsheets.config import GSheetsConfig
-from mirage.vfs.gsheets.gsheets import GSheetsVFS
-from mirage.vfs.gslides.config import GSlidesConfig
-from mirage.vfs.gslides.gslides import GSlidesVFS
 from mirage.vfs.hf_buckets import HfBucketsConfig, HfBucketsVFS
 from mirage.vfs.hf_datasets import HfDatasetsConfig, HfDatasetsVFS
 from mirage.vfs.hf_models import HfModelsConfig, HfModelsVFS
@@ -710,8 +702,6 @@ class GwsService:
         url = f"{os.environ['GWS_URL'].rstrip('/')}/_run/{run_id}"
         folder_ids: dict[str, str] = {}
         drive_ids: dict[str, str] = {}
-        # Native mounts (gdocs/gsheets/gslides) render the modified date
-        # into filenames, so those targets pin the server clock.
         epoch = target.get("epoch")
         reset_body: dict = {"epoch": epoch} if epoch else {}
         # Secondary calendars and seeded form responses are declared to
@@ -897,47 +887,7 @@ class GwsService:
                 client_id="integ",
                 refresh_token=GWS_TOKEN,
                 api_base=self.url,
-                folder_id=self.folder_ids[mount["path"]],
-            )
-        )
-
-    def gdocs_vfs(self) -> GDocsVFS:
-        return GDocsVFS(
-            GDocsConfig(
-                client_id="integ",
-                refresh_token=GWS_TOKEN,
-                api_base=self.url,
-            )
-        )
-
-    def gsheets_vfs(self) -> GSheetsVFS:
-        return GSheetsVFS(
-            GSheetsConfig(
-                client_id="integ",
-                refresh_token=GWS_TOKEN,
-                api_base=self.url,
-            )
-        )
-
-    def gslides_vfs(self) -> GSlidesVFS:
-        return GSlidesVFS(
-            GSlidesConfig(
-                client_id="integ",
-                refresh_token=GWS_TOKEN,
-                api_base=self.url,
-            )
-        )
-
-    def gcal_vfs(self, config: dict) -> GCalVFS:
-        # today is pinned so the rolling window is the same on both hosts
-        # and lands on the seeded events.
-        return GCalVFS(
-            GCalConfig(
-                client_id="integ",
-                refresh_token=GWS_TOKEN,
-                api_base=self.url,
-                today="2026-02-11",
-                **config,
+                folder_id=self.folder_ids.get(mount["path"]),
             )
         )
 
@@ -3251,34 +3201,6 @@ def build_airtable(
     return vfs, vfs.accessor.close
 
 
-def build_gdocs(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, GwsService)
-    return service.gdocs_vfs(), _noop
-
-
-def build_gsheets(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, GwsService)
-    return service.gsheets_vfs(), _noop
-
-
-def build_gslides(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, GwsService)
-    return service.gslides_vfs(), _noop
-
-
-def build_gcal(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, GwsService)
-    return service.gcal_vfs(mount.get("config", {})), _noop
-
-
 def build_gmail(
     mount: dict, run_id: str, service: Service | None
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
@@ -3323,23 +3245,12 @@ ARG_ERROR_VFS: dict[str, tuple[type, type, dict[str, object]]] = {
             "password": "p",
         },
     ),
-    "gdocs": (GDocsVFS, GDocsConfig, {"client_id": "c", "refresh_token": "r"}),
     "gdrive": (
         GoogleDriveVFS,
         GoogleDriveConfig,
         {"client_id": "c", "refresh_token": "r"},
     ),
     "gmail": (GmailVFS, GmailConfig, {"client_id": "c", "refresh_token": "r"}),
-    "gsheets": (
-        GSheetsVFS,
-        GSheetsConfig,
-        {"client_id": "c", "refresh_token": "r"},
-    ),
-    "gslides": (
-        GSlidesVFS,
-        GSlidesConfig,
-        {"client_id": "c", "refresh_token": "r"},
-    ),
     "langfuse": (
         LangfuseVFS,
         LangfuseConfig,
@@ -3399,10 +3310,6 @@ BUILDERS = {
     "ssh": mount_from(SSHService),
     "nextcloud": mount_from(NextcloudService),
     "gdrive": mount_from(GwsService),
-    "gdocs": build_gdocs,
-    "gsheets": build_gsheets,
-    "gslides": build_gslides,
-    "gcal": build_gcal,
     "gmail": build_gmail,
     "email": mount_from(EmailService),
     "hf": mount_from(HfService),

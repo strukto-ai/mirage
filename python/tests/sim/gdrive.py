@@ -194,14 +194,6 @@ class FakeGDrive:
         entry = self._entry(file_id)
         return self.public(entry) if entry is not None else None
 
-    def all_files(self) -> list[dict]:
-        result: list[dict] = []
-        for children in self._children.values():
-            for c in children:
-                if c["mimeType"] != _FOLDER_MIME:
-                    result.append(self.public(c))
-        return result
-
     def get_bytes(self, file_id: str) -> bytes:
         if file_id not in self._bytes:
             raise FileNotFoundError(file_id)
@@ -357,20 +349,6 @@ class FakeDriveApi:
 
     async def list_shared_drives(self) -> list[dict]:
         return []
-
-    async def list_all_files(
-        self,
-        mime_type: str | None = None,
-        modified_after: str | None = None,
-        modified_before: str | None = None,
-        owned: bool | None = None,
-    ) -> tuple[list[dict], bool]:
-        del modified_after, modified_before, owned
-        return [
-            f
-            for f in self._fake.all_files()
-            if mime_type is None or f["mimeType"] == mime_type
-        ], True
 
     async def get_file(self, file_id: str, fields: str = ITEM_FIELDS) -> dict:
         del fields

@@ -232,7 +232,6 @@
                     "group": "Productivity",
                     "icon": "list-check",
                     "pages": [
-                      "home/setup/gcal",
                       "home/setup/notion",
                       "home/setup/onenote",
                       "home/setup/trello"
@@ -594,9 +593,6 @@
                 "icon": "folder-open",
                 "pages": [
                   "python/vfs/gdrive",
-                  "python/vfs/gdocs",
-                  "python/vfs/gsheets",
-                  "python/vfs/gslides",
                   "python/vfs/onedrive",
                   "python/vfs/sharepoint",
                   "python/vfs/dropbox",
@@ -661,7 +657,6 @@
                 "group": "Productivity",
                 "icon": "list-check",
                 "pages": [
-                  "python/vfs/gcal",
                   "python/vfs/notion",
                   "python/vfs/onenote",
                   "python/vfs/trello"
@@ -875,9 +870,6 @@
                 "icon": "folder-open",
                 "pages": [
                   "typescript/vfs/gdrive",
-                  "typescript/vfs/gdocs",
-                  "typescript/vfs/gsheets",
-                  "typescript/vfs/gslides",
                   "typescript/vfs/onedrive",
                   "typescript/vfs/sharepoint",
                   "typescript/vfs/dropbox",
@@ -943,7 +935,6 @@
                 "group": "Productivity",
                 "icon": "list-check",
                 "pages": [
-                  "typescript/vfs/gcal",
                   "typescript/vfs/notion",
                   "typescript/vfs/onenote",
                   "typescript/vfs/trello"
@@ -1285,6 +1276,42 @@
   },
   "redirects": [
     {
+      "source": "/home/setup/gcal",
+      "destination": "/home/setup/cli/gws"
+    },
+    {
+      "source": "/python/vfs/gcal",
+      "destination": "/python/cli/gws"
+    },
+    {
+      "source": "/python/vfs/gdocs",
+      "destination": "/python/vfs/gdrive"
+    },
+    {
+      "source": "/python/vfs/gsheets",
+      "destination": "/python/vfs/gdrive"
+    },
+    {
+      "source": "/python/vfs/gslides",
+      "destination": "/python/vfs/gdrive"
+    },
+    {
+      "source": "/typescript/vfs/gcal",
+      "destination": "/typescript/cli/gws"
+    },
+    {
+      "source": "/typescript/vfs/gdocs",
+      "destination": "/typescript/vfs/gdrive"
+    },
+    {
+      "source": "/typescript/vfs/gsheets",
+      "destination": "/typescript/vfs/gdrive"
+    },
+    {
+      "source": "/typescript/vfs/gslides",
+      "destination": "/typescript/vfs/gdrive"
+    },
+    {
       "source": "/api/operations/workspaces/register-tools",
       "destination": "/api/operations/workspaces/add-tools"
     },
@@ -1434,7 +1461,7 @@
     },
     {
       "source": "/typescript/setup/gcal",
-      "destination": "/typescript/vfs/gcal"
+      "destination": "/typescript/cli/gws"
     },
     {
       "source": "/typescript/setup/gcs",
@@ -1442,7 +1469,7 @@
     },
     {
       "source": "/typescript/setup/gdocs",
-      "destination": "/typescript/vfs/gdocs"
+      "destination": "/typescript/vfs/gdrive"
     },
     {
       "source": "/typescript/setup/gdrive",
@@ -1462,11 +1489,11 @@
     },
     {
       "source": "/typescript/setup/gsheets",
-      "destination": "/typescript/vfs/gsheets"
+      "destination": "/typescript/vfs/gdrive"
     },
     {
       "source": "/typescript/setup/gslides",
-      "destination": "/typescript/vfs/gslides"
+      "destination": "/typescript/vfs/gdrive"
     },
     {
       "source": "/typescript/setup/hf_buckets",
@@ -2030,7 +2057,7 @@
     },
     {
       "source": "/python/resource/gdocs",
-      "destination": "/python/vfs/gdocs"
+      "destination": "/python/vfs/gdrive"
     },
     {
       "source": "/python/resource/gdrive",
@@ -2054,11 +2081,11 @@
     },
     {
       "source": "/python/resource/gsheets",
-      "destination": "/python/vfs/gsheets"
+      "destination": "/python/vfs/gdrive"
     },
     {
       "source": "/python/resource/gslides",
-      "destination": "/python/vfs/gslides"
+      "destination": "/python/vfs/gdrive"
     },
     {
       "source": "/python/resource/hf_buckets",

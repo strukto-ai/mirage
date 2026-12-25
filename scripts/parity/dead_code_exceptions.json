@@ -228,18 +228,6 @@
       "fromutc"
     ]
   },
-  "python/mirage/vfs/gsheets/gsheets.py": {
-    "reason": "Named by string in the filetype table, which calls it for a .gsheet.json file.",
-    "names": [
-      "read_sheet"
-    ]
-  },
-  "python/mirage/vfs/gslides/gslides.py": {
-    "reason": "Named by string in the filetype table, which calls it for a .gslide.json file.",
-    "names": [
-      "read_deck"
-    ]
-  },
   "python/mirage/vfs/sql/driver.py": {
     "reason": "sqlite3 reads row_factory off the connection for every row.",
     "names": [

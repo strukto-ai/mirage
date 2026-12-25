@@ -38,11 +38,7 @@ const FIELDS =
   'nextPageToken,' +
   'files(id,name,mimeType,driveId,size,quotaBytesUsed,' +
   'createdTime,modifiedTime,md5Checksum,headRevisionId,' +
-  'owners,capabilities/canEdit,parents)'
-
-// A search across every corpus is answered best-effort, so Drive reports
-// whether it reached them all. The flag is only returned when asked for.
-const ALL_DRIVES_FIELDS = `incompleteSearch,${FIELDS}`
+  'capabilities/canEdit,parents)'
 
 const DRIVE_FIELDS = 'nextPageToken,drives(id,name)'
 
@@ -74,7 +70,6 @@ export interface DriveFile {
   sha256Checksum?: string
   headRevisionId?: string
   trashed?: boolean
-  owners?: { me?: boolean; displayName?: string; emailAddress?: string }[]
   capabilities?: { canEdit?: boolean }
   parents?: string[]
 }
@@ -211,62 +206,6 @@ export async function listSharedDrives(
   return drives
 }
 
-// Searches every corpus the account can reach, so a document that lives in a
-// Shared Drive lists like one in My Drive. Drive answers an all-corpora
-// search best-effort and sets `incompleteSearch` when it gave up on one,
-// which is reported back rather than hidden: a caller that caches the listing
-// must not cache a short one as if it were the whole directory.
-export async function listAllFiles(
-  tm: TokenManager,
-  opts: {
-    mimeType?: string | null
-    trashed?: boolean
-    pageSize?: number
-    modifiedAfter?: string | null
-    modifiedBefore?: string | null
-    owned?: boolean | null
-  } = {},
-): Promise<{ files: DriveFile[]; complete: boolean }> {
-  const mimeType = opts.mimeType ?? null
-  const trashed = opts.trashed ?? false
-  const pageSize = opts.pageSize ?? 1000
-  const modifiedAfter = opts.modifiedAfter ?? null
-  const modifiedBefore = opts.modifiedBefore ?? null
-  const parts: string[] = []
-  if (mimeType !== null) parts.push(`mimeType='${mimeType}'`)
-  if (!trashed) parts.push('trashed=false')
-  if (modifiedAfter !== null) parts.push(`modifiedTime >= '${modifiedAfter}'`)
-  if (modifiedBefore !== null) parts.push(`modifiedTime < '${modifiedBefore}'`)
-  if (opts.owned !== undefined && opts.owned !== null) {
-    parts.push(opts.owned ? "'me' in owners" : "not ('me' in owners)")
-  }
-  const q = parts.length > 0 ? parts.join(' and ') : null
-  const files: DriveFile[] = []
-  let complete = true
-  let pageToken: string | null = null
-  for (;;) {
-    const params: Record<string, string | number> = {
-      fields: ALL_DRIVES_FIELDS,
-      pageSize,
-      orderBy: 'modifiedTime desc',
-      // No driveId: allDrives is the union of My Drive and every shared
-      // drive the account belongs to, so naming one would contradict it.
-      corpora: 'allDrives',
-      includeItemsFromAllDrives: 'true',
-      supportsAllDrives: 'true',
-    }
-    if (q !== null) params.q = q
-    if (pageToken !== null) params.pageToken = pageToken
-    const url = `${driveBase(tm)}/files`
-    const data = (await googleGet(tm, url, params)) as ListResponse
-    if (data.files !== undefined) for (const item of data.files) files.push(item)
-    if (data.incompleteSearch === true) complete = false
-    pageToken = data.nextPageToken ?? null
-    if (pageToken === null) break
-  }
-  return { files, complete }
-}
-
 /**
  * Ids of the files in `parentIds` Drive full-text search names, and whether
  * Drive searched every corpus it was asked for. Drive sorts no `fullText`
@@ -276,14 +215,12 @@ export async function searchFiles(
   tm: TokenManager,
   text: string,
   parentIds: readonly string[],
-  mimeType: string | null = null,
   pageSize = 1000,
 ): Promise<{ ids: string[]; complete: boolean }> {
   const parts = [`fullText contains '${escapeQueryValue(text)}'`, 'trashed=false']
   if (parentIds.length > 0) {
     parts.push(`(${parentIds.map((p) => `'${escapeQueryValue(p)}' in parents`).join(' or ')})`)
   }
-  if (mimeType !== null) parts.push(`mimeType='${mimeType}'`)
   const q = parts.join(' and ')
   const ids: string[] = []
   let complete = true
@@ -358,7 +295,7 @@ export async function deleteFile(tm: TokenManager, fileId: string): Promise<void
 
 export const FOLDER_MIME = 'application/vnd.google-apps.folder'
 const ITEM_FIELDS =
-  'id,name,mimeType,driveId,size,quotaBytesUsed,createdTime,modifiedTime,md5Checksum,headRevisionId,parents,owners,trashed'
+  'id,name,mimeType,driveId,size,quotaBytesUsed,createdTime,modifiedTime,md5Checksum,headRevisionId,parents,trashed'
 const DEFAULT_UPLOAD_MIME = 'application/octet-stream'
 
 // Escape a value for a Drive API query string literal.
@@ -387,11 +324,11 @@ async function multipartRelated(
   return { body, contentType: `multipart/related; boundary=${boundary}` }
 }
 
-// What a change read names of each file: enough to place it on a Drive or app
+// What a change read names of each file: enough to place it on a Drive
 // mount and to tell a new file from an edited one.
 const CHANGE_FIELDS =
   'nextPageToken,newStartPageToken,changes(changeType,fileId,removed,' +
-  'file(id,name,mimeType,driveId,createdTime,modifiedTime,parents,owners,trashed))'
+  'file(id,name,mimeType,driveId,createdTime,modifiedTime,parents,trashed))'
 
 /** One entry of Drive's change feed. */
 export interface DriveChange {

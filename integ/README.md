@@ -755,8 +755,6 @@ additional jobs:
 
 Shared TypeScript fixtures under `packages/*/tests/` remain covered by the
 whole-host TypeScript filters, since integration runners import some of them.
-Both hosts' `vfs/google_app` modules, which serve Docs, Sheets and Slides,
-match their existing source filters, including `shared_full`.
 The `src/clis/` entries that install ast-grep, gh, office and the PDF tools
 (in `core`, `node`, `browser` and `cloudflare`) use the same filters: the ts job
 reaches them through the runners and Node's entry points, the browser job

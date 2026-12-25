@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { TokenAccessor } from './base.ts'
-import { CalendarClient, type CalendarApi } from '../core/gcal/api.ts'
 import { DocsClient, type DocsApi } from '../core/gdocs/api.ts'
 import { DriveClient, type DriveApi } from '../core/gdrive/api.ts'
 import { GmailClient, type GmailApi } from '../core/gmail/api.ts'
@@ -52,10 +51,5 @@ export class GoogleApiAccessor extends TokenAccessor {
   /** The one door every Gmail request goes through. */
   get gmail(): GmailApi {
     return new GmailClient(this.tokenManager)
-  }
-
-  /** The one door every Calendar request goes through. */
-  get calendar(): CalendarApi {
-    return new CalendarClient(this.tokenManager)
   }
 }

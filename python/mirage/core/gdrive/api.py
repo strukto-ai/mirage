@@ -53,16 +53,8 @@ class DriveApi(Protocol):
 
     async def list_shared_drives(self) -> list[SharedDrive]: ...
 
-    async def list_all_files(
-        self,
-        mime_type: str | None = None,
-        modified_after: str | None = None,
-        modified_before: str | None = None,
-        owned: bool | None = None,
-    ) -> tuple[list[DriveFile], bool]: ...
-
     async def search_files(
-        self, text: str, parent_ids: list[str], mime_type: str | None = None
+        self, text: str, parent_ids: list[str]
     ) -> tuple[list[str], bool]: ...
 
     async def get_file(
@@ -162,27 +154,10 @@ class DriveClient:
     async def list_shared_drives(self) -> list[SharedDrive]:
         return await drive.list_shared_drives(self.token_manager)
 
-    async def list_all_files(
-        self,
-        mime_type: str | None = None,
-        modified_after: str | None = None,
-        modified_before: str | None = None,
-        owned: bool | None = None,
-    ) -> tuple[list[DriveFile], bool]:
-        return await drive.list_all_files(
-            self.token_manager,
-            mime_type=mime_type,
-            modified_after=modified_after,
-            modified_before=modified_before,
-            owned=owned,
-        )
-
     async def search_files(
-        self, text: str, parent_ids: list[str], mime_type: str | None = None
+        self, text: str, parent_ids: list[str]
     ) -> tuple[list[str], bool]:
-        return await drive.search_files(
-            self.token_manager, text, parent_ids, mime_type
-        )
+        return await drive.search_files(self.token_manager, text, parent_ids)
 
     async def get_file(
         self, file_id: str, fields: str = ITEM_FIELDS

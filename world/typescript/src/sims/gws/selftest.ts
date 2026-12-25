@@ -48,7 +48,7 @@ import { arr, obj } from '../../engine/json.ts'
 const FIXTURES = fixtures()
 
 // The corpus exercises the SURFACES of this sim heavily -- seven vendor APIs
-// across the gdrive, gdocs, gsheets, gslides, gmail and gcal targets -- so this
+// across the gdrive, gapps, gmail and cli-gws targets -- so this
 // battery deliberately does not re-test them. What it holds is everything the
 // corpus cannot see, which is the whole of what moving gws onto the engine's store
 // bought: state that survives between requests because it is in SQLite rather

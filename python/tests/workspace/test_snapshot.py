@@ -38,7 +38,7 @@ from mirage.runtime.types import ScriptSource
 from mirage.types import Limit, MountMode, ReadPolicy, ReadSpec
 from mirage.vfs.box import BoxConfig, BoxVFS
 from mirage.vfs.disk import DiskVFS
-from mirage.vfs.gdocs.config import GDocsConfig
+from mirage.vfs.gdrive.config import GoogleDriveConfig
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.vfs.secrets import REDACTED_SECRET
@@ -695,12 +695,14 @@ async def test_a_subclass_config_instance_survives_snapshot_and_copy():
 
 
 @pytest.mark.asyncio
-async def test_gws_installed_with_a_gdocs_config_copies():
+async def test_gws_installed_with_a_gdrive_config_copies():
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     ws.register_cli(
         "gws",
         GWS,
-        GDocsConfig(client_id="id", client_secret="sec", refresh_token="tok"),
+        GoogleDriveConfig(
+            client_id="id", client_secret="sec", refresh_token="tok"
+        ),
     )
     clone = await ws.copy()
     config = clone.registry.tools.get("gws").config

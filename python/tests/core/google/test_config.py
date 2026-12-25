@@ -19,7 +19,6 @@ from yarl import URL
 from mirage.core.google.client import refresh_access_token
 from mirage.core.google.config import GoogleConfig
 from mirage.core.google.constants import TOKEN_URL
-from mirage.vfs.gdocs.config import GDocsConfig
 from mirage.vfs.gdrive.config import GoogleDriveConfig
 from mirage.vfs.secrets import reveal_secret
 
@@ -72,16 +71,6 @@ async def test_refresh_access_token_includes_client_secret_when_present():
         await refresh_access_token(config)
         sent = m.requests[("POST", URL(TOKEN_URL))][0].kwargs
     assert sent["data"]["client_secret"] == "secret"
-
-
-def test_google_config_inherited_by_docs():
-    config = GDocsConfig(
-        client_id="id",
-        client_secret="secret",
-        refresh_token="token",
-    )
-    assert isinstance(config, GoogleConfig)
-    assert config.client_id == "id"
 
 
 def test_google_config_inherited_by_drive():

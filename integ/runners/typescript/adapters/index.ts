@@ -29,7 +29,6 @@ import { ScriptSource } from '@struktoai/mirage-core/runtime/types'
 import { ManualClock } from '@struktoai/mirage-core/utils/clock'
 import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
 import { DiscordConfig } from '@struktoai/mirage-core/vfs/discord/config'
-import { GCalConfig } from '@struktoai/mirage-core/vfs/gcal/config'
 import { MongoDBConfig } from '@struktoai/mirage-core/vfs/mongodb/config'
 import { PostgresConfig } from '@struktoai/mirage-core/vfs/postgres/config'
 import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
@@ -54,17 +53,13 @@ import {
   DiskVFS,
   DropboxVFS,
   EmailVFS,
-  GCalVFS,
   GCSVFS,
-  GDocsVFS,
   GH,
   GIT,
   GitHubVFS,
   GmailVFS,
   GoogleDriveVFS,
   GridFSVFS,
-  GSheetsVFS,
-  GSlidesVFS,
   GWS,
   HF,
   HfBucketsVFS,
@@ -2223,31 +2218,6 @@ async function openTiDBFilesystem(target: Target): Promise<Open> {
   return { ws: ws as unknown as ExecWorkspace, cleanup }
 }
 
-function gwsNativeVfs(
-  vfs: string,
-  base: string,
-  mountConfig: Record<string, unknown> = {},
-): GDocsVFS | GSheetsVFS | GSlidesVFS | GmailVFS | GCalVFS {
-  // apiBase points the backend at the fake server through the same
-  // config field a real embedder uses; nothing is monkey-patched.
-  const config = {
-    clientId: 'integ',
-    clientSecret: 'integ',
-    refreshToken: GWS_TOKEN,
-    apiBase: base,
-  }
-  if (vfs === 'gdocs') return new GDocsVFS(config)
-  if (vfs === 'gsheets') return new GSheetsVFS(config)
-  if (vfs === 'gmail') return new GmailVFS(config)
-  // today is pinned so the rolling window is the same on both hosts and
-  // lands on the seeded events.
-  if (vfs === 'gcal')
-    return new GCalVFS(
-      parseConfigWithSchema(GCalConfig, { ...config, today: '2026-02-11', ...mountConfig }),
-    )
-  return new GSlidesVFS(config)
-}
-
 async function openGws(target: Target, options?: OpenOptions): Promise<Open> {
   const { base, folderIds } = await seedGwsWorld(target)
   // The drives and folders exist once; building the mounts over them is
@@ -2257,14 +2227,20 @@ async function openGws(target: Target, options?: OpenOptions): Promise<Open> {
     const mounts: MountMap = {}
     for (const m of target.mounts) {
       if (m.vfs === 'ram') mounts[m.path] = new RAMVFS()
-      else if (m.vfs !== 'gdrive') mounts[m.path] = gwsNativeVfs(m.vfs, base, m.config)
+      else if (m.vfs === 'gmail')
+        mounts[m.path] = new GmailVFS({
+          clientId: 'integ',
+          clientSecret: 'integ',
+          refreshToken: GWS_TOKEN,
+          apiBase: base,
+        })
       else {
         const vfs = new GoogleDriveVFS({
           clientId: 'integ',
           clientSecret: 'integ',
           refreshToken: GWS_TOKEN,
           apiBase: base,
-          folderId: folderIds[m.path] as string,
+          folderId: folderIds[m.path],
         })
         mounts[m.path] =
           m.mode === 'read'
@@ -2711,11 +2687,8 @@ const ARG_ERROR_VFS: Record<string, () => BaseVFS | Promise<BaseVFS>> = {
       useSsl: true,
       maxMessages: 200,
     }),
-  gdocs: () => new GDocsVFS({ clientId: 'c', refreshToken: 'r' }),
   gdrive: () => new GoogleDriveVFS({ clientId: 'c', refreshToken: 'r' }),
   gmail: () => new GmailVFS({ clientId: 'c', refreshToken: 'r' }),
-  gsheets: () => new GSheetsVFS({ clientId: 'c', refreshToken: 'r' }),
-  gslides: () => new GSlidesVFS({ clientId: 'c', refreshToken: 'r' }),
   langfuse: () => new LangfuseVFS({ publicKey: 'p', secretKey: 's' }),
   linear: () => new LinearVFS({ apiKey: 'k' }),
   mem0: () => new Mem0VFS({ apiKey: 'k', userId: 'u' }),
@@ -2771,11 +2744,7 @@ export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) =>
   tidb_filesystem: openTiDBFilesystem,
   gridfs: openGridfs,
   ssh: openSsh,
-  gcal: openGws,
   gdrive: openGws,
-  gdocs: openGws,
-  gsheets: openGws,
-  gslides: openGws,
   gmail: openGws,
   email: openEmail,
   hf: openHf,

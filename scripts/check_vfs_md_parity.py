@@ -1,10 +1,10 @@
 """Compare VFS.md texts after language escapes and formatting whitespace.
 
 Each VFS keeps its part of VFS.md in a ``VFS_MD`` constant of its class
-module (gcal adds its bucket fragments). Python's AST and TypeScript's own
-parser read the literals; neither imports a backend. Every text must have a
-peer. Runtime differences need named reasons, and an exception that no
-longer describes a difference fails the gate.
+module. Python's AST and TypeScript's own parser read the literals; neither
+imports a backend. Every text must have a peer. Runtime differences need
+named reasons, and an exception that no longer describes a difference fails
+the gate.
 """
 
 from __future__ import annotations

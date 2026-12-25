@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 import logging
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -29,7 +30,6 @@ from mirage.core.gdrive.fs.readdir import (
 from mirage.core.gdrive.resolve import root_context
 from mirage.core.google.client import GoogleApiError
 from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT, DriveFile
-from mirage.core.google.events import feed_checkpoint, feed_state
 from mirage.events.base import DeltaHook
 from mirage.events.delta import (
     changes_under,
@@ -43,6 +43,21 @@ from mirage.events.payload import virtual_of
 from mirage.types import Delta, FileChangeKind, PathSpec
 
 logger = logging.getLogger(__name__)
+
+
+def _decode(checkpoint: str | None) -> dict[str, Any] | None:
+    """What a change-feed checkpoint holds, None for a baseline.
+
+    Args:
+        checkpoint (str | None): What the previous read handed out.
+    """
+    if checkpoint is None:
+        return None
+    data = json.loads(checkpoint)
+    state = data.get("drive") if isinstance(data, dict) else None
+    if not isinstance(state, dict) or not isinstance(state.get("token"), str):
+        return None
+    return state
 
 
 def _is_folder(item: Mapping[str, Any]) -> bool:
@@ -257,7 +272,7 @@ class GDriveDeltaHook:
         observed = datetime.now(timezone.utc)
         folder_id, _ = await root_context(self._accessor)
         scoped = folder_id != "root"
-        state = feed_state(checkpoint)
+        state = _decode(checkpoint)
         if state is None:
             token = await drive.start_page_token()
             top = folder_id if scoped else (await drive.get_file("root"))["id"]
@@ -525,14 +540,8 @@ def _encode(
             parent, by id.
         seen (dict[str, str]): Each placed item's path, by id.
     """
-    return feed_checkpoint(
-        {
-            "token": token,
-            "root": top,
-            "folders": folders,
-            "seen": seen,
-        }
-    )
+    state = {"token": token, "root": top, "folders": folders, "seen": seen}
+    return json.dumps({"drive": state}, sort_keys=True)
 
 
 def build_delta_hook(accessor: GDriveAccessor) -> DeltaHook:

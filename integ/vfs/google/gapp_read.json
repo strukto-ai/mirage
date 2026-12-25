@@ -10,10 +10,10 @@
       "ttl": 600,
       "scenario": [
         {
-          "command": "cat /docs/owned/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /sheets/owned/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /slides/owned/*.gslide.json | jq -c '.slides | length'"
+          "command": "cat /drive/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /drive/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /drive/*.gslide.json | jq -c '.slides | length'"
         },
         {
-          "command": "cat /docs/owned/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /sheets/owned/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /slides/owned/*.gslide.json | jq -c '.slides | length'"
+          "command": "cat /drive/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /drive/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /drive/*.gslide.json | jq -c '.slides | length'"
         },
         {
           "mutate": {
@@ -21,10 +21,10 @@
           }
         },
         {
-          "command": "cat /docs/owned/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /sheets/owned/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /slides/owned/*.gslide.json | jq -c '.slides | length'"
+          "command": "cat /drive/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /drive/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /drive/*.gslide.json | jq -c '.slides | length'"
         },
         {
-          "command": "cat /docs/owned/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /sheets/owned/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /slides/owned/*.gslide.json | jq -c '.slides | length'"
+          "command": "cat /drive/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /drive/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /drive/*.gslide.json | jq -c '.slides | length'"
         },
         {
           "mutate": {
@@ -32,13 +32,13 @@
           }
         },
         {
-          "command": "cat /docs/owned/2026-01-01_Q1_Plan__doc00000000000000000000000000000000000000001.gdoc.json > /dev/null"
+          "command": "cat '/drive/Q1 Plan.gdoc.json' > /dev/null"
         },
         {
-          "command": "cat /sheets/owned/2026-01-01_Metrics__sheet000000000000000000000000000000000000001.gsheet.json > /dev/null"
+          "command": "cat /drive/Metrics.gsheet.json > /dev/null"
         },
         {
-          "command": "cat /slides/owned/2026-01-01_Launch_Deck__pres0000000000000000000000000000000000000001.gslide.json > /dev/null"
+          "command": "cat '/drive/Launch Deck.gslide.json' > /dev/null"
         }
       ],
       "expect": {
@@ -57,10 +57,10 @@
       "read": "fresh",
       "scenario": [
         {
-          "command": "cat /docs/owned/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /sheets/owned/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /slides/owned/*.gslide.json | jq -c '.slides | length'"
+          "command": "cat /drive/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /drive/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /drive/*.gslide.json | jq -c '.slides | length'"
         },
         {
-          "command": "cat /docs/owned/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /sheets/owned/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /slides/owned/*.gslide.json | jq -c '.slides | length'"
+          "command": "cat /drive/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /drive/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /drive/*.gslide.json | jq -c '.slides | length'"
         },
         {
           "mutate": {
@@ -68,10 +68,10 @@
           }
         },
         {
-          "command": "cat /docs/owned/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /sheets/owned/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /slides/owned/*.gslide.json | jq -c '.slides | length'"
+          "command": "cat /drive/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /drive/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /drive/*.gslide.json | jq -c '.slides | length'"
         },
         {
-          "command": "cat /docs/owned/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /sheets/owned/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /slides/owned/*.gslide.json | jq -c '.slides | length'"
+          "command": "cat /drive/*.gdoc.json | jq -r '[.. | .textRun? // empty | .content] | add'; cat /drive/*.gsheet.json | jq -c '.sheets[0].data[0].rowData[1].values[1].formattedValue'; cat /drive/*.gslide.json | jq -c '.slides | length'"
         },
         {
           "mutate": {
@@ -79,21 +79,21 @@
           }
         },
         {
-          "command": "cat /docs/owned/2026-01-01_Q1_Plan__doc00000000000000000000000000000000000000001.gdoc.json > /dev/null"
+          "command": "cat '/drive/Q1 Plan.gdoc.json' > /dev/null"
         },
         {
-          "command": "cat /sheets/owned/2026-01-01_Metrics__sheet000000000000000000000000000000000000001.gsheet.json > /dev/null"
+          "command": "cat /drive/Metrics.gsheet.json > /dev/null"
         },
         {
-          "command": "cat /slides/owned/2026-01-01_Launch_Deck__pres0000000000000000000000000000000000000001.gslide.json > /dev/null"
+          "command": "cat '/drive/Launch Deck.gslide.json' > /dev/null"
         }
       ],
       "expect": {
         "exit": 1,
         "stdout": "hello gdoc\n\n\"120\"\n1\nhello gdoc\n\n\"120\"\n1\nHELLO gdoc\n\n\"999\"\n2\nHELLO gdoc\n\n\"999\"\n2\n",
-        "stderr": "cat: /docs/owned/2026-01-01_Q1_Plan__doc00000000000000000000000000000000000000001.gdoc.json: No such file or directory\ncat: /sheets/owned/2026-01-01_Metrics__sheet000000000000000000000000000000000000001.gsheet.json: No such file or directory\ncat: /slides/owned/2026-01-01_Launch_Deck__pres0000000000000000000000000000000000000001.gslide.json: No such file or directory\n"
+        "stderr": "cat: '/drive/Q1 Plan.gdoc.json': No such file or directory\ncat: /drive/Metrics.gsheet.json: No such file or directory\ncat: '/drive/Launch Deck.gslide.json': No such file or directory\n"
       },
-      "note": "A gws edit made by another client leaves this workspace's cached render behind it: bounded serves the old bytes for its ttl, and fresh finds each file's Drive modifiedTime moved and renders again. The edit runs on the shadow workspace because a gws write on the read side drops that side's caches itself. The target mounts only the three apps because a workspace-wide fresh refuses a RAM mount. Repeated warm and post-edit reads check stable caching. A shadow trash, rename and permanent delete must keep bounded bytes but make fresh reads report the old paths missing."
+      "note": "A gws edit made by another client leaves this workspace's cached render behind it: bounded serves the old bytes for its ttl, and fresh finds each file's Drive modifiedTime moved and renders again. The edit runs on the shadow workspace because a gws write on the read side drops that side's caches itself. The target mounts only Drive because a workspace-wide fresh refuses a RAM mount. Repeated warm and post-edit reads check stable caching. A shadow trash, rename and permanent delete must keep bounded bytes but make fresh reads report the old paths missing."
     }
   ]
 }

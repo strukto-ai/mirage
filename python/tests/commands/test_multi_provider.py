@@ -19,13 +19,13 @@ from mirage.commands.spec import CommandSpec
 def test_command_registers_multiple_vfs_names():
     spec = CommandSpec()
 
-    @command(name="cat", vfs=["gdocs", "gdrive"], spec=spec)
+    @command(name="cat", vfs=["gmail", "gdrive"], spec=spec)
     def dummy_fn():
         pass
 
     assert hasattr(dummy_fn, "_registered_commands")
     mounts = [rc.vfs for rc in dummy_fn._registered_commands]
-    assert "gdocs" in mounts
+    assert "gmail" in mounts
     assert "gdrive" in mounts
     assert len(dummy_fn._registered_commands) == 2
     for rc in dummy_fn._registered_commands:

@@ -436,9 +436,8 @@ export class GwsState {
     return `${kind}${String(this.next(kind)).padStart(width, '0')}`
   }
 
-  // Real Google event ids are 26 chars of base32hex (0-9a-v); filenames on a
-  // gcal mount embed them, so the mock must produce the real shape, not a
-  // short counter. Deterministic so integ truth files stay stable.
+  // Real Google event ids are 26 chars of base32hex (0-9a-v), so the mock
+  // produces that shape, not a short counter. Deterministic so integ truth files stay stable.
   nextEventId(): string {
     return `evt${String(this.next('event')).padStart(EVENT_ID_WIDTH, '0')}`
   }

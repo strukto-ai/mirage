@@ -62,9 +62,6 @@ describe('VFSName', () => {
     expect(VFSName.RAM).toBe('ram')
     expect(VFSName.GITHUB).toBe('github')
     expect(VFSName.LINEAR).toBe('linear')
-    expect(VFSName.GDOCS).toBe('gdocs')
-    expect(VFSName.GSHEETS).toBe('gsheets')
-    expect(VFSName.GSLIDES).toBe('gslides')
     expect(VFSName.GDRIVE).toBe('gdrive')
     expect(VFSName.ONEDRIVE).toBe('onedrive')
     expect(VFSName.SHAREPOINT).toBe('sharepoint')
@@ -115,15 +112,11 @@ describe('VFSName', () => {
       'disk',
       'dropbox',
       'email',
-      'gcal',
       'gcs',
-      'gdocs',
       'gdrive',
       'github',
       'gmail',
       'gridfs',
-      'gsheets',
-      'gslides',
       'hf_buckets',
       'hf_datasets',
       'hf_models',

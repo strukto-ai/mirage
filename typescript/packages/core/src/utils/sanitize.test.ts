@@ -160,7 +160,7 @@ describe('sanitizeLabel', () => {
   })
 
   it('takes the byte budget as the caller remaining room', () => {
-    // What the gdocs/gmail filenames pass: NAME_MAX minus the id, the
+    // What the Gmail filenames pass: NAME_MAX minus the id, the
     // separators and the suffix.
     const out = sanitizeLabel('会'.repeat(200), { fallback: 'X', maxLen: 100, maxBytes: 60 })
     expect(byteLength(out)).toBeLessThanOrEqual(60)

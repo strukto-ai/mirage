@@ -43,7 +43,7 @@ import { DEFAULT_READ_TTL, Limit, MountMode, ReadPolicy } from '../types.ts'
 import { ManualClock } from '../utils/clock.ts'
 import { VERSION } from '../version.ts'
 import { BoxVFS } from '../vfs/box/box.ts'
-import type { GDocsConfig } from '../vfs/gdocs/config.ts'
+import type { GoogleDriveConfig } from '../vfs/gdrive/config.ts'
 import { RAMVFS, type RAMVFSState } from '../vfs/ram/ram.ts'
 import { REDACTED_SECRET, secretStr } from '../vfs/secrets.ts'
 import type { VFSStateBase } from '../vfs/types.ts'
@@ -790,11 +790,11 @@ describe('cli registry snapshot', () => {
     await clone.close()
   })
 
-  it('copies gws installed from a gdocs config and refuses one with mount-only keys', async () => {
+  it('copies gws installed from a gdrive config and refuses one with mount-only keys', async () => {
     // A mount-only key is refused at install, never at a copy, as python
     // refuses a subclass field the caller set.
     const ws = buildWorkspace()
-    const config: GDocsConfig = { clientId: 'id', clientSecret: 'sec', refreshToken: 'tok' }
+    const config: GoogleDriveConfig = { clientId: 'id', clientSecret: 'sec', refreshToken: 'tok' }
     expect(() => ws.registerCli('gws', GWS, { ...config, walkLimit: 1000 })).toThrow(
       "CLI 'gws': unknown config keys: walkLimit",
     )
@@ -950,9 +950,6 @@ describe('savedVfsBuild', () => {
       'hf_buckets',
       'github',
       'gdrive',
-      'gdocs',
-      'gsheets',
-      'gslides',
     ]) {
       expect(restoresAsFreshRAM(saved(revalidatable, null))).toBe(false)
     }

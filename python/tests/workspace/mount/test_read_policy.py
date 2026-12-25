@@ -26,12 +26,9 @@ from mirage.vfs.dev.dev import DevVFS
 from mirage.vfs.digitalocean.digitalocean import DigitalOceanVFS
 from mirage.vfs.disk.disk import DiskVFS
 from mirage.vfs.gcs.gcs import GCSVFS
-from mirage.vfs.gdocs import GDocsConfig, GDocsVFS
 from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
 from mirage.vfs.gridfs import GridFSConfig
 from mirage.vfs.gridfs.gridfs import GridFSVFS
-from mirage.vfs.gsheets import GSheetsConfig, GSheetsVFS
-from mirage.vfs.gslides import GSlidesConfig, GSlidesVFS
 from mirage.vfs.hf_buckets import HfBucketsConfig, HfBucketsVFS
 from mirage.vfs.lancedb import LanceDBConfig, LanceDBVFS
 from mirage.vfs.minio.config import MinIOConfig
@@ -344,23 +341,6 @@ def test_gdrive_is_allowed_fresh_on_a_constructed_instance():
     assert check_read_capability("/gd/", vfs, FRESH) is None
 
 
-@pytest.mark.parametrize(
-    ("cls", "config"),
-    [
-        (GDocsVFS, GDocsConfig),
-        (GSheetsVFS, GSheetsConfig),
-        (GSlidesVFS, GSlidesConfig),
-    ],
-)
-def test_google_apps_are_allowed_fresh_on_a_constructed_instance(cls, config):
-    # Each stamps the file's Drive modifiedTime on stat and read; the
-    # read-token contract pins that the two agree.
-    assert cls.read_revalidatable is True
-    vfs = cls(config(client_id="c", client_secret="s", refresh_token="r"))
-    assert vfs.caches_reads is True
-    assert check_read_capability("/g/", vfs, FRESH) is None
-
-
 def test_hf_buckets_is_allowed_fresh_on_a_constructed_instance():
     # The token behind the claim -- stat's paths-info xetHash equals the
     # download's ETag -- is pinned in tests/core/hf_buckets and by the
@@ -399,9 +379,6 @@ REVALIDATABLE = {
     "wasabi",
     "gridfs",
     "gdrive",
-    "gdocs",
-    "gsheets",
-    "gslides",
     "hf_models",
     "hf_datasets",
     "hf_spaces",

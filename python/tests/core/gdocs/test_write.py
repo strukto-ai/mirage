@@ -18,12 +18,12 @@ import pytest
 
 from mirage.core.gdocs.write import append_text
 from mirage.core.google.client import TokenManager
-from mirage.vfs.gdocs.config import GDocsConfig
+from mirage.core.google.config import GoogleConfig
 
 
 @pytest.fixture
 def token_manager():
-    config = GDocsConfig(
+    config = GoogleConfig(
         client_id="test-id",
         client_secret="test-secret",
         refresh_token="test-refresh",

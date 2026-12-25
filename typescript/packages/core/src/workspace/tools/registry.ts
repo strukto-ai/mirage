@@ -315,7 +315,7 @@ export class ToolRegistry {
     // its entries read as unknown keys. One the schema already parsed is
     // still an object with the schema's own keys, so it parses again to
     // the same config, as the python arm takes an instance of its model. A
-    // mount config on the same account (a gdocs config handed to gws) is
+    // mount config on the same account (a gdrive config handed to gws) is
     // an object too: a mount-only key it carries is refused like any
     // unknown key, as python refuses a subclass field the caller set.
     if (config !== null && (typeof config !== 'object' || Array.isArray(config))) {

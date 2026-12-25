@@ -66,18 +66,14 @@ import { SupabaseVFS } from '@struktoai/mirage-core/vfs/supabase/supabase'
 import { TencentVFS } from '@struktoai/mirage-core/vfs/tencent/tencent'
 import { WasabiVFS } from '@struktoai/mirage-core/vfs/wasabi/wasabi'
 import { GoogleDriveVFS } from '@struktoai/mirage-core/vfs/gdrive/gdrive'
-import { makeFilename as docFilename } from '@struktoai/mirage-core/vfs/gdocs/doc_entry'
-import { makeFilename as sheetFilename } from '@struktoai/mirage-core/vfs/gsheets/sheet_entry'
-import { makeFilename as slideFilename } from '@struktoai/mirage-core/vfs/gslides/slide_entry'
 import { GridFSVFS } from './gridfs/gridfs.ts'
 import { SSHVFS } from './ssh/ssh.ts'
 import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import type { IndexCacheStore } from '@struktoai/mirage-core/cache/index/store'
 import { checkReadCapability } from '@struktoai/mirage-core/workspace/mount/read_policy'
 import { DEFAULT_READ_TTL, ReadPolicy } from '@struktoai/mirage-core/types'
-import { compactJsonBytes } from '@struktoai/mirage-core/core/render/json'
 import { serve } from '../../../core/tests/fixtures/simworld_server.ts'
-import { FILES, GoogleAccount } from '../../../core/tests/fixtures/google_account.ts'
+import { GoogleAccount } from '../../../core/tests/fixtures/google_account.ts'
 import type { Run } from '../../../core/tests/fixtures/simworld_server.ts'
 import { BoxAccount, TOKEN as BOX_TOKEN } from '../../tests/vfs/fixtures/box.ts'
 import { DropboxAccount, TOKEN as DROPBOX_TOKEN } from '../../tests/vfs/fixtures/dropbox.ts'
@@ -404,9 +400,6 @@ type Family =
   | 'hf_buckets'
   | 'github'
   | 'gdrive'
-  | 'gdocs'
-  | 'gsheets'
-  | 'gslides'
   | 'dropbox'
   | 'box'
 
@@ -419,19 +412,8 @@ const HARNESSES: Record<string, Family> = {
   hf_buckets: 'hf_buckets',
   github: 'github',
   gdrive: 'gdrive',
-  gdocs: 'gdocs',
-  gsheets: 'gsheets',
-  gslides: 'gslides',
   dropbox: 'dropbox',
   box: 'box',
-}
-
-// The mounts that render a Drive file through its editor API: the mime type
-// they list and the name their listing gives the file.
-const GAPPS: Record<string, [string, (title: string, id: string, modified: string) => string]> = {
-  gdocs: ['application/vnd.google-apps.document', docFilename],
-  gsheets: ['application/vnd.google-apps.spreadsheet', sheetFilename],
-  gslides: ['application/vnd.google-apps.presentation', slideFilename],
 }
 
 // The drive each Graph backend addresses in the fake: OneDrive the signed-in
@@ -499,23 +481,12 @@ const COMMANDS: Record<Exclude<Row, 'bytes'>, (v: string) => string> = {
 }
 
 const ALL_SHAPES: Shape[] = ['root', 'nested', 'prefixed']
-const ALL_ROWS: Row[] = ['bytes', 'stream', 'partial']
 
 // What each family can run, fixed when the rows are built. github and gdrive
-// have no key_prefix. The GAPPS mounts have one flat listing, so only one
-// shape, and their stream is their render handed over whole, one chunk, so a
-// partial row would read the whole file.
+// have no key_prefix.
 const FAMILY_SHAPES: Partial<Record<Family, Shape[]>> = {
   github: ['root', 'nested'],
   gdrive: ['root', 'nested'],
-  gdocs: ['root'],
-  gsheets: ['root'],
-  gslides: ['root'],
-}
-const FAMILY_ROWS: Partial<Record<Family, Row[]>> = {
-  gdocs: ['bytes', 'stream'],
-  gsheets: ['bytes', 'stream'],
-  gslides: ['bytes', 'stream'],
 }
 
 // The capability facts scripts/gen-specs.ts dumps for the parity gate, read
@@ -539,15 +510,6 @@ interface Fake {
   readBytes: (path: PathSpec) => Promise<Uint8Array>
   readStream: (path: PathSpec) => AsyncIterable<Uint8Array>
   stat: (path: PathSpec) => Promise<FileStat>
-  // The slot a whole read records in: the Google apps answer one with their
-  // rendering, which records through `record`.
-  streamSlot: 'stream' | 'bytes'
-  // What a read of the key answers now, where that is not the bytes last
-  // written: a Google app's file reads as its API's rendering of it.
-  rendered?: () => Promise<Uint8Array>
-  // How many Drive listings the mount has asked, for a Google app, whose
-  // listing is a Drive search.
-  searched?: () => Promise<number>
   // What the reads reached that they should not, where a fake's request
   // list shows it; the in-process fakes push into H.reach as it happens.
   reached?: () => Promise<string[]>
@@ -561,69 +523,11 @@ async function reachOf(fake: Fake): Promise<string[]> {
   return [...H.reach, ...((await fake.reached?.()) ?? [])]
 }
 
-// What a read of the fake's key answers once `data` is its content.
-async function expectedOf(fake: Fake, data: Uint8Array): Promise<Uint8Array> {
-  return fake.rendered === undefined ? data : fake.rendered()
-}
-
-// The request each Google app renders its file with.
-const RENDERS: Record<string, [string, string]> = {
-  gdocs: ['GET', '/v1/documents/:id'],
-  gsheets: ['GET', '/v4/spreadsheets/:id'],
-  gslides: ['GET', '/v1/presentations/:id'],
-}
-// Where a Google app run's clock starts: midday, far from a day's edge.
-const NOON = '2026-02-01T12:00:00Z'
-
-// Write `text` into a Google app's file as its editor's API does, which moves
-// the file's modifiedTime.
-async function appWrite(
-  drive: GoogleAccount,
-  name: string,
-  fileId: string,
-  text: string,
-): Promise<void> {
-  if (name === 'gdocs') {
-    const edit = { insertText: { location: { index: 1 }, text } }
-    await drive.run.call('POST', `/v1/documents/${fileId}:batchUpdate`, {
-      json: { requests: [edit] },
-    })
-  } else if (name === 'gsheets') {
-    await drive.run.call('PUT', `/v4/spreadsheets/${fileId}/values/A1?valueInputOption=RAW`, {
-      json: { values: [[text]] },
-    })
-  } else {
-    await drive.run.call('POST', `/v1/presentations/${fileId}:batchUpdate`, {
-      json: { requests: [{ insertText: { objectId: 'shape', text } }] },
-    })
-  }
-}
-
-// A Google app's file named `a` holding `text`, and its id; a presentation's
-// text is in a shape on a slide of its own.
-async function appFile(drive: GoogleAccount, name: string, text: string): Promise<string> {
-  const fileId = await drive.create('a', GAPPS[name]?.[0] ?? '')
-  if (name === 'gslides') {
-    await drive.run.call('POST', `/v1/presentations/${fileId}:batchUpdate`, {
-      json: {
-        requests: [
-          { createSlide: { objectId: 'slide' } },
-          { createShape: { objectId: 'shape', elementProperties: { pageObjectId: 'slide' } } },
-        ],
-      },
-    })
-  }
-  await appWrite(drive, name, fileId, text)
-  return fileId
-}
-
-// The app's answer to the last render request the mount made, asked again,
-// compacted as a read hands it on.
-async function rendered(drive: GoogleAccount, name: string): Promise<Uint8Array> {
-  const [method = 'GET', route = ''] = RENDERS[name] ?? []
-  const asked = (await drive.asked(method, route)).at(-1)
-  if (asked === undefined) throw new Error(`${name} rendered nothing yet`)
-  return compactJsonBytes(await drive.run.call(method, `${asked.path}?${asked.query}`))
+// Insert `text` at the start of a Google Doc, which moves its modifiedTime.
+async function writeDoc(drive: GoogleAccount, fileId: string, text: string): Promise<void> {
+  await drive.run.call('POST', `/v1/documents/${fileId}:batchUpdate`, {
+    json: { requests: [{ insertText: { location: { index: 1 }, text } }] },
+  })
 }
 
 // How many of a file's bytes Drive has served the mount.
@@ -654,10 +558,6 @@ function watchWalks(vfs: BaseVFS): void {
     if (this !== OWN_INDEX.get(vfs)) H.reach.push('tree walk on a throwaway index')
     return setDir.apply(this, args)
   })
-}
-
-function slotOf(fake: Fake): string {
-  return fake.streamSlot
 }
 
 function chunked(data: Uint8Array): Uint8Array[] {
@@ -786,7 +686,6 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
         yield* chunksOf(dropboxVfs.read(p, await handed(p)))
       },
       stat: (p) => dropboxVfs.stat(p),
-      streamSlot: 'stream',
     }
   }
   if (HARNESSES[name] === 'box') {
@@ -823,7 +722,6 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
         yield* chunksOf(boxVfs.read(p, await handed(p)))
       },
       stat: async (p) => boxVfs.stat(p, await handed(p)),
-      streamSlot: 'stream',
     }
   }
   if (HARNESSES[name] === 'github') {
@@ -863,7 +761,6 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
         yield* chunksOf(ghVfs.read(p, await handed(p)))
       },
       stat: async (p) => ghVfs.stat(p, await handed(p)),
-      streamSlot: 'stream',
     }
   }
   const key = KEYS[shape]
@@ -901,7 +798,6 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
         readBytes: (p) => ownReads(vfs).readBytes(p),
         readStream: (p) => ownReads(vfs).readStream(p),
         stat: (p) => ownReads(vfs).stat(p),
-        streamSlot: 'stream',
       }
     }
     const accessor = vfs.accessor as SharePointAccessor
@@ -917,7 +813,6 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
       readBytes: (p) => ownReads(vfs).readBytes(p),
       readStream: (p) => ownReads(vfs).readStream(p),
       stat: (p) => ownReads(vfs).stat(p),
-      streamSlot: 'stream',
     }
   }
   if (HARNESSES[name] === 'gdrive') {
@@ -946,40 +841,6 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
         yield* chunksOf(vfs.read(p, await handed(p)))
       },
       stat: async (p) => vfs.stat(p, await handed(p)),
-      streamSlot: 'stream',
-    }
-  }
-  const gapp = GAPPS[name]
-  if (gapp !== undefined) {
-    const [, filename] = gapp
-    const drive = new GoogleAccount(gwsOrigin)
-    runs.push(drive.run)
-    // The name carries modifiedTime's day. The run's clock starts at noon,
-    // so the rewrites, a second each, stay on that day and keep the name; on
-    // the wall clock a run near midnight would not.
-    await drive.reset({}, NOON)
-    const fileId = await appFile(drive, name, new TextDecoder().decode(data))
-    const item = await drive.item(fileId)
-    await drive.run.recordRequests()
-    const vfs = await buildVfs(name, drive.fields())
-    const accessor = vfs.accessor
-    const io = ownReads(vfs)
-    expect(vfs.readRevalidatable).toBe(true)
-    // The account owns the file, so it lists under owned/.
-    const fileKey = `owned/${filename('a', fileId, item.modifiedTime)}`
-    const [method = 'GET', route = ''] = RENDERS[name] ?? []
-    return {
-      vfs,
-      accessor,
-      key: fileKey,
-      fetches: async () => (await drive.asked(method, route)).length,
-      rewrite: (next) => appWrite(drive, name, fileId, new TextDecoder().decode(next)),
-      readBytes: (p) => io.readBytes(p),
-      readStream: (p) => io.readStream(p),
-      stat: (p) => io.stat(p),
-      streamSlot: 'bytes',
-      rendered: () => rendered(drive, name),
-      searched: async () => (await drive.asked('GET', FILES)).length,
     }
   }
   if (HARNESSES[name] === 'hf_buckets') {
@@ -1009,7 +870,6 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
       readBytes: (p) => ownReads(vfs).readBytes(p),
       readStream: (p) => ownReads(vfs).readStream(p),
       stat: (p) => ownReads(vfs).stat(p),
-      streamSlot: 'stream',
     }
   }
   if (HARNESSES[name] === 'hf_models') {
@@ -1045,7 +905,6 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
         yield* chunksOf(hfVfs.read(p, await handed(p)))
       },
       stat: async (p) => hfVfs.stat(p, await handed(p)),
-      streamSlot: 'stream',
     }
   }
   if (HARNESSES[name] === 'gridfs') {
@@ -1072,7 +931,6 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
       readBytes: (p) => ownReads(vfs).readBytes(p),
       readStream: (p) => ownReads(vfs).readStream(p),
       stat: (p) => ownReads(vfs).stat(p),
-      streamSlot: 'stream',
     }
   }
   s3.store.set('b', stored, data)
@@ -1097,7 +955,6 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     readBytes: (p) => ownReads(vfs).readBytes(p),
     readStream: (p) => ownReads(vfs).readStream(p),
     stat: (p) => ownReads(vfs).stat(p),
-    streamSlot: 'stream',
   }
 }
 
@@ -1115,7 +972,6 @@ function cases(rows: readonly Row[]): Case[] {
     const shapes: Shape[] = name === family ? (FAMILY_SHAPES[family] ?? ALL_SHAPES) : ['root']
     for (const shape of shapes)
       for (const row of rows) {
-        if (!(FAMILY_ROWS[family] ?? ALL_ROWS).includes(row)) continue
         out.push({ name, shape, row })
       }
   }
@@ -1340,12 +1196,11 @@ describe('the read-token contract', () => {
   })
 
   it('each family runs exactly its rows', () => {
-    // The per-family table filters the rows as they are built, so a filter
-    // bug drops a row silently or hands a whole-read stream a partial row that
-    // reads the whole file. Pin the ids outright rather than the count.
+    // The rows are built from a table, so a mistake there drops one silently.
+    // Pin the ids outright rather than the count.
     const aliases = [...S3_FAMILY.filter((n) => n !== 's3'), 'hf_datasets', 'hf_spaces']
-    // Literals, not ALL_SHAPES / ALL_ROWS: the expectation must not move with
-    // the tables it checks.
+    // Literals, not ALL_SHAPES: the expectation must not move with the table
+    // it checks.
     const shapes = ['root', 'nested', 'prefixed']
     const rows = ['bytes', 'stream']
     const expectedA = new Set<string>([
@@ -1368,15 +1223,11 @@ describe('the read-token contract', () => {
     for (const family of ['github', 'gdrive'])
       for (const shape of ['root', 'nested'])
         for (const row of ['bytes', 'stream']) expectedA.add(`${family}-${shape}-${row}`)
-    for (const family of ['gdocs', 'gsheets', 'gslides'])
-      for (const row of ['bytes', 'stream']) expectedA.add(`${family}-root-${row}`)
     const ids = (cs: Case[]): Set<string> => new Set(cs.map((c) => `${c.name}-${c.shape}-${c.row}`))
     expect(ids(A_CASES)).toEqual(expectedA)
     expect(ids(B_CASES)).toEqual(
       new Set([...expectedA].filter((i) => !i.endsWith('-listed-stream'))),
     )
-    const whole = ['gdocs', 'gsheets', 'gslides']
-    expect(cases(['partial']).some((c) => whole.includes(c.name))).toBe(false)
     const expectedWrite = new Set<string>()
     for (const family of [
       's3',
@@ -1440,7 +1291,7 @@ describe('the read-token contract', () => {
     const drive = new GoogleAccount(gwsOrigin)
     runs.push(drive.run)
     const doc = await drive.create('doc', 'application/vnd.google-apps.document')
-    await appWrite(drive, 'gdocs', doc, 'v1')
+    await writeDoc(drive, doc, 'v1')
     await drive.run.recordRequests()
     const renders = async (): Promise<number> =>
       (await drive.asked('GET', '/v1/documents/:id')).length
@@ -1453,7 +1304,7 @@ describe('the read-token contract', () => {
       expect(await renders()).toBe(1)
       expect(await line(ws, 'cat /m/doc.gdoc.json')).toEqual(first)
       expect(await renders()).toBe(1)
-      await appWrite(drive, 'gdocs', doc, 'v2 ')
+      await writeDoc(drive, doc, 'v2 ')
       const third = await line(ws, 'cat /m/doc.gdoc.json')
       expect(new TextDecoder().decode(third)).toContain('v2 v1')
       expect(new TextDecoder().decode(first)).not.toContain('v2 v1')
@@ -1476,22 +1327,19 @@ describe('the read-token contract', () => {
         if (shape === 'listed') await line(ws, 'ls /m')
         expect(await ws.cache.exists(virtual)).toBe(false)
         const first = await readRow(ws, row, virtual)
-        expect(readsOnMount()).toEqual([[slotOf(fake), virtual]])
+        expect(readsOnMount()).toEqual([['stream', virtual]])
         expect(await fake.fetches()).toBe(1)
-        expect(first).toEqual(await expectedOf(fake, data))
+        expect(first).toEqual(data)
 
-        // A whole read of a rendered Google file goes through the dispatcher,
-        // where a filetype read op always renders and keeps nothing, so its
-        // second read fetches again. Every other read left an entry reconcile
-        // calls FRESH, and the warm read made no content fetch.
-        const renders = row === 'bytes' && name in GAPPS
+        // The read left an entry reconcile calls FRESH, and the warm read made
+        // no content fetch.
         const stat = await reconcileStat(ws, fake, virtual)
         expect(stat.fingerprint).not.toBeNull()
-        expect(await ws.cache.isFresh(virtual, stat.fingerprint ?? '')).toBe(!renders)
+        expect(await ws.cache.isFresh(virtual, stat.fingerprint ?? '')).toBe(true)
 
         const second = await readRow(ws, row, virtual)
-        expect(await fake.fetches()).toBe(renders ? 2 : 1)
-        expect(second).toEqual(await expectedOf(fake, data))
+        expect(await fake.fetches()).toBe(1)
+        expect(second).toEqual(data)
         expect(await reachOf(fake)).toEqual([])
       } finally {
         await ws.close()
@@ -1506,7 +1354,7 @@ describe('the read-token contract', () => {
       const ws = freshWorkspace(fake.vfs)
       try {
         expect(await readRow(ws, row, virtual)).toEqual(BIG.slice(0, 1))
-        expect(readsOnMount()).toEqual([[slotOf(fake), virtual]])
+        expect(readsOnMount()).toEqual([['stream', virtual]])
         expect(await fake.fetches()).toBe(1)
         expect(await ws.cache.get(virtual)).toBeNull()
         expect(await line(ws, `cat ${virtual}`)).toEqual(BIG)
@@ -1534,7 +1382,7 @@ describe('the read-token contract', () => {
         data = Buffer.concat(parts)
       }
       const stat = await fake.stat(spec)
-      expect(new Uint8Array(data)).toEqual(await expectedOf(fake, SEED))
+      expect(new Uint8Array(data)).toEqual(SEED)
       expect(H.captured.map((r) => r.path)).toEqual([virtual])
       // The real recordStream returns null with no recorder bound, so no
       // stream read can stamp a token outside a capture at all. This row can
@@ -1563,7 +1411,7 @@ describe('the read-token contract', () => {
         expect(stat.fingerprint).not.toBeNull()
         expect(await ws.cache.isFresh(virtual, stat.fingerprint ?? '')).toBe(false)
         let before = await fake.fetches()
-        expect(await line(ws, `cat ${virtual}`)).toEqual(await expectedOf(fake, CHANGED))
+        expect(await line(ws, `cat ${virtual}`)).toEqual(CHANGED)
         expect((await fake.fetches()) - before).toBe(1)
         // The refetch has to stamp the new token, or every later read
         // refetches as well and the backend never serves warm.
@@ -1571,7 +1419,7 @@ describe('the read-token contract', () => {
         expect(restat.fingerprint).not.toBeNull()
         expect(await ws.cache.isFresh(virtual, restat.fingerprint ?? '')).toBe(true)
         before = await fake.fetches()
-        expect(await line(ws, `cat ${virtual}`)).toEqual(await expectedOf(fake, CHANGED))
+        expect(await line(ws, `cat ${virtual}`)).toEqual(CHANGED)
         expect((await fake.fetches()) - before).toBe(0)
         expect(await reachOf(fake)).toEqual([])
       } finally {
@@ -1743,16 +1591,6 @@ describe('the read-token contract', () => {
     }
   })
 
-  it("gdocs' stream is its read, so it records through record", async () => {
-    // Its expected stream slot is "bytes" for that reason. A native stream
-    // that forgot to record would otherwise hide behind that slot.
-    const fake = await makeFake('gdocs', 'root', SEED)
-    const chunks: Uint8Array[] = []
-    for await (const chunk of fake.readStream(specFor(`/m/${fake.key}`, fake.key)))
-      chunks.push(chunk)
-    expect(chunks).toEqual([await expectedOf(fake, SEED)])
-  })
-
   it('the contract goes red on github stamping another kind', async () => {
     // github forced to stamp an md5 of the bytes while stat reports the blob
     // sha: both tokens exist and differ. A bytes read, because the override
@@ -1770,30 +1608,6 @@ describe('the read-token contract', () => {
     } finally {
       await ws.close()
     }
-  })
-
-  describe('partial searches cannot evict live app bytes or overlays', () => {
-    it.each(['gdocs', 'gsheets', 'gslides'])('%s', async (name) => {
-      const fake = await makeFake(name, 'root', SEED)
-      const virtual = `/m/${fake.key}`
-      const ws = freshWorkspace(fake.vfs)
-      const searched = fake.searched
-      if (searched === undefined) throw new Error(`${name} counts no searches`)
-      try {
-        const first = await line(ws, `cat ${virtual}`)
-        expect(first).toEqual(await expectedOf(fake, SEED))
-        await line(ws, `chmod 600 ${virtual}`)
-        const before = await fake.fetches()
-        const listed = await searched()
-        expect(await line(ws, `cat ${virtual}`)).toEqual(first)
-        expect(new TextDecoder().decode(await line(ws, `stat -c %a ${virtual}`))).toBe('600\n')
-        expect(await fake.fetches()).toBe(before)
-        // Neither the read nor the stat searched Drive.
-        expect(await searched()).toBe(listed)
-      } finally {
-        await ws.close()
-      }
-    })
   })
 
   describe('box end to end', () => {

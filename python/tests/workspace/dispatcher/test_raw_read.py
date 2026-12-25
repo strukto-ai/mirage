@@ -95,8 +95,7 @@ async def test_an_in_place_edit_rewrites_the_stored_bytes():
 
 
 class _RenderingRAM(_CachingRAM):
-    """Stands in for a VFS that names its renderer in its class, as gdocs
-    does."""
+    """Stands in for a VFS that names its renderer in its class."""
 
     renderers = {".tally": "read_tally"}
 

@@ -54,7 +54,7 @@ TS_DECL = re.compile(
 TS_EXPORT_LIST = re.compile(
     r"^export\s+(?:type\s+)?\{([^}]*)\}(?!\s*from)", re.M
 )
-# A re-export that renames (`export { GoogleConfig as GDocsConfig } from`)
+# A re-export that renames (`export { A as B } from`)
 # declares the new name in this module; a plain re-export only passes one on.
 TS_REEXPORT = re.compile(r"^export\s+(?:type\s+)?\{([^}]*)\}\s*from\b", re.M)
 TS_DESTRUCTURE = re.compile(

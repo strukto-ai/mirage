@@ -12,8 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Codec } from '../hierarchy/codec.ts'
-
 export const TOKEN_URL = 'https://oauth2.googleapis.com/token'
 export const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3'
 export const DOCS_API_BASE = 'https://docs.googleapis.com/v1'
@@ -43,40 +41,3 @@ export const RATE_LIMIT_REASONS: ReadonlySet<string> = new Set([
 ])
 export const MAX_RETRIES = 3
 export const MAX_BACKOFF = 32
-
-// The Drive-item backends (gdocs, gsheets, gslides) present the same
-// synthetic owned/shared tree; the per-backend route tables differ only in
-// the leaf suffix.
-export const TOP_LEVEL_DIRS = ['owned', 'shared'] as const
-
-/** Whether the segment names a Drive corpus directory. */
-export function isCorpus(text: string): boolean {
-  return (TOP_LEVEL_DIRS as readonly string[]).includes(text)
-}
-
-export const CORPUS = new Codec({ validate: isCorpus })
-
-// The words every Docs, Sheets or Slides rendering may carry beside its API's
-// own names, whatever the file's text says: the JSON literals, the parts of a
-// sheet's spreadsheetUrl and of an image's link, and the font the default
-// styles name.
-export const RENDERED_WORDS: ReadonlySet<string> = new Set([
-  'arial',
-  'false',
-  'null',
-  'true',
-  'com',
-  'd',
-  'docs',
-  'docsz',
-  'edit',
-  'google',
-  'googleusercontent',
-  'http',
-  'https',
-  'key',
-  'presentation',
-  'rt',
-  'spreadsheets',
-  'us',
-])

@@ -123,16 +123,6 @@ REGISTRY: dict[str, VFSEntry] = {
     "linear": VFSEntry(
         "mirage.vfs.linear:LinearVFS", "mirage.vfs.linear:LinearConfig"
     ),
-    "gcal": VFSEntry("mirage.vfs.gcal:GCalVFS", "mirage.vfs.gcal:GCalConfig"),
-    "gdocs": VFSEntry(
-        "mirage.vfs.gdocs:GDocsVFS", "mirage.vfs.gdocs:GDocsConfig"
-    ),
-    "gsheets": VFSEntry(
-        "mirage.vfs.gsheets:GSheetsVFS", "mirage.vfs.gsheets:GSheetsConfig"
-    ),
-    "gslides": VFSEntry(
-        "mirage.vfs.gslides:GSlidesVFS", "mirage.vfs.gslides:GSlidesConfig"
-    ),
     "gdrive": VFSEntry(
         "mirage.vfs.gdrive:GoogleDriveVFS",
         "mirage.vfs.gdrive:GoogleDriveConfig",

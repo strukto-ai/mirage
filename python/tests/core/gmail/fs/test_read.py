@@ -83,7 +83,7 @@ async def test_read_not_found(accessor):
 async def test_read_is_directory(accessor):
     # A directory kind has no reader, and a matched shape alone is no
     # existence proof, so the kit answers "No such file" (the same rule
-    # gcal, notion and the database mounts pin).
+    # notion and the database mounts pin).
     with pytest.raises(FileNotFoundError):
         await read(accessor, _spec("/gmail/INBOX"))
 

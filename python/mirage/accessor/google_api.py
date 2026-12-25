@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.base import TokenAccessor
-from mirage.core.gcal.api import CalendarApi, CalendarClient
 from mirage.core.gdocs.api import DocsApi, DocsClient
 from mirage.core.gdrive.api import DriveApi, DriveClient
 from mirage.core.gmail.api import GmailApi, GmailClient
@@ -56,8 +55,3 @@ class GoogleApiAccessor(TokenAccessor):
     def gmail(self) -> GmailApi:
         """The one door every Gmail request goes through."""
         return GmailClient(self.token_manager)
-
-    @property
-    def calendar(self) -> CalendarApi:
-        """The one door every Calendar request goes through."""
-        return CalendarClient(self.token_manager)

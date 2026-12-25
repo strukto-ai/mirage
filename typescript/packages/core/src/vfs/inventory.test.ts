@@ -18,13 +18,9 @@ import { MountEntry } from '../workspace/mount/mount.ts'
 import { BoxVFS } from './box/box.ts'
 import { ChromaVFS } from './chroma/chroma.ts'
 import { DropboxVFS } from './dropbox/dropbox.ts'
-import { GCalVFS } from './gcal/gcal.ts'
-import { GDocsVFS } from './gdocs/gdocs.ts'
 import { GoogleDriveVFS } from './gdrive/gdrive.ts'
 import { GitHubVFS } from './github/github.ts'
 import { GmailVFS } from './gmail/gmail.ts'
-import { GSheetsVFS } from './gsheets/gsheets.ts'
-import { GSlidesVFS } from './gslides/gslides.ts'
 import { HistoryViewVFS } from './history/history.ts'
 import { LangfuseVFS } from './langfuse/langfuse.ts'
 import { LinearVFS } from './linear/linear.ts'
@@ -100,8 +96,6 @@ const SERVED: [string, { prototype: BaseVFS }, string[]][] = [
       'write',
     ],
   ],
-  ['gcal', GCalVFS, ['read', 'readdir', 'stat', 'unlink']],
-  ['gdocs', GDocsVFS, ['readdir', 'rename', 'stat', 'unlink']],
   [
     'gdrive',
     GoogleDriveVFS,
@@ -123,8 +117,6 @@ const SERVED: [string, { prototype: BaseVFS }, string[]][] = [
   ],
   ['github', GitHubVFS, ['read', 'readdir', 'stat']],
   ['gmail', GmailVFS, ['read', 'readdir', 'stat']],
-  ['gsheets', GSheetsVFS, ['readdir', 'rename', 'stat', 'unlink']],
-  ['gslides', GSlidesVFS, ['readdir', 'rename', 'stat', 'unlink']],
   ['history', HistoryViewVFS, ['read', 'readdir', 'stat']],
   ['langfuse', LangfuseVFS, ['read', 'readdir', 'stat']],
   ['linear', LinearVFS, ['read', 'readdir', 'stat']],
@@ -210,18 +202,5 @@ const SERVED: [string, { prototype: BaseVFS }, string[]][] = [
 describe('the dispatcher serves each backend its functions', () => {
   it.each(SERVED)('%s', (_name, cls, expected) => {
     expect(served(cls)).toEqual([...expected].sort())
-  })
-})
-
-// A Google editor renders its one file kind; it stores no bytes to read.
-describe('the Google editors render their files', () => {
-  const config = { clientId: 'id', clientSecret: 's', refreshToken: 'rt' }
-  it.each([
-    ['gdocs', new GDocsVFS(config), ['.gdoc.json']],
-    ['gsheets', new GSheetsVFS(config), ['.gsheet.json']],
-    ['gslides', new GSlidesVFS(config), ['.gslide.json']],
-  ] as const)('%s', (_name, vfs, filetypes) => {
-    expect(Object.keys(vfs.renderers)).toEqual(filetypes)
-    expect(vfs.supports('read')).toBe(false)
   })
 })

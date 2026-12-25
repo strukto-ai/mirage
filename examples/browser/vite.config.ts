@@ -76,7 +76,6 @@ export default defineConfig({
         postgres: resolve(here, 'vfs/postgres/postgres.html'),
         redis: resolve(here, 'vfs/redis/redis.html'),
         pyodide: resolve(here, 'runtime/pyodide/pyodide.html'),
-        gdocs_pkce: resolve(here, 'vfs/gdocs/gdocs_pkce.html'),
         gdrive_pkce: resolve(here, 'vfs/gdrive/gdrive_pkce.html'),
         dropbox_pkce: resolve(here, 'vfs/dropbox/dropbox_pkce.html'),
         box_pkce: resolve(here, 'vfs/box/box_pkce.html'),

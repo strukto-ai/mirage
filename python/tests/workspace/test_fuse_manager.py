@@ -103,13 +103,13 @@ def test_double_unmount_is_idempotent(monkeypatch):
 def test_mount_spec_fuse_true_single(monkeypatch):
     _fake_mount(monkeypatch)
     ws = Workspace(
-        {"/gdocs/": Mount(RAMVFS(), backend=MountBackend.FUSE)},
+        {"/docs/": Mount(RAMVFS(), backend=MountBackend.FUSE)},
         mode=MountMode.WRITE,
     )
     mps = ws.fuse_mountpoints
-    assert set(mps) == {"/gdocs/"}
-    assert mps["/gdocs/"]
-    assert ws.fuse_mountpoint == mps["/gdocs/"]
+    assert set(mps) == {"/docs/"}
+    assert mps["/docs/"]
+    assert ws.fuse_mountpoint == mps["/docs/"]
 
 
 def test_mount_spec_fuse_pinned_path(monkeypatch):
@@ -167,10 +167,10 @@ def test_no_fuse_when_bare_or_tuple(monkeypatch):
 def test_mount_spec_fuse_unmounts_on_close(monkeypatch):
     _fake_mount(monkeypatch)
     with Workspace(
-        {"/gdocs/": Mount(RAMVFS(), backend=MountBackend.FUSE)},
+        {"/docs/": Mount(RAMVFS(), backend=MountBackend.FUSE)},
         mode=MountMode.WRITE,
     ) as ws:
-        assert set(ws.fuse_mountpoints) == {"/gdocs/"}
+        assert set(ws.fuse_mountpoints) == {"/docs/"}
     assert ws.fuse_mountpoints == {}
 
 
@@ -182,10 +182,10 @@ def test_mount_spec_fuse_unmounts_on_delete_even_when_the_drop_fails(
     # keeps a daemon process alive.
     _fake_mount(monkeypatch)
     ws = Workspace(
-        {"/gdocs/": Mount(RAMVFS(), backend=MountBackend.FUSE)},
+        {"/docs/": Mount(RAMVFS(), backend=MountBackend.FUSE)},
         mode=MountMode.WRITE,
     )
-    assert set(ws.fuse_mountpoints) == {"/gdocs/"}
+    assert set(ws.fuse_mountpoints) == {"/docs/"}
 
     async def refuse(workspace_id):
         raise RuntimeError("store on fire")

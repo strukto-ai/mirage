@@ -13,9 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { errorSummary } from '../../secrets/summary.ts'
-import { GCalConfig } from '../../vfs/gcal/config.ts'
-import * as z from 'zod'
 import { parseConfigWithSchema, redactedConfigDump, REDACTED_SECRET } from '../../vfs/secrets.ts'
 import { GoogleConfig } from './config.ts'
 
@@ -85,39 +82,6 @@ describe('GoogleConfig', () => {
     )
     expect(redactedConfigDump(GoogleConfig, { accessToken: 'tok' }).accessToken).toBe(
       REDACTED_SECRET,
-    )
-  })
-
-  // Python scopes time_zone / min_access_role / today to GCalConfig, and a
-  // drive or docs mount has no use for them; hoisting them onto the base let
-  // every Google mount accept a time zone that meant nothing to it. A drive
-  // mount given one refuses it by name rather than dropping it.
-  it('keeps the calendar knobs off the shared base and on GCalConfig', () => {
-    expect(Object.keys(GoogleConfig.shape)).not.toContain('timeZone')
-    expect(Object.keys(GCalConfig.shape)).toEqual(
-      expect.arrayContaining(['timeZone', 'minAccessRole', 'today']),
-    )
-    let refusal = ''
-    try {
-      parseConfigWithSchema(GoogleConfig, { access_token: 'tok', time_zone: 'UTC' })
-    } catch (err) {
-      if (err instanceof z.ZodError) refusal = errorSummary(err)
-    }
-    expect(refusal).toBe('time_zone: unrecognized_keys')
-    const calendar = parseConfigWithSchema(GCalConfig, {
-      access_token: 'tok',
-      time_zone: 'UTC',
-      min_access_role: 'writer',
-      today: '2026-01-01',
-    })
-    expect(calendar).toMatchObject({
-      timeZone: 'UTC',
-      minAccessRole: 'writer',
-      today: '2026-01-01',
-    })
-    // `safeExtend` keeps the base's credential check.
-    expect(() => parseConfigWithSchema(GCalConfig, { time_zone: 'UTC' })).toThrow(
-      'GoogleConfig needs either accessToken',
     )
   })
 })

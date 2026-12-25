@@ -636,8 +636,8 @@ export async function expandPattern<A, I>(
         }
         // Directory-shaped, carrying the segment as the pattern: a backend
         // whose listing for this level is a bounded window moves the window to
-        // what the glob asks for instead of filtering its own (gcal, gdocs and
-        // the dated-message channels). Every other readdir reads the directory
+        // what the glob asks for instead of filtering its own (the
+        // dated-message channels). Every other readdir reads the directory
         // off the same spec and ignores the field. A literal segment carries
         // none, so it keeps its warm listing.
         return await readdir(

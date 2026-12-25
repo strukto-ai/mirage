@@ -74,7 +74,7 @@ export function fileIdName(resourceId: string, ...names: (string | undefined)[])
  * Build a `<name>__<id>` segment for VFS paths.
  *
  * Used by mounts that encode resource IDs in filenames for reverse lookups
- * (Discord, Slack, gcal calendars, Linear, Trello). By default applies the
+ * (Discord, Slack, Linear, Trello). By default applies the
  * full `sanitizeName` transform; set `pathSafe` to preserve the original
  * spelling and only escape the path separator. Discord and Slack use
  * `pathSafe` so display names stay readable.

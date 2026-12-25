@@ -12,8 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.hierarchy.codec import Codec
-
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 DRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
 DOCS_API_BASE = "https://docs.googleapis.com/v1"
@@ -40,47 +38,3 @@ WRITE_RETRY_STATUSES = frozenset({403, 429})
 RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 MAX_RETRIES = 3
 MAX_BACKOFF = 32.0
-
-# The Drive-item backends (gdocs, gsheets, gslides) present the same
-# synthetic owned/shared tree; the per-backend scope tables differ only
-# in the leaf suffix.
-TOP_LEVEL_DIRS = ("owned", "shared")
-
-
-def is_corpus(text: str) -> bool:
-    """Whether the segment names a Drive corpus directory.
-
-    Args:
-        text (str): decoded segment payload.
-    """
-    return text in TOP_LEVEL_DIRS
-
-
-CORPUS = Codec(validate=is_corpus)
-
-# The words every Docs, Sheets or Slides rendering may carry beside its
-# API's own names, whatever the file's text says: the JSON literals, the
-# parts of a sheet's spreadsheetUrl and of an image's link, and the font
-# the default styles name.
-RENDERED_WORDS = frozenset(
-    {
-        "arial",
-        "false",
-        "null",
-        "true",
-        "com",
-        "d",
-        "docs",
-        "docsz",
-        "edit",
-        "google",
-        "googleusercontent",
-        "http",
-        "https",
-        "key",
-        "presentation",
-        "rt",
-        "spreadsheets",
-        "us",
-    }
-)

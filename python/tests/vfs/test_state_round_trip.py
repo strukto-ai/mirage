@@ -273,39 +273,6 @@ REDACTION_CASES = [
         ["GM-SECRET-LEAK", "GM-REFRESH-LEAK"],
     ),
     (
-        "mirage.vfs.gdocs",
-        "GDocsVFS",
-        "GDocsConfig",
-        dict(
-            client_id="id",
-            client_secret="GDOC-SECRET-LEAK",
-            refresh_token="GDOC-REFRESH-LEAK",
-        ),
-        ["GDOC-SECRET-LEAK", "GDOC-REFRESH-LEAK"],
-    ),
-    (
-        "mirage.vfs.gsheets",
-        "GSheetsVFS",
-        "GSheetsConfig",
-        dict(
-            client_id="id",
-            client_secret="GSH-SECRET-LEAK",
-            refresh_token="GSH-REFRESH-LEAK",
-        ),
-        ["GSH-SECRET-LEAK", "GSH-REFRESH-LEAK"],
-    ),
-    (
-        "mirage.vfs.gslides",
-        "GSlidesVFS",
-        "GSlidesConfig",
-        dict(
-            client_id="id",
-            client_secret="GSL-SECRET-LEAK",
-            refresh_token="GSL-REFRESH-LEAK",
-        ),
-        ["GSL-SECRET-LEAK", "GSL-REFRESH-LEAK"],
-    ),
-    (
         "mirage.vfs.slack",
         "SlackVFS",
         "SlackConfig",

@@ -72,13 +72,9 @@ const SAMPLES: Record<string, Record<string, string | string[]>> = {
     username: 'user@example.com',
     password: 'password',
   },
-  gcal: { access_token: 'token' },
-  gdocs: { access_token: 'token' },
   gdrive: { access_token: 'token' },
   github: { token: 'token', owner: 'owner', repo: 'repo' },
   gmail: { access_token: 'token' },
-  gsheets: { access_token: 'token' },
-  gslides: { access_token: 'token' },
   hf_buckets: { bucket: 'owner/bucket' },
   mem0: { api_key: 'key', user_id: 'user' },
   r2: { bucket: 'bucket', account_id: 'account' },
@@ -644,8 +640,8 @@ function selftest(): void {
   assert.equal(rendered(document), '**T**\n\n```text\n# kept\n```\n\n**S**')
   assert.equal(tabs(document).split('    # kept').length, 3)
   assert.equal(
-    '| `/<path>` | `gcal`, write |\n| `/<path>` | write |'.replace(MODE_CELL, '$1`<mode>` |'),
-    '| `/<path>` | `gcal`, `<mode>` |\n| `/<path>` | write |',
+    '| `/<path>` | `gmail`, write |\n| `/<path>` | write |'.replace(MODE_CELL, '$1`<mode>` |'),
+    '| `/<path>` | `gmail`, `<mode>` |\n| `/<path>` | write |',
   )
   const schema = ts.createSourceFile(
     'schema.ts',

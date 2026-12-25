@@ -72,7 +72,6 @@ GDRIVE_OPS = frozenset(
         "list_files",
         "list_children",
         "list_shared_drives",
-        "list_all_files",
         "get_file",
         "download_file",
         "download_file_stream",

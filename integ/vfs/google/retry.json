@@ -296,10 +296,10 @@
           }
         }
       ],
-      "command": "cat /sheets/owned/*__sheet000000000000000000000000000000000000001.gsheet.json | jq -c '{spreadsheetId, title: .properties.title}'",
+      "command": "cat /drive/Metrics.gsheet.json | jq -c '{spreadsheetId, title: .properties.title}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"spreadsheetId\":\"sheet000000000000000000000000000000000000001\",\"title\":\"Revenue\"}\n",
+        "stdout": "{\"spreadsheetId\":\"sheet000000000000000000000000000000000000001\",\"title\":\"Metrics\"}\n",
         "stderr": ""
       }
     }

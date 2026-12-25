@@ -81,7 +81,6 @@ export const InfraDiagram = () => {
     ["Google Docs", "/images/gdocs-logo.svg"],
     ["Google Sheets", "/images/gsheets-logo.svg"],
     ["Google Slides", "/images/gslides-logo.svg"],
-    ["Google Calendar", "/images/gcal-logo.svg"],
     ["Box", "/images/box-logo.svg"],
     ["Airtable", "/images/airtable-logo.svg"],
     ["Trello", "/images/trello-logo.svg"],

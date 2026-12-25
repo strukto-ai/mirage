@@ -53,7 +53,6 @@ class DriveFile(TypedDict, total=False):
     sha256Checksum: str
     headRevisionId: str
     trashed: bool
-    owners: list[dict[str, Any]]
     capabilities: dict[str, bool]
     parents: list[str]
 
@@ -90,12 +89,8 @@ FIELDS = (
     "nextPageToken,"
     "files(id,name,mimeType,driveId,size,quotaBytesUsed,"
     "createdTime,modifiedTime,md5Checksum,headRevisionId,"
-    "owners,capabilities/canEdit,parents)"
+    "capabilities/canEdit,parents)"
 )
-
-# A search across every corpus is answered best-effort, so Drive reports
-# whether it reached them all. The flag is only returned when asked for.
-ALL_DRIVES_FIELDS = "incompleteSearch," + FIELDS
 
 DRIVE_FIELDS = "nextPageToken,drives(id,name)"
 
@@ -277,91 +272,10 @@ async def list_shared_drives(
     return drives
 
 
-async def list_all_files(
-    token_manager: TokenManager,
-    mime_type: str | None = None,
-    trashed: bool = False,
-    page_size: int = 1000,
-    modified_after: str | None = None,
-    modified_before: str | None = None,
-    owned: bool | None = None,
-) -> tuple[list[DriveFile], bool]:
-    """List all files (no folder filter) via Drive API.
-
-    Searches every corpus the account can reach, so a document that lives
-    in a Shared Drive lists like one in My Drive. The alternative would be
-    a mount that silently omits them while ``gdrive`` shows them for the
-    same account.
-
-    Drive answers an all-corpora search best-effort and sets
-    ``incompleteSearch`` when it gave up on one, which is reported back
-    rather than hidden: a caller that caches the listing must not cache a
-    short one as if it were the whole directory.
-
-    Args:
-        token_manager (TokenManager): OAuth2 token manager.
-        mime_type (str | None): filter by MIME type.
-        trashed (bool): include trashed files.
-        page_size (int): results per page.
-        modified_after (str | None): RFC3339 timestamp; include only files
-            with modifiedTime >= this.
-        modified_before (str | None): RFC3339 timestamp; include only files
-            with modifiedTime < this.
-        owned (bool | None): filter on account ownership when specified.
-
-    Returns:
-        tuple[list[dict], bool]: file metadata dicts, and whether Drive
-        searched every corpus it was asked for.
-    """
-    parts = []
-    if mime_type:
-        parts.append(f"mimeType='{mime_type}'")
-    if not trashed:
-        parts.append("trashed=false")
-    if modified_after:
-        parts.append(f"modifiedTime >= '{modified_after}'")
-    if modified_before:
-        parts.append(f"modifiedTime < '{modified_before}'")
-    if owned is not None:
-        parts.append("'me' in owners" if owned else "not ('me' in owners)")
-    q = " and ".join(parts) if parts else None
-    files: list[DriveFile] = []
-    complete = True
-    page_token: str | None = None
-    while True:
-        params: dict[str, str | int] = {
-            "fields": ALL_DRIVES_FIELDS,
-            "pageSize": page_size,
-            "orderBy": "modifiedTime desc",
-            # No driveId: allDrives is the union of My Drive and every
-            # shared drive the account belongs to, so naming one would
-            # contradict it.
-            "corpora": "allDrives",
-            "includeItemsFromAllDrives": "true",
-            "supportsAllDrives": "true",
-        }
-        if q:
-            params["q"] = q
-        if page_token:
-            params["pageToken"] = page_token
-        url = f"{drive_base(token_manager)}/files"
-        data = cast(
-            ListResponse, await google_get(token_manager, url, params=params)
-        )
-        files.extend(data.get("files", []))
-        if data.get("incompleteSearch"):
-            complete = False
-        page_token = data.get("nextPageToken")
-        if not page_token:
-            break
-    return files, complete
-
-
 async def search_files(
     token_manager: TokenManager,
     text: str,
     parent_ids: list[str],
-    mime_type: str | None = None,
     page_size: int = 1000,
 ) -> tuple[list[str], bool]:
     """Ids of the files in ``parent_ids`` Drive full-text search names.
@@ -373,7 +287,6 @@ async def search_files(
         text (str): the text searched for.
         parent_ids (list[str]): the folders whose children are searched,
             or none for every folder.
-        mime_type (str | None): the one MIME type searched.
         page_size (int): results per page.
 
     Returns:
@@ -389,8 +302,6 @@ async def search_files(
             f"'{escape_query_value(p)}' in parents" for p in parent_ids
         )
         parts.append(f"({parents})")
-    if mime_type:
-        parts.append(f"mimeType='{mime_type}'")
     q = " and ".join(parts)
     ids: list[str] = []
     complete = True
@@ -522,7 +433,7 @@ def _revision_url(
 FOLDER_MIME = "application/vnd.google-apps.folder"
 ITEM_FIELDS = (
     "id,name,mimeType,driveId,size,quotaBytesUsed,"
-    "createdTime,modifiedTime,md5Checksum,headRevisionId,parents,owners,trashed"
+    "createdTime,modifiedTime,md5Checksum,headRevisionId,parents,trashed"
 )
 DEFAULT_UPLOAD_MIME = "application/octet-stream"
 
@@ -547,11 +458,11 @@ def _multipart_related(
 
 
 # What a change read names of each file: enough to place it on a Drive
-# or app mount and to tell a new file from an edited one.
+# mount and to tell a new file from an edited one.
 CHANGE_FIELDS = (
     "nextPageToken,newStartPageToken,changes(changeType,fileId,removed,"
     "file(id,name,mimeType,driveId,createdTime,modifiedTime,parents,"
-    "owners,trashed))"
+    "trashed))"
 )
 
 

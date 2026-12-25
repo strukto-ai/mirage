@@ -3148,7 +3148,7 @@ class MountEntry:
         filetype. That is what a read-modify-write needs: it hands
         whatever it read straight back to ``write``, which always stores,
         so reading a rendered form would store the rendering over the
-        file. A VFS with no ``read`` of its own (gdocs, gsheets, gslides)
+        file. A VFS with no ``read`` of its own
         stores the rendering, so its stored bytes are the renderer's.
         TypeScript spells the same override ``read(path, {raw: true})``.
         A ``read_tree`` of one level (``level=True``) is the mount's own

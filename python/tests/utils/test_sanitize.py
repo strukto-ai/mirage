@@ -106,7 +106,7 @@ def test_sanitize_label_honors_the_byte_ceiling_within_the_char_budget():
 
 
 def test_sanitize_label_byte_budget_is_the_callers_remaining_room():
-    # What the gdocs/gmail filenames pass: NAME_MAX minus the id, the
+    # What the Gmail filenames pass: NAME_MAX minus the id, the
     # separators and the suffix.
     result = sanitize_label(
         "会" * 200, fallback="X", max_len=100, max_bytes=60

@@ -59,15 +59,10 @@ const DELEGATIONS: { [K in keyof DriveApi]: Delegation & { args: Parameters<Driv
     sent: [['a', 'b'], 'd2', undefined, 3],
   },
   listSharedDrives: { args: [], wire: drive.listSharedDrives, sent: [] },
-  listAllFiles: {
-    args: [{ mimeType: 'm', modifiedAfter: 'lo', modifiedBefore: 'hi', owned: false }],
-    wire: drive.listAllFiles,
-    sent: [{ mimeType: 'm', modifiedAfter: 'lo', modifiedBefore: 'hi', owned: false }],
-  },
   searchFiles: {
-    args: ['needle', ['p1', 'p2'], 'm'],
+    args: ['needle', ['p1', 'p2']],
     wire: drive.searchFiles,
-    sent: ['needle', ['p1', 'p2'], 'm'],
+    sent: ['needle', ['p1', 'p2']],
   },
   getFile: { args: ['f2', 'md5Checksum'], wire: drive.getFile, sent: ['f2', 'md5Checksum'] },
   storageQuota: { args: [], wire: drive.storageQuota, sent: [] },
