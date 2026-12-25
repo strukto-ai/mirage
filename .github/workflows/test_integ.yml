@@ -2491,7 +2491,7 @@ jobs:
           sudo sysctl -w "vm.nr_hugepages=$HUGEPAGES"
           mkdir -p "$RUNNER_TEMP/e2b"
           cd "$RUNNER_TEMP/e2b"
-          curl -fsSL --remote-name-all \
+          curl -fsSL --retry 3 --fail-early --remote-name-all \
             "https://raw.githubusercontent.com/e2b-dev/runtime/$E2B_RUNTIME_COMMIT/embed/compose/{compose.yaml,.env}"
           nohup bash -c '
             docker compose up -d --wait --wait-timeout 900
@@ -2501,7 +2501,7 @@ jobs:
         run: |
           mkdir -p "$HOME/.microsandbox/bin" "$HOME/.microsandbox/lib" "$RUNNER_TEMP/msb"
           cd "$RUNNER_TEMP/msb"
-          curl -fsSL "https://github.com/superradcompany/microsandbox/releases/download/$MSB_VERSION/microsandbox-linux-x86_64.tar.gz" | tar -xz
+          curl -fsSL --retry 3 "https://github.com/superradcompany/microsandbox/releases/download/$MSB_VERSION/microsandbox-linux-x86_64.tar.gz" | tar -xz
           install -m 755 msb "$HOME/.microsandbox/bin/msb"
           install -m 644 libkrunfw.so.* "$HOME/.microsandbox/lib/"
           ln -sf "$(basename libkrunfw.so.*)" "$HOME/.microsandbox/lib/libkrunfw.so.5"
@@ -2511,7 +2511,7 @@ jobs:
 
       - name: Install kind
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/kind" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/kind" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
           mkdir -p "$HOME/.local/bin"
           install -m 755 "$RUNNER_TEMP/kind" "$HOME/.local/bin/kind"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
