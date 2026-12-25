@@ -97,7 +97,10 @@ export async function comparePair(
     compared = true
     return result
   } finally {
-    if (!compared) await kept.close()
-    stream.close()
+    try {
+      if (!compared) await kept.close()
+    } finally {
+      stream.close()
+    }
   }
 }

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::future::Future;
-use std::hash::BuildHasher;
+use std::hash::{BuildHasher, Hasher};
 use std::ops::Range;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -10,19 +10,23 @@ use std::task::{Context, Poll, Waker};
 use foldhash::fast::RandomState;
 
 use crate::commands::builtin::generic::cmp::indexed;
+use crate::task::pause;
 use crate::utils::regex::{Regex, STEPS, Step};
 use crate::utils::width::char_width;
-use crate::{PIECE, Stream, StreamError};
-use serde::Deserialize;
-use similar::{DiffOp, DiffTag, group_diff_ops, udiff::UnifiedHunkHeader};
+use crate::{PIECE, Stream, StreamError, release_capacity};
+use similar::{DiffOp, DiffTag, udiff::UnifiedHunkHeader};
 
+mod config;
+mod key;
 mod merged;
 mod search;
 mod typed;
 
+use config::Config;
+use key::{Keys, PART, blank};
 use merged::Part;
 use search::{Pace, Search};
-use typed::{Mode, WIDEST, patterns, typed_bytes};
+use typed::{Mode, patterns, typed_bytes};
 
 const BINARY_PROBE_BYTES: usize = 4096;
 /// The lines past which a comparison pins what each side holds once and
@@ -38,10 +42,6 @@ const LINE_TABLES: usize = 40;
 const MAX_HELD: usize = crate::constants::MAX_HELD;
 #[cfg(test)]
 const MAX_HELD: usize = 16 << 20;
-/// The longest run of blanks a line's key spells out under `-E`; a longer
-/// one is its length between two tabs, which no such key holds otherwise,
-/// so a tab stop however wide costs a key a few bytes.
-const BLANK_RUN: usize = 64;
 /// The bytes of a matched line a hunk header carries.
 const FUNCTION_BYTES: usize = 40;
 /// What `-p` looks for: a line that opens with a letter, `$` or `_`.
@@ -50,98 +50,6 @@ const C_FUNCTION: &[u8] = b"^[[:alpha:]$_]";
 /// stops once it holds a `PIECE`, so what it hands the host stays within
 /// 64 KiB.
 const WINDOW: usize = (64 << 10) - PIECE;
-
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct Config {
-    mode: Mode,
-    #[serde(deserialize_with = "crate::saturating_usize")]
-    context: usize,
-    /// The options diff checks as it reads them, `[name, value]` each in
-    /// the order typed, a value one character per byte and a bare option's
-    /// null. When given they settle `mode`, `context`, `tab_size` and the
-    /// formats, which `metadata` then reports.
-    typed: Option<Vec<(String, Option<String>)>>,
-    ignore_case: bool,
-    ignore_all_space: bool,
-    ignore_space_change: bool,
-    ignore_tab_expansion: bool,
-    ignore_trailing_space: bool,
-    strip_trailing_cr: bool,
-    ignore_blank_lines: bool,
-    /// `-I` patterns, one character per byte.
-    ignore_lines: Vec<String>,
-    /// `-F` patterns, one character per byte; `-p` is `show_c_function`.
-    function_lines: Vec<String>,
-    show_c_function: bool,
-    expand_tabs: bool,
-    initial_tab: bool,
-    /// `-W` values as typed.
-    widths: Vec<String>,
-    suppress_common: bool,
-    left_column: bool,
-    text: bool,
-    brief: bool,
-    /// `-d`: search every line against every other, however many there
-    /// are, where a large comparison otherwise pins the lines each side
-    /// holds once.
-    minimal: bool,
-    utf8: bool,
-    old_label: String,
-    new_label: String,
-    old_header: String,
-    new_header: String,
-    /// The columns between tab stops.
-    #[serde(deserialize_with = "crate::saturating_usize")]
-    tab_size: usize,
-    /// A merged output's old, new and unchanged line formats, one character
-    /// per byte.
-    line_formats: [String; 3],
-    /// Its old, new, unchanged and changed group formats.
-    group_formats: [String; 4],
-}
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            mode: Mode::Normal,
-            context: 3,
-            typed: None,
-            ignore_case: false,
-            ignore_all_space: false,
-            ignore_space_change: false,
-            ignore_tab_expansion: false,
-            ignore_trailing_space: false,
-            strip_trailing_cr: false,
-            ignore_blank_lines: false,
-            ignore_lines: Vec::new(),
-            function_lines: Vec::new(),
-            show_c_function: false,
-            expand_tabs: false,
-            initial_tab: false,
-            widths: Vec::new(),
-            suppress_common: false,
-            left_column: false,
-            text: false,
-            brief: false,
-            minimal: false,
-            utf8: false,
-            old_label: "a".into(),
-            new_label: "b".into(),
-            old_header: String::new(),
-            new_header: String::new(),
-            tab_size: 8,
-            line_formats: ["%l\n", "%l\n", "%l\n"].map(String::from),
-            group_formats: ["%<", "%>", "%=", "%<%>"].map(String::from),
-        }
-    }
-}
-
-impl Config {
-    /// The tab stop output is laid out to, none past `WIDEST`.
-    fn tab_stop(&self) -> usize {
-        self.tab_size.min(WIDEST)
-    }
-}
 
 /// A stream's metadata: the outcome and the context, and once the config's
 /// `typed` options were read (`checked`) what they settled: `mode`,
@@ -197,11 +105,7 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     // of them takes the full diff and prints nothing.
     let whole = config.ignore_blank_lines || !ignore.is_empty() || config.strip_trailing_cr;
     if config.brief && !whole {
-        let ignores = config.ignore_case
-            || config.ignore_all_space
-            || config.ignore_space_change
-            || config.ignore_tab_expansion
-            || config.ignore_trailing_space;
+        let lines = if config.rewrites() { None } else { Some(false) };
         return Ok(Box::new(Brief {
             config,
             checked,
@@ -209,7 +113,10 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             at: [0; 2],
             searched: [0; 2],
             ended: [false; 2],
-            lines: if ignores { None } else { Some(false) },
+            lines,
+            keys: Default::default(),
+            keyed: 0,
+            paused: false,
             differ: None,
         }));
     }
@@ -225,14 +132,13 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         searching: None,
         pattern: 0,
         paused: false,
-        held: 0,
+        held: Held::default(),
         comparing: None,
-        marking: None,
         inputs: [Vec::new(), Vec::new()],
         ended: [false; 2],
         pieces: VecDeque::new(),
-        records: [Vec::new(), Vec::new()],
-        groups: VecDeque::new(),
+        records: [vec![0], vec![0]],
+        hunks: VecDeque::new(),
         ops: VecDeque::new(),
         stderr: Vec::new(),
         status: 0,
@@ -293,15 +199,39 @@ impl Formats {
     }
 }
 
+/// The bytes a comparison holds: its inputs, their lines' keys and the
+/// tables over them.
+#[derive(Default)]
+struct Held(usize);
+
+impl Held {
+    /// Hold `bytes` more, or fail as diff does once memory runs out.
+    fn add(&mut self, bytes: usize) -> Result<(), StreamError> {
+        self.0 = self.0.saturating_add(bytes);
+        if self.0 > MAX_HELD {
+            return Err(StreamError::refusal(b"memory exhausted", 2));
+        }
+        Ok(())
+    }
+}
+
+/// Changes and the equal lines between them, in the order they are printed;
+/// a change comes with whether `-B` or `-I` set it aside.
+type Ops = VecDeque<(DiffOp, bool)>;
+
 /// What comparing two inputs found: the inputs again, where each of their
-/// lines ends, and the changes, None for a pair that is not text.
+/// lines ends, and what is left to print, by hunk in the formats that print
+/// hunks.
 struct Compared {
     inputs: [Vec<u8>; 2],
     records: [Vec<usize>; 2],
-    ops: Option<Vec<DiffOp>>,
+    binary: bool,
+    equal: bool,
+    ops: Ops,
+    hunks: VecDeque<Ops>,
 }
 
-type Comparing = Pin<Box<dyn Future<Output = Compared> + Send + Sync>>;
+type Comparing = Pin<Box<dyn Future<Output = Result<Compared, StreamError>> + Send + Sync>>;
 
 struct Diff {
     config: Arc<Config>,
@@ -319,24 +249,23 @@ struct Diff {
     pattern: usize,
     /// Whether the last hunk has to wait for a search to resume.
     paused: bool,
-    /// What the inputs and their tables come to, in bytes.
-    held: usize,
+    held: Held,
     /// The comparison of the whole inputs, while it runs.
     comparing: Option<Comparing>,
-    /// The pass over the changes `-B` and `-I` set aside, while it runs.
-    marking: Option<Marking>,
     inputs: [Vec<u8>; 2],
     ended: [bool; 2],
     pieces: VecDeque<Piece>,
+    /// Where each line of the inputs ends, 0 first.
     records: [Vec<usize>; 2],
-    groups: VecDeque<Vec<DiffOp>>,
-    ops: VecDeque<(DiffOp, bool)>,
+    hunks: VecDeque<Ops>,
+    ops: Ops,
     stderr: Vec<u8>,
     status: i32,
     equal: bool,
 }
 
-/// One input's lines by the offsets `records` keeps.
+/// Lines by where each of them ends, 0 first.
+#[derive(Clone, Copy)]
 struct Lines<'a> {
     bytes: &'a [u8],
     ends: &'a [usize],
@@ -349,16 +278,50 @@ impl<'a> Lines<'a> {
     fn line(&self, at: usize) -> &'a [u8] {
         &self.bytes[self.ends[at]..self.ends[at + 1]]
     }
-    /// Each line as the options compare it.
-    async fn keys(&self, config: &Config, pace: &mut Pace) -> Vec<Cow<'a, [u8]>> {
-        let mut keys = Vec::with_capacity(self.len());
+    /// The lines as the options compare them, and where each ends.
+    async fn keys(
+        &self,
+        config: &Config,
+        held: &mut Held,
+        pace: &mut Pace,
+    ) -> Result<(Vec<u8>, Vec<usize>), StreamError> {
+        let mut room = self.bytes.len();
+        held.add(room + size_of_val(self.ends))?;
+        let mut keys = Keys::default();
+        keys.bytes.reserve_exact(room);
+        let mut ends = Vec::with_capacity(self.ends.len());
+        ends.push(0);
         for at in 0..self.len() {
             let line = self.line(at);
-            keys.push(key(line, config));
-            pace.spend(1 + line.len()).await;
+            loop {
+                let whole = keys.read(line, config);
+                if keys.bytes.len() > room {
+                    held.add(keys.bytes.len() - room)?;
+                    room = keys.bytes.len();
+                }
+                pace.spend(1 + line.len().min(PART)).await;
+                if whole {
+                    break;
+                }
+            }
+            ends.push(keys.bytes.len());
         }
-        keys
+        Ok((keys.bytes, ends))
     }
+}
+
+/// Whether two texts are the same.
+async fn same(a: &[u8], b: &[u8], pace: &mut Pace) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for (a, b) in a.chunks(PART).zip(b.chunks(PART)) {
+        if a != b {
+            return false;
+        }
+        pace.spend(1 + a.len() / LINE_BYTES).await;
+    }
+    true
 }
 
 /// Both inputs' lines as numbers, equal lines the same one, the old side's
@@ -382,17 +345,13 @@ impl Numbered {
 /// Numbers the lines through one table of four bytes a slot: each slot names
 /// the first line holding a text, so a text is kept once and only as an
 /// offset.
-async fn numbered<'a>(
-    old: (usize, impl Fn(usize) -> &'a [u8]),
-    new: (usize, impl Fn(usize) -> &'a [u8]),
-    pace: &mut Pace,
-) -> Numbered {
-    let (old_len, total) = (old.0, old.0 + new.0);
+async fn numbered(old: Lines<'_>, new: Lines<'_>, pace: &mut Pace) -> Numbered {
+    let (old_len, total) = (old.len(), old.len() + new.len());
     let text = |at: usize| {
         if at < old_len {
-            (old.1)(at)
+            old.line(at)
         } else {
-            (new.1)(at - old_len)
+            new.line(at - old_len)
         }
     };
     let slots = (total + total / 3 + 1).next_power_of_two();
@@ -402,24 +361,28 @@ async fn numbered<'a>(
     let state = RandomState::default();
     for at in 0..total {
         let line = text(at);
-        let mut slot = state.hash_one(line) as usize & (slots - 1);
+        let mut hasher = state.build_hasher();
+        for part in line.chunks(PART) {
+            hasher.write(part);
+            pace.spend(part.len() / LINE_BYTES).await;
+        }
+        let mut slot = hasher.finish() as usize & (slots - 1);
         let number = loop {
-            match table[slot] {
-                0 => {
-                    table[slot] = at as u32 + 1;
-                    held.push([0, 0]);
-                    break held.len() - 1;
-                }
-                first if text(first as usize - 1) == line => {
-                    break numbers[first as usize - 1] as usize;
-                }
-                _ => slot = (slot + 1) & (slots - 1),
+            let first = table[slot] as usize;
+            if first == 0 {
+                table[slot] = at as u32 + 1;
+                held.push([0, 0]);
+                break held.len() - 1;
             }
+            if same(text(first - 1), line, pace).await {
+                break numbers[first - 1] as usize;
+            }
+            slot = (slot + 1) & (slots - 1);
         };
         numbers[at] = number as u32;
         let count = &mut held[number][usize::from(at >= old_len)];
         *count = (*count + 1).min(2);
-        pace.spend(1 + line.len() / LINE_BYTES).await;
+        pace.spend(1).await;
     }
     held.shrink_to_fit();
     Numbered {
@@ -566,124 +529,175 @@ async fn anchored_ops(numbered: &Numbered, search: &mut Search, pace: &mut Pace)
     ops
 }
 
-/// An input without the carriage return that ends a line or the input.
-async fn without_returns(input: &[u8], pace: &mut Pace) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
-    let mut from = 0;
-    for at in memchr::memchr_iter(b'\r', input) {
-        if input.get(at + 1).is_none_or(|next| *next == b'\n') {
-            out.extend_from_slice(&input[from..at]);
-            pace.spend(1 + (at - from) / LINE_BYTES).await;
-            from = at + 1;
-        }
-    }
-    out.extend_from_slice(&input[from..]);
-    out
-}
-
-/// Where each line of an input ends, 0 first.
-async fn line_ends(input: &[u8], pace: &mut Pace) -> Vec<usize> {
-    let mut ends = Vec::with_capacity(memchr::memchr_iter(b'\n', input).count() + 2);
-    ends.push(0);
-    for at in memchr::memchr_iter(b'\n', input) {
-        ends.push(at + 1);
-        pace.spend(1).await;
-    }
-    if ends.last() != Some(&input.len()) {
-        ends.push(input.len());
-    }
-    ends
-}
-
 /// The changes between two inputs, each line as the options compare it.
 async fn changes(
     config: &Config,
-    inputs: &[Vec<u8>; 2],
-    records: &[Vec<usize>; 2],
+    [old, new]: [Lines<'_>; 2],
+    held: &mut Held,
     pace: &mut Pace,
-) -> Vec<DiffOp> {
-    let [old, new] = [0, 1].map(|input| Lines {
-        bytes: &inputs[input],
-        ends: &records[input],
-    });
+) -> Result<Vec<DiffOp>, StreamError> {
     let lines = old.len() + new.len();
-    let normalize = config.ignore_case
-        || config.ignore_all_space
-        || config.ignore_space_change
-        || config.ignore_tab_expansion
-        || config.ignore_trailing_space
-        || config.mode == Mode::Ed;
-    let numbers = if normalize {
-        let old_keys = old.keys(config, pace).await;
-        let new_keys = new.keys(config, pace).await;
-        numbered(
-            (old_keys.len(), |at| old_keys[at].as_ref()),
-            (new_keys.len(), |at| new_keys[at].as_ref()),
-            pace,
-        )
-        .await
+    let numbers = if config.rewrites() || config.mode == Mode::Ed {
+        let old = old.keys(config, held, pace).await?;
+        let new = new.keys(config, held, pace).await?;
+        let [old, new] = [&old, &new].map(|(bytes, ends)| Lines { bytes, ends });
+        numbered(old, new, pace).await
     } else {
-        numbered(
-            (old.len(), |at| old.line(at)),
-            (new.len(), |at| new.line(at)),
-            pace,
-        )
-        .await
+        numbered(old, new, pace).await
     };
     let mut search = Search::new(numbers.held.len());
     if !config.minimal && lines >= ANCHORED_LINES {
-        return anchored_ops(&numbers, &mut search, pace).await;
+        return Ok(anchored_ops(&numbers, &mut search, pace).await);
     }
     let (old, new) = numbers.sides();
-    search
+    Ok(search
         .changes(old, 0..old.len(), new, 0..new.len(), pace)
-        .await
+        .await)
+}
+
+/// Whether `-B` or `-I` set a line aside: blank as the options compare it,
+/// or matched by a pattern.
+async fn set_aside(config: &Config, ignore: &mut [Regex], line: &[u8], budget: &mut u64) -> bool {
+    let text = line.strip_suffix(b"\n").unwrap_or(line);
+    if config.ignore_blank_lines && blank(text, config) {
+        return true;
+    }
+    for regex in ignore {
+        loop {
+            match regex.matches(text, 0, text.len(), budget) {
+                Step::Done(true) => return true,
+                Step::Done(false) => break,
+                Step::Paused => pause().await,
+            }
+            *budget = STEPS;
+        }
+    }
+    false
+}
+
+/// Changes as hunks: those no further apart than twice the context, with the
+/// equal lines around them. A hunk whose changes were all set aside is none.
+#[derive(Default)]
+struct Hunks {
+    context: usize,
+    open: Ops,
+    wanted: bool,
+    done: VecDeque<Ops>,
+}
+
+impl Hunks {
+    fn add(&mut self, op: DiffOp, ignorable: bool, last: bool) {
+        let DiffOp::Equal {
+            old_index,
+            new_index,
+            len,
+        } = op
+        else {
+            self.open.push_back((op, ignorable));
+            self.wanted |= !ignorable;
+            return;
+        };
+        let part = |from: usize, len: usize| {
+            let (old_index, new_index) = (old_index + from, new_index + from);
+            (
+                DiffOp::Equal {
+                    old_index,
+                    new_index,
+                    len,
+                },
+                false,
+            )
+        };
+        let context = len.min(self.context);
+        if self.open.is_empty() {
+            self.open.push_back(part(len - context, context));
+        } else if last {
+            self.open.push_back(part(0, context));
+        } else if len > self.context * 2 {
+            self.open.push_back(part(0, context));
+            self.close();
+            self.open.push_back(part(len - context, context));
+        } else {
+            self.open.push_back((op, false));
+        }
+    }
+
+    fn close(&mut self) {
+        let hunk = std::mem::take(&mut self.open);
+        if std::mem::take(&mut self.wanted) {
+            self.done.push_back(hunk);
+        }
+    }
 }
 
 /// Compare two whole inputs, handing the host its turn between slices of
 /// the work.
-async fn compare(config: Arc<Config>, mut inputs: [Vec<u8>; 2]) -> Compared {
+async fn compare(
+    config: Arc<Config>,
+    mut ignore: Vec<Regex>,
+    inputs: [Vec<u8>; 2],
+    records: [Vec<usize>; 2],
+    mut held: Held,
+) -> Result<Compared, StreamError> {
     let mut pace = Pace::default();
-    if config.strip_trailing_cr {
-        for input in &mut inputs {
-            *input = without_returns(input, &mut pace).await;
-        }
-    }
     let binary = !config.text
         && inputs
             .iter()
             .any(|bytes| bytes[..bytes.len().min(BINARY_PROBE_BYTES)].contains(&0));
-    if binary {
-        return Compared {
-            inputs,
-            records: Default::default(),
-            ops: None,
-        };
-    }
-    let records = [
-        line_ends(&inputs[0], &mut pace).await,
-        line_ends(&inputs[1], &mut pace).await,
-    ];
-    let ops = changes(&config, &inputs, &records, &mut pace).await;
-    Compared {
+    let mut found = Compared {
         inputs,
         records,
-        ops: Some(ops),
+        binary,
+        equal: true,
+        ops: VecDeque::new(),
+        hunks: VecDeque::new(),
+    };
+    if binary {
+        found.equal = same(&found.inputs[0], &found.inputs[1], &mut pace).await;
+        return Ok(found);
     }
-}
-
-/// The refusal of a comparison that would hold too much.
-fn out_of_memory() -> StreamError {
-    StreamError::refusal(b"memory exhausted", 2)
-}
-
-/// How far `-B` and `-I` have read through a comparison's changes.
-struct Marking {
-    ops: Vec<DiffOp>,
-    marked: Vec<(DiffOp, bool)>,
-    at: usize,
-    line: usize,
-    pattern: usize,
+    let lines = [0, 1].map(|input| Lines {
+        bytes: &found.inputs[input],
+        ends: &found.records[input],
+    });
+    let ops = changes(&config, lines, &mut held, &mut pace).await?;
+    let most = lines[0].len().max(lines[1].len());
+    let mut hunks = Hunks {
+        context: config.context.min(most),
+        ..Hunks::default()
+    };
+    let mut budget = STEPS;
+    let count = ops.len();
+    for (at, op) in ops.into_iter().enumerate() {
+        pace.spend(1).await;
+        let change = op.tag() != DiffTag::Equal;
+        let mut ignorable = change && (config.ignore_blank_lines || !ignore.is_empty());
+        if ignorable {
+            let old = op.old_range().map(|line| lines[0].line(line));
+            for line in old.chain(op.new_range().map(|line| lines[1].line(line))) {
+                ignorable = set_aside(&config, &mut ignore, line, &mut budget).await;
+                if !ignorable {
+                    break;
+                }
+                pace.spend(1).await;
+            }
+        }
+        let wanted = change && !ignorable;
+        found.equal &= !wanted;
+        if config.brief && wanted {
+            break;
+        }
+        match config.mode {
+            Mode::Unified | Mode::Context => hunks.add(op, ignorable, at + 1 == count),
+            Mode::Sides | Mode::Merged => found.ops.push_back((op, ignorable)),
+            Mode::Ed if wanted => found.ops.push_front((op, false)),
+            Mode::Normal | Mode::Rcs if wanted => found.ops.push_back((op, false)),
+            _ => {}
+        }
+    }
+    hunks.close();
+    found.hunks = hunks.done;
+    Ok(found)
 }
 
 /// How a printed line that lacks its newline ends: with the marker after a
@@ -700,6 +714,20 @@ enum Piece {
     Range {
         input: usize,
         bytes: Range<usize>,
+    },
+    /// A line's text as `-t` writes it after `prefix`, a part per step,
+    /// `column` where the last one stopped.
+    Expand {
+        input: usize,
+        bytes: Range<usize>,
+        column: usize,
+        prefix: &'static [u8],
+    },
+    /// One side of a context hunk, the lines of one operation per step.
+    Side {
+        hunk: Arc<Ops>,
+        at: usize,
+        input: usize,
     },
     Rows {
         input: usize,
@@ -735,6 +763,12 @@ impl From<Part> for Piece {
             Part::Text(text) => Piece::Text(text.into(), 0),
             Part::Fill { byte, count } => Piece::Fill { byte, count },
             Part::Range { input, bytes } => Piece::Range { input, bytes },
+            Part::Expand { input, bytes } => Piece::Expand {
+                input,
+                bytes,
+                column: 0,
+                prefix: b"",
+            },
             Part::Lines {
                 input,
                 lines,
@@ -748,153 +782,6 @@ impl From<Part> for Piece {
     }
 }
 
-fn is_white(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\r' | 0x0b | 0x0c)
-}
-
-/// Whether `-b` or `-w` would write this line's blanks differently.
-fn rewrites_blanks(line: &[u8], config: &Config) -> bool {
-    if config.ignore_all_space {
-        return line.iter().any(|b| is_white(*b));
-    }
-    config.ignore_space_change
-        && (line.last().is_some_and(|b| is_white(*b))
-            || line.iter().any(|b| is_white(*b) && *b != b' ')
-            || line
-                .windows(2)
-                .any(|pair| pair[0] == b' ' && pair[1] == b' '))
-}
-
-fn key<'a>(whole: &'a [u8], config: &Config) -> Cow<'a, [u8]> {
-    if !config.ignore_case
-        && !config.ignore_all_space
-        && !config.ignore_space_change
-        && !config.ignore_tab_expansion
-        && !config.ignore_trailing_space
-    {
-        return Cow::Borrowed(if config.mode == Mode::Ed {
-            whole.strip_suffix(b"\n").unwrap_or(whole)
-        } else {
-            whole
-        });
-    }
-    let newline = whole.ends_with(b"\n");
-    let stripped: &'a [u8] = whole.strip_suffix(b"\n").unwrap_or(whole);
-    let trailing =
-        config.ignore_all_space || config.ignore_space_change || config.ignore_trailing_space;
-    let plain = !(config.ignore_case
-        && stripped
-            .iter()
-            .any(|b| b.is_ascii_uppercase() || !b.is_ascii()))
-        && !(config.ignore_tab_expansion
-            && !config.ignore_all_space
-            && !config.ignore_space_change
-            && (stripped.contains(&b'\t')
-                || memchr::memmem::find(stripped, &[b' '; BLANK_RUN + 1]).is_some()))
-        && !rewrites_blanks(stripped, config);
-    if plain {
-        if newline && !trailing && config.mode != Mode::Ed {
-            return Cow::Borrowed(whole);
-        }
-        let kept = if config.ignore_trailing_space {
-            stripped
-                .iter()
-                .rposition(|b| !is_white(*b))
-                .map_or(0, |i| i + 1)
-        } else {
-            stripped.len()
-        };
-        return Cow::Borrowed(&stripped[..kept]);
-    }
-    let mut line = stripped;
-    let lowercase;
-    if config.ignore_case {
-        lowercase = {
-            let mut bytes = Vec::with_capacity(line.len());
-            for chunk in line.utf8_chunks() {
-                bytes.extend_from_slice(chunk.valid().to_lowercase().as_bytes());
-                bytes.extend_from_slice(chunk.invalid());
-            }
-            bytes
-        };
-        line = &lowercase;
-    }
-    let expanded;
-    if config.ignore_tab_expansion && !config.ignore_all_space && !config.ignore_space_change {
-        if config.ignore_trailing_space {
-            let kept = line
-                .iter()
-                .rposition(|b| !is_white(*b))
-                .map_or(0, |i| i + 1);
-            line = &line[..kept];
-        }
-        expanded = {
-            let mut bytes = Vec::with_capacity(line.len());
-            let tab = config.tab_size as u128;
-            let (mut column, mut run) = (0u128, 0u128);
-            for &byte in line {
-                match byte {
-                    b'\t' => {
-                        let blanks = tab - column % tab;
-                        run += blanks;
-                        column += blanks;
-                    }
-                    b' ' => {
-                        run += 1;
-                        column += 1;
-                    }
-                    _ => {
-                        blank_run(&mut bytes, std::mem::take(&mut run));
-                        bytes.push(byte);
-                        column += 1;
-                    }
-                }
-            }
-            blank_run(&mut bytes, run);
-            bytes
-        };
-        line = &expanded;
-    }
-    let mut out = Vec::new();
-    let mut spaces = false;
-    for &byte in line {
-        if is_white(byte) {
-            if config.ignore_all_space {
-                continue;
-            }
-            if config.ignore_space_change {
-                spaces = true;
-                continue;
-            }
-        }
-        if spaces {
-            out.push(b' ');
-            spaces = false;
-        }
-        out.push(byte);
-    }
-    if config.ignore_trailing_space {
-        let kept = out.iter().rposition(|b| !is_white(*b)).map_or(0, |i| i + 1);
-        out.truncate(kept);
-    }
-    if newline && !trailing && config.mode != Mode::Ed {
-        out.push(b'\n');
-    }
-    Cow::Owned(out)
-}
-
-/// A run of blanks in a key that spaces its tabs out: the blanks
-/// themselves, or past `BLANK_RUN` their count between two tabs.
-fn blank_run(key: &mut Vec<u8>, run: u128) {
-    if run <= BLANK_RUN as u128 {
-        key.resize(key.len() + run as usize, b' ');
-    } else {
-        key.push(b'\t');
-        key.extend_from_slice(run.to_string().as_bytes());
-        key.push(b'\t');
-    }
-}
-
 fn address(range: std::ops::Range<usize>) -> String {
     if range.is_empty() {
         range.start.to_string()
@@ -905,14 +792,21 @@ fn address(range: std::ops::Range<usize>) -> String {
     }
 }
 
-/// A line's text as `-t` writes it, added to `row`: each tab spaced out
-/// to the next stop, one every `tab` columns, its blanks a fill where they
-/// are many. Only a printable ASCII byte moves the column, any other byte
+/// Part of a line's text as `-t` writes it, added to `row`; the column it
+/// ends at, `column` being where it starts. Each tab is spaced out to the
+/// next stop, one every `tab` columns, its blanks a fill where they are
+/// many. Only a printable ASCII byte moves the column, any other byte
 /// staying put in every locale; a backspace steps back, or goes unwritten
 /// at the start; a carriage return starts over, the line's `prefix` again
-/// when more of the line follows.
-fn expand(row: &mut merged::Row, text: &[u8], prefix: &[u8], tab: usize) {
-    let mut column = 0;
+/// when more of the line follows, as it does the part when `more` is set.
+fn expand(
+    row: &mut merged::Row,
+    text: &[u8],
+    more: bool,
+    prefix: &[u8],
+    tab: usize,
+    mut column: usize,
+) -> usize {
     for (at, &byte) in text.iter().enumerate() {
         match byte {
             b'\t' => {
@@ -923,7 +817,7 @@ fn expand(row: &mut merged::Row, text: &[u8], prefix: &[u8], tab: usize) {
             b'\r' => {
                 row.text(&[byte]);
                 column = 0;
-                if at + 1 < text.len() {
+                if more || at + 1 < text.len() {
                     row.text(prefix);
                 }
             }
@@ -939,6 +833,16 @@ fn expand(row: &mut merged::Row, text: &[u8], prefix: &[u8], tab: usize) {
             }
         }
     }
+    column
+}
+
+/// The lines of one input an operation covers.
+fn side_lines(op: &DiffOp, input: usize) -> Range<usize> {
+    if input == 0 {
+        op.old_range()
+    } else {
+        op.new_range()
+    }
 }
 
 /// Line `index` of `input`, its newline kept.
@@ -949,34 +853,6 @@ fn record<'a>(
     index: usize,
 ) -> &'a [u8] {
     &inputs[input][records[input][index]..records[input][index + 1]]
-}
-
-/// Whether `-B` or `-I` set a line aside: blank once compared, or matched
-/// by a pattern from `pattern` on, which holds its place when the search
-/// runs out of steps.
-fn ignorable_line(
-    config: &Config,
-    ignore: &mut [Regex],
-    line: &[u8],
-    pattern: &mut usize,
-    budget: &mut u64,
-) -> Step<bool> {
-    let text = line.strip_suffix(b"\n").unwrap_or(line);
-    if config.ignore_blank_lines && key(text, config).is_empty() {
-        return Step::Done(true);
-    }
-    while let Some(regex) = ignore.get_mut(*pattern) {
-        match regex.matches(text, 0, text.len(), budget) {
-            Step::Paused => return Step::Paused,
-            Step::Done(true) => {
-                *pattern = 0;
-                return Step::Done(true);
-            }
-            Step::Done(false) => *pattern += 1,
-        }
-    }
-    *pattern = 0;
-    Step::Done(false)
 }
 
 impl Diff {
@@ -1038,15 +914,16 @@ impl Diff {
         Step::Done(Some(text[..kept].to_vec()))
     }
 
-    /// Go on from what the comparison found: a pair that is not text is
-    /// named, the changes of any other are marked or settled.
+    /// Go on from what the comparison found: the status, and what is left to
+    /// print.
     fn compared(&mut self, found: Compared) {
         self.inputs = found.inputs;
         self.records = found.records;
-        let Some(ops) = found.ops else {
-            self.equal = self.inputs[0] == self.inputs[1];
-            self.status = if self.equal { 0 } else { 1 };
-            if !self.equal && !self.config.brief {
+        self.equal = found.equal;
+        self.status = if self.equal { 0 } else { 1 };
+        let (mode, brief) = (self.config.mode, self.config.brief);
+        if found.binary {
+            if !self.equal && !brief {
                 self.text(
                     format!(
                         "Binary files {} and {} differ\n",
@@ -1057,68 +934,8 @@ impl Diff {
             }
             self.release_inputs();
             return;
-        };
-        if self.config.ignore_blank_lines || !self.config.ignore_lines.is_empty() {
-            self.marking = Some(Marking {
-                marked: Vec::with_capacity(ops.len()),
-                ops,
-                at: 0,
-                line: 0,
-                pattern: 0,
-            });
-        } else {
-            self.settle(ops.into_iter().map(|op| (op, false)).collect());
         }
-    }
-
-    /// Mark what `-B` and `-I` set aside, a bounded slice of pattern work
-    /// at a time, and settle the comparison once every change is read.
-    fn mark(&mut self) {
-        let Some(mut marking) = self.marking.take() else {
-            return;
-        };
-        let Diff {
-            config,
-            ignore,
-            inputs,
-            records,
-            ..
-        } = self;
-        let mut budget = STEPS;
-        while let Some(op) = marking.ops.get(marking.at).copied() {
-            let (old, new) = (op.old_range(), op.new_range());
-            let mut set_aside = op.tag() != DiffTag::Equal;
-            while set_aside && marking.line < old.len() + new.len() {
-                let (input, index) = if marking.line < old.len() {
-                    (0, old.start + marking.line)
-                } else {
-                    (1, new.start + marking.line - old.len())
-                };
-                let line = record(inputs, records, input, index);
-                match ignorable_line(config, ignore, line, &mut marking.pattern, &mut budget) {
-                    Step::Paused => {
-                        self.marking = Some(marking);
-                        return;
-                    }
-                    Step::Done(true) => marking.line += 1,
-                    Step::Done(false) => set_aside = false,
-                }
-            }
-            marking.marked.push((op, set_aside));
-            marking.at += 1;
-            marking.line = 0;
-        }
-        self.settle(marking.marked);
-    }
-
-    /// What follows once every change is marked: the status, and the
-    /// hunks left to print.
-    fn settle(&mut self, marked: Vec<(DiffOp, bool)>) {
-        self.equal = marked
-            .iter()
-            .all(|(op, ignorable)| op.tag() == DiffTag::Equal || *ignorable);
-        self.status = if self.equal { 0 } else { 1 };
-        if self.config.mode == Mode::Ed && !self.config.brief {
+        if mode == Mode::Ed && !brief {
             for (bytes, label) in [
                 (&self.inputs[0], &self.config.old_label),
                 (&self.inputs[1], &self.config.new_label),
@@ -1131,83 +948,37 @@ impl Diff {
                 }
             }
         }
-        let whole = matches!(self.config.mode, Mode::Sides | Mode::Merged);
-        if self.config.brief || (self.equal && !whole) {
+        let whole = matches!(mode, Mode::Sides | Mode::Merged);
+        if brief || (self.equal && !whole) {
             self.release_inputs();
             return;
         }
-        match self.config.mode {
-            Mode::Unified | Mode::Context => {
-                let lines = self.records[0].len().max(self.records[1].len()) - 1;
-                let context = self.config.context.min(lines).min(usize::MAX / 2);
-                let ignorable: std::collections::HashSet<(usize, usize)> = marked
-                    .iter()
-                    .filter(|(_, ignorable)| *ignorable)
-                    .map(|(op, _)| (op.old_range().start, op.new_range().start))
-                    .collect();
-                let ops: Vec<DiffOp> = marked.into_iter().map(|(op, _)| op).collect();
-                self.groups = group_diff_ops(ops, context)
-                    .into_iter()
-                    .filter(|group| {
-                        group.iter().any(|op| {
-                            op.tag() != DiffTag::Equal
-                                && !ignorable
-                                    .contains(&(op.old_range().start, op.new_range().start))
-                        })
-                    })
-                    .collect();
-                if !self.groups.is_empty() {
-                    let (old_mark, new_mark): (&[u8], &[u8]) = if self.config.mode == Mode::Unified
-                    {
-                        (b"--- ", b"+++ ")
-                    } else {
-                        (b"*** ", b"--- ")
-                    };
-                    let named = |header: &String, label: &String| {
-                        if header.is_empty() { label } else { header }.clone()
-                    };
-                    let lines = [
-                        [
-                            old_mark,
-                            named(&self.config.old_header, &self.config.old_label).as_bytes(),
-                        ]
-                        .concat(),
-                        [
-                            new_mark,
-                            named(&self.config.new_header, &self.config.new_label).as_bytes(),
-                        ]
-                        .concat(),
-                    ];
-                    for line in lines {
-                        self.text([line, b"\n".to_vec()].concat());
-                    }
-                }
+        self.ops = found.ops;
+        self.hunks = found.hunks;
+        if matches!(mode, Mode::Unified | Mode::Context) {
+            let marks: [&[u8]; 2] = if mode == Mode::Unified {
+                [b"--- ", b"+++ "]
+            } else {
+                [b"*** ", b"--- "]
+            };
+            let config = self.config.clone();
+            for (mark, header, label) in [
+                (marks[0], &config.old_header, &config.old_label),
+                (marks[1], &config.new_header, &config.new_label),
+            ] {
+                let named = if header.is_empty() { label } else { header };
+                self.text([mark, named.as_bytes(), b"\n"].concat());
             }
-            Mode::Normal | Mode::Rcs => {
-                self.ops = marked
-                    .into_iter()
-                    .filter(|(op, ignorable)| op.tag() != DiffTag::Equal && !ignorable)
-                    .collect()
-            }
-            Mode::Ed => {
-                self.ops = marked
-                    .into_iter()
-                    .rev()
-                    .filter(|(op, ignorable)| op.tag() != DiffTag::Equal && !ignorable)
-                    .collect()
-            }
-            Mode::Sides => {
-                self.layout = Layout::with_tab(
-                    self.layout.width,
-                    if self.config.expand_tabs {
-                        1
-                    } else {
-                        self.config.tab_stop()
-                    },
-                );
-                self.ops = marked.into();
-            }
-            Mode::Merged => self.ops = marked.into(),
+        }
+        if mode == Mode::Sides {
+            self.layout = Layout::with_tab(
+                self.layout.width,
+                if self.config.expand_tabs {
+                    1
+                } else {
+                    self.config.tab_stop()
+                },
+            );
         }
     }
 
@@ -1254,20 +1025,21 @@ impl Diff {
 
     fn prepare(&mut self) {
         if self.ops.is_empty() {
-            if let Some(start) = self.groups.front().map(|group| group[0].old_range().start) {
+            if let Some(start) = self.hunks.front().map(|hunk| hunk[0].0.old_range().start) {
                 let Step::Done(function) = self.function(start) else {
                     self.paused = true;
                     return;
                 };
-                let group = self.groups.pop_front().expect("a group is queued");
+                let hunk = self.hunks.pop_front().expect("a hunk is queued");
                 let suffix = function.map(|text| [b" ".as_slice(), &text].concat());
+                let ends = [hunk[0].0, hunk[hunk.len() - 1].0];
                 if self.config.mode == Mode::Context {
-                    self.context_hunk(&group, suffix.unwrap_or_default());
+                    self.context_hunk(hunk, ends, suffix.unwrap_or_default());
                     return;
                 }
-                let header = format!("{}", UnifiedHunkHeader::new(&group)).into_bytes();
+                let header = format!("{}", UnifiedHunkHeader::new(&ends)).into_bytes();
                 self.text([header, suffix.unwrap_or_default(), b"\n".to_vec()].concat());
-                self.ops = group.into_iter().map(|op| (op, false)).collect();
+                self.ops = hunk;
                 return;
             }
         }
@@ -1385,7 +1157,7 @@ impl Diff {
                 merged::LineItem::Text(literal) => row.text(literal),
                 merged::LineItem::Line { whole } => {
                     if self.config.expand_tabs {
-                        expand(&mut row, &source[text.clone()], b"", self.config.tab_stop());
+                        row.expand(input, text.clone());
                     } else {
                         row.range(input, text.clone(), source);
                     }
@@ -1401,56 +1173,28 @@ impl Diff {
         }
     }
 
-    /// One hunk in the context format: the old range and its lines when the
-    /// hunk takes any out, then the new range and its lines when it puts
-    /// any in, a changed line marked `!` on both sides.
-    fn context_hunk(&mut self, group: &[DiffOp], suffix: Vec<u8>) {
-        let start = |op: &DiffOp, old: bool| {
-            if old {
-                op.old_range().start
-            } else {
-                op.new_range().start
-            }
-        };
-        let end = |op: &DiffOp, old: bool| {
-            if old {
-                op.old_range().end
-            } else {
-                op.new_range().end
-            }
-        };
+    /// One hunk in the context format, `ends` its first and last operation:
+    /// the old range and its lines when the hunk takes any out, then the new
+    /// range and its lines when it puts any in.
+    fn context_hunk(&mut self, hunk: Ops, ends: [DiffOp; 2], suffix: Vec<u8>) {
+        let hunk = Arc::new(hunk);
         self.text([b"***************".as_slice(), &suffix, b"\n"].concat());
-        for (old, mark, tail) in [
-            (true, b"*** ".as_slice(), b" ****".as_slice()),
-            (false, b"--- ".as_slice(), b" ----".as_slice()),
+        for (input, mark, tail) in [
+            (0, b"*** ".as_slice(), b" ****".as_slice()),
+            (1, b"--- ".as_slice(), b" ----".as_slice()),
         ] {
-            let first = group.first().map_or(0, |op| start(op, old));
-            let last = group.last().map_or(0, |op| end(op, old));
-            let range = address(first..last);
+            let [first, last] = ends.map(|op| side_lines(&op, input));
+            let range = address(first.start..last.end);
             self.text([mark, range.as_bytes(), tail, b"\n"].concat());
-            let changed = group.iter().any(|op| match op.tag() {
-                DiffTag::Equal => false,
-                DiffTag::Delete => old,
-                DiffTag::Insert => !old,
-                DiffTag::Replace => true,
-            });
-            if !changed {
-                continue;
-            }
-            for op in group {
-                let prefix: &'static [u8] = match op.tag() {
-                    DiffTag::Equal => b"  ",
-                    DiffTag::Delete => b"- ",
-                    DiffTag::Insert => b"+ ",
-                    DiffTag::Replace => b"! ",
-                };
-                let lines = if old { op.old_range() } else { op.new_range() };
-                self.rows(
-                    usize::from(!old),
-                    lines,
-                    self.prefix(prefix),
-                    Ending::Marker,
-                );
+            let changed = hunk
+                .iter()
+                .any(|(op, _)| op.tag() != DiffTag::Equal && !side_lines(op, input).is_empty());
+            if changed {
+                self.pieces.push_back(Piece::Side {
+                    hunk: hunk.clone(),
+                    at: 0,
+                    input,
+                });
             }
         }
     }
@@ -1617,6 +1361,55 @@ impl Diff {
                         self.pieces.push_front(Piece::Range { input, bytes });
                     }
                 }
+                Piece::Expand {
+                    input,
+                    mut bytes,
+                    column,
+                    prefix,
+                } => {
+                    let to = bytes.end.min(bytes.start + PART);
+                    let mut row = merged::Row::default();
+                    let text = &self.inputs[input][bytes.start..to];
+                    let tab = self.config.tab_stop();
+                    let column = expand(&mut row, text, to < bytes.end, prefix, tab, column);
+                    bytes.start = to;
+                    if !bytes.is_empty() {
+                        self.pieces.push_front(Piece::Expand {
+                            input,
+                            bytes,
+                            column,
+                            prefix,
+                        });
+                    }
+                    for part in row.done().into_iter().rev() {
+                        self.pieces.push_front(part.into());
+                    }
+                }
+                Piece::Side { hunk, at, input } => {
+                    let (op, _) = hunk[at];
+                    if at + 1 < hunk.len() {
+                        self.pieces.push_front(Piece::Side {
+                            hunk,
+                            at: at + 1,
+                            input,
+                        });
+                    }
+                    let lines = side_lines(&op, input);
+                    if !lines.is_empty() {
+                        self.pieces.push_front(Piece::Rows {
+                            input,
+                            lines,
+                            prefix: self.prefix(match op.tag() {
+                                DiffTag::Equal => b"  ",
+                                DiffTag::Delete => b"- ",
+                                DiffTag::Insert => b"+ ",
+                                DiffTag::Replace => b"! ",
+                            }),
+                            ending: Ending::Marker,
+                            ed: false,
+                        });
+                    }
+                }
                 Piece::Fill { byte, count } => {
                     let now = count.min(end - out.len());
                     out.resize(out.len() + now, byte);
@@ -1694,20 +1487,16 @@ impl Diff {
                     };
                     self.pieces.push_front(Piece::Text(tail.into(), 0));
                     let text = bytes.start..bytes.end - usize::from(newline);
-                    if self.config.expand_tabs {
-                        let mut row = merged::Row::default();
-                        expand(
-                            &mut row,
-                            &self.inputs[input][text],
+                    self.pieces.push_front(if self.config.expand_tabs {
+                        Piece::Expand {
+                            input,
+                            bytes: text,
+                            column: 0,
                             prefix,
-                            self.config.tab_stop(),
-                        );
-                        for part in row.done().into_iter().rev() {
-                            self.pieces.push_front(part.into());
                         }
                     } else {
-                        self.pieces.push_front(Piece::Range { input, bytes: text });
-                    }
+                        Piece::Range { input, bytes: text }
+                    });
                     if !prefix.is_empty() {
                         self.pieces.push_front(Piece::Text(prefix.into(), 0));
                     }
@@ -1737,25 +1526,43 @@ impl Stream for Diff {
         _: &mut Vec<u8>,
     ) -> Result<(), StreamError> {
         indexed(&self.ended, index)?;
-        let lines = memchr::memchr_iter(b'\n', input).count();
-        self.held += input.len() + lines * LINE_TABLES;
-        if self.held > MAX_HELD {
-            return Err(out_of_memory());
+        let (bytes, ends) = (&mut self.inputs[index], &mut self.records[index]);
+        let (mut rest, strip) = (input, self.config.strip_trailing_cr);
+        if strip && input.starts_with(b"\n") && bytes.ends_with(b"\r") {
+            bytes.pop();
         }
-        let bytes = &mut self.inputs[index];
-        let wanted = bytes.len() + input.len();
+        let (from, before) = (bytes.len(), ends.len());
+        let wanted = from + input.len();
         if wanted > bytes.capacity() {
-            bytes.reserve_exact(wanted.max(bytes.capacity() / 4 * 5) - bytes.len());
+            bytes.reserve_exact(wanted.max(bytes.capacity() / 4 * 5) - from);
         }
-        bytes.extend_from_slice(input);
-        Ok(())
+        while strip && let Some(at) = memchr::memmem::find(rest, b"\r\n") {
+            bytes.extend_from_slice(&rest[..at]);
+            rest = &rest[at + 1..];
+        }
+        bytes.extend_from_slice(rest);
+        ends.extend(memchr::memchr_iter(b'\n', &bytes[from..]).map(|at| from + at + 1));
+        self.held
+            .add(input.len() + (ends.len() - before) * LINE_TABLES)
     }
     fn end_input(&mut self, index: usize, _: &mut Vec<u8>) -> Result<(), StreamError> {
         indexed(&self.ended, index)?;
+        let (bytes, ends) = (&mut self.inputs[index], &mut self.records[index]);
+        if self.config.strip_trailing_cr && bytes.ends_with(b"\r") {
+            bytes.pop();
+        }
+        if ends.last() != Some(&bytes.len()) {
+            ends.push(bytes.len());
+        }
         self.ended[index] = true;
         if self.ended == [true, true] {
-            let inputs = std::mem::take(&mut self.inputs);
-            self.comparing = Some(Box::pin(compare(self.config.clone(), inputs)));
+            self.comparing = Some(Box::pin(compare(
+                self.config.clone(),
+                std::mem::take(&mut self.ignore),
+                std::mem::take(&mut self.inputs),
+                std::mem::take(&mut self.records),
+                std::mem::take(&mut self.held),
+            )));
         }
         Ok(())
     }
@@ -1764,10 +1571,9 @@ impl Stream for Diff {
     }
     fn busy(&self) -> bool {
         self.comparing.is_some()
-            || self.marking.is_some()
             || !self.pieces.is_empty()
             || !self.ops.is_empty()
-            || !self.groups.is_empty()
+            || !self.hunks.is_empty()
     }
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         if let Some(comparing) = &mut self.comparing {
@@ -1776,12 +1582,9 @@ impl Stream for Diff {
                 return Ok(());
             };
             self.comparing = None;
-            self.compared(found);
+            self.compared(found?);
         }
-        self.mark();
-        if self.marking.is_none() {
-            self.render(out);
-        }
+        self.render(out);
         Ok(())
     }
     fn status(&self) -> i32 {
@@ -1821,6 +1624,12 @@ struct Brief {
     ended: [bool; 2],
     /// Whether lines' keys decide, None until the binary probe has run.
     lines: Option<bool>,
+    /// The key of the line each input is at, and how many of the two are
+    /// whole.
+    keys: [Keys; 2],
+    keyed: usize,
+    /// Whether a step ended before both were.
+    paused: bool,
     differ: Option<bool>,
 }
 
@@ -1846,7 +1655,14 @@ impl Brief {
         self.ended[index] || self.held[index].len() >= BINARY_PROBE_BYTES
     }
 
-    fn settle(&mut self) {
+    /// Go on as far as what is held allows.
+    fn settle(&mut self) -> Result<(), StreamError> {
+        self.decide();
+        let keys = self.keys.iter().map(|keys| keys.bytes.len());
+        Held::default().add(self.held.iter().map(Vec::len).chain(keys).sum())
+    }
+
+    fn decide(&mut self) {
         if self.lines.is_none() {
             if !(self.ready(0) && self.ready(1)) {
                 return;
@@ -1866,6 +1682,7 @@ impl Brief {
         if differ.is_some() {
             self.differ = differ;
             self.held = [Vec::new(), Vec::new()];
+            self.keys = Default::default();
             self.at = [0; 2];
         }
     }
@@ -1890,27 +1707,40 @@ impl Brief {
         }
     }
 
+    /// Compare the keys of the lines both inputs have whole, a line of each
+    /// at a time. After a part of a line that goes on it stops, `paused`.
     fn settle_lines(&mut self) -> Option<bool> {
-        let mut at = self.at;
-        let differ = loop {
-            let old = line_end(&self.held[0], at[0], &mut self.searched[0], self.ended[0]);
-            let new = line_end(&self.held[1], at[1], &mut self.searched[1], self.ended[1]);
-            match (old, new) {
-                (Some(old), Some(new)) => {
-                    let lines = [&self.held[0][at[0]..old], &self.held[1][at[1]..new]];
-                    if key(lines[0], &self.config) != key(lines[1], &self.config) {
-                        break Some(true);
-                    }
-                    at = [old, new];
+        loop {
+            let [old, new] = [0, 1].map(|index| {
+                let (held, ended) = (&self.held[index], self.ended[index]);
+                line_end(held, self.at[index], &mut self.searched[index], ended)
+            });
+            let ends = match (old, new) {
+                (Some(old), Some(new)) => [old, new],
+                (None, None) if self.ended == [true, true] => return Some(false),
+                (None, Some(_)) if self.ended[0] => return Some(true),
+                (Some(_), None) if self.ended[1] => return Some(true),
+                _ => return None,
+            };
+            while self.keyed < 2 {
+                let index = self.keyed;
+                let line = &self.held[index][self.at[index]..ends[index]];
+                if !self.keys[index].read(line, &self.config) {
+                    self.paused = true;
+                    return None;
                 }
-                (None, None) if self.ended == [true, true] => break Some(false),
-                (None, Some(_)) if self.ended[0] => break Some(true),
-                (Some(_), None) if self.ended[1] => break Some(true),
-                _ => break None,
+                self.keyed += 1;
             }
-        };
-        self.at = at;
-        differ
+            if self.keys[0].bytes != self.keys[1].bytes {
+                return Some(true);
+            }
+            for Keys { bytes, .. } in &mut self.keys {
+                bytes.clear();
+                release_capacity(bytes);
+            }
+            self.keyed = 0;
+            self.at = ends;
+        }
     }
 }
 
@@ -1950,10 +1780,7 @@ impl Stream for Brief {
             self.searched[index] = self.searched[index].saturating_sub(at);
             self.at[index] = 0;
             held.extend_from_slice(input);
-            self.settle();
-            if self.held[0].len() + self.held[1].len() > MAX_HELD {
-                return Err(out_of_memory());
-            }
+            self.settle()?;
         }
         Ok(())
     }
@@ -1961,7 +1788,16 @@ impl Stream for Brief {
         indexed(&self.ended, index)?;
         self.ended[index] = true;
         if self.differ.is_none() {
-            self.settle();
+            self.settle()?;
+        }
+        Ok(())
+    }
+    fn busy(&self) -> bool {
+        self.paused
+    }
+    fn drain(&mut self, _: &mut Vec<u8>) -> Result<(), StreamError> {
+        if std::mem::take(&mut self.paused) {
+            self.settle()?;
         }
         Ok(())
     }
@@ -2902,6 +2738,9 @@ mod brief_tests {
                     .unwrap();
                 fed[index] = end;
             }
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
         }
         stream.finish(&mut out).unwrap();
         assert!(out.is_empty() && !stream.busy());
@@ -3049,6 +2888,72 @@ mod brief_tests {
     }
 
     #[test]
+    fn the_lines_an_option_rewrites_count_towards_the_most_held() {
+        let half = super::MAX_HELD / 2;
+        // Its tabs spaced out, a line takes four times its length.
+        for (options, input, fits) in [
+            (r#"{"ignore_case": true}"#, vec![b'A'; half - 4096], true),
+            (r#"{"ignore_case": true}"#, vec![b'A'; half + 4096], false),
+            (
+                r#"{"ignore_tab_expansion": true}"#,
+                b"a\t".repeat(half / 16),
+                true,
+            ),
+            (
+                r#"{"ignore_tab_expansion": true}"#,
+                b"a\t".repeat(half / 4),
+                false,
+            ),
+        ] {
+            let mut stream = crate::open("diff", options.as_bytes()).unwrap();
+            let mut out = Vec::new();
+            stream.feed_input(0, &input, &mut out).unwrap();
+            stream.end_input(0, &mut out).unwrap();
+            stream.end_input(1, &mut out).unwrap();
+            let mut refusal = None;
+            while refusal.is_none() && stream.busy() {
+                refusal = stream.drain(&mut out).err();
+                out.clear();
+            }
+            let refused = refusal.map(|err| (err.message, err.status));
+            let said = ("memory exhausted".to_owned(), 2);
+            assert_eq!(
+                refused,
+                (!fits).then_some(said),
+                "{options} {}",
+                input.len()
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_line_is_compared_over_many_turns() {
+        let line = |end: &[u8]| [b"One Long ".repeat(1 << 15).as_slice(), end].concat();
+        let (old, new) = (line(b"x\n"), line(b"y\n"));
+        for brief in [false, true] {
+            let options = json!({"ignore_case": true, "brief": brief}).to_string();
+            let mut stream = crate::open("diff", options.as_bytes()).unwrap();
+            let mut out = Vec::new();
+            for (index, input) in [&old, &new].into_iter().enumerate() {
+                if stream.wants() == Some(index) {
+                    stream.feed_input(index, input, &mut out).unwrap();
+                    stream.end_input(index, &mut out).unwrap();
+                }
+            }
+            let mut turns = 0;
+            while stream.busy() && out.is_empty() {
+                stream.drain(&mut out).unwrap();
+                turns += 1;
+            }
+            assert!(
+                turns > 2 * old.len() / (1 << 15),
+                "{turns} turns, -q {brief}"
+            );
+            assert_eq!(stream.status(), 1);
+        }
+    }
+
+    #[test]
     fn a_whole_diff_reads_one_input_then_the_other() {
         let mut stream = crate::open("diff", b"{}").unwrap();
         let mut out = Vec::new();
@@ -3068,17 +2973,122 @@ mod brief_tests {
 }
 
 #[cfg(test)]
+mod hunk_tests {
+    use similar::group_diff_ops;
+
+    use super::*;
+
+    #[test]
+    fn hunks_come_out_as_the_crate_groups_them() {
+        let mut seed = 5u32;
+        let mut next = |bound: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as usize % bound
+        };
+        for case in 0..3000 {
+            let (mut ops, mut old_index, mut new_index) = (Vec::new(), 0, 0);
+            let first = next(2);
+            for at in 0..next(12) {
+                let len = 1 + next(9);
+                if (at + first) % 2 == 0 {
+                    ops.push(DiffOp::Equal {
+                        old_index,
+                        new_index,
+                        len,
+                    });
+                } else {
+                    ops.push(DiffOp::Replace {
+                        old_index,
+                        old_len: len,
+                        new_index,
+                        new_len: len,
+                    });
+                }
+                (old_index, new_index) = (old_index + len, new_index + len);
+            }
+            let mut hunks = Hunks {
+                context: case % 5,
+                ..Hunks::default()
+            };
+            for (at, op) in ops.iter().enumerate() {
+                hunks.add(*op, false, at + 1 == ops.len());
+            }
+            hunks.close();
+            let found: Vec<Vec<DiffOp>> = hunks
+                .done
+                .into_iter()
+                .map(|hunk| hunk.into_iter().map(|(op, _)| op).collect())
+                .collect();
+            assert_eq!(found, group_diff_ops(ops.clone(), case % 5), "{ops:?}");
+        }
+    }
+
+    #[test]
+    fn a_hunk_of_changes_set_aside_is_none() {
+        let change = |at: usize| DiffOp::Replace {
+            old_index: at,
+            old_len: 1,
+            new_index: at,
+            new_len: 1,
+        };
+        let equal = |at: usize, len: usize| DiffOp::Equal {
+            old_index: at,
+            new_index: at,
+            len,
+        };
+        let mut hunks = Hunks {
+            context: 1,
+            ..Hunks::default()
+        };
+        for (op, ignorable) in [
+            (change(0), true),
+            (equal(1, 9), false),
+            (change(10), true),
+            (equal(11, 2), false),
+            (change(13), false),
+        ] {
+            hunks.add(op, ignorable, false);
+        }
+        hunks.close();
+        assert_eq!(
+            hunks.done,
+            [vec![
+                (equal(9, 1), false),
+                (change(10), true),
+                (equal(11, 2), false),
+                (change(13), false),
+            ]]
+        );
+    }
+}
+
+#[cfg(test)]
 mod anchored_tests {
     use similar::{Algorithm, capture_diff};
 
     use super::*;
 
+    fn ends(lines: &[Vec<u8>]) -> Vec<usize> {
+        let mut end = 0;
+        let ends = lines.iter().map(|line| {
+            end += line.len();
+            end
+        });
+        [0].into_iter().chain(ends).collect()
+    }
+
     fn anchored(old: &[Vec<u8>], new: &[Vec<u8>]) -> Vec<DiffOp> {
         let mut pace = Pace::default();
         let mut ops = std::pin::pin!(async {
             let numbers = numbered(
-                (old.len(), |at| old[at].as_slice()),
-                (new.len(), |at| new[at].as_slice()),
+                Lines {
+                    bytes: &old.concat(),
+                    ends: &ends(old),
+                },
+                Lines {
+                    bytes: &new.concat(),
+                    ends: &ends(new),
+                },
                 &mut pace,
             )
             .await;
