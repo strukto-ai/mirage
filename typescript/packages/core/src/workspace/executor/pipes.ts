@@ -305,7 +305,7 @@ export async function handlePipe(
               child,
               input,
               stageStack,
-              runProgram(cmd, childEvaluation, statement),
+              () => runProgram(cmd, childEvaluation, statement),
               output,
             )
         io = result
@@ -567,7 +567,7 @@ export async function handleConnection(
         rightIo.exitCode,
         session,
         armed,
-        stdin,
+        statementStdin(session, stdin, bound),
         callStack,
         rightExec,
       ),
@@ -762,7 +762,16 @@ export async function handleSubshell(
       }
       mergedIo = await mergedIo.merge(io)
       mergedIo = await land(
-        await runErrTrap(runAction, child, io.exitCode, session, armed, stdin, callStack, lastExec),
+        await runErrTrap(
+          runAction,
+          child,
+          io.exitCode,
+          session,
+          armed,
+          statementStdin(session, stdin, bound),
+          callStack,
+          lastExec,
+        ),
         sink,
         allStdout,
         mergedIo,
@@ -800,7 +809,14 @@ export async function handleSubshell(
     if (errexitActs(child, io.exitCode, session)) break
   }
   // The EXIT action writes as the subshell's statements do, as it runs.
-  const cleanup = await runExitTrap(runAction, session, mergedIo.exitCode, stdin, callStack, sink)
+  const cleanup = await runExitTrap(
+    runAction,
+    session,
+    mergedIo.exitCode,
+    statementStdin(session, stdin, bound),
+    callStack,
+    sink,
+  )
   await session.endSubstitutions()
   if (cleanup !== null) {
     mergedIo = await land(

@@ -30,10 +30,12 @@ import type { SessionState } from '../session/session.ts'
 import type { ExecutionNode } from '../types.ts'
 import {
   asWritten,
+  fd0Binding,
   land,
   recordStatus,
   restoreStatus,
   snapshotStatus,
+  statementStdin,
   type Written,
 } from './statement.ts'
 import {
@@ -672,21 +674,22 @@ export async function endShell(
   session: SessionState,
   stdin: ByteSource | null,
   callStack: CallStack | null,
-  body: Promise<[ByteSource | null, IOResult, ExecutionNode]>,
+  body: () => Promise<[ByteSource | null, IOResult, ExecutionNode]>,
   sink: JobConsole | null = null,
 ): Promise<[ByteSource | null, IOResult, ExecutionNode]> {
   let stdout: ByteSource | null
   let io: IOResult
   let execNode: ExecutionNode
+  const bound = fd0Binding(session)
   try {
-    ;[stdout, io, execNode] = await body
+    ;[stdout, io, execNode] = await body()
   } catch (err) {
     if (err instanceof ExitSignal) {
       const cleanup = await runExitTrap(
         executeFn,
         session,
         err.containedCode,
-        stdin,
+        statementStdin(session, stdin, bound),
         callStack,
         sink,
       )
@@ -697,7 +700,14 @@ export async function endShell(
         err.exitCode = err.containedCode = cleanup.exitCode
       }
     } else if (err instanceof ReturnSignal) {
-      const cleanup = await runExitTrap(executeFn, session, err.exitCode, stdin, callStack, sink)
+      const cleanup = await runExitTrap(
+        executeFn,
+        session,
+        err.exitCode,
+        statementStdin(session, stdin, bound),
+        callStack,
+        sink,
+      )
       await session.endSubstitutions()
       if (cleanup !== null)
         throw new ReturnSignal(
@@ -714,7 +724,14 @@ export async function endShell(
   )
     return [stdout, io, execNode]
   stdout = await applyBarrier(stdout, io, BarrierPolicy.VALUE)
-  const cleanup = await runExitTrap(executeFn, session, io.exitCode, stdin, callStack, sink)
+  const cleanup = await runExitTrap(
+    executeFn,
+    session,
+    io.exitCode,
+    statementStdin(session, stdin, bound),
+    callStack,
+    sink,
+  )
   await session.endSubstitutions()
   if (cleanup === null) return [stdout, io, execNode]
   io = await io.merge(new IOResult({ stderr: cleanup.stderr }))

@@ -37,6 +37,7 @@ import { EvaluationContext } from '../../../evaluation.ts'
 import { seedParent, seedShell, setPositionalParams } from '../../../session/state.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { ended } from '../../control.ts'
+import { fd0Binding, statementStdin } from '../../statement.ts'
 import { reportReaped, startShell } from '../../background.ts'
 import { clearTraps, finishShell } from '../../traps.ts'
 import type { BuiltinCall } from '../types.ts'
@@ -268,6 +269,7 @@ export async function handleBash(
   const run = async (signal: AbortSignal | null = null): Promise<IOResult> => {
     const stops = signal === null ? {} : { signal }
     clearTraps(shellSession)
+    const bound = fd0Binding(shellSession)
     const execute = (text: string): Promise<IOResult> =>
       executeFn(text, {
         context: shellContext,
@@ -286,7 +288,7 @@ export async function handleBash(
           input !== null
             ? await runInput(execute, shellSession, input, signal ?? stop ?? null)
             : await execute(program ?? ''),
-          stdin,
+          statementStdin(shellSession, stdin, bound),
           null,
           sink ?? null,
         ),

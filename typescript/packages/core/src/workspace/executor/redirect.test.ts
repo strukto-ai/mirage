@@ -2142,3 +2142,33 @@ it.each([
     await ws.close()
   }
 })
+
+// A redirect moves the shell's own fd 0 and puts it back after, so an
+// `exec <` under it ends with it. Outputs from bash 5.2.
+it.each([
+  ['echo hi | { { exec < f; } < g; cat; }', 'hi\n'],
+  ['echo hi | { h() { exec < f; }; h < g; cat; }', 'hi\n'],
+  ['echo hi | { trap cat ERR; { exec < f; } < g; false; }', 'hi\n'],
+  ['echo hi | { { exec < f; cat; } <<< here; cat; }', 'file\nhi\n'],
+  ['exec < f; { exec < g; } < g; cat', 'file\n'],
+  ['exec < f; { exec <&-; } < g; cat', 'file\n'],
+  ['echo hi | { { exec <&-; } < g; cat; }', 'hi\n'],
+  ['exec < f; { exec 0<&1; } < g; cat', 'file\n'],
+  ['exec < f; { x=$(cat); echo "[$x]"; } < g; x=$(cat); echo "[$x]"', '[gee]\n[file]\n'],
+  ['exec <&-; { cat; } < g; cat 2> /dev/null; echo $?', 'gee\n1\n'],
+  // A descriptor copied onto itself is no redirect; one named by its path is.
+  ['exec < f; { exec < g; } 0<&0; cat', 'gee\n'],
+  ['echo hi | { { exec < g; } <&0; cat; }', 'gee\n'],
+  ['{ exec > o; } 1>&1; echo x; cat o >&2', ''],
+  ['exec < f; { exec < g; } < /dev/stdin; cat', 'file\n'],
+  ['echo hi | { { exec < g; } < /dev/stdin; cat; }', 'hi\n'],
+  ['exec < f; { exec <&-; } < /dev/stdin; cat', 'file\n'],
+])('ends an exec with the redirect of stdin around it: %s', async (line, stdout) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data; echo file > f; echo gee > g')
+    expect((await ws.shell(line)).stdoutText).toBe(stdout)
+  } finally {
+    await ws.close()
+  }
+})

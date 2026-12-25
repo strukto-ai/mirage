@@ -223,6 +223,38 @@
         "stdout": "stdin\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "procsub_stdin_inherited",
+      "seq": 1346220,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "echo hi | cat <(cat); echo hi | { cat <(cat); }; echo hi | { cat <(true); cat; }; cat <(cat); echo end",
+      "expect": {
+        "exit": 0,
+        "stdout": "hi\nhi\nhi\nend\n",
+        "stderr": ""
+      }
     }
   ]
 }

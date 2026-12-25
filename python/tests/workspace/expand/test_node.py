@@ -12,9 +12,27 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
+from mirage.accessor.base import NOOPAccessor
+from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.config import Context
+from mirage.commands.spec.types import CommandSpec
+from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.runtime.python.monty.runtime import MontyRuntime
+from mirage.types import PathSpec
+
+
+async def drain(
+    accessor: NOOPAccessor,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> tuple[ByteSource | None, IOResult]:
+    return await materialize(ctx.stdin), IOResult()
 
 
 @pytest.mark.asyncio
@@ -27,5 +45,116 @@ async def test_a_heredoc_body_expands_by_its_own_escapes():
             'x=v; cat <<E\n"$x" \\"y\\" \\q \\$x \\\\ `echo t`\nE'
         )
         assert await io.stdout_str() == '"v" \\"y\\" \\q $x \\ t\n'
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ('echo hi | { x=$(cat); echo "[$x]"; }', "[hi]\n"),
+        ('echo hi | echo "[$(cat)]"', "[hi]\n"),
+        ('echo hi | { x=$(</dev/stdin); echo "[$x]"; }', "[hi]\n"),
+        # What a substitution reads is gone, and what it leaves is not.
+        ('echo hi | { x=$(cat); cat; echo "[$x]"; }', "[hi]\n"),
+        ('echo hi | { x=$(true); cat; echo "[$x]"; }', "hi\n[]\n"),
+        (
+            "printf 'a\\nb\\n' | while read -r l; do "
+            'x=$(cat); echo "$l [$x]"; done',
+            "a [b]\n",
+        ),
+        # A command's words expand before its redirect applies, and a
+        # construct's body after.
+        ('echo hi | { x=$(cat) < f; echo "[$x]"; }', "[hi]\n"),
+        ('echo hi | { x=$(cat); echo "[$x]"; } < f', "[file]\n"),
+        ("echo f | cat < $(cat)", "file\n"),
+        # A word the construct expands itself reads what `exec <` opened.
+        (
+            "echo hi | { exec < f; for i in $(cat); do echo $i; done; }",
+            "file\n",
+        ),
+        (
+            "for i in 1; do exec < f; for ((j=$(wc -l); j < 3; j++)); "
+            "do echo $j; done; done",
+            "1\n2\n",
+        ),
+        ("echo hi | case hi in $(cat)) echo matched;; esac", "matched\n"),
+        # No input at all ends at once.
+        ('x=$(cat); echo "[$x]"', "[]\n"),
+    ],
+)
+async def test_a_substitution_reads_the_input_of_its_shell(line, expected):
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("echo file > /f; cd /")
+        io = await asyncio.wait_for(ws.shell(line), 10)
+        assert (await io.stdout_str(), io.exit_code) == (expected, 0)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_substitution_leaves_a_pipe_still_being_written():
+    # The writer waits for what the reader does with the first line, so a
+    # substitution that read ahead to the end would never return.
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    line = (
+        "{ echo a; until [ -e /got ]; do sleep 0.01; done; echo b; } | "
+        '{ x=$(head -n 1); echo "$x" > /got; y=$(cat); echo "$x $y"; }'
+    )
+    try:
+        io = await asyncio.wait_for(ws.shell(line), 10)
+        assert await io.stdout_str() == "a b\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "program",
+    ["drain", 'python3 -c \'print((stdin or b"").decode(), end="")\''],
+    ids=["cli", "runtime"],
+)
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # One that takes all of its input leaves the loop's alone.
+        ("x=$(PROGRAM)", "a []\nb []\n"),
+        ("x=$(PROGRAM | cat)", "a []\nb []\n"),
+        ("x=$( (PROGRAM) )", "a []\nb []\n"),
+        ("x=$(cat <(PROGRAM))", "a []\nb []\n"),
+        ("cat <(PROGRAM); x=", "a []\nb []\n"),
+        ("x=$(find / -maxdepth 0 -exec bash /p ';')", "a []\nb []\n"),
+        ("x=$(awk 'BEGIN { system(\"bash /p\") }')", "a []\nb []\n"),
+        # What the line itself hands it still arrives.
+        ("x=$(echo in | PROGRAM)", "a [in]\nb [in]\n"),
+        ("x=$(PROGRAM <<< in)", "a [in]\nb [in]\n"),
+        ("x=$(echo in | tee >(PROGRAM) > /dev/null)", "a [in]\nb [in]\n"),
+        ("PROGRAM; x=", "b\na []\n"),
+        # So does what `exec <` opened, as before.
+        ("exec < /f; x=$(PROGRAM)", "a [file]\n"),
+    ],
+)
+async def test_a_program_in_a_substitution_takes_no_inherited_input(
+    program, line, expected
+):
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    ws.register_cli(
+        "drain",
+        CLI(
+            spec=CommandSpec(name="drain"), handlers={"": CLIHandler(fn=drain)}
+        ),
+    )
+    loop = (
+        "printf 'a\\nb\\n' | while read -r l; do BODY; echo \"$l [$x]\"; done"
+    )
+    try:
+        await ws.shell(f"echo file > /f; cat > /p <<'EOF'\n{program}\nEOF")
+        body = line.replace("PROGRAM", program)
+        io = await asyncio.wait_for(ws.shell(loop.replace("BODY", body)), 10)
+        assert await io.stdout_str() == expected
     finally:
         await ws.close()

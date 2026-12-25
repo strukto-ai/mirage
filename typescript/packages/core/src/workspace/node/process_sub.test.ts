@@ -168,3 +168,17 @@ it("joins an unread producer once its line has run, a child shell's too, on an e
   const done = await ws.shell('cat /done /nested')
   expect(new TextDecoder().decode(done.stdout)).toBe('late\nnested\n')
 })
+
+it.each([
+  ['echo hi | cat <(cat)', 'hi\n'],
+  ['echo hi | { cat <(cat); }', 'hi\n'],
+  ['echo hi | { cat <(true); cat; }', 'hi\n'],
+  ['cat <(cat)', ''],
+])('hands an input substitution the input of its shell: %s', async (command, expected) => {
+  const ws = workspace()
+  try {
+    expect((await ws.shell(command)).stdoutText).toBe(expected)
+  } finally {
+    await ws.close()
+  }
+})

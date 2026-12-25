@@ -618,7 +618,7 @@ async def handle_connection(
                 right_io.exit_code,
                 session,
                 armed,
-                stdin,
+                statement_stdin(session, stdin, bound),
                 call_stack,
                 right_exec,
             ),
@@ -846,7 +846,7 @@ async def handle_subshell(
                     io.exit_code,
                     session,
                     armed,
-                    stdin,
+                    statement_stdin(session, stdin, bound),
                     call_stack,
                     last_exec,
                 ),
@@ -898,7 +898,12 @@ async def handle_subshell(
             break
     # The EXIT action writes as the subshell's statements do, as it runs.
     cleanup = await run_exit_trap(
-        execute_fn, session, merged_io.exit_code, stdin, call_stack, sink
+        execute_fn,
+        session,
+        merged_io.exit_code,
+        statement_stdin(session, stdin, bound),
+        call_stack,
+        sink,
     )
     await session.end_substitutions()
     if cleanup is not None:

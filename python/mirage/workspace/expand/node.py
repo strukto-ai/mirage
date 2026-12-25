@@ -86,8 +86,8 @@ async def child_line(
         read (list[str] | None): for ``$(< file)``, the words the
             expanding shell expanded the file's name to, which the read
             uses instead of expanding the line's own a second time.
-        stdin (ByteSource | None): the line's stdin, a process
-            substitution's pipe for ``>(...)``.
+        stdin (ByteSource | None): the line's stdin: what the shell
+            expanding it reads, or its own pipe for ``>(...)``.
         sink (JobConsole | None): where the line writes as it runs.
         started (Callable[[ProcessHandle, SessionState], None] | None):
             called with the child shell's process and session as it
@@ -186,6 +186,10 @@ class ExpandHost:
         """
         return None, True
 
+    def input(self) -> ByteSource | None:
+        """What a substitution in the word reads."""
+        return self.context.frame.fd0
+
     def read(self) -> bytes | None:
         """No construct runs here, so none reads a line."""
         return None
@@ -245,6 +249,7 @@ class ExpandHost:
             records=ShellVars(shell),
             limit=self._limit(node),
             read=read,
+            stdin=self.input(),
             started=lambda process, _: context.frame.writers.append(
                 (None, process.record.pid)
             ),
@@ -272,6 +277,7 @@ class ExpandHost:
         # The child shell is taken where the word expands, its function's
         # locals included, so the substitution sees the shell as it stood
         # then while the command naming it goes on.
+        stdin = self.input()
         child = child_context(context, ShellVars(shell))
         return await context.frame.process_sub(
             named,
@@ -281,6 +287,7 @@ class ExpandHost:
                 self.execute_fn,
                 node=named,
                 call_stack=self.call_stack,
+                stdin=stdin,
             ),
         )
 

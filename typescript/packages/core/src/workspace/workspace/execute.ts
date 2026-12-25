@@ -91,9 +91,11 @@ import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import { getText, inputSubstitutionRedirect } from '../../shell/helpers.ts'
 import { LineHistory } from '../history/line.ts'
 import {
+  fd0Binding,
   recordStatus,
   restoreStatus,
   snapshotStatus,
+  statementStdin,
   type StatusSnapshot,
 } from '../executor/statement.ts'
 import type { ExecuteFn } from '../expand/types.ts'
@@ -686,7 +688,7 @@ function recurse(
               ),
               substitutionTree,
               innerContext,
-              null,
+              opts.stdin ?? null,
               true,
               null,
               route,
@@ -718,6 +720,7 @@ function recurse(
     if (substitution) {
       innerContext = childContext(innerContext, opts.records ?? null)
       innerContext.frame.substitution = true
+      innerContext.frame.inherit(opts.stdin ?? null, innerContext.session)
       session = innerContext.session
       // A backtick's body is read as it runs, so a refusal in it names
       // the substitution, as bash's does; a `$( )` was read with its
@@ -730,6 +733,7 @@ function recurse(
       innerOpts.session = session
       innerOpts.evaluation = innerContext
     }
+    const bound = fd0Binding(session)
     let child: ProcessHandle | null = null
     const capture = new Capture(opts.limit ?? null, () => {
       child?.terminate()
@@ -794,7 +798,7 @@ function recurse(
           }),
         session,
         io,
-        opts.stdin ?? null,
+        statementStdin(session, opts.stdin ?? null, bound),
         opts.callStack ?? null,
       )
       try {

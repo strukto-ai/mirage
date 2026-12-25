@@ -94,6 +94,11 @@ export class ExecutionFrame {
   // The pipe a pipeline stage reads, which a program the stage starts reads
   // too while its standard input is still that pipe.
   stdin: ByteSource | null = null
+  // The input the running node reads, which the `$( )` and `<( )` its words
+  // hold read too.
+  fd0: ByteSource | null = null
+  // That input in the frames of such a substitution (`forProgram`).
+  inherited: SharedInput | null = null
   // The one program that writes that pipe (`gen | tee log`), null when the
   // stage before is anything else, and in a pipeline with no process table:
   // what the stage writes is about the machine that program runs on. A child
@@ -147,12 +152,13 @@ export class ExecutionFrame {
    * A child evaluation's frame. `stdin` is the input a child shell reads in
    * its parent's place (a subshell, a pipeline's first stage), whose writer
    * the child keeps when it is the pipe this frame's stage reads; null for
-   * one that reads none of it (a substitution, a job). It shares the machines
-   * the line found holding its folders.
+   * one whose programs read none of it (a substitution, a job). It shares the
+   * machines the line found holding its folders.
    */
   fork(stdin: ByteSource | null = null): ExecutionFrame {
     const child = new ExecutionFrame()
     child.stdinWriter = this.pipeWriterOf(stdin)
+    child.inherited = this.inherited
     child.abortSignal = this.abortSignal
     child.lineTimeout = this.lineTimeout
     child.shell = this.shell
@@ -173,5 +179,35 @@ export class ExecutionFrame {
   pipeWriterOf(stdin: ByteSource | null): PipeWriter | null {
     const given = stdin instanceof SharedInput ? stdin.lines.input : stdin
     return this.stdinWriter !== null && given === this.stdinWriter.pipe ? this.stdinWriter : null
+  }
+
+  /**
+   * What a program or a CLI is given of `stdin`: nothing of the input a
+   * substitution only inherited. Many take all of their input whether they
+   * need it or not, which would end the loop around the substitution
+   * (`while read f; do n=$(git log "$f"); done`).
+   *
+   * @param stdin the input its command reads.
+   */
+  forProgram(stdin: ByteSource | null): ByteSource | null {
+    // shortcut: one that does read its input gets none here, until programs
+    // are fed only what they ask for.
+    let source: unknown = stdin
+    while (this.inherited !== null && source instanceof SharedInput) {
+      if (source.lines === this.inherited.lines) return null
+      source = source.lines.input
+    }
+    return stdin
+  }
+
+  /**
+   * Start a substitution's frame on the input it inherits. What `exec <`
+   * opened is its session's own, programs' included.
+   *
+   * @param stdin what the shell expanding it reads.
+   * @param session the substitution's session.
+   */
+  inherit(stdin: ByteSource | null, session: SessionState): void {
+    if (stdin instanceof SharedInput && stdin !== session.execStdin) this.inherited = stdin
   }
 }

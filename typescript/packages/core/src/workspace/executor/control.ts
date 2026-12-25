@@ -178,7 +178,16 @@ export async function executeBody(
       allStdout.push(stdout)
       mergedIo = await mergedIo.merge(io)
       mergedIo = await land(
-        await runErrTrap(executeFn, cmd, io.exitCode, session, armed, stdin, callStack, execNode),
+        await runErrTrap(
+          executeFn,
+          cmd,
+          io.exitCode,
+          session,
+          armed,
+          statementStdin(session, stdin, bound),
+          callStack,
+          execNode,
+        ),
         sink,
         allStdout,
         mergedIo,
@@ -489,15 +498,20 @@ class ConstructHost extends ExpandHost {
     return [lineStream(name, words, session.cwd, envSnapshot(session)), watched]
   }
 
+  /** What the construct's next statement would read. */
+  protected override input(): ByteSource | null {
+    return statementStdin(this.session, this.stdin, this.bound)
+  }
+
   /** Read the next line the construct's statements would, when all of it has arrived. */
   override read(): Uint8Array | null {
-    const source = statementStdin(this.session, this.stdin, this.bound)
+    const source = this.input()
     return source instanceof SharedInput ? source.lines.readyLine() : null
   }
 
   /** Give back the lines `read` read, each with its newline. */
   private unread(data: Uint8Array): void {
-    const source = statementStdin(this.session, this.stdin, this.bound)
+    const source = this.input()
     if (data.byteLength > 0 && source instanceof SharedInput) source.lines.unread(data)
   }
 
@@ -887,6 +901,7 @@ export async function handleCase(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
+  stdin: ByteSource | null = null,
 ): Promise<RedirectResult> {
   const lists = items.map(([, body]) => body)
   const arms = items.map(
@@ -902,6 +917,8 @@ export async function handleCase(
     callStack,
     admitCommand,
     first,
+    true,
+    stdin,
   )
   return finished(host, 'case')
 }

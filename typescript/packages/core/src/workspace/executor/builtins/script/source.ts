@@ -28,6 +28,7 @@ import type { SessionState } from '../../../session/session.ts'
 import { positionalParams, setPositionalParams, visibleEnv } from '../../../session/state.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { ended, returning } from '../../control.ts'
+import { fd0Binding, statementStdin } from '../../statement.ts'
 import { scopePath } from '../scope.ts'
 import { builtinUsage } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
@@ -136,6 +137,7 @@ export async function handleSource(
   session.parseName = origin
   session.parseHead = `${session.parseName}: `
   session.parseFrom = 0
+  const bound = fd0Binding(session)
   let io: IOResult
   let stdout: ByteSource | null
   try {
@@ -155,7 +157,14 @@ export async function handleSource(
       session.parseHead = outerHead
       session.parseFrom = null
     }
-    ;[stdout, io] = await returning(executeFn, session, stdin, cs, io.stdout, io)
+    ;[stdout, io] = await returning(
+      executeFn,
+      session,
+      statementStdin(session, stdin, bound),
+      cs,
+      io.stdout,
+      io,
+    )
   } catch (err) {
     if (err instanceof ExitSignal) err.sourced = true
     throw err

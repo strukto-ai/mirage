@@ -48,6 +48,16 @@ def get_text(node: TSNodeLike) -> str:
     return decode_text(node.text or b"")
 
 
+def may_substitute(text: str) -> bool:
+    """Whether expanding ``text`` may run a line that reads the shell's own
+    input: a ``$( )``, a backtick one or a ``<( )``. A quoted one counts.
+
+    Args:
+        text (str): shell source, or a here-document's body.
+    """
+    return "$(" in text or "`" in text or "<(" in text
+
+
 def ends_line(node: TSNodeLike) -> bool:
     """Whether bash runs ``node`` last in its shell, in the shell's
     place: the last statement of a line, of a subshell or of a

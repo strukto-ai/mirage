@@ -37,6 +37,7 @@ import { isCountWord } from '../builtins/shared.ts'
 import type { ExecuteFn } from '../../expand/types.ts'
 import { withHandOff, type ExecuteNodeDeps } from '../deps.ts'
 import { executeBody, returning } from '../control.ts'
+import { fd0Binding, statementStdin } from '../statement.ts'
 import { liftFunctionTraps, restoreFunctionTraps } from '../traps.ts'
 import type { ExecuteNodeFn } from './types.ts'
 
@@ -169,6 +170,7 @@ export async function runShellFunction(
             ...opts,
           })
 
+  const bound = fd0Binding(session)
   try {
     // The body is shell code: the builtins it runs are the shell's,
     // whatever `xargs` or `env` marked the line that called it.
@@ -187,7 +189,15 @@ export async function runShellFunction(
         })
         lastExec = new ExecutionNode({ command: cmdName })
       }
-      ;[stdout, io] = await returning(executeFn, session, bodyStdin, cs, stdout, io, sink ?? null)
+      ;[stdout, io] = await returning(
+        executeFn,
+        session,
+        statementStdin(session, bodyStdin, bound),
+        cs,
+        stdout,
+        io,
+        sink ?? null,
+      )
       lastExec.exitCode = io.exitCode
       return [stdout, io, lastExec]
     })

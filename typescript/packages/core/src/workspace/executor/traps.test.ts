@@ -331,3 +331,28 @@ describe('trap action lines', () => {
     await ws.close()
   })
 })
+
+// A trap's action is one more command of its shell, so it reads what fd 0 is
+// by then, not what the construct was handed.
+it.each([
+  [`echo hi | ( trap 'echo "[$(cat)]"' EXIT; exec < f; true )`, '[file]\n'],
+  [`echo hi | ( trap 'cat' EXIT; exec < f; exit 3 )`, 'file\n'],
+  [`echo hi | bash -c 'trap cat EXIT; exec < f'`, 'file\n'],
+  [`echo hi | { x=$(trap cat EXIT; exec < f); echo "[$x]"; }`, '[file]\n'],
+  [`echo hi | { trap 'echo "[$(cat)]"' ERR; exec < f; false; }`, '[file]\n'],
+  [`echo hi | { trap cat ERR; exec < f; true | false; }`, 'file\n'],
+  [`echo hi | ( trap cat ERR; exec < f; false )`, 'file\n'],
+  [`echo hi | bash -c 'trap cat ERR; exec < f; false'`, 'file\n'],
+  [`echo hi | { g() { trap 'echo "[$(cat)]"' RETURN; exec < f; }; g; }`, '[file]\n'],
+  [`echo hi | { trap 'cat; trap - RETURN' RETURN; source ./s; }`, 'file\n'],
+  // A pipe attached after the `exec` still wins.
+  ['exec < f; echo hi | { trap cat ERR; false; }', 'hi\n'],
+])('reads what `exec <` opened in an action: %s', async (line, expected) => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell("cd /; echo file > f; echo 'exec < f' > s")
+    expect((await ws.shell(line)).stdoutText).toBe(expected)
+  } finally {
+    await ws.close()
+  }
+})

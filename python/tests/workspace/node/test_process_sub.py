@@ -206,3 +206,24 @@ async def test_line_releases_its_descriptors(command, expected):
         await assert_released(ws)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("echo hi | cat <(cat)", "hi\n"),
+        ("echo hi | { cat <(cat); }", "hi\n"),
+        ("echo hi | { cat <(true); cat; }", "hi\n"),
+        ("cat <(cat)", ""),
+    ],
+)
+async def test_an_input_substitution_reads_the_input_of_its_shell(
+    line, expected
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await asyncio.wait_for(ws.shell(line), 10)
+        assert await io.stdout_str() == expected
+    finally:
+        await ws.close()

@@ -94,8 +94,10 @@ from mirage.workspace.executor.control import Unwinding, ended
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.executor.statement import (
     StatusSnapshot,
+    fd0_binding,
     record_status,
     snapshot_status,
+    statement_stdin,
 )
 from mirage.workspace.executor.traps import finish_shell, inherit_traps
 from mirage.workspace.history.line import LineHistory
@@ -371,7 +373,7 @@ async def recurse(
                         deps,
                         tree,
                         context,
-                        None,
+                        opts.get("stdin"),
                         command_substitution=True,
                         read=read,
                         route=route,
@@ -396,6 +398,7 @@ async def recurse(
     if substitution:
         context = child_context(context, records)
         context.frame.substitution = True
+        context.frame.inherit(opts.get("stdin"), context.session)
         session = context.session
         # A backtick's body is read as it runs, so a refusal in it names
         # the substitution, as bash's does; a `$( )` was read with its line.
@@ -408,6 +411,7 @@ async def recurse(
             and not (node.text or b"").startswith(b"`")
         )
         child_token = set_current_evaluation(context, owner=ws.sessions)
+    bound = fd0_binding(session)
     child: ProcessHandle | None = None
 
     def full() -> None:
@@ -476,7 +480,7 @@ async def recurse(
                 ),
                 session,
                 io,
-                opts.get("stdin"),
+                statement_stdin(session, opts.get("stdin"), bound),
                 opts.get("call_stack"),
             )
             try:

@@ -1337,7 +1337,8 @@ async function runRedirects(
       }
       continue
     }
-    expanded.push(...redirectOperations(r))
+    // `0<&0` moves nothing, so an `exec` under it outlasts it.
+    if (r.move || r.target !== r.fd) expanded.push(...redirectOperations(r))
     const refused = unusable(r)
     if (refused !== null) return opened.failed(refused)
     if (typeof r.target === 'number') {
@@ -1425,12 +1426,21 @@ async function runRedirects(
   const leave = route.record(recorder)
   session.jobOutput = route
   const unbound = {
+    ...(claimed.has(0) ? EXEC_STREAM_UNBOUND[0] : {}),
     ...(claimed.has(1) ? EXEC_STREAM_UNBOUND[1] : {}),
     ...(claimed.has(2) ? EXEC_STREAM_UNBOUND[2] : {}),
   }
   const held = Object.fromEntries(
     Object.keys(unbound).map((field) => [field, session[field as keyof typeof unbound]]),
   )
+  const borrowed = session.borrowed
+  if (claimed.has(FD_STDIN)) {
+    // The input it replaced stays open till the redirect ends.
+    session.borrowed = [
+      ...borrowed,
+      ...[session.execStdin, stdin].filter((source) => source instanceof SharedInput),
+    ]
+  }
   Object.assign(session, unbound)
   recorder.execStreams = [session.execStdout, session.execStderr]
   const depth = session.shadowed.length
@@ -1522,6 +1532,7 @@ async function runRedirects(
   } finally {
     if (cancelled === null) await recorder.abort()
     Object.assign(session, held)
+    session.borrowed = borrowed
     session.shadowed.length = depth
     leave()
     session.jobOutput = jobOutput

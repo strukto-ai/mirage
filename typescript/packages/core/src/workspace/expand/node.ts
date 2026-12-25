@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { IOResult } from '../../io/types.ts'
+import type { ByteSource, IOResult } from '../../io/types.ts'
 import { ShellVars } from '../../rs/session.ts'
 import type { Item, Shell, ShellTask, ShellTreeNode } from '../../rs/shell.ts'
 import { CallStack } from '../../shell/call_stack.ts'
@@ -135,6 +135,7 @@ export class ExpandHost implements TaskHost {
         records: new ShellVars(shell),
         limit: this.limit(node),
         ...(read === null ? {} : { read }),
+        stdin: this.input(),
         started: (process) => {
           context.frame.writers.push([null, process.record.id.pid])
         },
@@ -196,6 +197,11 @@ export class ExpandHost implements TaskHost {
     return Promise.resolve([null, true])
   }
 
+  /** What a substitution in the word reads. */
+  protected input(): ByteSource | null {
+    return this.context.frame.fd0
+  }
+
   /** No construct runs here, so none reads a line. */
   read(): Uint8Array | null {
     return null
@@ -214,9 +220,10 @@ export class ExpandHost implements TaskHost {
     // The child shell is taken where the word expands, its function's
     // locals included, so the substitution sees the shell as it stood then
     // while the command naming it goes on.
+    const stdin = this.input()
     const child = childContext(context, new ShellVars(shell))
     return processSub(named, (text, options) =>
-      childLine(child, this.executeFn, text, named, this.callStack, null, options),
+      childLine(child, this.executeFn, text, named, this.callStack, null, { stdin, ...options }),
     )
   }
 }

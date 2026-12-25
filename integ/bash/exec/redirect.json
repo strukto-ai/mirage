@@ -610,6 +610,41 @@
         "stdout": "regular file 3\nrc=0\nregular file 3\n3\n6\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "exec_under_a_redirect_of_stdin_ends_with_it",
+      "seq": 110000309,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "echo hi | { { exec <<< in; cat; } <<< out; cat; }; echo hi | { f() { exec <<< in; }; f <<< out; cat; }; echo hi | { trap cat ERR; { exec <<< in; } <<< out; false; }; ( exec <<< own; { exec <&-; } <<< out; cat )",
+      "expect": {
+        "exit": 0,
+        "stdout": "in\nhi\nhi\nhi\nown\n",
+        "stderr": ""
+      }
     }
   ]
 }

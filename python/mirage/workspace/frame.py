@@ -102,6 +102,9 @@ class ExecutionFrame:
     may read by path (``f <(cmd)`` running ``cat "$1"``).
     ``stdin`` is the pipe a pipeline stage reads, which a program the
     stage starts reads too while its standard input is still that pipe.
+    ``fd0`` is the input the running node reads, which the ``$( )`` and
+    ``<( )`` its words hold read too. ``inherited`` is that input in the
+    frames of such a substitution (``for_program``).
     ``stdin_writer`` is the one program that writes that pipe
     (``gen | tee log``), None when the stage before is anything else,
     and in a pipeline with no process table: what the stage writes is
@@ -132,6 +135,8 @@ class ExecutionFrame:
     writers: list[tuple[str | None, int]] = field(default_factory=list)
     substitution_pipes: list[BytePipe] = field(default_factory=list)
     stdin: ByteSource | None = None
+    fd0: ByteSource | None = None
+    inherited: SharedInput | None = None
     stdin_writer: PipeWriter | None = None
     ending: int | None = None
     folder_holders: dict[str, list[str]] = field(default_factory=dict)
@@ -177,7 +182,7 @@ class ExecutionFrame:
         Args:
             stdin (ByteSource | None): the input a child shell reads in
                 its parent's place (a subshell, a pipeline's first
-                stage); None for one that reads none of it (a
+                stage); None for one whose programs read none of it (a
                 substitution, a job).
         """
         return ExecutionFrame(
@@ -187,6 +192,7 @@ class ExecutionFrame:
             shell=self.shell,
             substitution=self.substitution,
             stdin_writer=self.pipe_writer_of(stdin),
+            inherited=self.inherited,
             folder_holders=self.folder_holders,
         )
 
@@ -201,3 +207,32 @@ class ExecutionFrame:
         given = stdin.lines.input if isinstance(stdin, SharedInput) else stdin
         writer = self.stdin_writer
         return writer if writer is not None and given is writer.pipe else None
+
+    def for_program(self, stdin: ByteSource | None) -> ByteSource | None:
+        """What a program or a CLI is given of ``stdin``: nothing of the
+        input a substitution only inherited. Many take all of their input
+        whether they need it or not, which would end the loop around the
+        substitution (``while read f; do n=$(git log "$f"); done``).
+
+        Args:
+            stdin (ByteSource | None): the input its command reads.
+        """
+        # shortcut: one that does read its input gets none here, until
+        # programs are fed only what they ask for.
+        source = stdin
+        while self.inherited is not None and isinstance(source, SharedInput):
+            if source.lines is self.inherited.lines:
+                return None
+            source = source.lines.input
+        return stdin
+
+    def inherit(self, stdin: ByteSource | None, session: SessionState) -> None:
+        """Start a substitution's frame on the input it inherits. What
+        ``exec <`` opened is its session's own, programs' included.
+
+        Args:
+            stdin (ByteSource | None): what the shell expanding it reads.
+            session (SessionState): the substitution's session.
+        """
+        if isinstance(stdin, SharedInput) and stdin is not session.exec_stdin:
+            self.inherited = stdin

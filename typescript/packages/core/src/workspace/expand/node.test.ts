@@ -12,8 +12,30 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { expect, it } from 'vitest'
-import { makeIntegrationWS, run } from '../../../tests/workspace/fixtures/integration_fixture.ts'
+import { describe, expect, it } from 'vitest'
+import {
+  makeIntegrationWS,
+  run,
+  runResult,
+} from '../../../tests/workspace/fixtures/integration_fixture.ts'
+import type { NOOPAccessor } from '../../accessor/base.ts'
+import { CLI, CLIHandler } from '../../commands/cli/types.ts'
+import type { Context } from '../../commands/config.ts'
+import { CommandSpec } from '../../commands/spec/types.ts'
+import { IOResult, materialize } from '../../io/types.ts'
+import { MontyRuntime } from '../../runtime/python/monty/index.ts'
+import { MountMode, type PathSpec } from '../../types.ts'
+import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { Workspace } from '../workspace/workspace.ts'
+
+async function drain(
+  _accessor: NOOPAccessor,
+  _paths: PathSpec[],
+  _texts: string[],
+  ctx: Context,
+): Promise<[Uint8Array, IOResult]> {
+  return [await materialize(ctx.stdin), new IOResult()]
+}
 
 it('expands a heredoc body by its own escapes', async () => {
   // The body rides in a double-quoted word, but a quote is plain text in it
@@ -26,4 +48,90 @@ it('expands a heredoc body by its own escapes', async () => {
   } finally {
     await ws.close()
   }
+})
+
+it.each([
+  ['echo hi | { x=$(cat); echo "[$x]"; }', '[hi]\n'],
+  ['echo hi | echo "[$(cat)]"', '[hi]\n'],
+  ['echo hi | { x=$(</dev/stdin); echo "[$x]"; }', '[hi]\n'],
+  // What a substitution reads is gone, and what it leaves is not.
+  ['echo hi | { x=$(cat); cat; echo "[$x]"; }', '[hi]\n'],
+  ['echo hi | { x=$(true); cat; echo "[$x]"; }', 'hi\n[]\n'],
+  ['printf \'a\\nb\\n\' | while read -r l; do x=$(cat); echo "$l [$x]"; done', 'a [b]\n'],
+  // A command's words expand before its redirect applies, and a construct's
+  // body after.
+  ['echo hi | { x=$(cat) < f; echo "[$x]"; }', '[hi]\n'],
+  ['echo hi | { x=$(cat); echo "[$x]"; } < f', '[file]\n'],
+  ['echo f | cat < $(cat)', 'file\n'],
+  // A word the construct expands itself reads what `exec <` opened.
+  ['echo hi | { exec < f; for i in $(cat); do echo $i; done; }', 'file\n'],
+  ['for i in 1; do exec < f; for ((j=$(wc -l); j < 3; j++)); do echo $j; done; done', '1\n2\n'],
+  ['echo hi | case hi in $(cat)) echo matched;; esac', 'matched\n'],
+  // No input at all ends at once.
+  ['x=$(cat); echo "[$x]"', '[]\n'],
+])('hands a substitution the input of its shell: %s', async (line, expected) => {
+  const { ws } = makeIntegrationWS()
+  try {
+    await ws.shell('cd /data; echo file > f')
+    expect(await runResult(ws, line)).toEqual([0, expected, ''])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('leaves a pipe still being written to the reader after a substitution', async () => {
+  // The writer waits for what the reader does with the first line, so a
+  // substitution that read ahead to the end would never return.
+  const { ws } = makeIntegrationWS()
+  const line =
+    '{ echo a; until [ -e /data/got ]; do sleep 0.01; done; echo b; } | ' +
+    '{ x=$(head -n 1); echo "$x" > /data/got; y=$(cat); echo "$x $y"; }'
+  try {
+    expect(await run(ws, line)).toBe('a b\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+describe.each([
+  ['cli', 'drain'],
+  ['runtime', `python3 -c 'print((stdin or b"").decode(), end="")'`],
+])('a program in a substitution (%s)', (_kind, program) => {
+  it.each([
+    // One that takes all of its input leaves the loop's alone.
+    ['x=$(PROGRAM)', 'a []\nb []\n'],
+    ['x=$(PROGRAM | cat)', 'a []\nb []\n'],
+    ['x=$( (PROGRAM) )', 'a []\nb []\n'],
+    ['x=$(cat <(PROGRAM))', 'a []\nb []\n'],
+    ['cat <(PROGRAM); x=', 'a []\nb []\n'],
+    ["x=$(find / -maxdepth 0 -exec bash /p ';')", 'a []\nb []\n'],
+    [`x=$(awk 'BEGIN { system("bash /p") }')`, 'a []\nb []\n'],
+    // What the line itself hands it still arrives.
+    ['x=$(echo in | PROGRAM)', 'a [in]\nb [in]\n'],
+    ['x=$(PROGRAM <<< in)', 'a [in]\nb [in]\n'],
+    ['x=$(echo in | tee >(PROGRAM) > /dev/null)', 'a [in]\nb [in]\n'],
+    ['PROGRAM; x=', 'b\na []\n'],
+    // So does what `exec <` opened, as before.
+    ['exec < /f; x=$(PROGRAM)', 'a [file]\n'],
+  ])('takes no inherited input: %s', async (line, expected) => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    ws.registerCli(
+      'drain',
+      new CLI({
+        spec: new CommandSpec({ name: 'drain' }),
+        handlers: { '': new CLIHandler({ fn: drain }) },
+      }),
+    )
+    const body = line.replace('PROGRAM', program)
+    try {
+      await ws.shell(`echo file > /f; cat > /p <<'EOF'\n${program}\nEOF`)
+      const loop = `printf 'a\\nb\\n' | while read -r l; do ${body}; echo "$l [$x]"; done`
+      expect(await run(ws, loop)).toBe(expected)
+    } finally {
+      await ws.close()
+    }
+  })
 })

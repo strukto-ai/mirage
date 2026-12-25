@@ -248,6 +248,7 @@ export abstract class Runtime<E = unknown> {
   ): Promise<RunResult> {
     const processes = this.binding?.processes ?? null
     const { process: shell, session, evaluation } = currentCaller()
+    if (evaluation != null) ctx = { ...ctx, stdin: evaluation.frame.forProgram(ctx.stdin) }
     const machine = this.machine
     if (machine === null || processes === null || shell == null || session == null) return run(ctx)
     const instance = processes.machineInstance?.(machine) ?? null

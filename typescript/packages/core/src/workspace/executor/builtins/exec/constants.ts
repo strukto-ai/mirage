@@ -54,10 +54,11 @@ export const EXEC_STREAM_FIELDS = [
   'execStdinIdentity',
 ] as const
 
-// The `exec` binding of each standard output stream with no `exec`
+// The `exec` binding of each standard stream with no `exec`
 // redirect in force: what a statement's own redirect of the stream holds it
 // at while the statement runs.
 export const EXEC_STREAM_UNBOUND = {
+  0: { execStdin: null, execStdinUnreadable: null, execStdinIdentity: null },
   1: { execStdout: null, execStdoutAppend: false, execStdoutInput: null },
   2: { execStderr: null, execStderrAppend: false, execStderrInput: null },
 } as const

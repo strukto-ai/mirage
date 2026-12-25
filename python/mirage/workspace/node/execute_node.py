@@ -73,6 +73,7 @@ from mirage.shell.helpers import (
     get_redirects,
     get_text,
     get_while_parts,
+    may_substitute,
     read_row,
     with_own_redirects,
 )
@@ -656,6 +657,17 @@ async def _run_redirected(
         forked=forked,
         links=namespace.session_links(context.session),
     )
+    # The targets, and a simple command's words, expand before the redirects
+    # apply. One hoisted off a pipeline's stage has no node of its own.
+    if stdin is not None and (
+        any(
+            isinstance(r.target, str) and may_substitute(r.target)
+            for r in redirects
+        )
+        or (command is not None and may_substitute(get_text(command)))
+    ):
+        stdin = share(stdin)
+    context.frame.fd0 = stdin
     if is_bare_exec(command):
         if any(
             r.kind == RedirectKind.READWRITE
@@ -870,6 +882,15 @@ async def execute_node(
     await line_handle.checkpoint(deps.cancel)
     job_table = deps.job_table
     sink = deps.sink
+    # The statements a construct runs, and the substitutions a node's words
+    # hold, all read one descriptor, as bash's do: `read` takes its line and
+    # the command after it gets the rest, in a group, a loop, a list, a
+    # subshell or a nested shell alike. A plain command's own input reaches
+    # it as its producer cut it.
+    if stdin is not None and (
+        node_kind(node) in STREAMING_KINDS or may_substitute(get_text(node))
+    ):
+        stdin = share(stdin)
     run = partial(_execute_node_body, deps, node, context, stdin, call_stack)
     # The node's own `<(...)` files go when it ends, so a command still
     # reading one is read out first.
@@ -878,6 +899,10 @@ async def execute_node(
     context.frame.process_sub = process_subs.open
     writers = context.frame.writers
     context.frame.writers = [w for w in writers if w[0] is not None]
+    fd0 = context.frame.fd0
+    # A redirect's own command keeps what `_run_redirected` set.
+    if opts.get("own_diagnostics", True):
+        context.frame.fd0 = stdin
     try:
         # What expanding the node printed (a substitution's stderr) goes
         # out with the node's own stderr, unless its caller collects it: a
@@ -927,6 +952,7 @@ async def execute_node(
     finally:
         context.frame.process_sub = previous
         context.frame.writers = writers
+        context.frame.fd0 = fd0
 
 
 def _names_process_sub(word: TSNodeLike) -> bool:
@@ -1488,12 +1514,6 @@ async def _execute_node_body(
     kind = node_kind(node)
     scope = scope_kind(node, kind)
 
-    # The statements a construct runs all read one descriptor, as bash's
-    # do: `read` takes its line and the command after it gets the rest,
-    # in a group, a loop, a list, a subshell or a nested shell alike.
-    if kind in STREAMING_KINDS:
-        stdin = share(stdin)
-
     # A sink turns this walk from "return your output" into "write your
     # output". Sequencing constructs pass it to their children so each
     # statement lands as it finishes, and so do a command (a function
@@ -1777,6 +1797,7 @@ async def _execute_node_body(
             execute_fn,
             cs,
             admit_command=admit_loop_command,
+            stdin=stdin,
         )
 
     if scope == ScopeKind.DEFERRED:

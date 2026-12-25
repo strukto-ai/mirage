@@ -29,6 +29,7 @@ import { COBRA_EXIT, cobraRefusal, leafMessage } from '../../../commands/cli/cob
 import { CLAP_EXIT, CLICK_EXIT, CLI_CONFIG_ENV } from '../../../commands/cli/constants.ts'
 import { type CLI, type CLIHandler, FormattedCommandRoot } from '../../../commands/cli/types.ts'
 import type { CommandFnResult, Context } from '../../../commands/config.ts'
+import { getCurrentEvaluation } from '../../../context/session_context.ts'
 import { leafParse, nodeHelp, ownsArgv, walk } from '../../../commands/cli/walk.ts'
 import {
   type OutputFn,
@@ -625,8 +626,9 @@ export async function runWalked(
   // needs a mount refuses there on its own. A leaf at the root is the program
   // itself, so its spec takes the name it is installed under.
   const leaf: CommandSpecInit = walked.leaf
+  const evaluation = getCurrentEvaluation()
   const ctx: Context = {
-    stdin,
+    stdin: evaluation === null ? stdin : evaluation.frame.forProgram(stdin),
     flags: walked.flags,
     cwd: PathSpec.fromStrPath(session.cwd),
     env: envSnapshot(session),

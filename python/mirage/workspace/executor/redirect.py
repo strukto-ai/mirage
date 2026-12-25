@@ -1704,7 +1704,9 @@ async def _handle_redirect(
                         _shell_failure(bad_descriptor_line(bad))
                     )
             continue
-        expanded.extend(redirect_operations(r))
+        # `0<&0` moves nothing, so an `exec` under it outlasts it.
+        if r.move or r.target != r.fd:
+            expanded.extend(redirect_operations(r))
         unusable = _unusable(r)
         if unusable is not None:
             return await opened.failed(unusable)
@@ -1827,6 +1829,17 @@ async def _handle_redirect(
         for field, value in fields.items()
     }
     held = {field: getattr(session, field) for field in unbound}
+    borrowed = session._borrowed
+    if FD_STDIN in claimed:
+        # The input it replaced stays open till the redirect ends.
+        session._borrowed = [
+            *borrowed,
+            *(
+                source
+                for source in (session.exec_stdin, stdin)
+                if isinstance(source, SharedInput)
+            ),
+        ]
     for field, value in unbound.items():
         setattr(session, field, value)
     recorder.exec_streams = (session.exec_stdout, session.exec_stderr)
@@ -1933,6 +1946,7 @@ async def _handle_redirect(
             await recorder.abort()
         for field, value in held.items():
             setattr(session, field, value)
+        session._borrowed = borrowed
         del session.shadowed[depth:]
         reset_caller(enclosing)
         leave()

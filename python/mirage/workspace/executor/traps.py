@@ -41,10 +41,12 @@ from mirage.shell.types import TSNodeLike
 from mirage.workspace.executor.statement import (
     Written,
     as_written,
+    fd0_binding,
     land,
     record_status,
     restore_status,
     snapshot_status,
+    statement_stdin,
 )
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
@@ -809,18 +811,24 @@ async def end_shell(
     Args:
         execute_fn (Callable[..., Any] | None): runs the action.
         session (SessionState): the child shell.
-        stdin (ByteSource | None): its standard input.
+        stdin (ByteSource | None): what it was handed as it started.
         call_stack (CallStack | None): its frames.
         body (Awaitable): the child's run.
         sink (JobConsole | None): where the body wrote as it ran, for
             the action to write to as it runs; None to return what it
             wrote after the body's output.
     """
+    bound = fd0_binding(session)
     try:
         stdout, io, exec_node = await body
     except ExitSignal as sig:
         cleanup = await run_exit_trap(
-            execute_fn, session, sig.contained_code, stdin, call_stack, sink
+            execute_fn,
+            session,
+            sig.contained_code,
+            statement_stdin(session, stdin, bound),
+            call_stack,
+            sink,
         )
         await session.end_substitutions()
         if cleanup is not None:
@@ -830,7 +838,12 @@ async def end_shell(
         raise
     except ReturnSignal as sig:
         cleanup = await run_exit_trap(
-            execute_fn, session, sig.exit_code, stdin, call_stack, sink
+            execute_fn,
+            session,
+            sig.exit_code,
+            statement_stdin(session, stdin, bound),
+            call_stack,
+            sink,
         )
         await session.end_substitutions()
         if cleanup is not None:
@@ -844,7 +857,12 @@ async def end_shell(
         return stdout, io, exec_node
     stdout = await apply_barrier(stdout, io, BarrierPolicy.VALUE)
     cleanup = await run_exit_trap(
-        execute_fn, session, io.exit_code, stdin, call_stack, sink
+        execute_fn,
+        session,
+        io.exit_code,
+        statement_stdin(session, stdin, bound),
+        call_stack,
+        sink,
     )
     await session.end_substitutions()
     if cleanup is None:

@@ -57,8 +57,8 @@ class GenericCommand:
             drains (comm, fold), so a cross-mount run hands that output
             on live.
         gives_back (bool): it cuts a shared standard input itself and
-            hands back what it leaves (head, sed, grep -m), so that input
-            reaches it whole.
+            hands back what it leaves (head, sed, grep -m) or hands it on
+            to the commands it runs (awk), so that input reaches it whole.
         facts (LineFacts | FactsFn): what a line of it does: one answer
             no option changes, or the function that reads it off the
             line.
