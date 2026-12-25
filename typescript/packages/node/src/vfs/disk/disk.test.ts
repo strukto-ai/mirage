@@ -628,27 +628,43 @@ describe('DiskVFS — cp -r past a folder it may not open', () => {
 })
 
 describe('DiskVFS — grep of a folder it may not open', () => {
+  const folders = { shut: 0, others: 0o044, mine: 0o700, listed: 0o400 }
+
   // Outputs from GNU grep 3.11 (debian:stable-slim), not run as root.
   it.skipIf(process.getuid?.() === 0).each([
-    ['grep -c foo shut a', 'a:1\n', 'grep: shut: Permission denied\n'],
-    ['grep -cs foo shut a', 'a:1\n', ''],
-    ['grep -L foo shut', '', 'grep: shut: Permission denied\n'],
-    ['grep -c -d skip foo shut a', 'a:1\n', 'grep: shut: Permission denied\n'],
-    ['grep foo shut/', '', 'grep: shut/: Permission denied\n'],
-    ['grep -c foo mine a', 'mine:0\na:1\n', 'grep: mine: Is a directory\n'],
-  ])('%s', async (line, stdout, stderr) => {
+    [
+      'grep -c foo shut others a',
+      'a:1\n',
+      'grep: shut: Permission denied\ngrep: others: Permission denied\n',
+      2,
+    ],
+    ['grep -cs foo shut a', 'a:1\n', '', 2],
+    ['grep -L foo shut', '', 'grep: shut: Permission denied\n', 2],
+    ['grep -c -d skip foo shut a', 'a:1\n', 'grep: shut: Permission denied\n', 2],
+    ['grep foo shut/', '', 'grep: shut/: Permission denied\n', 2],
+    [
+      'grep -c foo mine listed a',
+      'mine:0\nlisted:0\na:1\n',
+      'grep: mine: Is a directory\ngrep: listed: Is a directory\n',
+      2,
+    ],
+    ['grep -c -d skip foo mine listed a', 'a:1\n', '', 0],
+  ])('%s', async (line, stdout, stderr, status) => {
     await writeFile(join(root, 'a'), 'foo\n')
-    await mkdir(join(root, 'shut'))
-    await mkdir(join(root, 'mine'))
-    await chmod(join(root, 'shut'), 0)
-    await chmod(join(root, 'mine'), 0o700)
+    for (const [name, mode] of Object.entries(folders)) {
+      await mkdir(join(root, name))
+      await writeFile(join(root, name, 'b'), 'foo\n')
+      await chmod(join(root, name), mode)
+    }
     const ws = new Workspace({ '/w': [res, MountMode.READ] as const })
     try {
       await ws.shell('cd /w')
       const ran = await ws.shell(line)
-      expect([ran.stdoutText, ran.stderrText, ran.exitCode]).toEqual([stdout, stderr, 2])
+      expect([ran.stdoutText, ran.stderrText, ran.exitCode]).toEqual([stdout, stderr, status])
+      await expect(ws.vfs.read('/w/shut')).rejects.toMatchObject({ code: 'EACCES' })
+      await expect(ws.vfs.read('/w/listed')).rejects.toMatchObject({ code: 'EISDIR' })
     } finally {
-      await chmod(join(root, 'shut'), 0o755)
+      for (const name of Object.keys(folders)) await chmod(join(root, name), 0o755)
       await ws.close()
     }
   })

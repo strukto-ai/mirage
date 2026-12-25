@@ -105,35 +105,41 @@ async def test_a_capped_root_counts_past_an_unreadable_folder(
     os.geteuid() == 0, reason="root can read chmod 000 folders"
 )
 @pytest.mark.parametrize(
-    ("line", "stdout", "stderr"),
+    ("line", "stdout", "stderr", "status"),
     [
         (
-            "grep -c foo shut a",
+            "grep -c foo shut others a",
             "a:1\n",
-            "grep: shut: Permission denied\n",
+            "grep: shut: Permission denied\ngrep: others: Permission denied\n",
+            2,
         ),
-        ("grep -cs foo shut a", "a:1\n", ""),
-        ("grep -L foo shut", "", "grep: shut: Permission denied\n"),
+        ("grep -cs foo shut a", "a:1\n", "", 2),
+        ("grep -L foo shut", "", "grep: shut: Permission denied\n", 2),
         (
             "grep -c -d skip foo shut a",
             "a:1\n",
             "grep: shut: Permission denied\n",
+            2,
         ),
-        ("grep foo shut/", "", "grep: shut/: Permission denied\n"),
+        ("grep foo shut/", "", "grep: shut/: Permission denied\n", 2),
         (
-            "grep -c foo mine a",
-            "mine:0\na:1\n",
-            "grep: mine: Is a directory\n",
+            "grep -c foo mine listed a",
+            "mine:0\nlisted:0\na:1\n",
+            "grep: mine: Is a directory\ngrep: listed: Is a directory\n",
+            2,
         ),
+        ("grep -c -d skip foo mine listed a", "a:1\n", "", 0),
     ],
 )
 async def test_grep_counts_no_folder_it_may_not_open(
-    tmp_path, line, stdout, stderr
+    tmp_path, line, stdout, stderr, status
 ):
     # Outputs from GNU grep 3.11 (debian:stable-slim), not run as root.
+    folders = {"shut": 0, "others": 0o044, "mine": 0o700, "listed": 0o400}
     (tmp_path / "a").write_text("foo\n")
-    for name, mode in (("shut", 0), ("mine", 0o700)):
+    for name, mode in folders.items():
         (tmp_path / name).mkdir()
+        (tmp_path / name / "b").write_text("foo\n")
         (tmp_path / name).chmod(mode)
     ws = Workspace({"/w": DiskVFS(str(tmp_path))}, mode=MountMode.READ)
     try:
@@ -143,9 +149,14 @@ async def test_grep_counts_no_folder_it_may_not_open(
             await ran.stdout_str(),
             await ran.stderr_str(),
             ran.exit_code,
-        ) == (stdout, stderr, 2)
+        ) == (stdout, stderr, status)
+        with pytest.raises(PermissionError):
+            await ws.vfs.read("/w/shut")
+        with pytest.raises(IsADirectoryError):
+            await ws.vfs.read("/w/listed")
     finally:
-        (tmp_path / "shut").chmod(0o755)
+        for name in folders:
+            (tmp_path / name).chmod(0o755)
         await ws.close()
 
 

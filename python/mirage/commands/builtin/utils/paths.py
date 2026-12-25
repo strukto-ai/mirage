@@ -315,7 +315,9 @@ async def read_hit_a_dir(
     Two ways the answer can be yes, in probe-cost order. The errno itself
     costs nothing. The stat is one call and decides, as a lookup does:
     the store describes a directory deeper keys imply, so a stat that
-    finds nothing means nothing is there.
+    finds nothing means nothing is there. A denied key may be such a
+    directory, but a store that keeps modes refuses to open one its
+    reader is shut out of, as open(2) does, and that refusal stands.
 
     A no leaves the original error untouched, so nothing is swallowed:
     the caller re-raises what the backend said. The probe is broad for
@@ -341,7 +343,8 @@ async def read_hit_a_dir(
     except Exception as probe:
         logger.debug("read probe: stat %s failed: %s", path.virtual, probe)
         return False
-    return st.type == FileType.DIRECTORY
+    refused = isinstance(exc, PermissionError) and st.mode is not None
+    return st.type == FileType.DIRECTORY and not refused
 
 
 async def absent_dest_error(

@@ -18,7 +18,7 @@ import { stdinStream, stdinStat } from '../utils/stream.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
-import { fsStrerror, isFsError, isWalkError, walkRefusal } from '../../../errors/fs.ts'
+import { fsStrerror, isEisdir, isFsError, isWalkError, walkRefusal } from '../../../errors/fs.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
 import { followedStat } from '../../../view/namespace_view.ts'
 import { respellOne } from '../../../utils/path.ts'
@@ -558,8 +558,8 @@ export async function grepGeneric(
           paged = found.listing
         }
         entries = paged === null ? await rd(p.virtual) : paged.children(p.virtual)
-      } else if (info.type === FileType.DIRECTORY && mayRefuse(info)) {
-        await rd(p.virtual)
+      } else if (info.type === FileType.DIRECTORY) {
+        await tryOpen(p, info, stream)
       }
     } catch (error) {
       if (!isWalkError(error)) throw error
@@ -703,12 +703,18 @@ export async function grepGeneric(
 }
 
 /**
- * Whether a folder's mode shuts some user out, so opening it may be refused, as
- * only listing it tells. Any other folder costs no call. Mirrors Python's
- * `_may_refuse`.
+ * Open a folder, which fails where its mode shuts the reader out. One with all
+ * three read bits shuts no one out, so it costs no call. Mirrors Python's
+ * `_try_open`.
  */
-function mayRefuse(folder: FileStat): boolean {
-  return folder.mode !== null && (folder.mode & 0o004) === 0
+async function tryOpen(folder: PathSpec, info: FileStat, read: ReadStreamFn): Promise<void> {
+  if (info.mode === null || (info.mode & 0o444) === 0o444) return
+  try {
+    await materialize(read(folder))
+  } catch (err) {
+    if (!isEisdir(err)) throw err
+    logger.debug?.(`grep opened ${folder.virtual}: ${String(err)}`)
+  }
 }
 
 /** The file a target reads whole, null for a folder and for stdin. */

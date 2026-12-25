@@ -111,6 +111,19 @@ it('asks only the stat after a failed read', async () => {
   expect(await readHitADir(directory, path, MISSING)).toBe(true)
 })
 
+// A denied key may name a directory of an object store, which keeps no modes.
+// Any other store refuses the open itself.
+it.each([
+  [null, 'EACCES', true],
+  [0o700, 'EACCES', false],
+  [0o700, 'EPERM', false],
+])('lets a refused open stand where the store keeps modes (%s, %s)', async (mode, code, hit) => {
+  const directory = () =>
+    Promise.resolve(new FileStat({ name: 'd', type: FileType.DIRECTORY, mode }))
+  const denied = Object.assign(new Error('refused'), { code })
+  expect(await readHitADir(directory, spec('/data/d'), denied)).toBe(hit)
+})
+
 // With no link in the workspace there is nothing to follow or read.
 it('follows and reads no link without a link view', () => {
   expect([linkFollow(null), linkTarget(null), linkTarget(undefined)]).toEqual([null, null, null])

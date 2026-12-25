@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { grepGeneric } from './grep.ts'
-import { eacces } from '../../../errors/fs.ts'
+import { eacces, eisdir } from '../../../errors/fs.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { materialize } from '../../../io/types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -109,14 +109,14 @@ it('false flags turn nothing on', async () => {
   expect(dec.decode(await materialize(io.stderr))).toBe('grep: /d: Is a directory\n')
 })
 
-it('lists a folder only where opening it may fail', async () => {
+it('opens a folder only where that may fail', async () => {
   const modes: Record<string, number | null> = {
     '/plain': null,
     '/open': 0o755,
     '/mine': 0o700,
-    '/shut': 0,
+    '/shut': 0o044,
   }
-  const listed: string[] = []
+  const opened: string[] = []
   const result = await grepGeneric(
     'grep',
     Object.keys(modes).map((p) => PathSpec.fromStrPath(p)),
@@ -130,12 +130,10 @@ it('lists a folder only where opening it may fail', async () => {
           mode: modes[p.virtual] ?? null,
         }),
       ),
+    readdir,
     (p) => {
-      listed.push(p.virtual)
-      return p.virtual === '/shut' ? Promise.reject(eacces(p.virtual)) : Promise.resolve([])
-    },
-    () => {
-      throw new Error('a folder is not read')
+      opened.push(p.virtual)
+      throw p.virtual === '/shut' ? eacces(p.virtual) : eisdir(p.virtual)
     },
   )
   if (result === null) throw new Error('missing grep result')
@@ -150,7 +148,7 @@ it('lists a folder only where opening it may fail', async () => {
     ].join(''),
   )
   expect(io.exitCode).toBe(2)
-  expect(listed).toEqual(['/mine', '/shut'])
+  expect(opened).toEqual(['/mine', '/shut'])
 })
 
 // Outputs from GNU grep 3.11 (debian:stable-slim), each line in a fresh
