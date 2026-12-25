@@ -838,20 +838,17 @@ describe('file search query', () => {
     expect(Object.isFrozen(root.texts)).toBe(true)
   })
 
-  it.each(['grep -rl -m0 transcript /db', 'rg -l -m0 --max-filesize 1 transcript /db'])(
-    'keeps directory checks at max count zero for %s',
-    async (command) => {
-      const db = new AdmittingSQLiteVFS()
-      expect(await shell(db, command)).toEqual(['', '', 1])
-      expect(db.queries).toHaveLength(1)
-      const [query] = db.queries
-      if (query === undefined) throw new Error('missing file search query')
-      expect(query.maxFilesize).toBeUndefined()
-      expect(query.shouldEnterDirectory('child')).toBe(true)
-      expect(query.shouldSearchFile('a')).toBe(false)
-      expect(query.shouldSearchFile('child/b')).toBe(false)
-    },
-  )
+  it('keeps directory checks at max count zero for rg', async () => {
+    const db = new AdmittingSQLiteVFS()
+    expect(await shell(db, 'rg -l -m0 --max-filesize 1 transcript /db')).toEqual(['', '', 1])
+    expect(db.queries).toHaveLength(1)
+    const [query] = db.queries
+    if (query === undefined) throw new Error('missing file search query')
+    expect(query.maxFilesize).toBeUndefined()
+    expect(query.shouldEnterDirectory('child')).toBe(true)
+    expect(query.shouldSearchFile('a')).toBe(false)
+    expect(query.shouldSearchFile('child/b')).toBe(false)
+  })
 
   it('lists files without matches for grep -rL -m0', async () => {
     const command = 'grep -rL -m0 transcript /db'
@@ -859,7 +856,10 @@ describe('file search query', () => {
     const result = await shell(db, command)
     expect(result).toEqual(await shell(new SQLiteVFS(), command))
     expect(result[0].trim().split('\n').sort()).toEqual(['/db/a', '/db/child/b', '/db/other'])
-    expect(db.queries).toEqual([])
+    // Without -L, grep looks at no operand.
+    const idle = new AdmittingSQLiteVFS()
+    expect(await shell(idle, 'grep -rl -m0 transcript /db')).toEqual(['', '', 1])
+    expect(idle.queries).toEqual([])
   })
 })
 

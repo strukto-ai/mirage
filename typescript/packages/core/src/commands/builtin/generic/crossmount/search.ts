@@ -16,7 +16,7 @@ import { combinedExit } from './fanout/exit.ts'
 import { crossesOwners, indexedLinkNames, ownedScopes } from './scopes.ts'
 import type { CrossResult, RunSingle, OwnedScope, OperandOrigin } from './types.ts'
 import { operandOutput, runSeparator } from './utils.ts'
-import { GrepResult, filenameMode, lineWarnings, parseFlags } from '../grep.ts'
+import { GrepResult, endsEarly, filenameMode, lineWarnings, parseFlags } from '../grep.ts'
 import {
   labelFlags,
   mapsAhead,
@@ -213,6 +213,9 @@ export async function runSearch(
   const rg = name === 'rg' ? parseRgFlags(view) : null
   const listing = rg === null ? null : rgTypeListing(rg)
   if (listing !== null) return listing
+  // It looks at no operand, so one run says all the line does.
+  if (grep !== null && endsEarly(grep))
+    return runNative(name, paths.slice(0, 1), [...texts], flags, signal ? { signal } : {})
   // --ignore-file's rules judge every walked file, the ones a nested mount
   // turns into operands of their own runs too; each run reads them again, so
   // a file that could not be read is noted once, here.

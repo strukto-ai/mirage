@@ -854,7 +854,7 @@ function queryFor(
     modes: originals?.modes ?? null,
   }
   // A complete batch still replaces the walk at -m0. Keep directory diagnostics.
-  if (f.maxCount === 0 && (!('recursive' in f) || pruneGrep(f))) {
+  if (f.maxCount === 0 && !('recursive' in f)) {
     return Object.freeze({
       ...content,
       shouldSearchFile: () => false,

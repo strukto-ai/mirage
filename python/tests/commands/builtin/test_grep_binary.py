@@ -1,10 +1,7 @@
 import pytest
 
 from mirage.commands.builtin.generic.grep import parse_flags
-from mirage.commands.builtin.grep_binary import (
-    group_line,
-    name_end,
-)
+from mirage.commands.builtin.grep_binary import group_line
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 
@@ -26,8 +23,3 @@ def _flags(**flags):
 def test_groups_are_separated_only_where_lines_print_with_context(flags, line):
     # grep 3.11: -A0 still separates groups; -c prints no lines to separate.
     assert group_line(_flags(**flags)) == line
-
-
-def test_a_listed_name_ends_in_nul_under_z():
-    assert name_end(_flags()) == b"\n"
-    assert name_end(_flags(null=True)) == b"\0"

@@ -35,7 +35,7 @@
       "command": "grep -c checkout-flow /lf/traces",
       "expect": {
         "exit": 2,
-        "stdout": "",
+        "stdout": "0\n",
         "stderr": "grep: /lf/traces: Is a directory\n"
       }
     },

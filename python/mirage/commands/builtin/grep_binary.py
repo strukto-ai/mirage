@@ -62,12 +62,3 @@ def group_line(f: GrepFlags) -> bytes:
     ):
         return b""
     return f.group_separator + b"\n"
-
-
-def name_end(f: GrepFlags) -> bytes:
-    """What follows a file name -l or -L prints: NUL under -Z.
-
-    Args:
-        f (GrepFlags): parsed flags.
-    """
-    return b"\0" if f.null else b"\n"

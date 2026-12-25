@@ -47,6 +47,7 @@ from mirage.commands.builtin.generic.crossmount.utils import (
 )
 from mirage.commands.builtin.generic.grep import (
     GrepResult,
+    ends_early,
     filename_mode,
     line_warnings,
     parse_flags,
@@ -297,6 +298,11 @@ async def run_search(
     rg = parse_rg_flags(view) if name == "rg" else None
     if rg is not None and (listing := rg_type_listing(rg)) is not None:
         return listing
+    if grep is not None and ends_early(grep):
+        # It looks at no operand, so one run says all the line does.
+        return await context.run_native(
+            name, [paths[0]], list(texts), FlagBag(flags)
+        )
     link_names = (
         indexed_link_names(links)
         if links is not None
