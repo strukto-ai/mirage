@@ -50,7 +50,7 @@ import {
 import { resolveFusermountBinary } from '@struktoai/mirage-node/fuse/mount'
 
 // Size-unknown probe: a caching mount whose backend names no size simulates
-// API-backed mounts (Linear, Slack, Trello, ...) whose byte size is unknown
+// API-backed mounts (Slack, Notion, ...) whose byte size is unknown
 // until the content is fetched. Over FUSE such files must stat as 0 until
 // first open and read fully afterwards, and once read the workspace cache
 // sizes them (see the CLAUDE.md FUSE section).

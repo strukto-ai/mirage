@@ -303,18 +303,12 @@ const OPENERS: Record<string, (target: Target) => Promise<Opened>> = {
     const base = env('TRELLO_URL')
     await reset(`${base}/reset`)
     const auth = { api_key: 'integ-key', api_token: 'integ-token', base_url: base }
-    // A target may scope the install to one mount's workspace and boards.
-    const scope = target.mounts.find((m) => m.path === target.cli_scope)?.config ?? {}
     return {
       simulator: base,
-      mounts: mounts(target, (m) => ({ ...auth, ...(m.config ?? {}) })),
-      ...(target.clis?.includes('trello') === true
-        ? {
-            tools: {
-              trello: { source: { cli: 'trello' }, config: { ...auth, ...scope } },
-            },
-          }
-        : {}),
+      mounts: mounts(target, () => ({})),
+      tools: {
+        trello: { source: { cli: 'trello' }, config: { ...auth, ...target.trello_scope } },
+      },
     }
   },
   airtable: async (target) => {
@@ -448,7 +442,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Opened>> = {
         config: { base_url: auth.base_url, headers: { Authorization: auth.api_key } },
       }
     }
-    return { simulator: origin, mounts: mounts(target, () => auth), tools }
+    return { simulator: origin, mounts: mounts(target, () => ({})), tools }
   },
 }
 
@@ -466,7 +460,6 @@ const COLD_SIZE = new Set([
   'notion_grep_early_then_full_read',
   'sz_notion_page_json_is_size_unknown_until_read',
   'g_native_tree_walk_sizes_from_the_read',
-  'sz_trello_comments_jsonl_is_size_unknown_until_read',
 ])
 
 function needsMore(c: Case): boolean {

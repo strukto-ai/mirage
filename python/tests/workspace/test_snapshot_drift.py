@@ -328,7 +328,7 @@ def _drop_path_from_cache(ws, path: str) -> None:
 
 def test_live_only_mount_does_not_block_snapshot(tmp_path, caplog):
     """Workspaces with non-supports_snapshot mounts (RAM here as a stand-
-    in for Gmail/Slack/Linear) snapshot fine; no fingerprints are
+    in for Gmail/Slack) snapshot fine; no fingerprints are
     captured for those paths and the load layer logs an honest warning
     surfacing the live-only mount list.
     """

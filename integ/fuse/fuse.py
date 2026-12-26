@@ -47,7 +47,7 @@ ProbeValue = str | int | bool | None
 class SizelessRAM(RAMVFS):
     """A caching mount whose backend names no size.
 
-    Simulates API-backed mounts (Linear, Slack, Trello, ...) whose byte
+    Simulates API-backed mounts (Slack, Notion, ...) whose byte
     size is unknown until the content is fetched: over FUSE such files must
     stat as 0 until first open and read fully afterwards, and once read
     the workspace cache sizes them.

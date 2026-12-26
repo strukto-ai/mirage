@@ -2,7 +2,7 @@
 
 Runs Hermes' terminal and file tools in a [Mirage](https://github.com/strukto-ai/mirage) workspace. Every command the `terminal` tool runs, and every `read_file`, `write_file`, `patch` and `search_files`, goes to the workspace instead of your computer.
 
-A Mirage workspace mounts services as folders, such as S3, GitHub, Slack, Linear or a local directory, under one bash-compatible shell. Mirage runs `cat`, `grep`, pipes and redirects itself, and runs other programs (`python3`, `git`, `node`) on a machine you add to the workspace, such as a Docker container or an E2B sandbox.
+A Mirage workspace mounts services as folders, such as S3, GitHub, Slack or a local directory, under one bash-compatible shell. Mirage runs `cat`, `grep`, pipes and redirects itself, and runs other programs (`python3`, `git`, `node`) on a machine you add to the workspace, such as a Docker container or an E2B sandbox.
 
 ## Setup
 

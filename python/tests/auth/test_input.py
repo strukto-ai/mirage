@@ -85,7 +85,7 @@ def test_vfs_accepts_auth_and_preserves_raw_inputs():
         assert TOKEN not in json.dumps(github.get_state())
     assert settings == {**REPO, "auth": AUTH}
     key = {"type": "api_key", "api_key": TOKEN}
-    assert vfs_input("linear", {"auth": key}) == {"api_key": TOKEN}
+    assert vfs_input("notion", {"auth": key}) == {"api_key": TOKEN}
     assert tool_input({"source": {"cli": "ntn"}, "auth": key})["config"] == {
         "api_key": TOKEN
     }
@@ -96,8 +96,8 @@ async def test_none_leaves_credentials_to_the_source_schema():
     settings = {**REPO, "auth": None}
     assert build_vfs("github", settings).config.token is None
     assert settings == {**REPO, "auth": None}
-    with pytest.raises(ValueError, match="api_key"):
-        build_vfs("linear", {"auth": None})
+    with pytest.raises(ValueError, match="token"):
+        build_vfs("airtable", {"auth": None})
     block = {
         "source": {"graphql": "query Orders { orders { total } }"},
         "auth": None,

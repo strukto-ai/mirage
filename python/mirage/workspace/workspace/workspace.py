@@ -2820,7 +2820,7 @@ class Workspace:
 
         NOT captured:
             * Live state of mounts with ``supports_snapshot=False``
-              (Gmail, Slack, Linear, etc.). Load logs a warning naming
+              (Gmail, Slack, etc.). Load logs a warning naming
               them.
             * Files the agent never touched.
             * Bytes of remote objects. Recovery of original bytes works

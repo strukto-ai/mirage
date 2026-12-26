@@ -318,11 +318,11 @@ async def made_repo(origin: str, kind: str = KIND) -> HubRepo:
 
 @pytest_asyncio.fixture
 async def hub(hub_origin: str) -> AsyncIterator[HubRepo]:
-    """A model repository of its own on the Hub fake, made empty.
+    """A dataset repository of its own on the Hub fake, made empty.
 
     Args:
         hub_origin (str): the fake's origin.
     """
-    made = await made_repo(hub_origin)
+    made = await made_repo(hub_origin, "datasets")
     yield made
     await made.run.close()

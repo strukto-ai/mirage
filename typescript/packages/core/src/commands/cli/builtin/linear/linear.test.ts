@@ -16,7 +16,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { LinearClient } from '../../../../core/linear/client.ts'
 import { getIssue, resolveIssueId } from '../../../../core/linear/transport.ts'
-import { normalizeIssue } from '../../../../core/linear/normalize.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
 import { materialize, type ByteSource, type IOResult } from '../../../../io/types.ts'
 import { MountMode } from '../../../../types.ts'
@@ -324,18 +323,15 @@ describe('linear verbs', () => {
     const transport = linear.client().transport
     const issue = await getIssue(transport, await resolveIssueId(transport, null, ref))
     expect(text).toContain(`issue ${ref}: ${String(issue.title)}\n${String(issue.url)}\n`)
-    return normalizeIssue(issue)
+    return issue
   }
 
   it('transition resolves a state name and takes a state id as is', async () => {
     const client = linear.client()
-    expect(
-      (
-        await writtenIssue(
-          await update(client, [], ['ENG-1'], context({ flags: { state: 'In Review' } })),
-        )
-      ).state_id,
-    ).toBe('ST2')
+    const issue = await writtenIssue(
+      await update(client, [], ['ENG-1'], context({ flags: { state: 'In Review' } })),
+    )
+    expect(issue.state).toMatchObject({ id: 'ST2' })
     const teamsAsked = await linear.count('Teams')
     await update(client, [], ['ENG-1'], context({ flags: { state: 'ST1' } }))
     expect(await linear.count('Teams')).toBe(teamsAsked + 1)
@@ -434,7 +430,7 @@ describe('linear verbs', () => {
     const issue = await writtenIssue(
       await update(client, [], ['ENG-2'], context({ flags: { assignee: 'alice@example.com' } })),
     )
-    expect(issue.assignee_id).toBe('USER1')
+    expect(issue.assignee).toMatchObject({ id: 'USER1' })
     await expect(
       update(client, [], ['ENG-2'], context({ flags: { assignee: 'nobody@example.com' } })),
     ).rejects.toThrow('nobody@example.com')
@@ -497,12 +493,12 @@ describe('linear verbs', () => {
     }
     const issue = await writtenIssue(await create(linear.client(), [], [], context({ flags })))
     expect(issue).toMatchObject({
-      assignee_email: 'alice@example.com',
+      assignee: { email: 'alice@example.com' },
       priority: 2,
-      state_id: 'ST2',
-      label_names: ['chore'],
-      due_date: '2026-07-08',
-      parent_key: 'ENG-1',
+      state: { id: 'ST2' },
+      labels: { nodes: [{ name: 'chore' }] },
+      dueDate: '2026-07-08',
+      parent: { identifier: 'ENG-1' },
     })
   })
 
@@ -514,7 +510,7 @@ describe('linear verbs', () => {
   ])('issue update --assignee takes %s', async (assignee, assigned) => {
     const named = context({ flags: { assignee } })
     const issue = await writtenIssue(await update(linear.client(), [], ['ENG-2'], named))
-    expect(issue.assignee_id).toBe(assigned)
+    expect(issue.assignee).toMatchObject({ id: assigned })
   })
 
   it('never updates for an unknown assignee', async () => {
@@ -526,7 +522,7 @@ describe('linear verbs', () => {
   it.each(['in review', 'ST2', 'started'])('issue update --state takes %s', async (state) => {
     const moved = context({ flags: { state } })
     const issue = await writtenIssue(await update(linear.client(), [], ['ENG-1'], moved))
-    expect(issue.state_id).toBe('ST2')
+    expect(issue.state).toMatchObject({ id: 'ST2' })
   })
 
   it('issue update sets and clears a due date', async () => {
@@ -562,6 +558,10 @@ describe('linear verbs', () => {
         }),
       ),
     )
-    expect(result).toMatchObject({ priority: 1, assignee_id: 'USER1', label_ids: ['L2'] })
+    expect(result).toMatchObject({
+      priority: 1,
+      assignee: { id: 'USER1' },
+      labels: { nodes: [{ id: 'L2' }] },
+    })
   })
 })

@@ -17,7 +17,7 @@ import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MountEntry } from '@struktoai/mirage-core/workspace/mount/mount'
 import { HfBucketsVFS } from '../hf_buckets/hf_buckets.ts'
-import { HfModelsVFS } from '@struktoai/mirage-core/vfs/hf_models/hf_models'
+import { HfDatasetsVFS } from '@struktoai/mirage-core/vfs/hf_datasets/hf_datasets'
 
 // No find or du op: the Hub's listing is recursive, so one paged fetch is
 // the whole tree and the generic walk over it costs no requests. A native op
@@ -43,13 +43,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('HfModelsVFS', () => {
+describe('HfDatasetsVFS', () => {
   it('exposes the python-parity op table and flags', () => {
-    const vfs = new HfModelsVFS({ repoId: 'ns/model' })
+    const vfs = new HfDatasetsVFS({ repoId: 'ns/dataset' })
     const mount = new MountEntry({ prefix: '/', vfs })
     for (const op of OPS) expect(mount.answers(op)).toBe(true)
     for (const op of ABSENT_OPS) expect(mount.answers(op)).toBe(false)
-    expect(vfs.name).toBe('hf_models')
+    expect(vfs.name).toBe('hf_datasets')
     expect(vfs.cachesReads).toBe(true)
     expect(vfs.supportsSnapshot).toBe(true)
     for (const fn of ['rename', 'copy', 'truncate', 'rmdir', 'mkdir', 'unlink']) {
@@ -58,11 +58,11 @@ describe('HfModelsVFS', () => {
   })
 
   it('redacts the token in state', async () => {
-    const vfs = new HfModelsVFS({ repoId: 'ns/model', token: 'hf_tok' })
+    const vfs = new HfDatasetsVFS({ repoId: 'ns/dataset', token: 'hf_tok' })
     const state = await vfs.getState()
-    expect(state.type).toBe('hf_models')
+    expect(state.type).toBe('hf_datasets')
     expect(state.config.token).toBe('<REDACTED>')
-    expect(state.config.repoId).toBe('ns/model')
+    expect(state.config.repoId).toBe('ns/dataset')
   })
 
   it('rejects a repo id the Hub cannot read, and only that', () => {
@@ -70,19 +70,19 @@ describe('HfModelsVFS', () => {
     // belongs to, and `hf repo create widget` then `hf download widget` is what
     // the real CLI produces. What is refused is a shape with no reading at all.
     for (const bad of ['a/b/c', 'ns/', '/name', '']) {
-      expect(() => new HfModelsVFS({ repoId: bad })).toThrow(/namespace\/name/)
+      expect(() => new HfDatasetsVFS({ repoId: bad })).toThrow(/namespace\/name/)
     }
-    expect(new HfModelsVFS({ repoId: 'widget' }).config.repoId).toBe('widget')
+    expect(new HfDatasetsVFS({ repoId: 'widget' }).config.repoId).toBe('widget')
   })
 
-  it('addresses a model at the bare repo id, not under a plural segment', async () => {
-    const vfs = new HfModelsVFS({ repoId: 'ns/model' })
+  it('addresses both tree and file requests under the datasets segment', async () => {
+    const vfs = new HfDatasetsVFS({ repoId: 'ns/dataset' })
     const urls: string[] = []
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
         urls.push(url)
-        if (url.includes('/api/models/')) {
+        if (url.includes('/api/datasets/')) {
           return Promise.resolve(
             treePage([{ type: 'file', oid: 'abc', size: 2, path: 'config.json' }]),
           )
@@ -92,14 +92,12 @@ describe('HfModelsVFS', () => {
     )
     const data = await ops(vfs).read(PathSpec.fromStrPath('/config.json'))
     expect(new TextDecoder().decode(data)).toBe('{}')
-    expect(urls.some((u) => u.includes('/api/models/ns/model/tree/main'))).toBe(true)
-    // A model's content hangs off the bare repo id; datasets and spaces sit
-    // under their own segment, and reusing the API's plural here 404s.
-    expect(urls.some((u) => u.includes('/ns/model/resolve/main/config.json'))).toBe(true)
+    expect(urls.some((u) => u.includes('/api/datasets/ns/dataset/tree/main'))).toBe(true)
+    expect(urls.some((u) => u.includes('/datasets/ns/dataset/resolve/main/config.json'))).toBe(true)
   })
 
   it('reports the LFS object size, never the pointer size', async () => {
-    const vfs = new HfModelsVFS({ repoId: 'ns/model' })
+    const vfs = new HfDatasetsVFS({ repoId: 'ns/dataset' })
     vi.stubGlobal(
       'fetch',
       vi.fn(() =>
@@ -109,14 +107,14 @@ describe('HfModelsVFS', () => {
               type: 'file',
               oid: 'abc',
               size: 4798702184,
-              path: 'model.safetensors',
+              path: 'train.parquet',
               lfs: { oid: 'sha', size: 4798702184, pointerSize: 135 },
             },
           ]),
         ),
       ),
     )
-    const stat = await ops(vfs).stat(PathSpec.fromStrPath('/model.safetensors'))
+    const stat = await ops(vfs).stat(PathSpec.fromStrPath('/train.parquet'))
     expect(stat.size).toBe(4798702184)
     expect(stat.extra.lfs_oid).toBe('sha')
   })

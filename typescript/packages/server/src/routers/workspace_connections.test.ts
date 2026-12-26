@@ -213,7 +213,6 @@ describe('workspace connections', () => {
   it.each([
     ['airtable', 'airtable', 'token', { base_ids: ['appExample'] }],
     ['discord', 'discord', 'token', { start_time: '2026-01-01T00:00:00Z' }],
-    ['linear', 'linear', 'api_key', { team_ids: ['team'] }],
     ['notion', 'ntn', 'api_key', {}],
     ['slack', 'slack', 'token', { end_time: '2026-02-01T00:00:00Z' }],
   ] as const)('binds one %s account to both consumers', async (type, cli, field, settings) => {
@@ -242,6 +241,35 @@ describe('workspace connections', () => {
     const key = field === 'api_key' ? 'apiKey' : field
     expect(ws.mount('/data').vfs).toHaveProperty('config.' + key, TOKEN)
     expect(ws.clis().get('work')?.config).toHaveProperty(key, TOKEN)
+    expect(await app.registry.savedConfig('demo', null)).toEqual(config)
+  })
+
+  it('binds a Linear connection to the scoped CLI only', async () => {
+    const saved = await app.inject({
+      method: 'POST',
+      url: '/v1/connections',
+      payload: { type: 'linear', name: 'team', fields: { api_key: TOKEN } },
+    })
+    expect(saved.statusCode, saved.body).toBe(201)
+    expect(saved.body).not.toContain(TOKEN)
+    const refused = await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces',
+      payload: { id: 'bad', config: { mounts: { '/data': { connection: 'team' } } } },
+    })
+    expect(refused.statusCode, refused.body).toBe(400)
+    expect(refused.body).not.toContain(TOKEN)
+    const tool = { source: { cli: 'linear' }, connection: 'team', config: { team_ids: ['team'] } }
+    const config = { mounts: {}, tools: { work: tool } }
+    const made = await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces',
+      payload: { id: 'demo', config },
+    })
+    expect(made.statusCode, made.body).toBe(201)
+    expect(made.body).not.toContain(TOKEN)
+    const ws = app.registry.get('demo').runner.ws
+    expect(ws.clis().get('work')?.config).toMatchObject({ apiKey: TOKEN, teamIds: ['team'] })
     expect(await app.registry.savedConfig('demo', null)).toEqual(config)
   })
 

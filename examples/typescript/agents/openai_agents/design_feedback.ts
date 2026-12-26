@@ -23,14 +23,12 @@ import { SandboxAgent } from '@openai/agents/sandbox'
 import {
   GitHubVFS,
   LINEAR,
-  LinearVFS,
   MountMode,
   RAMVFS,
   SlackVFS,
   Workspace,
   type ExecuteOptions,
   type ExecuteResult,
-  type LinearConfig,
   type SlackConfig,
 } from '@struktoai/mirage-node'
 import { MirageSandboxClient } from '@struktoai/mirage-openai-agents'
@@ -56,7 +54,6 @@ const slackConfig: SlackConfig = {
   token: requireEnv('SLACK_BOT_TOKEN'),
   ...(searchToken !== undefined && searchToken !== '' ? { searchToken } : {}),
 }
-const linearConfig: LinearConfig = { apiKey: requireEnv('LINEAR_API_KEY') }
 
 const slack = new SlackVFS(slackConfig)
 const github = new GitHubVFS({
@@ -65,15 +62,13 @@ const github = new GitHubVFS({
   repo: GITHUB_REPO,
   ref: GITHUB_REF,
 })
-const linear = new LinearVFS(linearConfig)
 
 const ws = new Workspace({
   '/': [new RAMVFS(), MountMode.WRITE],
   '/slack': [slack, MountMode.READ],
   '/github': [github, MountMode.READ],
-  '/linear': [linear, MountMode.WRITE],
 })
-ws.registerCli('linear', LINEAR, { ...linearConfig })
+ws.registerCli('linear', LINEAR, { apiKey: requireEnv('LINEAR_API_KEY') })
 
 const shell = ws.shell.bind(ws) as (
   command: string,

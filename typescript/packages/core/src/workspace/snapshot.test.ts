@@ -942,9 +942,7 @@ describe('savedVfsBuild', () => {
     for (const revalidatable of [
       's3',
       'gridfs',
-      'hf_models',
       'hf_datasets',
-      'hf_spaces',
       'onedrive',
       'sharepoint',
       'hf_buckets',

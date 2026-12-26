@@ -12,11 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.linear.queries import (
-    ISSUE_QUERY,
-    PROJECT_ISSUES_QUERY,
-    TEAM_ISSUES_QUERY,
-)
+from mirage.core.linear.queries import PROJECT_ISSUES_QUERY
 
 
 def _selection(query: str, opener: str) -> list[str]:
@@ -30,17 +26,6 @@ def _selection(query: str, opener: str) -> list[str]:
             if depth == 0:
                 return query[start:i].split()
     raise AssertionError(f"{opener!r} is never closed")
-
-
-def test_the_listing_and_the_read_select_the_same_issue_fields():
-    """issue.json is sized from the team listing (sizes_always_known)
-    and read from the issue query, so a field one selects and the other
-    does not makes the listed size disagree with the bytes a read
-    delivers."""
-    listed = _selection(TEAM_ISSUES_QUERY, "nodes {")
-    read = _selection(ISSUE_QUERY, "issue(id: $issueId) {")
-    assert "identifier" in listed
-    assert listed == read
 
 
 def test_project_issues_select_only_summary_fields_and_the_group_key():

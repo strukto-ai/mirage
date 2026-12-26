@@ -37,10 +37,7 @@ export const SEPARATOR = '__'
  * `pathSafeName` does not cap at all, so a CJK display name reached 621 bytes
  * against a 255-byte NAME_MAX and the filesystem refused the name outright.
  *
- * Takes the label already transformed because callers differ on the
- * transform: most pass one name through `sanitizeName`, while Linear's team
- * directory joins two sanitized parts with the separator itself --
- * re-sanitizing that would collapse `__` to `_` and change the name's shape.
+ * The caller chooses how to sanitize or escape the display name.
  */
 export function fitIdName(label: string, resourceId: string, suffix = ''): string {
   const budget = NAME_MAX_BYTES - (SEPARATOR.length + byteLength(resourceId) + byteLength(suffix))
@@ -74,7 +71,7 @@ export function fileIdName(resourceId: string, ...names: (string | undefined)[])
  * Build a `<name>__<id>` segment for VFS paths.
  *
  * Used by mounts that encode resource IDs in filenames for reverse lookups
- * (Discord, Slack, Linear, Trello). By default applies the
+ * (Discord and Slack). By default applies the
  * full `sanitizeName` transform; set `pathSafe` to preserve the original
  * spelling and only escape the path separator. Discord and Slack use
  * `pathSafe` so display names stay readable.

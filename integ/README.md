@@ -14,13 +14,21 @@ CLIs run against the same local fake to compare Markdown and JSON issue
 views, JSON comment lists, issue and comment write confirmations and
 rejected commands. Relation cases cover mutation inputs, directions,
 pagination, confirmation and restoration of duplicate issue states. The
-suite also checks policy refusals and cached VFS reads after a mutation.
+suite also checks policy refusals. Both CLIs read the issue with
+`linear issue view PLAT-1 --json` before and after changing a duplicate relation.
 Relation JSON, raw ID operands and explicit list operands are intentional
 differences documented in the CLI reference.
-`integ/cli/linear.json` runs the same mutation and cache-read sequence on both
-hosts. The existing whole-host Python, TypeScript and `integ/**` filters select
-the `integ-facets` job for these files. That job builds the pinned reference
+`integ/cli/linear.json` checks the same state changes through `issue list`
+and `issue view` on both hosts. The Python, TypeScript and `integ/**` filters
+select the `integ-facets` job for these files. It builds the pinned reference
 and runs conformance before the regular CLI and project batteries.
+
+The `cli-linear`, `cli-trello`, `cli-trello-scoped` and `cli-hf` targets
+install account CLIs with a RAM mount at `/scratch`. The scoped Trello target
+passes `trello_scope.workspace_id` and `trello_scope.board_ids` directly to
+the CLI. The Hub CLI downloads models, datasets and Spaces, while the
+`hf-hub` VFS target mounts datasets at `/repo` and `/data`. The `hf` target
+tests bucket mounts.
 
 The virtual `tvly` is checked by `tvly_conformance.ts` against the real Tavily
 CLI (npm `@tavily/cli` 1.0.2). It starts the Tavily fake
@@ -404,7 +412,7 @@ Each entry names a `method` and `path`. A case can also pin the complete
 method and path must keep their order. An empty list forbids any call.
 The runners use the simulator's recorder for targets with fault support.
 Cloudflare records requests against the same simulator run and tenant as
-the mount for Airtable, GitHub, Google Workspace, Linear, Notion, Slack and
+the CLI or mount for Airtable, GitHub, Google Workspace, Linear, Notion, Slack and
 Trello. Cold request checks use a fresh workspace. `gm_cold_cat_headers` runs
 first on every host so its budget includes the initial token exchange.
 For Langfuse they observe the HTTP client talking to the seeded

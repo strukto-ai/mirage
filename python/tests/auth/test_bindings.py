@@ -42,13 +42,13 @@ CONNECTIONS = {
 
 @pytest.mark.parametrize(
     "kind",
-    ["airtable", "discord", "github", "linear", "mcp", "notion", "slack"],
+    ["airtable", "discord", "github", "mcp", "notion", "slack"],
 )
 def test_infer_mountable_provider(kind):
     assert infer_vfs(kind) == kind
 
 
-@pytest.mark.parametrize("kind", ["graphql", "openapi", "unknown"])
+@pytest.mark.parametrize("kind", ["graphql", "linear", "openapi", "unknown"])
 def test_no_default_for_tool_only_or_unknown_provider(kind):
     with pytest.raises(ValueError, match="no default VFS"):
         infer_vfs(kind)

@@ -86,10 +86,7 @@ def test_a_short_name_is_untouched():
 
 
 def test_fit_id_name_does_not_re_sanitize_the_label():
-    # Linear's team directory joins two sanitized parts with the separator
-    # itself; running sanitize_name over that would collapse `__` to `_`
-    # and change the name's shape, which is why the budget takes an
-    # already-transformed label.
+    # Sanitizing the label again would collapse the separator to one underscore.
     assert fit_id_name("ENG__Engineering", "t1") == "ENG__Engineering__t1"
 
 

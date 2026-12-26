@@ -25,9 +25,6 @@ from tests.fixtures.simworld_server import FIXTURES, Run
 KEY = "lin_api_unit"
 FIXTURE = "unit"
 GRAPHQL = "/graphql"
-# The unit world's directories, under a mount's root.
-ENG = "teams/ENG__Engineering__TEAM1"
-ISSUE_DIR = f"{ENG}/issues/ENG-1__ISSUE1"
 # The operation a GraphQL document names, as the fake routes it.
 OPERATION = re.compile(r"(?:query|mutation)\s+(\w+)")
 
@@ -42,10 +39,7 @@ class LinearAccount:
     (CYC1), document Spec (DOC1), and issues ENG-1 (ISSUE1: Alice's,
     labelled bug, in Mount and Cycle 1, one comment CMT1) and ENG-2
     (ISSUE2, labelled chore and bug); Finance (TEAM2, FIN) with member Eve (U9)
-    and issue FIN-9 (ISSUE9). The search world (search.json): Engineering
-    (T1) with ENG-1 "Fix the login page" (Todo), ENG-2 "Write release
-    notes" (Blocked), ENG-3 "Docs" (a link in its description) and
-    documents Search plan (D1) and Runbook (D2).
+    and issue FIN-9 (ISSUE9).
 
     Args:
         origin (str): the Linear fake's origin.
@@ -66,7 +60,7 @@ class LinearAccount:
         await self.run.record_requests()
 
     def fields(self, **overrides: Any) -> dict[str, Any]:
-        """A mount config's fields on the workspace.
+        """A CLI config's fields on the workspace.
 
         Args:
             **overrides (Any): config fields to set or replace.
@@ -76,7 +70,7 @@ class LinearAccount:
         )
 
     def config(self, **overrides: Any) -> LinearConfig:
-        """A mount config on the workspace.
+        """A CLI config on the workspace.
 
         Args:
             **overrides (Any): config fields to set or replace.

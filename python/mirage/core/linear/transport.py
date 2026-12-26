@@ -18,7 +18,6 @@
 # See licenses/third_party/schpet-linear-cli.txt for the permission notice.
 
 from collections.abc import AsyncGenerator
-from contextlib import aclosing
 from enum import Enum
 from typing import Any, Literal, NotRequired, Required, TypedDict
 
@@ -53,7 +52,6 @@ from mirage.core.linear.queries import (
     RELATION_ISSUE_QUERY,
     TEAM_CYCLES_QUERY,
     TEAM_DOCUMENTS_QUERY,
-    TEAM_ISSUES_QUERY,
     TEAM_LABELS_QUERY,
     TEAM_LIST_QUERY,
     TEAM_MEMBERS_QUERY,
@@ -115,29 +113,6 @@ async def list_filtered_issues(
         ("issues",),
         limit,
     )
-
-
-def team_issue_pages(
-    client: LinearClient,
-    team_id: str,
-    limit: int | None = None,
-) -> AsyncGenerator[list[dict[str, Any]], None]:
-    return connection_pages(
-        client,
-        TEAM_ISSUES_QUERY,
-        {"teamId": team_id},
-        ("team", "issues"),
-        limit,
-    )
-
-
-async def list_team_issues(
-    client: LinearClient,
-    team_id: str,
-    limit: int | None = None,
-) -> list[dict[str, Any]]:
-    async with aclosing(team_issue_pages(client, team_id, limit)) as pages:
-        return [row async for page in pages for row in page]
 
 
 def project_issue_pages(

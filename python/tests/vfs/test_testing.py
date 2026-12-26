@@ -102,7 +102,7 @@ class LenientStat(Minimal):
 
 class RowsHanded(Minimal):
     """Reads through its folder's row and answers existence from the row
-    at the path, as Trello and Box do."""
+    at the path, as Box does."""
 
     async def read(
         self,

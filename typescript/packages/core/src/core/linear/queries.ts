@@ -30,11 +30,6 @@ export const TEAM_MEMBERS_QUERY = `query TeamMembers($teamId: String!, $first: I
   }
 }`
 
-// The one selection an issue renders from. issue.json's size rides the team
-// listing (sizesAlwaysKnown) while a read fetches the issue alone, so the two
-// queries must select the same fields or the listed size disagrees with the
-// bytes a read delivers; both are built from this. Mirrors python's
-// ISSUE_FIELDS.
 const ISSUE_FIELDS = `
 id identifier title description priority dueDate url createdAt updatedAt
 parent { id identifier }
@@ -53,17 +48,6 @@ export const FILTERED_ISSUES_QUERY = `query GetIssuesForState(
   issues(filter: $filter, sort: $sort, first: $first, after: $after) {
     nodes {${ISSUE_FIELDS}}
     pageInfo { hasNextPage endCursor }
-  }
-}`
-
-export const TEAM_ISSUES_QUERY = `query TeamIssues(
-  $teamId: String!, $first: Int!, $after: String
-) {
-  team(id: $teamId) {
-    issues(first: $first, after: $after) {
-      nodes {${ISSUE_FIELDS}}
-      pageInfo { hasNextPage endCursor }
-    }
   }
 }`
 

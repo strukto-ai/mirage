@@ -15,7 +15,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { JsonObject } from '../../types.ts'
-import { jsonlBytesByCreatedAt } from '../render/json.ts'
 import {
   normalizeBoard,
   normalizeCard,
@@ -23,17 +22,9 @@ import {
   normalizeLabel,
   normalizeList,
   normalizeMember,
-  normalizeWorkspace,
 } from './normalize.ts'
 
 describe('normalize', () => {
-  it('normalizes workspace with displayName', () => {
-    expect(normalizeWorkspace({ id: 'w1', displayName: 'Team', name: 'team' })).toEqual({
-      workspace_id: 'w1',
-      workspace_name: 'Team',
-    })
-  })
-
   it('normalizes board', () => {
     expect(
       normalizeBoard({
@@ -138,38 +129,6 @@ describe('normalize', () => {
       created_at: '2025-01-01T00:00:00Z',
     })
   })
-
-  it('jsonlBytesByCreatedAt returns empty for empty input', () => {
-    expect(jsonlBytesByCreatedAt([]).length).toBe(0)
-  })
-
-  it('jsonlBytesByCreatedAt sorts by created_at and ends with newline', () => {
-    const rows: ReturnType<typeof normalizeComment>[] = [
-      {
-        comment_id: 'a',
-        card_id: 'c',
-        member_id: null,
-        member_name: null,
-        text: 'second',
-        created_at: '2025-01-02',
-      },
-      {
-        comment_id: 'b',
-        card_id: 'c',
-        member_id: null,
-        member_name: null,
-        text: 'first',
-        created_at: '2025-01-01',
-      },
-    ]
-    const bytes = jsonlBytesByCreatedAt(rows)
-    const text = new TextDecoder().decode(bytes)
-    const lines = text.trimEnd().split('\n')
-    expect(lines).toHaveLength(2)
-    expect((JSON.parse(lines[0] ?? '') as { text: string }).text).toBe('first')
-    expect((JSON.parse(lines[1] ?? '') as { text: string }).text).toBe('second')
-    expect(text.endsWith('\n')).toBe(true)
-  })
 })
 
 const corpus = JSON.parse(
@@ -182,7 +141,6 @@ const corpus = JSON.parse(
 for (const entry of corpus.cases.filter((entry) => entry.backend === 'trello')) {
   it(entry.id, () => {
     const normalizers: Record<string, (record: JsonObject) => unknown> = {
-      workspace: normalizeWorkspace,
       list: normalizeList,
       card: normalizeCard,
     }

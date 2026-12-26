@@ -13,11 +13,16 @@ import License from '/snippets/cli/license/hf.mdx'
   <span title="Cloudflare" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><img noZoom src="/images/cloudflare-logo.svg" alt="" className="w-4 h-4 m-0" /></span>
 </div>
 
-Create a token in [HF Models setup](/home/setup/hf_models), then register it on
-an existing `ws`.
+Use `hf download` to copy files from a model, dataset or Space into a writable
+workspace folder. To browse a dataset without downloading it first, mount
+[Hugging Face Datasets](/home/setup/hf_datasets).
 
-Downloading files and listing tags need a read token. Uploading, deleting,
-creating repositories and creating or deleting tags need a write token.
+For public downloads, use an empty `config` (`{}`) in the examples below.
+For private or gated repositories, create a
+[Hugging Face access token](https://huggingface.co/settings/tokens) with read
+access and set `HF_TOKEN` in the host environment. For a gated repository,
+request access on its Hub page first. Uploading, deleting, creating repositories
+and creating or deleting tags need write access.
 
 <Tabs>
   <Tab title="YAML" icon="file-code">
@@ -50,6 +55,17 @@ creating repositories and creating or deleting tags need a write token.
     ```
   </Tab>
 </Tabs>
+
+With a writable mount at `/work`, download a model's configuration and a
+Space's source file with these commands.
+
+```bash
+hf download acme/model config.json --local-dir /work/model
+hf download acme/demo app.py --repo-type space --local-dir /work/demo
+```
+
+Use `--revision` to select a branch, tag or commit. Use `--include 'src/*'`
+in place of a filename to download just the files under `src/`.
 
 ## SDK guides
 

@@ -1713,8 +1713,8 @@ async function main(): Promise<void> {
     // Hub does; the five legal keys are upstream's ModelSort_T verbatim.
     eq(
       'an unknown sort key is ignored',
-      ids(await get(sim.endpoint, '/api/datasets?sort=nonsense')).length,
-      3,
+      ids(await get(sim.endpoint, '/api/datasets?sort=nonsense')),
+      ids(await get(sim.endpoint, '/api/datasets')),
     )
 
     const expanded = (await get(

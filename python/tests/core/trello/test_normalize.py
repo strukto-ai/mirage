@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 
-from mirage.core.render.json import jsonl_bytes_by_created_at
 from mirage.core.trello.normalize import (
     normalize_board,
     normalize_card,
@@ -25,15 +24,7 @@ from mirage.core.trello.normalize import (
     normalize_label,
     normalize_list,
     normalize_member,
-    normalize_workspace,
 )
-
-
-def test_normalize_workspace():
-    ws = {"id": "ws1", "displayName": "Engineering", "name": "eng"}
-    result = normalize_workspace(ws)
-    assert result["workspace_id"] == "ws1"
-    assert result["workspace_name"] == "Engineering"
 
 
 def test_normalize_board():
@@ -118,22 +109,6 @@ def test_normalize_comment():
     assert result["text"] == "This needs fixing"
 
 
-def test_jsonl_bytes_by_created_at():
-    rows = [
-        {"created_at": "2026-04-05", "text": "second"},
-        {"created_at": "2026-04-01", "text": "first"},
-    ]
-    result = jsonl_bytes_by_created_at(rows)
-    lines = result.strip().split(b"\n")
-    assert len(lines) == 2
-    assert json.loads(lines[0])["text"] == "first"
-    assert json.loads(lines[1])["text"] == "second"
-
-
-def test_to_jsonl_bytes_empty():
-    assert jsonl_bytes_by_created_at([]) == b""
-
-
 @pytest.mark.parametrize(
     "case",
     [
@@ -150,7 +125,6 @@ def test_to_jsonl_bytes_empty():
 )
 def test_shared_normalized_records(case):
     normalizers = {
-        "workspace": normalize_workspace,
         "list": normalize_list,
         "card": normalize_card,
     }

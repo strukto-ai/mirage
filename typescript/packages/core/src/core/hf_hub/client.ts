@@ -69,7 +69,7 @@ export class HfHubClient extends BackendClient {
     readonly account: HfAccountClient,
     readonly config: HfRepoConfig,
     private readonly kind = 'model',
-    readonly vfsName: VFSName = VFSName.HF_MODELS,
+    readonly vfsName = 'hf',
   ) {
     super()
   }
@@ -156,20 +156,8 @@ export function hubFor(
   )
 }
 
-export class HfModelsClient extends HfHubClient {
-  constructor(account: HfAccountClient, config: HfRepoConfig) {
-    super(account, config, 'model', VFSName.HF_MODELS)
-  }
-}
-
 export class HfDatasetsClient extends HfHubClient {
   constructor(account: HfAccountClient, config: HfRepoConfig) {
     super(account, config, 'dataset', VFSName.HF_DATASETS)
-  }
-}
-
-export class HfSpacesClient extends HfHubClient {
-  constructor(account: HfAccountClient, config: HfRepoConfig) {
-    super(account, config, 'space', VFSName.HF_SPACES)
   }
 }

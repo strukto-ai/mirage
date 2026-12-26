@@ -21,7 +21,7 @@ import { LinearApiError } from './errors.ts'
 
 export interface LinearTransport {
   graphql(query: string, variables?: Record<string, unknown>): Promise<Record<string, unknown>>
-  /** What the running command has already asked, for a mount's client. */
+  /** Responses cached for the running command. */
   readonly answers?: CommandAnswers
 }
 

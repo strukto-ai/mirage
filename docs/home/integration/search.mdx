@@ -387,23 +387,23 @@ bypasses indexes that can miss results.
 
 ## `exclude`
 
-`grep -r` and `rg` read every file they find, as GNU grep and ripgrep do, a
-model checkpoint or a Parquet file included. On a mount where reading such
-files costs too much, name them in `exclude`: shell patterns matched against
-a file's name, as grep's `--exclude` matches the files it finds below a
-folder.
+To search a dataset's documentation without reading large Parquet files,
+set `exclude` on the mount. Each shell pattern matches a file's name, just
+like grep's `--exclude` flag.
 
 ```yaml
 mounts:
-  /models:
-    vfs: hf_models
+  /dataset:
+    vfs: hf_datasets
+    config:
+      repo_id: AlienKevin/SWE-ZERO-12M-trajectories
     command_limits:
       "@all":
-        exclude: ["*.safetensors", "*.gguf", "*.bin"]
+        exclude: ["*.parquet"]
 ```
 
-- Only the files a walk finds are left unread. A file named on the line,
-  `grep import /models/config.json`, is read as usual.
+- The exclusion applies only to files found during a walk. An explicit path
+  such as `grep import /dataset/data/train-00000.parquet` still reads that file.
 - Nothing is excluded unless a mount, the workspace or a profile names it.
   Each entry follows the [limit rules](/home/limits#command-output): the
   most specific entry that sets `exclude` wins, and `exclude: []` lifts

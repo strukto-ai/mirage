@@ -12,7 +12,9 @@ Download Hugging Face Hub files into the workspace and upload files or directori
 
 ## Setup
 
-Create a token using [Hugging Face setup](/home/setup/hf_models). The Hub API needs no Python extra; `hf-buckets` is a separate storage backend.
+For private or gated repositories, follow the [Hugging Face CLI setup](/home/setup/cli/hf)
+to create a token. For public downloads, use `HfConfig()`. The Hub API needs no
+Python extra. [Hugging Face Buckets](/python/vfs/hf_buckets) is a separate storage backend.
 
 ```python
 from mirage import MountMode, RAMVFS, Workspace

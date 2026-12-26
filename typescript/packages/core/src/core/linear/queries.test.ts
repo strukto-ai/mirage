@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { ISSUE_QUERY, PROJECT_ISSUES_QUERY, TEAM_ISSUES_QUERY } from './queries.ts'
+import { PROJECT_ISSUES_QUERY } from './queries.ts'
 
 function selection(query: string, opener: string): string[] {
   const start = query.indexOf(opener) + opener.length
@@ -31,10 +31,5 @@ describe('linear queries', () => {
     expect(selection(PROJECT_ISSUES_QUERY, 'nodes {')).toEqual(
       'id identifier title state { id name } url project { id }'.split(' '),
     )
-  })
-  it('the listing and the read select the same issue fields', () => {
-    const listed = selection(TEAM_ISSUES_QUERY, 'nodes {')
-    expect(listed).toContain('identifier')
-    expect(listed).toEqual(selection(ISSUE_QUERY, 'issue(id: $issueId) {'))
   })
 })

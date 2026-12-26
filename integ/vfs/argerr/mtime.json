@@ -11,11 +11,9 @@
         "argerr-gdrive",
         "argerr-gmail",
         "argerr-langfuse",
-        "argerr-linear",
         "argerr-onedrive",
         "argerr-sharepoint",
-        "argerr-slack",
-        "argerr-trello"
+        "argerr-slack"
       ],
       "command": "find {mount} -mtime abc",
       "expect": {
@@ -35,11 +33,9 @@
         "argerr-gdrive",
         "argerr-gmail",
         "argerr-langfuse",
-        "argerr-linear",
         "argerr-onedrive",
         "argerr-sharepoint",
-        "argerr-slack",
-        "argerr-trello"
+        "argerr-slack"
       ],
       "command": "find {mount} -mtime 3x",
       "expect": {

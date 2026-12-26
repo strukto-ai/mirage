@@ -207,7 +207,7 @@ def capture_fingerprints(
     avoids the race where the upstream changes in between.
 
     Paths on a mount that opts out of snapshot replay (``Gmail``,
-    ``Slack``, ``Linear``) are never pinned; a retraction still applies
+    ``Slack``) are never pinned; a retraction still applies
     to them, because dropping a pin is the safe direction and the mount
     a retraction names may no longer be the one that set the pin.
 

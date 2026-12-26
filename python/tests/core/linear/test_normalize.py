@@ -12,92 +12,46 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
-from pathlib import Path
-
-import pytest
-
 from mirage.core.linear.normalize import (
-    normalize_document,
-    normalize_label,
-    normalize_team,
-    normalize_user,
+    normalize_project,
+    normalize_project_issue,
 )
 
 
-def test_normalize_label_maps_fields():
-    label = {"id": "lbl_1", "name": "bug", "color": "#ff0000"}
-    assert normalize_label(label) == {
-        "label_id": "lbl_1",
-        "name": "bug",
-        "color": "#ff0000",
-    }
-
-
-def test_normalize_label_tolerates_missing_fields():
-    assert normalize_label({"id": "lbl_2"}) == {
-        "label_id": "lbl_2",
-        "name": None,
-        "color": None,
-    }
-
-
-def test_normalize_document_resolves_project_and_creator():
-    document = {
-        "id": "doc_1",
-        "title": "Runbook",
-        "content": "restart the worker",
-        "createdAt": "2026-05-01T00:00:00.000Z",
-        "updatedAt": "2026-05-02T00:00:00.000Z",
-        "url": "https://linear.app/strukto/document/doc_1",
-        "project": {"id": "prj_1", "name": "Search"},
-        "creator": {"id": "usr_1", "name": "alex", "email": "alex@x.io"},
-    }
-    assert normalize_document(document) == {
-        "document_id": "doc_1",
-        "title": "Runbook",
-        "content": "restart the worker",
-        "project_id": "prj_1",
-        "project_name": "Search",
-        "creator_id": "usr_1",
-        "creator_name": "alex",
-        "creator_email": "alex@x.io",
-        "created_at": "2026-05-01T00:00:00.000Z",
-        "updated_at": "2026-05-02T00:00:00.000Z",
-        "url": "https://linear.app/strukto/document/doc_1",
-    }
-
-
-def test_normalize_document_defaults_content_and_nulls():
-    assert normalize_document({"id": "doc_2", "title": "Empty"}) == {
-        "document_id": "doc_2",
-        "title": "Empty",
-        "content": "",
-        "project_id": None,
-        "project_name": None,
-        "creator_id": None,
-        "creator_name": None,
-        "creator_email": None,
-        "created_at": None,
-        "updated_at": None,
-        "url": None,
-    }
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        case
-        for case in json.loads(
-            (
-                Path(__file__).resolve().parents[4]
-                / "integ/fixtures/normalized_records.json"
-            ).read_text()
-        )["cases"]
-        if case["backend"] == "linear"
-    ],
-    ids=lambda case: case["id"],
-)
-def test_shared_normalized_records(case):
-    normalizers = {"user": normalize_user, "team": normalize_team}
-    assert normalizers[case["kind"]](case["value"]) == case["expect"]
+def test_normalize_project_with_issues():
+    issue = normalize_project_issue(
+        {
+            "id": "i1",
+            "identifier": "STR-1",
+            "title": "a",
+            "state": {"id": "s1", "name": "Done"},
+        }
+    )
+    project = normalize_project(
+        {
+            "id": "p1",
+            "name": "Q1",
+            "status": {"type": "started"},
+            "lead": {"id": "u1"},
+        },
+        team_id="t1",
+        team_key="STR",
+        team_name="Strukto",
+        issues=[issue],
+    )
+    assert project["project_id"] == "p1"
+    assert project["team_id"] == "t1"
+    assert project["team_key"] == "STR"
+    assert project["state"] == "started"
+    assert project["lead_id"] == "u1"
+    assert project["issue_count"] == 1
+    assert project["issues"] == [
+        {
+            "issue_id": "i1",
+            "issue_key": "STR-1",
+            "title": "a",
+            "state_id": "s1",
+            "state_name": "Done",
+            "url": None,
+        }
+    ]

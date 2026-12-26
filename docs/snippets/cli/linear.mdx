@@ -148,9 +148,8 @@ unconfirmed mutations with malformed replies, exit 1.
 
 ## Behavior
 
-The [Linear VFS](/home/setup/linear) lets agents browse the same service
-as files. The CLI authenticates with its own configured account even when
-you pipe in a file from a different mount.
+The CLI authenticates with its configured Linear account, including when
+you pipe in a file from a workspace mount.
 
 Mirage checks command names, positional arguments and flags against
 the pinned CLI. It also compares issue views, JSON comment lists and

@@ -67,12 +67,10 @@ def assert_hf_repo_ref(v: str) -> str:
 
 
 class HfRepoConfig(TimeoutConfig):
-    """What a Hub repository mount is configured with.
+    """Repository settings shared by the dataset mount and the hf CLI.
 
-    One shape for all three repo kinds, because the Hub's own API differs
-    between them only by a URL segment. The kind is the client's, not
-    the config's, so `repo_type` is not a field a caller can set to a
-    value the VFS disagrees with.
+    The mount always addresses datasets. The CLI chooses the repository
+    kind for each command.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")

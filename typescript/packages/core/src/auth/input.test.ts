@@ -84,7 +84,7 @@ it('accepts mount auth and preserves raw inputs', async () => {
   }
   expect(settings).toEqual({ ...repo, auth })
   const key = { type: 'api_key', api_key: token } as const
-  expect(vfsInput('linear', { auth: key })).toEqual({ api_key: token })
+  expect(vfsInput('notion', { auth: key })).toEqual({ api_key: token })
   expect(toolInput({ source: { cli: 'ntn' }, auth: key })).toHaveProperty('config', {
     api_key: token,
   })
@@ -95,7 +95,7 @@ it('leaves credential requirements to the source schema for null auth', async ()
   const github = await buildVfs('github', settings)
   expect(github).not.toHaveProperty('config.token')
   expect(settings).toEqual({ ...repo, auth: null })
-  await expect(buildVfs('linear', { auth: null })).rejects.toThrow(/api_?key/i)
+  await expect(buildVfs('airtable', { auth: null })).rejects.toThrow(/token/i)
   const block = {
     source: { graphql: 'query Orders { orders { total } }' },
     auth: null,

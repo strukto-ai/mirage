@@ -62,7 +62,7 @@ PREFIX_CONFIGS = {
         uri="mongodb://h", database="d", key_prefix=raw
     ),
     "hf_buckets": lambda raw: HfBucketsConfig(bucket="o/b", key_prefix=raw),
-    "hf_models": lambda raw: HfRepoConfig(repo_id="o/r", key_prefix=raw),
+    "hf_datasets": lambda raw: HfRepoConfig(repo_id="o/r", key_prefix=raw),
 }
 
 

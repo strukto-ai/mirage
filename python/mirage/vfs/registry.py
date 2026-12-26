@@ -90,14 +90,6 @@ REGISTRY: dict[str, VFSEntry] = {
         "mirage.vfs.hf_datasets:HfDatasetsVFS",
         "mirage.vfs.hf_datasets:HfDatasetsConfig",
     ),
-    "hf_models": VFSEntry(
-        "mirage.vfs.hf_models:HfModelsVFS",
-        "mirage.vfs.hf_models:HfModelsConfig",
-    ),
-    "hf_spaces": VFSEntry(
-        "mirage.vfs.hf_spaces:HfSpacesVFS",
-        "mirage.vfs.hf_spaces:HfSpacesConfig",
-    ),
     "onedrive": VFSEntry(
         "mirage.vfs.onedrive:OneDriveVFS", "mirage.vfs.onedrive:OneDriveConfig"
     ),
@@ -118,9 +110,6 @@ REGISTRY: dict[str, VFSEntry] = {
     "wandb": VFSEntry(
         "mirage.vfs.wandb:WandbVFS", "mirage.vfs.wandb:WandbConfig"
     ),
-    "linear": VFSEntry(
-        "mirage.vfs.linear:LinearVFS", "mirage.vfs.linear:LinearConfig"
-    ),
     "gdrive": VFSEntry(
         "mirage.vfs.gdrive:GoogleDriveVFS",
         "mirage.vfs.gdrive:GoogleDriveConfig",
@@ -133,9 +122,6 @@ REGISTRY: dict[str, VFSEntry] = {
     ),
     "gmail": VFSEntry(
         "mirage.vfs.gmail:GmailVFS", "mirage.vfs.gmail:GmailConfig"
-    ),
-    "trello": VFSEntry(
-        "mirage.vfs.trello:TrelloVFS", "mirage.vfs.trello:TrelloConfig"
     ),
     "airtable": VFSEntry(
         "mirage.vfs.airtable:AirtableVFS", "mirage.vfs.airtable:AirtableConfig"

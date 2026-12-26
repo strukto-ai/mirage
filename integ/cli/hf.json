@@ -392,6 +392,32 @@
       }
     },
     {
+      "id": "hf_download_space_file",
+      "seq": 960154,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/space-v1 one_byte.txt --repo-type space --local-dir /scratch/space --quiet && cat /scratch/space/one_byte.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/scratch/space/one_byte.txt\nx",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_download_dataset_file",
+      "seq": 960155,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/data-v1 example.parquet --repo-type dataset --local-dir /scratch/dataset --quiet && wc -c < /scratch/dataset/example.parquet",
+      "expect": {
+        "exit": 0,
+        "stdout": "/scratch/dataset/example.parquet\n2401\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "hf_download_zero_workers_refuses_the_pool",
       "seq": 9940401,
       "targets": [

@@ -34,14 +34,14 @@ const connections = {
   notes: { type: 'notion', fields: { api_key: token } },
 }
 
-it.each(['airtable', 'discord', 'github', 'linear', 'mcp', 'notion', 'slack'])(
+it.each(['airtable', 'discord', 'github', 'mcp', 'notion', 'slack'])(
   'infers the VFS for mountable provider %s',
   (kind) => {
     expect(inferVfs(kind)).toBe(kind)
   },
 )
 
-it.each(['graphql', 'openapi', 'unknown'])('refuses to infer a VFS for %s', (kind) => {
+it.each(['graphql', 'linear', 'openapi', 'unknown'])('refuses to infer a VFS for %s', (kind) => {
   expect(() => inferVfs(kind)).toThrow(/no default VFS/)
 })
 

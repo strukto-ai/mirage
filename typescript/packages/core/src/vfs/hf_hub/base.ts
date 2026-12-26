@@ -25,20 +25,10 @@ import { readdir as hubReaddir } from '../../core/hf_hub/fs/readdir.ts'
 import { stat as hubStat } from '../../core/hf_hub/fs/stat.ts'
 import { readStream as hubStream } from '../../core/hf_hub/fs/stream.ts'
 
-/**
- * The shared body of the three Hub *repository* VFS.
- *
- * Separate from `HfBucketsVFS` (vfs/hf_buckets/hf_buckets.ts) on purpose:
- * that one drives OpenDAL against Hugging Face Buckets, which is a different
- * product -- Xet-backed mutable object storage with no commits and no
- * revisions. These three are git repositories, read through the Hub's own
- * tree API and written as commits.
- */
+/** Read a versioned tree from the Hub for a dataset mount. */
 export abstract class HfHubVFS extends VFS {
   abstract override readonly client: HfHubClient
-  // Narrowed back to abstract: all three carry a config and so owe their own
-  // redaction, and inheriting VFS's bare `{type}` would drop it and read
-  // back as an empty mount.
+  // Require a redacted config so snapshots can restore the dataset.
   abstract override getState(): Promise<VFSStateBase>
   override readonly cachesReads: boolean = true
   // The Hub tree reports every file's exact byte size, and for an LFS file

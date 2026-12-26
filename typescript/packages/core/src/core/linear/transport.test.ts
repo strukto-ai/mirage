@@ -12,12 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 
 import { GRAPHQL, LinearAccount } from '../../../tests/core/linear/account.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
-import { getIssue, listTeamIssues, projectIssuePages } from './transport.ts'
-import type { LinearTransport } from './graphql.ts'
+import { listFilteredIssues, projectIssuePages } from './transport.ts'
 
 let origin = ''
 let linear: LinearAccount
@@ -53,62 +52,14 @@ async function addIssues(count: number): Promise<void> {
   await linear.run.recordRequests()
 }
 
-class RecordingTransport implements LinearTransport {
-  readonly queries = new Map<string, string>()
-
-  graphql(query: string): Promise<Record<string, unknown>> {
-    const op = /(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? ''
-    this.queries.set(op, query)
-    if (op === 'TeamIssues') {
-      return Promise.resolve({
-        team: { issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
-      })
-    }
-    return Promise.resolve({ issue: { id: 'I1' } })
-  }
-}
-
-function selection(query: string, opener: string): string[] {
-  const start = query.indexOf(opener) + opener.length
-  let depth = 1
-  for (let i = start; i < query.length; i += 1) {
-    if (query[i] === '{') depth += 1
-    else if (query[i] === '}') {
-      depth -= 1
-      if (depth === 0)
-        return query
-          .slice(start, i)
-          .split(/\s+/)
-          .filter((t) => t !== '')
-    }
-  }
-  throw new Error(`${opener} is never closed`)
-}
-
-// Mirrors python's test_the_listing_and_the_read_select_the_same_issue_fields:
-// issue.json is sized from the team listing (sizesAlwaysKnown) and read from
-// the issue query, so a field one selects and the other does not makes the
-// listed size disagree with the bytes a read delivers.
-describe('linear issue queries', () => {
-  it('the listing and the read select the same issue fields', async () => {
-    const transport = new RecordingTransport()
-    await listTeamIssues(transport, 'T1')
-    await getIssue(transport, 'I1')
-    const listed = selection(transport.queries.get('TeamIssues') ?? '', 'nodes {')
-    const read = selection(transport.queries.get('Issue') ?? '', 'issue(id: $issueId) {')
-    expect(listed).toContain('identifier')
-    expect(listed).toEqual(read)
-  })
-})
-
-it('pages a team listing no further than a walk limit', async () => {
+it('pages an issue listing no further than the requested limit', async () => {
   await addIssues(60)
   const transport = linear.transport()
-  expect(await listTeamIssues(transport, 'TEAM1', 0)).toEqual([])
-  expect(await listTeamIssues(transport, 'TEAM1', 1)).toHaveLength(1)
-  expect(await listTeamIssues(transport, 'TEAM1', 51)).toHaveLength(51)
-  expect(await listTeamIssues(transport, 'TEAM1')).toHaveLength(62)
-  const asked = (await linear.asked()).filter(([name]) => name === 'TeamIssues')
+  expect(await listFilteredIssues(transport, 'TEAM1', {}, false, 0)).toEqual([])
+  expect(await listFilteredIssues(transport, 'TEAM1', {}, false, 1)).toHaveLength(1)
+  expect(await listFilteredIssues(transport, 'TEAM1', {}, false, 51)).toHaveLength(51)
+  expect(await listFilteredIssues(transport, 'TEAM1', {}, false)).toHaveLength(62)
+  const asked = (await linear.asked()).filter(([name]) => name === 'GetIssuesForState')
   expect(asked.map(([, v]) => v.first)).toEqual([1, 50, 1, 50, 50])
 })
 
@@ -116,33 +67,32 @@ it.each([
   { endCursor: null, calls: 1 },
   { endCursor: '', calls: 1 },
   { endCursor: 'same', calls: 2 },
-])('stops a team listing on a stalled cursor ($endCursor)', async ({ endCursor, calls }) => {
+])('stops an issue listing on a stalled cursor ($endCursor)', async ({ endCursor, calls }) => {
   const issues = { nodes: [{ id: '1' }], pageInfo: { hasNextPage: true, endCursor } }
-  const body = { data: { team: { issues } } }
+  const body = { data: { issues } }
   await linear.run.answerNext('POST', GRAPHQL, 200, body, calls)
-  await expect(listTeamIssues(linear.transport(), 'TEAM1')).rejects.toThrow(
+  await expect(listFilteredIssues(linear.transport(), 'TEAM1', {}, false)).rejects.toThrow(
     'pagination did not advance',
   )
-  expect(await linear.count('TeamIssues')).toBe(calls)
+  expect(await linear.count('GetIssuesForState')).toBe(calls)
 })
 
-it.each([null, {}, { issues: { nodes: {} } }])(
-  'rejects a malformed connection for team %j',
-  async (team) => {
-    await linear.run.answerNext('POST', GRAPHQL, 200, { data: { team } })
-    await expect(listTeamIssues(linear.transport(), 'TEAM1')).rejects.toThrow(
-      'unexpected GraphQL shape at team.issues',
-    )
-  },
-)
+it.each([null, {}, { nodes: {} }])('rejects a malformed issues connection %j', async (issues) => {
+  await linear.run.answerNext('POST', GRAPHQL, 200, { data: { issues } })
+  await expect(listFilteredIssues(linear.transport(), 'TEAM1', {}, false)).rejects.toThrow(
+    'unexpected GraphQL shape at issues',
+  )
+})
 
-it('ignores an unused cursor when the first page meets the walk limit', async () => {
+it('ignores an unused cursor when the first page meets the requested limit', async () => {
   const nodes = [{ id: '1' }, { id: '2' }]
   const issues = { nodes, pageInfo: { hasNextPage: true } }
-  const body = { data: { team: { issues } } }
+  const body = { data: { issues } }
   await linear.run.answerNext('POST', GRAPHQL, 200, body)
-  expect(await listTeamIssues(linear.transport(), 'TEAM1', 1)).toEqual(nodes.slice(0, 1))
-  expect(await linear.count('TeamIssues')).toBe(1)
+  expect(await listFilteredIssues(linear.transport(), 'TEAM1', {}, false, 1)).toEqual(
+    nodes.slice(0, 1),
+  )
+  expect(await linear.count('GetIssuesForState')).toBe(1)
 })
 
 // Twin of test_a_project_scoped_listing_asks_only_for_those_projects.
@@ -159,6 +109,3 @@ it('asks a project-scoped listing only for those projects', async () => {
     { project: { id: { in: ['PROJ1', 'P2'] } } },
   ])
 })
-
-// A faithful Linear never answers without a data object, so these hand the
-// transport each malformed body directly.

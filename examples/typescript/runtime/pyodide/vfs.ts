@@ -18,23 +18,17 @@ import dotenv from 'dotenv'
 import { PyodideRuntime } from '@struktoai/mirage-core/runtime/python/pyodide'
 import {
   GoogleDriveVFS,
-  LinearVFS,
+  LINEAR,
   MountMode,
   RAMVFS,
   S3VFS,
   Workspace,
   type GoogleDriveConfig,
-  type LinearConfig,
   type S3Config,
 } from '@struktoai/mirage-node'
 
 const __HERE = fileURLToPath(new URL('.', import.meta.url))
 dotenv.config({ path: resolve(__HERE, '../../../../.env.development'), override: true })
-
-function buildLinear(): LinearConfig | undefined {
-  const apiKey = process.env.LINEAR_API_KEY
-  return apiKey === undefined || apiKey === '' ? undefined : { apiKey }
-}
 
 function buildGDrive(): GoogleDriveConfig | undefined {
   const clientId = process.env.GOOGLE_CLIENT_ID ?? ''
@@ -69,8 +63,7 @@ async function main(): Promise<void> {
   // The demo scripts live under /ram, so the mount carries x.
   ws.addMount('/ram', new RAMVFS(), MountMode.EXEC)
 
-  const linear = buildLinear()
-  if (linear !== undefined) ws.addMount('/linear', new LinearVFS(linear), MountMode.READ)
+  const linearKey = process.env.LINEAR_API_KEY
   const gdrive = buildGDrive()
   if (gdrive !== undefined) ws.addMount('/gdrive', new GoogleDriveVFS(gdrive), MountMode.READ)
   const s3 = buildS3()
@@ -108,16 +101,19 @@ print('read:', open('/ram/synth/today/note.md').read())
     )
 
     // 3. Cloud reads (skip when creds missing).
-    if (linear !== undefined) {
+    if (linearKey) {
+      ws.registerCli('linear', LINEAR, { apiKey: linearKey })
+      const teams = await ws.shell('linear team list --json > /ram/teams.json')
+      if (teams.exitCode !== 0) throw new Error(teams.stderrText)
       await py(
         ws,
-        '3. Linear: read team JSON via Python',
+        '3. Read Linear CLI output via Python',
         `
-import os, json
-teams = sorted(os.listdir('/linear/teams'))[:1]
+import json
+with open('/ram/teams.json') as f:
+    teams = json.load(f)
 if teams:
-    team = json.load(open(f'/linear/teams/{teams[0]}/team.json'))
-    print('team:', team.get('name'), team.get('id'))
+    print('team:', teams[0]['name'], teams[0]['key'])
 `,
       )
     }
@@ -167,21 +163,17 @@ print('saved /ram/icon.png')
     const png = await ws.vfs.read('/ram/icon.png')
     console.log(`host sees ${String(png.length)} bytes (PNG magic: ${[...png.slice(0, 4)].map((b) => b.toString(16)).join(' ')})`)
 
-    // 7. Cross-mount via Python: read from /linear, write to /ram.
-    if (linear !== undefined) {
+    if (linearKey) {
       await py(
         ws,
-        '7. Cross-mount: Linear → RAM in one Python script',
+        '7. Summarize Linear team data in RAM',
         `
-import os, json
-teams = sorted(os.listdir('/linear/teams'))[:3]
-out = []
-for t in teams:
-    p = f'/linear/teams/{t}/team.json'
-    if os.path.exists(p):
-        team = json.load(open(p))
-        out.append({'name': team.get('name'), 'id': team.get('id')})
-json.dump(out, open('/ram/summary.json', 'w'), indent=2)
+import json
+with open('/ram/teams.json') as f:
+    teams = json.load(f)
+out = [{'name': team['name'], 'key': team['key']} for team in teams[:3]]
+with open('/ram/summary.json', 'w') as f:
+    json.dump(out, f, indent=2)
 print(f'wrote {len(out)} teams to /ram/summary.json')
 `,
       )

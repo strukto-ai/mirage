@@ -115,10 +115,10 @@ empty selections, failed downloads and dry runs all leave cache refs unchanged.
 
 ## Behavior
 
-The [model](/home/setup/hf_models), [dataset](/home/setup/hf_datasets) and
-[space](/home/setup/hf_spaces) VFS adapters expose remote repository files
-without creating a local checkout. They are read-only. Use a writable mount
-for editing and `hf upload` to choose the commit boundary.
+Use `hf download` to copy model or Space files into a writable mount and
+`hf upload` to commit edits. For a Space, pass `--repo-type space` to both
+commands. The [dataset mount](/home/setup/hf_datasets) also lets you read
+dataset files directly from the Hub without a local checkout.
 
 There is no interactive `auth login` or `auth logout`; the registered config
 supplies the token. Only the listed commands are implemented.

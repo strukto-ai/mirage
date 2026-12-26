@@ -93,12 +93,10 @@ describe('node VFS registry', () => {
     )
   })
 
-  // A key no field takes used to be stripped, so a typo'd `team_idz` built a
-  // linear mount that exposed every team. It is refused under the spelling
-  // the block wrote, which is the one python's `extra="forbid"` names.
+  // A typo in the configured bases must never expand access.
   it('refuses an unknown config key under the spelling it was written in', async () => {
-    await expect(buildVfs('linear', { api_key: 'k', team_idz: ['x'] })).rejects.toThrow(
-      /^linear: team_idz: unrecognized_keys$/,
+    await expect(buildVfs('airtable', { token: 'k', base_idz: ['x'] })).rejects.toThrow(
+      /^airtable: base_idz: unrecognized_keys$/,
     )
     await expect(buildVfs('s3', { bucket: 'b', one: 1, two: 2 })).rejects.toThrow(
       /^s3: one: unrecognized_keys; two: unrecognized_keys$/,
@@ -374,42 +372,42 @@ describe('node VFS registry', () => {
 })
 
 describe('hf VFS in registry', () => {
-  it('lists all four hf VFS', () => {
-    const names = knownVfsNames()
-    for (const n of ['hf_buckets', 'hf_datasets', 'hf_models', 'hf_spaces']) {
-      expect(names).toContain(n)
-    }
+  it('lists only the bucket and dataset mounts', () => {
+    expect(
+      knownVfsNames()
+        .filter((name) => name.startsWith('hf_'))
+        .sort(),
+    ).toEqual(['hf_buckets', 'hf_datasets'])
   })
 
-  it('builds hf_models from Python YAML snake_case keys', async () => {
-    const r = await buildVfs('hf_models', {
-      repo_id: 'ns/model',
+  it('builds hf_datasets from Python YAML snake_case keys', async () => {
+    const r = await buildVfs('hf_datasets', {
+      repo_id: 'ns/dataset',
       token: 't',
       key_prefix: 'sub',
       timeout: 30,
       revision: 'main',
     })
-    expect(r.name).toBe('hf_models')
+    expect(r.name).toBe('hf_datasets')
     const { config } = r as unknown as {
       config: { repoId: string; keyPrefix?: string; timeout?: number; revision?: string }
     }
-    expect(config.repoId).toBe('ns/model')
+    expect(config.repoId).toBe('ns/dataset')
     expect(config.keyPrefix).toBe('sub/')
     expect(config.timeout).toBe(30)
     expect(config.revision).toBe('main')
   })
 
-  it('builds hf_buckets, hf_datasets, and hf_spaces', async () => {
+  it('builds hf_buckets and hf_datasets', async () => {
     expect((await buildVfs('hf_buckets', { bucket: 'ns/b' })).name).toBe('hf_buckets')
     expect((await buildVfs('hf_datasets', { repo_id: 'ns/d' })).name).toBe('hf_datasets')
-    expect((await buildVfs('hf_spaces', { repo_id: 'ns/s' })).name).toBe('hf_spaces')
   })
 
   it('rejects an hf repo id the Hub cannot read, but not a bare one', async () => {
-    await expect(buildVfs('hf_models', { repo_id: 'a/b/c' })).rejects.toThrow(/namespace\/name/)
+    await expect(buildVfs('hf_datasets', { repo_id: 'a/b/c' })).rejects.toThrow(/namespace\/name/)
     // A bare name resolves against the token's owner; refusing it rejected an
     // id the Hub had just minted.
-    await expect(buildVfs('hf_models', { repo_id: 'plain' })).resolves.toBeDefined()
+    await expect(buildVfs('hf_datasets', { repo_id: 'plain' })).resolves.toBeDefined()
   })
 })
 

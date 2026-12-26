@@ -33,9 +33,7 @@ CONNECTION_PROVIDERS = {
         tool=("schema_sdl",),
         auth_types=CONNECTION_AUTH_TYPES,
     ),
-    "linear": ConnectionProvider(
-        "api_key", "linear", mount=("team_ids",), tool=("team_ids",)
-    ),
+    "linear": ConnectionProvider("api_key", "linear", tool=("team_ids",)),
     "mcp": ConnectionProvider(
         "token",
         endpoints=("url",),
