@@ -109,22 +109,24 @@ pub extern "C" fn mirage_rs_args(len: usize) -> *mut u8 {
     })
 }
 
-/// Open a stream from the args buffer: `kind_len` bytes of kind, then
-/// `config_len` bytes of JSON config. Returns 0 on a refusal, whose message
-/// `mirage_rs_error(0)` reads.
-#[unsafe(no_mangle)]
-pub extern "C" fn mirage_rs_open(kind_len: usize, config_len: usize) -> u32 {
+/// Open a stream using the wrapper's constructor and handle allocator.
+pub(crate) fn open(
+    kind_len: usize,
+    config_len: usize,
+    open_stream: impl FnOnce(&str, &[u8]) -> Result<Box<dyn Stream>, StreamError>,
+    allocate_handle: impl FnOnce(&mut State) -> Option<u32>,
+) -> u32 {
     STATE.with_borrow_mut(|state| {
         let args = std::mem::take(&mut state.args);
         let opened = match args.split_at_checked(kind_len) {
             Some((kind, rest)) if rest.len() == config_len => {
-                crate::open_stream(&String::from_utf8_lossy(kind), rest)
+                open_stream(&String::from_utf8_lossy(kind), rest)
             }
             _ => Err(StreamError::new("bad stream arguments")),
         };
         match opened {
             Ok(stream) => {
-                let Some(handle) = crate::allocate_stream_handle(state) else {
+                let Some(handle) = allocate_handle(state) else {
                     return 0;
                 };
                 let slot = Slot {

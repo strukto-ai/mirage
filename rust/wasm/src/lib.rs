@@ -3,18 +3,28 @@ use mirage_rs::{Stream, StreamError};
 mod nfs;
 mod streams;
 
-use nfs::allocate_stream_handle;
-
 fn open_stream(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     mirage_rs::open(kind, config)
 }
 
+/// Open a stream from the args buffer: `kind_len` bytes of kind, then
+/// `config_len` bytes of JSON config. Returns 0 on a refusal, whose message
+/// `mirage_rs_error(0)` reads.
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_open(kind_len: usize, config_len: usize) -> u32 {
+    streams::open(
+        kind_len,
+        config_len,
+        open_stream,
+        nfs::allocate_stream_handle,
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    use super::mirage_rs_open;
     use crate::nfs::{mirage_rs_nfs_open, mirage_rs_nfs_output_len, mirage_rs_nfs_requests};
-    use crate::streams::{
-        STATE, mirage_rs_finish, mirage_rs_open, mirage_rs_open_count, mirage_rs_output_len,
-    };
+    use crate::streams::{STATE, mirage_rs_finish, mirage_rs_open_count, mirage_rs_output_len};
 
     fn open_seq() -> u32 {
         let args = br#"seq{"operands":["1"],"separator":"\n"}"#;
