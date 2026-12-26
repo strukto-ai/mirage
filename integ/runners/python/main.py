@@ -14,6 +14,7 @@
 
 import argparse
 import asyncio
+import gc
 import io
 import json
 import os
@@ -627,6 +628,13 @@ async def main() -> None:
         parser.error(
             f"slice {args.slice} selects no runnable target/case pairs"
         )
+
+    # A full collection scans every object and holds the loop while it does,
+    # up to half a second on a busy machine: longer than the pauses that
+    # order some cases. Most objects are the corpus and the imports, so they
+    # leave the scan.
+    gc.collect()
+    gc.freeze()
 
     # Keep a serial batch in selection order and try every target even
     # when an earlier target fails to open or clean up its workspace.
