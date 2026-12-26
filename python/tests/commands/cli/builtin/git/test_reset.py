@@ -109,19 +109,24 @@ async def test_a_revision_operand_says_which_feature_is_missing(git_rw):
     code, _out, err = await run(git_rw, "reset HEAD~1")
     assert code == 128
     assert err == (
-        b"fatal: cannot reset to 'HEAD~1': this build resets the "
-        b"index from HEAD only\n"
+        b"fatal: cannot reset to 'HEAD~1': this build does not move HEAD\n"
     )
 
 
 @pytest.mark.asyncio
-async def test_an_untracked_path_is_refused(git_rw, repo_path: Path):
-    # It is in the working tree but in neither the index nor HEAD, so
-    # reset has nothing to put back for it.
+async def test_an_untracked_path_resets_nothing(git_rw, repo_path: Path):
+    # It stands in the working tree, so git takes it for a path, and there
+    # is nothing to put back for it (git 2.50.1).
     (repo_path / "fresh.txt").write_text("x\n", encoding="utf-8")
-    code, _out, err = await run(git_rw, "reset fresh.txt")
-    assert code == 128
-    assert b"ambiguous argument 'fresh.txt'" in err
+    assert await run(git_rw, "reset fresh.txt") == (0, b"", b"")
+
+
+@pytest.mark.asyncio
+async def test_a_revision_before_paths_says_what_they_go_back_to(git_rw):
+    lines = ["reset -q HEAD~1 -- a.txt", "diff --cached --name-only", "reset"]
+    told = [await run(git_rw, line) for line in lines]
+    assert [code for code, _out, _err in told] == [0, 0, 0]
+    assert told[1][1] == b"a.txt\n"
 
 
 @pytest.mark.asyncio

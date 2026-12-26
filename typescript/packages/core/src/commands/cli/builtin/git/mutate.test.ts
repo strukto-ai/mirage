@@ -54,6 +54,7 @@ import {
   restoreEntry,
 } from './io.ts'
 import { blockingRef } from './refs.ts'
+import { answers, FOLDERS, written, type Answer } from '../../../../../tests/fixtures/git_lines.ts'
 
 const BUILDER = fileURLToPath(
   new URL('../../../../../../../../integ/fixtures/git/build.sh', import.meta.url),
@@ -512,6 +513,108 @@ function seal(h: Harness, path: string): void {
   })
 }
 
+const ignored = (path: string): string =>
+  `The following paths are ignored by one of your .gitignore files:\n${path}\n` +
+  'hint: Use -f if you really want to add them.\n' +
+  'hint: Disable this message with "git config set advice.addIgnoredFile false"\n'
+
+// The ignore rules at the top of `FOLDERS`, the line, its answer, what it leaves
+// staged and what differs from that (git 2.50.1).
+const IGNORES: [string, string, Answer, string, string][] = [
+  ['u/', 'add u/n.txt', [1, '', ignored('u')], '', 'K/A.TXT a.txt b.md d/a.txt d/e/a.txt'],
+  [
+    'u/',
+    'add u new.txt',
+    [1, '', ignored('u')],
+    'A new.txt',
+    'K/A.TXT a.txt b.md d/a.txt d/e/a.txt',
+  ],
+  [
+    'u/',
+    "add 'u/*'",
+    [128, '', "fatal: pathspec 'u/*' did not match any files\n"],
+    '',
+    'K/A.TXT a.txt b.md d/a.txt d/e/a.txt',
+  ],
+  [
+    'u/',
+    'add u/nosuch',
+    [128, '', "fatal: pathspec 'u/nosuch' did not match any files\n"],
+    '',
+    'K/A.TXT a.txt b.md d/a.txt d/e/a.txt',
+  ],
+  ['u/', 'add -f u/n.txt', [0, '', ''], 'A u/n.txt', 'K/A.TXT a.txt b.md d/a.txt d/e/a.txt'],
+  [
+    'u/',
+    'add .',
+    [0, '', ''],
+    'A .gitignore M K/A.TXT M a.txt M b.md M d/a.txt M d/e/a.txt A new.txt',
+    '',
+  ],
+  ['v/', 'add u/v/n.md', [1, '', ignored('u/v')], '', 'K/A.TXT a.txt b.md d/a.txt d/e/a.txt'],
+  [
+    'u/*\\n!u/n.txt',
+    'add .',
+    [0, '', ''],
+    'A .gitignore M K/A.TXT M a.txt M b.md M d/a.txt M d/e/a.txt A new.txt A u/n.txt',
+    '',
+  ],
+  [
+    'u/*\\n!u/n.txt',
+    'add u/n.txt',
+    [0, '', ''],
+    'A u/n.txt',
+    'K/A.TXT a.txt b.md d/a.txt d/e/a.txt',
+  ],
+  [
+    'u/*\\n!u/n.txt',
+    'add u/v/n.md',
+    [1, '', ignored('u/v')],
+    '',
+    'K/A.TXT a.txt b.md d/a.txt d/e/a.txt',
+  ],
+  ['d/', 'add d/a.txt', [1, '', ignored('d')], 'M d/a.txt', 'K/A.TXT a.txt b.md d/e/a.txt'],
+  [
+    '*.txt',
+    'add -A',
+    [0, '', ''],
+    'A .gitignore M K/A.TXT M a.txt M b.md M d/a.txt M d/e/a.txt A u/v/n.md',
+    '',
+  ],
+  [
+    'new.txt',
+    "add new.txt ':!new.txt' a.txt",
+    [1, '', ignored('new.txt')],
+    'M a.txt',
+    'K/A.TXT b.md d/a.txt d/e/a.txt',
+  ],
+]
+
+describe('git add and the ignore files', () => {
+  it.each(IGNORES)('under %j: %s', async (rules, line, answer, staged, left) => {
+    const setup = `${FOLDERS} && printf '${rules}\\n' > .gitignore`
+    expect(await written(setup, line)).toEqual([answer, staged, left])
+  })
+
+  // A rule below the top of the tree, which once staged what it covers.
+  it.each(['add .', 'add -A', 'add u', "add 'u/*'"])('keeps to a nested one: %s', async (line) => {
+    const [, staged] = await written(`${FOLDERS} && echo n.md > u/.gitignore`, line)
+    expect(staged).toContain('u/n.txt')
+    expect(staged).not.toContain('u/v/n.md')
+  })
+
+  it('takes a path with nothing to stage for no mistake', async () => {
+    const lines = ['add E', 'add E/nosuch', 'add .git/config', 'add link/a.txt']
+    const told = await answers(`${FOLDERS} && mkdir E && ln -s d link`, lines)
+    expect(Object.values(told)).toEqual([
+      [0, '', ''],
+      [128, '', "fatal: pathspec 'E/nosuch' did not match any files\n"],
+      [0, '', ''],
+      [128, '', "fatal: pathspec 'link/a.txt' is beyond a symbolic link\n"],
+    ])
+  })
+})
+
 describe('an unreadable file', () => {
   it.each([
     ['letters.txt', 'updating'],
@@ -633,15 +736,27 @@ describe('git reset', () => {
     )
   })
 
+  it('resets nothing for an untracked path', async () => {
+    // It stands in the working tree, so git takes it for a path, and there is
+    // nothing to put back for it (git 2.50.1).
+    const h = await harness()
+    await write(h, 'fresh.txt', 'x\n')
+    expect(await h.run('reset fresh.txt')).toEqual([0, '', ''])
+  })
+
+  it('takes a revision before paths for what they go back to', async () => {
+    const h = await harness()
+    expect(await h.run('reset -q HEAD~1 -- numbers.txt')).toEqual([0, '', ''])
+    expect((await h.run('diff --cached --name-only'))[1]).toBe('numbers.txt\n')
+  })
+
   it('says which feature is missing for a revision operand', async () => {
     // Real git resets the index to the named commit. This build does not, and
     // "unknown revision" would be a lie about a revision it resolves.
     const h = await harness()
     const [code, , err] = await h.run('reset HEAD~1')
     expect(code).toBe(128)
-    expect(err).toBe(
-      "fatal: cannot reset to 'HEAD~1': this build resets the index from HEAD only\n",
-    )
+    expect(err).toBe("fatal: cannot reset to 'HEAD~1': this build does not move HEAD\n")
   })
 })
 
@@ -1449,7 +1564,7 @@ describe('git rm', () => {
     expect(await h.run('rm -f letters.txt')).toEqual([0, "rm 'letters.txt'\n", ''])
   })
 
-  it('reads nothing a rooted path after top magic names', async () => {
+  it('reads nothing a rooted path after the top magic names', async () => {
     const h = await harness()
     const config = await h.read('/repo/.git/config')
     const oid = execFileSync('git', ['hash-object', '--stdin'], {
@@ -1457,7 +1572,7 @@ describe('git rm', () => {
       encoding: 'utf8',
     }).trim()
     const [code, out, err] = await h.run("add -- ':/:/repo/.git/config'")
-    expect([code, out, err.includes('is outside repository')]).toEqual([128, '', true])
+    expect([code, out, err.includes('did not match any files')]).toEqual([128, '', true])
     expect((await h.run(`cat-file -e ${oid}`))[0]).not.toBe(0)
   })
 
@@ -1468,12 +1583,11 @@ describe('git rm', () => {
       '',
       "fatal: pathspec 'nosuch' did not match any files\n",
     ])
-    const [rmCode, rmOut, rmErr] = await h.run("rm -r -- ':/:/'")
-    expect([
-      rmCode,
-      rmOut,
-      rmErr.startsWith("fatal: :/:/: ':/:/' is outside repository at "),
-    ]).toEqual([128, '', true])
+    expect(await h.run("rm -r -- ':/:/'")).toEqual([
+      128,
+      '',
+      "fatal: pathspec ':/:/' did not match any files\n",
+    ])
     expect((await h.run('ls-files'))[1]).toBe('docs/readme.md\nletters.txt\nnumbers.txt\n')
     expect(await h.run('rm')).toEqual([
       128,

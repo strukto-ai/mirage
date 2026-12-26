@@ -489,6 +489,44 @@ echo x > topic && echo x > d/new
 """
 
 
+# One commit of the same names in several folders, most of them changed
+# since, beside untracked files: what pathspecs are told apart by.
+FOLDERS = r"""
+git init -q -b main /repo && cd /repo && mkdir -p d/e K u/v &&
+export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com &&
+export GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com &&
+for p in a.txt b.md d/a.txt d/b.md d/e/a.txt K/A.TXT 'q*.txt' q1.txt; do
+  echo one > "$p"
+done &&
+git add . && git commit -qm one &&
+for p in a.txt b.md d/a.txt d/e/a.txt K/A.TXT; do echo two > $p; done &&
+echo new > new.txt && echo new > u/n.txt && echo new > u/v/n.md
+""".strip()
+# The same with everything staged.
+ALL_STAGED = f"{FOLDERS} && git add -A"
+AMBIGUOUS = (
+    "fatal: ambiguous argument '{}': unknown revision or path not in the "
+    "working tree.\n"
+    "Use '--' to separate paths from revisions, like this:\n"
+    "'git <command> [<revision>...] -- [<file>...]'\n"
+)
+
+
+async def written(
+    setup: str, line: str
+) -> tuple[tuple[int, str, str], str, str]:
+    """What a git line that writes answers in a repository of its own, what
+    it leaves staged, and which files still differ from the index.
+
+    Args:
+        setup (str): the shell line that builds the repository at /repo.
+        line (str): the line, less the leading ``git``.
+    """
+    staged, left = "diff --cached --name-status", "diff --name-only"
+    told = await answers(setup, [line, staged, left])
+    return told[line], told[staged][1], told[left][1]
+
+
 async def answers(
     setup: str, lines: Iterable[str], folder: str = "/repo"
 ) -> dict[str, tuple[int, str, str]]:

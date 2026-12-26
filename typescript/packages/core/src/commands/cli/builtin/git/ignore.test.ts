@@ -48,13 +48,11 @@ const CASES: [string, boolean, boolean][] = [
   ['root-only.txt', true, false],
   ['sub/root-only.txt', false, false],
   ['build', true, true],
-  ['build/x', true, false],
   ['docs/n.tmp', true, false],
   ['docs/n.md', false, false],
   // `**` crosses directories where a bare `*` would not.
   ['nested/a/b/x.txt', true, false],
   ['sub/deep', true, true],
-  ['sub/deep/z', true, false],
   // `?` matches exactly one non-slash character.
   ['spXce.txt', true, false],
   ['aset.txt', true, false],
@@ -97,6 +95,14 @@ describe('IgnoreStack', () => {
     const commented = new IgnoreStack().push('', ENC.encode('# *.log\n\n*.tmp\n'))
     expect(commented.isIgnored('a.log')).toBe(false)
     expect(commented.isIgnored('a.tmp')).toBe(true)
+  })
+
+  it('decides an entry by its own path, not by the directory it is in', () => {
+    const rules = new IgnoreStack().push('', ENC.encode('u/*\n!u/keep\n*.o\n!*/\n'))
+    expect(rules.isIgnored('u', true)).toBe(false)
+    expect(rules.isIgnored('u/drop')).toBe(true)
+    expect(rules.isIgnored('u/keep')).toBe(false)
+    expect(rules.isIgnored('src/a.o')).toBe(true)
   })
 
   it('ignores nothing when no file was pushed', () => {

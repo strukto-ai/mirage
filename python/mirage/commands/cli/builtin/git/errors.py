@@ -80,6 +80,18 @@ class UnbornEmbeddedError(GitError):
         )
 
 
+class BeyondLinkError(GitError):
+    """A path operand that goes through a symlink, which git tracks as
+    itself (git 2.50.1).
+
+    Args:
+        pathspec (str): the operand as the user spelled it.
+    """
+
+    def __init__(self, pathspec: str) -> None:
+        super().__init__(f"pathspec '{pathspec}' is beyond a symbolic link")
+
+
 class SubmodulePathspecError(GitError):
     """A pathspec inside a repository the index records as a gitlink (git
     2.47.3).
@@ -458,14 +470,12 @@ class BadStartPointError(GitError):
 
 
 class RevisionResetError(GitError):
-    """``reset`` given a revision, which this build does not take.
+    """``reset`` given another commit and no path, which moves HEAD.
 
-    Real git resets the index to any commit named here. mirage resets it
-    from HEAD only, so the operand has nothing to do, and doing nothing
-    quietly is the one answer a caller cannot act on: a script reads the
-    zero exit as "the index was reset" when it was not. Saying which
-    feature is missing beats reusing "unknown revision" for a revision
-    that is perfectly well known.
+    mirage does not, and doing nothing quietly is the one answer a caller
+    cannot act on: a script reads the zero exit as "HEAD was reset" when
+    it was not. Saying which feature is missing beats reusing "unknown
+    revision" for a revision that is perfectly well known.
 
     Args:
         revision (str): the operand as the user spelled it.
@@ -473,8 +483,7 @@ class RevisionResetError(GitError):
 
     def __init__(self, revision: str) -> None:
         super().__init__(
-            f"cannot reset to '{revision}': this build resets "
-            f"the index from HEAD only"
+            f"cannot reset to '{revision}': this build does not move HEAD"
         )
 
 
@@ -584,11 +593,15 @@ class OutsideRepositoryError(GitError):
     Args:
         operand (str): the operand as the user spelled it.
         root (str): absolute virtual path of the working tree.
+        path (str | None): the path in it, None when it is all path.
     """
 
-    def __init__(self, operand: str, root: str) -> None:
+    def __init__(
+        self, operand: str, root: str, path: str | None = None
+    ) -> None:
+        named = operand if path is None else path
         super().__init__(
-            f"{operand}: '{operand}' is outside repository at '{root}'"
+            f"{operand}: '{named}' is outside repository at '{root}'"
         )
 
 
@@ -615,12 +628,10 @@ class EmptyPathspecError(GitError):
 
 
 class UnsupportedPathspecError(GitError):
-    """Pathspec magic git has but this build does not read.
+    """Pathspec magic git has but this build does not read: attributes.
 
-    ``:(top)``, ``:!``, ``:(icase)`` and their kin are real git; matching
-    the operand as a plain path would select nothing, or the wrong
-    paths, and look like an answer, so the refusal says unsupported and
-    names what exists instead.
+    Matching the operand without them would look like an answer, so the
+    refusal says unsupported and names what is read instead.
 
     Args:
         pathspec (str): the operand as the user spelled it.
@@ -628,8 +639,28 @@ class UnsupportedPathspecError(GitError):
 
     def __init__(self, pathspec: str) -> None:
         super().__init__(
-            f"unsupported pathspec magic: {pathspec} (this build implements "
-            f"paths, leading directories and wildcard patterns)"
+            f"unsupported pathspec magic: {pathspec} (this build reads "
+            "top, exclude, glob, literal and icase)"
+        )
+
+
+class RefusedMagicError(GitError):
+    """Pathspec magic git reads, on a verb that takes no such magic
+    (git 2.50.1).
+
+    Args:
+        pathspec (str): the operand as the user spelled it.
+        names (Sequence[str]): the magic refused, in git's order.
+    """
+
+    def __init__(self, pathspec: str, names: Sequence[str]) -> None:
+        listed = ", ".join(
+            f"'{name}'" + (" (mnemonic: '!')" if name == "exclude" else "")
+            for name in names
+        )
+        super().__init__(
+            f"{pathspec}: pathspec magic not supported by this command: "
+            f"{listed}"
         )
 
 
@@ -638,9 +669,9 @@ class IgnoredPathsError(GitError):
 
     git refuses rather than staging them, because naming an ignored path
     is far more often a mistake than an intention, and exits 1 rather
-    than its usual 128. Expanding a directory is not the same act: there
-    the ignored files are silently skipped, which is why only operands
-    that name a file reach this.
+    than its usual 128, the rest of the line staged. Expanding a directory
+    is not the same act: there the ignored files are silently skipped,
+    which is why only operands that name a file reach this.
 
     Args:
         paths (list[str]): the refused paths, repository-relative.
@@ -650,7 +681,7 @@ class IgnoredPathsError(GitError):
     exit_code = 1
 
     def __init__(self, paths: list[str]) -> None:
-        listed = "\n".join(sorted(paths))
+        listed = "\n".join(sorted(set(paths)))
         super().__init__(
             f"The following paths are ignored by one of your "
             f".gitignore files:\n{listed}\nhint: Use -f if you "
@@ -857,16 +888,21 @@ class UnknownPathspecError(GitError):
     git 2.50.1.
 
     Args:
-        target (str): the operand as the user spelled it.
+        targets (str): the operands as the user spelled them, a line for
+            each.
         fatal (bool): whether to exit as a fatal rather than with 1.
     """
 
     prefix = "error"
 
-    def __init__(self, target: str, fatal: bool = False) -> None:
+    def __init__(self, *targets: str, fatal: bool = False) -> None:
         self.exit_code = FATAL_EXIT if fatal else 1
+        # Later lines carry their prefix inline; the renderer writes the first.
         super().__init__(
-            f"pathspec '{target}' did not match any file(s) known to git"
+            "\nerror: ".join(
+                f"pathspec '{target}' did not match any file(s) known to git"
+                for target in targets
+            )
         )
 
 

@@ -26,8 +26,8 @@ from mirage.commands.cli.builtin.git.constants import (
 )
 from mirage.commands.cli.builtin.git.errors import (
     ConfigUsageError,
-    EmptyPathspecError,
     GitError,
+    UnknownPathspecError,
     UnresolvedRevisionError,
     UsageError,
 )
@@ -41,15 +41,20 @@ from mirage.commands.cli.builtin.git.index_file import read_index
 from mirage.commands.cli.builtin.git.io import read_optional
 from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.pathspec import (
+    SLASH,
     decoded,
-    named_whole,
+    folder_pattern,
+    left_out,
+    matches,
     narrowed_untracked,
+    opens_directories,
     path_base,
     pathspec_patterns,
-    pathspec_selects,
-    pattern_roots,
+    plain_patterns,
     repo_relative,
+    stem_of,
     visible_entries,
+    visible_path,
 )
 from mirage.commands.cli.builtin.git.ref_list import unique_abbreviations
 from mirage.commands.cli.builtin.git.render import quote_path, relative_path
@@ -58,7 +63,7 @@ from mirage.commands.cli.builtin.git.rows import Line, entry_path, printed
 from mirage.commands.cli.builtin.git.seen import place_named
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.tree import listed_tree, resolve_tree
-from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.commands.cli.builtin.git.types import PathPattern, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     render_format,
@@ -165,26 +170,28 @@ async def _tracked_ignored(
         per_directory (str | None): the exclude file each directory may hold.
         names (list[str]): the repository-relative paths to test.
     """
-    stacks = {"": stack}
+    stacks = {"": (stack, False)}
 
-    async def rules_of(directory: str) -> IgnoreStack:
+    async def rules_of(directory: str) -> tuple[IgnoreStack, bool]:
         known = stacks.get(directory)
         if known is not None:
             return known
-        rules = await rules_of(posixpath.dirname(directory))
-        if per_directory is not None:
+        rules, covered = await rules_of(posixpath.dirname(directory))
+        # git reads no rule below a directory one already covers.
+        covered = covered or rules.is_ignored(directory, True)
+        if per_directory is not None and not covered:
             local = await read_optional(
                 vfs, location.worktree.join(directory).join(per_directory)
             )
             if local is not None:
                 rules = rules.push(directory, local)
-        stacks[directory] = rules
-        return rules
+        stacks[directory] = rules, covered
+        return rules, covered
 
     ignored = set()
     for name in names:
-        rules = await rules_of(posixpath.dirname(name))
-        if rules.is_ignored(name):
+        rules, covered = await rules_of(posixpath.dirname(name))
+        if covered or rules.is_ignored(name):
             ignored.add(name)
     return ignored
 
@@ -239,8 +246,8 @@ async def ls_files(
     state = await read_index(vfs, location.gitdir)
     start = path_base(location)
     prefix = repo_relative(location, start, ".")
-    patterns = pathspec_patterns(location, start, texts)
-    scope = patterns or (prefix,)
+    patterns = pathspec_patterns(location, start, texts, prefix)
+    scope = patterns or (folder_pattern(prefix),)
     full_name = fl.as_bool("full_name")
     nul = fl.as_bool("z")
     end = "\0" if nul else "\n"
@@ -251,8 +258,22 @@ async def ls_files(
         return shown if nul else quote_path(shown, False, fully)
 
     out: list[Line] = []
-    listed: list[str] = []
+    seen: set[PathPattern] = set()
     changes: dict[str, str] = {}
+
+    def chosen(name: str) -> bool:
+        # A pathspec that names a listed path is met, whether or not an
+        # exclusion then leaves the path out, and a hidden path is not listed.
+        met = {
+            spec for spec in scope if not spec.exclude and matches(name, spec)
+        }
+        if not met <= seen and visible_path(location, stem_of(name)):
+            seen.update(met)
+        return bool(met) and not left_out(name, scope)
+
+    keep_empty = fl.as_bool("directory") and not fl.as_bool(
+        "no_empty_directory"
+    )
     if others or modified or deleted:
         tracked = decoded(visible_entries(location, state.entries))
         tracked |= decoded(visible_entries(location, state.conflicts))
@@ -264,10 +285,10 @@ async def ls_files(
             if others
             else UNTRACKED_NO,
             ignored,
-            None,
+            scope,
             stack,
             per_directory,
-            fl.as_bool("directory") and not fl.as_bool("no_empty_directory"),
+            keep_empty,
         )
         changes = await work_changes(
             vfs, location.worktree, state.entries, found
@@ -276,31 +297,28 @@ async def ls_files(
             untracked = found.untracked
             if not ignored:
                 files: list[str] = []
-                if any(
-                    name.endswith("/") and not named_whole(name[:-1], scope)
-                    for name in untracked
-                ):
+                if opens_directories(untracked, scope):
                     every = await scan(
                         vfs,
                         location,
                         tracked,
                         UNTRACKED_ALL,
                         False,
-                        pattern_roots(scope),
+                        scope,
                         stack,
                         per_directory,
                     )
                     files = every.untracked
-                untracked = narrowed_untracked(untracked, files, scope)
+                untracked = narrowed_untracked(
+                    untracked, files, scope, keep_empty
+                )
             for name in sorted(found.ignored if ignored else untracked):
-                bare = name.rstrip("/")
-                if ignored and not pathspec_selects(bare, scope):
+                if not chosen(name) and ignored:
                     continue
                 tag = f"{TAG_OTHER} " if tags else ""
-                listed.append(bare)
                 out.append(
                     Line(
-                        location.worktree.join(bare),
+                        location.worktree.join(name.rstrip("/")),
                         f"{tag}{label_of(name)}{end}",
                     )
                 )
@@ -337,8 +355,6 @@ async def ls_files(
     printed_paths: set[bytes] = set()
     for path, number, entry in rows:
         name = decode_text(path)
-        if not pathspec_selects(name, scope):
-            continue
         if unmerged and number == 0:
             continue
         if ignored and cached and name not in excluded:
@@ -354,8 +370,9 @@ async def ls_files(
         for wanted, letter in selections:
             if not wanted or (deduplicate and path in printed_paths):
                 continue
+            if not chosen(name):
+                break
             printed_paths.add(path)
-            listed.append(name)
             label = label_of(name)
             if template is not None:
                 text = render_format(
@@ -380,17 +397,12 @@ async def ls_files(
             out.append(Line(entry_path(location, path), text + end))
     io = IOResult(rows=Rows(out, printed))
     if fl.as_bool("error_unmatch"):
-        missing = [
-            typed
-            for typed, pattern in zip(texts, patterns, strict=True)
-            if not any(pathspec_selects(name, (pattern,)) for name in listed)
-        ]
-        if missing:
-            told = "".join(
-                f"error: pathspec '{typed}' did not match any file(s) "
-                "known to git\n"
-                for typed in missing
-            )
+        told = "".join(
+            f"error: {UnknownPathspecError(spec.typed)}\n"
+            for spec in patterns
+            if not spec.exclude and spec not in seen
+        )
+        if told:
             io.exit_code = 1
             io.stderr = encode_text(f"{told}Did you forget to 'git add'?\n")
     return None, io
@@ -427,17 +439,15 @@ async def ls_tree(
     full_tree = fl.as_bool("full_tree")
     start = location.worktree.virtual if full_tree else path_base(location)
     prefix = repo_relative(location, start, ".")
-    selected: list[str] = []
-    for path in pathspecs:
-        if path == "":
-            raise EmptyPathspecError()
-        relative = repo_relative(location, start, path)
-        directory = path.endswith(("/", "/.", "/..")) or path in (
-            ".",
-            "..",
-        )
-        selected.append(relative + ("/" if relative and directory else ""))
-    patterns = tuple(selected)
+    patterns = tuple(
+        # A path that climbs, or is the folder itself, names a directory.
+        pattern.path + SLASH
+        if pattern.path
+        and not pattern.path.endswith(SLASH)
+        and pattern.typed.rpartition(SLASH)[2] in ("", ".", "..")
+        else pattern.path
+        for pattern in plain_patterns(location, start, pathspecs)
+    )
     if not patterns and prefix:
         patterns = (prefix + "/",)
     rows = await asyncio.to_thread(

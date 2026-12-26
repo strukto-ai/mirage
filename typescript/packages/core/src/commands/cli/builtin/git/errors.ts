@@ -599,17 +599,16 @@ export class BadStartPointError extends GitError {
 }
 
 /**
- * `reset` given a revision, which this build does not take.
+ * `reset` given another commit and no path, which moves HEAD.
  *
- * Real git resets the index to any commit named here. mirage resets it from
- * HEAD only, so the operand has nothing to do, and doing nothing quietly is the
- * one answer a caller cannot act on: a script reads the zero exit as "the index
- * was reset" when it was not. Saying which feature is missing beats reusing
- * "unknown revision" for a revision that is perfectly well known.
+ * mirage does not, and doing nothing quietly is the one answer a caller cannot
+ * act on: a script reads the zero exit as "HEAD was reset" when it was not.
+ * Saying which feature is missing beats reusing "unknown revision" for a
+ * revision that is perfectly well known.
  */
 export class RevisionResetError extends GitError {
   constructor(revision: string) {
-    super(`cannot reset to '${revision}': this build resets the index from HEAD only`)
+    super(`cannot reset to '${revision}': this build does not move HEAD`)
   }
 }
 
@@ -696,10 +695,10 @@ export class UnsupportedPrettyError extends GitError {
   }
 }
 
-/** A path operand that resolves outside the working tree. */
+/** A path operand that resolves outside the working tree; `path` is the path in it. */
 export class OutsideRepositoryError extends GitError {
-  constructor(operand: string, root: string) {
-    super(`${operand}: '${operand}' is outside repository at '${root}'`)
+  constructor(operand: string, root: string, path = operand) {
+    super(`${operand}: '${path}' is outside repository at '${root}'`)
   }
 }
 
@@ -719,6 +718,13 @@ export class UnbornEmbeddedError extends GitError {
 
   constructor(path: string) {
     super(`error: '${path}/' does not have a commit checked out\nfatal: adding files failed`)
+  }
+}
+
+/** A path operand that goes through a symlink, which git tracks as itself (git 2.50.1). */
+export class BeyondLinkError extends GitError {
+  constructor(pathspec: string) {
+    super(`pathspec '${pathspec}' is beyond a symbolic link`)
   }
 }
 
@@ -743,18 +749,27 @@ export class EmptyPathspecError extends GitError {
 }
 
 /**
- * Pathspec magic git has but this build does not read.
+ * Pathspec magic git has but this build does not read: attributes.
  *
- * `:(top)`, `:!`, `:(icase)` and their kin are real git; matching the operand
- * as a plain path would select nothing, or the wrong paths, and look like an
- * answer, so the refusal says unsupported and names what exists instead.
+ * Matching the operand without them would look like an answer, so the refusal
+ * says unsupported and names what is read instead.
  */
 export class UnsupportedPathspecError extends GitError {
   constructor(pathspec: string) {
     super(
-      `unsupported pathspec magic: ${pathspec} (this build implements ` +
-        'paths, leading directories and wildcard patterns)',
+      `unsupported pathspec magic: ${pathspec} (this build reads ` +
+        'top, exclude, glob, literal and icase)',
     )
+  }
+}
+
+/** Pathspec magic git reads, on a verb that takes no such magic (git 2.50.1). */
+export class RefusedMagicError extends GitError {
+  constructor(pathspec: string, names: readonly string[]) {
+    const listed = names.map((name) =>
+      name === 'exclude' ? `'${name}' (mnemonic: '!')` : `'${name}'`,
+    )
+    super(`${pathspec}: pathspec magic not supported by this command: ${listed.join(', ')}`)
   }
 }
 
@@ -762,16 +777,17 @@ export class UnsupportedPathspecError extends GitError {
  * Explicitly named paths that an ignore rule covers.
  *
  * git refuses rather than staging them, because naming an ignored path is far
- * more often a mistake than an intention, and exits 1 rather than its usual 128.
- * Expanding a directory is not the same act: there the ignored files are
- * silently skipped, which is why only operands that name a file reach this.
+ * more often a mistake than an intention, and exits 1 rather than its usual 128,
+ * the rest of the line staged. Expanding a directory is not the same act: there
+ * the ignored files are silently skipped, which is why only operands that name a
+ * file reach this.
  */
 export class IgnoredPathsError extends GitError {
   override readonly prefix = null
   override readonly exitCode = 1
 
   constructor(paths: readonly string[]) {
-    const listed = [...paths].sort(compareCodePoints).join('\n')
+    const listed = [...new Set(paths)].sort(compareCodePoints).join('\n')
     super(
       `The following paths are ignored by one of your .gitignore files:\n` +
         `${listed}\nhint: Use -f if you really want to add them.\n${ADVICE_IGNORED}`,
@@ -923,14 +939,20 @@ export class NoBranchError extends GitError {
  *
  * One sentence, two exit codes, which is git's own split rather than ours:
  * `checkout` refuses with 1, and `add -u` treats the same sentence as a fatal
- * and exits 128. Measured one verb at a time on git 2.50.1.
+ * and exits 128. Measured one verb at a time on git 2.50.1. It takes several
+ * operands, a line for each.
  */
 export class UnknownPathspecError extends GitError {
   override readonly prefix = 'error'
   override readonly exitCode: number
 
-  constructor(target: string, fatal = false) {
-    super(`pathspec '${target}' did not match any file(s) known to git`)
+  constructor(targets: readonly string[], fatal = false) {
+    // Later lines carry their prefix inline; the renderer writes the first.
+    super(
+      targets
+        .map((target) => `pathspec '${target}' did not match any file(s) known to git`)
+        .join('\nerror: '),
+    )
     this.exitCode = fatal ? FATAL_EXIT : 1
   }
 }

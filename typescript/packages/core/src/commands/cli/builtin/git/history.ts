@@ -16,28 +16,26 @@ import git, { Errors } from 'isomorphic-git'
 import { RegexError, SearchLimit } from '../../../../rs/errors.ts'
 import { byteView, encodeText, utf8Locale } from '../../../../shell/bytes.ts'
 import { LineRegex, posixRegex, type PosixRegex } from '../../../../rs/regex.ts'
-import {
-  AmbiguousArgumentError,
-  BadRevisionError,
-  GitError,
-  LateOptionError,
-  NoSuchPathError,
-  NoWalkOrderError,
-  PatternCompileError,
-  RevisionAndFilenameError,
-  UnbornBranchError,
-  UnresolvedRevisionError,
-} from './errors.ts'
 import { BOUNDARY_MARK, GRAFTED, HEAD, LEFT_MARK, RIGHT_MARK, TEMPLATE_KINDS } from './constants.ts'
 
 import { OPERAND } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { isoTimestamp } from '../../../../utils/dates.ts'
 import {
+  AmbiguousArgumentError,
   BadDateError,
+  BadRevisionError,
+  GitError,
   IncompatibleLogOptionsError,
   InvalidDecorateError,
+  LateOptionError,
+  NoSuchPathError,
+  NoWalkOrderError,
+  PatternCompileError,
+  RevisionAndFilenameError,
+  UnbornBranchError,
   UnrecognizedArgumentError,
+  UnresolvedRevisionError,
   UsageError,
 } from './errors.ts'
 import {
@@ -71,12 +69,11 @@ import { sha1Hex } from '../../../../utils/hash.ts'
 import { loadMailmap, mappedIdentity, useMailmap } from './mailmap.ts'
 import { dateClock, parseDateMode } from './dates.ts'
 import { MARKER, maybeBool, splitMarked, startPoint } from './util.ts'
-import { absoluteOperand, pathBase, pathspecPatterns, wildcard } from './pathspec.ts'
+import { namedFile, opensMagic, pathBase, pathspecPatterns, wildcard } from './pathspec.ts'
 import { exists } from './io.ts'
 import { headBranch, resolveCommit, splitRevision } from './revparse.ts'
-import { PathSpec } from '../../../../types.ts'
 import type { Context } from '../../../config.ts'
-import { Decoration, type DateMode, type MailmapEntry } from './types.ts'
+import { type PathPattern, Decoration, type DateMode, type MailmapEntry } from './types.ts'
 import { getLogger } from '../../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.history')
@@ -204,8 +201,8 @@ export interface LogFlags {
   readonly leftRight: boolean
   /** The mark of the one side `--left-only` or `--right-only` shows, null for both. */
   readonly side: string | null
-  /** The repository-relative patterns the history is limited to, none for the whole tree. */
-  readonly pathspecs: readonly string[]
+  /** The pathspecs the history is limited to, none for the whole tree. */
+  readonly pathspecs: readonly PathPattern[]
   /** The line's abort, which a long `--grep`, `--author` or `--committer` search stops at. */
   readonly signal?: AbortSignal
   /**
@@ -519,7 +516,7 @@ export async function walkOperands(
   repo: Repo,
   texts: readonly string[],
   permuted = false,
-): Promise<[string[], string[]]> {
+): Promise<[string[], PathPattern[]]> {
   const argv = ctx.argv ?? []
   const start = startPoint(fl).virtual
   const [leading, marked] = splitMarked(texts, argv)
@@ -636,8 +633,7 @@ async function presentOperands(
 ): Promise<Set<string>> {
   const found = new Set<string>()
   for (const text of texts) {
-    if (text && (await exists(repo.vfs, PathSpec.fromStrPath(absoluteOperand(start, text)))))
-      found.add(text)
+    if (text && (await exists(repo.vfs, namedFile(repo.location, start, text)))) found.add(text)
   }
   return found
 }
@@ -685,7 +681,9 @@ async function operands(
     } catch (err) {
       if (!(err instanceof UnresolvedRevisionError)) throw err
       if (dashed) throw new BadRevisionError(text)
-      if (!present.has(text) && !wildcard(text)) throw err
+      if (!present.has(text) && !wildcard(text)) {
+        throw opensMagic(text) ? new AmbiguousArgumentError(text) : err
+      }
       for (const later of leading.slice(index + 1)) {
         if (!present.has(later) && !wildcard(later)) throw new NoSuchPathError(later)
       }
@@ -1000,7 +998,7 @@ class Simplifier {
 
   constructor(
     private readonly repo: Repo,
-    private readonly patterns: readonly string[],
+    private readonly patterns: readonly PathPattern[],
     private readonly full = false,
     private readonly graph = false,
     private readonly bottoms: ReadonlySet<string> = new Set(),

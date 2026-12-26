@@ -87,6 +87,27 @@ export enum Track {
   INHERIT = 'inherit',
 }
 
+/** One pathspec as git reads it off the line. */
+export interface PathPattern {
+  /** The word as typed, which a refusal names. */
+  readonly typed: string
+  /** The repository-relative path or wildcard pattern, empty for the whole repository. */
+  readonly path: string
+  /** `:!`, leave out what it names. */
+  readonly exclude?: boolean
+  /** `:(literal)`, a wildcard is part of a name. */
+  readonly literal?: boolean
+  /** `:(glob)`, a wildcard stays inside one folder and `**` goes through them. */
+  readonly glob?: boolean
+  /** `:(icase)`, letters match in either case. */
+  readonly icase?: boolean
+  /**
+   * How much of the start of `path` is the folder the line runs in, which
+   * `icase` still matches as it is spelled.
+   */
+  readonly exact?: number
+}
+
 /** What HEAD points at: a branch, some other ref, or a raw commit. */
 export interface HeadRef {
   /** Short branch name when HEAD is a symbolic ref under `refs/heads`. */
@@ -230,7 +251,13 @@ export interface WorkTree {
   readonly files: Map<string, FileStat>
   /** Paths to report as untracked, already collapsed to `dir/` where git would. */
   readonly untracked: string[]
+  /** Paths an ignore rule covers, listed only for a walk that asks for them. */
   readonly ignored: string[]
+  /**
+   * Where an ignore rule stopped the walk on the way to a path a pathspec
+   * spells: that path, or a directory above it.
+   */
+  readonly caught: string[]
   /**
    * The directories holding a repository of their own (a `.git` inside),
    * which the walk never enters: git records one as a gitlink, never its

@@ -25,21 +25,32 @@ from mirage.commands.cli.builtin.git.errors import (
     BareResetError,
     GitError,
     InvalidPathError,
+    RevisionAndFilenameError,
     RevisionResetError,
 )
 from mirage.commands.cli.builtin.git.index_file import read_index, write_index
+from mirage.commands.cli.builtin.git.io import exists
 from mirage.commands.cli.builtin.git.pathspec import (
     decoded,
-    matched,
-    repo_relative,
+    named_file,
+    pathspec_patterns,
+    pathspec_selects,
     visible_entries,
+    wildcard,
 )
 from mirage.commands.cli.builtin.git.revparse import resolve_commit
 from mirage.commands.cli.builtin.git.session import opened
-from mirage.commands.cli.builtin.git.tree import valid_path
+from mirage.commands.cli.builtin.git.tree import (
+    resolve_tree,
+    tree_entries,
+    valid_path,
+)
+from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.commands.cli.builtin.git.util import (
+    MARKER,
     check_switches,
     require_vfs,
+    split_marked,
     start_point,
 )
 from mirage.commands.cli.builtin.git.worktree import UNTRACKED_NO, scan
@@ -53,25 +64,78 @@ from mirage.types import PathSpec
 UNSTAGED_HEADER = "Unstaged changes after reset:"
 
 
-def _unmatched(repo: BaseRepo, operand: str) -> GitError:
-    """Which fatal an operand that selected no path deserves.
+async def _operands(
+    ctx: Context,
+    repo: BaseRepo,
+    location: RepoLocation,
+    start: str,
+    texts: list[str],
+) -> tuple[str | None, tuple[str, ...]]:
+    """The revision a line resets the index from, None for HEAD, and the
+    pathspecs it is limited to.
 
-    Two different mistakes reach here and git words them differently. A
-    typo names neither a revision nor a path, and git calls that
-    ambiguous. A revision names something real that this build cannot
-    reset to, and answering "unknown revision" for a revision it can
-    resolve perfectly well would send the caller looking for the wrong
-    problem.
+    Only the first word is looked at: it is the revision, or else a path
+    that is a pattern or stands in the working tree. git takes every word
+    after it for a path, and one that matches nothing resets nothing
+    (git 2.50.1).
 
     Args:
-        repo (BaseRepo): the opened repository, for the revision lookup.
-        operand (str): the operand as the user spelled it.
+        ctx (Context): the line's context.
+        repo (BaseRepo): the opened repository.
+        location (RepoLocation): the discovered repository.
+        start (str): absolute virtual path git is running in.
+        texts (list[str]): the operands.
+
+    Raises:
+        RevisionResetError: the line moves HEAD, which this build does not.
     """
+    before, after = split_marked(tuple(texts), ctx.argv)
+    if not before:
+        return None, after
+    word, rest = before[0], (*before[1:], *after)
+    alone = MARKER in ctx.argv and len(before) == 1
+    there = bool(word and not alone) and await exists(
+        require_vfs(ctx), named_file(location, start, word)
+    )
     try:
-        resolve_commit(repo, operand)
-    except GitError:
-        return AmbiguousArgumentError(operand)
-    return RevisionResetError(operand)
+        if rest:
+            await asyncio.to_thread(resolve_tree, repo, word)
+        else:
+            commit = resolve_commit(repo, word)
+    except GitError as exc:
+        if alone:
+            kind = "tree" if rest else "revision"
+            raise GitError(
+                f"Failed to resolve '{word}' as a valid {kind}."
+            ) from exc
+        if not there and not wildcard(word):
+            raise AmbiguousArgumentError(word) from exc
+        return None, (word, *rest)
+    if there:
+        raise RevisionAndFilenameError(word)
+    if rest:
+        return word, rest
+    try:
+        head = repo.head()
+    except KeyError:
+        head = None
+    if commit.id != head:
+        raise RevisionResetError(word)
+    return None, ()
+
+
+def _recorded(
+    repo: BaseRepo, source: str | None
+) -> dict[bytes, tuple[int, bytes]]:
+    """The files a revision's tree holds, nothing on an unborn branch.
+
+    Args:
+        repo (BaseRepo): the opened repository.
+        source (str | None): the revision, None for HEAD.
+    """
+    if source is None:
+        return head_entries(repo) or {}
+    return tree_entries(repo, resolve_tree(repo, source))
 
 
 def restored(sha: ObjectID, mode: int) -> IndexEntry:
@@ -113,7 +177,8 @@ async def reset(
     reflog here to recover it from.
 
     A pathspec limits the reset to those paths, which is how a single
-    file is unstaged.
+    file is unstaged, and lets a revision before it say what they are
+    put back to.
 
     Args:
         client (BackendClient): git reaches no service.
@@ -130,22 +195,19 @@ async def reset(
     if fl.as_path("work_tree") is None and location.bare:
         raise BareResetError()
     await require_directory(vfs, location)
-    state = await read_index(vfs, location.gitdir)
-    tree = await asyncio.to_thread(head_entries, repo) or {}
     start = start_point(fl).virtual
+    source, pathspecs = await _operands(ctx, repo, location, start, texts)
+    patterns = pathspec_patterns(location, start, pathspecs)
+    state = await read_index(vfs, location.gitdir)
+    tree = await asyncio.to_thread(_recorded, repo, source)
     names = decoded(visible_entries(location, tree))
     names |= decoded(visible_entries(location, state.entries))
-    if texts:
-        selected: set[str] = set()
-        for operand in texts:
-            hits = matched(names, repo_relative(location, start, operand))
-            if not hits:
-                raise _unmatched(repo, operand)
-            selected |= hits
-    else:
-        selected = names
-    for name in sorted(selected):
+    names |= decoded(visible_entries(location, state.conflicts))
+    for name in sorted(names):
+        if patterns and not pathspec_selects(name, patterns):
+            continue
         key = encode_text(name)
+        state.conflicts.pop(key, None)
         recorded = tree.get(key)
         held = state.entries.get(key)
         if recorded is None:
@@ -159,9 +221,6 @@ async def reset(
                 (GitError(f"make_cache_entry failed for path '{name}'"),),
             )
         state.entries[key] = restored(ObjectID(recorded[1]), recorded[0])
-    if not texts:
-        for key in visible_entries(location, state.conflicts):
-            state.conflicts.pop(key)
     # The tree is walked before the index is written, so a work tree past
     # its walk_limit leaves the index as it was.
     found = await scan(

@@ -12,18 +12,23 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
+from codecs import BOM_UTF8
 from collections.abc import Sequence
 from dataclasses import dataclass
 from io import BytesIO
 from typing import BinaryIO, cast
 
-from dulwich.ignore import IgnoreFilter, Pattern, read_ignore_patterns
+from dulwich.ignore import Pattern, read_ignore_patterns
+from dulwich.wildmatch import MalformedPattern
 
 from mirage.commands.cli.builtin.git.io import read_optional
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
+
+logger = logging.getLogger(__name__)
 
 GITIGNORE = ".gitignore"
 INFO_EXCLUDE = "info/exclude"
@@ -75,19 +80,53 @@ class IgnoreFile:
 
 
 def parse_rules(data: bytes) -> tuple[Rule, ...]:
-    """Parse one ignore file into rules, in file order.
+    """Parse one ignore file into rules, in file order, past a byte order
+    mark and past a line git reads no pattern in.
 
     Args:
         data (bytes): the file's contents.
     """
     rules: list[Rule] = []
-    for number, raw in enumerate(data.split(b"\n"), start=1):
+    text = data.removeprefix(BOM_UTF8)
+    for number, raw in enumerate(text.split(b"\n"), start=1):
         line = raw.rstrip(b"\r")
         while line.endswith(b" ") and not line.endswith(b"\\ "):
             line = line[:-1]
-        for pattern in read_ignore_patterns(cast(BinaryIO, BytesIO(line))):
-            rules.append(Rule(number, decode_text(line), Pattern(pattern)))
+        for spelled in read_ignore_patterns(cast(BinaryIO, BytesIO(line))):
+            try:
+                pattern = Pattern(spelled)
+            except MalformedPattern:
+                logger.debug("Skipped an ignore rule at line %d", number)
+                continue
+            rules.append(Rule(number, decode_text(line), pattern))
     return tuple(rules)
+
+
+def _deciding(
+    rules: Sequence[Rule], prefix: str, path: str, is_dir: bool
+) -> Rule | None:
+    """The last rule of one file that matches an entry, None for none.
+
+    The entry's own path decides, not the directories above it: git stops
+    at the first one a rule covers, so ``u/*`` says nothing of ``u``
+    itself (git 2.50.1).
+
+    Args:
+        rules (Sequence[Rule]): the file's rules, in file order.
+        prefix (str): the file's directory, repository-relative.
+        path (str): repository-relative path.
+        is_dir (bool): whether the path names a directory, which decides
+            whether a ``build/`` pattern can match it.
+    """
+    own = encode_text(_relative(prefix, path))
+    return next(
+        (
+            rule
+            for rule in reversed(rules)
+            if rule.pattern.matches(own, is_dir)
+        ),
+        None,
+    )
 
 
 def last_match(
@@ -101,12 +140,10 @@ def last_match(
         path (str): repository-relative path.
         is_dir (bool): whether the path names a directory.
     """
-    spelled = f"{path}/" if is_dir else path
     for found in reversed(files):
-        own = encode_text(_relative(found.prefix, spelled))
-        for rule in reversed(found.rules):
-            if rule.pattern.match(own):
-                return found, rule
+        rule = _deciding(found.rules, found.prefix, path, is_dir)
+        if rule is not None:
+            return found, rule
     return None
 
 
@@ -119,19 +156,19 @@ class IgnoreStack:
 
     Precedence runs the opposite way to the list: a deeper file wins
     over a shallower one, so the search runs from the end. Within one
-    file the last matching pattern wins, which is what ``IgnoreFilter``
-    already does, and is how a ``!`` line un-ignores something the lines
-    above it caught.
+    file the last matching pattern wins, which is how a ``!`` line
+    un-ignores something the lines above it caught.
 
     Args:
-        filters (list[tuple[str, IgnoreFilter]]): each directory prefix
-            and the filter parsed from the file it holds.
+        filters (list[tuple[str, Sequence[Rule]]]): each directory
+            prefix and the rules of the file it holds.
+        commanded (Sequence[Rule]): the rules the command line gives.
     """
 
     def __init__(
         self,
-        filters: list[tuple[str, IgnoreFilter]],
-        commanded: IgnoreFilter | None = None,
+        filters: list[tuple[str, Sequence[Rule]]],
+        commanded: Sequence[Rule] = (),
     ) -> None:
         self._filters = filters
         self._commanded = commanded
@@ -144,9 +181,8 @@ class IgnoreStack:
                 repository-relative.
             patterns (bytes): the file's contents.
         """
-        parsed = list(read_ignore_patterns(cast(BinaryIO, BytesIO(patterns))))
         return IgnoreStack(
-            self._filters + [(prefix, IgnoreFilter(parsed))], self._commanded
+            [*self._filters, (prefix, parse_rules(patterns))], self._commanded
         )
 
     def commanded(self, patterns: bytes) -> "IgnoreStack":
@@ -155,26 +191,20 @@ class IgnoreStack:
         Args:
             patterns (bytes): the rules, one per line.
         """
-        parsed = list(read_ignore_patterns(cast(BinaryIO, BytesIO(patterns))))
-        return IgnoreStack(self._filters, IgnoreFilter(parsed))
+        return IgnoreStack(self._filters, parse_rules(patterns))
 
     def is_ignored(self, path: str, is_dir: bool = False) -> bool:
-        """Whether git would leave a path out of an untracked listing.
+        """Whether an ignore rule covers one entry, whose directories the
+        caller has already asked about on the way down.
 
         Args:
             path (str): repository-relative path.
-            is_dir (bool): whether the path names a directory, which
-                decides whether a ``build/`` pattern can match it.
+            is_dir (bool): whether the path names a directory.
         """
-        spelled = f"{path}/" if is_dir else path
-        if self._commanded is not None:
-            verdict = self._commanded.is_ignored(spelled)
-            if verdict is not None:
-                return verdict
-        for prefix, ignore_filter in reversed(self._filters):
-            verdict = ignore_filter.is_ignored(_relative(prefix, spelled))
-            if verdict is not None:
-                return verdict
+        for prefix, rules in reversed([*self._filters, ("", self._commanded)]):
+            rule = _deciding(rules, prefix, path, is_dir)
+            if rule is not None:
+                return rule.pattern.is_exclude
         return False
 
 

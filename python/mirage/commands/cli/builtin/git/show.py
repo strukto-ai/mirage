@@ -57,9 +57,10 @@ from mirage.commands.cli.builtin.git.history import (
 from mirage.commands.cli.builtin.git.io import exists
 from mirage.commands.cli.builtin.git.log import logged
 from mirage.commands.cli.builtin.git.pathspec import (
-    absolute_operand,
+    named_file,
     path_base,
     pathspec_patterns,
+    wildcard,
 )
 from mirage.commands.cli.builtin.git.ref_fields import ident_date
 from mirage.commands.cli.builtin.git.repo import Abbreviator, config_bool
@@ -83,6 +84,7 @@ from mirage.commands.cli.builtin.git.seen import (
     shown_items,
 )
 from mirage.commands.cli.builtin.git.session import opened
+from mirage.commands.cli.builtin.git.types import PathPattern, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     check_operands,
     lone_help,
@@ -355,17 +357,23 @@ async def show(
 
 
 async def _second_tree(
-    ctx: Context, fl: FlagView, repo: BaseRepo, words: tuple[str, ...]
+    ctx: Context,
+    fl: FlagView,
+    repo: BaseRepo,
+    location: RepoLocation,
+    words: tuple[str, ...],
 ) -> tuple[str | None, tuple[str, ...]]:
     """The other tree-ish a line names, and the paths that follow it.
 
     The word after the first is a tree-ish if it resolves, and a path
-    when it does not but exists; anything else names nothing.
+    when it does not but exists or is a pattern; anything else names
+    nothing.
 
     Args:
         ctx (Context): the line's context.
         fl (FlagView): parsed flags.
         repo (BaseRepo): the opened repository.
+        location (RepoLocation): the discovered repository.
         words (tuple[str, ...]): the operands after the first.
 
     Raises:
@@ -376,8 +384,8 @@ async def _second_tree(
     try:
         await asyncio.to_thread(resolve_object, repo, words[0])
     except GitError as exc:
-        where = absolute_operand(start_point(fl).virtual, words[0])
-        if await exists(require_vfs(ctx), PathSpec.from_str_path(where)):
+        where = named_file(location, start_point(fl).virtual, words[0])
+        if wildcard(words[0]) or await exists(require_vfs(ctx), where):
             return None, words
         raise AmbiguousArgumentError(words[0]) from exc
     return words[0], words[1:]
@@ -388,7 +396,7 @@ def _two_trees(
     first: str,
     second: str,
     recursive: bool,
-    patterns: tuple[str, ...],
+    patterns: tuple[PathPattern, ...],
 ) -> Side:
     left, right = tree_id(repo, first), tree_id(repo, second)
     if recursive:
@@ -434,7 +442,7 @@ async def diff_tree(
         quote_path_fully=fully,
     )
     first = revisions[0]
-    second, spare = await _second_tree(ctx, fl, repo, revisions[1:])
+    second, spare = await _second_tree(ctx, fl, repo, location, revisions[1:])
     patterns = pathspec_patterns(
         location, path_base(location), (*spare, *pathspecs)
     )

@@ -1,0 +1,158 @@
+{
+  "targets": [
+    "git-ram",
+    "git-disk"
+  ],
+  "cases": [
+    {
+      "id": "git_magic_setup",
+      "seq": 17700100,
+      "command": "(git init -q -b main /repo/places && cd /repo/places && mkdir -p d/e K u/v && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com && export GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com && for p in a.txt b.md d/a.txt d/b.md d/e/a.txt K/A.TXT 'q*.txt' q1.txt; do echo one > \"$p\"; done && git add . && git commit -qm one && for p in a.txt b.md d/a.txt d/e/a.txt K/A.TXT; do echo two > $p; done && echo new > new.txt && echo new > u/n.txt && echo new > u/v/n.md)",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_magic_exclusions_on_the_reading_verbs",
+      "seq": 17700101,
+      "command": "(cd /repo/places && set -f && for line in 'ls-files -- :!d' 'ls-files -- . :!d' 'ls-files -- :^d/e :(exclude)*.md' 'ls-files -- :!nosuch*' 'ls-files -- a.txt :!a.txt' 'ls-files -- :!.' 'ls-files -m -- :!d' 'ls-files -o -- :!u/v' 'grep -l two -- :!d' 'grep -l two -- *.txt :!d/e' 'grep -l one HEAD -- d :!d/e' 'diff --name-only -- :!d' 'diff --name-only HEAD -- :!*.md :!K' 'diff --stat -- . :!d' 'diff-files --name-only -- :!d' 'diff-index --name-only HEAD -- :!d' 'diff-tree -r --root --name-only --no-commit-id HEAD -- :!*.txt' 'log --format=%s --name-only -- :!d :!q*' 'show --format= --name-only HEAD -- :!*.txt' 'rev-list --count HEAD -- :!d' 'shortlog -s HEAD -- :!d'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "ls-files -- :!d: K/A.TXT a.txt b.md q*.txt q1.txt\nls-files -- . :!d: K/A.TXT a.txt b.md q*.txt q1.txt\nls-files -- :^d/e :(exclude)*.md: K/A.TXT a.txt d/a.txt q*.txt q1.txt\nls-files -- :!nosuch*: K/A.TXT a.txt b.md d/a.txt d/b.md d/e/a.txt q*.txt q1.txt\nls-files -- a.txt :!a.txt:\nls-files -- :!.:\nls-files -m -- :!d: K/A.TXT a.txt b.md\nls-files -o -- :!u/v: new.txt u/n.txt\ngrep -l two -- :!d: K/A.TXT a.txt b.md\ngrep -l two -- *.txt :!d/e: a.txt d/a.txt\ngrep -l one HEAD -- d :!d/e: HEAD:d/a.txt HEAD:d/b.md\ndiff --name-only -- :!d: K/A.TXT a.txt b.md\ndiff --name-only HEAD -- :!*.md :!K: a.txt d/a.txt d/e/a.txt\ndiff --stat -- . :!d: K/A.TXT | 2 +- a.txt | 2 +- b.md | 2 +- 3 files changed, 3 insertions(+), 3 deletions(-)\ndiff-files --name-only -- :!d: K/A.TXT a.txt b.md\ndiff-index --name-only HEAD -- :!d: K/A.TXT a.txt b.md\ndiff-tree -r --root --name-only --no-commit-id HEAD -- :!*.txt: K/A.TXT b.md d/b.md\nlog --format=%s --name-only -- :!d :!q*: one K/A.TXT a.txt b.md\nshow --format= --name-only HEAD -- :!*.txt: K/A.TXT b.md d/b.md\nrev-list --count HEAD -- :!d: 1\nshortlog -s HEAD -- :!d: 1 A\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_magic_exclusions_from_a_folder",
+      "seq": 17700102,
+      "command": "(cd /repo/places/d && set -f && for line in 'ls-files' 'ls-files -- :!e' 'ls-files -- :/ :!e' 'ls-files -- :!/a.txt' 'ls-files -- .. :!../d' 'ls-files -- :' 'grep -l two -- :!e' 'diff --name-only -- :!e' 'diff --name-only -- :!../a.txt' 'diff --name-only -- :!../../x' 'log --format=%s --name-only -- :!e :!../q*' 'status --short -- :!../u'; do echo \"$line:\" $(git $line 2>&1); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "ls-files: a.txt b.md e/a.txt\nls-files -- :!e: a.txt b.md\nls-files -- :/ :!e: ../K/A.TXT ../a.txt ../b.md a.txt b.md ../q*.txt ../q1.txt\nls-files -- :!/a.txt: a.txt b.md e/a.txt\nls-files -- .. :!../d: ../K/A.TXT ../a.txt ../b.md ../q*.txt ../q1.txt\nls-files -- :: a.txt b.md e/a.txt\ngrep -l two -- :!e: a.txt\ndiff --name-only -- :!e: K/A.TXT a.txt b.md d/a.txt\ndiff --name-only -- :!../a.txt: K/A.TXT b.md d/a.txt d/e/a.txt\ndiff --name-only -- :!../../x: fatal: :!../../x: '../../x' is outside repository at '/repo/places'\nlog --format=%s --name-only -- :!e :!../q*: one K/A.TXT a.txt b.md d/a.txt d/b.md\nstatus --short -- :!../u: M ../K/A.TXT M ../a.txt M ../b.md M a.txt M e/a.txt ?? ../new.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_magic_magic_in_words",
+      "seq": 17700103,
+      "command": "(cd /repo/places && set -f && for line in 'ls-files -- :(glob)*.txt' 'ls-files -- :(glob)*/a.txt' 'ls-files -- :(glob)**/a.txt' 'ls-files -- :(glob)d/**' 'ls-files -- :(glob)d**' 'ls-files -- :(glob)d' 'ls-files -- :(literal)q*.txt' 'ls-files -- q\\*.txt' 'ls-files -- :(icase)k/a.txt' 'ls-files -- :(icase)K/a.TXT' 'ls-files -- :(top)d/e' 'ls-files -- :(top,exclude)d' 'ls-files -- :(exclude,glob)**/a.txt' 'ls-files -- :(,icase,glob,)?/a.*' 'ls-files -- :/d :!:!n' 'ls-files -- :/:/a.txt'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "ls-files -- :(glob)*.txt: a.txt q*.txt q1.txt\nls-files -- :(glob)*/a.txt: d/a.txt\nls-files -- :(glob)**/a.txt: a.txt d/a.txt d/e/a.txt\nls-files -- :(glob)d/**: d/a.txt d/b.md d/e/a.txt\nls-files -- :(glob)d**: d/a.txt d/b.md d/e/a.txt\nls-files -- :(glob)d: d/a.txt d/b.md d/e/a.txt\nls-files -- :(literal)q*.txt: q*.txt\nls-files -- q\\*.txt: q*.txt\nls-files -- :(icase)k/a.txt: K/A.TXT\nls-files -- :(icase)K/a.TXT: K/A.TXT\nls-files -- :(top)d/e: d/e/a.txt\nls-files -- :(top,exclude)d: K/A.TXT a.txt b.md q*.txt q1.txt\nls-files -- :(exclude,glob)**/a.txt: K/A.TXT b.md d/b.md q*.txt q1.txt\nls-files -- :(,icase,glob,)?/a.*: K/A.TXT d/a.txt\nls-files -- :/d :!:!n: d/a.txt d/b.md d/e/a.txt\nls-files -- :/:/a.txt:\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_magic_words_with_no_marker",
+      "seq": 17700104,
+      "command": "(cd /repo/places && set -f && for line in 'diff --name-only :!d' 'diff --name-only :!d :!K' 'diff --name-only HEAD :(exclude)d' 'diff --name-only :/ :!d' 'log --format=%s :!d' 'log --format=%s :(glob)*.txt' 'grep -l two :!d' 'show --format= --name-only HEAD :!*.txt' 'rev-list --count HEAD :^d' 'shortlog -s HEAD :!d' 'log --format=%s :!nosuch' 'diff :!nosuch' 'grep two :!nosuch' 'log --format=%s a.txt :!nosuch' 'log --format=%s :!/nosuch'; do echo \"$line:\"; git $line; echo $?; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "diff --name-only :!d:\nK/A.TXT\na.txt\nb.md\n0\ndiff --name-only :!d :!K:\na.txt\nb.md\n0\ndiff --name-only HEAD :(exclude)d:\nK/A.TXT\na.txt\nb.md\n0\ndiff --name-only :/ :!d:\nK/A.TXT\na.txt\nb.md\n0\nlog --format=%s :!d:\none\n0\nlog --format=%s :(glob)*.txt:\none\n0\ngrep -l two :!d:\nK/A.TXT\na.txt\nb.md\n0\nshow --format= --name-only HEAD :!*.txt:\nK/A.TXT\nb.md\nd/b.md\n0\nrev-list --count HEAD :^d:\n1\n0\nshortlog -s HEAD :!d:\n     1\tA\n0\nlog --format=%s :!nosuch:\n128\ndiff :!nosuch:\n128\ngrep two :!nosuch:\n128\nlog --format=%s a.txt :!nosuch:\n128\nlog --format=%s :!/nosuch:\n128\n",
+        "stderr": "fatal: ambiguous argument ':!nosuch': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\nfatal: ambiguous argument ':!nosuch': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\nfatal: ambiguous argument ':!nosuch': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\nfatal: :!nosuch: no such path in the working tree.\nUse 'git <command> -- <path>...' to specify paths that do not exist locally.\nfatal: ambiguous argument ':!/nosuch': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n"
+      }
+    },
+    {
+      "id": "git_magic_refusals",
+      "seq": 17700105,
+      "command": "(cd /repo/places && set -f && for line in 'ls-files -- :@d' 'ls-files -- :!@d' 'ls-files -- :(nosuch)d' 'log :(nosuch)d' 'ls-files -- :(exclude' 'ls-files -- :(glob,literal)d' 'ls-files -- :!../x' 'ls-files --error-unmatch a.txt nosuch x* :!b.md' 'ls-tree HEAD :!d' 'ls-tree HEAD :(icase,glob)d' 'check-ignore :!d'; do echo \"$line:\"; git $line; echo $?; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "ls-files -- :@d:\n128\nls-files -- :!@d:\n128\nls-files -- :(nosuch)d:\n128\nlog :(nosuch)d:\n128\nls-files -- :(exclude:\n128\nls-files -- :(glob,literal)d:\n128\nls-files -- :!../x:\n128\nls-files --error-unmatch a.txt nosuch x* :!b.md:\na.txt\n1\nls-tree HEAD :!d:\n128\nls-tree HEAD :(icase,glob)d:\n128\ncheck-ignore :!d:\n128\n",
+        "stderr": "fatal: Unimplemented pathspec magic '@' in ':@d'\nfatal: Unimplemented pathspec magic '@' in ':!@d'\nfatal: Invalid pathspec magic 'nosuch' in ':(nosuch)d'\nfatal: Invalid pathspec magic 'nosuch' in ':(nosuch)d'\nfatal: Missing ')' at the end of pathspec magic in ':(exclude'\nfatal: :(glob,literal)d: 'literal' and 'glob' are incompatible\nfatal: :!../x: '../x' is outside repository at '/repo/places'\nerror: pathspec 'nosuch' did not match any file(s) known to git\nerror: pathspec 'x*' did not match any file(s) known to git\nDid you forget to 'git add'?\nfatal: :!d: pathspec magic not supported by this command: 'exclude' (mnemonic: '!')\nfatal: :(icase,glob)d: pathspec magic not supported by this command: 'glob', 'icase'\nfatal: :!d: pathspec magic not supported by this command: 'exclude' (mnemonic: '!')\n"
+      }
+    },
+    {
+      "id": "git_magic_status_and_untracked_folders",
+      "seq": 17700106,
+      "command": "(cd /repo/places && set -f && for line in 'status --short -- :!d' 'status --short -- :!u' 'status --short -- :!u/v' 'status --short -- :!u/n.txt :!u/v' 'status --short -- u :!*.md' 'status --short -- *.md' 'status --short -uall -- :!u/v' 'status --short -- :(glob)*'; do echo \"$line:\"; git $line; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "status --short -- :!d:\n M K/A.TXT\n M a.txt\n M b.md\n?? new.txt\n?? u/\nstatus --short -- :!u:\n M K/A.TXT\n M a.txt\n M b.md\n M d/a.txt\n M d/e/a.txt\n?? new.txt\nstatus --short -- :!u/v:\n M K/A.TXT\n M a.txt\n M b.md\n M d/a.txt\n M d/e/a.txt\n?? new.txt\n?? u/\nstatus --short -- :!u/n.txt :!u/v:\n M K/A.TXT\n M a.txt\n M b.md\n M d/a.txt\n M d/e/a.txt\n?? new.txt\nstatus --short -- u :!*.md:\n?? u/\nstatus --short -- *.md:\n M b.md\n?? u/v/n.md\nstatus --short -uall -- :!u/v:\n M K/A.TXT\n M a.txt\n M b.md\n M d/a.txt\n M d/e/a.txt\n?? new.txt\n?? u/n.txt\nstatus --short -- :(glob)*:\n M a.txt\n M b.md\n?? new.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_magic_add",
+      "seq": 17700107,
+      "command": "(cd /repo/places && set -f && for line in 'add -- :!d' 'add . :!u :!*.md' 'add *.txt' 'add -u :!d' 'add -A -- u :!u/v' 'add :(icase)k' 'add a.txt x*' 'add :(glob)nosuch' 'add nosuch :!d' 'add a.txt :!a.txt' 'add -u u' 'add -u u*' 'add new.txt/'; do echo \"$line:\"; git $line; echo $?; git diff --cached --name-status; git reset -q; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "add -- :!d:\n0\nM\tK/A.TXT\nM\ta.txt\nM\tb.md\nA\tnew.txt\nA\tu/n.txt\nA\tu/v/n.md\nadd . :!u :!*.md:\n0\nM\tK/A.TXT\nM\ta.txt\nM\td/a.txt\nM\td/e/a.txt\nA\tnew.txt\nadd *.txt:\n0\nM\ta.txt\nM\td/a.txt\nM\td/e/a.txt\nA\tnew.txt\nA\tu/n.txt\nadd -u :!d:\n0\nM\tK/A.TXT\nM\ta.txt\nM\tb.md\nadd -A -- u :!u/v:\n0\nA\tu/n.txt\nadd :(icase)k:\n0\nM\tK/A.TXT\nadd a.txt x*:\n128\nadd :(glob)nosuch:\n128\nadd nosuch :!d:\n128\nadd a.txt :!a.txt:\n0\nadd -u u:\n128\nadd -u u*:\n128\nadd new.txt/:\n128\n",
+        "stderr": "fatal: pathspec 'x*' did not match any files\nfatal: pathspec ':(glob)nosuch' did not match any files\nfatal: pathspec 'nosuch' did not match any files\nerror: pathspec 'u' did not match any file(s) known to git\nfatal: pathspec 'u*' did not match any files\nfatal: pathspec 'new.txt/' did not match any files\n"
+      }
+    },
+    {
+      "id": "git_magic_rm",
+      "seq": 17700108,
+      "command": "(cd /repo/places && set -f && for line in 'rm --cached *.txt' 'rm --cached d/*' 'rm -r --cached -- :!d' 'rm --cached -- :!d' 'rm --cached :/d' 'rm --cached x*' 'rm --cached a.txt :!a.txt' 'rm -r -- :/:/'; do echo \"$line:\"; git $line; echo $?; git diff --cached --name-status; git reset -q; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "rm --cached *.txt:\nrm 'a.txt'\nrm 'd/a.txt'\nrm 'd/e/a.txt'\nrm 'q*.txt'\nrm 'q1.txt'\n0\nD\ta.txt\nD\td/a.txt\nD\td/e/a.txt\nD\tq*.txt\nD\tq1.txt\nrm --cached d/*:\nrm 'd/a.txt'\nrm 'd/b.md'\nrm 'd/e/a.txt'\n0\nD\td/a.txt\nD\td/b.md\nD\td/e/a.txt\nrm -r --cached -- :!d:\nrm 'K/A.TXT'\nrm 'a.txt'\nrm 'b.md'\nrm 'q*.txt'\nrm 'q1.txt'\n0\nD\tK/A.TXT\nD\ta.txt\nD\tb.md\nD\tq*.txt\nD\tq1.txt\nrm --cached -- :!d:\n128\nrm --cached :/d:\n128\nrm --cached x*:\n128\nrm --cached a.txt :!a.txt:\n0\nrm -r -- :/:/:\n128\n",
+        "stderr": "fatal: not removing '.' recursively without -r\nfatal: not removing ':/d' recursively without -r\nfatal: pathspec 'x*' did not match any files\nfatal: pathspec ':/:/' did not match any files\n"
+      }
+    },
+    {
+      "id": "git_magic_checkout_and_restore",
+      "seq": 17700109,
+      "command": "(cd /repo/places && set -f && for line in 'checkout -- :!d' 'checkout -- *.txt' 'checkout HEAD -- . :!K' 'restore :!K' 'restore -- :(top,glob)*.md' 'checkout -- nosuch a.txt x* :!d' 'checkout -- nosuch :!d' 'restore *.md x*'; do echo \"$line:\"; git $line; echo $?; git diff --name-only; for p in a.txt b.md d/a.txt d/e/a.txt K/A.TXT; do echo two > $p; done; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "checkout -- :!d:\n0\nd/a.txt\nd/e/a.txt\ncheckout -- *.txt:\n0\nK/A.TXT\nb.md\ncheckout HEAD -- . :!K:\n0\nK/A.TXT\nrestore :!K:\n0\nK/A.TXT\nrestore -- :(top,glob)*.md:\n0\nK/A.TXT\na.txt\nd/a.txt\nd/e/a.txt\ncheckout -- nosuch a.txt x* :!d:\n1\nK/A.TXT\na.txt\nb.md\nd/a.txt\nd/e/a.txt\ncheckout -- nosuch :!d:\n1\nK/A.TXT\na.txt\nb.md\nd/a.txt\nd/e/a.txt\nrestore *.md x*:\n1\nK/A.TXT\na.txt\nb.md\nd/a.txt\nd/e/a.txt\n",
+        "stderr": "error: pathspec 'nosuch' did not match any file(s) known to git\nerror: pathspec 'x*' did not match any file(s) known to git\nerror: pathspec 'nosuch' did not match any file(s) known to git\nerror: pathspec ':!d' did not match any file(s) known to git\nerror: pathspec 'x*' did not match any file(s) known to git\n"
+      }
+    },
+    {
+      "id": "git_magic_reset",
+      "seq": 17700110,
+      "command": "(cd /repo/places && set -f && for line in 'reset -q -- :!d' 'reset -q *.txt nosuch' 'reset -q HEAD a.txt' 'reset -q HEAD -- nosuch' 'reset -q :(glob)nosuch' 'reset -q nosuch a.txt' 'reset -q nosuch -- a.txt' 'reset HEAD'; do git add -A; echo \"$line:\"; git $line; echo $?; git diff --cached --name-status; done); git -C /repo/places reset -q",
+      "expect": {
+        "exit": 0,
+        "stdout": "reset -q -- :!d:\n0\nM\td/a.txt\nM\td/e/a.txt\nreset -q *.txt nosuch:\n0\nM\tK/A.TXT\nM\tb.md\nA\tu/v/n.md\nreset -q HEAD a.txt:\n0\nM\tK/A.TXT\nM\tb.md\nM\td/a.txt\nM\td/e/a.txt\nA\tnew.txt\nA\tu/n.txt\nA\tu/v/n.md\nreset -q HEAD -- nosuch:\n0\nM\tK/A.TXT\nM\ta.txt\nM\tb.md\nM\td/a.txt\nM\td/e/a.txt\nA\tnew.txt\nA\tu/n.txt\nA\tu/v/n.md\nreset -q :(glob)nosuch:\n0\nM\tK/A.TXT\nM\ta.txt\nM\tb.md\nM\td/a.txt\nM\td/e/a.txt\nA\tnew.txt\nA\tu/n.txt\nA\tu/v/n.md\nreset -q nosuch a.txt:\n128\nM\tK/A.TXT\nM\ta.txt\nM\tb.md\nM\td/a.txt\nM\td/e/a.txt\nA\tnew.txt\nA\tu/n.txt\nA\tu/v/n.md\nreset -q nosuch -- a.txt:\n128\nM\tK/A.TXT\nM\ta.txt\nM\tb.md\nM\td/a.txt\nM\td/e/a.txt\nA\tnew.txt\nA\tu/n.txt\nA\tu/v/n.md\nreset HEAD:\nUnstaged changes after reset:\nM\tK/A.TXT\nM\ta.txt\nM\tb.md\nM\td/a.txt\nM\td/e/a.txt\n0\n",
+        "stderr": "fatal: ambiguous argument 'nosuch': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\nfatal: Failed to resolve 'nosuch' as a valid tree.\n"
+      }
+    },
+    {
+      "id": "git_add_ignored_names",
+      "seq": 17700111,
+      "command": "(cd /repo/places && for rules in 'u/' 'v' 'u/*\\n!u/n.txt' 'd/' 'new.txt'; do printf \"$rules\\n\" > .gitignore; for line in 'add u/n.txt' 'add u/v/n.md new.txt' 'add d/a.txt' \"add u/nosuch\"; do echo \"$rules $line:\"; git $line; echo $?; git diff --cached --name-status; git reset -q; done; done; rm .gitignore)",
+      "expect": {
+        "exit": 0,
+        "stdout": "u/ add u/n.txt:\n1\nu/ add u/v/n.md new.txt:\n1\nA\tnew.txt\nu/ add d/a.txt:\n0\nM\td/a.txt\nu/ add u/nosuch:\n128\nv add u/n.txt:\n0\nA\tu/n.txt\nv add u/v/n.md new.txt:\n1\nA\tnew.txt\nv add d/a.txt:\n0\nM\td/a.txt\nv add u/nosuch:\n128\nu/*\\n!u/n.txt add u/n.txt:\n0\nA\tu/n.txt\nu/*\\n!u/n.txt add u/v/n.md new.txt:\n1\nA\tnew.txt\nu/*\\n!u/n.txt add d/a.txt:\n0\nM\td/a.txt\nu/*\\n!u/n.txt add u/nosuch:\n128\nd/ add u/n.txt:\n0\nA\tu/n.txt\nd/ add u/v/n.md new.txt:\n0\nA\tnew.txt\nA\tu/v/n.md\nd/ add d/a.txt:\n1\nM\td/a.txt\nd/ add u/nosuch:\n128\nnew.txt add u/n.txt:\n0\nA\tu/n.txt\nnew.txt add u/v/n.md new.txt:\n1\nA\tu/v/n.md\nnew.txt add d/a.txt:\n0\nM\td/a.txt\nnew.txt add u/nosuch:\n128\n",
+        "stderr": "The following paths are ignored by one of your .gitignore files:\nu\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\"\nThe following paths are ignored by one of your .gitignore files:\nu\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\"\nfatal: pathspec 'u/nosuch' did not match any files\nThe following paths are ignored by one of your .gitignore files:\nu/v\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\"\nfatal: pathspec 'u/nosuch' did not match any files\nThe following paths are ignored by one of your .gitignore files:\nu/v\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\"\nfatal: pathspec 'u/nosuch' did not match any files\nThe following paths are ignored by one of your .gitignore files:\nd\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\"\nfatal: pathspec 'u/nosuch' did not match any files\nThe following paths are ignored by one of your .gitignore files:\nnew.txt\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\"\nfatal: pathspec 'u/nosuch' did not match any files\n"
+      }
+    },
+    {
+      "id": "git_add_leaves_out_what_ignore_files_cover",
+      "seq": 17700112,
+      "command": "(cd /repo/places && set -f && echo n.md > u/.gitignore && printf 'big/*\\n!big/keep\\n' > .gitignore && mkdir big && touch big/keep big/drop && for line in 'add .' 'add -A' 'add u big' 'add u/*'; do echo \"$line:\"; git $line; echo $?; git diff --cached --name-only --diff-filter=A; git status --short --ignored | grep '!!'; git reset -q; done; git check-ignore -v big big/keep big/drop u/v/n.md; rm -r .gitignore u/.gitignore big)",
+      "expect": {
+        "exit": 0,
+        "stdout": "add .:\n0\n.gitignore\nbig/keep\nnew.txt\nu/.gitignore\nu/n.txt\n!! big/drop\n!! u/v/\nadd -A:\n0\n.gitignore\nbig/keep\nnew.txt\nu/.gitignore\nu/n.txt\n!! big/drop\n!! u/v/\nadd u big:\n0\nbig/keep\nu/.gitignore\nu/n.txt\n!! big/drop\n!! u/v/\nadd u/*:\n0\nu/.gitignore\nu/n.txt\n!! big/drop\n!! u/v/\n.gitignore:2:!big/keep\tbig/keep\n.gitignore:1:big/*\tbig/drop\nu/.gitignore:1:n.md\tu/v/n.md\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_add_a_path_with_nothing_to_stage",
+      "seq": 17700113,
+      "command": "(cd /repo/places && mkdir empty && ln -s d link && for line in 'add empty' 'add empty/nosuch' 'add .git/config' 'add link/a.txt' 'add -u empty'; do echo \"$line:\"; git $line; echo $?; done; git diff --cached --name-only; rm -r empty link)",
+      "expect": {
+        "exit": 0,
+        "stdout": "add empty:\n0\nadd empty/nosuch:\n128\nadd .git/config:\n0\nadd link/a.txt:\n128\nadd -u empty:\n128\n",
+        "stderr": "fatal: pathspec 'empty/nosuch' did not match any files\nfatal: pathspec 'link/a.txt' is beyond a symbolic link\nerror: pathspec 'empty' did not match any file(s) known to git\n"
+      }
+    },
+    {
+      "id": "git_magic_cleanup",
+      "seq": 17700114,
+      "command": "rm -rf /repo/places",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    }
+  ]
+}

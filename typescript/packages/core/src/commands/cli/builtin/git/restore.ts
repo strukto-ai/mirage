@@ -13,7 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ConfigClient } from '../../../../core/api/base.ts'
-import { visibleEntries, matched, repoRelative, under as inside } from './pathspec.ts'
+import {
+  leftOut,
+  matched,
+  pathspecPatterns,
+  under as inside,
+  unmet,
+  visibleEntries,
+} from './pathspec.ts'
 
 import { IOResult } from '../../../../io/types.ts'
 import { InvalidNameError } from '../../../../errors/types.ts'
@@ -58,7 +65,7 @@ import { restored } from './reset.ts'
 import { COMMIT, TREE, resolveObject, unwrapped } from './revparse.ts'
 import { checkRules, ruledUnder } from './seen.ts'
 import { treeEntries, validPath, type Tree, type TreeEntry } from './tree.ts'
-import type { GitObject, IndexEntry, RepoLocation, StagedEntry } from './types.ts'
+import type { PathPattern, GitObject, IndexEntry, RepoLocation, StagedEntry } from './types.ts'
 import { checkSwitches, startPoint, requireVfs } from './util.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
@@ -299,29 +306,32 @@ export async function restorePaths(
           ...visibleEntries(repo.location, state.conflicts).keys(),
         ])
   // git drops the paths it rejects before matching the operands.
-  const selected = new Set<string>()
+  const patterns = pathspecPatterns(repo.location, start, operands)
+  const matching = new Set<string>()
   const invalid = new Set<string>()
-  const unmatched: string[] = []
-  for (const operand of operands) {
-    const hits = matched(names, repoRelative(repo.location, start, operand))
+  const met: PathPattern[] = []
+  for (const pattern of patterns) {
+    if (pattern.exclude === true) continue
+    const hits = matched(names, pattern)
     const rejected = new Set(
       [...hits].filter((path) => !validPath(path, tree.get(path)?.mode ?? '')),
     )
     for (const path of rejected) invalid.add(path)
-    if (rejected.size === hits.size) unmatched.push(operand)
-    for (const path of hits) if (!rejected.has(path)) selected.add(path)
+    if (rejected.size < hits.size) met.push(pattern)
+    for (const path of hits) if (!rejected.has(path)) matching.add(path)
   }
+  const selected = [...matching].filter((path) => !leftOut(path, patterns))
+  const unmatched = unmet(patterns, met)
   if (invalid.size > 0 && unmatched.length > 0) {
     throw new InvalidPathError(
       [...invalid],
-      unmatched.map((operand) => new UnknownPathspecError(operand)),
+      unmatched.map((operand) => new UnknownPathspecError([operand])),
     )
   }
-  const first = unmatched[0]
-  if (first !== undefined) throw new UnknownPathspecError(first)
+  if (unmatched.length > 0) throw new UnknownPathspecError(unmatched)
   if (invalid.size > 0) notes.push(`error: ${new InvalidPathError([...invalid]).message}\n`)
-  const present = [...selected].filter((name) => tree.has(name)).sort(compareCodePoints)
-  const absent = [...selected].filter((name) => !tree.has(name)).sort(compareCodePoints)
+  const present = selected.filter((name) => tree.has(name)).sort(compareCodePoints)
+  const absent = selected.filter((name) => !tree.has(name)).sort(compareCodePoints)
   // A selected path the source does not hold and the index still holds
   // stages for cannot be restored either way: there is no stage-0 content to
   // write into the working tree and no entry to stage. git names every one of

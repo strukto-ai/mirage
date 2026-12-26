@@ -127,3 +127,45 @@ it('an uncapped walk hands a subtree read what it keeps at once', async () => {
     ),
   ).toEqual(['?? a.txt\n?? new/b.txt\n', [['/repo/new', WALK_ROWS]]])
 })
+
+/** A RAM work tree noting each folder a line lists or reads whole. */
+class ListedRAM extends RAMVFS {
+  readonly walked = new Set<string>()
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    this.walked.add(path.virtual)
+    return super.readdir(path)
+  }
+
+  override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
+    this.walked.add(path.virtual)
+    return super.readTree(path, handed)
+  }
+}
+
+it.each<[string, string[]]>([
+  ["status -- ':!big'", ['', 'app']],
+  ["status -- ':!big/*' ':!app/deep/'", ['', 'app', 'app/[id]', 'app/i']],
+  ["diff -- ':!big'", ['', 'app']],
+  ["add -- ':!big' ':!app/i'", ['', 'app', 'app/[id]', 'app/deep']],
+  ["add 'app/[id]/page.tsx'", ['', 'app', 'app/[id]', 'app/i']],
+  ["add 'app/[id]/page.tsx' ':!app/i'", ['', 'app', 'app/[id]']],
+  ["rm -q --cached 'app/*/page.tsx'", ['', 'app', 'app/[id]', 'app/deep', 'app/deep/er', 'app/i']],
+  ["ls-files -m -- app/i ':!app/i/no'", ['', 'app', 'app/i']],
+])('reads only the folders a pathspec may name: %s', async (line, read) => {
+  const vfs = new ListedRAM()
+  const ws = new Workspace({ '/repo': vfs }, { mode: MountMode.WRITE })
+  ws.registerCli('git', GIT)
+  const made = await ws.shell(
+    "cd /repo && git init -q && mkdir -p 'app/[id]' app/i app/deep/er big/b && " +
+      "for at in 'app/[id]/page.tsx' app/i/page.tsx app/deep/er/x big/b/x; do " +
+      'echo x > "$at"; done && git add -A',
+  )
+  expect([made.exitCode, made.stderr.length]).toEqual([0, 0])
+  vfs.walked.clear()
+  const done = await ws.shell(`cd /repo && git ${line} > /dev/null`)
+  expect([done.exitCode, done.stderr.length]).toEqual([0, 0])
+  const walked = [...vfs.walked].map((at) => at.replace(/^\/repo\/?/, ''))
+  expect(walked.filter((at) => !at.startsWith('.git')).sort()).toEqual(read)
+  await ws.close()
+})

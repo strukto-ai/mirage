@@ -13,7 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ConfigClient } from '../../../../core/api/base.ts'
-import { visibleEntries, matched, pathBase, patternRoots, repoRelative } from './pathspec.ts'
+import {
+  goesInto,
+  leftOut,
+  matched,
+  pathBase,
+  pathspecPatterns,
+  repoRelative,
+  visibleEntries,
+} from './pathspec.ts'
 import { type PathSpec, FileType } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
@@ -32,7 +40,7 @@ import { blockingAncestor, isLink, removeEmptyParents, removeFile, statOf } from
 import type { Repo } from './repo.ts'
 import { opened } from './session.ts'
 import type { TreeEntry } from './tree.ts'
-import type { IndexEntry, RepoLocation, WorkTree } from './types.ts'
+import type { IndexEntry, PathPattern, WorkTree } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, requireVfs } from './util.ts'
 import { scan, UNTRACKED_NO } from './worktree.ts'
@@ -65,37 +73,31 @@ function parseFlags(fl: FlagView): RmFlags {
 }
 
 /**
- * Which tracked paths the operands remove, in index order.
+ * Which tracked paths the pathspecs remove, in index order.
  *
- * Every operand is checked before anything is removed, which is git's order
- * too: a line with one bad operand removes nothing. A directory is refused
- * without `-r` rather than expanded, and an operand that names nothing tracked
- * is a fatal unless `--ignore-unmatch` says otherwise. An untracked file is
- * "nothing tracked": git has nothing to remove it from.
+ * Every pathspec is checked before anything is removed, which is git's order
+ * too: a line with one bad pathspec removes nothing. A directory is refused
+ * without `-r` rather than expanded, a wildcard that crosses one is not, and a
+ * pathspec that names nothing tracked is a fatal unless `--ignore-unmatch` says
+ * otherwise. An untracked file is "nothing tracked": git has nothing to remove
+ * it from.
  */
 export function select(
-  location: RepoLocation,
-  start: string,
-  operands: readonly string[],
+  patterns: readonly PathPattern[],
   tracked: ReadonlySet<string>,
   flags: RmFlags,
 ): string[] {
   const selected = new Set<string>()
-  for (const operand of operands) {
-    const target = repoRelative(location, start, operand)
-    if (tracked.has(target)) {
-      selected.add(target)
-      continue
+  for (const pattern of patterns) {
+    if (pattern.exclude === true) continue
+    const hits = matched(tracked, pattern)
+    if (hits.size === 0 && !flags.ignoreUnmatch) throw new PathspecError(pattern.typed)
+    if (!flags.recursive && [...hits].some((path) => goesInto(path, pattern))) {
+      throw new NotRecursiveError(pattern.typed)
     }
-    const hits = matched(tracked, target)
-    if (hits.size === 0) {
-      if (flags.ignoreUnmatch) continue
-      throw new PathspecError(operand)
-    }
-    if (!flags.recursive) throw new NotRecursiveError(operand)
     for (const path of hits) selected.add(path)
   }
-  return [...selected].sort(compareCodePoints)
+  return [...selected].filter((path) => !leftOut(path, patterns)).sort(compareCodePoints)
 }
 
 /**
@@ -248,14 +250,12 @@ export async function rm(
     ...visibleEntries(repo.location, state.conflicts).keys(),
   ])
   const start = pathBase(repo.location)
-  const selected = select(repo.location, start, texts, tracked, flags)
+  const here = repoRelative(repo.location, start, '.')
+  const patterns = pathspecPatterns(repo.location, start, texts, here)
+  const selected = select(patterns, tracked, flags)
   if (!flags.force) {
     const checkable = selected.filter((path) => state.entries.has(path))
-    const roots = patternRoots(
-      texts.map((text) => repoRelative(repo.location, start, text)),
-      true,
-    )
-    const found = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, roots)
+    const found = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, patterns)
     const tree = (await headEntries(repo)) ?? new Map<string, TreeEntry>()
     await refuseLostWork(repo, vfs, tree, state.entries, found, checkable, flags.cached)
   }

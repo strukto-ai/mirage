@@ -1005,7 +1005,7 @@
       "expect": {
         "exit": 128,
         "stdout": "",
-        "stderr": "fatal: cannot reset to 'HEAD~1': this build resets the index from HEAD only\n"
+        "stderr": "fatal: cannot reset to 'HEAD~1': this build does not move HEAD\n"
       }
     },
     {
@@ -5021,7 +5021,7 @@
         "git-disk",
         "git-ram"
       ],
-      "command": "(git -C /repo rm --cached letters.txt; result=$?; ! git -C /repo restore --staged letters.txt 2>/dev/null && ! git -C /repo reset -- letters.txt 2>/dev/null && exit \"$result\")",
+      "command": "(git -C /repo rm --cached letters.txt; result=$?; ! git -C /repo restore --staged letters.txt 2>/dev/null && git -C /repo reset -- letters.txt && exit \"$result\")",
       "expect": {
         "exit": 128,
         "stdout": "",

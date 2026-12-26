@@ -32,7 +32,7 @@ import {
 import { readIndex } from './index_file.ts'
 import { isDirectory, readOptional } from './io.ts'
 import { parentOf } from './ls_files.ts'
-import { repoRelative } from './pathspec.ts'
+import { plainPatterns, stemOf } from './pathspec.ts'
 import { quotePath } from './render.ts'
 import { configBool, type Repo } from './repo.ts'
 import { opened } from './session.ts'
@@ -105,7 +105,7 @@ function refuseOptions(fl: FlagView, texts: readonly string[]): void {
 
 function pathOf(location: RepoLocation, start: string, word: string): string {
   if (word === '') throw new EmptyPathspecError()
-  return repoRelative(location, start, word)
+  return stemOf(plainPatterns(location, start, [word])[0]?.path ?? '')
 }
 
 /** Every indexed path and every directory above one. */

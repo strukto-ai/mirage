@@ -98,6 +98,32 @@ ReadOnlyRefusal = Callable[[list[str], Context, RepoLocation | None], GitError]
 
 
 @dataclass(frozen=True, slots=True)
+class PathPattern:
+    """One pathspec as git reads it off the line.
+
+    Args:
+        typed (str): the word as typed, which a refusal names.
+        path (str): the repository-relative path or wildcard pattern,
+            empty for the whole repository.
+        exclude (bool): ``:!``, leave out what it names.
+        literal (bool): ``:(literal)``, a wildcard is part of a name.
+        glob (bool): ``:(glob)``, a wildcard stays inside one folder and
+            ``**`` goes through them.
+        icase (bool): ``:(icase)``, letters match in either case.
+        exact (int): how much of the start of ``path`` is the folder the
+            line runs in, which ``icase`` still matches as it is spelled.
+    """
+
+    typed: str
+    path: str
+    exclude: bool = False
+    literal: bool = False
+    glob: bool = False
+    icase: bool = False
+    exact: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class HeadRef:
     """What HEAD points at: a branch, some other ref, or a raw commit.
 
@@ -240,6 +266,11 @@ class WorkTree:
             the walk has already paid for it.
         untracked (list[str]): paths to report as untracked, already
             collapsed to ``dir/`` where git would collapse them.
+        ignored (list[str]): paths an ignore rule covers, listed only
+            for a walk that asks for them.
+        caught (list[str]): where an ignore rule stopped the walk on the
+            way to a path a pathspec spells: that path, or a directory
+            above it.
         repos (list[str]): the directories holding a repository of their
             own (a ``.git`` inside), which the walk never enters: git
             records one as a gitlink, never its files.
@@ -248,6 +279,7 @@ class WorkTree:
     files: dict[str, FileStat] = field(default_factory=dict)
     untracked: list[str] = field(default_factory=list)
     ignored: list[str] = field(default_factory=list)
+    caught: list[str] = field(default_factory=list)
     repos: list[str] = field(default_factory=list)
 
 

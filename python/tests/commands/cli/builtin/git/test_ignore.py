@@ -12,11 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from pathlib import Path
 
 import pytest
 
-from mirage.commands.cli.builtin.git.ignore import IgnoreStack, load_ignores
+from mirage.commands.cli.builtin.git.ignore import (
+    IgnoreStack,
+    load_ignores,
+    parse_rules,
+)
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.types import PathSpec
 
@@ -60,6 +65,26 @@ def test_a_deeper_file_names_paths_from_its_own_directory():
     # against the repository root would match nothing.
     stack = EMPTY.push("docs", b"notes.txt\n")
     assert stack.is_ignored("docs/notes.txt")
+
+
+def test_an_entry_is_decided_by_its_own_path():
+    # Not by the directory it is in: a walk stops at the first one a rule
+    # covers, and `u/*` says nothing of `u` itself (git 2.50.1).
+    stack = EMPTY.push("", b"u/*\n!u/keep\n*.o\n!*/\n")
+    assert not stack.is_ignored("u", is_dir=True)
+    assert stack.is_ignored("u/drop")
+    assert not stack.is_ignored("u/keep")
+    assert stack.is_ignored("src/a.o")
+
+
+def test_a_line_git_reads_no_pattern_in_is_passed_over(caplog):
+    with caplog.at_level(logging.DEBUG):
+        rules = parse_rules(b"\xef\xbb\xbf*.log\na[\n*.tmp\n")
+    assert [(rule.line, rule.text) for rule in rules] == [
+        (1, "*.log"),
+        (3, "*.tmp"),
+    ]
+    assert {record.levelno for record in caplog.records} == {logging.DEBUG}
 
 
 def test_pushing_leaves_the_original_alone():

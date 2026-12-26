@@ -102,5 +102,5 @@ def test_a_bad_start_point_names_the_branch_it_would_have_made():
 
 def test_resetting_to_a_revision_says_which_feature_is_missing():
     assert str(RevisionResetError("HEAD~1")) == (
-        "cannot reset to 'HEAD~1': this build resets the index from HEAD only"
+        "cannot reset to 'HEAD~1': this build does not move HEAD"
     )

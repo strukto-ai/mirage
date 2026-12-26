@@ -14,6 +14,7 @@
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from stat import S_IFMT, S_IFREG, S_IXUSR
 
@@ -51,6 +52,7 @@ from mirage.commands.cli.builtin.git.seen import shown_entries
 from mirage.commands.cli.builtin.git.tree import Tree, tree_entries
 from mirage.commands.cli.builtin.git.types import (
     IndexState,
+    PathPattern,
     RepoLocation,
     StatusEntry,
     WorkTree,
@@ -620,7 +622,7 @@ async def work_entries(
     repo: BaseRepo,
     location: RepoLocation,
     state: IndexState,
-    roots: tuple[str, ...] | None = None,
+    patterns: Sequence[PathPattern] = (),
 ) -> Tree:
     """The working tree as entries, for the side ``git diff`` compares.
 
@@ -641,15 +643,15 @@ async def work_entries(
             hashed blobs.
         location (RepoLocation): the discovered repository.
         state (IndexState): the index as read.
-        roots (tuple[str, ...] | None): the paths the pathspecs reach
-            (``pattern_roots``); an entry outside them reads as gone,
-            for the caller to drop. None walks the whole tree.
+        patterns (Sequence[PathPattern]): the pathspecs the walk is
+            narrowed to; an entry it did not go to reads as gone, for the
+            caller to drop. None of them walks the whole tree.
     """
     tracked = {
         decode_text(path)
         for path in (set(state.entries) | set(state.conflicts))
     }
-    found = await scan(vfs, location, tracked, UNTRACKED_NO, roots=roots)
+    found = await scan(vfs, location, tracked, UNTRACKED_NO, patterns=patterns)
     embedded: dict[str, EmbeddedChange] = {}
     changes = await work_changes(
         vfs, location.worktree, state.entries, found, embedded
@@ -831,7 +833,7 @@ async def collect(
     location: RepoLocation,
     mode: str,
     show_ignored: bool = False,
-    roots: tuple[str, ...] | None = None,
+    patterns: Sequence[PathPattern] = (),
     embedded: dict[str, EmbeddedChange] | None = None,
 ) -> tuple[list[StatusRow], IndexState, bool]:
     """Everything ``status`` reports, in one pass over the three sources.
@@ -842,8 +844,9 @@ async def collect(
         location (RepoLocation): the discovered repository.
         mode (str): which untracked files to report.
         show_ignored (bool): whether to report ignored files too.
-        roots (tuple[str, ...] | None): the paths the walk may reach, a
-            tracked file outside them reading as gone. None walks all.
+        patterns (Sequence[PathPattern]): the pathspecs the walk is
+            narrowed to, a tracked file it did not go to reading as gone,
+            for the caller to drop. None of them walks it all.
         embedded (dict[str, EmbeddedChange] | None): where to keep what
             changed in each gitlink's repository, which the rows name;
             None reads gitlinks unchanged.
@@ -868,7 +871,7 @@ async def collect(
         if entry.mode == GITLINK
     )
     found = await scan(
-        vfs, location, tracked, mode, show_ignored, roots, gitlinks=gitlinks
+        vfs, location, tracked, mode, show_ignored, patterns, gitlinks=gitlinks
     )
     unstaged = await work_changes(
         vfs, location.worktree, state.entries, found, embedded, mode

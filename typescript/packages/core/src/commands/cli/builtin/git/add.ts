@@ -15,7 +15,18 @@
 import git from 'isomorphic-git'
 
 import type { ConfigClient } from '../../../../core/api/base.ts'
-import { visibleEntries, matched, patternRoots, repoRelative, under } from './pathspec.ts'
+import {
+  folderPattern,
+  leftOut,
+  matched,
+  matches,
+  pathspecPatterns,
+  spelledOut,
+  stemOf,
+  under,
+  unmet,
+  visibleEntries,
+} from './pathspec.ts'
 
 import { fsStrerror, isEacces } from '../../../../errors/fs.ts'
 import { IOResult } from '../../../../io/types.ts'
@@ -23,6 +34,7 @@ import { FileType, type FileStat, type PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
+  BeyondLinkError,
   IgnoredPathsError,
   NothingSpecifiedError,
   PathspecError,
@@ -32,14 +44,20 @@ import {
   UnknownPathspecError,
 } from './errors.ts'
 import { embeddedHead, embeddedLocation } from './embedded.ts'
-import { type IgnoreStack, loadIgnores } from './ignore.ts'
-import { readIndex, stillStats, writeIndex, withFingerprint } from './index_file.ts'
-import { entryBytes, lstat, statOf } from './io.ts'
+import { readIndex, stillStats, withFingerprint, writeIndex } from './index_file.ts'
+import { entryBytes, isLink, lstat } from './io.ts'
 
 import { configValues, repoArgs, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { EXECUTABLE, GITLINK, OWNER_EXECUTE, REGULAR, SYMLINK } from './constants.ts'
-import type { IndexEntry, IndexState, RepoLocation, StagedEntry, WorkTree } from './types.ts'
+import type {
+  IndexEntry,
+  IndexState,
+  PathPattern,
+  RepoLocation,
+  StagedEntry,
+  WorkTree,
+} from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, gitBool, startPoint, requireVfs } from './util.ts'
 import { scan, UNTRACKED_ALL, UNTRACKED_NO } from './worktree.ts'
@@ -89,17 +107,27 @@ function stagedEntry(oid: string, info: FileStat, size: number): StagedEntry {
 }
 
 /**
- * Drop the paths an ignore rule covers, keeping tracked ones.
- *
- * Ignore rules govern untracked files only, so a file already in the index stays
- * stageable however the rules read.
+ * What stands at the path a pathspec spells out, null for a pattern and for a
+ * rooted path after the top magic, which names nothing here.
  */
-function keepAddable(
-  paths: Iterable<string>,
-  tracked: ReadonlySet<string>,
-  ignores: IgnoreStack,
-): Set<string> {
-  return new Set([...paths].filter((path) => tracked.has(path) || !ignores.isIgnored(path)))
+async function standing(
+  vfs: Files,
+  location: RepoLocation,
+  pattern: PathPattern,
+): Promise<FileStat | null> {
+  if (!spelledOut(pattern) || pattern.path.startsWith('/')) return null
+  const info = await lstat(vfs, location.worktree.join(pattern.path))
+  if (info === null || info.type === FileType.DIRECTORY) return info
+  return pattern.path.endsWith('/') ? null : info
+}
+
+/** Whether a path goes through a symlink, which git tracks as itself. */
+async function throughLink(vfs: Files, location: RepoLocation, path: string): Promise<boolean> {
+  const steps = path.split('/').slice(0, -1)
+  for (let depth = steps.length; depth > 0; depth--) {
+    if (await isLink(vfs, location.worktree.join(steps.slice(0, depth).join('/')))) return true
+  }
+  return false
 }
 
 /**
@@ -112,94 +140,92 @@ function keepAddable(
  * the index does not is a fatal about git not knowing it. Pinned against git
  * 2.50.1.
  */
-function updateScope(
+async function updateScope(
+  vfs: Files,
   location: RepoLocation,
-  start: string,
-  operands: readonly string[],
   tracked: ReadonlySet<string>,
-  present: ReadonlySet<string>,
-): Set<string> {
+  patterns: readonly PathPattern[],
+): Promise<Set<string>> {
+  const met: PathPattern[] = []
   const selected = new Set<string>()
-  for (const operand of operands) {
-    const target = repoRelative(location, start, operand)
-    const hits = matched(tracked, target)
-    if (hits.size === 0 && matched(present, target).size === 0) {
-      throw new PathspecError(operand)
+  for (const pattern of patterns) {
+    if (pattern.exclude === true) continue
+    const hits = matched(tracked, pattern)
+    if (hits.size > 0) met.push(pattern)
+    else if ((await standing(vfs, location, pattern)) === null) {
+      throw new PathspecError(pattern.typed)
     }
-    if (hits.size === 0) throw new UnknownPathspecError(operand, true)
     for (const path of hits) selected.add(path)
   }
-  return selected
+  const unknown = unmet(patterns, met)
+  if (unknown.length > 0) throw new UnknownPathspecError(unknown, true)
+  return new Set([...selected].filter((path) => !leftOut(path, patterns)))
 }
 
 /**
- * Turn path operands into the paths to stage and to unstage.
+ * The paths some pathspecs stage, the ones they unstage, and the ones git
+ * refuses because an ignore rule covers them.
  *
- * An operand that names nothing in either the working tree or the index is git's
- * fatal. Naming an ignored file outright is a different refusal, and only
- * applies when it is named outright: expanding a directory quietly leaves its
- * ignored files alone, because asking for a directory is not asking for the
- * things in it that were excluded.
+ * A pathspec that names nothing in either the working tree or the index is git's
+ * fatal, and so is a pattern with only ignored files to match. Naming an ignored
+ * file outright is a different refusal, which leaves the rest of the line
+ * staged: expanding a directory quietly leaves its ignored files alone, because
+ * asking for a directory is not asking for the things in it that were excluded
+ * (git 2.50.1).
  */
 async function resolve(
   vfs: Files,
   location: RepoLocation,
-  start: string,
-  operands: readonly string[],
+  patterns: readonly PathPattern[],
   found: WorkTree,
   tracked: ReadonlySet<string>,
   linked: ReadonlySet<string>,
-  ignores: IgnoreStack,
   force: boolean,
-): Promise<[Set<string>, Set<string>]> {
-  const present = new Set(found.files.keys())
+): Promise<[Set<string>, Set<string>, string[]]> {
+  const repos = new Set(found.repos)
+  const wanted = new Set([...tracked, ...found.untracked.map(stemOf)])
+  const addable = [...found.files.keys(), ...found.repos].filter(
+    (path) => (force || wanted.has(path)) && ![...linked].some((at) => under(path, at)),
+  )
+  const lost = [...tracked].filter(
+    (path) => !found.files.has(path) && !linked.has(path) && !repos.has(path),
+  )
   const stage = new Set<string>()
   const remove = new Set<string>()
   const ignored: string[] = []
-  for (const operand of operands) {
-    const target = repoRelative(location, start, operand)
-    // A path inside an embedded repository is that repository's to stage:
-    // git refuses it under a gitlink the index holds and passes over it
-    // otherwise (git 2.47.3).
-    const holder = found.repos.find((repo) => under(target, repo))
-    const gitlink = [...linked].find((path) => under(target, path))
-    if (gitlink !== undefined) throw new SubmodulePathspecError(operand, gitlink)
-    if (holder !== undefined) {
-      if (tracked.has(holder)) throw new SubmodulePathspecError(operand, holder)
-      continue
+  // A repository of its own is matched as the directory git lists.
+  const listed = (path: string): string => (repos.has(path) ? `${path}/` : path)
+  for (const pattern of patterns) {
+    if (pattern.exclude === true) continue
+    const operand = pattern.typed
+    const target = stemOf(pattern.path)
+    let stopped: string[] = []
+    if (spelledOut(pattern)) {
+      // A path inside an embedded repository is that repository's to stage:
+      // git refuses it under a gitlink the index holds and passes over it
+      // otherwise (git 2.47.3).
+      const gitlink = [...linked, ...found.repos.filter((at) => tracked.has(at))].find((at) =>
+        under(target, at),
+      )
+      if (gitlink !== undefined) throw new SubmodulePathspecError(operand, gitlink)
+      if (!force) stopped = found.caught.filter((at) => at === target || under(target, at))
     }
-    // A gitlink with no repository there (a submodule never checked out)
-    // has nothing to stage.
-    if (linked.has(target) && !found.repos.includes(target)) continue
-    const repos = matched(found.repos, target)
-    for (const repo of repos) {
-      if (force || tracked.has(repo) || found.untracked.includes(`${repo}/`)) stage.add(repo)
-      else if (repo === target) ignored.push(target)
+    const hits = addable.filter((path) => matches(listed(path), pattern))
+    const gone = matched(lost, pattern)
+    for (const path of hits) stage.add(path)
+    for (const path of gone) remove.add(path)
+    // A path that stands with nothing to stage is no mistake: an empty
+    // folder, a submodule never checked out, what `.git` holds.
+    if (hits.length === 0 && gone.size === 0) {
+      if ((await standing(vfs, location, pattern)) === null) throw new PathspecError(operand)
+      if (stopped.length === 0 && (await throughLink(vfs, location, target))) {
+        throw new BeyondLinkError(operand)
+      }
     }
-    const gone = [...matched(tracked, target)].filter(
-      (path) => !present.has(path) && !linked.has(path) && !repos.has(path),
-    )
-    if (repos.has(target)) continue
-    if (present.has(target)) {
-      if (force || tracked.has(target) || !ignores.isIgnored(target)) stage.add(target)
-      else ignored.push(target)
-      continue
-    }
-    const hits = new Set(
-      [...matched(present, target)].filter((path) => ![...linked].some((at) => under(path, at))),
-    )
-    if (hits.size > 0 || gone.length > 0 || repos.size > 0) {
-      for (const path of force ? hits : keepAddable(hits, tracked, ignores)) stage.add(path)
-      for (const path of gone) remove.add(path)
-      continue
-    }
-    const info = await statOf(vfs, location.worktree.join(target))
-    if (info === null || info.type === FileType.DIRECTORY) throw new PathspecError(operand)
-    found.files.set(target, info)
-    stage.add(target)
+    ignored.push(...stopped)
   }
-  if (ignored.length > 0) throw new IgnoredPathsError(ignored)
-  return [stage, remove]
+  const kept = (path: string): boolean => !leftOut(listed(path), patterns)
+  return [new Set([...stage].filter(kept)), new Set([...remove].filter(kept)), ignored]
 }
 
 /**
@@ -343,11 +369,8 @@ export async function add(
   const repo: Repo = await opened(ctx, fl, true)
   const state = await readIndex(repo, vfs)
   const tracked = new Set(visibleEntries(repo.location, state.entries).keys())
-  const start = startPoint(fl).virtual
-  const roots = patternRoots(
-    texts.map((text) => repoRelative(repo.location, start, text)),
-    true,
-  )
+  const typed = pathspecPatterns(repo.location, startPoint(fl).virtual, texts)
+  const patterns = typed.length > 0 ? typed : [folderPattern('')]
   // `-f` walks ignored directories too, as git enters them for it.
   const gitlinks = new Set([...tracked].filter((path) => state.entries.get(path)?.mode === GITLINK))
   const found = await scan(
@@ -356,42 +379,31 @@ export async function add(
     tracked,
     UNTRACKED_ALL,
     parsed.force,
-    roots,
+    patterns,
     null,
     undefined,
     false,
     gitlinks,
   )
-  const ignores = await loadIgnores(vfs, repo.location.commondir, repo.location.worktree)
   const present = new Set([...found.files.keys(), ...found.repos])
   const linked = await standingGitlinks(vfs, repo.location, state, tracked)
   const missing = (path: string): boolean => !present.has(path) && !linked.has(path)
   let stage: Set<string>
   let remove: Set<string>
+  let ignored: string[] = []
   if (parsed.update) {
     const scope =
-      texts.length > 0
-        ? updateScope(repo.location, startPoint(fl).virtual, texts, tracked, present)
-        : tracked
+      texts.length > 0 ? await updateScope(vfs, repo.location, tracked, patterns) : tracked
     stage = new Set([...scope].filter((path) => present.has(path)))
     remove = new Set([...scope].filter(missing))
-  } else if (parsed.every && texts.length === 0) {
-    // A file under a gitlink is its repository's, whatever stands there.
-    const own = [...found.files.keys()].filter((path) => ![...linked].some((at) => under(path, at)))
-    stage = parsed.force ? new Set([...own, ...found.repos]) : keepAddable(own, tracked, ignores)
-    for (const path of found.repos)
-      if (parsed.force || tracked.has(path) || found.untracked.includes(`${path}/`)) stage.add(path)
-    remove = new Set([...tracked].filter(missing))
   } else {
-    ;[stage, remove] = await resolve(
+    ;[stage, remove, ignored] = await resolve(
       vfs,
       repo.location,
-      startPoint(fl).virtual,
-      texts,
+      patterns,
       found,
       tracked,
       linked,
-      ignores,
       parsed.force,
     )
   }
@@ -400,11 +412,16 @@ export async function add(
   const embedded = [...staged]
     .filter(([path, entry]) => entry.mode === GITLINK && !state.entries.has(path))
     .map(([path]) => path)
-  const warned = await embeddedWarnings(vfs, repo.location, embedded)
+  let warned = await embeddedWarnings(vfs, repo.location, embedded)
+  const refusal = new IgnoredPathsError(ignored)
+  if (ignored.length > 0) warned = `${refusal.message}\n${warned}`
   const out = parsed.verbose && lines.length > 0 ? lines.map((line) => `${line}\n`).join('') : ''
   return [
     out === '' ? null : encodeText(out),
-    new IOResult({ stderr: warned === '' ? null : encodeText(warned) }),
+    new IOResult({
+      exitCode: ignored.length > 0 ? refusal.exitCode : 0,
+      stderr: warned === '' ? null : encodeText(warned),
+    }),
   ]
 }
 

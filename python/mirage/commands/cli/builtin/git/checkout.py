@@ -79,9 +79,10 @@ from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.pathspec import (
     decoded,
     matched,
-    repo_relative,
+    pathspec_patterns,
     under,
     visible_entries,
+    wildcard,
 )
 from mirage.commands.cli.builtin.git.reflog import (
     IDENTITY,
@@ -873,8 +874,8 @@ def _reads_as_commit(repo: BaseRepo, operand: str) -> bool:
 async def _names_path(
     vfs: Files, location: RepoLocation, start: str, operand: str
 ) -> bool:
-    """Whether an operand names a path the index holds, which makes it
-    a pathspec.
+    """Whether an operand is a pattern, or names a path the index holds,
+    which makes it a pathspec.
 
     Args:
         vfs (Files): the session's files.
@@ -884,7 +885,10 @@ async def _names_path(
     """
     state = await read_index(vfs, location.gitdir)
     names = decoded([*state.entries, *state.conflicts])
-    return bool(matched(names, repo_relative(location, start, operand)))
+    return wildcard(operand) or any(
+        matched(names, pattern)
+        for pattern in pathspec_patterns(location, start, [operand])
+    )
 
 
 async def _checkout_paths(

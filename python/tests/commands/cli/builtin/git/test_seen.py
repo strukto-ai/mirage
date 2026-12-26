@@ -183,6 +183,40 @@ async def test_a_hidden_path_is_one_the_history_never_had(history: Path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ls-files --error-unmatch {}",
+        "ls-files --error-unmatch '{}*'",
+        "add {}",
+        "add '{}*'",
+        "add -u {}",
+        "rm --cached {}",
+        "rm --cached '{}*'",
+        "checkout -- {}",
+        "restore '{}*'",
+        "reset -- {}",
+        "diff ':!{}'",
+        "log --format=%s ':!{}'",
+    ],
+)
+async def test_a_pathspec_finds_a_hidden_path_no_more_than_an_absent_one(
+    history: Path, line: str
+):
+    (history / "secret.txt").write_text("edited\n", encoding="utf-8")
+    hidden, missing = [
+        await shell(history, f"git {line.format(name)}", "veiled")
+        for name in ("secret.txt", "nothere.txt")
+    ]
+    assert hidden == tuple(
+        part.replace("nothere.txt", "secret.txt")
+        if isinstance(part, str)
+        else part
+        for part in missing
+    )
+
+
+@pytest.mark.asyncio
 async def test_an_id_held_only_at_a_hidden_place_names_nothing(
     history: Path,
 ):

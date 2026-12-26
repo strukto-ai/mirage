@@ -14,6 +14,7 @@ from mirage.commands.builtin.utils.links import mounts_of
 from mirage.commands.cli.builtin.git.constants import EXECUTABLE, REGULAR
 from mirage.commands.cli.builtin.git.errors import (
     FATAL_EXIT,
+    AmbiguousArgumentError,
     GitError,
     LateOptionError,
     NoSuchPathError,
@@ -33,6 +34,9 @@ from mirage.commands.cli.builtin.git.io import (
 from mirage.commands.cli.builtin.git.patch import blob_data
 from mirage.commands.cli.builtin.git.pathspec import (
     decoded,
+    folder_pattern,
+    named_file,
+    opens_magic,
     path_base,
     pathspec_patterns,
     pathspec_selects,
@@ -504,8 +508,7 @@ async def grep(
     sources: list[tuple[str, Tree]] = []
 
     async def names_file(word: str) -> bool:
-        where = location.worktree.join(repo_relative(location, start, word))
-        return await exists(vfs, where)
+        return await exists(vfs, named_file(location, start, word))
 
     while not untracked and len(sources) < len(words):
         word = words[len(sources)]
@@ -517,6 +520,8 @@ async def grep(
             if marked:
                 raise GitError(f"unable to resolve revision: {word}") from exc
             if not wildcard(word) and not await names_file(word):
+                if opens_magic(word):
+                    raise AmbiguousArgumentError(word) from exc
                 raise
             logger.debug("Git grep operand is a pathspec: %s", word)
             break
@@ -537,7 +542,9 @@ async def grep(
         raise GitError("both --cached and trees are given")
     if not sources and not cached:
         await require_work_tree(vfs, location)
-    specs = pathspec_patterns(location, base, tuple(pathspecs)) or (prefix,)
+    specs = pathspec_patterns(location, base, tuple(pathspecs), prefix) or (
+        folder_pattern(prefix),
+    )
     fully = await config_bool(vfs, location, b"core", b"quotepath", True)
     if not sources:
         state = await read_index(vfs, location.gitdir)
@@ -571,7 +578,7 @@ async def grep(
                 tracked,
                 UNTRACKED_ALL,
                 False,
-                None,
+                specs,
                 IgnoreStack([]) if keep_ignored else None,
                 None if keep_ignored else GITIGNORE,
             )

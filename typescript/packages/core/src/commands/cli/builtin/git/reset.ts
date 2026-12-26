@@ -12,8 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { resolvedRefs } from './history.ts'
+import { exists } from './io.ts'
+import { HEAD } from './constants.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
-import { visibleEntries, matched, repoRelative } from './pathspec.ts'
+import {
+  wildcard,
+  pathspecSelects,
+  pathspecPatterns,
+  namedFile,
+  visibleEntries,
+} from './pathspec.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
@@ -21,6 +30,7 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import { headEntries, workChanges } from './changes.ts'
 import { requireDirectory } from './discover.ts'
 import {
+  RevisionAndFilenameError,
   AmbiguousArgumentError,
   BareResetError,
   GitError,
@@ -31,8 +41,8 @@ import { readIndex, writeIndex } from './index_file.ts'
 import type { Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { resolveCommit } from './revparse.ts'
-import { validPath, type TreeEntry } from './tree.ts'
-import { checkSwitches, startPoint, requireVfs } from './util.ts'
+import { treeEntries, resolveTree, validPath, type TreeEntry } from './tree.ts'
+import { splitMarked, MARKER, checkSwitches, startPoint, requireVfs } from './util.ts'
 import { scan, UNTRACKED_NO } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
@@ -41,22 +51,50 @@ import type { StagedEntry } from './types.ts'
 const UNSTAGED_HEADER = 'Unstaged changes after reset:'
 
 /**
- * Which fatal an operand that selected no path deserves.
+ * The revision a line resets the index from, null for HEAD, and the pathspecs it
+ * is limited to.
  *
- * Two different mistakes reach here and git words them differently. A typo
- * names neither a revision nor a path, and git calls that ambiguous. A revision
- * names something real that this build cannot reset to, and answering "unknown
- * revision" for a revision it can resolve perfectly well would send the caller
- * looking for the wrong problem.
+ * Only the first word is looked at: it is the revision, or else a path that is a
+ * pattern or stands in the working tree. git takes every word after it for a
+ * path, and one that matches nothing resets nothing (git 2.50.1). A revision
+ * with no path moves HEAD, which this build does not.
  */
-async function unmatched(repo: Repo, operand: string): Promise<GitError> {
+async function operands(
+  ctx: Context,
+  repo: Repo,
+  start: string,
+  texts: readonly string[],
+): Promise<[string | null, readonly string[]]> {
+  const [before, after] = splitMarked(texts, ctx.argv ?? [])
+  const word = before[0]
+  if (word === undefined) return [null, after]
+  const rest = [...before.slice(1), ...after]
+  const alone = (ctx.argv ?? []).includes(MARKER) && before.length === 1
+  const there =
+    word !== '' && !alone && (await exists(repo.vfs, namedFile(repo.location, start, word)))
+  let commit = ''
   try {
-    await resolveCommit(repo, operand)
+    if (rest.length > 0) await resolveTree(repo, word)
+    else commit = await resolveCommit(repo, word)
   } catch (err) {
-    if (err instanceof GitError) return new AmbiguousArgumentError(operand)
-    throw err
+    if (!(err instanceof GitError)) throw err
+    if (alone) {
+      const kind = rest.length > 0 ? 'tree' : 'revision'
+      throw new GitError(`Failed to resolve '${word}' as a valid ${kind}.`)
+    }
+    if (!there && !wildcard(word)) throw new AmbiguousArgumentError(word)
+    return [null, [word, ...rest]]
   }
-  return new RevisionResetError(operand)
+  if (there) throw new RevisionAndFilenameError(word)
+  if (rest.length > 0) return [word, rest]
+  if (commit !== (await resolvedRefs(repo)).get(HEAD)) throw new RevisionResetError(word)
+  return [null, []]
+}
+
+/** The files a revision's tree holds, HEAD's for null and nothing on an unborn branch. */
+async function recorded(repo: Repo, source: string | null): Promise<Map<string, TreeEntry>> {
+  if (source === null) return (await headEntries(repo)) ?? new Map<string, TreeEntry>()
+  return treeEntries(repo, await resolveTree(repo, source))
 }
 
 /**
@@ -79,7 +117,7 @@ export function restored(oid: string, mode: number): StagedEntry {
  * destroys uncommitted work and there is no reflog here to recover it from.
  *
  * A pathspec limits the reset to those paths, which is how a single file is
- * unstaged.
+ * unstaged, and lets a revision before it say what they are put back to.
  */
 export async function reset(
   _client: ConfigClient,
@@ -94,46 +132,39 @@ export async function reset(
   if (fl.asPath('work_tree') === undefined && repo.location.bare === true)
     throw new BareResetError()
   await requireDirectory(vfs, repo.location)
-  const state = await readIndex(repo, vfs)
-  const tree = (await headEntries(repo)) ?? new Map<string, TreeEntry>()
   const start = startPoint(fl).virtual
+  const [source, pathspecs] = await operands(ctx, repo, start, texts)
+  const patterns = pathspecPatterns(repo.location, start, pathspecs)
+  const state = await readIndex(repo, vfs)
+  const tree = await recorded(repo, source)
   const names = new Set([
     ...visibleEntries(repo.location, tree).keys(),
     ...visibleEntries(repo.location, state.entries).keys(),
+    ...visibleEntries(repo.location, state.conflicts).keys(),
   ])
-  let selected: Set<string>
-  if (texts.length > 0) {
-    selected = new Set()
-    for (const operand of texts) {
-      const hits = matched(names, repoRelative(repo.location, start, operand))
-      if (hits.size === 0) throw await unmatched(repo, operand)
-      for (const path of hits) selected.add(path)
-    }
-  } else {
-    selected = names
-  }
+  const selected = [...names].filter(
+    (name) => patterns.length === 0 || pathspecSelects(name, patterns),
+  )
   const staged = new Map<string, StagedEntry>()
   const removed: string[] = []
-  for (const name of [...selected].sort(compareCodePoints)) {
-    const recorded = tree.get(name)
+  for (const name of selected.sort(compareCodePoints)) {
+    const entry = tree.get(name)
     const held = state.entries.get(name)
-    if (recorded === undefined) {
+    if (entry === undefined) {
       removed.push(name)
       continue
     }
-    const mode = Number.parseInt(recorded.mode, 8)
+    const mode = Number.parseInt(entry.mode, 8)
     // git checks only an entry the reset changes.
-    const changes = held?.oid !== recorded.oid || held.mode !== mode
-    if (changes && !validPath(name, recorded.mode)) {
+    const changes = held?.oid !== entry.oid || held.mode !== mode
+    if (changes && !validPath(name, entry.mode)) {
       throw new InvalidPathError(
         [name],
         [new GitError(`make_cache_entry failed for path '${name}'`)],
       )
     }
-    staged.set(name, restored(recorded.oid, mode))
+    staged.set(name, restored(entry.oid, mode))
   }
-  if (texts.length === 0)
-    for (const item of visibleEntries(repo.location, state.conflicts).keys()) removed.push(item)
   // The tree is walked before the index is written, so a work tree past its
   // walk_limit leaves the index as it was.
   const tracked = new Set(visibleEntries(repo.location, state.entries).keys())

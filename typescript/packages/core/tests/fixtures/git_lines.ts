@@ -36,7 +36,30 @@ git symbolic-ref HEAD refs/heads/main && rm .git/refs/heads/scratch &&
 echo x > topic && echo x > d/new
 `
 
+// One commit of the same names in several folders, most of them changed since,
+// beside untracked files: what pathspecs are told apart by.
+export const FOLDERS = String.raw`
+git init -q -b main /repo && cd /repo && mkdir -p d/e K u/v &&
+export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com &&
+export GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com &&
+for p in a.txt b.md d/a.txt d/b.md d/e/a.txt K/A.TXT 'q*.txt' q1.txt; do
+  echo one > "$p"
+done &&
+git add . && git commit -qm one &&
+for p in a.txt b.md d/a.txt d/e/a.txt K/A.TXT; do echo two > $p; done &&
+echo new > new.txt && echo new > u/n.txt && echo new > u/v/n.md
+`.trim()
+
 export type Answer = [number, string, string]
+
+/** git's refusal of a word that names neither a revision nor a path. */
+export function ambiguous(word: string): string {
+  return (
+    `fatal: ambiguous argument '${word}': unknown revision or path not in the working tree.\n` +
+    "Use '--' to separate paths from revisions, like this:\n" +
+    "'git <command> [<revision>...] -- [<file>...]'\n"
+  )
+}
 
 /**
  * The exit code, the words printed and the error of git lines run in a folder of
@@ -84,4 +107,18 @@ export async function tells(
     typeof answer === 'string' ? [0, answer, ''] : answer,
   ])
   expect(await answers(setup, Object.keys(asked), folder)).toEqual(Object.fromEntries(right))
+}
+
+/**
+ * What a git line that writes answers in a repository of its own, what it leaves
+ * staged, and which files still differ from the index.
+ *
+ * @param setup the shell line that builds the repository at /repo
+ * @param line the line, less the leading `git`
+ */
+export async function written(setup: string, line: string): Promise<[Answer, string, string]> {
+  const lines = [line, 'diff --cached --name-status', 'diff --name-only']
+  const [told, staged, left] = Object.values(await answers(setup, lines))
+  if (told === undefined || staged === undefined || left === undefined) throw new Error(line)
+  return [told, staged[1], left[1]]
 }

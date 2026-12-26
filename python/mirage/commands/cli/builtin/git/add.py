@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import posixpath
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
@@ -31,6 +32,7 @@ from mirage.commands.cli.builtin.git.embedded import (
     embedded_location,
 )
 from mirage.commands.cli.builtin.git.errors import (
+    BeyondLinkError,
     IgnoredPathsError,
     NothingSpecifiedError,
     PathspecError,
@@ -39,7 +41,6 @@ from mirage.commands.cli.builtin.git.errors import (
     UnindexableFileError,
     UnknownPathspecError,
 )
-from mirage.commands.cli.builtin.git.ignore import IgnoreStack, load_ignores
 from mirage.commands.cli.builtin.git.index_file import (
     read_index,
     still_stats,
@@ -48,22 +49,28 @@ from mirage.commands.cli.builtin.git.index_file import (
 )
 from mirage.commands.cli.builtin.git.io import (
     entry_bytes,
+    is_link,
     lstat,
-    stat_of,
 )
 from mirage.commands.cli.builtin.git.objects import store_blob
 from mirage.commands.cli.builtin.git.pathspec import (
     decoded,
+    folder_pattern,
+    left_out,
     matched,
-    pattern_roots,
-    repo_relative,
+    matches,
+    pathspec_patterns,
+    spelled_out,
+    stem_of,
     under,
+    unmet,
     visible_entries,
 )
 from mirage.commands.cli.builtin.git.repo import config_values
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.types import (
     IndexState,
+    PathPattern,
     RepoLocation,
     WorkTree,
 )
@@ -162,32 +169,46 @@ def staged_entry(sha: ObjectID, info: FileStat, size: int) -> IndexEntry:
     )
 
 
-def keep_addable(
-    paths: set[str], tracked: set[str], ignores: IgnoreStack
-) -> set[str]:
-    """Drop the paths an ignore rule covers, keeping tracked ones.
-
-    Ignore rules govern untracked files only, so a file already in the
-    index stays stageable however the rules read.
+async def _standing(
+    vfs: Files, location: RepoLocation, pattern: PathPattern
+) -> FileStat | None:
+    """What stands at the path a pathspec spells out, None for a pattern
+    and for a rooted path after the top magic, which names nothing here.
 
     Args:
-        paths (set[str]): candidate paths, repository-relative.
-        tracked (set[str]): paths the index already holds.
-        ignores (IgnoreStack): the repository's ignore rules.
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+        pattern (PathPattern): the pathspec.
     """
-    return {
-        path
-        for path in paths
-        if path in tracked or not ignores.is_ignored(path)
-    }
+    if not spelled_out(pattern) or pattern.path.startswith("/"):
+        return None
+    info = await lstat(vfs, location.worktree.join(pattern.path))
+    if info is None or info.type is FileType.DIRECTORY:
+        return info
+    return None if pattern.path.endswith("/") else info
 
 
-def _update_scope(
+async def _through_link(vfs: Files, location: RepoLocation, path: str) -> bool:
+    """Whether a path goes through a symlink, which git tracks as itself.
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+        path (str): repository-relative path.
+    """
+    at = posixpath.dirname(path)
+    while at:
+        if await is_link(vfs, location.worktree.join(at)):
+            return True
+        at = posixpath.dirname(at)
+    return False
+
+
+async def _update_scope(
+    vfs: Files,
     location: RepoLocation,
-    start: str,
     tracked: set[str],
-    present: set[str],
-    operands: Sequence[str],
+    patterns: Sequence[PathPattern],
 ) -> set[str]:
     """Which tracked paths ``-u`` operands select.
 
@@ -199,107 +220,114 @@ def _update_scope(
     fatal about git not knowing it. Pinned against git 2.50.1.
 
     Args:
+        vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
-        start (str): absolute virtual path git is running in.
         tracked (set[str]): repository-relative paths the index holds.
-        present (set[str]): repository-relative paths the walk found.
-        operands (Sequence[str]): the pathspecs as typed.
+        patterns (Sequence[PathPattern]): the pathspecs.
     """
+    met: list[PathPattern] = []
     selected: set[str] = set()
-    for operand in operands:
-        target = repo_relative(location, start, operand)
-        hits = matched(tracked, target)
-        if not hits and not matched(present, target):
-            raise PathspecError(operand)
-        if not hits:
-            raise UnknownPathspecError(operand, fatal=True)
+    for pattern in patterns:
+        if pattern.exclude:
+            continue
+        hits = matched(tracked, pattern)
+        if hits:
+            met.append(pattern)
+        elif await _standing(vfs, location, pattern) is None:
+            raise PathspecError(pattern.typed)
         selected |= hits
-    return selected
+    unknown = unmet(patterns, met)
+    if unknown:
+        raise UnknownPathspecError(*unknown, fatal=True)
+    return {path for path in selected if not left_out(path, patterns)}
 
 
 async def _resolve(
     vfs: Files,
     location: RepoLocation,
-    start: str,
-    operands: Sequence[str],
+    patterns: Sequence[PathPattern],
     found: WorkTree,
     tracked: set[str],
     linked: set[str],
-    ignores: IgnoreStack,
     force: bool,
-) -> tuple[set[str], set[str]]:
-    """Turn path operands into the paths to stage and to unstage.
+) -> tuple[set[str], set[str], list[str]]:
+    """The paths some pathspecs stage, the ones they unstage, and the
+    ones git refuses because an ignore rule covers them.
 
-    An operand that names nothing in either the working tree or the
-    index is git's fatal. Naming an ignored file outright is a different
-    refusal, and only applies when it is named outright: expanding a
-    directory quietly leaves its ignored files alone, because asking for
-    a directory is not asking for the things in it that were excluded.
+    A pathspec that names nothing in either the working tree or the
+    index is git's fatal, and so is a pattern with only ignored files to
+    match. Naming an ignored file outright is a different refusal, which
+    leaves the rest of the line staged: expanding a directory quietly
+    leaves its ignored files alone, because asking for a directory is
+    not asking for the things in it that were excluded (git 2.50.1).
 
     Args:
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
-        start (str): absolute virtual path git is running in.
-        operands (Sequence[str]): the pathspecs as typed.
+        patterns (Sequence[PathPattern]): the pathspecs.
         found (WorkTree): what the walk of the working tree found.
         tracked (set[str]): repository-relative paths the index holds.
         linked (set[str]): the tracked paths that are gitlinks.
-        ignores (IgnoreStack): the repository's ignore rules.
         force (bool): whether ``-f`` was given.
     """
-    present = set(found.files)
+    repos = set(found.repos)
+    wanted = tracked | {stem_of(path) for path in found.untracked}
+    addable = {
+        path
+        for path in (*found.files, *found.repos)
+        if (force or path in wanted)
+        and not any(under(path, at) for at in linked)
+    }
+    lost = tracked - set(found.files) - linked - repos
     stage: set[str] = set()
     remove: set[str] = set()
     ignored: list[str] = []
-    for operand in operands:
-        target = repo_relative(location, start, operand)
-        # A path inside an embedded repository is that repository's to
-        # stage: git refuses it under a gitlink the index holds and
-        # passes over it otherwise (git 2.47.3).
-        holder = next((r for r in found.repos if under(target, r)), None)
-        gitlink = next((p for p in linked if under(target, p)), None)
-        if gitlink is not None:
-            raise SubmodulePathspecError(operand, gitlink)
-        if holder is not None:
-            if holder in tracked:
-                raise SubmodulePathspecError(operand, holder)
+
+    def listed(path: str) -> str:
+        # A repository of its own is matched as the directory git lists.
+        return f"{path}/" if path in repos else path
+
+    for pattern in patterns:
+        if pattern.exclude:
             continue
-        # A gitlink with no repository there (a submodule never checked
-        # out) has nothing to stage.
-        if target in linked and target not in found.repos:
-            continue
-        repos = matched(set(found.repos), target)
-        for repo in repos:
-            if force or repo in tracked or f"{repo}/" in found.untracked:
-                stage.add(repo)
-            elif repo == target:
-                ignored.append(target)
-        gone = matched(tracked, target) - present - linked - repos
-        if target in repos:
-            continue
-        if target in present:
-            if force or target in tracked or not ignores.is_ignored(target):
-                stage.add(target)
-            else:
-                ignored.append(target)
-            continue
-        hits = {
-            path
-            for path in matched(present, target)
-            if not any(under(path, at) for at in linked)
-        }
-        if hits or gone or repos:
-            stage |= hits if force else keep_addable(hits, tracked, ignores)
-            remove |= gone
-            continue
-        info = await stat_of(vfs, location.worktree.join(target))
-        if info is None or info.type is FileType.DIRECTORY:
-            raise PathspecError(operand)
-        found.files[target] = info
-        stage.add(target)
-    if ignored:
-        raise IgnoredPathsError(ignored)
-    return stage, remove
+        operand, target = pattern.typed, stem_of(pattern.path)
+        stopped: list[str] = []
+        if spelled_out(pattern):
+            # A path inside an embedded repository is that repository's to
+            # stage: git refuses it under a gitlink the index holds and
+            # passes over it otherwise (git 2.47.3).
+            gitlink = next(
+                (
+                    at
+                    for at in (*linked, *repos & tracked)
+                    if under(target, at)
+                ),
+                None,
+            )
+            if gitlink is not None:
+                raise SubmodulePathspecError(operand, gitlink)
+            stopped = [
+                at
+                for at in (() if force else found.caught)
+                if at == target or under(target, at)
+            ]
+        hits = {path for path in addable if matches(listed(path), pattern)}
+        gone = matched(lost, pattern)
+        stage |= hits
+        remove |= gone
+        # A path that stands with nothing to stage is no mistake: an empty
+        # folder, a submodule never checked out, what ``.git`` holds.
+        if not (hits or gone):
+            if await _standing(vfs, location, pattern) is None:
+                raise PathspecError(operand)
+            if not stopped and await _through_link(vfs, location, target):
+                raise BeyondLinkError(operand)
+        ignored += stopped
+
+    def kept(paths: set[str]) -> set[str]:
+        return {path for path in paths if not left_out(listed(path), patterns)}
+
+    return kept(stage), kept(remove), ignored
 
 
 async def stage_changes(
@@ -481,7 +509,9 @@ async def add(
     _repo, location = await opened(ctx, fl, work_tree=True)
     state = await read_index(vfs, location.gitdir)
     tracked = decoded(visible_entries(location, state.entries))
-    start = start_point(fl).virtual
+    patterns = pathspec_patterns(location, start_point(fl).virtual, texts) or (
+        folder_pattern(""),
+    )
     # ``-f`` walks ignored directories too, as git enters them for it.
     found = await scan(
         vfs,
@@ -489,10 +519,7 @@ async def add(
         tracked,
         UNTRACKED_ALL,
         parsed.force,
-        roots=pattern_roots(
-            (repo_relative(location, start, text) for text in texts),
-            literal=True,
-        ),
+        patterns=patterns,
         gitlinks=frozenset(
             path
             for path in tracked
@@ -500,52 +527,18 @@ async def add(
             and entry.mode == GITLINK
         ),
     )
-    ignores = await load_ignores(vfs, location.commondir, location.worktree)
     present = set(found.files) | set(found.repos)
     linked = await _standing_gitlinks(vfs, location, state, tracked)
+    ignored: list[str] = []
     if parsed.update:
-        scope = (
-            _update_scope(
-                location,
-                start,
-                tracked,
-                present,
-                texts,
-            )
-            if texts
-            else tracked
-        )
+        scope = tracked
+        if texts:
+            scope = await _update_scope(vfs, location, tracked, patterns)
         stage = scope & present
         remove = scope - present - linked
-    elif parsed.every and not texts:
-        # A file under a gitlink is its repository's, whatever stands there.
-        own = {
-            path
-            for path in found.files
-            if not any(under(path, at) for at in linked)
-        }
-        stage = (
-            own | set(found.repos)
-            if parsed.force
-            else keep_addable(own, tracked, ignores)
-        )
-        stage |= {
-            path
-            for path in found.repos
-            if parsed.force or path in tracked or f"{path}/" in found.untracked
-        }
-        remove = tracked - present - linked
     else:
-        stage, remove = await _resolve(
-            vfs,
-            location,
-            start,
-            texts,
-            found,
-            tracked,
-            linked,
-            ignores,
-            parsed.force,
+        stage, remove, ignored = await _resolve(
+            vfs, location, patterns, found, tracked, linked, parsed.force
         )
     held = set(state.entries)
     lines = await stage_changes(vfs, location, state, found, stage, remove)
@@ -556,9 +549,12 @@ async def add(
         if path in found.repos and encode_text(path) not in held
     ]
     warned = await _embedded_warnings(vfs, location, embedded)
+    if ignored:
+        warned = f"{IgnoredPathsError(ignored)}\n{warned}"
     out = "".join(f"{line}\n" for line in lines) if parsed.verbose else ""
     return (encode_text(out) if out else None), IOResult(
-        stderr=encode_text(warned) if warned else None
+        exit_code=IgnoredPathsError.exit_code if ignored else 0,
+        stderr=encode_text(warned) if warned else None,
     )
 
 

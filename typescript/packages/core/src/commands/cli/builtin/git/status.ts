@@ -22,22 +22,21 @@ import { assembled, collect, RENAME_THRESHOLD, type StatusRow, UNTRACKED } from 
 import { similarity } from './diff_output.ts'
 import { GitError } from './errors.ts'
 import { readOptional } from './io.ts'
-import {
-  namedWhole,
-  narrowedUntracked,
-  pathspecPatterns,
-  pathspecSelects,
-  patternRoots,
-} from './pathspec.ts'
 import { detachedLine } from './ref_list.ts'
 import { readHead } from './refs.ts'
 import { branchLine, gitlinkLetters, longFormat, relativeEntries, shortFormat } from './render.ts'
 import { configValues, configBool, type Repo } from './repo.ts'
 import { opened } from './session.ts'
-import type { HeadRef } from './types.ts'
+import type { PathPattern, HeadRef } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, maybeBool, startPoint, requireVfs } from './util.ts'
-import { repoRelative } from './pathspec.ts'
+import {
+  narrowedUntracked,
+  opensDirectories,
+  pathspecPatterns,
+  pathspecSelects,
+  repoRelative,
+} from './pathspec.ts'
 import { UNTRACKED_ALL, UNTRACKED_NO, UNTRACKED_NORMAL } from './worktree.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
@@ -146,14 +145,7 @@ export async function reportRows(
   head: HeadRef,
   start: string,
 ): Promise<Rows<StatusRow>> {
-  const [rows, state, noCommits] = await collect(
-    repo,
-    vfs,
-    UNTRACKED_NORMAL,
-    false,
-    null,
-    new Map(),
-  )
+  const [rows, state, noCommits] = await collect(repo, vfs, UNTRACKED_NORMAL, false, [], new Map())
   const fully = await configBool(repo, 'core.quotepath', true)
   const detached = head.branch !== null ? '' : await detachedLine(repo, head)
   const upstream = await branchUpstream(repo, head, noCommits)
@@ -180,16 +172,15 @@ async function selectedRows(
   vfs: Files,
   rows: readonly StatusRow[],
   showIgnored: boolean,
-  patterns: readonly string[],
+  patterns: readonly PathPattern[],
 ): Promise<StatusRow[]> {
   const kept = rows.filter(
-    (row) =>
-      row.indexStatus !== UNTRACKED && pathspecSelects(row.name.replace(/\/$/, ''), patterns),
+    (row) => row.indexStatus !== UNTRACKED && pathspecSelects(row.name, patterns),
   )
   const names = rows.filter((row) => row.indexStatus === UNTRACKED).map((row) => row.name)
   let files: string[] = []
-  if (names.some((name) => name.endsWith('/') && !namedWhole(name.slice(0, -1), patterns))) {
-    const [every] = await collect(repo, vfs, UNTRACKED_ALL, showIgnored, patternRoots(patterns))
+  if (opensDirectories(names, patterns)) {
+    const [every] = await collect(repo, vfs, UNTRACKED_ALL, showIgnored, patterns)
     files = every.filter((row) => row.indexStatus === UNTRACKED).map((row) => row.name)
   }
   return [
@@ -236,7 +227,7 @@ export async function status(
     vfs,
     parsed.untracked,
     parsed.ignored,
-    null,
+    patterns,
     new Map(),
   )
   const rows = patterns.length
