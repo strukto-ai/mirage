@@ -24,6 +24,10 @@ from dulwich.refs import Ref
 from dulwich.repo import BaseRepo
 from dulwich.walk import Walker
 
+from mirage.commands.cli.builtin.git.constants import (
+    GITDIR_FILE,
+    WORKTREES,
+)
 from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.io import read_names, read_optional
 from mirage.commands.cli.builtin.git.mailmap import load_mailmap
@@ -99,8 +103,6 @@ KIND_PREFIXES = (
 # match_short strips the first of these before a tag or branch pattern
 # is matched, so `v1.*` and `origin/*` name refs by their short names.
 SHORT_PREFIXES = (TAG_PREFIX, BRANCH_PREFIX, REMOTE_PREFIX, "refs/")
-WORKTREES = "worktrees"
-GITDIR_FILE = "gitdir"
 
 
 def is_root_ref(name: str) -> bool:

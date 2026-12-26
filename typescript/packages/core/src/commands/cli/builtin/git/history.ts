@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import git from 'isomorphic-git'
+import git, { Errors } from 'isomorphic-git'
 import { RegexError, SearchLimit } from '../../../../rs/errors.ts'
 import { byteView, encodeText, utf8Locale } from '../../../../shell/bytes.ts'
 import { LineRegex, posixRegex, type PosixRegex } from '../../../../rs/regex.ts'
@@ -24,7 +24,7 @@ import {
   PatternCompileError,
   RevisionAndFilenameError,
 } from './errors.ts'
-import { GRAFTED, HEAD, TEMPLATE_KINDS, WILDCARDS } from './constants.ts'
+import { BOUNDARY_MARK, GRAFTED, HEAD, LEFT_MARK, TEMPLATE_KINDS, WILDCARDS } from './constants.ts'
 
 import { OPERAND } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
@@ -46,8 +46,18 @@ import {
 import { entries, shows, type DiffFlags } from './diff_output.ts'
 import { HUNK_CONTEXT } from './patch.ts'
 import type { Pickaxe } from './pickaxe.ts'
-import { BRANCH_PREFIX, loadRefs, REMOTE_PREFIX, SYMREF_PREFIX, TAG_PREFIX } from './refs.ts'
-import { configValues, commitFacts, configBool, repoArgs, type Repo } from './repo.ts'
+import {
+  BRANCH_PREFIX,
+  loadRefs,
+  MAX_SYMREF_DEPTH,
+  otherHeads,
+  REMOTE_PREFIX,
+  resolveSymbolic,
+  SYMREF_PREFIX,
+  TAG_PREFIX,
+} from './refs.ts'
+import { commitFacts, configBool, configValues, repoArgs, type Repo } from './repo.ts'
+import { fnmatch } from '../../../../utils/fnmatch.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { sha1Hex } from '../../../../utils/hash.ts'
 import { loadMailmap, mappedIdentity, useMailmap } from './mailmap.ts'
@@ -59,6 +69,9 @@ import { splitRevisions } from './revparse.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { Context } from '../../../config.ts'
 import { Decoration, type DateMode, type MailmapEntry } from './types.ts'
+import { getLogger } from '../../../../utils/log.ts'
+
+const logger = getLogger('mirage.commands.cli.builtin.git.history')
 
 // How many hidden commits a limited walk takes past the point where only
 // hidden ones are queued, git's SLOP.
@@ -96,6 +109,9 @@ const COMMAND_LINE_ORIGIN = 'command line'
 const HEADER_ORIGIN = 'header'
 // What stands for every ref among a walk's revisions.
 const ALL_REFS = '--all'
+// What `log` and `show` label while the config names no other set.
+const LABELLED = [HEAD, 'refs/stash']
+const LABELLED_PREFIXES = [BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX]
 /** A `--grep`, `--author` or `--committer` pattern, compiled by mirage-rs. */
 export type LinePattern = LineRegex | PosixRegex
 
@@ -190,6 +206,11 @@ export interface Walk {
    * the ones it followed; empty when the walk is not limited.
    */
   readonly parents: ReadonlyMap<string, readonly string[]>
+  /**
+   * What `%m` prints for a commit on the left side of an `A...B` and for a
+   * boundary one; every other commit is on the right.
+   */
+  readonly marks: ReadonlyMap<string, string>
 }
 
 /**
@@ -453,24 +474,26 @@ export async function walkEnds(
   repo: Repo,
   revisions: readonly string[],
   dashed: boolean,
-): Promise<[CommitFacts[], CommitFacts[]]> {
+): Promise<[CommitFacts[], CommitFacts[], CommitFacts[]]> {
   const starts: CommitFacts[] = []
   const hidden: CommitFacts[] = []
+  const left: CommitFacts[] = []
   for (const revision of revisions) {
     if (revision === ALL_REFS) {
       for (const commit of await refCommits(repo)) starts.push(commit)
       continue
     }
     try {
-      const [shown, excluded] = await splitRevisions(repo, [revision])
+      const [shown, excluded, lefts] = await splitRevisions(repo, [revision])
       starts.push(...shown)
       hidden.push(...excluded)
+      left.push(...lefts)
     } catch (err) {
       if (!dashed || !(err instanceof AmbiguousArgumentError)) throw err
       throw new BadRevisionError(err.revision)
     }
   }
-  return [starts, hidden]
+  return [starts, hidden, left]
 }
 
 /**
@@ -570,14 +593,14 @@ export async function peelToCommit(repo: Repo, oid: string): Promise<CommitFacts
   }
 }
 
-/** A ref table with symrefs resolved to the ids they name. */
+/** A ref table with every chain of symrefs resolved to the id it ends at. */
 export async function resolvedRefs(repo: Repo): Promise<Map<string, string>> {
   const refs = await loadRefs(repo.vfs, repo.location.gitdir, repo.location.commondir)
   const out = new Map<string, string>()
   for (const [name, value] of refs) {
-    const target = value.startsWith(SYMREF_PREFIX)
-      ? refs.get(value.slice(SYMREF_PREFIX.length).trim())
-      : value
+    let target: string | undefined = value
+    for (let hop = 1; hop < MAX_SYMREF_DEPTH && target?.startsWith(SYMREF_PREFIX); hop++)
+      target = refs.get(target.slice(SYMREF_PREFIX.length).trim())
     // A symref to an unborn branch names nothing yet.
     if (target !== undefined && !target.startsWith(SYMREF_PREFIX)) out.set(name, target)
   }
@@ -586,17 +609,29 @@ export async function resolvedRefs(repo: Repo): Promise<Map<string, string>> {
 
 /**
  * Every commit a ref points at, tags peeled, for `--all`: the refs in name
- * order, then HEAD (git 2.50.1).
+ * order, then HEAD, then the HEADs of the repository's other checkouts (git
+ * 2.50.1).
+ *
+ * @throws GitError a ref names an object the repository lacks
  */
 async function refCommits(repo: Repo): Promise<CommitFacts[]> {
   const refs = await resolvedRefs(repo)
   const names = [...refs.keys()].filter((name) => name !== HEAD).sort(compareCodePoints)
-  const commits: CommitFacts[] = []
+  const named: [string, string][] = []
   for (const name of [...names, HEAD]) {
     const oid = refs.get(name)
-    if (oid === undefined) continue
-    const commit = await peelToCommit(repo, oid)
-    if (commit !== null) commits.push(commit)
+    if (oid !== undefined) named.push([name, oid])
+  }
+  for (const head of await otherHeads(repo.vfs, repo.location)) named.push(head)
+  const commits: CommitFacts[] = []
+  for (const [name, oid] of named) {
+    try {
+      const commit = await peelToCommit(repo, oid)
+      if (commit !== null) commits.push(commit)
+    } catch (err) {
+      if (err instanceof Errors.NotFoundError) throw new GitError(`bad object ${name}`)
+      throw err
+    }
   }
   return commits
 }
@@ -681,6 +716,36 @@ export async function displayed(
 }
 
 /**
+ * The patterns of the refs the config leaves unlabelled, null while it names no
+ * set of its own: no `log.excludeDecoration`, and no
+ * `log.initialDecorationSet=all` (git 2.50.1).
+ */
+async function labelExcludes(repo: Repo): Promise<string[] | null> {
+  const excluded = await configValues(repo.vfs, repo.location, 'log.excludeDecoration')
+  const initial = await configValues(repo.vfs, repo.location, 'log.initialDecorationSet')
+  return excluded.length || initial.at(-1) === 'all' ? excluded : null
+}
+
+/**
+ * Whether a ref is labelled.
+ *
+ * An exclude pattern names a ref or a folder of them, with or without its
+ * `refs/`, or is a glob whose `*` crosses a `/` (git 2.50.1).
+ *
+ * @param name the full ref name
+ * @param excluded the exclude patterns, null for the default set
+ */
+function labelled(name: string, excluded: readonly string[] | null): boolean {
+  if (excluded === null)
+    return LABELLED.includes(name) || LABELLED_PREFIXES.some((prefix) => name.startsWith(prefix))
+  return !excluded.some((pattern) => {
+    const whole = pattern === HEAD || pattern.startsWith('refs/')
+    const full = (whole ? pattern : `refs/${pattern}`).replace(/\/$/, '')
+    return fnmatch(name, full) || name.startsWith(`${full}/`)
+  })
+}
+
+/**
  * Ref labels per commit, in the order git prints them; null for a line that
  * prints none.
  *
@@ -693,27 +758,39 @@ export async function displayed(
  * @param repo the opened repository
  * @param style `FULL` keeps each ref's whole name, `NONE` loads nothing;
  *   anything else shortens it
+ * @param every label every ref, as `rev-list` does, not only the ones `log` and
+ *   `show` do
  */
 export async function decorations(
   repo: Repo,
   style: Decoration = Decoration.SHORT,
+  every = false,
 ): Promise<Map<string, string[]> | null> {
   if (style === Decoration.NONE) return null
   const refs = await loadRefs(repo.vfs, repo.location.gitdir, repo.location.commondir)
   const resolved = await resolvedRefs(repo)
   const full = style === Decoration.FULL
+  const excluded = every ? [] : await labelExcludes(repo)
   const labels = new Map<string, string[]>()
   for (const name of [...resolved.keys()].sort(compareCodePoints)) {
-    if (name === HEAD) continue
+    if (name === HEAD || !labelled(name, excluded)) continue
     const oid = resolved.get(name)
     if (oid === undefined) continue
-    const commit = await peelToCommit(repo, oid)
+    let commit: CommitFacts | null
+    try {
+      commit = await peelToCommit(repo, oid)
+    } catch (err) {
+      // A ref whose object is missing labels nothing.
+      if (!(err instanceof Errors.NotFoundError)) throw err
+      logger.debug?.(`ref ${name} names no commit: ${String(err)}`)
+      continue
+    }
     if (commit === null) continue
     const list = labels.get(commit.oid) ?? []
     list.unshift(refLabel(name, full))
     labels.set(commit.oid, list)
   }
-  await decorateHead(repo, refs, resolved, labels, full)
+  if (labelled(HEAD, excluded)) await decorateHead(repo, refs, resolved, labels, full)
   for (const oid of [...repo.shallow].sort(compareCodePoints))
     labels.set(oid, [GRAFTED, ...(labels.get(oid) ?? [])])
   return labels
@@ -728,7 +805,10 @@ function refLabel(name: string, full: boolean): string {
   return name
 }
 
-/** Prepend the HEAD label, absorbing the attached branch's own. */
+/**
+ * Prepend the HEAD label, absorbing that of the branch it is on; a HEAD on any
+ * other ref stands alone (git 2.50.1).
+ */
 async function decorateHead(
   repo: Repo,
   refs: ReadonlyMap<string, string>,
@@ -741,15 +821,12 @@ async function decorateHead(
   const commit = await peelToCommit(repo, oid)
   if (commit === null) return
   const list = labels.get(commit.oid) ?? []
-  const raw = refs.get(HEAD) ?? ''
-  if (raw.startsWith(SYMREF_PREFIX)) {
-    const branch = refLabel(raw.slice(SYMREF_PREFIX.length).trim(), full)
-    const at = list.indexOf(branch)
-    if (at !== -1) list.splice(at, 1)
-    list.unshift(`HEAD -> ${branch}`)
-  } else {
-    list.unshift(HEAD)
-  }
+  const end = await resolveSymbolic(repo.vfs, repo.location.gitdir, refs, HEAD, true)
+  const name = end?.name ?? HEAD
+  const branch = refLabel(name, full)
+  const at = name.startsWith(BRANCH_PREFIX) ? list.indexOf(branch) : -1
+  if (at !== -1) list.splice(at, 1)
+  list.unshift(at === -1 ? HEAD : `HEAD -> ${branch}`)
   labels.set(commit.oid, list)
 }
 
@@ -915,7 +992,8 @@ async function* walkHistory(
   repo: Repo,
   starts: readonly CommitFacts[],
   firstParent: boolean,
-  hidden: readonly CommitFacts[] = [],
+  hidden: readonly CommitFacts[],
+  left: Set<string>,
   trace: Trace | null = null,
   simplify: Simplifier | null = null,
 ): AsyncGenerator<CommitFacts> {
@@ -969,6 +1047,7 @@ async function* walkHistory(
     date = next.committerTime
     let parents = firstParent ? next.parents.slice(0, 1) : next.parents
     if (simplify !== null) parents = await simplify.follow(next, parents, excluded)
+    if (left.has(next.oid)) for (const parent of parents) left.add(parent)
     if (limited) held.push(next)
     else yield next
     for (const parent of parents) {
@@ -1247,6 +1326,7 @@ export async function walked(
   flags: LogFlags,
   hidden: readonly CommitFacts[] = [],
   diff: DiffFlags = PLUMBING_DIFF,
+  left: readonly CommitFacts[] = [],
 ): Promise<Walk> {
   const steps: WalkStep[] = []
   const interesting = new Set<string>()
@@ -1254,7 +1334,8 @@ export async function walked(
   // draws, and for a merge the paths cut down to the parent it follows, which
   // only `--boundary` ever prints, that one parent.
   const parents = new Map<string, readonly string[]>()
-  if (flags.maxCount === 0) return { steps, interesting, boundary: [], parents }
+  const marks = new Map<string, string>()
+  if (flags.maxCount === 0) return { steps, interesting, boundary: [], parents, marks }
   const searched: DiffFlags = { ...diff, pickaxe: flags.pickaxe }
   const trace: Trace | null = flags.boundary ? { popped: [], hidden: new Set() } : null
   const simplify = flags.pathspecs.length
@@ -1268,11 +1349,13 @@ export async function walked(
     : null
   const kept = (commit: CommitFacts): boolean =>
     simplify === null || simplify.shown.get(commit.oid) === true
+  const lefts = new Set(left.map((commit) => commit.oid))
   let source: AsyncIterable<CommitFacts> | Iterable<CommitFacts> = walkHistory(
     repo,
     starts,
     flags.firstParent,
     hidden,
+    lefts,
     trace,
     simplify,
   )
@@ -1294,11 +1377,15 @@ export async function walked(
     if (!inWindow(commit, flags) || !(await filtersPass(commit, flags)) || !kept(commit)) continue
     const shown = await shows(repo, commit, searched)
     steps.push({ commit, shown })
+    if (lefts.has(commit.oid)) marks.set(commit.oid, LEFT_MARK)
     if (shown) printed += 1
     if (flags.maxCount !== null && printed >= flags.maxCount) break
   }
+  // Under `--reverse` every commit prints after the walk, with the marks it
+  // ended on.
+  if (flags.reverse) for (const oid of lefts) marks.set(oid, LEFT_MARK)
   const stopped = flags.maxCount !== null && printed >= flags.maxCount
-  if (trace === null) return { steps, interesting, boundary: [], parents }
+  if (trace === null) return { steps, interesting, boundary: [], parents, marks }
   const boundary: CommitFacts[] = []
   const date = flags.order === 'date'
   for (const commit of await boundaryOf(repo, steps, trace, date, stopped, parents)) {
@@ -1306,11 +1393,12 @@ export async function walked(
   }
   for (const commit of boundary) {
     interesting.add(commit.oid)
+    marks.set(commit.oid, BOUNDARY_MARK)
     const followed = simplify?.followed.get(commit.oid)
     if (simplify?.shown.get(commit.oid) === false && followed !== undefined)
       parents.set(commit.oid, followed)
   }
-  return { steps, interesting, boundary, parents }
+  return { steps, interesting, boundary, parents, marks }
 }
 
 /**

@@ -20,6 +20,7 @@ import { fnmatch } from '../../../../utils/fnmatch.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { CommandFnResult } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
+import { GITDIR_FILE, WORKTREES } from './constants.ts'
 import type { GitError } from './errors.ts'
 import { parseFlags, select } from './history.ts'
 import { readNames, readOptional } from './io.ts'
@@ -83,8 +84,6 @@ const KIND_PREFIXES: readonly (readonly [string, RefKind])[] = [
 // matchShort strips the first of these before a tag or branch pattern is
 // matched, so `v1.*` and `origin/*` name refs by their short names.
 const SHORT_PREFIXES = [TAG_PREFIX, BRANCH_PREFIX, REMOTE_PREFIX, 'refs/']
-const WORKTREES = 'worktrees'
-const GITDIR_FILE = 'gitdir'
 const CHECKOUT_MOVE = 'checkout: moving from '
 
 /** A ref beside HEAD rather than under `refs/`, pseudorefs excluded. */

@@ -2,7 +2,14 @@ import { INT_VALUE } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { pairRenames, kindOf } from './changes.ts'
 import { combinedLines } from './combined.ts'
-import { GITLINK_MODE, TEMPLATE_KINDS, TERMINATED_KINDS, TREE_MODE, UNMERGED } from './constants.ts'
+import {
+  GITLINK_MODE,
+  RIGHT_MARK,
+  TEMPLATE_KINDS,
+  TERMINATED_KINDS,
+  TREE_MODE,
+  UNMERGED,
+} from './constants.ts'
 import { GitError, DiffFilterError, UsageError } from './errors.ts'
 import { pathspecSelects } from './pathspec.ts'
 import {
@@ -1152,6 +1159,7 @@ export async function commitEntry(
   decor: Decorations | null,
   emptySummary = false,
   parents: readonly string[] | null = null,
+  mark = RIGHT_MARK,
 ): Promise<string> {
   const width = diff.rawWidth ?? repo.abbrev
   const merged = display.pretty.kind === 'oneline' && commit.parents.length > 1
@@ -1163,7 +1171,7 @@ export async function commitEntry(
         ]
       : [],
   )
-  const head = commitHeader(commit, display, width, ids.cut, decor, parents, diff.terminator)
+  const head = commitHeader(commit, display, width, ids.cut, decor, parents, diff.terminator, mark)
   const bodies = await commitOutput(repo, ids, commit, diff, sides)
   return joinOutput(commit, head, bodies, display.pretty.kind, width, ids.cut, diff, emptySummary)
 }

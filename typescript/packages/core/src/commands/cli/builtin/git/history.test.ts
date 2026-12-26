@@ -137,48 +137,168 @@ echo $head > .git/HEAD
 `
 const SUBJECTS = '--no-commit-header --format=%s'
 
-async function oneSecond(): Promise<(line: string) => Promise<[number, string, string]>> {
+// Two more checkouts, each detached on a commit of its own.
+const LINKED = String.raw`
+link() {
+  mkdir -p .git/worktrees/$1 && echo $2 > .git/worktrees/$1/HEAD &&
+  echo /$1/.git > .git/worktrees/$1/gitdir &&
+  echo ../.. > .git/worktrees/$1/commondir
+} &&
+link two $(c x2 $base) && link one $(c x1 $base)
+`
+// One commit under a ref of every kind.
+const LABELS = String.raw`
+git init -q -b main /repo && cd /repo &&
+who='A <a@example.com> 1700000000 +0000' &&
+id=$(printf 'tree %s\nauthor %s\ncommitter %s\n\nc1\n' \
+  $(git hash-object -w -t tree --stdin < /dev/null) "$who" "$who" |
+  git hash-object -w -t commit --stdin) &&
+for ref in heads/main heads/sub/x remotes/o/main tags/t stash stashed \
+  notes/commits original/x; do
+  mkdir -p .git/refs/$(dirname $ref) && echo $id > .git/refs/$ref
+done
+`
+// c1 and c2, then l1 and l2 on left, r1 and r2 on main, a second apart, and a
+// history of its own on other, both its commits at second 0.
+const SIDES = String.raw`
+git init -q -b main /repo && cd /repo &&
+t=$(git hash-object -w -t tree --stdin < /dev/null) &&
+c() {
+  { printf 'tree %s\n' $t; [ -z "$3" ] || printf 'parent %s\n' $3
+    printf 'author A <a@example.com> %s +0000\n' $2
+    printf 'committer A <a@example.com> %s +0000\n\n%s\n' $2 $1
+  } | git hash-object -w -t commit --stdin
+} &&
+base=$(c c2 2 $(c c1 1)) &&
+c l2 4 $(c l1 3 $base) > .git/refs/heads/left &&
+c r2 6 $(c r1 5 $base) > .git/refs/heads/main &&
+c a2 0 $(c a1 0) > .git/refs/heads/other
+`
+
+type Answer = [number, string, string]
+
+/**
+ * The exit code, the words printed and the error of git lines run in the
+ * repository a shell line builds at /repo.
+ */
+async function answers(setup: string, lines: readonly string[]): Promise<Record<string, Answer>> {
   const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
   ws.registerCli('git', GIT)
-  const run = async (line: string): Promise<[number, string, string]> => {
+  const run = async (line: string): Promise<Answer> => {
     const done = await ws.shell(line)
     const text = new TextDecoder()
     const words = text.decode(done.stdout).split(/\s+/).filter(Boolean)
     return [done.exitCode, words.join(' '), text.decode(done.stderr)]
   }
-  expect(await run(ONE_SECOND)).toEqual([0, '', ''])
-  return run
+  expect(await run(setup)).toEqual([0, '', ''])
+  const out: Record<string, Answer> = {}
+  for (const line of lines) out[line] = await run(`git -C /repo ${line}`)
+  await ws.close()
+  return out
+}
+
+/** Check that git lines print these words in the repository a shell line builds. */
+async function prints(setup: string, asked: Readonly<Record<string, string>>): Promise<void> {
+  const right = Object.entries(asked).map(([line, words]) => [line, [0, words, '']])
+  expect(await answers(setup, Object.keys(asked))).toEqual(Object.fromEntries(right))
 }
 
 // Commits of the same second print in the order the walk was given them, so
 // this is where each line starts (git 2.50.1).
 it('starts --all from the refs by name and HEAD last', async () => {
-  const run = await oneSecond()
-  for (const [line, expected] of [
-    ['log --format=%s --all', 'b1 m1 z1 r1 a1 t1 d1 c1 c0'],
-    ['log --format=%s --all main', 'b1 m1 z1 r1 a1 t1 d1 c1 c0'],
-    ['log --format=%s z --all', 'z1 b1 m1 r1 a1 t1 d1 c1 c0'],
-    ['log --format=%s --all b~2', 'b1 m1 z1 r1 a1 t1 d1 c0 c1'],
-    ['log --format=%s b~2 --all', 'c0 b1 m1 z1 r1 a1 t1 d1 c1'],
-    ['log --format=%s --reverse --all', 'c0 c1 d1 t1 a1 r1 z1 m1 b1'],
-    ['log --format=%s --topo-order --all', 'b1 m1 z1 r1 a1 t1 d1 c1 c0'],
-    ['log --format=%s --date-order --all', 'b1 m1 z1 r1 a1 t1 d1 c1 c0'],
-    [`rev-list ${SUBJECTS} --all`, 'b1 m1 z1 r1 a1 t1 d1 c1 c0'],
-    [`rev-list ${SUBJECTS} z --all`, 'z1 b1 m1 r1 a1 t1 d1 c1 c0'],
-    ['shortlog --all', 'A (9): c0 c1 d1 t1 a1 r1 z1 m1 b1'],
-  ] as const) {
-    expect(await run(`git -C /repo ${line}`), line).toEqual([0, expected, ''])
-  }
+  await prints(ONE_SECOND, {
+    'log --format=%s --all': 'b1 m1 z1 r1 a1 t1 d1 c1 c0',
+    'log --format=%s --all main': 'b1 m1 z1 r1 a1 t1 d1 c1 c0',
+    'log --format=%s z --all': 'z1 b1 m1 r1 a1 t1 d1 c1 c0',
+    'log --format=%s --all b~2': 'b1 m1 z1 r1 a1 t1 d1 c0 c1',
+    'log --format=%s b~2 --all': 'c0 b1 m1 z1 r1 a1 t1 d1 c1',
+    'log --format=%s --reverse --all': 'c0 c1 d1 t1 a1 r1 z1 m1 b1',
+    'log --format=%s --topo-order --all': 'b1 m1 z1 r1 a1 t1 d1 c1 c0',
+    'log --format=%s --date-order --all': 'b1 m1 z1 r1 a1 t1 d1 c1 c0',
+    [`rev-list ${SUBJECTS} --all`]: 'b1 m1 z1 r1 a1 t1 d1 c1 c0',
+    [`rev-list ${SUBJECTS} z --all`]: 'z1 b1 m1 r1 a1 t1 d1 c1 c0',
+    'shortlog --all': 'A (9): c0 c1 d1 t1 a1 r1 z1 m1 b1',
+  })
 })
 
 it('needs no commit at HEAD for --all', async () => {
-  const run = await oneSecond()
-  await run("echo 'ref: refs/heads/new' > /repo/.git/HEAD")
-  expect(await run('git -C /repo log --format=%s --all')).toEqual([
-    0,
-    'b1 m1 z1 r1 a1 t1 c1 c0',
-    '',
-  ])
+  await prints(`${ONE_SECOND}echo 'ref: refs/heads/new' > .git/HEAD\n`, {
+    'log --format=%s --all': 'b1 m1 z1 r1 a1 t1 c1 c0',
+  })
+})
+
+it('ends --all with the HEADs of the other checkouts', async () => {
+  await prints(ONE_SECOND + LINKED, {
+    'log --format=%s --all': 'b1 m1 z1 r1 a1 t1 d1 x1 x2 c1 c0',
+    [`rev-list ${SUBJECTS} --all`]: 'b1 m1 z1 r1 a1 t1 d1 x1 x2 c1 c0',
+    'shortlog --all': 'A (11): c0 c1 x2 x1 d1 t1 a1 r1 z1 m1 b1',
+    // Its own HEAD, the main checkout's, then the other linked one's.
+    '--git-dir=/repo/.git/worktrees/two log --format=%s --all': 'b1 m1 z1 r1 a1 t1 x2 d1 x1 c1 c0',
+  })
+})
+
+it.each(['refs/heads/lost', 'worktrees/one/HEAD'])(
+  'stops --all at %s with its object missing, and labels nothing by it',
+  async (ref) => {
+    const lost = `echo ${'1'.repeat(40)} > .git/${ref}\n`
+    const label = 'log -1 --format=%D main'
+    expect(await answers(ONE_SECOND + LINKED + lost, ['log --all', label])).toEqual({
+      'log --all': [128, '', `fatal: bad object ${ref}\n`],
+      [label]: [0, 'main', ''],
+    })
+  },
+)
+
+it('labels the refs git labels in log', async () => {
+  const usual = 'HEAD -> main, tag: t, refs/stash, o/main, sub/x'
+  const rest = 'tag: t, refs/stashed, refs/stash, o/main, refs/original/x, '
+  const every = `HEAD -> main, ${rest}refs/notes/commits, sub/x`
+  await prints(LABELS, {
+    'log --format=%D': usual,
+    'log --format=%D --decorate=full':
+      'HEAD -> refs/heads/main, tag: refs/tags/t, refs/stash, refs/remotes/o/main, refs/heads/sub/x',
+    'show -s --format=%D': usual,
+    'rev-list --no-commit-header --format=%D HEAD': every,
+    '-c log.initialDecorationSet=all log --format=%D': every,
+    '-c log.initialDecorationSet=none log --format=%D': usual,
+    // Naming what to leave out labels all the rest.
+    '-c log.excludeDecoration=refs/notes log --format=%D': `HEAD -> main, ${rest}sub/x`,
+    '-c log.excludeDecoration=heads/ log --format=%D': `HEAD, ${rest}refs/notes/commits`,
+    "-c log.excludeDecoration='refs/*/x' log --format=%D":
+      'HEAD -> main, tag: t, refs/stashed, refs/stash, o/main, refs/notes/commits',
+    '-c log.excludeDecoration=HEAD log --format=%D': `${rest}refs/notes/commits, sub/x, main`,
+  })
+})
+
+it.each([
+  ['refs/heads/one', 'HEAD -> main, tag: t, refs/stash, o/main, two, sub/x, one'],
+  ['refs/remotes/o/main', 'HEAD, tag: t, refs/stash, o/main, two, sub/x, one, main'],
+])('labels a HEAD on %s with the branch its chain ends at', async (head, label) => {
+  const chain = `
+echo 'ref: refs/heads/main' > .git/refs/heads/two
+echo 'ref: refs/heads/two' > .git/refs/heads/one
+echo 'ref: ${head}' > .git/HEAD
+`
+  await prints(LABELS + chain, { 'log --format=%D': label })
+})
+
+it('marks the sides of a symmetric range with %m', async () => {
+  const marks = '--format=%m%s'
+  await prints(SIDES, {
+    [`log ${marks} left...main`]: '>r2 >r1 <l2 <l1',
+    [`log ${marks} ...left`]: '<r2 <r1 >l2 >l1',
+    [`log ${marks} --all left...main`]: '>r2 >r1 <l2 <l1 >a2 >a1',
+    [`log ${marks} --stat left...main`]: '>r2 >r1 <l2 <l1',
+    [`log ${marks} --boundary left...main`]: '>r2 >r1 <l2 <l1 -c2',
+    [`log ${marks} --boundary left..main`]: '>r2 >r1 -c2',
+    [`log ${marks} --graph --boundary left...main`]: '* >r2 * >r1 | * <l2 | * <l1 |/ o -c2',
+    [`rev-list --no-commit-header ${marks} left...main`]: '>r2 >r1 <l2 <l1',
+    [`show -s ${marks} left`]: '>l2',
+    'log -1 --format=%%m%m left...main': '%m>',
+    // The left end reaches a1 after a1 printed, unless all wait.
+    [`log ${marks} other~1 other...main`]: '>r2 >r1 >c2 >c1 >a1 <a2',
+    [`log ${marks} --reverse other~1 other...main`]: '<a2 <a1 >c1 >c2 >r1 >r2',
+  })
 })
 
 it.each([

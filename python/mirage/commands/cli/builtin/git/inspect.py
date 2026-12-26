@@ -12,6 +12,7 @@ from dulwich.repo import BaseRepo
 from mirage.commands.cli.builtin.git.constants import (
     GIT_DIR,
     HEAD,
+    RIGHT_MARK,
     SHALLOW_FILE,
 )
 from mirage.commands.cli.builtin.git.discover import in_git_dir, is_bare
@@ -754,8 +755,8 @@ def _listed(
     revisions: tuple[str, ...],
     dashed: bool,
 ) -> bytes:
-    starts, hidden = walk_ends(repo, revisions, dashed)
-    walk = walked(repo, starts, flags, tuple(hidden))
+    starts, hidden, left = walk_ends(repo, revisions, dashed)
+    walk = walked(repo, starts, flags, tuple(hidden), left=left)
     commits = in_print_order(walk, flags)
     count = fl.as_bool("count")
     if fl.as_bool("quiet"):
@@ -777,7 +778,11 @@ def _listed(
     pretty = (
         flags.pretty if fl.occurrences("oneline", "pretty", "format") else None
     )
-    decor = decorations(repo) if pretty and needs_decorations(pretty) else None
+    decor = (
+        decorations(repo, every=True)
+        if pretty and needs_decorations(pretty)
+        else None
+    )
     width = abbrev_for(repo)
     short = False
     for key, value in fl.occurrences(
@@ -843,6 +848,7 @@ def _listed(
                 flags.mailmap,
                 parents=kept,
                 notes="%N",
+                mark=walk.marks.get(commit.id, RIGHT_MARK),
             )
             text = f"commit {oid}{suffix}\n" if header else suffix
             if body:

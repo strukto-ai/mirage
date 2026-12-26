@@ -287,6 +287,13 @@ def test_render_template_reads_decorations_from_the_table():
     assert git_format.render_template("%d", commit, _seven, {}) == ""
 
 
+def test_render_template_prints_the_mark_it_is_given():
+    commit = _commit(b"one\n")
+    render = git_format.render_template
+    assert render("%m%s %%m", commit, _seven, None) == ">one %m"
+    assert render("%m%s", commit, _seven, None, mark="<") == "<one"
+
+
 def test_preset_blocks_shape_their_headers():
     commit = _commit(b"subject\n\nbody\n")
     short_lines = git_format.preset_block(commit, "short", _seven)

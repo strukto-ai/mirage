@@ -14,12 +14,12 @@
 
 import type { PathSpec } from '../../../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import { HEAD } from './constants.ts'
+import { GITDIR_FILE, HEAD, WORKTREES } from './constants.ts'
 import { BadRefNameUpdateError } from './errors.ts'
 import { isDirectory, readFile, readNames, readOptional, removeFile, writeFile } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
-import type { HeadRef, Refspec, SymbolicEnd } from './types.ts'
+import type { HeadRef, Refspec, RepoLocation, SymbolicEnd } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
@@ -28,6 +28,7 @@ const PACKED_REFS = 'packed-refs'
 const REFS_DIR = 'refs'
 export const MAX_SYMREF_DEPTH = 5
 const SAFE_ONE_LEVEL = /^[A-Z_]+$/
+const HEX_ID = /^[0-9a-f]{40}$/
 export const SYMREF_PREFIX = 'ref: '
 export const BRANCH_PREFIX = 'refs/heads/'
 export const REMOTE_PREFIX = 'refs/remotes/'
@@ -210,6 +211,35 @@ export async function loadRefs(
   if (head.ref !== null) refs.set(HEAD_FILE, `${SYMREF_PREFIX}${head.ref}`)
   else if (head.commit !== null) refs.set(HEAD_FILE, head.commit)
   return refs
+}
+
+/**
+ * The commits a repository's other checkouts are detached at, each with git's
+ * name for that HEAD.
+ *
+ * The main checkout's is first, then the linked worktrees' by name, which git
+ * takes in the order the file system lists them (2.50.1). A HEAD on a branch is
+ * left out: the refs hold what it names.
+ *
+ * @param vfs the session's files
+ * @param location the discovered repository
+ */
+export async function otherHeads(vfs: Files, location: RepoLocation): Promise<[string, string][]> {
+  const checkouts: [string, PathSpec][] = [['main-worktree', location.commondir]]
+  const root = location.commondir.join(WORKTREES)
+  const names = (await readNames(vfs, root)).map((entry) => entryName(entry))
+  for (const name of names.sort(compareCodePoints)) {
+    const linked = root.join(name)
+    if ((await readOptional(vfs, linked.join(GITDIR_FILE))) !== null)
+      checkouts.push([`${WORKTREES}/${name}`, linked])
+  }
+  const heads: [string, string][] = []
+  for (const [name, gitdir] of checkouts) {
+    if (gitdir.virtual === location.gitdir.virtual) continue
+    const value = await rawRef(vfs, gitdir, new Map(), HEAD_FILE)
+    if (value !== null && HEX_ID.test(value)) heads.push([`${name}/${HEAD_FILE}`, value])
+  }
+  return heads
 }
 
 export const TAG_PREFIX = 'refs/tags/'

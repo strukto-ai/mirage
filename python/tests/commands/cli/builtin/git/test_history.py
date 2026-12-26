@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Iterable
+
 import pytest
 from dulwich.objects import Commit
 from dulwich.repo import MemoryRepo, Repo
@@ -32,7 +34,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from tests.commands.cli.builtin.git.conftest import commit_file
+from tests.commands.cli.builtin.git.conftest import commit_file, run
 
 NO_FLAGS: dict[str, object] = {}
 
@@ -325,49 +327,205 @@ echo $head > .git/HEAD
 SUBJECTS = "--no-commit-header --format=%s"
 
 
+# Two more checkouts, each detached on a commit of its own.
+LINKED = r"""
+link() {
+  mkdir -p .git/worktrees/$1 && echo $2 > .git/worktrees/$1/HEAD &&
+  echo /$1/.git > .git/worktrees/$1/gitdir &&
+  echo ../.. > .git/worktrees/$1/commondir
+} &&
+link two $(c x2 $base) && link one $(c x1 $base)
+"""
+# One commit under a ref of every kind.
+LABELS = r"""
+git init -q -b main /repo && cd /repo &&
+who='A <a@example.com> 1700000000 +0000' &&
+id=$(printf 'tree %s\nauthor %s\ncommitter %s\n\nc1\n' \
+  $(git hash-object -w -t tree --stdin < /dev/null) "$who" "$who" |
+  git hash-object -w -t commit --stdin) &&
+for ref in heads/main heads/sub/x remotes/o/main tags/t stash stashed \
+  notes/commits original/x; do
+  mkdir -p .git/refs/$(dirname $ref) && echo $id > .git/refs/$ref
+done
+"""
+# c1 and c2, then l1 and l2 on left, r1 and r2 on main, a second apart, and
+# a history of its own on other, both its commits at second 0.
+SIDES = r"""
+git init -q -b main /repo && cd /repo &&
+t=$(git hash-object -w -t tree --stdin < /dev/null) &&
+c() {
+  { printf 'tree %s\n' $t; [ -z "$3" ] || printf 'parent %s\n' $3
+    printf 'author A <a@example.com> %s +0000\n' $2
+    printf 'committer A <a@example.com> %s +0000\n\n%s\n' $2 $1
+  } | git hash-object -w -t commit --stdin
+} &&
+base=$(c c2 2 $(c c1 1)) &&
+c l2 4 $(c l1 3 $base) > .git/refs/heads/left &&
+c r2 6 $(c r1 5 $base) > .git/refs/heads/main &&
+c a2 0 $(c a1 0) > .git/refs/heads/other
+"""
+
+
+async def _answers(
+    setup: str, lines: Iterable[str]
+) -> dict[str, tuple[int, str, str]]:
+    """The exit code, the words printed and the error of git lines run in
+    the repository a shell line builds.
+
+    Args:
+        setup (str): the shell line, which builds it at /repo.
+        lines (Iterable[str]): the lines, less the leading ``git``.
+    """
+    answers = {}
+    with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        made = await ws.shell(setup)
+        assert (made.exit_code, made.stderr) == (0, None)
+        for line in lines:
+            code, out, err = await run(ws, line)
+            answers[line] = (
+                code,
+                " ".join(out.decode().split()),
+                err.decode(),
+            )
+    return answers
+
+
+def _printed(asked: dict[str, str]) -> dict[str, tuple[int, str, str]]:
+    return {line: (0, words, "") for line, words in asked.items()}
+
+
 @pytest.mark.asyncio
 async def test_all_starts_from_the_refs_by_name_and_head_last():
     # Commits of the same second print in the order the walk was given
     # them, so this is where each line starts (git 2.50.1).
-    with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
-        ws.register_cli("git", GIT)
-        made = await ws.shell(ONE_SECOND)
-        assert (made.exit_code, made.stderr) == (0, None)
-        for line, expected in (
-            ("log --format=%s --all", "b1 m1 z1 r1 a1 t1 d1 c1 c0"),
-            ("log --format=%s --all main", "b1 m1 z1 r1 a1 t1 d1 c1 c0"),
-            ("log --format=%s z --all", "z1 b1 m1 r1 a1 t1 d1 c1 c0"),
-            ("log --format=%s --all b~2", "b1 m1 z1 r1 a1 t1 d1 c0 c1"),
-            ("log --format=%s b~2 --all", "c0 b1 m1 z1 r1 a1 t1 d1 c1"),
-            ("log --format=%s --reverse --all", "c0 c1 d1 t1 a1 r1 z1 m1 b1"),
-            (
-                "log --format=%s --topo-order --all",
-                "b1 m1 z1 r1 a1 t1 d1 c1 c0",
-            ),
-            (
-                "log --format=%s --date-order --all",
-                "b1 m1 z1 r1 a1 t1 d1 c1 c0",
-            ),
-            (f"rev-list {SUBJECTS} --all", "b1 m1 z1 r1 a1 t1 d1 c1 c0"),
-            (f"rev-list {SUBJECTS} z --all", "z1 b1 m1 r1 a1 t1 d1 c1 c0"),
-            ("shortlog --all", "A (9): c0 c1 d1 t1 a1 r1 z1 m1 b1"),
-        ):
-            result = await ws.shell(f"git -C /repo {line}")
-            assert (result.exit_code, result.stderr) == (0, None), line
-            assert result.stdout.decode().split() == expected.split(), line
+    asked = {
+        "log --format=%s --all": "b1 m1 z1 r1 a1 t1 d1 c1 c0",
+        "log --format=%s --all main": "b1 m1 z1 r1 a1 t1 d1 c1 c0",
+        "log --format=%s z --all": "z1 b1 m1 r1 a1 t1 d1 c1 c0",
+        "log --format=%s --all b~2": "b1 m1 z1 r1 a1 t1 d1 c0 c1",
+        "log --format=%s b~2 --all": "c0 b1 m1 z1 r1 a1 t1 d1 c1",
+        "log --format=%s --reverse --all": "c0 c1 d1 t1 a1 r1 z1 m1 b1",
+        "log --format=%s --topo-order --all": "b1 m1 z1 r1 a1 t1 d1 c1 c0",
+        "log --format=%s --date-order --all": "b1 m1 z1 r1 a1 t1 d1 c1 c0",
+        f"rev-list {SUBJECTS} --all": "b1 m1 z1 r1 a1 t1 d1 c1 c0",
+        f"rev-list {SUBJECTS} z --all": "z1 b1 m1 r1 a1 t1 d1 c1 c0",
+        "shortlog --all": "A (9): c0 c1 d1 t1 a1 r1 z1 m1 b1",
+    }
+    assert await _answers(ONE_SECOND, asked) == _printed(asked)
 
 
 @pytest.mark.asyncio
 async def test_all_needs_no_commit_at_head():
-    with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
-        ws.register_cli("git", GIT)
-        await ws.shell(ONE_SECOND)
-        result = await ws.shell(
-            "echo 'ref: refs/heads/new' > /repo/.git/HEAD; "
-            "git -C /repo log --format=%s --all"
-        )
-    assert (result.exit_code, result.stderr) == (0, None)
-    assert result.stdout.decode().split() == "b1 m1 z1 r1 a1 t1 c1 c0".split()
+    unborn = "echo 'ref: refs/heads/new' > .git/HEAD\n"
+    asked = {"log --format=%s --all": "b1 m1 z1 r1 a1 t1 c1 c0"}
+    assert await _answers(ONE_SECOND + unborn, asked) == _printed(asked)
+
+
+@pytest.mark.asyncio
+async def test_all_ends_with_the_heads_of_the_other_checkouts():
+    two = "--git-dir=/repo/.git/worktrees/two"
+    asked = {
+        "log --format=%s --all": "b1 m1 z1 r1 a1 t1 d1 x1 x2 c1 c0",
+        f"rev-list {SUBJECTS} --all": "b1 m1 z1 r1 a1 t1 d1 x1 x2 c1 c0",
+        "shortlog --all": "A (11): c0 c1 x2 x1 d1 t1 a1 r1 z1 m1 b1",
+        # Its own HEAD, the main checkout's, then the other linked one's.
+        f"{two} log --format=%s --all": "b1 m1 z1 r1 a1 t1 x2 d1 x1 c1 c0",
+    }
+    assert await _answers(ONE_SECOND + LINKED, asked) == _printed(asked)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ref", ["refs/heads/lost", "worktrees/one/HEAD"])
+async def test_a_ref_whose_object_is_missing_stops_all_and_is_not_labelled(
+    ref: str,
+):
+    lost = f"echo {'1' * 40} > .git/{ref}\n"
+    label = "log -1 --format=%D main"
+    assert await _answers(
+        ONE_SECOND + LINKED + lost, ["log --all", label]
+    ) == {
+        "log --all": (128, "", f"fatal: bad object {ref}\n"),
+        label: (0, "main", ""),
+    }
+
+
+@pytest.mark.asyncio
+async def test_log_labels_the_refs_git_labels():
+    usual = "HEAD -> main, tag: t, refs/stash, o/main, sub/x"
+    rest = "tag: t, refs/stashed, refs/stash, o/main, refs/original/x, "
+    every = f"HEAD -> main, {rest}refs/notes/commits, sub/x"
+    asked = {
+        "log --format=%D": usual,
+        "log --format=%D --decorate=full": (
+            "HEAD -> refs/heads/main, tag: refs/tags/t, refs/stash, "
+            "refs/remotes/o/main, refs/heads/sub/x"
+        ),
+        "show -s --format=%D": usual,
+        "rev-list --no-commit-header --format=%D HEAD": every,
+        "-c log.initialDecorationSet=all log --format=%D": every,
+        "-c log.initialDecorationSet=none log --format=%D": usual,
+        # Naming what to leave out labels all the rest.
+        "-c log.excludeDecoration=refs/notes log --format=%D": (
+            f"HEAD -> main, {rest}sub/x"
+        ),
+        "-c log.excludeDecoration=heads/ log --format=%D": (
+            f"HEAD, {rest}refs/notes/commits"
+        ),
+        "-c log.excludeDecoration='refs/*/x' log --format=%D": (
+            "HEAD -> main, tag: t, refs/stashed, refs/stash, o/main, "
+            "refs/notes/commits"
+        ),
+        "-c log.excludeDecoration=HEAD log --format=%D": (
+            f"{rest}refs/notes/commits, sub/x, main"
+        ),
+    }
+    assert await _answers(LABELS, asked) == _printed(asked)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "head, label",
+    [
+        ("refs/heads/one", "HEAD -> main, {}, two, sub/x, one"),
+        ("refs/remotes/o/main", "HEAD, {}, two, sub/x, one, main"),
+    ],
+)
+async def test_head_is_labelled_with_the_branch_its_chain_ends_at(
+    head: str, label: str
+):
+    chain = (
+        "echo 'ref: refs/heads/main' > .git/refs/heads/two\n"
+        "echo 'ref: refs/heads/two' > .git/refs/heads/one\n"
+        f"echo 'ref: {head}' > .git/HEAD\n"
+    )
+    asked = {"log --format=%D": label.format("tag: t, refs/stash, o/main")}
+    assert await _answers(LABELS + chain, asked) == _printed(asked)
+
+
+@pytest.mark.asyncio
+async def test_the_mark_tells_the_sides_of_a_symmetric_range():
+    marks = "--format=%m%s"
+    asked = {
+        f"log {marks} left...main": ">r2 >r1 <l2 <l1",
+        f"log {marks} ...left": "<r2 <r1 >l2 >l1",
+        f"log {marks} --all left...main": ">r2 >r1 <l2 <l1 >a2 >a1",
+        f"log {marks} --stat left...main": ">r2 >r1 <l2 <l1",
+        f"log {marks} --boundary left...main": ">r2 >r1 <l2 <l1 -c2",
+        f"log {marks} --boundary left..main": ">r2 >r1 -c2",
+        f"log {marks} --graph --boundary left...main": (
+            "* >r2 * >r1 | * <l2 | * <l1 |/ o -c2"
+        ),
+        f"rev-list --no-commit-header {marks} left...main": ">r2 >r1 <l2 <l1",
+        f"show -s {marks} left": ">l2",
+        "log -1 --format=%%m%m left...main": "%m>",
+        # The left end reaches a1 after a1 printed, unless all wait.
+        f"log {marks} other~1 other...main": ">r2 >r1 >c2 >c1 >a1 <a2",
+        f"log {marks} --reverse other~1 other...main": (
+            "<a2 <a1 >c1 >c2 >r1 >r2"
+        ),
+    }
+    assert await _answers(SIDES, asked) == _printed(asked)
 
 
 def test_a_long_untouched_stretch_reaches_the_next_shown_commit():

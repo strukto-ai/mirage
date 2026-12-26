@@ -32,8 +32,12 @@ from dulwich.refs import (
 )
 from dulwich.repo import BaseRepo
 
+from mirage.bridge.sync import run_async_from_sync
 from mirage.commands.cli.builtin.git.constants import (
+    BOUNDARY_MARK,
     GRAFTED,
+    HEAD,
+    LEFT_MARK,
     TEMPLATE_KINDS,
     WILDCARDS,
 )
@@ -74,11 +78,13 @@ from mirage.commands.cli.builtin.git.pathspec import (
     pathspec_patterns,
 )
 from mirage.commands.cli.builtin.git.pickaxe import Pickaxe
+from mirage.commands.cli.builtin.git.refs import other_heads
 from mirage.commands.cli.builtin.git.repo import (
     Repo,
     config_bool,
     config_values,
     read_commit,
+    read_config,
 )
 from mirage.commands.cli.builtin.git.revparse import split_revisions
 from mirage.commands.cli.builtin.git.types import (
@@ -90,6 +96,7 @@ from mirage.commands.cli.builtin.git.types import (
 from mirage.commands.cli.builtin.git.util import (
     MARKER,
     maybe_bool,
+    multivar,
     split_marked,
     start_point,
 )
@@ -101,6 +108,7 @@ from mirage.rs.regex import LineRegex, PosixRegex, posix_regex
 from mirage.shell.bytes import byte_view, decode_text, encode_text, utf8_locale
 from mirage.types import PathSpec
 from mirage.utils.dates import iso_timestamp
+from mirage.utils.fnmatch import fnmatch
 from mirage.workspace.files import Files
 
 LinePattern: TypeAlias = LineRegex | PosixRegex
@@ -117,6 +125,13 @@ COMMAND_LINE_ORIGIN = "command line"
 HEADER_ORIGIN = "header"
 # What stands for every ref among a walk's revisions.
 ALL_REFS = "--all"
+# What ``log`` and ``show`` label while the config names no other set.
+LABELLED = (HEADREF, b"refs/stash")
+LABELLED_PREFIXES = (
+    LOCAL_BRANCH_PREFIX,
+    LOCAL_REMOTE_PREFIX,
+    LOCAL_TAG_PREFIX,
+)
 # How many hidden commits a limited walk takes past the point where only
 # hidden ones are queued, git's SLOP.
 SLOP = 5
@@ -228,12 +243,16 @@ class Walk:
             ``--graph`` the nearest shown commits along the history it
             kept, otherwise the ones it followed; empty when the walk is
             not limited.
+        marks (Mapping[bytes, str]): what ``%m`` prints for a commit on
+            the left side of an ``A...B`` and for a boundary one; every
+            other commit is on the right.
     """
 
     steps: tuple[WalkStep, ...]
     interesting: frozenset[bytes]
     boundary: tuple[Commit, ...] = ()
     parents: Mapping[bytes, tuple[bytes, ...]] = field(default_factory=dict)
+    marks: Mapping[bytes, str] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -518,10 +537,11 @@ async def walk_operands(
 
 def walk_ends(
     repo: BaseRepo, revisions: tuple[str, ...], dashed: bool
-) -> tuple[list[Commit], list[Commit]]:
-    """The commits a walk starts from and hides, as ``split_revisions``
-    reads them, except that with ``--`` on the line a revision that
-    resolves to nothing is a bad revision (git 2.47.3).
+) -> tuple[list[Commit], list[Commit], list[Commit]]:
+    """The commits a walk starts from and hides and the ``A`` of each
+    ``A...B``, as ``split_revisions`` reads them, except that with ``--``
+    on the line a revision that resolves to nothing is a bad revision
+    (git 2.47.3).
 
     The starts are in the order typed, since commits of the same second
     print in the order the walk was given them (git 2.50.1).
@@ -534,19 +554,21 @@ def walk_ends(
     """
     starts: list[Commit] = []
     hidden: list[Commit] = []
+    left: list[Commit] = []
     for revision in revisions:
         if revision == ALL_REFS:
             starts.extend(_ref_commits(repo))
             continue
         try:
-            shown, excluded = split_revisions(repo, (revision,))
+            shown, excluded, lefts = split_revisions(repo, (revision,))
         except AmbiguousArgumentError as exc:
             if not dashed:
                 raise
             raise BadRevisionError(exc.revision) from exc
         starts.extend(shown)
         hidden.extend(excluded)
-    return starts, hidden
+        left.extend(lefts)
+    return starts, hidden, left
 
 
 async def _present_operands(
@@ -669,15 +691,28 @@ def _resolved_refs(
 
 def _ref_commits(repo: BaseRepo) -> list[Commit]:
     """Every commit a ref points at, tags peeled, for ``--all``: the refs
-    in name order, then HEAD (git 2.50.1).
+    in name order, then HEAD, then the HEADs of the repository's other
+    checkouts (git 2.50.1).
 
     Args:
         repo (BaseRepo): repository whose refs to enumerate.
+
+    Raises:
+        GitError: a ref names an object the repository lacks.
     """
-    commits: list[Commit] = []
     names = (*sorted(repo.refs.allkeys() - {HEADREF}), HEADREF)
-    for _, sha in _resolved_refs(repo, names):
-        commit = peel_to_commit(repo, sha)
+    named = [
+        (decode_text(name), sha) for name, sha in _resolved_refs(repo, names)
+    ]
+    if isinstance(repo, Repo):
+        others = other_heads(repo.dispatch, repo.location)
+        named.extend(run_async_from_sync(others, repo.loop))
+    commits: list[Commit] = []
+    for name, sha in named:
+        try:
+            commit = peel_to_commit(repo, sha)
+        except KeyError as exc:
+            raise GitError(f"bad object {name}") from exc
         if commit is not None:
             commits.append(commit)
     return commits
@@ -783,8 +818,54 @@ async def displayed(
     )
 
 
+def _label_excludes(repo: BaseRepo) -> list[str] | None:
+    """The patterns of the refs the config leaves unlabelled, None while
+    it names no set of its own: no ``log.excludeDecoration``, and no
+    ``log.initialDecorationSet=all`` (git 2.50.1).
+
+    Args:
+        repo (BaseRepo): the opened repository.
+    """
+    if not isinstance(repo, Repo):
+        return None
+    cfg = run_async_from_sync(
+        read_config(repo.dispatch, repo.location), repo.loop
+    )
+    excluded = multivar(cfg, (b"log",), b"excludedecoration")
+    initial = multivar(cfg, (b"log",), b"initialdecorationset")
+    if not excluded and initial[-1:] != [b"all"]:
+        return None
+    return [decode_text(pattern) for pattern in excluded]
+
+
+def _labelled(name: bytes, excluded: Sequence[str] | None) -> bool:
+    """Whether a ref is labelled.
+
+    An exclude pattern names a ref or a folder of them, with or without
+    its ``refs/``, or is a glob whose ``*`` crosses a ``/`` (git 2.50.1).
+
+    Args:
+        name (bytes): the full ref name.
+        excluded (Sequence[str] | None): the exclude patterns, None for
+            the default set.
+    """
+    if excluded is None:
+        return name in LABELLED or name.startswith(LABELLED_PREFIXES)
+    ref = decode_text(name)
+    for pattern in excluded:
+        full = pattern
+        if pattern != HEAD and not pattern.startswith("refs/"):
+            full = f"refs/{pattern}"
+        full = full.removesuffix("/")
+        if fnmatch(ref, full) or ref.startswith(f"{full}/"):
+            return False
+    return True
+
+
 def decorations(
-    repo: BaseRepo, style: Decoration = Decoration.SHORT
+    repo: BaseRepo,
+    style: Decoration = Decoration.SHORT,
+    every: bool = False,
 ) -> dict[bytes, list[str]] | None:
     """Ref labels per commit, in the order git prints them; None for a
     line that prints none.
@@ -800,18 +881,30 @@ def decorations(
         repo (BaseRepo): repository whose refs to enumerate.
         style (Decoration): ``FULL`` keeps each ref's whole name,
             ``NONE`` loads nothing; anything else shortens it.
+        every (bool): label every ref, as ``rev-list`` does, not only
+            the ones ``log`` and ``show`` do.
     """
     if style is Decoration.NONE:
         return None
     full = style is Decoration.FULL
+    excluded = [] if every else _label_excludes(repo)
     labels: dict[bytes, list[str]] = {}
-    names = sorted(repo.refs.allkeys() - {HEADREF})
+    names = [
+        name
+        for name in sorted(repo.refs.allkeys())
+        if name != HEADREF and _labelled(name, excluded)
+    ]
     for name, sha in _resolved_refs(repo, names):
-        commit = peel_to_commit(repo, sha)
+        try:
+            commit = peel_to_commit(repo, sha)
+        except KeyError as exc:
+            logger.debug("ref %r names an object we lack: %s", name, exc)
+            continue
         if commit is None:
             continue
         labels.setdefault(commit.id, []).insert(0, _ref_label(name, full))
-    _decorate_head(repo, labels, full)
+    if _labelled(HEADREF, excluded):
+        _decorate_head(repo, labels, full)
     for sha in sorted(repo.get_shallow()):
         labels.setdefault(sha, []).insert(0, GRAFTED)
     return labels
@@ -840,7 +933,8 @@ def _ref_label(name: bytes, full: bool) -> str:
 def _decorate_head(
     repo: BaseRepo, labels: dict[bytes, list[str]], full: bool
 ) -> None:
-    """Prepend the HEAD label, absorbing the attached branch's own.
+    """Prepend the HEAD label, absorbing that of the branch it is on; a
+    HEAD on any other ref stands alone (git 2.50.1).
 
     Args:
         repo (BaseRepo): repository whose HEAD to read.
@@ -857,10 +951,9 @@ def _decorate_head(
     if commit is None:
         return
     names = labels.setdefault(commit.id, [])
-    if len(chain) > 1:
-        branch = _ref_label(chain[-1], full)
-        if branch in names:
-            names.remove(branch)
+    branch = _ref_label(chain[-1], full)
+    if chain[-1].startswith(LOCAL_BRANCH_PREFIX) and branch in names:
+        names.remove(branch)
         names.insert(0, f"HEAD -> {branch}")
     else:
         names.insert(0, "HEAD")
@@ -1040,6 +1133,7 @@ def _walk_history(
     starts: list[Commit],
     first_parent: bool,
     hidden: tuple[Commit, ...],
+    left: set[bytes],
     trace: _Trace | None = None,
     simplify: _Simplifier | None = None,
 ) -> Iterator[Commit]:
@@ -1067,6 +1161,8 @@ def _walk_history(
         first_parent (bool): ``--first-parent``.
         hidden (tuple[Commit, ...]): commits whose whole history is
             left out, the ``A`` of ``A..B``.
+        left (set[bytes]): the ``A`` of each ``A...B``, to which the walk
+            adds every parent it goes on to from one.
         trace (_Trace | None): where to record the queue's order and the
             hidden set, for ``--boundary``.
         simplify (_Simplifier | None): the path limiting that picks which
@@ -1130,6 +1226,8 @@ def _walk_history(
         )
         if simplify is not None:
             parents = simplify.follow(commit, parents, excluded)
+        if commit.id in left:
+            left.update(parents)
         if limited:
             held.append(commit)
         else:
@@ -1391,6 +1489,7 @@ def walked(
     flags: LogFlags,
     hidden: tuple[Commit, ...] = (),
     diff: DiffFlags = PLUMBING_DIFF,
+    left: Sequence[Commit] = (),
 ) -> Walk:
     """The commits a log walks, in the order it walks them.
 
@@ -1415,6 +1514,7 @@ def walked(
             left out, the ``A`` of ``A..B``.
         diff (DiffFlags): the diff the pickaxe searches: its renames,
             its merge diff and its paths.
+        left (Sequence[Commit]): the ``A`` of each ``A...B``.
     """
     if flags.max_count == 0:
         return Walk((), frozenset())
@@ -1431,10 +1531,11 @@ def walked(
         if flags.pathspecs
         else None
     )
+    lefts: set[bytes] = {commit.id for commit in left}
     source: Iterator[Commit] = (
         commit
         for commit in _walk_history(
-            repo, starts, flags.first_parent, hidden, trace, simplify
+            repo, starts, flags.first_parent, hidden, lefts, trace, simplify
         )
         if _in_window(commit, flags)
     )
@@ -1468,6 +1569,7 @@ def walked(
             )
         )
     steps: list[WalkStep] = []
+    marks: dict[bytes, str] = {}
     printed = 0
     for commit in source:
         if not _filters_pass(commit, flags) or (
@@ -1476,12 +1578,17 @@ def walked(
             continue
         shown = shows(repo, commit, diff)
         steps.append(WalkStep(commit, shown))
+        if commit.id in lefts:
+            marks[commit.id] = LEFT_MARK
         printed += shown
         if flags.max_count is not None and printed >= flags.max_count:
             break
+    if flags.reverse:
+        # Every commit prints after the walk, with the marks it ended on.
+        marks = dict.fromkeys(lefts, LEFT_MARK)
     stopped = flags.max_count is not None and printed >= flags.max_count
     if trace is None:
-        return Walk(tuple(steps), interesting, parents=parents)
+        return Walk(tuple(steps), interesting, parents=parents, marks=marks)
     boundary = [
         commit
         for commit in _boundary_of(
@@ -1493,11 +1600,13 @@ def walked(
         for commit in boundary:
             if simplify.shown.get(commit.id) is False:
                 parents[commit.id] = simplify.followed[commit.id]
+    marks.update((commit.id, BOUNDARY_MARK) for commit in boundary)
     return Walk(
         tuple(steps),
         interesting | {commit.id for commit in boundary},
         tuple(boundary),
         parents,
+        marks,
     )
 
 

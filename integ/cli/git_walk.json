@@ -463,6 +463,106 @@
         "stdout": "",
         "stderr": ""
       }
+    },
+    {
+      "id": "git_log_labels_setup",
+      "seq": 17600146,
+      "command": "(git init -q -b main /repo/labels && cd /repo/labels && id=$(printf 'tree %s\\nauthor A <a@example.com> 1700000000 +0000\\ncommitter A <a@example.com> 1700000000 +0000\\n\\nc1\\n' $(git hash-object -w -t tree --stdin < /dev/null) | git hash-object -w -t commit --stdin) && for ref in heads/main heads/sub/x remotes/o/main tags/t stash stashed notes/commits original/x bisect/bad; do mkdir -p .git/refs/$(dirname $ref) && echo $id > .git/refs/$ref; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_labels_some_refs_and_rev_list_all",
+      "seq": 17600147,
+      "command": "(cd /repo/labels && for line in 'log --format=%D' 'log --format=%d --decorate=full' 'log --oneline --decorate' 'log --graph --oneline --decorate' 'show -s --format=%D' 'rev-list --no-commit-header --format=%D HEAD'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log --format=%D: HEAD -> main, tag: t, refs/stash, o/main, sub/x\nlog --format=%d --decorate=full: (HEAD -> refs/heads/main, tag: refs/tags/t, refs/stash, refs/remotes/o/main, refs/heads/sub/x)\nlog --oneline --decorate: cce4ab1 (HEAD -> main, tag: t, refs/stash, o/main, sub/x) c1\nlog --graph --oneline --decorate: * cce4ab1 (HEAD -> main, tag: t, refs/stash, o/main, sub/x) c1\nshow -s --format=%D: HEAD -> main, tag: t, refs/stash, o/main, sub/x\nrev-list --no-commit-header --format=%D HEAD: HEAD -> main, tag: t, refs/stashed, refs/stash, o/main, refs/original/x, refs/notes/commits, sub/x, refs/bisect/bad\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_labels_what_the_config_leaves",
+      "seq": 17600148,
+      "command": "(cd /repo/labels && for set in initialDecorationSet=all initialDecorationSet=none excludeDecoration=refs/notes excludeDecoration=heads/ 'excludeDecoration=refs/heads/s*' 'excludeDecoration=refs/*/main' excludeDecoration=HEAD; do echo \"$set:\" $(git -c \"log.$set\" log --format=%D); done; cp .git/config config.orig && printf '[log]\\n\\texcludeDecoration = refs/tags\\n\\texcludeDecoration = stash\\n' >> .git/config && git log --format=%D && git show -s --format=%D; mv config.orig .git/config)",
+      "expect": {
+        "exit": 0,
+        "stdout": "initialDecorationSet=all: HEAD -> main, tag: t, refs/stashed, refs/stash, o/main, refs/original/x, refs/notes/commits, sub/x, refs/bisect/bad\ninitialDecorationSet=none: HEAD -> main, tag: t, refs/stash, o/main, sub/x\nexcludeDecoration=refs/notes: HEAD -> main, tag: t, refs/stashed, refs/stash, o/main, refs/original/x, sub/x, refs/bisect/bad\nexcludeDecoration=heads/: HEAD, tag: t, refs/stashed, refs/stash, o/main, refs/original/x, refs/notes/commits, refs/bisect/bad\nexcludeDecoration=refs/heads/s*: HEAD -> main, tag: t, refs/stashed, refs/stash, o/main, refs/original/x, refs/notes/commits, refs/bisect/bad\nexcludeDecoration=refs/*/main: HEAD, tag: t, refs/stashed, refs/stash, refs/original/x, refs/notes/commits, sub/x, refs/bisect/bad\nexcludeDecoration=HEAD: tag: t, refs/stashed, refs/stash, o/main, refs/original/x, refs/notes/commits, sub/x, main, refs/bisect/bad\nHEAD -> main, refs/stashed, o/main, refs/original/x, refs/notes/commits, sub/x, refs/bisect/bad\nHEAD -> main, refs/stashed, o/main, refs/original/x, refs/notes/commits, sub/x, refs/bisect/bad\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_labels_the_branch_a_chain_of_symbolic_refs_ends_at",
+      "seq": 17600149,
+      "command": "(cd /repo/labels && echo 'ref: refs/heads/main' > .git/refs/heads/two && echo 'ref: refs/heads/two' > .git/refs/heads/one && echo 'ref: refs/heads/one' > .git/HEAD && git log --format=%D && echo 'ref: refs/remotes/o/main' > .git/HEAD && git log --format=%D && echo 1111111111111111111111111111111111111111 > .git/refs/heads/lost && git log --format=%D && git log --all)",
+      "expect": {
+        "exit": 128,
+        "stdout": "HEAD -> main, tag: t, refs/stash, o/main, two, sub/x, one\nHEAD, tag: t, refs/stash, o/main, two, sub/x, one, main\nHEAD, tag: t, refs/stash, o/main, two, sub/x, one, main\n",
+        "stderr": "fatal: bad object refs/heads/lost\n"
+      }
+    },
+    {
+      "id": "git_log_labels_cleanup",
+      "seq": 17600150,
+      "command": "rm -rf /repo/labels",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_marks_setup",
+      "seq": 17600151,
+      "command": "(git init -q -b main /repo/sides && cd /repo/sides && t=$(git hash-object -w -t tree --stdin < /dev/null) && c() { { printf 'tree %s\\n' $t; [ -z \"$3\" ] || printf 'parent %s\\n' $3; printf 'author A <a@example.com> %s +0000\\ncommitter A <a@example.com> %s +0000\\n\\n%s\\n' $2 $2 $1; } | git hash-object -w -t commit --stdin; } && base=$(c c2 2 $(c c1 1)) && c l2 4 $(c l1 3 $base) > .git/refs/heads/left && c r2 6 $(c r1 5 $base) > .git/refs/heads/main && c a2 0 $(c a1 0) > .git/refs/heads/other)",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_marks_the_sides_of_a_symmetric_range",
+      "seq": 17600152,
+      "command": "(cd /repo/sides && for line in 'left...main' 'main...left' '...left' 'left..main' 'main' '--all left...main' '--boundary left...main' '--boundary left..main' '--boundary -1 main' '--reverse left...main' '--topo-order left...main' '--stat left...main' 'other~1 other...main' '--reverse other~1 other...main'; do echo \"$line:\" $(git log --format=%m%s $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "left...main: >r2 >r1 <l2 <l1\nmain...left: <r2 <r1 >l2 >l1\n...left: <r2 <r1 >l2 >l1\nleft..main: >r2 >r1\nmain: >r2 >r1 >c2 >c1\n--all left...main: >r2 >r1 <l2 <l1 >a2 >a1\n--boundary left...main: >r2 >r1 <l2 <l1 -c2\n--boundary left..main: >r2 >r1 -c2\n--boundary -1 main: >r2 -r1\n--reverse left...main: <l1 <l2 >r1 >r2\n--topo-order left...main: >r2 >r1 <l2 <l1\n--stat left...main: >r2 >r1 <l2 <l1\nother~1 other...main: >r2 >r1 >c2 >c1 >a1 <a2\n--reverse other~1 other...main: <a2 <a1 >c1 >c2 >r1 >r2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_marks_in_a_graph",
+      "seq": 17600153,
+      "command": "git -C /repo/sides log --graph --boundary --format='%m %s' left...main",
+      "expect": {
+        "exit": 0,
+        "stdout": "* > r2\n* > r1\n| * < l2\n| * < l1\n|/  \no - c2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_rev_list_and_show_print_marks",
+      "seq": 17600154,
+      "command": "(cd /repo/sides && for line in 'rev-list --no-commit-header --format=%m%s --boundary left...main' 'show -s --format=%m%s left main' 'log -1 --format=%%m%m%m%% left...main'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "rev-list --no-commit-header --format=%m%s --boundary left...main: >r2 >r1 <l2 <l1 -c2\nshow -s --format=%m%s left main: >l2 >r2\nlog -1 --format=%%m%m%m%% left...main: %m>>%\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_marks_cleanup",
+      "seq": 17600155,
+      "command": "rm -rf /repo/sides",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
     }
   ]
 }

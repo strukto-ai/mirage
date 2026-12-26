@@ -89,6 +89,12 @@ GRAFTED = "grafted"
 TEMPLATE_KINDS = ("format", "tformat")
 TERMINATED_KINDS = ("oneline", "tformat")
 
+# What ``%m`` prints: ``<`` for a commit on the left side of an ``A...B``,
+# ``-`` for one that bounds the walk and ``>`` for any other.
+LEFT_MARK = "<"
+RIGHT_MARK = ">"
+BOUNDARY_MARK = "-"
+
 # The rules a short ref name is tried against, in the order
 # gitrevisions(7) lists them.
 # The names git reads as a file in the git directory rather than under
@@ -108,6 +114,11 @@ DWIM_RULES = (
 # HEAD, starts on when nothing says otherwise.
 DEFAULT_BRANCH = "master"
 LOGS_DIR = "logs"
+
+# Where a repository keeps a directory for each linked worktree, and the
+# file in it that says where that worktree is.
+WORKTREES = "worktrees"
+GITDIR_FILE = "gitdir"
 
 # What makes a word a pattern git reads as a path unseen.
 WILDCARDS = "*?[\\"

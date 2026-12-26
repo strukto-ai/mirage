@@ -55,7 +55,7 @@ import { Abbreviator, configBool, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import type { Delta, Side } from './rows.ts'
 import { checkOperands } from './util.ts'
-import { HEAD, TEMPLATE_KINDS, TERMINATED_KINDS } from './constants.ts'
+import { BOUNDARY_MARK, HEAD, RIGHT_MARK, TEMPLATE_KINDS, TERMINATED_KINDS } from './constants.ts'
 import { Decoration } from './types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
@@ -93,9 +93,8 @@ function rendered(
   width: number,
   cut: Cut,
   decor: Decorations | null,
-  boundary: ReadonlySet<string> = new Set(),
-  parents: ReadonlyMap<string, readonly string[]> = new Map(),
-  terminator = '\n',
+  walk: Walk,
+  terminator: string,
 ): string {
   const terminated = TERMINATED_KINDS.includes(flags.pretty.kind)
   return commits
@@ -106,10 +105,12 @@ function rendered(
         width,
         cut,
         decor,
-        parents.get(commit.oid) ?? null,
+        walk.parents.get(commit.oid) ?? null,
         terminator,
+        walk.marks.get(commit.oid) ?? RIGHT_MARK,
       )
-      return boundary.has(commit.oid) ? marked(entry, flags.pretty.kind) : entry
+      const bounds = walk.marks.get(commit.oid) === BOUNDARY_MARK
+      return bounds ? marked(entry, flags.pretty.kind) : entry
     })
     .join(terminated ? '' : terminator)
 }
@@ -258,6 +259,8 @@ async function graphed(
           flags.date,
           flags.mailmap,
           walk.parents.get(commit.oid) ?? null,
+          '',
+          walk.marks.get(commit.oid) ?? RIGHT_MARK,
         )
       } else {
         const [head = '', ...rest] = presetBlock(
@@ -308,7 +311,7 @@ export async function log(
   const parsed = { ...flags, mailmap, useMailmap: mapped, decorate, pathspecs }
   // The commits a log walks from and the commits it hides: the revisions and
   // ranges given, every ref for --all, HEAD when there are neither.
-  const [starts, hidden] = await walkEnds(repo, revisions.length ? revisions : [HEAD], dashed)
+  const [starts, hidden, left] = await walkEnds(repo, revisions.length ? revisions : [HEAD], dashed)
   const decor = await decorations(repo, parsed.decorate)
   let diffFlags = parseDiffFlags(fl, false)
   // The pickaxe searches the diff, renames paired, whether or not any of it is
@@ -338,9 +341,8 @@ export async function log(
     diffFlags = { ...diffFlags, diffFilter: [new Set<string>(), false] }
   }
   diffFlags = { ...diffFlags, pickaxe: parsed.pickaxe, pathspecs }
-  const walk = await walked(repo, starts, parsed, hidden, diffFlags)
+  const walk = await walked(repo, starts, parsed, hidden, diffFlags, left)
   const commits = inPrintOrder(walk, parsed)
-  const boundary = new Set(walk.boundary.map((commit) => commit.oid))
   if (!diffing) {
     const width = diffFlags.rawWidth ?? repo.abbrev
     const out = parsed.graph
@@ -362,8 +364,7 @@ export async function log(
             )
           ).cut,
           decor,
-          boundary,
-          walk.parents,
+          walk,
           diffFlags.terminator,
         )
     return [out === '' ? null : encodeText(out), new IOResult()]
@@ -393,8 +394,10 @@ export async function log(
           decor,
           summary,
           walk.parents.get(commit.oid) ?? null,
+          walk.marks.get(commit.oid) ?? RIGHT_MARK,
         )
-        blocks.push(boundary.has(commit.oid) ? marked(entry, parsed.pretty.kind) : entry)
+        const bounds = walk.marks.get(commit.oid) === BOUNDARY_MARK
+        blocks.push(bounds ? marked(entry, parsed.pretty.kind) : entry)
       }
       out = blocks.join(TERMINATED_KINDS.includes(parsed.pretty.kind) ? '' : diffFlags.terminator)
     }

@@ -24,7 +24,12 @@ from dulwich.refs import (
     read_packed_refs_with_peeled,
 )
 
-from mirage.commands.cli.builtin.git.constants import HEAD, HEAD_REF
+from mirage.commands.cli.builtin.git.constants import (
+    GITDIR_FILE,
+    HEAD,
+    HEAD_REF,
+    WORKTREES,
+)
 from mirage.commands.cli.builtin.git.errors import BadRefNameUpdateError
 from mirage.commands.cli.builtin.git.io import (
     read_file,
@@ -36,6 +41,7 @@ from mirage.commands.cli.builtin.git.io import (
 from mirage.commands.cli.builtin.git.types import (
     HeadRef,
     Refspec,
+    RepoLocation,
     SymbolicEnd,
 )
 from mirage.shell.bytes import decode_text, encode_text
@@ -54,6 +60,7 @@ TAG_PREFIX = "refs/tags/"
 REMOTE_PREFIX = "refs/remotes/"
 MAX_SYMREF_DEPTH = 5
 SAFE_ONE_LEVEL = re.compile(r"[A-Z_]+")
+HEX_ID = re.compile(r"[0-9a-f]{40}")
 
 
 async def read_head(vfs: Files, gitdir: PathSpec) -> HeadRef:
@@ -300,6 +307,36 @@ async def load_refs(
     elif head.commit is not None:
         refs[HEAD_REF] = head.commit.encode()
     return RefTable(refs)
+
+
+async def other_heads(
+    vfs: Files, location: RepoLocation
+) -> list[tuple[str, bytes]]:
+    """The commits a repository's other checkouts are detached at, each
+    with git's name for that HEAD.
+
+    The main checkout's is first, then the linked worktrees' by name,
+    which git takes in the order the file system lists them (2.50.1). A
+    HEAD on a branch is left out: the refs hold what it names.
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+    """
+    checkouts = [("main-worktree", location.commondir)]
+    root = location.commondir.join(WORKTREES)
+    for name in sorted(entry_name(e) for e in await read_names(vfs, root)):
+        linked = root.join(name)
+        if await read_optional(vfs, linked.join(GITDIR_FILE)) is not None:
+            checkouts.append((f"{WORKTREES}/{name}", linked))
+    heads = []
+    for name, gitdir in checkouts:
+        if gitdir.virtual == location.gitdir.virtual:
+            continue
+        value = await raw_ref(vfs, gitdir, RefTable({}), HEAD_FILE)
+        if value is not None and HEX_ID.fullmatch(value):
+            heads.append((f"{name}/{HEAD_FILE}", value.encode()))
+    return heads
 
 
 # Every byte git forbids anywhere in a ref name, on top of the control

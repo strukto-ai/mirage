@@ -938,14 +938,16 @@ export async function mergeBases(
  *
  * @param repo repository to resolve against
  * @param revisions the revision operands as spelled
- * @returns the commits to walk from and the commits to hide
+ * @returns the commits to walk from, the commits to hide, and the `A` of each
+ *   `A...B`
  */
 export async function splitRevisions(
   repo: Repo,
   revisions: readonly string[],
-): Promise<[CommitFacts[], CommitFacts[]]> {
+): Promise<[CommitFacts[], CommitFacts[], CommitFacts[]]> {
   const shown: CommitFacts[] = []
   const hidden: CommitFacts[] = []
+  const lefts: CommitFacts[] = []
   for (const revision of revisions) {
     if (revision.startsWith(NEGATION)) {
       const name = revision.slice(NEGATION.length)
@@ -969,12 +971,13 @@ export async function splitRevisions(
     if (symmetric) {
       shown.push(left, right)
       for (const item of await mergeBases(repo, left, right)) hidden.push(item)
+      lefts.push(left)
     } else {
       shown.push(right)
       hidden.push(left)
     }
   }
-  return [shown, hidden]
+  return [shown, hidden, lefts]
 }
 
 /**
