@@ -6,6 +6,10 @@ use mirage_rs::{Stream, StreamError};
 #[path = "../../wasm/src/streams.rs"]
 mod streams;
 
+fn allocate_stream_handle(state: &mut streams::State) -> Option<u32> {
+    state.allocate_handle(0, |_| false)
+}
+
 fn open_stream(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     match kind {
         "pdftotext" => mirage_rs::commands::cli::builtin::pdf::open_text(config),

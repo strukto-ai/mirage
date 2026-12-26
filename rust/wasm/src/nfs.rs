@@ -1,17 +1,32 @@
 //! The NFS server's Wasm exports, which share the streams' args buffer
 //! and handle counter.
 
-use crate::streams::STATE;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
-pub(crate) struct Server {
+use crate::streams::{STATE, State};
+
+struct Server {
     server: mirage_rs::mount::nfs::Server,
     buffer: Vec<u8>,
     out: Vec<u8>,
     error: Vec<u8>,
 }
 
+thread_local! {
+    static SERVERS: RefCell<HashMap<u32, Server>> = RefCell::new(HashMap::new());
+}
+
+fn allocate_handle(state: &mut State, servers: &HashMap<u32, Server>) -> Option<u32> {
+    state.allocate_handle(servers.len(), |handle| servers.contains_key(&handle))
+}
+
+pub(crate) fn allocate_stream_handle(state: &mut State) -> Option<u32> {
+    SERVERS.with_borrow(|servers| allocate_handle(state, servers))
+}
+
 fn with_server<T>(handle: u32, empty: T, f: impl FnOnce(&mut Server) -> T) -> T {
-    STATE.with_borrow_mut(|state| state.servers.get_mut(&handle).map_or(empty, f))
+    SERVERS.with_borrow_mut(|servers| servers.get_mut(&handle).map_or(empty, f))
 }
 
 /// Open an NFS server from the args buffer's `config_len` bytes of JSON
@@ -22,17 +37,19 @@ pub extern "C" fn mirage_rs_nfs_open(config_len: usize) -> u32 {
     let config = &args[..config_len.min(args.len())];
     match mirage_rs::mount::nfs::Server::new(config) {
         Ok(server) => STATE.with_borrow_mut(|state| {
-            let Some(handle) = state.allocate_handle() else {
-                return 0;
-            };
-            let server = Server {
-                server,
-                buffer: Vec::new(),
-                out: Vec::new(),
-                error: Vec::new(),
-            };
-            state.servers.insert(handle, server);
-            handle
+            SERVERS.with_borrow_mut(|servers| {
+                let Some(handle) = allocate_handle(state, servers) else {
+                    return 0;
+                };
+                let server = Server {
+                    server,
+                    buffer: Vec::new(),
+                    out: Vec::new(),
+                    error: Vec::new(),
+                };
+                servers.insert(handle, server);
+                handle
+            })
         }),
         Err(err) => {
             STATE.with_borrow_mut(|state| state.refuse_open(err));
@@ -136,7 +153,7 @@ pub extern "C" fn mirage_rs_nfs_disconnect(handle: u32, conn: u32) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mirage_rs_nfs_close(handle: u32) {
-    STATE.with_borrow_mut(|state| {
-        state.servers.remove(&handle);
+    SERVERS.with_borrow_mut(|servers| {
+        servers.remove(&handle);
     });
 }

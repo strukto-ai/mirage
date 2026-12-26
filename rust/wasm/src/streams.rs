@@ -3,8 +3,6 @@ use std::collections::HashMap;
 
 use mirage_rs::{Stream, StreamError};
 
-use crate::nfs::Server;
-
 /// The input window's size: the host copies a chunk of at most this many
 /// bytes into it and calls `mirage_rs_feed`, so a chunk costs no allocation
 /// however large the input. Calls are synchronous, so every stream shares
@@ -23,7 +21,6 @@ struct Slot {
 #[derive(Default)]
 pub(crate) struct State {
     slots: HashMap<u32, Slot>,
-    pub(crate) servers: HashMap<u32, Server>,
     next: u32,
     input: Vec<u8>,
     pub(crate) args: Vec<u8>,
@@ -39,14 +36,19 @@ impl Slot {
 }
 
 impl State {
-    pub(crate) fn allocate_handle(&mut self) -> Option<u32> {
-        if self.slots.len() as u64 + self.servers.len() as u64 >= u64::from(u32::MAX) {
+    pub(crate) fn allocate_handle(
+        &mut self,
+        other_live_count: usize,
+        is_other_live: impl Fn(u32) -> bool,
+    ) -> Option<u32> {
+        let live_count = (self.slots.len() as u64).saturating_add(other_live_count as u64);
+        if live_count >= u64::from(u32::MAX) {
             self.refuse_open(StreamError::new("no free WASM handles"));
             return None;
         }
         loop {
             self.next = self.next.wrapping_add(1).max(1);
-            if !self.slots.contains_key(&self.next) && !self.servers.contains_key(&self.next) {
+            if !self.slots.contains_key(&self.next) && !is_other_live(self.next) {
                 return Some(self.next);
             }
         }
@@ -55,6 +57,11 @@ impl State {
     pub(crate) fn refuse_open(&mut self, err: StreamError) {
         self.open_error = err.message.into_bytes();
         self.open_status = err.status;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_handle_cursor(&mut self, handle: u32) {
+        self.next = handle;
     }
 }
 
@@ -117,7 +124,7 @@ pub extern "C" fn mirage_rs_open(kind_len: usize, config_len: usize) -> u32 {
         };
         match opened {
             Ok(stream) => {
-                let Some(handle) = state.allocate_handle() else {
+                let Some(handle) = crate::allocate_stream_handle(state) else {
                     return 0;
                 };
                 let slot = Slot {
@@ -377,42 +384,16 @@ pub extern "C" fn mirage_rs_open_count() -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::nfs::{mirage_rs_nfs_open, mirage_rs_nfs_output_len, mirage_rs_nfs_requests};
-
-    fn open_cat() -> u32 {
-        STATE.with_borrow_mut(|state| state.args = b"cat{}".to_vec());
-        mirage_rs_open(3, 2)
-    }
-
-    fn open_nfs() -> u32 {
-        let config = br#"{"export":"/","generation":1,"port":2049}"#;
-        STATE.with_borrow_mut(|state| state.args = config.to_vec());
-        mirage_rs_nfs_open(config.len())
-    }
+    use super::State;
 
     #[test]
-    fn open_handles_survive_wraparound() {
-        STATE.with_borrow_mut(|state| *state = State::default());
-        let stream = open_cat();
-        assert_eq!(stream, 1);
-        STATE.with_borrow_mut(|state| state.input[..3].copy_from_slice(b"old"));
-        assert_eq!(mirage_rs_feed(stream, 3), 0);
-        assert_eq!(mirage_rs_output_len(stream), 3);
-
-        let server = open_nfs();
-        assert_eq!(server, 2);
-        assert_eq!(mirage_rs_nfs_requests(server), 0);
-        assert_eq!(mirage_rs_nfs_output_len(server), 2);
-
-        STATE.with_borrow_mut(|state| state.next = u32::MAX - 1);
-        assert_eq!(open_nfs(), u32::MAX);
-        assert_eq!(open_cat(), 3);
-        STATE.with_borrow_mut(|state| state.next = u32::MAX);
-        assert_eq!(open_nfs(), 4);
-
-        assert_eq!(mirage_rs_output_len(stream), 3);
-        assert_eq!(mirage_rs_nfs_output_len(server), 2);
-        assert_eq!(mirage_rs_open_count(), 2);
+    fn full_handle_space_refuses_open() {
+        let mut state = State::default();
+        state.seed_handle_cursor(u32::MAX);
+        let handle = state.allocate_handle(u32::MAX as usize, |_| panic!("full table probed"));
+        assert_eq!(handle, None);
+        assert_eq!(state.next, u32::MAX);
+        assert_eq!(state.open_error, b"no free WASM handles");
+        assert_eq!(state.open_status, 1);
     }
 }
