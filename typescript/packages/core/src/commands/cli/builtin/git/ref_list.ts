@@ -270,7 +270,9 @@ export async function listedRefs(
 
 /** The commits a walk from one tip reaches. */
 export async function reached(repo: Repo, oid: string): Promise<Set<string>> {
-  const walked = await select(repo, [await commitFacts(repo, oid)], parseFlags(new FlagView()))
+  const none = new Set<string>()
+  const ends = { tips: [await commitFacts(repo, oid)], hidden: none, left: none, noWalk: null }
+  const walked = await select(repo, ends, parseFlags(new FlagView()))
   return new Set(walked.map((commit) => commit.oid))
 }
 

@@ -220,7 +220,9 @@ DIFF_OPTIONS = (
     ),
     Argument(
         "--stat",
-        action="store_true",
+        nargs="?",
+        attached_only=True,
+        metavar="width[,name-width[,count]]",
         help="Show the diffstat table instead of the patch",
     ),
     Argument(
@@ -264,6 +266,19 @@ DIFF_OPTIONS = (
         "--no-renames", action="store_true", help="Turn off rename detection"
     ),
     Argument("--raw", action="store_true", help="Show the raw diff format"),
+)
+
+ABBREV_COMMIT_OPTIONS = (
+    Argument(
+        "--abbrev-commit",
+        action="store_true",
+        help="Show abbreviated commit ids",
+    ),
+    Argument(
+        "--no-abbrev-commit",
+        action="store_true",
+        help="Show full commit ids",
+    ),
 )
 
 ABBREV_OPTIONS = (
@@ -368,6 +383,11 @@ LOG_OPTIONS = (
         help="Limit commits to ones with a message line that matches",
     ),
     Argument(
+        "--all-match",
+        action="store_true",
+        help="Limit commits to ones that match every --grep, not just one",
+    ),
+    Argument(
         "-i",
         "--regexp-ignore-case",
         action="store_true",
@@ -408,6 +428,12 @@ LOG_OPTIONS = (
         help="One abbreviated line per commit",
     ),
     Argument(
+        "--skip",
+        type="int",
+        metavar="number",
+        help="Pass this many commits by before showing any",
+    ),
+    Argument(
         "--reverse", action="store_true", help="Print commits oldest first"
     ),
     Argument(
@@ -430,6 +456,58 @@ LOG_OPTIONS = (
         "--all",
         action="store_true",
         help="Start from every ref as well as the revision",
+    ),
+    Argument(
+        "--branches",
+        nargs="?",
+        attached_only=True,
+        metavar="pattern",
+        help="Start from every branch, or from the ones that match",
+    ),
+    Argument(
+        "--tags",
+        nargs="?",
+        attached_only=True,
+        metavar="pattern",
+        help="Start from every tag, or from the ones that match",
+    ),
+    Argument(
+        "--remotes",
+        nargs="?",
+        attached_only=True,
+        metavar="pattern",
+        help="Start from every remote-tracking branch, or from the ones "
+        "that match",
+    ),
+    Argument(
+        "--glob",
+        action="append",
+        metavar="pattern",
+        help="Start from every ref that matches",
+    ),
+    Argument(
+        "--exclude",
+        action="append",
+        metavar="pattern",
+        help="Leave refs that match out of the next --all, --branches, "
+        "--tags, --remotes or --glob",
+    ),
+    Argument(
+        "--not",
+        action="store_true",
+        help="Swap what later revisions show and hide, up to the next --not",
+    ),
+    Argument(
+        "--no-walk",
+        nargs="?",
+        attached_only=True,
+        metavar="sorted|unsorted",
+        help="Show only the commits the line names, not their history",
+    ),
+    Argument(
+        "--do-walk",
+        action="store_true",
+        help="Follow history again after --no-walk",
     ),
     Argument(
         "--boundary",
@@ -1898,6 +1976,7 @@ GIT = CLI(
                     Argument(
                         "--max-count",
                         type="int",
+                        numeric_shorthand=True,
                         help="Limit the number of commits",
                     ),
                     Argument(
@@ -2104,16 +2183,7 @@ GIT = CLI(
                         action="store_true",
                         help="Skip commit headers for a custom format",
                     ),
-                    Argument(
-                        "--abbrev-commit",
-                        action="store_true",
-                        help="Show abbreviated commit ids",
-                    ),
-                    Argument(
-                        "--no-abbrev-commit",
-                        action="store_true",
-                        help="Show full commit ids",
-                    ),
+                    *ABBREV_COMMIT_OPTIONS,
                     Argument(
                         "--quiet",
                         action="store_true",
@@ -2397,6 +2467,7 @@ GIT = CLI(
                     *LOG_OPTIONS,
                     *MAILMAP_OPTIONS,
                     *ABBREV_OPTIONS,
+                    *ABBREV_COMMIT_OPTIONS,
                     *DIFF_OPTIONS,
                     REVISION,
                 ),
@@ -2407,6 +2478,7 @@ GIT = CLI(
                 arguments=(
                     *SHOW_OPTIONS,
                     *ABBREV_OPTIONS,
+                    *ABBREV_COMMIT_OPTIONS,
                     *DECORATE_OPTIONS,
                     REVISION,
                 ),

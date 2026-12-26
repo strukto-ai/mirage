@@ -19,7 +19,7 @@ from dulwich.objects import ObjectID
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.changes import head_entries, work_changes
-from mirage.commands.cli.builtin.git.discover import is_bare, require_directory
+from mirage.commands.cli.builtin.git.discover import require_directory
 from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
     BareResetError,
@@ -127,7 +127,7 @@ async def reset(
     fl = FlagView(flags)
     check_switches(ctx, texts)
     repo, location = await opened(ctx, fl)
-    if fl.as_path("work_tree") is None and await is_bare(vfs, location):
+    if fl.as_path("work_tree") is None and location.bare:
         raise BareResetError()
     await require_directory(vfs, location)
     state = await read_index(vfs, location.gitdir)

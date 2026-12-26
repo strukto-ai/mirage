@@ -19,11 +19,10 @@ import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
-  AmbiguousArgumentError,
   ConfigUsageError,
   EmptyPathspecError,
   GitError,
-  InvalidRevisionNameError,
+  UnresolvedRevisionError,
   UsageError,
 } from './errors.ts'
 import { readIndex } from './index_file.ts'
@@ -33,6 +32,7 @@ import { readOptional } from './io.ts'
 import {
   namedWhole,
   narrowedUntracked,
+  pathBase,
   pathspecPatterns,
   pathspecSelects,
   patternRoots,
@@ -44,7 +44,7 @@ import { quotePath, relativePath } from './render.ts'
 import { configBool, readBlobBytes, type Repo } from './repo.ts'
 import { entryPath, printed, type Line } from './rows.ts'
 import { placeNamed } from './seen.ts'
-import { opened, pathBase } from './session.ts'
+import { opened } from './session.ts'
 import { GITLINK, GITLINK_MODE, TREE_MODE } from './constants.ts'
 import { DELETED, workChanges } from './changes.ts'
 import { listedTree, resolveTree } from './tree.ts'
@@ -176,7 +176,7 @@ export async function lsFiles(
   const vfs = requireVfs(ctx)
   const fully = await configBool(repo, 'core.quotepath', true)
   const state = await readIndex(repo, repo.vfs)
-  const start = await pathBase(vfs, fl, repo.location)
+  const start = pathBase(repo.location)
   const prefix = repoRelative(repo.location, start, '.')
   const patterns = pathspecPatterns(repo.location, start, texts)
   const scope = patterns.length ? patterns : [prefix]
@@ -327,7 +327,7 @@ export async function lsTree(
   try {
     tree = await resolveTree(repo, name)
   } catch (err) {
-    if (err instanceof AmbiguousArgumentError || err instanceof InvalidRevisionNameError)
+    if (err instanceof UnresolvedRevisionError)
       throw new GitError(`Not a valid object name ${name}`)
     throw err
   }
@@ -335,9 +335,7 @@ export async function lsTree(
   // the ones at that place, not at the root.
   const base = await placeNamed(repo, name, tree)
   const fullTree = fl.asBool('full_tree')
-  const start = fullTree
-    ? repo.location.worktree.virtual
-    : await pathBase(repo.vfs, fl, repo.location)
+  const start = fullTree ? repo.location.worktree.virtual : pathBase(repo.location)
   const prefix = repoRelative(repo.location, start, '.')
   let patterns = paths.map((path) => {
     if (path === '') throw new EmptyPathspecError()

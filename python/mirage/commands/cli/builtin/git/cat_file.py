@@ -29,7 +29,8 @@ from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
     GitError,
     IncompatibleOptionsError,
-    InvalidRevisionNameError,
+    PathNotInIndexError,
+    PathNotInRevisionError,
     UsageError,
 )
 from mirage.commands.cli.builtin.git.render import quote_path
@@ -74,7 +75,9 @@ def named_object(repo: BaseRepo, name: str) -> ShaFile:
     """
     try:
         return resolve_object(repo, name)
-    except (AmbiguousArgumentError, InvalidRevisionNameError) as exc:
+    except (PathNotInIndexError, PathNotInRevisionError) as exc:
+        raise GitError(exc.plain) from exc
+    except AmbiguousArgumentError as exc:
         raise GitError(f"Not a valid object name {name}") from exc
 
 

@@ -179,6 +179,24 @@ def test_git_words_a_missing_value_on_one_line(needy, line):
     ) == (line, 129, None)
 
 
+# The verbs that walk history read these words themselves, and refuse them
+# in their own words with exit 128 (git 2.50.1).
+@pytest.mark.parametrize("verb", ["log", "rev-list", "shortlog"])
+def test_git_words_a_walk_value_as_its_revision_parser_does(verb):
+    needy = _refused(
+        needs_value_options=["--skip"], option_error_kinds=["needs_value"]
+    )
+    assert leaf_refusal(
+        UsageStyle.GIT, ARGPARSE_MESSAGE, needy, verb, SPEC
+    ) == (b"fatal: Option '--skip' requires a value\n", 128, None)
+    count = _refused(
+        invalid_int_options=[("--skip", "x")], option_error_kinds=["int"]
+    )
+    assert leaf_refusal(
+        UsageStyle.GIT, ARGPARSE_MESSAGE, count, verb, SPEC
+    ) == (b"fatal: 'x': not an integer\n", 128, None)
+
+
 def test_the_default_style_is_left_exactly_as_it_was():
     # Every other installed CLI has to keep argparse's shape and its
     # exit 2: an installed name is not a GNU tool with a pinned exit.

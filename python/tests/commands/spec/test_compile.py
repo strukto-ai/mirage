@@ -66,6 +66,14 @@ def test_numeric_dest_is_canonical():
     assert cs.numeric_dest == "--lines"
 
 
+def test_a_number_shorthand_needs_no_short_spelling():
+    # git's shortlog counts with `-3` and `--max-count`, and its `-n` sorts.
+    spec = CommandSpec(
+        arguments=(Argument("--max-count", numeric_shorthand=True),)
+    )
+    assert compile_spec(spec).numeric_dest == "--max-count"
+
+
 def test_kind_tables_split_spelling_and_dest():
     spec = CommandSpec(
         arguments=(

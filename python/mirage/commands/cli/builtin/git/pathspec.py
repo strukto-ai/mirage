@@ -16,6 +16,7 @@ import posixpath
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TypeVar
 
+from mirage.commands.cli.builtin.git.constants import WILDCARD
 from mirage.commands.cli.builtin.git.errors import (
     EmptyPathspecError,
     OutsideRepositoryError,
@@ -70,6 +71,26 @@ def top_path(operand: str) -> str | None:
     if rest.startswith(EXCLUDE):
         return None
     return rest.removeprefix(MAGIC)
+
+
+def wildcard(text: str) -> bool:
+    """Whether an operand is a pattern, which git takes as a path without
+    looking for it in the working tree.
+
+    Args:
+        text (str): the operand.
+    """
+    return WILDCARD.match(text) is not None
+
+
+def path_base(location: RepoLocation) -> str:
+    """The folder a path on the line is read from: the one it runs in, or
+    the top of the repository outside the work tree (git 2.50.1).
+
+    Args:
+        location (RepoLocation): the discovered repository.
+    """
+    return location.worktree.join(location.prefix or "").virtual
 
 
 def repo_relative(

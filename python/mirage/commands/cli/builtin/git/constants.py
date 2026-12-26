@@ -120,5 +120,6 @@ LOGS_DIR = "logs"
 WORKTREES = "worktrees"
 GITDIR_FILE = "gitdir"
 
-# What makes a word a pattern git reads as a path unseen.
-WILDCARDS = "*?[\\"
+# What makes a word a pattern git reads as a path unseen: one of these with
+# no backslash before it (git 2.50.1).
+WILDCARD = re.compile(r"(?:[^\\]|\\.)*?[*?\[]", re.DOTALL)

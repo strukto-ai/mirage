@@ -49,10 +49,11 @@ async def shortlog(
     repo, location = await opened(ctx, fl)
     assert ctx.vfs is not None
     mailmap = await load_mailmap(ctx.vfs, location)
-    revisions, patterns, dashed = await walk_operands(
-        ctx, fl, repo, location, texts
+    words, patterns = await walk_operands(
+        ctx, fl, repo, location, texts, permuted=True
     )
-    flags = replace(parse_flags(fl), pathspecs=patterns)
+    # git compares no contents here, so -S and -G choose nothing.
+    flags = replace(parse_flags(fl), pathspecs=patterns, pickaxe=None)
     email = fl.as_bool("email")
     numbered = fl.as_bool("numbered")
     summary = fl.as_bool("summary")
@@ -60,11 +61,8 @@ async def shortlog(
     def grouped() -> bytes:
         # The selected commits grouped by author, walked on a worker
         # thread.
-        starts, hidden, left = walk_ends(repo, revisions or ("HEAD",), dashed)
         groups: dict[str, list[str]] = {}
-        for commit in reversed(
-            select(repo, starts, flags, tuple(hidden), left=left)
-        ):
+        for commit in reversed(select(repo, walk_ends(repo, words), flags)):
             identity = mapped_identity(decode_text(commit.author), mailmap)
             if not email:
                 identity = identity.rsplit(" <", 1)[0]

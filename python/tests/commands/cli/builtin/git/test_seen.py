@@ -152,6 +152,15 @@ async def test_a_hidden_path_is_one_the_history_never_had(history: Path):
         "git cat-file -p HEAD:{}",
         "git cat-file -s HEAD:{}",
         "git show :{}",
+        "git show {}",
+        "git show HEAD {}",
+        # From its folder, where git points at what lies there.
+        "cd box && git show HEAD:{}",
+        "cd box && git show HEAD:./{}",
+        "cd box && git show HEAD:../{}",
+        "cd box && git show :{}",
+        "cd box && git show :./{}",
+        "cd box && git show :1:./{}",
     ):
         hidden = await shell(history, line.format("secret.txt"), "veiled")
         missing = await shell(history, line.format("nothere.txt"), "veiled")

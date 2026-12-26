@@ -14,11 +14,12 @@ from mirage.commands.builtin.utils.links import mounts_of
 from mirage.commands.cli.builtin.git.constants import EXECUTABLE, REGULAR
 from mirage.commands.cli.builtin.git.errors import (
     FATAL_EXIT,
-    AmbiguousArgumentError,
     GitError,
-    InvalidRevisionNameError,
+    LateOptionError,
     NoSuchPathError,
     PatternCompileError,
+    RevisionAndFilenameError,
+    UnresolvedRevisionError,
     UsageError,
 )
 from mirage.commands.cli.builtin.git.ignore import GITIGNORE, IgnoreStack
@@ -32,21 +33,19 @@ from mirage.commands.cli.builtin.git.io import (
 from mirage.commands.cli.builtin.git.patch import blob_data
 from mirage.commands.cli.builtin.git.pathspec import (
     decoded,
+    path_base,
     pathspec_patterns,
     pathspec_selects,
     pattern_roots,
     repo_relative,
     visible_entries,
+    wildcard,
 )
 from mirage.commands.cli.builtin.git.render import quote_path, relative_path
 from mirage.commands.cli.builtin.git.repo import config_bool
 from mirage.commands.cli.builtin.git.revparse import resolve_object, unwrapped
 from mirage.commands.cli.builtin.git.seen import place_named, shown_entries
-from mirage.commands.cli.builtin.git.session import (
-    opened,
-    path_base,
-    require_work_tree,
-)
+from mirage.commands.cli.builtin.git.session import opened, require_work_tree
 from mirage.commands.cli.builtin.git.summary import BINARY_SNIFF
 from mirage.commands.cli.builtin.git.tree import (
     Tree,
@@ -55,6 +54,7 @@ from mirage.commands.cli.builtin.git.tree import (
 )
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
+    require_vfs,
     split_marked,
     start_point,
     verb_usage,
@@ -483,9 +483,9 @@ async def grep(
         raise GitError(f"invalid number of threads specified ({threads})")
     flags = parse_flags(fl, patterns, origin, utf8_locale(ctx.env))
     repo, location = await opened(ctx, fl)
-    assert ctx.vfs is not None
+    vfs = require_vfs(ctx)
     start = start_point(fl).virtual
-    base = await path_base(ctx.vfs, fl, location)
+    base = path_base(location)
     prefix = repo_relative(location, base, ".")
     cached = fl.as_bool("cached")
     untracked = fl.as_bool("untracked")
@@ -502,42 +502,45 @@ async def grep(
     if untracked and marked and words:
         raise GitError("--no-index or --untracked cannot be used with revs")
     sources: list[tuple[str, Tree]] = []
-    for index, word in enumerate(words):
+
+    async def names_file(word: str) -> bool:
+        where = location.worktree.join(repo_relative(location, start, word))
+        return await exists(vfs, where)
+
+    while not untracked and len(sources) < len(words):
+        word = words[len(sources)]
         if word.startswith("-"):
-            raise GitError(
-                f"option '{word}' must come before non-option arguments"
-            )
-        if untracked:
-            relative = repo_relative(location, start, word)
-            if not any(char in word for char in "*?[") and not await exists(
-                ctx.vfs, location.worktree.join(relative)
-            ):
-                raise NoSuchPathError(word)
-            pathspecs.append(word)
-            continue
+            raise LateOptionError(word)
         try:
-            sources.append(
-                (word, await asyncio.to_thread(search_entries, repo, word))
-            )
-        except (AmbiguousArgumentError, InvalidRevisionNameError) as exc:
+            tree = await asyncio.to_thread(search_entries, repo, word)
+        except UnresolvedRevisionError as exc:
             if marked:
                 raise GitError(f"unable to resolve revision: {word}") from exc
-            relative = repo_relative(location, start, word)
-            if not any(char in word for char in "*?[") and not await exists(
-                ctx.vfs, location.worktree.join(relative)
-            ):
-                raise AmbiguousArgumentError(word) from exc
+            if not wildcard(word) and not await names_file(word):
+                raise
             logger.debug("Git grep operand is a pathspec: %s", word)
-            pathspecs = words[index:] + pathspecs
             break
+        if (
+            not marked
+            and location.prefix is not None
+            and await names_file(word)
+        ):
+            raise RevisionAndFilenameError(word)
+        sources.append((word, tree))
+    for word in words[len(sources) :]:
+        if word.startswith("-"):
+            raise LateOptionError(word)
+        if not wildcard(word) and not await names_file(word):
+            raise NoSuchPathError(word)
+    pathspecs = words[len(sources) :] + pathspecs
     if sources and cached:
         raise GitError("both --cached and trees are given")
     if not sources and not cached:
-        await require_work_tree(ctx.vfs, fl, location)
+        await require_work_tree(vfs, location)
     specs = pathspec_patterns(location, base, tuple(pathspecs)) or (prefix,)
-    fully = await config_bool(ctx.vfs, location, b"core", b"quotepath", True)
+    fully = await config_bool(vfs, location, b"core", b"quotepath", True)
     if not sources:
-        state = await read_index(ctx.vfs, location.gitdir)
+        state = await read_index(vfs, location.gitdir)
         entries: Tree = {
             path: (entry.mode, entry.sha)
             for path, entry in state.entries.items()
@@ -563,7 +566,7 @@ async def grep(
                 "exclude_standard", "no_exclude_standard"
             )[-1:] == ["no_exclude_standard"]
             found = await scan(
-                ctx.vfs,
+                vfs,
                 location,
                 tracked,
                 UNTRACKED_ALL,
@@ -593,7 +596,7 @@ async def grep(
         named: set[str] = set()
         for root in (pattern_roots(specs) or ("",)) if asked else ():
             at = location.worktree.join(root) if root else location.worktree
-            if await is_directory(ctx.vfs, at):
+            if await is_directory(vfs, at):
                 scopes.append(at)
             else:
                 named.add(at.virtual)
@@ -653,9 +656,9 @@ async def grep(
             if revision or cached:
                 data = await asyncio.to_thread(blob_data, repo, (mode, oid))
             else:
-                if await is_link(ctx.vfs, target):
+                if await is_link(vfs, target):
                     continue
-                data = await read_optional(ctx.vfs, target)
+                data = await read_optional(vfs, target)
                 if data is None:
                     continue
             full_name = fl.as_bool("full_name")

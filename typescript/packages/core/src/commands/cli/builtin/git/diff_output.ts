@@ -53,6 +53,8 @@ export interface DiffFlags {
   nameStatus: boolean
   stat: boolean
   statWidth?: number
+  statNameWidth?: number
+  statCount?: number
   ignore?: string
   numstat: boolean
   shortstat: boolean
@@ -218,8 +220,8 @@ export function parseDiffFlags(
   if (fl.asBool('cc')) merge = 'dense-combined'
   if (porcelain && fl.asBool('first_parent')) merge = 'first-parent'
   const aliases: Record<string, string> = {
-    '0': 'off',
-    '1': 'separate',
+    none: 'off',
+    '1': 'first-parent',
     on: 'separate',
     m: 'separate',
     c: 'combined',
@@ -243,10 +245,22 @@ export function parseDiffFlags(
     (modes.size === 0 && (defaultPatch || fl.asBool('cc') || (porcelain && fl.asBool('c'))))
   const [option, abbrevWanted] = fl.occurrences('abbrev', 'no_abbrev').at(-1) ?? []
   const named = typeof abbrevWanted === 'string' ? abbrevWidth(abbrevWanted, OID_HEX) : null
-  const width = fl.asStr('stat_width')
-  if (width && !INT_VALUE.test(width))
-    throw new UsageError('', 'error: stat-width expects a numerical value')
-  const statWidth = Math.max(-MAX_CONTEXT, Math.min(MAX_CONTEXT, Number(width ?? 0)))
+  // Each --stat=<width>[,<name width>[,<count>]] sets the ones it spells.
+  const sizes: [number, number, number] = [0, 0, 0]
+  for (const [name, value] of fl.occurrences('stat', 'stat_width')) {
+    if (typeof value !== 'string') continue
+    const parts = name === 'stat' ? value.split(',') : [value]
+    if (parts.length > sizes.length || parts.some((part) => part && !INT_VALUE.test(part)))
+      throw new UsageError(
+        '',
+        name === 'stat'
+          ? `error: invalid --stat value: ${value}`
+          : 'error: stat-width expects a numerical value',
+      )
+    for (const [at, part] of parts.entries())
+      sizes[at] = Math.max(-MAX_CONTEXT, Math.min(MAX_CONTEXT, Number(part)))
+  }
+  const [statWidth, statNameWidth, statCount] = sizes
   let ignore = ''
   for (const [flag, mode] of [
     ['ignore_all_space', 'all'],
@@ -261,6 +275,8 @@ export function parseDiffFlags(
   }
   return {
     statWidth: statWidth === -1 || statWidth === 0 ? STAT_WIDTH : statWidth,
+    statNameWidth,
+    statCount,
     ignore,
     diffFilter: diffFilterOf(fl.asStr('diff_filter')),
     prefixes: prefixesOf(fl, prefixSettings),
@@ -525,9 +541,9 @@ export async function renderChanges(
   for (const line of output) head += line + flags.terminator
   for (const line of numbers) head += line + flags.terminator
   if (!(flags.nameOnly || flags.nameStatus)) {
-    const table = statTable(stats, flags.statWidth)
-    const text = flags.stat ? table : flags.shortstat ? table.slice(-1) : []
-    for (const line of text) head += line + '\n'
+    const table = statTable(stats, flags.statWidth, flags.statNameWidth, flags.statCount)
+    if (flags.stat) for (const line of table) head += line + '\n'
+    if (flags.shortstat) for (const line of table.slice(-1)) head += line + '\n'
     for (const line of summaries) head += line + '\n'
   }
   const body = patches.join('')
@@ -1120,9 +1136,8 @@ export function joinOutput(
     if (body === null) return
     let text = head
     if (bodies.length > 1 && !TEMPLATE_KINDS.includes(kind)) {
-      const length = kind === 'oneline' ? width : OID_HEX
-      const id = cut(commit.oid, length),
-        parent = cut(commit.parents[index] ?? '', length)
+      const id = cut(commit.oid, width),
+        parent = cut(commit.parents[index] ?? '', width)
       text = text.replace(id, `${id} (from ${parent})`)
     }
     let gap = text && (body || isCombined(commit, flags)) ? line : ''
@@ -1162,16 +1177,17 @@ export async function commitEntry(
   mark = RIGHT_MARK,
 ): Promise<string> {
   const width = diff.rawWidth ?? repo.abbrev
-  const merged = display.pretty.kind === 'oneline' && commit.parents.length > 1
+  const merged = display.abbrevCommit && commit.parents.length > 1
   await ids.learn(
     width < OID_HEX
       ? [
           ...abbreviatedIds(commit, display.pretty, display.abbrevCommit, parents),
-          ...(merged ? [commit.oid, ...commit.parents] : []),
+          ...(merged ? commit.parents : []),
         ]
       : [],
   )
   const head = commitHeader(commit, display, width, ids.cut, decor, parents, diff.terminator, mark)
   const bodies = await commitOutput(repo, ids, commit, diff, sides)
-  return joinOutput(commit, head, bodies, display.pretty.kind, width, ids.cut, diff, emptySummary)
+  const length = display.abbrevCommit ? width : OID_HEX
+  return joinOutput(commit, head, bodies, display.pretty.kind, length, ids.cut, diff, emptySummary)
 }

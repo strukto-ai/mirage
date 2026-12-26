@@ -50,12 +50,13 @@ import {
   walked,
   type LogFlags,
   type Walk,
+  type WalkEnds,
 } from './history.ts'
 import { Abbreviator, configBool, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import type { Delta, Side } from './rows.ts'
 import { checkOperands } from './util.ts'
-import { HEAD, RIGHT_MARK, TEMPLATE_KINDS, TERMINATED_KINDS } from './constants.ts'
+import { RIGHT_MARK, TEMPLATE_KINDS, TERMINATED_KINDS } from './constants.ts'
 import { Decoration } from './types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
@@ -180,7 +181,7 @@ async function graphed(
   const user = TEMPLATE_KINDS.includes(fmt.kind)
   const terminated = TERMINATED_KINDS.includes(fmt.kind)
   const empty = user && (fmt.template ?? '') === ''
-  const length = fmt.kind === 'oneline' && !flags.abbrevCommit ? FULL_SHA : width
+  const length = flags.abbrevCommit ? width : FULL_SHA
   const ids = new Abbreviator(repo)
   const abbreviate = (oid: string) => ids.cut(oid, width)
   const shortened = (oid: string) => ids.cut(oid, length)
@@ -190,7 +191,7 @@ async function graphed(
   for (const { commit, shown } of steps) {
     graph.walk(commit)
     if (!shown) continue
-    const merged = fmt.kind === 'oneline' && commit.parents.length > 1
+    const merged = flags.abbrevCommit && commit.parents.length > 1
     await ids.learn(
       width < FULL_SHA
         ? [
@@ -220,10 +221,7 @@ async function graphed(
       }
       shownOne = true
       out += graph.leadIn()
-      const from =
-        !user && parent !== null
-          ? ` (from ${ids.cut(parent, fmt.kind === 'oneline' ? length : FULL_SHA)})`
-          : ''
+      const from = !user && parent !== null ? ` (from ${shortened(parent)})` : ''
       const labels =
         flags.decorate !== Decoration.NONE ? renderTemplate('%d', commit, abbreviate, decor) : ''
       let text: string
@@ -243,7 +241,7 @@ async function graphed(
           walk.marks.get(commit.oid) ?? RIGHT_MARK,
         )
       } else {
-        const [head = '', ...rest] = presetBlock(
+        const block = presetBlock(
           commit,
           fmt.kind,
           abbreviate,
@@ -251,8 +249,8 @@ async function graphed(
           mailmap,
           walk.parents.get(commit.oid) ?? null,
         )
-        out += `${head}${from}${labels}\n${graph.nextRow()}`
-        text = rest.map((line) => `${line}\n`).join('')
+        out += `commit ${shortened(commit.oid)}${from}${labels}\n${graph.nextRow()}`
+        text = block.map((line) => `${line}\n`).join('')
       }
       missingNewline = !text.endsWith('\n')
       out += graph.around(text)
@@ -286,28 +284,14 @@ export async function log(
   checkOperands(ctx, texts)
   const flags = parseFlags(fl, ctx.env, ctx.signal)
   const repo = await opened(ctx, fl)
-  const [revisions, pathspecs, dashed] = await walkOperands(ctx, fl, repo, texts)
+  const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts)
   const [mailmap, mapped, decorate] = await displayed(repo, fl, flags.pretty)
   const parsed = { ...flags, mailmap, useMailmap: mapped, decorate, pathspecs }
-  // The commits a log walks from and the commits it hides: the revisions and
-  // ranges given, every ref for --all, HEAD when there are neither.
-  const [starts, hidden, left] = await walkEnds(repo, revisions.length ? revisions : [HEAD], dashed)
-  const decor = await decorations(repo, parsed.decorate)
   let diffFlags = parseDiffFlags(fl, false)
   // The pickaxe searches the diff, renames paired, whether or not any of it is
   // printed, which is how `-S -m` comes to name the parent each printed entry
   // matched against.
-  const diffing =
-    parsed.pickaxe !== null ||
-    diffFlags.patch ||
-    diffFlags.stat ||
-    diffFlags.nameOnly ||
-    diffFlags.nameStatus ||
-    diffFlags.numstat ||
-    diffFlags.shortstat ||
-    diffFlags.summary ||
-    diffFlags.raw
-  if (diffing) {
+  if (parsed.pickaxe !== null || printsDiff(diffFlags)) {
     diffFlags = parseDiffFlags(
       fl,
       false,
@@ -321,9 +305,42 @@ export async function log(
     diffFlags = { ...diffFlags, diffFilter: [new Set<string>(), false] }
   }
   diffFlags = { ...diffFlags, pickaxe: parsed.pickaxe, pathspecs }
-  const walk = await walked(repo, starts, parsed, hidden, diffFlags, left)
+  return logged(repo, await walkEnds(repo, words), parsed, diffFlags)
+}
+
+/** Whether a log prints anything of a commit's diff. */
+function printsDiff(flags: DiffFlags): boolean {
+  return (
+    flags.patch ||
+    flags.stat ||
+    flags.nameOnly ||
+    flags.nameStatus ||
+    flags.numstat ||
+    flags.shortstat ||
+    flags.summary ||
+    flags.raw
+  )
+}
+
+/**
+ * Walk from where a line says and print the commits, as `log` does and as `show`
+ * does with a range.
+ *
+ * @param repo the opened repository
+ * @param ends where the walk starts and stops
+ * @param parsed the parsed invocation
+ * @param diffFlags the diff options
+ */
+export async function logged(
+  repo: Repo,
+  ends: WalkEnds,
+  parsed: LogFlags,
+  diffFlags: DiffFlags,
+): Promise<CommandFnResult> {
+  const decor = await decorations(repo, parsed.decorate)
+  const walk = await walked(repo, ends, parsed, diffFlags)
   const commits = inPrintOrder(walk, parsed)
-  if (!diffing) {
+  if (parsed.pickaxe === null && !printsDiff(diffFlags)) {
     const width = diffFlags.rawWidth ?? repo.abbrev
     const out = parsed.graph
       ? await graphed(repo, walk, parsed, decor, diffFlags, null)

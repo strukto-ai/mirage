@@ -24,7 +24,6 @@ import { checkOperands, maybeBool } from './util.ts'
 import { readOptional, writeFile } from './io.ts'
 
 import { HEAD, LOGS_DIR } from './constants.ts'
-import { isBare } from './discover.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
@@ -105,7 +104,7 @@ export async function logged(
   if ((await readOptional(vfs, log)) !== null) return true
   const value = (await configValues(vfs, location, 'core.logAllRefUpdates')).at(-1)
   if (value?.toLowerCase() === 'always') return true
-  const normal = value === undefined ? !(await isBare(vfs, location)) : (maybeBool(value) ?? false)
+  const normal = value === undefined ? location.bare !== true : (maybeBool(value) ?? false)
   return normal && (name === HEAD || LOGGED_PREFIXES.some((prefix) => name.startsWith(prefix)))
 }
 

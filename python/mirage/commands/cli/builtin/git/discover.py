@@ -179,7 +179,9 @@ async def discover(
                 if pointer
                 else NotARepositoryError(gitdir.raw_path)
             )
-        return await _location(vfs, resolved, common, start, worktree, root)
+        return await _location(
+            vfs, resolved, common, start, worktree, root, start, True
+        )
     current = start
     first = True
     while True:
@@ -193,7 +195,7 @@ async def discover(
             )
             common = await _common_dir(vfs, gitdir)
             return await _location(
-                vfs, gitdir, common, current, worktree, root
+                vfs, gitdir, common, current, worktree, root, start
             )
         if first:
             # git enters ``-C`` before it looks for anything, so a path it
@@ -215,10 +217,10 @@ async def discover(
             common = await _validated(vfs, current)
             if common is not None:
                 found = await _location(
-                    vfs, current, common, current, worktree, root
+                    vfs, current, common, current, worktree, root, start
                 )
                 in_checkout = current.virtual.endswith(f"/{GIT_DIR}")
-                if not in_checkout or await is_bare(vfs, found):
+                if not in_checkout or found.bare:
                     return found
         if current.virtual == root.virtual or current.virtual == "/":
             raise NotARepositoryError()
@@ -232,6 +234,8 @@ async def _location(
     default_worktree: PathSpec,
     worktree: PathSpec | None,
     root: PathSpec,
+    start: PathSpec,
+    typed: bool = False,
 ) -> RepoLocation:
     """Resolve the work tree once for every verb, after locating metadata.
 
@@ -241,6 +245,12 @@ async def _location(
     only a verb that needs a work tree refuses it (``require_work_tree``).
     git parses core.bare whichever tree wins, so a value it cannot read
     fails every verb, a named work tree and a linked worktree included.
+
+    A work tree the line names always is one. Otherwise a bare repository
+    has none. Nor has a line run in the git directory, unless the config
+    names a work tree, or the line names that directory: where it runs is
+    then the work tree (git 2.50.1).
+
     Divergence: the ``config.worktree`` that ``extensions.worktreeConfig``
     adds is not read, so a linked worktree never takes either key; and a
     bare repository that also names a core.worktree stays bare without
@@ -253,6 +263,8 @@ async def _location(
         default_worktree (PathSpec): discovered root, or start for explicit gitdir.
         worktree (PathSpec | None): command-line or environment override.
         root (PathSpec): mount boundary used for discovery.
+        start (PathSpec): the folder the line runs in.
+        typed (bool): whether the line names the git directory.
 
     Raises:
         BadConfigValueError: a core.bare git cannot read as a boolean.
@@ -260,11 +272,19 @@ async def _location(
     """
     located = RepoLocation(gitdir, common, default_worktree, root)
     bare = await config_bool(vfs, located, b"core", b"bare", False)
+    # A linked worktree takes neither key from its repository's config.
+    linked = gitdir.virtual != common.virtual
+    located = replace(located, bare=bare and not linked)
     if worktree is not None:
-        return replace(located, worktree=worktree)
-    spelled = None if bare else await configured_work_tree(vfs, located)
-    if spelled is None:
-        return located
+        return _standing(replace(located, worktree=worktree), start)
+    if linked or bare:
+        configured = []
+    else:
+        configured = await config_values(vfs, located, b"core", b"worktree")
+    if not configured:
+        entered = typed or not in_git_dir(start.virtual, located)
+        return _standing(located, start, entered and not located.bare)
+    spelled = decode_text(configured[-1])
     selected = PathSpec.from_str_path(spelled, cwd=gitdir)
     if not spelled.startswith("/"):
         info = await stat_of(vfs, selected)
@@ -272,42 +292,27 @@ async def _location(
             raise WorkTreeChdirError(spelled)
         if info.type is not FileType.DIRECTORY:
             raise WorkTreeChdirError(spelled, FsCondition.ENOTDIR)
-    return replace(located, worktree=selected)
+    return _standing(replace(located, worktree=selected), start)
 
 
-async def configured_work_tree(
-    vfs: Files, location: RepoLocation
-) -> str | None:
-    """The work tree a repository's own config names, as a submodule's
-    does, None without one. A linked worktree takes none from there.
-
-    Args:
-        vfs (Files): the session's files.
-        location (RepoLocation): the discovered repository.
-    """
-    if location.gitdir.virtual != location.commondir.virtual:
-        return None
-    own = replace(location, overrides=())
-    values = await config_values(vfs, own, b"core", b"worktree")
-    return decode_text(values[-1]) if values else None
-
-
-async def is_bare(vfs: Files, location: RepoLocation) -> bool:
-    """Whether core.bare leaves the repository without a work tree.
-
-    git reads core.bare, like core.worktree, only from a repository's own
-    config, whatever ``-c`` says, and a linked worktree's config is its
-    repository's, so a linked worktree is never bare. A named work tree
-    overrides it.
+def _standing(
+    location: RepoLocation, start: PathSpec, has_tree: bool = True
+) -> RepoLocation:
+    """The location with where the line stands filled in.
 
     Args:
-        vfs (Files): the session's files.
-        location (RepoLocation): the discovered repository.
+        location (RepoLocation): the repository and its work tree.
+        start (PathSpec): the folder the line runs in.
+        has_tree (bool): whether the line has a work tree.
     """
-    if location.gitdir.virtual != location.commondir.virtual:
-        return False
-    own = replace(location, overrides=())
-    return await config_bool(vfs, own, b"core", b"bare", False)
+    top = location.worktree.virtual.rstrip("/") + "/"
+    here = start.virtual.rstrip("/") + "/"
+    inside = has_tree and here.startswith(top)
+    return replace(
+        location,
+        no_work_tree=not has_tree,
+        prefix=here[len(top) :] if inside else None,
+    )
 
 
 def in_git_dir(start: str, location: RepoLocation) -> bool:

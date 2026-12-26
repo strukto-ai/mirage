@@ -17,6 +17,8 @@ import { compareCodePoints } from '../../../../utils/sort.ts'
 import { GITDIR_FILE, HEAD, WORKTREES } from './constants.ts'
 import { BadRefNameUpdateError } from './errors.ts'
 import { isDirectory, readFile, readNames, readOptional, removeFile, writeFile } from './io.ts'
+import { fnmatch } from '../../../../utils/fnmatch.ts'
+import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
 import type { HeadRef, Refspec, RepoLocation, SymbolicEnd } from './types.ts'
@@ -32,8 +34,76 @@ const HEX_ID = /^[0-9a-f]{40}$/
 export const SYMREF_PREFIX = 'ref: '
 export const BRANCH_PREFIX = 'refs/heads/'
 export const REMOTE_PREFIX = 'refs/remotes/'
+export const TAG_PREFIX = 'refs/tags/'
+// The options that name refs rather than one revision, and where the ones that
+// name a kind of ref look.
+export const ALL_REFS = '--all'
+const GLOB_OPTION = '--glob'
+export const EXCLUDE_OPTION = '--exclude'
+const REF_NAMESPACES = new Map([
+  ['--branches', BRANCH_PREFIX],
+  ['--tags', TAG_PREFIX],
+  ['--remotes', REMOTE_PREFIX],
+])
 
 const ENC = new TextEncoder()
+
+/**
+ * The pattern an option's value stands for: everything below it when it holds no
+ * glob character.
+ *
+ * @param full the value with its namespace before it
+ * @param value the value as typed
+ */
+function impliedGlob(full: string, value: string): string {
+  if (GLOB_CHARS.some((char) => value.includes(char))) return full
+  return full.endsWith('/') ? `${full}*` : `${full}/*`
+}
+
+/**
+ * Whether an `--exclude` pattern matches a ref's name.
+ *
+ * @param name the name as the listing spells it
+ * @param excludes the patterns
+ */
+export function excludedRef(name: string, excludes: readonly string[]): boolean {
+  return excludes.some((pattern) => fnmatch(name, pattern))
+}
+
+/**
+ * The refs an option that lists them selects, each as the option spells it and
+ * in full, in the order given; null for any other word.
+ *
+ * A pattern with no glob character means everything under it, and `--exclude`
+ * reads the names the listing itself reads: short under a namespace, whole
+ * under `--all` and `--glob`.
+ *
+ * @param names every ref's full name
+ * @param word the word as typed
+ * @param excludes the `--exclude` patterns before it
+ */
+export function listedRefs(
+  names: readonly string[],
+  word: string,
+  excludes: readonly string[],
+): [string, string][] | null {
+  const equals = word.indexOf('=')
+  const name = equals === -1 ? word : word.slice(0, equals)
+  const value = equals === -1 ? '' : word.slice(equals + 1)
+  const namespace = REF_NAMESPACES.get(name)
+  let prefix = ''
+  let pattern: string
+  if (word === ALL_REFS) pattern = `${REFS_DIR}/*`
+  else if (namespace !== undefined) {
+    prefix = namespace
+    pattern = equals === -1 ? `${namespace}*` : impliedGlob(namespace + value, value)
+  } else if (name === GLOB_OPTION && equals !== -1)
+    pattern = impliedGlob(value.startsWith('refs/') ? value : `refs/${value}`, value)
+  else return null
+  return names
+    .filter((ref) => fnmatch(ref, pattern) && !excludedRef(ref.slice(prefix.length), excludes))
+    .map((ref) => [ref.slice(prefix.length), ref])
+}
 
 /**
  * Resolve `.git/HEAD` to a branch name or a detached commit.
@@ -241,8 +311,6 @@ export async function otherHeads(vfs: Files, location: RepoLocation): Promise<[s
   }
   return heads
 }
-
-export const TAG_PREFIX = 'refs/tags/'
 
 // Every character git forbids anywhere in a ref name, on top of the control
 // characters: the shell metacharacters that would make a name unusable as a

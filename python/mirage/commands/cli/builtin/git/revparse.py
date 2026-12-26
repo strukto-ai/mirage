@@ -37,7 +37,9 @@ from mirage.commands.cli.builtin.git.errors import (
     PathNotAtStageError,
     PathNotInIndexError,
     PathNotInRevisionError,
+    RelativePathError,
     SelectorError,
+    UnresolvedRevisionError,
 )
 from mirage.commands.cli.builtin.git.index_file import read_index
 from mirage.commands.cli.builtin.git.io import (
@@ -86,11 +88,15 @@ TAG = "tag"
 # resolve to something, and hands back whatever that is.
 OBJECT = "object"
 STAGED = re.compile(r"[0-3]:")
+# How a path read from the folder the line runs in starts.
+FROM_HERE = ("./", "../")
 # ``A..B`` hides A and walks B; a third dot walks both and hides only
 # what they share. A leading caret hides one revision on its own.
 RANGE = ".."
 SYMMETRIC_DOT = "."
 NEGATION = "^"
+# ``A^@``, ``A^!``, ``A^-`` and ``A^-n``: a commit with its parents.
+PARENT_SHORTHAND = re.compile(r"(.+)\^(@|!|-|-0*[1-9][0-9]*)", re.DOTALL)
 # ``@`` alone is HEAD, and ``<name>@{...}`` reads a reflog entry, an earlier
 # branch, or the ref a branch tracks.
 CURRENT = "@"
@@ -250,7 +256,8 @@ def range_ends(revision: str) -> tuple[str, str, bool] | None:
 
     Read the way git reads a range: the first ``..`` splits
     the operand, a dot right after it makes the range symmetric, and an
-    empty end is HEAD, so ``..side`` is ``HEAD..side``.
+    empty end is HEAD, so ``..side`` is ``HEAD..side``. The dots of
+    ``main:../a.txt`` are in its path, so it is no range.
 
     Args:
         revision (str): the operand as the user spelled it.
@@ -260,7 +267,7 @@ def range_ends(revision: str) -> tuple[str, str, bool] | None:
         whether the range is symmetric.
     """
     at = revision.find(RANGE)
-    if at < 0:
+    if at < 0 or PATH_MARK in revision[:at]:
         return None
     right = revision[at + len(RANGE) :]
     symmetric = right.startswith(SYMMETRIC_DOT)
@@ -411,51 +418,111 @@ def merge_bases(
     return [commit for commit in bases if commit.id not in redundant]
 
 
-def split_revisions(
-    repo: BaseRepo, revisions: tuple[str, ...]
+def split_revision(
+    repo: BaseRepo, revision: str
 ) -> tuple[list[Commit], list[Commit], list[Commit]]:
-    """The commits a walk starts from and the commits whose history it hides.
+    """The commits a walk starts from and the commits whose history it
+    hides, for one operand.
 
     ``A..B`` walks B and hides A, ``A...B`` walks both and hides their
-    merge bases, and ``^A`` hides A. An end that does not resolve fails
-    naming the whole range, and a negation that does not resolve is
+    merge bases, ``^A`` hides A, and ``A^@``, ``A^!`` and ``A^-`` stand
+    for A and its parents (``parent_rows``). An end that does not resolve
+    fails naming the whole range, and a negation that does not resolve is
     git's "bad revision", as is a negated range (pinned against git
-    2.50).
+    2.50). A tree or a blob is a revision with no history.
 
     Args:
         repo (BaseRepo): repository to resolve against.
-        revisions (tuple[str, ...]): the revision operands as spelled.
+        revision (str): the revision operand as spelled.
 
     Returns:
         tuple[list[Commit], list[Commit], list[Commit]]: the commits to
-        walk from, the commits to hide, and the ``A`` of each ``A...B``.
+        walk from, the commits to hide, and the ``A`` of an ``A...B``.
     """
-    shown: list[Commit] = []
-    hidden: list[Commit] = []
-    lefts: list[Commit] = []
-    for revision in revisions:
-        if revision.startswith(NEGATION):
-            name = revision[len(NEGATION) :]
-            if not name or RANGE in name:
-                raise BadRevisionError(revision)
-            try:
-                hidden.append(resolve_commit(repo, name))
-            except AmbiguousArgumentError as exc:
-                raise BadRevisionError(revision) from exc
-            continue
-        ends = range_commits(repo, revision)
-        if ends is None:
-            shown.append(resolve_commit(repo, revision))
-            continue
+    if revision.startswith(NEGATION):
+        name = revision[len(NEGATION) :]
+        if not name or RANGE in name:
+            raise BadRevisionError(revision)
+        try:
+            shown, hidden, _ = split_revision(repo, name)
+        except UnresolvedRevisionError as exc:
+            raise BadRevisionError(revision) from exc
+        return hidden, shown, []
+    ends = range_commits(repo, revision)
+    if ends is not None:
         left, right, symmetric = ends
         if symmetric:
-            shown.extend((left, right))
-            hidden.extend(merge_bases(repo, left, right))
-            lefts.append(left)
-        else:
-            shown.append(right)
-            hidden.append(left)
-    return shown, hidden, lefts
+            return [left, right], merge_bases(repo, left, right), [left]
+        return [right], [left], []
+    rows = parent_rows(repo, revision)
+    if rows is None:
+        commit = _walked_from(repo, revision)
+        return [] if commit is None else [commit], [], []
+    found = [
+        (_commit_at(repo, ObjectID(oid.encode()), revision), hide)
+        for _, oid, hide in rows
+    ]
+    return (
+        [commit for commit, hide in found if not hide],
+        [commit for commit, hide in found if hide],
+        [],
+    )
+
+
+def _walked_from(repo: BaseRepo, revision: str) -> Commit | None:
+    """The commit a walk takes a revision for, None for a tree or a blob.
+
+    A commit-ish is tried first, so a short id a blob's also starts with
+    still names the commit.
+
+    Args:
+        repo (BaseRepo): repository to resolve against.
+        revision (str): the revision as spelled.
+    """
+    try:
+        return resolve_commit(repo, revision)
+    except AmbiguousArgumentError:
+        found = resolve_object(repo, revision)
+        while isinstance(found, Tag):
+            found = _object_by_id(repo, found.object[1], revision)
+        return found if isinstance(found, Commit) else None
+
+
+def parent_rows(
+    repo: BaseRepo, word: str
+) -> list[tuple[str, str, bool]] | None:
+    """The revisions a parent shorthand stands for, each as its name, its
+    id and whether its history is hidden; None for any other word.
+
+    ``A^@`` is every parent of A, ``A^!`` is A without its parents, and
+    ``A^-`` or ``A^-n`` is A without its first or nth parent.
+
+    Args:
+        repo (BaseRepo): the opened repository.
+        word (str): the word as typed.
+
+    Raises:
+        AmbiguousArgumentError: the commit or the parent does not exist.
+    """
+    match = PARENT_SHORTHAND.fullmatch(word)
+    if match is None:
+        return None
+    base, tail = match[1], match[2]
+    try:
+        commit = resolve_commit(repo, base)
+    except AmbiguousArgumentError as exc:
+        raise AmbiguousArgumentError(word) from exc
+    parents = [parent.decode() for parent in commit.parents]
+    numbered = [(f"{base}^{at + 1}", oid) for at, oid in enumerate(parents)]
+    if tail == "@":
+        return [(name, oid, False) for name, oid in numbered]
+    head = (base, commit.id.decode(), False)
+    if tail == "!":
+        return [head, *((name, oid, True) for name, oid in numbered)]
+    index = int(tail[1:]) if len(tail) > 1 else 1
+    if index > len(numbered):
+        raise AmbiguousArgumentError(word)
+    return [head, (*numbered[index - 1], True)]
 
 
 def object_at(repo: BaseRepo, revision: str) -> ShaFile:
@@ -574,7 +641,8 @@ def _at_path(repo: BaseRepo, rev: str, path: str, revision: str) -> ShaFile:
     Args:
         repo (BaseRepo): the opened repository.
         rev (str): the revision before the colon.
-        path (str): the path after it, repository-relative.
+        path (str): the path after it, repository-relative unless it
+            starts with a dot (``_from_top``).
         revision (str): the whole revision, for error attribution.
 
     Raises:
@@ -592,42 +660,118 @@ def _at_path(repo: BaseRepo, rev: str, path: str, revision: str) -> ShaFile:
     if isinstance(holder, Commit):
         rooted(repo, holder.tree)
         holder = _object_by_id(repo, holder.tree, revision)
-    if not isinstance(holder, Tree):
-        raise AmbiguousArgumentError(revision)
-    if path.startswith("/") or "//" in path:
-        raise PathNotInRevisionError(path, rev, _on_disk(repo, path))
-    relative = path.removesuffix("/")
-    try:
-        _mode, sha = holder.lookup_path(
-            lambda oid: decoded(repo.object_store[oid]), encode_text(relative)
-        )
-    except (KeyError, NotTreeError, ValueError) as exc:
-        raise PathNotInRevisionError(path, rev, _on_disk(repo, path)) from exc
-    # The path is the tree's own, so it stands where the tree does: a
-    # commit's at the root, a subtree named by id where it was found. A
-    # hidden place is one the history never had, in the same words.
-    place = posixpath.join(place_of(repo, holder.id), relative)
-    if (
-        isinstance(repo, Repo)
-        and guarded(repo)
-        and not visible_path(repo.location, place)
-    ):
-        raise PathNotInRevisionError(path, rev, False)
-    found = _object_by_id(repo, sha, revision)
-    if path.endswith("/") and not isinstance(found, Tree):
-        raise PathNotInRevisionError(path, rev, _on_disk(repo, path))
+    whole = _from_top(repo, path)
+    held = _held(repo, holder, whole, revision)
+    if held is None:
+        on_disk = _on_disk(repo, whole)
+        below = None if on_disk else _below_here(repo, path)
+        if below and _held(repo, holder, below, revision) is None:
+            below = None
+        raise PathNotInRevisionError(whole, rev, on_disk, below)
+    found, place = held
     return placed(repo, found, place, revision)
 
 
+def _held(
+    repo: BaseRepo, tree: ShaFile, path: str, revision: str
+) -> tuple[ShaFile, str] | None:
+    """The object a tree holds at a path and the place it stands, None
+    when it holds none the session sees.
+
+    The path is the tree's own, so it stands where the tree does: a
+    commit's at the root, a subtree named by id where it was found. A
+    hidden place is one the history never had.
+
+    Args:
+        repo (BaseRepo): the opened repository.
+        tree (ShaFile): the tree; a blob holds nothing.
+        path (str): the path in it.
+        revision (str): the whole revision, for error attribution.
+    """
+    if not isinstance(tree, Tree) or path.startswith("/") or "//" in path:
+        return None
+    relative = path.removesuffix("/")
+    try:
+        _mode, sha = tree.lookup_path(
+            lambda oid: decoded(repo.object_store[oid]), encode_text(relative)
+        )
+    except (KeyError, NotTreeError, ValueError):
+        return None
+    place = posixpath.join(place_of(repo, tree.id), relative)
+    if _is_hidden(repo, place):
+        return None
+    found = _object_by_id(repo, sha, revision)
+    if path.endswith("/") and not isinstance(found, Tree):
+        return None
+    return found, place
+
+
+def _is_hidden(repo: BaseRepo, path: str) -> bool:
+    """Whether a rule keeps a repository-relative path from the session.
+
+    Args:
+        repo (BaseRepo): the opened repository.
+        path (str): the path.
+    """
+    return (
+        isinstance(repo, Repo)
+        and guarded(repo)
+        and not visible_path(repo.location, path)
+    )
+
+
+def _from_top(repo: BaseRepo, path: str) -> str:
+    """The path of a ``<rev>:<path>`` from the top of the repository: one
+    that starts with ``./`` or ``../`` is read from the folder the line
+    runs in.
+
+    Args:
+        repo (BaseRepo): the opened repository.
+        path (str): the path as typed.
+
+    Raises:
+        RelativePathError: the line runs outside the work tree, or the
+            path climbs out of it.
+    """
+    if not path.startswith(FROM_HERE) or not isinstance(repo, Repo):
+        return path
+    prefix = repo.location.prefix
+    if prefix is None:
+        raise RelativePathError(path, None)
+    whole = posixpath.normpath(prefix + path)
+    if f"{whole}/".startswith("../"):
+        raise RelativePathError(path, repo.location.worktree.virtual)
+    if whole == ".":
+        return ""
+    return whole + "/" if path.endswith("/") else whole
+
+
+def _below_here(repo: BaseRepo, path: str) -> str | None:
+    """A path as it would be read from the folder the line runs in, None
+    at the top or for one typed that way already.
+
+    Args:
+        repo (BaseRepo): the opened repository.
+        path (str): the path as typed.
+    """
+    prefix = repo.location.prefix if isinstance(repo, Repo) else None
+    return prefix + path if prefix and not path.startswith(FROM_HERE) else None
+
+
 def _on_disk(repo: BaseRepo, path: str) -> bool:
-    """Whether a repository-relative path is there in the working tree; a
-    path through a file is not.
+    """Whether a repository-relative path is there in the working tree,
+    for the session to see; a path through a file is not.
 
     Args:
         repo (BaseRepo): the opened repository.
         path (str): the path, repository-relative.
     """
-    if not path or path.startswith("/") or not isinstance(repo, Repo):
+    if (
+        not path
+        or path.startswith("/")
+        or not isinstance(repo, Repo)
+        or _is_hidden(repo, path)
+    ):
         return False
     where = repo.location.worktree.join(path)
     try:
@@ -642,7 +786,8 @@ def _in_index(repo: BaseRepo, spec: str) -> ShaFile:
 
     The staged entry at stage 0, or at the merge stage given. A path the
     index holds at another stage, or not at all, is refused in git's
-    words (pinned against git 2.50.1).
+    words, and one typed from the folder the line runs in as a revision
+    that names nothing (git 2.50.1).
 
     Args:
         repo (BaseRepo): the opened repository.
@@ -651,40 +796,54 @@ def _in_index(repo: BaseRepo, spec: str) -> ShaFile:
     Raises:
         PathNotAtStageError: the index holds it at another stage.
         PathNotInIndexError: the index does not hold it.
+        AmbiguousArgumentError: nor the path ``:./<path>`` names.
     """
     staged = STAGED.match(spec)
     stage = int(spec[0]) if staged else 0
-    path = spec[staged.end() :] if staged else spec
-    # A hidden place is one the index never held, in the same words.
-    if not isinstance(repo, Repo) or (
-        guarded(repo) and not visible_path(repo.location, path)
-    ):
-        raise PathNotInIndexError(path, False)
+    typed = spec[staged.end() :] if staged else spec
+    if not isinstance(repo, Repo):
+        raise PathNotInIndexError(typed, False)
+    path = _from_top(repo, typed)
     state = run_async_from_sync(
         read_index(repo.dispatch, repo.location.gitdir), repo.loop
     )
-    key = encode_text(path)
-    stages = [state.entries.get(key)]
-    conflicted = state.conflicts.get(key)
-    stages.extend(
-        [conflicted.ancestor, conflicted.this, conflicted.other]
-        if conflicted is not None
-        else [None, None, None]
-    )
-    found = stages[stage]
-    if found is not None:
+
+    def held(name: str) -> dict[int, ObjectID]:
+        # The object at each stage the index holds a path at. A hidden
+        # place is one the index never held, in the same words.
+        if _is_hidden(repo, name):
+            return {}
+        key = encode_text(name)
+        entries = [state.entries.get(key)]
+        conflicted = state.conflicts.get(key)
+        if conflicted is not None:
+            entries += [conflicted.ancestor, conflicted.this, conflicted.other]
+        return {
+            at: ObjectID(entry.sha)
+            for at, entry in enumerate(entries)
+            if entry is not None
+        }
+
+    stages = held(path)
+    if stage in stages:
         return placed(
             repo,
-            _object_by_id(repo, ObjectID(found.sha), spec),
+            _object_by_id(repo, stages[stage], spec),
             path,
             PATH_MARK + spec,
         )
-    held = next(
-        (at for at, entry in enumerate(stages) if entry is not None), -1
+    if stages:
+        raise PathNotAtStageError(path, stage, min(stages))
+    below = _below_here(repo, typed)
+    lower = held(below) if below else {}
+    missing = PathNotInIndexError(
+        path,
+        _on_disk(repo, path),
+        (below, min(lower)) if below and lower else None,
     )
-    if held != -1:
-        raise PathNotAtStageError(path, stage, held)
-    raise PathNotInIndexError(path, _on_disk(repo, path))
+    if spec.startswith(FROM_HERE):
+        raise AmbiguousArgumentError(PATH_MARK + spec) from missing
+    raise missing
 
 
 def refs_named(known: Iterable[str], name: str) -> list[str]:
@@ -754,7 +913,12 @@ def _fetched_as(cfg: ConfigFile, remote: str, name: str) -> str | None:
     return None
 
 
-def _head_branch(repo: Repo) -> str | None:
+def head_branch(repo: Repo) -> str | None:
+    """The branch HEAD is on, by its short name, None when detached.
+
+    Args:
+        repo (Repo): the opened repository.
+    """
     raw = repo.refs.read_loose_ref(Ref(HEAD.encode())) or b""
     text = decode_text(raw)
     if not text.startswith(SYMREF_PREFIX):
@@ -789,7 +953,7 @@ def _logged_id(repo: Repo, stem: str, count: int, revision: str) -> str:
     Raises:
         AmbiguousArgumentError: the name has no reflog.
     """
-    branch = _head_branch(repo) if not stem else None
+    branch = head_branch(repo) if not stem else None
     shown = stem or branch or HEAD
     known = [decode_text(ref) for ref in repo.refs.allkeys()]
     full = f"{BRANCH_PREFIX}{branch}" if branch else None
@@ -839,7 +1003,7 @@ def _selected_branch(repo: Repo, stem: str) -> str:
         SelectorError: HEAD is on no branch, or no such branch exists.
     """
     if not stem or stem == HEAD:
-        branch = _head_branch(repo)
+        branch = head_branch(repo)
         if branch is None:
             raise SelectorError("HEAD does not point to a branch")
         return branch

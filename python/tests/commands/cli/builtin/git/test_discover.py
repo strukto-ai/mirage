@@ -12,13 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from dataclasses import replace
-
 import pytest
 
 from mirage.commands.cli.builtin.git.discover import (
     discover,
-    is_bare,
     require_directory,
 )
 from mirage.commands.cli.builtin.git.errors import (
@@ -317,18 +314,42 @@ async def test_a_named_git_file_leading_nowhere_names_its_target():
 
 
 @pytest.mark.asyncio
-async def test_only_the_repositorys_own_config_makes_it_bare():
-    # `git -c core.bare=true` leaves a checkout its work tree, and
-    # `core.bare=false` gives a bare repository none (git 2.50.1).
-    stat_path = _stat_over({"/repo", "/repo/.git"})
-    for own, typed in (("true", "false"), ("false", "true")):
-        config = f"[core]\n\tbare = {own}\n".encode()
-        dispatch = _reads({"/repo/.git/config": config})
-        repo = await _discover(dispatch, stat_path, "/repo")
-        repo = replace(repo, overrides=(("core.bare", typed),))
-        assert await is_bare(_files(dispatch, stat_path), repo) is (
-            own == "true"
-        )
+@pytest.mark.parametrize(
+    "bare,start,gitdir,worktree,expected",
+    [
+        (False, "/repo", None, None, (False, "")),
+        (False, "/repo/docs", None, None, (False, "docs/")),
+        (False, "/repo/.git", None, None, (True, None)),
+        (False, "/repo/docs", "/repo/.git", None, (False, "")),
+        (False, "/repo/docs", None, "/repo", (False, "docs/")),
+        (False, "/repo", None, "/repo/docs", (False, None)),
+        (False, "/repo/.git", None, "/repo", (False, ".git/")),
+        (True, "/repo", None, None, (True, None)),
+        (True, "/repo/docs", "/repo/.git", None, (True, None)),
+        (True, "/repo/docs", None, "/repo", (False, "docs/")),
+    ],
+)
+async def test_records_where_the_line_stands(
+    bare, start, gitdir, worktree, expected
+):
+    # A work tree the line names always is one, and the way down to the
+    # line starts at its top (git 2.50.1).
+    git = {"HEAD": b"ref: refs/heads/main\n"}
+    git["config"] = f"[core]\n\tbare = {str(bare).lower()}\n".encode()
+    stat_path = _stat_over(
+        {
+            "/repo",
+            "/repo/docs",
+            "/repo/.git",
+            "/repo/.git/objects",
+            "/repo/.git/refs",
+        },
+        files={"/repo/.git/HEAD"},
+    )
+    dispatch = _reads({f"/repo/.git/{name}": git[name] for name in git})
+    found = await _discover(dispatch, stat_path, start, gitdir, worktree)
+    assert (found.no_work_tree, found.prefix) == expected
+    assert found.bare is bare
 
 
 @pytest.mark.asyncio
@@ -353,7 +374,7 @@ async def test_core_bare_is_read_as_git_reads_a_boolean(config):
     dispatch = _reads({"/repo/.git/config": config})
     stat_path = _stat_over({"/repo", "/repo/.git"})
     repo = await _discover(dispatch, stat_path, "/repo")
-    assert await is_bare(_files(dispatch, stat_path), repo)
+    assert repo.bare
 
 
 @pytest.mark.asyncio
@@ -386,7 +407,7 @@ async def test_a_linked_worktree_ignores_core_bare_but_still_parses_it():
         "/repo/.git/config": b"[core]\n\tbare = true\n",
     }
     repo = await _discover(_reads(contents), stat_path, "/repo/wt")
-    assert not await is_bare(_files(_reads(contents), stat_path), repo)
+    assert not repo.bare
     contents["/repo/.git/config"] += b"\tbare = maybe\n"
     with pytest.raises(BadConfigValueError):
         await _discover(_reads(contents), stat_path, "/repo/wt")

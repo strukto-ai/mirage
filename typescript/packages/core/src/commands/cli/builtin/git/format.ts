@@ -98,8 +98,8 @@ export interface CommitDisplay {
   /** How the commit renders. */
   readonly pretty: LogFormat
   /**
-   * Print an abbreviated id, which `--oneline` implies and `--pretty=oneline`
-   * alone does not.
+   * Print an abbreviated id, which `--abbrev-commit` asks for, `--oneline`
+   * implies and `--pretty=oneline` alone does not.
    */
   readonly abbrevCommit: boolean
   /** How dates render. */
@@ -272,7 +272,6 @@ export function presetBlock(
 ): string[] {
   if (kind === 'raw')
     return [
-      `commit ${commit.oid}`,
       `tree ${commit.tree}`,
       ...commit.parents.map((p) => `parent ${p}`),
       `author ${commit.authorName} <${commit.authorEmail}> ${showDate(commit.authorTime, commit.authorTimezoneMinutes, RAW_DATE)}`,
@@ -282,7 +281,7 @@ export function presetBlock(
     ]
   const author = mappedIdentity(`${commit.authorName} <${commit.authorEmail}>`, mailmap)
   const committer = mappedIdentity(`${commit.committerName} <${commit.committerEmail}>`, mailmap)
-  const lines = [`commit ${commit.oid}`, ...mergeLine(commit, abbreviate, parents)]
+  const lines = mergeLine(commit, abbreviate, parents)
   if (kind === 'medium') {
     lines.push(
       `Author: ${author}`,
@@ -496,12 +495,12 @@ function identPlaceholder(
  * The ids `commitHeader` prints abbreviated, which a command learns before it
  * renders (`Abbreviator.learn`): the commit's on a oneline, those a template's
  * `%h`, `%t` and `%p` name, and a merge's parents on a preset's `Merge:` line.
- * A preset prints the commit's own id whole, so a plain `log` learns nothing.
+ * A preset prints the commit's own id whole otherwise, so a plain `log` learns nothing.
  * A template is read loosely: `%%h` learns an id it never prints, which costs
  * a read and nothing else.
  *
  * @param pretty how the commit renders
- * @param abbrevCommit whether a oneline prints the commit's id abbreviated
+ * @param abbrevCommit whether the header prints the commit's id abbreviated
  * @param parents the parents the header prints, the commit's own when null
  */
 export function abbreviatedIds(
@@ -511,7 +510,8 @@ export function abbreviatedIds(
   parents: readonly string[] | null = null,
 ): string[] {
   const shown = parents ?? commit.parents
-  if (pretty.kind === 'oneline') return abbrevCommit ? [commit.oid] : []
+  const own = abbrevCommit ? [commit.oid] : []
+  if (pretty.kind === 'oneline') return own
   if (TEMPLATE_KINDS.includes(pretty.kind)) {
     const template = pretty.template ?? ''
     return [
@@ -520,7 +520,7 @@ export function abbreviatedIds(
       ...(template.includes('%p') ? shown : []),
     ]
   }
-  return pretty.kind === 'raw' || shown.length <= 1 ? [] : [...shown]
+  return pretty.kind === 'raw' || shown.length <= 1 ? own : [...own, ...shown]
 }
 
 /**
@@ -556,10 +556,10 @@ export function commitHeader(
   const fmt = display.pretty
   const decorated = display.decorate !== Decoration.NONE
   const lead = display.leftRight || mark === BOUNDARY_MARK ? `${mark} ` : ''
+  const length = display.abbrevCommit ? width : FULL_SHA
   const abbreviate = (oid: string) => cut(oid, width)
+  const shown = (oid: string) => cut(oid, length)
   if (fmt.kind === 'oneline') {
-    const length = display.abbrevCommit ? width : FULL_SHA
-    const shown = (oid: string) => cut(oid, length)
     const row = decorated ? renderTemplate('%h%d %s', commit, shown, decor) : oneline(commit, shown)
     return lead + row + terminator
   }
@@ -580,7 +580,7 @@ export function commitHeader(
     }
     return text
   }
-  const [head = '', ...rest] = presetBlock(
+  const block = presetBlock(
     commit,
     fmt.kind,
     abbreviate,
@@ -589,5 +589,5 @@ export function commitHeader(
     parents,
   )
   const labels = decorated ? renderTemplate('%d', commit, abbreviate, decor) : ''
-  return `${[head.replace('commit ', `commit ${lead}`) + labels, ...rest].join('\n')}\n`
+  return `${[`commit ${lead}${shown(commit.oid)}${labels}`, ...block].join('\n')}\n`
 }

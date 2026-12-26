@@ -14,8 +14,8 @@
 
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { HEAD, TERMINATED_KINDS } from './constants.ts'
-import { dateClock, parseDateMode, showDate } from './dates.ts'
-import { Decoration, type DateMode, type GitObject, type MailmapEntry } from './types.ts'
+import { showDate } from './dates.ts'
+import type { GitObject } from './types.ts'
 import git from 'isomorphic-git'
 
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
@@ -24,13 +24,23 @@ import { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { AmbiguousArgumentError, GitError, UsageError } from './errors.ts'
-import type { CommitFacts, Decorations, LogFormat } from './format.ts'
-import { decorations, displayed, prettyFormat } from './history.ts'
+import type { Decorations } from './format.ts'
+import {
+  decorations,
+  displayed,
+  parseFlags,
+  select,
+  unwarned,
+  UNSORTED,
+  walkEnds,
+  walkOperands,
+  type LogFlags,
+} from './history.ts'
+import { logged } from './log.ts'
 import { compared } from './diff.ts'
 import {
   commitDeltas,
   commitEntry,
-  shows,
   commitResult,
   commitShown,
   changedEntries,
@@ -41,7 +51,7 @@ import {
   type DiffFlags,
 } from './diff_output.ts'
 import { exists } from './io.ts'
-import { absoluteOperand, pathspecPatterns } from './pathspec.ts'
+import { absoluteOperand, pathBase, pathspecPatterns } from './pathspec.ts'
 import { identDate } from './ref_fields.ts'
 import {
   Abbreviator,
@@ -52,8 +62,8 @@ import {
   storedItems,
   type Repo,
 } from './repo.ts'
-import { opened, pathBase } from './session.ts'
-import { resolveCommit, resolveObject, treeId } from './revparse.ts'
+import { opened } from './session.ts'
+import { parentRows, rangeEnds, resolveCommit, resolveObject, treeId } from './revparse.ts'
 import { deltas, shownSides, type Delta, type Side } from './rows.ts'
 import { decoded, located, placeNamed, shownItems } from './seen.ts'
 import {
@@ -67,56 +77,10 @@ import {
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 /**
- * The parsed shape of a `git show` invocation.
- *
- * `--no-ext-diff` is accepted but carries no field: there are no external
- * diff drivers here, so it changes nothing by construction.
- */
-interface ShowFlags {
-  readonly diff: DiffFlags
-  readonly pretty: LogFormat
-  /**
-   * Print an abbreviated id, which `--oneline` implies and `--pretty=oneline`
-   * alone does not.
-   */
-  readonly abbrevCommit: boolean
-  readonly date: DateMode
-  readonly mailmap: readonly MailmapEntry[]
-  readonly useMailmap: boolean
-  /**
-   * How the commit is labelled with its refs; parseShowFlags leaves it off,
-   * and `decorationFor` settles it once the repository's config can be read.
-   */
-  readonly decorate: Decoration
-  /** `log`'s `--left-right`, off here. */
-  readonly leftRight: boolean
-}
-
-/** Read the raw show flag kwargs into a frozen struct. */
-function parseShowFlags(
-  fl: FlagView,
-  defaultRenames = true,
-  quotePathFully = true,
-  env: Readonly<Record<string, string>> | null = null,
-): ShowFlags {
-  const pretty = prettyFormat(fl)
-  return {
-    mailmap: [],
-    useMailmap: true,
-    decorate: Decoration.NONE,
-    leftRight: false,
-    abbrevCommit: fl.asBool('oneline'),
-    date: parseDateMode(fl.asStr('date', 'default'), dateClock(env)),
-    diff: parseDiffFlags(fl, true, 'dense-combined', true, defaultRenames, quotePathFully),
-    pretty,
-  }
-}
-
-/**
  * The tagger as the format shows a person: nothing for oneline, the date under
  * medium, `TaggerDate` under fuller, and the name alone otherwise.
  */
-function taggerLines(ident: string, flags: ShowFlags): string {
+function taggerLines(ident: string, flags: LogFlags): string {
   const kind = flags.pretty.kind
   const close = ident.indexOf('>', ident.indexOf(' <'))
   const date = identDate(ident)
@@ -134,7 +98,7 @@ function taggerLines(ident: string, flags: ShowFlags): string {
  * its blank line on, which is its message as written. Pinned against git
  * 2.50.1.
  */
-async function tagBlock(repo: Repo, oid: string, flags: ShowFlags): Promise<[string, GitObject]> {
+async function tagBlock(repo: Repo, oid: string, flags: LogFlags): Promise<[string, GitObject]> {
   // The raw content is what git prints from, signature and all.
   const text = decodeText((await rawObject(repo, oid)).raw)
   const end = text.indexOf('\n\n')
@@ -149,34 +113,40 @@ async function tagBlock(repo: Repo, oid: string, flags: ShowFlags): Promise<[str
 }
 
 /**
- * Every commit a line shows the diff of, tags peeled. A tree it lists is read
- * here, so an entry git refuses refuses the line before anything prints; a
- * tag's tree the session cannot see is left to `render` to skip. Mirrors
- * Python's `_commits`.
+ * Each object a line shows, under its name, HEAD when it names none. A tree it
+ * lists is read here, so an entry git refuses refuses the line before anything
+ * prints; a tag's tree the session cannot see is left to `render` to skip.
+ * Mirrors Python's `_named_objects`.
+ *
+ * @param repo repository to read
+ * @param words the revisions as typed, none of which hides anything
  */
-async function commits(
-  repo: Repo,
-  objects: readonly [string, GitObject][],
-  flags: ShowFlags,
-): Promise<CommitFacts[]> {
-  const found: CommitFacts[] = []
+async function namedObjects(repo: Repo, words: readonly string[]): Promise<[string, GitObject][]> {
+  const objects: [string, GitObject][] = []
+  for (const word of words.length ? words : [HEAD]) {
+    const parents = await parentRows(repo, word)
+    // An `A...B` with no merge base is both its ends.
+    const names = rangeEnds(word)?.slice(0, 2) ?? parents?.map(([name]) => name) ?? [word]
+    for (const name of names as string[]) objects.push([name, await resolveObject(repo, name)])
+  }
   for (const [, obj] of objects) {
     let target = obj
-    const tagged = target.type === 'tag'
-    while (target.type === 'tag') target = (await tagBlock(repo, target.oid, flags))[1]
-    if (target.type === 'tree') {
-      if (!tagged || (await located(repo, target)) !== null)
-        decoded(await storedItems(repo, target.oid))
-    } else if (target.type !== 'blob') found.push(await commitFacts(repo, target.oid))
+    while (target.type === 'tag') {
+      const { tag } = await git.readTag({ ...repoArgs(repo), oid: target.oid })
+      target = { oid: tag.object, type: tag.type }
+    }
+    if (target.type === 'tree' && (target === obj || (await located(repo, target)) !== null))
+      decoded(await storedItems(repo, target.oid))
   }
-  return found
+  return objects
 }
 
 /** Render resolved objects with the comparisons visible to this session. */
 async function render(
   repo: Repo,
   objects: readonly [string, GitObject][],
-  parsed: ShowFlags,
+  parsed: LogFlags,
+  diff: DiffFlags,
   sides: ReadonlyMap<string, readonly Side[]>,
   decor: Decorations | null,
 ): Promise<Uint8Array> {
@@ -210,21 +180,20 @@ async function render(
       shownOne = true
       continue
     }
-    if (shownCommits.has(target.oid)) continue
+    const against = sides.get(target.oid)
+    if (against === undefined || shownCommits.has(target.oid)) continue
     shownCommits.add(target.oid)
-    const facts = await commitFacts(repo, target.oid)
-    if (parsed.diff.diffFilter && !(await shows(repo, facts, parsed.diff))) continue
     const entry = await commitEntry(
       repo,
       ids,
-      facts,
+      await commitFacts(repo, target.oid),
       parsed,
-      parsed.diff,
-      sides.get(facts.oid) ?? [],
+      diff,
+      against,
       decor,
-      parsed.diff.summary && !parsed.diff.noPatch && parsed.pretty.kind !== 'oneline',
+      diff.summary && !diff.noPatch && parsed.pretty.kind !== 'oneline',
     )
-    parts.push(encodeText(`${shownOne && !terminated ? parsed.diff.terminator : ''}${entry}`))
+    parts.push(encodeText(`${shownOne && !terminated ? diff.terminator : ''}${entry}`))
     shownOne = true
   }
   return concat(parts)
@@ -241,9 +210,10 @@ async function render(
  * (oneline, tformat); a blob takes none and counts for none. Pinned against git
  * 2.50.1.
  *
- * Operands after `--` are pathspecs, read once the revision has resolved, as
- * git reads them; they limit the diff to the paths they name, and a commit
- * that changes nothing they name prints nothing at all.
+ * The operands are read as `log` reads its own: paths limit the diff and leave
+ * out a commit that changes none of them, and a range, or anything else that
+ * hides a commit, makes the whole line a walk that prints as `log` would, trees,
+ * blobs and tags left out (git 2.50.1).
  */
 export async function show(
   _client: ConfigClient,
@@ -253,31 +223,27 @@ export async function show(
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags)
   checkOperands(ctx, texts)
-  const [revisions, paths] = splitMarked(texts, ctx.argv ?? [])
+  const flags = parseFlags(fl, ctx.env, ctx.signal)
   const repo = await opened(ctx, fl)
-  const base = parseShowFlags(
+  const base = parseDiffFlags(
     fl,
+    true,
+    'dense-combined',
+    true,
     await renamesEnabled(repo),
     await configBool(repo, 'core.quotepath', true),
-    ctx.env,
   )
-  const [mailmap, mapped, decorate] = await displayed(repo, fl, base.pretty)
-  const names = revisions.length > 0 ? revisions : [HEAD]
-  const objects: [string, GitObject][] = []
-  for (const name of names) objects.push([name, await resolveObject(repo, name)])
-  const folder = await pathBase(repo.vfs, fl, repo.location)
-  const pathspecs = pathspecPatterns(repo.location, folder, paths)
-  const parsed = {
-    ...base,
-    mailmap,
-    useMailmap: mapped,
-    decorate,
-    diff: { ...base.diff, pathspecs },
-  }
+  const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts)
+  const [mailmap, mapped, decorate] = await displayed(repo, fl, flags.pretty)
+  const parsed = { ...flags, mailmap, useMailmap: mapped, decorate, pathspecs }
+  const diff = { ...base, pathspecs }
+  const ends = await walkEnds(repo, words, UNSORTED)
+  if (ends.noWalk === null) return logged(repo, ends, parsed, diff)
+  const objects = await unwarned(repo, () => namedObjects(repo, words))
   const decor = await decorations(repo, parsed.decorate)
-  const [rows, spans] = await commitDeltas(repo, await commits(repo, objects, parsed), parsed.diff)
+  const [rows, spans] = await commitDeltas(repo, await select(repo, ends, parsed, diff), diff)
   const draw = (shown: Delta[]): Promise<ByteSource> =>
-    render(repo, objects, parsed, commitShown(shown, spans), decor)
+    render(repo, objects, parsed, diff, commitShown(shown, spans), decor)
   return [null, new IOResult({ rows: { items: rows, render: draw } })]
 }
 
@@ -342,7 +308,7 @@ export async function diffTree(
     await configBool(repo, 'core.quotepath', true),
   )
   const [second, spare] = await secondTree(fl, repo, revisions.slice(1))
-  const folder = await pathBase(repo.vfs, fl, repo.location)
+  const folder = pathBase(repo.location)
   const pathspecs = pathspecPatterns(repo.location, folder, [...spare, ...paths])
   const recursive = fl.asBool('r') || parsed.patch
   if (second !== null) {

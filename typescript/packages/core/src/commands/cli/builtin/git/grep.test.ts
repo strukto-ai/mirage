@@ -18,6 +18,7 @@ import { Limit, MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { GIT } from './index.ts'
+import { TOPIC, tells } from '../../../../../tests/fixtures/git_lines.ts'
 
 const STOPPED = 'fatal: stopped after 2 files (walk_limit); narrow the pathspec\n'
 
@@ -74,5 +75,24 @@ describe('git grep over a work tree on another mount', () => {
     } finally {
       await ws.close()
     }
+  })
+})
+
+it('checks the words that follow the pattern', async () => {
+  const refused = (message: string): [number, string, string] => [128, '', `fatal: ${message}\n`]
+  await tells(TOPIC, {
+    'grep 2 main -- d': 'main:d/h:2',
+    'grep 2 main d': 'main:d/h:2',
+    'grep 2 topic': refused(
+      "ambiguous argument 'topic': both revision and filename\n" +
+        "Use '--' to separate paths from revisions, like this:\n" +
+        "'git <command> [<revision>...] -- [<file>...]'",
+    ),
+    'grep 2 main d nosuch': refused(
+      'nosuch: no such path in the working tree.\n' +
+        "Use 'git <command> -- <path>...' to specify paths that do not exist locally.",
+    ),
+    'grep 2 main d -c': refused("option '-c' must come before non-option arguments"),
+    'grep 2 main:nosuch -- d': refused('unable to resolve revision: main:nosuch'),
   })
 })

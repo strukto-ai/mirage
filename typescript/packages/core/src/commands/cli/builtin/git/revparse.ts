@@ -22,13 +22,16 @@ import {
   PathNotAtStageError,
   PathNotInIndexError,
   PathNotInRevisionError,
+  RelativePathError,
   SelectorError,
+  UnresolvedRevisionError,
 } from './errors.ts'
 import { readIndex } from './index_file.ts'
 import { exists, isDirectory, readOptional } from './io.ts'
 import { visiblePath } from './pathspec.ts'
 
 import { isEnotdir } from '../../../../errors/fs.ts'
+import { posixNormpath } from '../../../../utils/path.ts'
 import type { CommitFacts } from './format.ts'
 import { MINIMUM_ABBREV } from './ref_fields.ts'
 import { BRANCH_PREFIX, loadRefs, mapped, parseRefspec, SYMREF_PREFIX, TAG_PREFIX } from './refs.ts'
@@ -61,11 +64,15 @@ export const TAG = 'tag'
 // something, and hands back whatever that is.
 export const OBJECT = 'object'
 const STAGED = /^[0-3]:/
+// How a path read from the folder the line runs in starts.
+const FROM_HERE = /^\.\.?\//
 // `A..B` hides A and walks B; a third dot walks both and hides only what they
 // share. A leading caret hides one revision on its own.
 export const RANGE = '..'
 const SYMMETRIC_DOT = '.'
 export const NEGATION = '^'
+// `A^@`, `A^!`, `A^-` and `A^-n`: a commit with its parents.
+const PARENT_SHORTHAND = /^(.+)\^(@|!|-|-0*[1-9][0-9]*)$/s
 // `@` alone is HEAD, and `<name>@{...}` reads a reflog entry, an earlier branch,
 // or the ref a branch tracks.
 const CURRENT = '@'
@@ -321,7 +328,12 @@ async function fetchedAs(repo: Repo, remote: string, name: string): Promise<stri
   return null
 }
 
-function headBranch(table: ReadonlyMap<string, string>): string | null {
+/**
+ * The branch HEAD is on, by its short name, null when detached.
+ *
+ * @param table every ref, as loadRefs reads them
+ */
+export function headBranch(table: ReadonlyMap<string, string>): string | null {
   const raw = table.get(HEAD) ?? ''
   if (!raw.startsWith(SYMREF_PREFIX)) return null
   const target = raw.slice(SYMREF_PREFIX.length).trim()
@@ -635,12 +647,81 @@ async function peeled(
   return { oid, type }
 }
 
+/** Whether a rule keeps a repository-relative path from the session. */
+function isHidden(repo: Repo, path: string): boolean {
+  return guarded(repo) && !visiblePath(repo.location, path)
+}
+
+/**
+ * The path of a `<rev>:<path>` from the top of the repository: one that starts
+ * with `./` or `../` is read from the folder the line runs in.
+ *
+ * @throws RelativePathError the line runs outside the work tree, or the path
+ *   climbs out of it
+ */
+function fromTop(repo: Repo, path: string): string {
+  if (!FROM_HERE.test(path)) return path
+  const prefix = repo.location.prefix ?? null
+  if (prefix === null) throw new RelativePathError(path, null)
+  const whole = posixNormpath(prefix + path)
+  if (`${whole}/`.startsWith('../'))
+    throw new RelativePathError(path, repo.location.worktree.virtual)
+  if (whole === '.') return ''
+  return path.endsWith('/') ? `${whole}/` : whole
+}
+
+/**
+ * A path as it would be read from the folder the line runs in, null at the top
+ * or for one typed that way already.
+ */
+function belowHere(repo: Repo, path: string): string | null {
+  const prefix = repo.location.prefix ?? ''
+  return prefix === '' || FROM_HERE.test(path) ? null : prefix + path
+}
+
+/**
+ * The object a tree holds at a path and the place it stands, null when it holds
+ * none the session sees.
+ *
+ * The path is the tree's own, so it stands where the tree does: a commit's at
+ * the root, a subtree named by id where it was found. A hidden place is one the
+ * history never had.
+ */
+async function held(
+  repo: Repo,
+  tree: GitObject,
+  path: string,
+): Promise<[GitObject, string] | null> {
+  if (tree.type !== TREE || path.startsWith('/') || path.includes('//')) return null
+  const relative = path.endsWith('/') ? path.slice(0, -1) : path
+  let found = tree
+  // Every tree the path passes through has its entries read, as git reads
+  // them. The type is the stored object's, since an entry's mode can claim
+  // anything and only a blob answers to a read rule.
+  for (const part of relative === '' ? [] : relative.split('/')) {
+    const items = found.type === TREE ? decoded(await storedItems(repo, found.oid)) : []
+    const entry = items.find((item) => item.path === part)
+    if (entry === undefined) return null
+    try {
+      found = { oid: entry.oid, type: (await rawObject(repo, entry.oid)).type }
+    } catch (err) {
+      if (err instanceof Errors.NotFoundError) return null
+      throw err
+    }
+  }
+  const base = await placeOf(repo, tree.oid)
+  const place = base ? `${base}/${relative}` : relative
+  if (isHidden(repo, place) || (path.endsWith('/') && found.type !== TREE)) return null
+  return [found, place]
+}
+
 /**
  * The object a `<rev>:<path>` names inside a tree.
  *
  * @param repo the opened repository
  * @param rev the revision before the colon, HEAD when empty
- * @param path the path after it, repository-relative
+ * @param path the path after it, repository-relative unless it starts with a dot
+ *   (`fromTop`)
  * @param revision the whole revision, for error attribution
  */
 async function atPath(repo: Repo, rev: string, path: string, revision: string): Promise<GitObject> {
@@ -660,43 +741,23 @@ async function atPath(repo: Repo, rev: string, path: string, revision: string): 
     rooted(repo, tree)
     holder = { oid: tree, type: TREE }
   }
-  let found = holder
-  const relative = path.endsWith('/') ? path.slice(0, -1) : path
-  try {
-    if (holder.type !== TREE || path.startsWith('/') || path.includes('//'))
-      throw new Errors.NotFoundError(path)
-    // Every tree the path passes through has its entries read, as git reads
-    // them. The type is the stored object's, since an entry's mode can claim
-    // anything and only a blob answers to a read rule.
-    for (const part of relative === '' ? [] : relative.split('/')) {
-      const items = found.type === TREE ? decoded(await storedItems(repo, found.oid)) : []
-      const entry = items.find((item) => item.path === part)
-      if (entry === undefined) throw new Errors.NotFoundError(path)
-      found = { oid: entry.oid, type: (await rawObject(repo, entry.oid)).type }
-    }
-  } catch (err) {
-    if (err instanceof Errors.NotFoundError)
-      throw new PathNotInRevisionError(path, rev, await onDisk(repo, path))
-    throw err
+  const whole = fromTop(repo, path)
+  const found = await held(repo, holder, whole)
+  if (found === null) {
+    const there = await onDisk(repo, whole)
+    let below = there ? null : belowHere(repo, path)
+    if (below !== null && (await held(repo, holder, below)) === null) below = null
+    throw new PathNotInRevisionError(whole, rev, there, below)
   }
-  // The path is the tree's own, so it stands where the tree does: a commit's
-  // at the root, a subtree named by id where it was found. A hidden place is
-  // one the history never had, in the same words.
-  const base = await placeOf(repo, holder.oid)
-  const place = base ? `${base}/${relative}` : relative
-  if (guarded(repo) && !visiblePath(repo.location, place))
-    throw new PathNotInRevisionError(path, rev, false)
-  if (path.endsWith('/') && found.type !== TREE)
-    throw new PathNotInRevisionError(path, rev, await onDisk(repo, path))
-  return placed(repo, found, place, revision)
+  return placed(repo, found[0], found[1], revision)
 }
 
 /**
- * Whether a repository-relative path is there in the working tree; a path
- * through a file is not.
+ * Whether a repository-relative path is there in the working tree, for the
+ * session to see; a path through a file is not.
  */
 async function onDisk(repo: Repo, path: string): Promise<boolean> {
-  if (path === '' || path.startsWith('/')) return false
+  if (path === '' || path.startsWith('/') || isHidden(repo, path)) return false
   try {
     const probe = path.endsWith('/') ? isDirectory : exists
     return await probe(repo.vfs, repo.location.worktree.join(path))
@@ -709,8 +770,8 @@ async function onDisk(repo: Repo, path: string): Promise<boolean> {
 /**
  * The object `:<path>` or `:<n>:<path>` names in the index: the staged entry
  * at stage 0, or at the merge stage given. A path the index holds at another
- * stage, or not at all, is refused in git's words (pinned against git
- * 2.50.1).
+ * stage, or not at all, is refused in git's words, and one typed from the folder
+ * the line runs in as a revision that names nothing (git 2.50.1).
  *
  * @param repo the opened repository
  * @param spec what follows the leading colon
@@ -718,25 +779,38 @@ async function onDisk(repo: Repo, path: string): Promise<boolean> {
 async function inIndex(repo: Repo, spec: string): Promise<GitObject> {
   const staged = STAGED.exec(spec)
   const stage = staged === null ? 0 : Number(spec.charAt(0))
-  const path = staged === null ? spec : spec.slice(staged[0].length)
-  // A hidden place is one the index never held, in the same words.
-  if (guarded(repo) && !visiblePath(repo.location, path)) throw new PathNotInIndexError(path, false)
+  const typed = staged === null ? spec : spec.slice(staged[0].length)
+  const path = fromTop(repo, typed)
   const state = await readIndex(repo, repo.vfs)
-  const conflicted = state.conflicts.get(path)
-  const stages = [
-    state.entries.get(path),
-    conflicted?.ancestor,
-    conflicted?.this,
-    conflicted?.other,
-  ]
-  const found = stages[stage]
-  if (found !== undefined && found !== null) {
-    const type = found.mode.toString(8) === GITLINK_MODE ? COMMIT : 'blob'
-    return placed(repo, { oid: found.oid, type }, path, PATH_MARK + spec)
+  // The entry at each stage the index holds a path at. A hidden place is one the
+  // index never held, in the same words.
+  const stagesOf = (name: string): [number, { oid: string; mode: number }][] => {
+    if (isHidden(repo, name)) return []
+    const conflicted = state.conflicts.get(name)
+    const entries = [
+      state.entries.get(name),
+      conflicted?.ancestor,
+      conflicted?.this,
+      conflicted?.other,
+    ]
+    return entries.flatMap((entry, at) => (entry ? [[at, entry]] : []))
   }
-  const held = stages.findIndex((entry) => entry !== undefined && entry !== null)
-  if (held !== -1) throw new PathNotAtStageError(path, stage, held)
-  throw new PathNotInIndexError(path, await onDisk(repo, path))
+  const stages = stagesOf(path)
+  const found = stages.find(([at]) => at === stage)
+  if (found !== undefined) {
+    const type = found[1].mode.toString(8) === GITLINK_MODE ? COMMIT : 'blob'
+    return placed(repo, { oid: found[1].oid, type }, path, PATH_MARK + spec)
+  }
+  const other = stages[0]
+  if (other !== undefined) throw new PathNotAtStageError(path, stage, other[0])
+  if (FROM_HERE.test(spec)) throw new AmbiguousArgumentError(PATH_MARK + spec)
+  const below = belowHere(repo, typed)
+  const lower = below === null ? undefined : stagesOf(below)[0]
+  throw new PathNotInIndexError(
+    path,
+    await onDisk(repo, path),
+    below === null || lower === undefined ? null : [below, lower[0]],
+  )
 }
 
 /**
@@ -777,11 +851,12 @@ export async function tagObject(repo: Repo, stem: string): Promise<GitObject | n
  *
  * Read the way git reads a range: the first `..` splits the operand,
  * a dot right after it makes the range symmetric, and an empty end is HEAD, so
- * `..side` is `HEAD..side`.
+ * `..side` is `HEAD..side`. The dots of `main:../a.txt` are in its path, so it is
+ * no range.
  */
 export function rangeEnds(revision: string): [string, string, boolean] | null {
   const at = revision.indexOf(RANGE)
-  if (at < 0) return null
+  if (at < 0 || revision.slice(0, at).includes(PATH_MARK)) return null
   let right = revision.slice(at + RANGE.length)
   const symmetric = right.startsWith(SYMMETRIC_DOT)
   if (symmetric) right = right.slice(SYMMETRIC_DOT.length)
@@ -929,55 +1004,102 @@ export async function mergeBases(
 }
 
 /**
- * The commits a walk starts from and the commits whose history it hides.
+ * The commit a walk takes a revision for, null for a tree or a blob. A
+ * commit-ish is tried first, so a short id a blob's also starts with still names
+ * the commit.
+ */
+async function walkedFrom(repo: Repo, revision: string): Promise<CommitFacts | null> {
+  try {
+    return await commitFacts(repo, await resolveCommit(repo, revision))
+  } catch (err) {
+    if (!(err instanceof AmbiguousArgumentError)) throw err
+  }
+  let found = await resolveObject(repo, revision)
+  while (found.type === TAG) {
+    const { tag } = await git.readTag({ ...repoArgs(repo), oid: found.oid })
+    found = await objectById(repo, tag.object, revision)
+  }
+  return found.type === COMMIT ? commitFacts(repo, found.oid) : null
+}
+
+/**
+ * The revisions a parent shorthand stands for, each as its name, its id and
+ * whether its history is hidden; null for any other word.
+ *
+ * `A^@` is every parent of A, `A^!` is A without its parents, and `A^-` or
+ * `A^-n` is A without its first or nth parent.
+ *
+ * @throws AmbiguousArgumentError the commit or the parent does not exist
+ */
+export async function parentRows(
+  repo: Repo,
+  word: string,
+): Promise<[string, string, boolean][] | null> {
+  const match = PARENT_SHORTHAND.exec(word)
+  if (match === null) return null
+  const [, base = '', tail = ''] = match
+  let oid: string
+  try {
+    oid = await resolveCommit(repo, base)
+  } catch (err) {
+    if (err instanceof AmbiguousArgumentError) throw new AmbiguousArgumentError(word)
+    throw err
+  }
+  const parents = (await commitFacts(repo, oid)).parents
+  const numbered = (hidden: boolean): [string, string, boolean][] =>
+    parents.map((parent, at) => [`${base}^${String(at + 1)}`, parent, hidden])
+  if (tail === '@') return numbered(false)
+  if (tail === '!') return [[base, oid, false], ...numbered(true)]
+  const parent = numbered(true)[(tail.length > 1 ? Number(tail.slice(1)) : 1) - 1]
+  if (parent === undefined) throw new AmbiguousArgumentError(word)
+  return [[base, oid, false], parent]
+}
+
+/**
+ * The commits a walk starts from and the commits whose history it hides, for one
+ * operand.
  *
  * `A..B` walks B and hides A, `A...B` walks both and hides their merge bases,
- * and `^A` hides A. An end that does not resolve fails naming the whole range,
- * and a negation that does not resolve is git's "bad revision", as is a negated
- * range (pinned against git 2.50).
+ * `^A` hides A, and `A^@`, `A^!` and `A^-` stand for A and its parents
+ * (`parentRows`). An end that does not resolve fails naming the whole range, and
+ * a negation that does not resolve is git's "bad revision", as is a negated range
+ * (pinned against git 2.50). A tree or a blob is a revision with no history.
  *
  * @param repo repository to resolve against
- * @param revisions the revision operands as spelled
- * @returns the commits to walk from, the commits to hide, and the `A` of each
+ * @param revision the revision operand as spelled
+ * @returns the commits to walk from, the commits to hide, and the `A` of an
  *   `A...B`
  */
-export async function splitRevisions(
+export async function splitRevision(
   repo: Repo,
-  revisions: readonly string[],
+  revision: string,
 ): Promise<[CommitFacts[], CommitFacts[], CommitFacts[]]> {
-  const shown: CommitFacts[] = []
-  const hidden: CommitFacts[] = []
-  const lefts: CommitFacts[] = []
-  for (const revision of revisions) {
-    if (revision.startsWith(NEGATION)) {
-      const name = revision.slice(NEGATION.length)
-      if (!name || name.includes(RANGE)) throw new BadRevisionError(revision)
-      let oid: string
-      try {
-        oid = await resolveCommit(repo, name)
-      } catch (err) {
-        if (err instanceof AmbiguousArgumentError) throw new BadRevisionError(revision)
-        throw err
-      }
-      hidden.push(await commitFacts(repo, oid))
-      continue
-    }
-    const ends = await rangeCommits(repo, revision)
-    if (ends === null) {
-      shown.push(await commitFacts(repo, await resolveCommit(repo, revision)))
-      continue
-    }
-    const [left, right, symmetric] = ends
-    if (symmetric) {
-      shown.push(left, right)
-      for (const item of await mergeBases(repo, left, right)) hidden.push(item)
-      lefts.push(left)
-    } else {
-      shown.push(right)
-      hidden.push(left)
+  if (revision.startsWith(NEGATION)) {
+    const name = revision.slice(NEGATION.length)
+    if (!name || name.includes(RANGE)) throw new BadRevisionError(revision)
+    try {
+      const [shown, hidden] = await splitRevision(repo, name)
+      return [hidden, shown, []]
+    } catch (err) {
+      if (err instanceof UnresolvedRevisionError) throw new BadRevisionError(revision)
+      throw err
     }
   }
-  return [shown, hidden, lefts]
+  const ends = await rangeCommits(repo, revision)
+  if (ends !== null) {
+    const [left, right, symmetric] = ends
+    if (symmetric) return [[left, right], await mergeBases(repo, left, right), [left]]
+    return [[right], [left], []]
+  }
+  const rows = await parentRows(repo, revision)
+  if (rows === null) {
+    const commit = await walkedFrom(repo, revision)
+    return [commit === null ? [] : [commit], [], []]
+  }
+  const shown: CommitFacts[] = []
+  const hidden: CommitFacts[] = []
+  for (const [, oid, hide] of rows) (hide ? hidden : shown).push(await commitFacts(repo, oid))
+  return [shown, hidden, []]
 }
 
 /**

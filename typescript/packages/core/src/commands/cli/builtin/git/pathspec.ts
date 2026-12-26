@@ -16,6 +16,7 @@ import { compareCodePoints } from '../../../../utils/sort.ts'
 import { posixNormpath } from '../../../../utils/path.ts'
 import { byteView } from '../../../../shell/bytes.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
+import { WILDCARD } from './constants.ts'
 import { EmptyPathspecError, OutsideRepositoryError, UnsupportedPathspecError } from './errors.ts'
 import type { RepoLocation } from './types.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
@@ -57,6 +58,21 @@ export function topPath(operand: string): string | null {
   const rest = operand.slice(TOP.length).replace(/^\/+/, '')
   if (EXCLUDE.some((mark) => rest.startsWith(mark))) return null
   return rest.startsWith(MAGIC) ? rest.slice(MAGIC.length) : rest
+}
+
+/** Whether an operand is a pattern, which git takes as a path without looking for it. */
+export function wildcard(text: string): boolean {
+  return WILDCARD.test(text)
+}
+
+/**
+ * The folder a path on the line is read from: the one it runs in, or the top of
+ * the repository outside the work tree (git 2.50.1).
+ *
+ * @param location the discovered repository
+ */
+export function pathBase(location: RepoLocation): string {
+  return location.worktree.join(location.prefix ?? '').virtual
 }
 
 /**

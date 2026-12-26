@@ -129,7 +129,15 @@ class InvalidGitFileError(GitError):
         super().__init__(f"invalid gitfile format: {path}")
 
 
-class AmbiguousArgumentError(GitError):
+class UnresolvedRevisionError(GitError):
+    """Base for a revision that names nothing.
+
+    git says why, except with ``--`` on the line, where every one of them
+    is a bad revision (git 2.50.1).
+    """
+
+
+class AmbiguousArgumentError(UnresolvedRevisionError):
     """A revision that resolves to nothing.
 
     git answers every unresolvable revision with one wording, whether
@@ -142,12 +150,25 @@ class AmbiguousArgumentError(GitError):
     """
 
     def __init__(self, revision: str) -> None:
-        self.revision = revision
         super().__init__(
             f"ambiguous argument '{revision}': unknown revision or path "
             f"not in the working tree.\n"
             f"Use '--' to separate paths from revisions, like this:\n"
             f"'git <command> [<revision>...] -- [<file>...]'"
+        )
+
+
+class UnbornBranchError(GitError):
+    """A walk with nothing to start from: the line names no revision, and
+    the branch has no commit (git 2.50.1).
+
+    Args:
+        branch (str): the branch HEAD is on.
+    """
+
+    def __init__(self, branch: str) -> None:
+        super().__init__(
+            f"your current branch '{branch}' does not have any commits yet"
         )
 
 
@@ -181,6 +202,20 @@ class RevisionAndFilenameError(GitError):
             f"ambiguous argument '{operand}': both revision and filename\n"
             f"Use '--' to separate paths from revisions, like this:\n"
             f"'git <command> [<revision>...] -- [<file>...]'"
+        )
+
+
+class LateOptionError(GitError):
+    """An option after a line's first path, where git takes only paths
+    (git 2.50.1).
+
+    Args:
+        option (str): the option as typed.
+    """
+
+    def __init__(self, option: str) -> None:
+        super().__init__(
+            f"option '{option}' must come before non-option arguments"
         )
 
 
@@ -1789,6 +1824,22 @@ class IncompatibleOptionsError(GitError):
         )
 
 
+class NoWalkOrderError(GitError):
+    """``--no-walk=<order>`` with an order there is none of (git 2.50.1).
+
+    Args:
+        order (str): the order as typed.
+    """
+
+    prefix = None
+
+    def __init__(self, order: str) -> None:
+        super().__init__(
+            "error: invalid argument to --no-walk\n"
+            f"fatal: unrecognized argument: --no-walk={order}"
+        )
+
+
 class IncompatibleLogOptionsError(GitError):
     """Two revision-walk options git refuses to take together.
 
@@ -1874,7 +1925,7 @@ class BranchPointError(GitError):
         )
 
 
-class InvalidRevisionNameError(GitError):
+class InvalidRevisionNameError(UnresolvedRevisionError):
     """``<rev>:<path>`` whose revision names nothing (pinned against git
     2.50.1).
 
@@ -1886,46 +1937,87 @@ class InvalidRevisionNameError(GitError):
         super().__init__(f"invalid object name '{rev}'.")
 
 
-class PathNotInRevisionError(GitError):
+class RelativePathError(GitError):
+    """``<rev>:./<path>`` where the line has no folder to read it from
+    (git 2.50.1).
+
+    Args:
+        path (str): the path as typed.
+        root (str | None): the top of the work tree the path climbs out
+            of, None when the line runs outside the work tree.
+    """
+
+    def __init__(self, path: str, root: str | None) -> None:
+        super().__init__(
+            "relative path syntax can't be used outside working tree"
+            if root is None
+            else f"'{path}' is outside repository at '{root}'"
+        )
+
+
+class PathNotInRevisionError(UnresolvedRevisionError):
     """``<rev>:<path>`` whose tree has no such path.
 
-    Said differently when the working tree has one (pinned against git
-    2.50.1).
+    Said differently when the working tree has one, or when the tree has
+    it below the folder the line runs in (git 2.50.1). ``plain`` is the
+    sentence without that last hint, which ``cat-file`` leaves out.
 
     Args:
         path (str): the path as typed.
         rev (str): the revision as typed.
         on_disk (bool): whether the working tree holds the path.
+        below (str | None): where the tree has it below that folder.
     """
 
-    def __init__(self, path: str, rev: str, on_disk: bool) -> None:
-        super().__init__(
+    def __init__(
+        self, path: str, rev: str, on_disk: bool, below: str | None = None
+    ) -> None:
+        self.plain = (
             f"path '{path}' exists on disk, but not in '{rev}'"
             if on_disk
             else f"path '{path}' does not exist in '{rev}'"
         )
+        super().__init__(
+            self.plain
+            if below is None
+            else f"path '{below}' exists, but not '{path}'\n"
+            f"hint: Did you mean '{rev}:{below}' aka '{rev}:./{path}'?"
+        )
 
 
-class PathNotInIndexError(GitError):
+class PathNotInIndexError(UnresolvedRevisionError):
     """``:<path>`` the index does not hold.
 
-    Said differently when the working tree does.
+    Said differently when the working tree does, or when the index has it
+    below the folder the line runs in. ``plain`` is the sentence without
+    that last hint, which ``cat-file`` leaves out.
 
     Args:
-        path (str): the path as typed.
+        path (str): the path, repository-relative.
         on_disk (bool): whether the working tree holds the path.
+        below (tuple[str, int] | None): where the index has it below that
+            folder, and at which stage.
     """
 
-    def __init__(self, path: str, on_disk: bool) -> None:
-        super().__init__(
+    def __init__(
+        self, path: str, on_disk: bool, below: tuple[str, int] | None = None
+    ) -> None:
+        self.plain = (
             f"path '{path}' exists on disk, but not in the index"
             if on_disk
             else f"path '{path}' does not exist "
             "(neither on disk nor in the index)"
         )
+        super().__init__(
+            self.plain
+            if below is None
+            else f"path '{below[0]}' is in the index, but not '{path}'\n"
+            f"hint: Did you mean ':{below[1]}:{below[0]}' aka "
+            f"':{below[1]}:./{path}'?"
+        )
 
 
-class PathNotAtStageError(GitError):
+class PathNotAtStageError(UnresolvedRevisionError):
     """``:<n>:<path>`` the index holds at another stage, with git's hint
     at that one.
 

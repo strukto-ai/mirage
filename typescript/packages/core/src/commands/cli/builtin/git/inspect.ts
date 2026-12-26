@@ -1,6 +1,13 @@
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { PathSpec } from '../../../../types.ts'
-import { loadRefs, resolveSymbolic, validBranchName, validRefName } from './refs.ts'
+import {
+  EXCLUDE_OPTION,
+  listedRefs,
+  loadRefs,
+  resolveSymbolic,
+  validBranchName,
+  validRefName,
+} from './refs.ts'
 import { shortenRef } from './ref_fields.ts'
 import {
   abbreviatedIds,
@@ -30,6 +37,7 @@ import {
   GitError,
   NoSuchPathError,
   NotAWorkTreeError,
+  RelativePathError,
   SelectorError,
   SingleRevisionError,
   UnknownSubcommandError,
@@ -41,6 +49,7 @@ import {
   type LogFlags,
   type Walk,
   inPrintOrder,
+  namesRevisions,
   parseFlags,
   walkEnds,
   walkOperands,
@@ -49,16 +58,16 @@ import {
 import { resolveRef, uniqueAbbreviations } from './ref_list.ts'
 import type { CommitFacts } from './format.ts'
 import { Abbreviator, commitFacts, configBool, objectType, repoArgs, type Repo } from './repo.ts'
-import { hasWorkTree, opened } from './session.ts'
+import { opened } from './session.ts'
 import { configLines, type ConfigLine } from './fs.ts'
 import { exists, readFile, readOptional } from './io.ts'
 import { loadMailmap } from './mailmap.ts'
 import { absoluteOperand } from './pathspec.ts'
-import { fnmatch } from '../../../../utils/fnmatch.ts'
 import {
   expandSelector,
   mergeBases,
   NEGATION,
+  parentRows,
   RANGE,
   rangeEnds,
   SELECTOR_OPEN,
@@ -85,22 +94,12 @@ import { BOUNDARY_MARK, HEAD, RIGHT_MARK, SHALLOW_FILE } from './constants.ts'
 import { inGitDir } from './discover.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
-import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
 
 const ENC = new TextEncoder()
 const SHOW_TOPLEVEL = '--show-toplevel'
-const ALL_REFS = '--all'
-const GLOB_OPTION = '--glob'
-const EXCLUDE_OPTION = '--exclude'
-const REF_NAMESPACES = new Map([
-  ['--branches', 'refs/heads/'],
-  ['--tags', 'refs/tags/'],
-  ['--remotes', 'refs/remotes/'],
-])
 const PATH_ABSOLUTE = 'absolute'
 const PATH_RELATIVE = 'relative'
 const OBJECT_FORMAT_MODES = ['storage', 'input', 'output']
-const PARENT_SUFFIX = '^'
 const SYMBOLIC_AS_TYPED = 'as-typed'
 const SYMBOLIC_FULL = 'full'
 const SYMBOLIC_ABBREVIATED = 'abbreviated'
@@ -564,10 +563,10 @@ export async function revList(
     throw new UsageError('', verbUsage(ctx))
   const repo = await opened(ctx, fl)
   const parsed = parseFlags(fl, ctx.env, ctx.signal)
-  const [revisions, pathspecs, dashed] = await walkOperands(ctx, fl, repo, texts)
+  const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts)
   // A line naming only paths has no revision either (git 2.47.3).
-  if (!revisions.length) throw new UsageError('', verbUsage(ctx))
-  return listed(repo, { ...parsed, pathspecs }, fl, revisions, dashed)
+  if (!namesRevisions(words)) throw new UsageError('', verbUsage(ctx))
+  return listed(repo, { ...parsed, pathspecs }, fl, words)
 }
 
 /**
@@ -588,11 +587,9 @@ async function listed(
   repo: Repo,
   flags: LogFlags,
   fl: FlagView,
-  revisions: readonly string[],
-  dashed: boolean,
+  words: readonly string[],
 ): Promise<CommandFnResult> {
-  const [starts, hidden, left] = await walkEnds(repo, revisions, dashed)
-  const walk = await walked(repo, starts, flags, hidden, undefined, left)
+  const walk = await walked(repo, await walkEnds(repo, words), flags)
   const commits = inPrintOrder(walk, flags)
   const count = fl.asBool('count')
   if (fl.asBool('quiet'))
@@ -615,18 +612,9 @@ async function listed(
     ? await loadMailmap(repo.vfs, repo.location)
     : []
   let width = repo.abbrev
-  let short = false
-  for (const [key, value] of fl.occurrences(
-    'abbrev',
-    'no_abbrev',
-    'abbrev_commit',
-    'no_abbrev_commit',
-    'oneline',
-  )) {
-    if (key === 'abbrev' || key === 'no_abbrev')
-      width = key === 'no_abbrev' ? FULL_SHA : abbrevWidth(value, repo.abbrev)
-    else short = key !== 'no_abbrev_commit'
-  }
+  for (const [key, value] of fl.occurrences('abbrev', 'no_abbrev'))
+    width = key === 'no_abbrev' ? FULL_SHA : abbrevWidth(value, repo.abbrev)
+  const short = flags.abbrevCommit
   const parents = fl.asBool('parents')
   const header = !fl.asBool('no_commit_header')
   const ids = new Abbreviator(repo)
@@ -671,8 +659,7 @@ async function listed(
       if (body) text += body + '\n'
     } else {
       const block = presetBlock(commit, pretty.kind, abbreviate, flags.date, [], kept)
-      block[0] = `commit ${oid}${suffix}`
-      text = block.join('\n') + '\n\n'
+      text = [`commit ${oid}${suffix}`, ...block].join('\n') + '\n\n'
     }
     out += graph ? graph.around(text) : text
   }
@@ -696,7 +683,6 @@ interface RevParsePlace {
   readonly top: string
   readonly bare: boolean
   readonly inGitDir: boolean
-  readonly workTree: boolean
   readonly inWorkTree: boolean
   readonly prefix: string
 }
@@ -803,19 +789,15 @@ async function placeOf(repo: Repo, fl: FlagView): Promise<RevParsePlace> {
   const location: RepoLocation = repo.location
   const start = startPoint(fl).virtual
   const named = fl.asPath('git_dir') !== undefined || fl.asPath('work_tree') !== undefined
-  const workTree = await hasWorkTree(repo.vfs, fl, location)
   const top = location.worktree.virtual === '/' ? '/' : `${location.worktree.virtual}/`
-  const inside = workTree && `${start}/`.startsWith(top)
-  const prefix = inside && start !== location.worktree.virtual ? `${start.slice(top.length)}/` : ''
   return {
     location,
     start,
     top,
-    bare: !workTree && (await configBool(repo, 'core.bare', false)),
+    bare: location.noWorkTree === true && (await configBool(repo, 'core.bare', false)),
     inGitDir: !named && inGitDir(start, location),
-    workTree,
-    inWorkTree: inside,
-    prefix,
+    inWorkTree: location.prefix !== null,
+    prefix: location.prefix ?? '',
   }
 }
 
@@ -871,7 +853,7 @@ async function placeAnswer(
     case '--show-prefix':
       return `${place.prefix}\n`
     case '--show-cdup':
-      if (!place.workTree) return ''
+      if (location.noWorkTree === true) return ''
       if (!place.inWorkTree) return `${location.worktree.virtual}\n`
       return `${'../'.repeat(place.prefix.split('/').length - 1)}\n`
     case '--is-inside-work-tree':
@@ -889,49 +871,6 @@ async function placeAnswer(
     default:
       return null
   }
-}
-
-function impliedGlob(full: string, value: string): string {
-  if (GLOB_CHARS.some((char) => value.includes(char))) return full
-  return full.endsWith('/') ? `${full}*` : `${full}/*`
-}
-
-/**
- * The refs a word that lists them selects, each as its spelling and id, null
- * for any other word. A pattern with no glob character means everything under
- * it, and `--exclude` reads the names the listing itself reads: short under a
- * namespace, whole under `--all`.
- */
-function refSet(
-  table: ReadonlyMap<string, string>,
-  word: string,
-  excludes: readonly string[],
-): [string, string][] | null {
-  const equals = word.indexOf('=')
-  const name = equals === -1 ? word : word.slice(0, equals)
-  const value = equals === -1 ? '' : word.slice(equals + 1)
-  const namespace = REF_NAMESPACES.get(name)
-  let prefix: string
-  let pattern: string
-  if (word === ALL_REFS) {
-    prefix = ''
-    pattern = 'refs/*'
-  } else if (namespace !== undefined) {
-    prefix = namespace
-    pattern = equals === -1 ? `${namespace}*` : impliedGlob(namespace + value, value)
-  } else if (name === GLOB_OPTION && equals !== -1) {
-    prefix = ''
-    pattern = impliedGlob(value.startsWith('refs/') ? value : `refs/${value}`, value)
-  } else {
-    return null
-  }
-  const chosen: [string, string][] = []
-  for (const ref of [...table.keys()].sort(compareCodePoints)) {
-    if (!fnmatch(ref, pattern)) continue
-    const spelled = ref.slice(prefix.length)
-    if (!excludes.some((pat) => fnmatch(spelled, pat))) chosen.push([spelled, table.get(ref) ?? ''])
-  }
-  return chosen
 }
 
 async function namedLine(
@@ -975,38 +914,7 @@ async function show(
   return `${sign}${oid.slice(0, unique.get(oid) ?? out.width)}\n`
 }
 
-/** Split `A^@`, `A^!`, `A^-` or `A^-n` at its caret, null for anything else. */
-function parentSuffix(word: string): [string, string] | null {
-  const at = word.lastIndexOf(PARENT_SUFFIX)
-  if (at <= 0) return null
-  const tail = word.slice(at + 1)
-  const numbered =
-    tail.startsWith('-') && /^[0-9]+$/.test(tail.slice(1)) && Number(tail.slice(1)) > 0
-  return tail === '@' || tail === '!' || tail === '-' || numbered ? [word.slice(0, at), tail] : null
-}
-
 type RevRow = [string | null, string, boolean]
-
-async function parentRows(repo: Repo, word: string, base: string, tail: string): Promise<RevRow[]> {
-  let oid: string
-  try {
-    oid = await resolveCommit(repo, base)
-  } catch (err) {
-    if (err instanceof AmbiguousArgumentError) throw new AmbiguousArgumentError(word)
-    throw err
-  }
-  const numbered = (await commitFacts(repo, oid)).parents.map((parent, at): [string, string] => [
-    `${base}^${String(at + 1)}`,
-    parent,
-  ])
-  if (tail === '@') return numbered.map(([name, id]) => [name, id, false])
-  const head: RevRow = [base, oid, false]
-  if (tail === '!') return [head, ...numbered.map(([name, id]): RevRow => [name, id, true])]
-  const index = tail.length > 1 ? Number(tail.slice(1)) : 1
-  const parent = numbered[index - 1]
-  if (parent === undefined) throw new AmbiguousArgumentError(word)
-  return [head, [parent[0], parent[1], true]]
-}
 
 /** What a range, a negation or a parent shorthand expands to, null otherwise. */
 async function revisionRows(repo: Repo, word: string): Promise<RevRow[] | null> {
@@ -1031,8 +939,8 @@ async function revisionRows(repo: Repo, word: string): Promise<RevRow[] | null> 
     )
     return [...rows, ...bases.map((base): RevRow => [null, base.oid, true])]
   }
-  const parent = parentSuffix(word)
-  if (parent !== null) return parentRows(repo, word, parent[0], parent[1])
+  const parents = await parentRows(repo, word)
+  if (parents !== null) return parents
   if (word.startsWith(NEGATION) && word.length > NEGATION.length) {
     const name = word.slice(NEGATION.length)
     try {
@@ -1062,7 +970,12 @@ async function showRevision(out: RevParseOutput, word: string): Promise<boolean>
       return true
     }
   } catch (err) {
-    if (err instanceof SelectorError || !(err instanceof GitError)) throw err
+    if (
+      err instanceof RelativePathError ||
+      err instanceof SelectorError ||
+      !(err instanceof GitError)
+    )
+      throw err
     out.refused = err
     return false
   }
@@ -1149,10 +1062,11 @@ async function revParseOperand(
     out.rows.push(answer)
     return null
   }
-  const chosen = refSet(out.refs, word, out.excludes)
+  const chosen = listedRefs([...out.refs.keys()].sort(compareCodePoints), word, out.excludes)
   if (chosen !== null) {
     out.excludes = []
-    for (const [spelled, oid] of chosen) out.rows.push(await show(out, spelled, oid, false))
+    for (const [spelled, ref] of chosen)
+      out.rows.push(await show(out, spelled, out.refs.get(ref) ?? '', false))
     return null
   }
   if (UNBUILT_REV_PARSE_OPTIONS.has(name)) throw new UnrecognizedArgumentError(word)
@@ -1219,7 +1133,7 @@ export async function revParse(
     const toplevel = named.includes(SHOW_TOPLEVEL)
     const repo = await opened(ctx, fl)
     const place = await placeOf(repo, fl)
-    if (toplevel && !place.workTree) throw new NotAWorkTreeError()
+    if (toplevel && repo.location.noWorkTree === true) throw new NotAWorkTreeError()
     const warn = await configBool(repo, 'core.warnAmbiguousRefs', true)
     const table = await loadRefs(repo.vfs, repo.location.gitdir, repo.location.commondir)
     out = {

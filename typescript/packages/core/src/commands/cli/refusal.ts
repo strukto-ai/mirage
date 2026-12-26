@@ -27,6 +27,8 @@ import {
   CLAP_EXIT,
   CLICK_EXIT,
   GIT_LONG_OPTIONS,
+  GIT_WALK_VALUES,
+  GIT_WALKERS,
   GIT_SYNOPSES,
   GIT_USAGE_GAP,
   GIT_USAGE_WIDTH,
@@ -980,7 +982,8 @@ export function leafRefusal(
   parsed: Pick<
     ParsedCommand,
     'invalidOptions' | 'ambiguousOptions' | 'optionErrorKinds' | 'needsValueOptions'
-  >,
+  > &
+    Partial<Pick<ParsedCommand, 'invalidIntOptions'>>,
   path: string,
   spec: CommandSpec,
   prog = '',
@@ -1016,13 +1019,16 @@ export function leafRefusal(
   if (kind === 'needs_value' && needy !== undefined) {
     if (needy === 'n' && ['log', 'reflog', 'rev-list'].includes(path))
       return [encodeText('error: -n requires an argument\n'), 128, null]
-    if (needy === '--max-count' && path !== 'grep')
-      return [encodeText("fatal: Option '--max-count' requires a value\n"), 128, null]
+    if (GIT_WALK_VALUES.has(needy) && GIT_WALKERS.includes(path))
+      return [encodeText(`fatal: Option '${needy}' requires a value\n`), 128, null]
     const named = needy.startsWith(LONG_PREFIX)
       ? `option \`${needy.slice(2)}'`
       : `switch \`${needy.replace(/^-+/, '')}'`
     return [encodeText(`error: ${named} requires a value\n`), USAGE_EXIT, null]
   }
+  const badInt = parsed.invalidIntOptions?.[0]
+  if (kind === 'int' && badInt !== undefined && GIT_WALKERS.includes(path))
+    return [encodeText(`fatal: '${badInt[1]}': not an integer\n`), 128, null]
   const token = parsed.invalidOptions[0]
   if ((kind === 'invalid' || kind === 'unexpected_value') && token !== undefined) {
     const word = token.startsWith('-') ? token : `-${token}`

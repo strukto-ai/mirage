@@ -343,7 +343,7 @@ it.each([false, true])(
     const block = presetBlock(commit, 'medium', (id) => id.slice(0, 7))
     const renderedSubject = subject(commit)
     const elapsed = performance.now() - started
-    expect(block.slice(4)).toEqual([`    ${title}`, '    ', '    body'])
+    expect(block.slice(3)).toEqual([`    ${title}`, '    ', '    body'])
     expect(renderedSubject).toBe(title)
     expect(elapsed).toBeLessThan(2000)
   },

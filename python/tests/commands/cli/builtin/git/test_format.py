@@ -93,7 +93,7 @@ def test_subject_whitespace_matches_git_2_51_2(message, title, body):
 )
 def test_short_preset_keeps_subject_paragraph_lines(newline, blank):
     message = f"one{newline}continued{newline}{blank}{newline}body"
-    assert preset_block(_commit(message.encode()), "short", _seven)[3:] == [
+    assert preset_block(_commit(message.encode()), "short", _seven)[2:] == [
         "    one",
         "    continued",
     ]
@@ -144,7 +144,6 @@ def test_display_handles_long_whitespace_runs_in_linear_time(prefix):
 def test_medium_has_gits_header_block():
     commit = _commit(b"first commit\n")
     assert preset_block(commit, "medium", _seven) == [
-        f"commit {commit.id.decode()}",
         "Author: Dev Person <dev@example.com>",
         "Date:   Fri Jan 16 11:10:00 2026 +0000",
         "",
@@ -152,13 +151,12 @@ def test_medium_has_gits_header_block():
     ]
 
 
-def test_a_merge_lists_its_parents_between_id_and_author():
+def test_a_merge_lists_its_parents_above_the_author():
     # git prints `Merge: <short> <short>` for any commit with more than
     # one parent, in both log and show.
     commit = _commit(b"merge side\n")
     commit.parents = [b"a" * 40, b"b" * 40]
-    assert preset_block(commit, "medium", _seven)[:3] == [
-        f"commit {commit.id.decode()}",
+    assert preset_block(commit, "medium", _seven)[:2] == [
         f"Merge: {'a' * 7} {'b' * 7}",
         "Author: Dev Person <dev@example.com>",
     ]
@@ -297,16 +295,16 @@ def test_render_template_prints_the_mark_it_is_given():
 def test_preset_blocks_shape_their_headers():
     commit = _commit(b"subject\n\nbody\n")
     short_lines = git_format.preset_block(commit, "short", _seven)
-    assert short_lines[1] == "Author: Dev Person <dev@example.com>"
+    assert short_lines[0] == "Author: Dev Person <dev@example.com>"
     assert short_lines[-1] == "    subject"
     full_lines = git_format.preset_block(commit, "full", _seven)
-    assert full_lines[2] == "Commit: Dev Person <dev@example.com>"
+    assert full_lines[1] == "Commit: Dev Person <dev@example.com>"
     assert all(not line.startswith("Date:") for line in full_lines)
     fuller_lines = git_format.preset_block(commit, "fuller", _seven)
-    assert fuller_lines[1].startswith("Author:     ")
-    assert fuller_lines[2].startswith("AuthorDate: ")
-    assert fuller_lines[3].startswith("Commit:     ")
-    assert fuller_lines[4].startswith("CommitDate: ")
+    assert fuller_lines[0].startswith("Author:     ")
+    assert fuller_lines[1].startswith("AuthorDate: ")
+    assert fuller_lines[2].startswith("Commit:     ")
+    assert fuller_lines[3].startswith("CommitDate: ")
 
 
 def test_render_template_names_raw_bytes_with_x():

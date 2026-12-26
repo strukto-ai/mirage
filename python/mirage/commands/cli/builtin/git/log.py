@@ -20,7 +20,6 @@ from dulwich.objects import Commit
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.constants import (
-    HEAD,
     RIGHT_MARK,
     TEMPLATE_KINDS,
     TERMINATED_KINDS,
@@ -50,6 +49,7 @@ from mirage.commands.cli.builtin.git.graph import CommitGraph
 from mirage.commands.cli.builtin.git.history import (
     LogFlags,
     Walk,
+    WalkEnds,
     WalkStep,
     decorations,
     displayed,
@@ -60,10 +60,14 @@ from mirage.commands.cli.builtin.git.history import (
     walked,
 )
 from mirage.commands.cli.builtin.git.objects import abbrev_for
-from mirage.commands.cli.builtin.git.repo import Abbreviator, config_bool
+from mirage.commands.cli.builtin.git.repo import (
+    Abbreviator,
+    Repo,
+    config_bool,
+)
 from mirage.commands.cli.builtin.git.rows import Delta, Side
 from mirage.commands.cli.builtin.git.session import opened
-from mirage.commands.cli.builtin.git.types import Decoration
+from mirage.commands.cli.builtin.git.types import Decoration, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     check_operands,
     require_vfs,
@@ -222,11 +226,7 @@ def _graphed(
     user = fmt.kind in TEMPLATE_KINDS
     terminated = fmt.kind in TERMINATED_KINDS
     empty = user and not fmt.template
-    length = (
-        FULL_SHA
-        if fmt.kind == "oneline" and not flags.abbrev_commit
-        else width
-    )
+    length = width if flags.abbrev_commit else FULL_SHA
     ids = Abbreviator(repo)
 
     def abbreviate(oid: bytes) -> str:
@@ -243,7 +243,7 @@ def _graphed(
         graph.walk(commit)
         if not step.shown:
             continue
-        merged = fmt.kind == "oneline" and len(commit.parents) > 1
+        merged = flags.abbrev_commit and len(commit.parents) > 1
         ids.learn_blocking(
             [
                 *abbreviated_ids(
@@ -264,7 +264,7 @@ def _graphed(
         )
         blocks = [
             (
-                commit.parents[index].decode() if len(bodies) > 1 else None,
+                commit.parents[index] if len(bodies) > 1 else None,
                 decode_text(body),
             )
             for index, body in enumerate(bodies)
@@ -279,8 +279,7 @@ def _graphed(
             out += graph.lead_in()
             source = ""
             if not user and parent is not None:
-                digits = length if fmt.kind == "oneline" else FULL_SHA
-                source = f" (from {ids.cut(parent, digits)})"
+                source = f" (from {shortened(parent)})"
             labels = (
                 render_template("%d", commit, abbreviate, decor)
                 if flags.decorate is not Decoration.NONE
@@ -304,7 +303,7 @@ def _graphed(
                     mark=walk.marks.get(commit.id, RIGHT_MARK),
                 )
             else:
-                head, *rest = preset_block(
+                block = preset_block(
                     commit,
                     fmt.kind,
                     abbreviate,
@@ -312,8 +311,11 @@ def _graphed(
                     mailmap,
                     walk.parents.get(commit.id),
                 )
-                out += f"{head}{source}{labels}\n{graph.next_row()}"
-                text = "".join(f"{line}\n" for line in rest)
+                out += (
+                    f"commit {shortened(commit.id)}{source}{labels}\n"
+                    f"{graph.next_row()}"
+                )
+                text = "".join(f"{line}\n" for line in block)
             missing_newline = not text.endswith("\n")
             out += graph.around(text)
             if terminated and not empty:
@@ -358,9 +360,7 @@ async def log(
     check_operands(ctx, texts)
     parsed = parse_flags(fl, ctx.env)
     repo, location = await opened(ctx, fl)
-    revisions, patterns, dashed = await walk_operands(
-        ctx, fl, repo, location, texts
-    )
+    words, patterns = await walk_operands(ctx, fl, repo, location, texts)
     parsed = replace(parsed, pathspecs=patterns)
     mailmap, mapped, decorate = await displayed(
         vfs, location, fl, parsed.pretty
@@ -372,19 +372,7 @@ async def log(
     # The pickaxe searches the diff, renames paired, whether or not
     # any of it is printed, which is how ``-S -m`` comes to name the
     # parent each printed entry matched against.
-    diffing = parsed.pickaxe is not None or any(
-        (
-            diff_flags.patch,
-            diff_flags.stat,
-            diff_flags.name_only,
-            diff_flags.name_status,
-            diff_flags.numstat,
-            diff_flags.shortstat,
-            diff_flags.summary,
-            diff_flags.raw,
-        )
-    )
-    if diffing:
+    if parsed.pickaxe is not None or _prints_diff(diff_flags):
         diff_flags = parse_diff_flags(
             fl,
             default_patch=False,
@@ -399,19 +387,59 @@ async def log(
     diff_flags = replace(
         diff_flags, pickaxe=parsed.pickaxe, pathspecs=patterns
     )
+    ends = await asyncio.to_thread(walk_ends, repo, words)
+    return await logged(repo, location, ends, parsed, diff_flags)
+
+
+def _prints_diff(flags: DiffFlags) -> bool:
+    """Whether a log prints anything of a commit's diff.
+
+    Args:
+        flags (DiffFlags): the diff options.
+    """
+    return any(
+        (
+            flags.patch,
+            flags.stat,
+            flags.name_only,
+            flags.name_status,
+            flags.numstat,
+            flags.shortstat,
+            flags.summary,
+            flags.raw,
+        )
+    )
+
+
+async def logged(
+    repo: Repo,
+    location: RepoLocation,
+    ends: WalkEnds,
+    parsed: LogFlags,
+    diff_flags: DiffFlags,
+) -> tuple[ByteSource | None, IOResult]:
+    """Walk from where a line says and print the commits, as ``log`` does
+    and as ``show`` does with a range.
+
+    Args:
+        repo (Repo): the opened repository.
+        location (RepoLocation): where it was discovered.
+        ends (WalkEnds): where the walk starts and stops.
+        parsed (LogFlags): the parsed invocation.
+        diff_flags (DiffFlags): the diff options.
+    """
 
     def collect() -> tuple[list[Commit], Walk, Decorations | None]:
         # On a worker thread: dulwich's walker is synchronous and fetches
         # objects as it goes, so it has to sit off the event loop that
-        # serves those fetches; enumerating refs (--all) and peeling tags
-        # for the decoration table fetch the same way.
-        starts, hidden, left = walk_ends(repo, revisions or (HEAD,), dashed)
+        # serves those fetches; peeling tags for the decoration table
+        # fetches the same way.
         decor = decorations(repo, parsed.decorate)
-        walk = walked(repo, starts, parsed, tuple(hidden), diff_flags, left)
+        walk = walked(repo, ends, parsed, diff_flags)
         return in_print_order(walk, parsed), walk, decor
 
     commits, walk, decor = await asyncio.to_thread(collect)
-    if not diffing:
+    if parsed.pickaxe is None and not _prints_diff(diff_flags):
         width = diff_flags.raw_width or abbrev_for(repo)
         out = (
             await asyncio.to_thread(

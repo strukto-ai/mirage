@@ -25,11 +25,10 @@ from mirage.commands.cli.builtin.git.constants import (
     TREE_MODE,
 )
 from mirage.commands.cli.builtin.git.errors import (
-    AmbiguousArgumentError,
     ConfigUsageError,
     EmptyPathspecError,
     GitError,
-    InvalidRevisionNameError,
+    UnresolvedRevisionError,
     UsageError,
 )
 from mirage.commands.cli.builtin.git.format import abbrev_width
@@ -45,6 +44,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
     decoded,
     named_whole,
     narrowed_untracked,
+    path_base,
     pathspec_patterns,
     pathspec_selects,
     pattern_roots,
@@ -56,7 +56,7 @@ from mirage.commands.cli.builtin.git.render import quote_path, relative_path
 from mirage.commands.cli.builtin.git.repo import config_bool
 from mirage.commands.cli.builtin.git.rows import Line, entry_path, printed
 from mirage.commands.cli.builtin.git.seen import place_named
-from mirage.commands.cli.builtin.git.session import opened, path_base
+from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.tree import listed_tree, resolve_tree
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.commands.cli.builtin.git.util import (
@@ -237,7 +237,7 @@ async def ls_files(
     vfs = require_vfs(ctx)
     fully = await config_bool(vfs, location, b"core", b"quotepath", True)
     state = await read_index(vfs, location.gitdir)
-    start = await path_base(vfs, fl, location)
+    start = path_base(location)
     prefix = repo_relative(location, start, ".")
     patterns = pathspec_patterns(location, start, texts)
     scope = patterns or (prefix,)
@@ -419,17 +419,13 @@ async def ls_tree(
     name, *pathspecs = texts
     try:
         tree = await asyncio.to_thread(resolve_tree, repo, name)
-    except (AmbiguousArgumentError, InvalidRevisionNameError) as exc:
+    except UnresolvedRevisionError as exc:
         raise GitError(f"Not a valid object name {name}") from exc
     # Each row stands where the tree does, so the hides it is
     # filtered by are the ones at that place, not at the root.
     base = await asyncio.to_thread(place_named, repo, name, tree)
     full_tree = fl.as_bool("full_tree")
-    start = (
-        location.worktree.virtual
-        if full_tree
-        else await path_base(ctx.vfs, fl, location)
-    )
+    start = location.worktree.virtual if full_tree else path_base(location)
     prefix = repo_relative(location, start, ".")
     selected: list[str] = []
     for path in pathspecs:

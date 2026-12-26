@@ -93,8 +93,8 @@ class CommitDisplay(Protocol):
     Args:
         pretty (LogFormat): how the commit renders.
         abbrev_commit (bool): print an abbreviated id, which
-            ``--oneline`` implies and ``--pretty=oneline`` alone does
-            not.
+            ``--abbrev-commit`` asks for, ``--oneline`` implies and
+            ``--pretty=oneline`` alone does not.
         date (DateMode): how dates render.
         mailmap (tuple[MailmapEntry, ...]): the worktree ``.mailmap``.
         use_mailmap (bool): map the header identities.
@@ -303,12 +303,13 @@ def preset_block(
     mailmap: tuple[MailmapEntry, ...] = (),
     parents: Sequence[bytes] | None = None,
 ) -> list[str]:
-    """One commit as a block preset renders it (short/medium/full/fuller).
+    """The lines a block preset (short/medium/full/fuller/raw) prints
+    under a commit's ``commit <id>`` line.
 
-    Pinned against git 2.50: ``medium`` is the id, author, author date
-    and indented message; ``short`` is the id, author and indented
-    subject; ``full`` adds ``Commit:`` and drops both dates; ``fuller``
-    aligns four header lines to the ``AuthorDate:`` column.
+    Pinned against git 2.50: ``medium`` is the author, author date and
+    indented message; ``short`` is the author and indented subject;
+    ``full`` adds ``Commit:`` and drops both dates; ``fuller`` aligns four
+    header lines to the ``AuthorDate:`` column.
 
     Args:
         commit (Commit): the commit to render.
@@ -321,7 +322,6 @@ def preset_block(
     """
     if kind == "raw":
         return [
-            f"commit {commit.id.decode()}",
             f"tree {commit.tree.decode()}",
             *[f"parent {p.decode()}" for p in commit.parents],
             f"author {decode_text(commit.author)} "
@@ -333,10 +333,7 @@ def preset_block(
         ]
     author = mapped_identity(decode_text(commit.author), mailmap)
     committer = mapped_identity(decode_text(commit.committer), mailmap)
-    lines = [
-        f"commit {commit.id.decode()}",
-        *_merge_line(commit, abbreviate, parents),
-    ]
+    lines = _merge_line(commit, abbreviate, parents)
     if kind == "medium":
         lines.extend(
             [
@@ -591,25 +588,26 @@ def abbreviated_ids(
     parents: Sequence[bytes] | None = None,
 ) -> list[bytes]:
     """The ids ``commit_header`` prints abbreviated, which a command
-    learns before it renders (``Abbreviator.learn``): the commit's on a
-    oneline, those a template's ``%h``, ``%t`` and ``%p`` name, and a
-    merge's parents on a preset's ``Merge:`` line.
+    learns before it renders (``Abbreviator.learn``): the commit's under
+    ``--abbrev-commit``, those a template's ``%h``, ``%t`` and ``%p``
+    name, and a merge's parents on a preset's ``Merge:`` line.
 
-    A preset prints the commit's own id whole, so a plain ``log`` learns
-    nothing. A template is read loosely: ``%%h`` learns an id it never
-    prints, which costs a read and nothing else.
+    A preset prints the commit's own id whole otherwise, so a plain
+    ``log`` learns nothing. A template is read loosely: ``%%h`` learns an
+    id it never prints, which costs a read and nothing else.
 
     Args:
         commit (Commit): the commit to render.
         pretty (LogFormat): how the commit renders.
-        abbrev_commit (bool): whether a oneline prints the commit's id
+        abbrev_commit (bool): whether the header prints the commit's id
             abbreviated.
         parents (Sequence[bytes] | None): the parents the header prints,
             the commit's own when None.
     """
     shown = commit.parents if parents is None else parents
+    own: list[bytes] = [commit.id] if abbrev_commit else []
     if pretty.kind == "oneline":
-        return [commit.id] if abbrev_commit else []
+        return own
     if pretty.kind in TEMPLATE_KINDS:
         template = pretty.template or ""
         return [
@@ -617,7 +615,9 @@ def abbreviated_ids(
             *([cast(bytes, commit.tree)] if "%t" in template else []),
             *(shown if "%p" in template else []),
         ]
-    return [] if pretty.kind == "raw" or len(shown) <= 1 else [*shown]
+    if pretty.kind == "raw" or len(shown) <= 1:
+        return own
+    return [*own, *shown]
 
 
 def commit_header(
@@ -659,15 +659,15 @@ def commit_header(
     marked = display.left_right or mark == BOUNDARY_MARK
     lead = f"{mark} " if marked else ""
 
+    length = width if display.abbrev_commit else FULL_SHA
+
     def abbreviate(oid: bytes) -> str:
         return cut(oid, width)
 
+    def shown(oid: bytes) -> str:
+        return cut(oid, length)
+
     if fmt.kind == "oneline":
-        length = width if display.abbrev_commit else FULL_SHA
-
-        def shown(oid: bytes) -> str:
-            return cut(oid, length)
-
         line = (
             render_template("%h%d %s", commit, shown, decor)
             if decorated
@@ -688,7 +688,7 @@ def commit_header(
         if fmt.kind == "tformat":
             return encode_text(rendered + terminator) if fmt.template else b""
         return encode_text(rendered)
-    head, *rest = preset_block(
+    block = preset_block(
         commit,
         fmt.kind,
         abbreviate,
@@ -696,7 +696,7 @@ def commit_header(
         display.mailmap if display.use_mailmap else (),
         parents,
     )
-    head = head.replace("commit ", f"commit {lead}", 1)
+    head = f"commit {lead}{shown(commit.id)}"
     if decorated:
         head += render_template("%d", commit, abbreviate, decor)
-    return encode_text("\n".join((head, *rest)) + "\n")
+    return encode_text("\n".join((head, *block)) + "\n")

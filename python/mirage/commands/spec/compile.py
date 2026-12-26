@@ -539,6 +539,8 @@ def compile_spec(spec: CommandSpec) -> CompiledSpec:
             defaults[canonical] = opt.default
         if opt.env is not None:
             env_by_dest[canonical] = opt.env
+        if opt.numeric_shorthand:
+            numeric_dest = canonical
 
         for spelling in opt.names:
             if spelling.startswith("--"):
@@ -562,8 +564,6 @@ def compile_spec(spec: CommandSpec) -> CompiledSpec:
             else:
                 value_spellings.append(spelling)
                 kind_of[spelling] = opt.type
-                if opt.numeric_shorthand:
-                    numeric_dest = canonical
 
     for operand in (*positional, *((rest,) if rest is not None else ())):
         argument = operand

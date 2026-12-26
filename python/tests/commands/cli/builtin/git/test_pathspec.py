@@ -27,6 +27,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
     pattern_roots,
     repo_relative,
     under,
+    wildcard,
 )
 
 from .conftest import LOCATION
@@ -180,3 +181,25 @@ def test_pattern_roots_are_the_literal_paths_a_walk_must_reach(
     patterns: list[str], roots: tuple[str, ...] | None
 ):
     assert pattern_roots(patterns) == roots
+
+
+@pytest.mark.parametrize(
+    "word, pattern",
+    [
+        ("*.md", True),
+        ("no?such", True),
+        ("no[such", True),
+        ("no]such", False),
+        # A backslash takes the character after it as it is (git 2.50.1).
+        (r"no\such", False),
+        (r"no\*such", False),
+        (r"no\\*such", True),
+        (r"no\\\*such", False),
+        (r"no\*such*", True),
+        ("nosuch\\", False),
+    ],
+)
+def test_a_word_is_a_pattern_by_a_wildcard_it_does_not_escape(
+    word: str, pattern: bool
+):
+    assert wildcard(word) is pattern
