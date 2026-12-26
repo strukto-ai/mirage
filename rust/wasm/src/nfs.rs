@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use crate::streams::STATE;
+use crate::streams::{STATE, State};
 
 struct Server {
     server: mirage_rs::mount::nfs::Server,
@@ -15,6 +15,14 @@ struct Server {
 
 thread_local! {
     static SERVERS: RefCell<HashMap<u32, Server>> = RefCell::new(HashMap::new());
+}
+
+fn allocate_handle(state: &mut State, servers: &HashMap<u32, Server>) -> Option<u32> {
+    state.allocate_handle(servers.len(), |handle| servers.contains_key(&handle))
+}
+
+pub(crate) fn allocate_stream_handle(state: &mut State) -> Option<u32> {
+    SERVERS.with_borrow(|servers| allocate_handle(state, servers))
 }
 
 fn with_server<T>(handle: u32, empty: T, f: impl FnOnce(&mut Server) -> T) -> T {
@@ -28,19 +36,20 @@ pub extern "C" fn mirage_rs_nfs_open(config_len: usize) -> u32 {
     let args = STATE.with_borrow_mut(|state| std::mem::take(&mut state.args));
     let config = &args[..config_len.min(args.len())];
     match mirage_rs::mount::nfs::Server::new(config) {
-        Ok(server) => SERVERS.with_borrow_mut(|servers| {
-            let handle = STATE.with_borrow_mut(|state| {
-                state.next = state.next.wrapping_add(1).max(1);
-                state.next
-            });
-            let server = Server {
-                server,
-                buffer: Vec::new(),
-                out: Vec::new(),
-                error: Vec::new(),
-            };
-            servers.insert(handle, server);
-            handle
+        Ok(server) => STATE.with_borrow_mut(|state| {
+            SERVERS.with_borrow_mut(|servers| {
+                let Some(handle) = allocate_handle(state, servers) else {
+                    return 0;
+                };
+                let server = Server {
+                    server,
+                    buffer: Vec::new(),
+                    out: Vec::new(),
+                    error: Vec::new(),
+                };
+                servers.insert(handle, server);
+                handle
+            })
         }),
         Err(err) => {
             STATE.with_borrow_mut(|state| state.refuse_open(err));

@@ -21,7 +21,7 @@ struct Slot {
 #[derive(Default)]
 pub(crate) struct State {
     slots: HashMap<u32, Slot>,
-    pub(crate) next: u32,
+    next: u32,
     input: Vec<u8>,
     pub(crate) args: Vec<u8>,
     open_error: Vec<u8>,
@@ -36,9 +36,32 @@ impl Slot {
 }
 
 impl State {
+    pub(crate) fn allocate_handle(
+        &mut self,
+        other_live_count: usize,
+        is_other_live: impl Fn(u32) -> bool,
+    ) -> Option<u32> {
+        let live_count = (self.slots.len() as u64).saturating_add(other_live_count as u64);
+        if live_count >= u64::from(u32::MAX) {
+            self.refuse_open(StreamError::new("no free WASM handles"));
+            return None;
+        }
+        loop {
+            self.next = self.next.wrapping_add(1).max(1);
+            if !self.slots.contains_key(&self.next) && !is_other_live(self.next) {
+                return Some(self.next);
+            }
+        }
+    }
+
     pub(crate) fn refuse_open(&mut self, err: StreamError) {
         self.open_error = err.message.into_bytes();
         self.open_status = err.status;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_handle_cursor(&mut self, handle: u32) {
+        self.next = handle;
     }
 }
 
@@ -86,23 +109,26 @@ pub extern "C" fn mirage_rs_args(len: usize) -> *mut u8 {
     })
 }
 
-/// Open a stream from the args buffer: `kind_len` bytes of kind, then
-/// `config_len` bytes of JSON config. Returns 0 on a refusal, whose message
-/// `mirage_rs_error(0)` reads.
-#[unsafe(no_mangle)]
-pub extern "C" fn mirage_rs_open(kind_len: usize, config_len: usize) -> u32 {
+/// Open a stream using the wrapper's constructor and handle allocator.
+pub(crate) fn open(
+    kind_len: usize,
+    config_len: usize,
+    open_stream: impl FnOnce(&str, &[u8]) -> Result<Box<dyn Stream>, StreamError>,
+    allocate_handle: impl FnOnce(&mut State) -> Option<u32>,
+) -> u32 {
     STATE.with_borrow_mut(|state| {
         let args = std::mem::take(&mut state.args);
         let opened = match args.split_at_checked(kind_len) {
             Some((kind, rest)) if rest.len() == config_len => {
-                crate::open_stream(&String::from_utf8_lossy(kind), rest)
+                open_stream(&String::from_utf8_lossy(kind), rest)
             }
             _ => Err(StreamError::new("bad stream arguments")),
         };
         match opened {
             Ok(stream) => {
-                state.next = state.next.wrapping_add(1).max(1);
-                let handle = state.next;
+                let Some(handle) = allocate_handle(state) else {
+                    return 0;
+                };
                 let slot = Slot {
                     stream,
                     out: Vec::new(),
@@ -356,4 +382,20 @@ pub extern "C" fn mirage_rs_close(handle: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn mirage_rs_open_count() -> usize {
     STATE.with_borrow(|state| state.slots.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::State;
+
+    #[test]
+    fn full_handle_space_refuses_open() {
+        let mut state = State::default();
+        state.seed_handle_cursor(u32::MAX);
+        let handle = state.allocate_handle(u32::MAX as usize, |_| panic!("full table probed"));
+        assert_eq!(handle, None);
+        assert_eq!(state.next, u32::MAX);
+        assert_eq!(state.open_error, b"no free WASM handles");
+        assert_eq!(state.open_status, 1);
+    }
 }

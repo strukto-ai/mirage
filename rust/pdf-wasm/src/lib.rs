@@ -13,3 +13,13 @@ fn open_stream(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError
         other => Err(StreamError::new(format!("unknown stream {other}"))),
     }
 }
+
+/// Open a stream from the args buffer: `kind_len` bytes of kind, then
+/// `config_len` bytes of JSON config. Returns 0 on a refusal, whose message
+/// `mirage_rs_error(0)` reads.
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_open(kind_len: usize, config_len: usize) -> u32 {
+    streams::open(kind_len, config_len, open_stream, |state| {
+        state.allocate_handle(0, |_| false)
+    })
+}
