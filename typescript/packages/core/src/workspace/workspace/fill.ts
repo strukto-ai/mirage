@@ -756,12 +756,11 @@ async function wanted(
  * The session as it stands, for one plan to read.
  *
  * A plan takes turns, and what runs at one may write to the session. Read
- * from a copy, a plan never mixes two states. A fork costs no more here than
- * a copy of the tables planning reads, which is what Python's twin takes.
- * Its shell is the caller's to close.
+ * from a copy, a plan never mixes two states. Its shell is the caller's to
+ * close.
  */
 export function planningSession(session: SessionState): SessionState {
-  return session.fork()
+  return session.shallowCopy()
 }
 
 /**
