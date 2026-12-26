@@ -160,6 +160,7 @@ def test_async_chain_is_as_steady_as_its_parts():
     steady = OutputStream(source, source.aclose, steady=True)
     assert async_chain([None, b"x", steady]).steady
     assert not async_chain([steady, _make_stream(b"b")]).steady
+    assert not async_chain([_make_stream(b"b"), steady]).steady
 
 
 def test_async_chain_empty():

@@ -169,6 +169,7 @@ describe('asyncChain', () => {
     const steady = new OutputStream(bytes, () => closeQuietly(source), false, false, true)
     expect(asyncChain([null, encode('x'), steady])).toMatchObject({ steady: true })
     expect(asyncChain([steady, fromChunks([encode('b')])])).toMatchObject({ steady: false })
+    expect(asyncChain([fromChunks([encode('b')]), steady])).toMatchObject({ steady: false })
   })
 })
 
