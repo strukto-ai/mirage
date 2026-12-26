@@ -74,6 +74,17 @@ const NO_COLUMN_OPTION = new Argument('--no-column', {
   help: 'List one entry per line',
 })
 
+const ABBREV_COMMIT_OPTIONS = [
+  new Argument('--abbrev-commit', {
+    action: 'store_true',
+    help: 'Show abbreviated commit ids',
+  }),
+  new Argument('--no-abbrev-commit', {
+    action: 'store_true',
+    help: 'Show full commit ids',
+  }),
+]
+
 const ABBREV_OPTIONS = [
   new Argument('--abbrev', {
     nargs: '?',
@@ -148,7 +159,9 @@ const DIFF_OPTIONS = [
     help: 'Show changed paths instead of the patch',
   }),
   new Argument('--stat', {
-    action: 'store_true',
+    nargs: '?',
+    attachedOnly: true,
+    metavar: 'width[,name-width[,count]]',
     help: 'Show the diffstat table instead of the patch',
   }),
   new Argument('--numstat', {
@@ -223,6 +236,10 @@ const LOG_OPTIONS = [
     action: 'append',
     help: 'Limit commits to ones with a message line that matches',
   }),
+  new Argument('--all-match', {
+    action: 'store_true',
+    help: 'Limit commits to ones that match every --grep, not just one',
+  }),
   new Argument(['-i', '--regexp-ignore-case'], {
     action: 'store_true',
     help: 'Match --grep, --author and -S without regard to case',
@@ -249,6 +266,11 @@ const LOG_OPTIONS = [
     help: 'Limit the number of commits shown',
   }),
   new Argument('--oneline', { action: 'store_true', help: 'One abbreviated line per commit' }),
+  new Argument('--skip', {
+    type: 'int',
+    metavar: 'number',
+    help: 'Pass this many commits by before showing any',
+  }),
   new Argument('--reverse', { action: 'store_true', help: 'Print commits oldest first' }),
   new Argument('--graph', {
     action: 'store_true',
@@ -265,6 +287,49 @@ const LOG_OPTIONS = [
   new Argument('--all', {
     action: 'store_true',
     help: 'Start from every ref as well as the revision',
+  }),
+  new Argument('--branches', {
+    nargs: '?',
+    attachedOnly: true,
+    metavar: 'pattern',
+    help: 'Start from every branch, or from the ones that match',
+  }),
+  new Argument('--tags', {
+    nargs: '?',
+    attachedOnly: true,
+    metavar: 'pattern',
+    help: 'Start from every tag, or from the ones that match',
+  }),
+  new Argument('--remotes', {
+    nargs: '?',
+    attachedOnly: true,
+    metavar: 'pattern',
+    help: 'Start from every remote-tracking branch, or from the ones that match',
+  }),
+  new Argument('--glob', {
+    action: 'append',
+    metavar: 'pattern',
+    help: 'Start from every ref that matches',
+  }),
+  new Argument('--exclude', {
+    action: 'append',
+    metavar: 'pattern',
+    help:
+      'Leave refs that match out of the next --all, --branches, ' + '--tags, --remotes or --glob',
+  }),
+  new Argument('--not', {
+    action: 'store_true',
+    help: 'Swap what later revisions show and hide, up to the next --not',
+  }),
+  new Argument('--no-walk', {
+    nargs: '?',
+    attachedOnly: true,
+    metavar: 'sorted|unsorted',
+    help: 'Show only the commits the line names, not their history',
+  }),
+  new Argument('--do-walk', {
+    action: 'store_true',
+    help: 'Follow history again after --no-walk',
   }),
   new Argument('--boundary', {
     action: 'store_true',
@@ -1273,7 +1338,11 @@ export const GIT = new CLI({
         arguments: [
           ...COLOR_OPTIONS,
           ...LOG_OPTIONS.filter((opt) => !opt.names.includes('-n')),
-          new Argument('--max-count', { type: 'int', help: 'Limit the number of commits' }),
+          new Argument('--max-count', {
+            type: 'int',
+            numericShorthand: true,
+            help: 'Limit the number of commits',
+          }),
           new Argument(['-s', '--summary'], {
             action: 'store_true',
             help: 'Show only commit counts',
@@ -1434,14 +1503,7 @@ export const GIT = new CLI({
             action: 'store_true',
             help: 'Skip commit headers for a custom format',
           }),
-          new Argument('--abbrev-commit', {
-            action: 'store_true',
-            help: 'Show abbreviated commit ids',
-          }),
-          new Argument('--no-abbrev-commit', {
-            action: 'store_true',
-            help: 'Show full commit ids',
-          }),
+          ...ABBREV_COMMIT_OPTIONS,
           new Argument('--quiet', { action: 'store_true', help: 'Suppress commit output' }),
           new Argument('--count', { action: 'store_true', help: 'Print commit count' }),
           REVISION,
@@ -1642,6 +1704,7 @@ export const GIT = new CLI({
           ...LOG_OPTIONS,
           ...MAILMAP_OPTIONS,
           ...ABBREV_OPTIONS,
+          ...ABBREV_COMMIT_OPTIONS,
           ...DIFF_OPTIONS,
           REVISION,
         ],
@@ -1649,7 +1712,13 @@ export const GIT = new CLI({
       new CommandSpec({
         name: 'show',
         description: 'Show a commit and its diff',
-        arguments: [...SHOW_OPTIONS, ...ABBREV_OPTIONS, ...DECORATE_OPTIONS, REVISION],
+        arguments: [
+          ...SHOW_OPTIONS,
+          ...ABBREV_OPTIONS,
+          ...ABBREV_COMMIT_OPTIONS,
+          ...DECORATE_OPTIONS,
+          REVISION,
+        ],
       }),
       new CommandSpec({
         name: 'diff',

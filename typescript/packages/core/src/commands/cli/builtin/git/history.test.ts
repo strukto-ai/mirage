@@ -6,9 +6,7 @@ import { decorationStyle, parseFlags, type LinePattern } from './history.ts'
 import { Decoration } from './types.ts'
 import { parseCommand, parseToKwargs } from '../../../spec/parser.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { MountMode } from '../../../../types.ts'
-import { RAMVFS } from '../../../../vfs/ram/ram.ts'
-import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { TOPIC, answers, tells, type Answer } from '../../../../../tests/fixtures/git_lines.ts'
 
 async function hits(pattern: LinePattern | undefined, text: string): Promise<boolean> {
   if (pattern === undefined) return false
@@ -175,38 +173,10 @@ c r2 6 $(c r1 5 $base) > .git/refs/heads/main &&
 c a2 0 $(c a1 0) > .git/refs/heads/other
 `
 
-type Answer = [number, string, string]
-
-/**
- * The exit code, the words printed and the error of git lines run in the
- * repository a shell line builds at /repo.
- */
-async function answers(setup: string, lines: readonly string[]): Promise<Record<string, Answer>> {
-  const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
-  ws.registerCli('git', GIT)
-  const run = async (line: string): Promise<Answer> => {
-    const done = await ws.shell(line)
-    const text = new TextDecoder()
-    const words = text.decode(done.stdout).split(/\s+/).filter(Boolean)
-    return [done.exitCode, words.join(' '), text.decode(done.stderr)]
-  }
-  expect(await run(setup)).toEqual([0, '', ''])
-  const out: Record<string, Answer> = {}
-  for (const line of lines) out[line] = await run(`git -C /repo ${line}`)
-  await ws.close()
-  return out
-}
-
-/** Check that git lines print these words in the repository a shell line builds. */
-async function prints(setup: string, asked: Readonly<Record<string, string>>): Promise<void> {
-  const right = Object.entries(asked).map(([line, words]) => [line, [0, words, '']])
-  expect(await answers(setup, Object.keys(asked))).toEqual(Object.fromEntries(right))
-}
-
 // Commits of the same second print in the order the walk was given them, so
 // this is where each line starts (git 2.50.1).
 it('starts --all from the refs by name and HEAD last', async () => {
-  await prints(ONE_SECOND, {
+  await tells(ONE_SECOND, {
     'log --format=%s --all': 'b1 m1 z1 r1 a1 t1 d1 c1 c0',
     'log --format=%s --all main': 'b1 m1 z1 r1 a1 t1 d1 c1 c0',
     'log --format=%s z --all': 'z1 b1 m1 r1 a1 t1 d1 c1 c0',
@@ -222,13 +192,13 @@ it('starts --all from the refs by name and HEAD last', async () => {
 })
 
 it('needs no commit at HEAD for --all', async () => {
-  await prints(`${ONE_SECOND}echo 'ref: refs/heads/new' > .git/HEAD\n`, {
+  await tells(`${ONE_SECOND}echo 'ref: refs/heads/new' > .git/HEAD\n`, {
     'log --format=%s --all': 'b1 m1 z1 r1 a1 t1 c1 c0',
   })
 })
 
 it('ends --all with the HEADs of the other checkouts', async () => {
-  await prints(ONE_SECOND + LINKED, {
+  await tells(ONE_SECOND + LINKED, {
     'log --format=%s --all': 'b1 m1 z1 r1 a1 t1 d1 x1 x2 c1 c0',
     [`rev-list ${SUBJECTS} --all`]: 'b1 m1 z1 r1 a1 t1 d1 x1 x2 c1 c0',
     'shortlog --all': 'A (11): c0 c1 x2 x1 d1 t1 a1 r1 z1 m1 b1',
@@ -253,7 +223,7 @@ it('labels the refs git labels in log', async () => {
   const usual = 'HEAD -> main, tag: t, refs/stash, o/main, sub/x'
   const rest = 'tag: t, refs/stashed, refs/stash, o/main, refs/original/x, '
   const every = `HEAD -> main, ${rest}refs/notes/commits, sub/x`
-  await prints(LABELS, {
+  await tells(LABELS, {
     'log --format=%D': usual,
     'log --format=%D --decorate=full':
       'HEAD -> refs/heads/main, tag: refs/tags/t, refs/stash, refs/remotes/o/main, refs/heads/sub/x',
@@ -279,12 +249,12 @@ echo 'ref: refs/heads/main' > .git/refs/heads/two
 echo 'ref: refs/heads/two' > .git/refs/heads/one
 echo 'ref: ${head}' > .git/HEAD
 `
-  await prints(LABELS + chain, { 'log --format=%D': label })
+  await tells(LABELS + chain, { 'log --format=%D': label })
 })
 
 it('marks the sides of a symmetric range with %m', async () => {
   const marks = '--format=%m%s'
-  await prints(SIDES, {
+  await tells(SIDES, {
     [`log ${marks} left...main`]: '>r2 >r1 <l2 <l1',
     [`log ${marks} ...left`]: '<r2 <r1 >l2 >l1',
     [`log ${marks} --all left...main`]: '>r2 >r1 <l2 <l1 >a2 >a1',
@@ -306,7 +276,7 @@ it('marks the sides of a symmetric range with %m', async () => {
 it('marks a commit before its id under --left-right', async () => {
   const r2 = '5c49e25'
   const r1 = 'acdffc7ff718b2241943d471bd543a6387c8cf0d'
-  await prints(SIDES, {
+  await tells(SIDES, {
     'log --left-right --oneline --boundary left...main': `> ${r2} r2 > acdffc7 r1 < aedb783 l2 < 43fa757 l1 - 320510e c2`,
     'log --left-right --oneline --decorate -1 left...main': `> ${r2} (HEAD -> main) r2`,
     'log --left-right --pretty=short -1 main~1...left~2': `commit < ${r1} Author: A <a@example.com> r1`,
@@ -338,13 +308,13 @@ it('counts the two sides apart under --left-right', async () => {
     `rev-list --left-right --count ${line}`,
     counts,
   ])
-  await prints(SIDES, Object.fromEntries(asked) as Record<string, string>)
+  await tells(SIDES, Object.fromEntries(asked) as Record<string, string>)
 })
 
 // One it leaves out is not a boundary, and only the whole walk tells which side
 // a commit is on (git 2.50.1).
 it('leaves out the commits of the other side', async () => {
-  await prints(SIDES, {
+  await tells(SIDES, {
     'log --left-only --format=%s left...main': 'l2 l1',
     'log --right-only --format=%s left...main': 'r2 r1',
     'log --left-only --format=%s main': '',
@@ -395,3 +365,133 @@ it.each([
     for (let i = 0; i < 2; i++) expect(await hits(flags.greps[0], text)).toBe(expected)
   },
 )
+
+it('swaps what the words after --not show and hide', async () => {
+  await tells(TOPIC, {
+    'log --format=%s main --not v1': 'c3 mg t1 c2',
+    'log --format=%s --not v1 --not main': 'c3 mg t1 c2',
+    'log --format=%s --not ^main~1': 'mg t1 c2 c1',
+    'log --format=%s --not main..origin/main': 'c3 mg t1',
+    'log --format=%s main --not --remotes': 'c3 mg t1',
+    'log --format=%s v1..topic --not': 't1',
+    'log --format=%s --not -1': 'c3',
+    'rev-list --count --all --not main~1': '3',
+    'rev-list --count main --not --glob=heads/t*': '3',
+  })
+})
+
+it('shows only the commits a line names under --no-walk', async () => {
+  await tells(TOPIC, {
+    'log --format=%s --no-walk v1 main topic --': 'c3 t1 c1',
+    'log --format=%s --no-walk=unsorted v1 main v1': 'c1 c3',
+    'log --format=%s --no-walk main~1 main -- d': '',
+    'log --format=%s --no-walk main~1 main -- m d': 'c3 mg',
+    // What hides a commit makes the line a walk, and the last word wins.
+    'log --format=%s --no-walk main ^main~1': 'c3',
+    'log --format=%s --no-walk main~2..main': 'c3 mg t1',
+    'log --format=%s main~2..main --no-walk v1 alone': 'alone c3',
+    'log --format=%s --no-walk topic --do-walk --': 't1 c1',
+    'rev-list --count --no-walk main topic main --': '2',
+    'log --graph --no-walk main': [
+      128,
+      '',
+      "fatal: options '--no-walk' and '--graph' cannot be used together\n",
+    ],
+  })
+})
+
+it('counts only the commits the filters keep under --skip', async () => {
+  await tells(TOPIC, {
+    'log --format=%s --skip=2 main': 't1 c2 c1',
+    'log --format=%s --skip=1 -2 main': 'mg t1',
+    'log --format=%s --skip=1 -2 --reverse main': 't1 mg',
+    'log --format=%s --skip=1 --no-merges main': 't1 c2 c1',
+    'log --format=%s --skip=1 main -- m': 'c2 c1',
+    'log --format=%s --skip=-1 main -1': 'c3',
+    // One passed by can still bound what prints after it.
+    'log --format=%m%s --skip=1 --boundary origin/main..main': '>mg >t1 -c2 -c1',
+  })
+})
+
+// Two tips and the commits below them, all of one second: x1 and y under m1, x2,
+// a child of x1, under m2.
+const BELOW = String.raw`
+git init -q -b main /repo && cd /repo &&
+t=$(git hash-object -w -t tree --stdin < /dev/null) &&
+c() {
+  name=$1 at='A <a@example.com> 9 +0000' && shift &&
+  { echo tree $t; for p in "$@"; do echo parent $p; done
+    printf 'author %s\ncommitter %s\n\n%s\n' "$at" "$at" $name
+  } | git hash-object -w -t commit --stdin
+} &&
+x0=$(c x0) && x1=$(c x1 $x0) && x2=$(c x2 $x1) && y=$(c y $x0) &&
+c m1 $x1 $y > .git/refs/heads/m1 && c m2 $x2 > .git/refs/heads/m2 &&
+echo $x2 > .git/refs/heads/x2 && echo $y > .git/refs/heads/y
+`
+
+it('prints a boundary last named first, and children before parents', async () => {
+  await tells(BELOW, {
+    'log --format=%m%s --boundary m1 m2 ^x2 ^y': '>m1 >m2 -x2 -x1 -y',
+    'log --format=%m%s --boundary m2 m1 ^x2 ^y': '>m2 >m1 -y -x2 -x1',
+    'log --format=%m%s --boundary --date-order m2 m1 ^x2 ^y': '>m2 >m1 -y -x2 -x1',
+    'log --format=%m%s --boundary --reverse m2 m1 ^x2 ^y': '-x1 -x2 -y >m1 >m2',
+    'log --format=%m%s --boundary -1 m1 m2': '>m1 -y -x1',
+  })
+})
+
+it('reads a commit with its parents, and an object with no history', async () => {
+  await tells(TOPIC, {
+    'log --format=%s main^!': 'c3',
+    'log --format=%s main~1^@': 't1 c2 c1',
+    'log --format=%s main~1^-': 'mg t1',
+    'log --format=%s main~1^-2': 'mg c2',
+    'log --format=%s ^main~1^@ main': 'c3 mg',
+    'log --format=%s main:d': '',
+    'log --format=%s main:d topic --': 't1 c1',
+    'rev-list --count blob main': '5',
+  })
+})
+
+// The merge on main has the same two parents as the one on again.
+it('compares a merge with its parents when every one is hidden', async () => {
+  await tells(TOPIC, {
+    'log --format=%s again..main -- d': 'mg',
+    'log --format=%s again..main -- m': 'c3 mg',
+    'log --format=%s again..main -- nosuch': '',
+  })
+})
+
+it('names a branch with no commit', async () => {
+  const unborn: Answer = [
+    128,
+    '',
+    "fatal: your current branch 'main' does not have any commits yet\n",
+  ]
+  await tells('git init -q -b main /repo', {
+    log: unborn,
+    'log --not': unborn,
+    'log -- f': unborn,
+    show: unborn,
+    'log --no-walk -1': unborn,
+    'log --all': '',
+    'rev-list --branches': '',
+  })
+})
+
+it('refuses an option after a path', async () => {
+  const late = (option: string): Answer => [
+    128,
+    '',
+    `fatal: option '${option}' must come before non-option arguments\n`,
+  ]
+  await tells(TOPIC, {
+    'log --format=%s main d --oneline': late('--oneline'),
+    'rev-list main d -n 1': late('-n'),
+    'diff --name-only main~1 d m --stat': late('--stat'),
+    // A path that is also an option's value, and a verb whose own options may
+    // follow the paths.
+    'log --format=%s -S m m': '',
+    'shortlog -s main d -n': '2 A',
+    'log --format=%s main -- d --oneline': 't1 c1',
+  })
+})

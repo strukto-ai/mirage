@@ -19,6 +19,7 @@ import itertools
 import logging
 import math
 from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Literal, TypeAlias
 
@@ -40,7 +41,6 @@ from mirage.commands.cli.builtin.git.constants import (
     LEFT_MARK,
     RIGHT_MARK,
     TEMPLATE_KINDS,
-    WILDCARDS,
 )
 from mirage.commands.cli.builtin.git.dates import date_clock, parse_date_mode
 from mirage.commands.cli.builtin.git.diff_output import (
@@ -55,10 +55,14 @@ from mirage.commands.cli.builtin.git.errors import (
     GitError,
     IncompatibleLogOptionsError,
     InvalidDecorateError,
+    LateOptionError,
     NoSuchPathError,
+    NoWalkOrderError,
     PatternCompileError,
     RevisionAndFilenameError,
+    UnbornBranchError,
     UnrecognizedArgumentError,
+    UnresolvedRevisionError,
     UsageError,
 )
 from mirage.commands.cli.builtin.git.format import (
@@ -76,10 +80,18 @@ from mirage.commands.cli.builtin.git.mailmap import (
 )
 from mirage.commands.cli.builtin.git.pathspec import (
     absolute_operand,
+    path_base,
     pathspec_patterns,
+    wildcard,
 )
 from mirage.commands.cli.builtin.git.pickaxe import Pickaxe
-from mirage.commands.cli.builtin.git.refs import other_heads
+from mirage.commands.cli.builtin.git.refs import (
+    ALL_REFS,
+    EXCLUDE_OPTION,
+    excluded_ref,
+    listed_refs,
+    other_heads,
+)
 from mirage.commands.cli.builtin.git.repo import (
     Repo,
     config_bool,
@@ -87,8 +99,11 @@ from mirage.commands.cli.builtin.git.repo import (
     read_commit,
     read_config,
 )
-from mirage.commands.cli.builtin.git.revparse import split_revisions
-from mirage.commands.cli.builtin.git.session import in_work_tree, path_base
+from mirage.commands.cli.builtin.git.revparse import (
+    head_branch,
+    resolve_commit,
+    split_revision,
+)
 from mirage.commands.cli.builtin.git.types import (
     DateMode,
     Decoration,
@@ -126,8 +141,24 @@ PERL_REGEXP = "perl_regexp"
 PATTERN_SYNTAXES = (BASIC_REGEXP, EXTENDED_REGEXP, FIXED_STRINGS, PERL_REGEXP)
 COMMAND_LINE_ORIGIN = "command line"
 HEADER_ORIGIN = "header"
-# What stands for every ref among a walk's revisions.
-ALL_REFS = "--all"
+# The options that stand among a walk's revisions, by the name each is
+# parsed under, and the two orders of ``--no-walk``.
+PLACED_OPTIONS = (
+    "all",
+    "branches",
+    "tags",
+    "remotes",
+    "glob",
+    "exclude",
+    "not",
+    "no_walk",
+    "do_walk",
+)
+NOT_OPTION = "--not"
+NO_WALK = "--no-walk"
+DO_WALK = "--do-walk"
+SORTED = "sorted"
+UNSORTED = "unsorted"
 # What ``log`` and ``show`` label while the config names no other set.
 LABELLED = (HEADREF, b"refs/stash")
 LABELLED_PREFIXES = (
@@ -150,6 +181,7 @@ class LogFlags:
     Args:
         max_count (int | None): ``-n``/``--max-count``, how many commits
             to print; None when unlimited.
+        skip (int): ``--skip``, how many commits to pass by before that.
         oneline (bool): ``--oneline``, one abbreviated row per commit.
         reverse (bool): ``--reverse``, oldest first.
         pickaxe (Pickaxe | None): ``-S`` or ``-G``, None for neither.
@@ -158,6 +190,7 @@ class LogFlags:
         authors (tuple[LinePattern, ...]): author patterns, ORed together.
         greps (tuple[LinePattern, ...]): ``--grep`` patterns, any of
             which may match a line of the message.
+        all_match (bool): ``--all-match``, each of which has to.
         committers (tuple[LinePattern, ...]): ``--committer``
             patterns, ORed together.
         mailmap (tuple[MailmapEntry, ...]): the worktree ``.mailmap``,
@@ -172,8 +205,9 @@ class LogFlags:
             settles it once the repository's config can be read.
         pretty (LogFormat): how each commit renders; medium unless
             ``--oneline`` or ``--pretty``/``--format`` said otherwise.
-        abbrev_commit (bool): print abbreviated ids, which ``--oneline``
-            implies and ``--pretty=oneline`` alone does not.
+        abbrev_commit (bool): print abbreviated ids, which
+            ``--abbrev-commit`` asks for, ``--oneline`` implies and
+            ``--pretty=oneline`` alone does not.
         graph (bool): ``--graph``, draw the history beside the commits.
         order (str): the walk order: newest first (``default``),
             ``topo`` (``--topo-order``, which ``--graph`` implies) or
@@ -218,6 +252,28 @@ class LogFlags:
     side: str | None = None
     pathspecs: tuple[str, ...] = ()
     merge_diffs: bool = False
+    skip: int = 0
+    all_match: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class WalkEnds:
+    """Where a walk starts and stops.
+
+    Args:
+        tips (tuple[Commit, ...]): the commits the line names, in its
+            order, what a range hides before what it shows.
+        hidden (frozenset[bytes]): the ids of the ones whose whole history
+            is left out, the ``A`` of ``A..B``; the rest are walked from.
+        left (frozenset[bytes]): the ids of the ``A`` of each ``A...B``.
+        no_walk (str | None): ``--no-walk``: show the tips alone, newest
+            first (``sorted``) or as typed (``unsorted``); None to walk.
+    """
+
+    tips: tuple[Commit, ...] = ()
+    hidden: frozenset[bytes] = frozenset()
+    left: frozenset[bytes] = frozenset()
+    no_walk: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,21 +320,6 @@ class Walk:
     parents: Mapping[bytes, tuple[bytes, ...]] = field(default_factory=dict)
     marks: Mapping[bytes, str] = field(default_factory=dict)
     left: frozenset[bytes] = frozenset()
-
-
-@dataclass(slots=True)
-class _Trace:
-    """What a walk records for ``--boundary``: every commit it took off
-    its queue, hidden ones included, in that order, and the commits it
-    hid.
-
-    Args:
-        popped (list[bytes]): the ids, in the order they left the queue.
-        hidden (set[bytes]): the hidden ids, the walk's own set.
-    """
-
-    popped: list[bytes] = field(default_factory=list)
-    hidden: set[bytes] = field(default_factory=set)
 
 
 def _timestamp(value: str | None, flag: str, now: int) -> float | None:
@@ -418,6 +459,11 @@ def parse_flags(
             rendered by.
     """
     oneline = fl.as_bool("oneline")
+    short = False
+    for name, _ in fl.occurrences(
+        "abbrev_commit", "no_abbrev_commit", "oneline"
+    ):
+        short = name != "no_abbrev_commit"
     pretty = pretty_format(fl)
     left_only = fl.as_bool("left_only")
     right_only = fl.as_bool("right_only")
@@ -500,11 +546,13 @@ def parse_flags(
         first_parent=fl.as_bool("first_parent"),
         oneline=oneline,
         reverse=fl.as_bool("reverse"),
+        skip=fl.as_int("skip", 0),
+        all_match=fl.as_bool("all_match"),
         pickaxe=pickaxe,
         since=_window_end(fl, ("after", "since"), "--since", clock.now),
         until=_window_end(fl, ("before", "until"), "--until", clock.now),
         pretty=pretty,
-        abbrev_commit=oneline,
+        abbrev_commit=short,
         graph=graph,
         order=order,
         boundary=fl.as_bool("boundary"),
@@ -526,10 +574,11 @@ async def walk_operands(
     repo: BaseRepo,
     location: RepoLocation,
     texts: Sequence[str],
-) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
-    """A walk's operands as revisions, ``--all`` where it was typed among
-    them, and the patterns of the paths it is limited to, and whether
-    ``--`` was on the line; see ``_operands``.
+    permuted: bool = False,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """A walk's revisions, each option of ``PLACED_OPTIONS`` where it was
+    typed among them, and the patterns of the paths the walk is limited
+    to; see ``_operands``.
 
     Args:
         ctx (Context): the line's context, carrying its argv.
@@ -537,6 +586,11 @@ async def walk_operands(
         repo (BaseRepo): the opened repository.
         location (RepoLocation): where it was discovered.
         texts (Sequence[str]): the operands.
+        permuted (bool): whether options may follow the paths, as
+            ``shortlog`` takes its own.
+
+    Raises:
+        LateOptionError: an option follows a path.
     """
     start = start_point(fl).virtual
     leading, marked = split_marked(tuple(texts), ctx.argv)
@@ -545,56 +599,131 @@ async def walk_operands(
     present = (
         frozenset() if dashed else await _present_operands(vfs, start, leading)
     )
-    inside = bool(present) and await in_work_tree(vfs, fl, location)
     revisions, paths = await asyncio.to_thread(
-        _operands, repo, leading, dashed, present, inside
-    )
-    if fl.as_bool("all"):
-        typed = [name for name, _ in fl.occurrences(OPERAND, "all")]
-        at = typed.index("all")
-        revisions = (*revisions[:at], ALL_REFS, *revisions[at:])
-    base = await path_base(vfs, fl, location)
-    return (
-        revisions,
-        pathspec_patterns(location, base, (*paths, *marked)),
+        _operands,
+        repo,
+        leading,
         dashed,
+        present,
+        location.prefix is not None,
     )
+    late = None if permuted else _late_option(ctx.argv, paths)
+    if late is not None:
+        raise LateOptionError(late)
+    words = list(revisions)
+    typed = fl.occurrences(OPERAND, *PLACED_OPTIONS)
+    for at, (name, value) in enumerate(typed):
+        if name != OPERAND and value is not False:
+            option = "--" + name.replace("_", "-")
+            words.insert(at, option if value is True else f"{option}={value}")
+    return (
+        tuple(words),
+        pathspec_patterns(location, path_base(location), (*paths, *marked)),
+    )
+
+
+def _late_option(argv: tuple[str, ...], paths: tuple[str, ...]) -> str | None:
+    """The first option typed after a line's first path, None for none.
+
+    Args:
+        argv (tuple[str, ...]): the line's words.
+        paths (tuple[str, ...]): the paths with no ``--`` before them.
+    """
+    if not paths or argv[-len(paths) :] == paths or paths[0] not in argv:
+        return None
+    after = argv[argv.index(paths[0]) + 1 :]
+    return next((word for word in after if word.startswith("-")), None)
+
+
+def names_revisions(words: tuple[str, ...]) -> bool:
+    """Whether a walk's words ask for any commit, rather than leave it at
+    HEAD: a revision does, and an option that lists refs, though it finds
+    none.
+
+    Args:
+        words (tuple[str, ...]): the words, as ``walk_operands`` gives
+            them.
+    """
+    modes = (NOT_OPTION, NO_WALK, DO_WALK, EXCLUDE_OPTION)
+    return any(word.partition("=")[0] not in modes for word in words)
 
 
 def walk_ends(
-    repo: BaseRepo, revisions: tuple[str, ...], dashed: bool
-) -> tuple[list[Commit], list[Commit], list[Commit]]:
-    """The commits a walk starts from and hides and the ``A`` of each
-    ``A...B``, as ``split_revisions`` reads them, except that with ``--``
-    on the line a revision that resolves to nothing is a bad revision
-    (git 2.47.3).
+    repo: BaseRepo, words: tuple[str, ...], no_walk: str | None = None
+) -> WalkEnds:
+    """Where a walk's words start it and stop it, HEAD when they name
+    nothing.
 
-    The starts are in the order typed, since commits of the same second
-    print in the order the walk was given them (git 2.50.1).
+    The tips are in the order typed, since commits of the same second
+    print in the order the walk was given them. ``--not`` swaps what the
+    words after it show and hide until the next one, ``--exclude`` speaks
+    to the next option that lists refs, and anything hidden makes the
+    line a walk again, as ``--do-walk`` does (git 2.50.1).
 
     Args:
         repo (BaseRepo): the opened repository.
-        revisions (tuple[str, ...]): the revision operands, ``ALL_REFS``
-            among them for every ref.
-        dashed (bool): whether ``--`` is on the line.
+        words (tuple[str, ...]): the words, as ``walk_operands`` gives
+            them.
+        no_walk (str | None): what the verb does without ``--no-walk``.
+
+    Raises:
+        NoWalkOrderError: ``--no-walk`` names no order there is.
+        UnbornBranchError: the line leaves it at HEAD, which has no commit.
     """
-    starts: list[Commit] = []
-    hidden: list[Commit] = []
-    left: list[Commit] = []
-    for revision in revisions:
-        if revision == ALL_REFS:
-            starts.extend(_ref_commits(repo))
+    # HEAD stands for itself, whatever ``--not`` says.
+    tips = [] if names_revisions(words) else [_head_commit(repo)]
+    hidden: set[bytes] = set()
+    left: set[bytes] = set()
+    excludes: list[str] = []
+    negated = False
+    for word in words:
+        name, has_value, value = word.partition("=")
+        if word == NOT_OPTION:
+            negated = not negated
             continue
-        try:
-            shown, excluded, lefts = split_revisions(repo, (revision,))
-        except AmbiguousArgumentError as exc:
-            if not dashed:
-                raise
-            raise BadRevisionError(exc.revision) from exc
-        starts.extend(shown)
-        hidden.extend(excluded)
-        left.extend(lefts)
-    return starts, hidden, left
+        if word == DO_WALK:
+            no_walk = None
+            continue
+        if name == NO_WALK:
+            no_walk = value if has_value else SORTED
+            if no_walk not in (SORTED, UNSORTED):
+                raise NoWalkOrderError(no_walk)
+            continue
+        if name == EXCLUDE_OPTION:
+            excludes.append(value)
+            continue
+        excluded: list[Commit] = []
+        if word.startswith("--"):
+            shown = _ref_commits(repo, word, excludes)
+            excludes = []
+        else:
+            shown, excluded, lefts = split_revision(repo, word)
+            left.update(commit.id for commit in lefts)
+        tips.extend((*excluded, *shown))
+        if negated:
+            excluded = shown
+        if excluded:
+            no_walk = None
+        hidden.update(commit.id for commit in excluded)
+    return WalkEnds(tuple(tips), frozenset(hidden), frozenset(left), no_walk)
+
+
+def _head_commit(repo: BaseRepo) -> Commit:
+    """The commit a walk starts from when its line names none.
+
+    Args:
+        repo (BaseRepo): the opened repository.
+
+    Raises:
+        UnbornBranchError: the branch HEAD is on has no commit.
+    """
+    try:
+        return resolve_commit(repo, HEAD)
+    except AmbiguousArgumentError as exc:
+        branch = head_branch(repo) if isinstance(repo, Repo) else None
+        if branch is None:
+            raise
+        raise UnbornBranchError(branch) from exc
 
 
 async def _present_operands(
@@ -625,9 +754,10 @@ def _operands(
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Split the operands before any ``--`` into revisions and paths.
 
-    With ``--`` on the line they are all revisions. Without it each is a
-    revision while it resolves as one, and one that also names a file is
-    refused as ambiguous, though only in the work tree; the first that
+    With ``--`` on the line they are all revisions, and one that resolves
+    to nothing is a bad revision. Without it each is a revision while it
+    resolves as one, whatever the object, and one that also names a file
+    is refused as ambiguous, though only in the work tree; the first that
     does not resolve starts the paths, which then have to name something
     in the working tree, as every later operand does, unless it is a
     wildcard pattern (git 2.47.3). Synchronous, for a worker thread:
@@ -640,49 +770,41 @@ def _operands(
         present (frozenset[str]): the operands that name a file.
         inside (bool): whether the line runs in the work tree.
     """
-    if dashed:
-        return leading, ()
     for index, text in enumerate(leading):
-        if not _resolves(repo, text):
-            if text not in present and not _wildcard(text):
-                raise AmbiguousArgumentError(text)
+        try:
+            # The warnings resolving it gives are left to the walk, which
+            # resolves it again.
+            with unwarned(repo):
+                split_revision(repo, text)
+        except UnresolvedRevisionError as exc:
+            if dashed:
+                raise BadRevisionError(text) from exc
+            if text not in present and not wildcard(text):
+                raise
             for later in leading[index + 1 :]:
-                if later not in present and not _wildcard(later):
-                    raise NoSuchPathError(later)
+                if later not in present and not wildcard(later):
+                    raise NoSuchPathError(later) from None
             return leading[:index], leading[index:]
         if inside and text in present:
             raise RevisionAndFilenameError(text)
     return leading, ()
 
 
-def _resolves(repo: BaseRepo, text: str) -> bool:
-    """Whether an operand resolves as a revision, the warnings resolving
-    it gives left to the walk, which resolves it again.
+@contextmanager
+def unwarned(repo: BaseRepo) -> Iterator[None]:
+    """Drop the warnings that resolving revisions in the block gives, for
+    ones the line resolves twice.
 
     Args:
         repo (BaseRepo): the opened repository.
-        text (str): the operand.
     """
     warnings = repo.ambiguous if isinstance(repo, Repo) else None
     kept = 0 if warnings is None else len(warnings)
     try:
-        split_revisions(repo, (text,))
-    except AmbiguousArgumentError:
-        return False
+        yield
     finally:
         if warnings is not None:
             del warnings[kept:]
-    return True
-
-
-def _wildcard(text: str) -> bool:
-    """Whether an operand is a pattern, which git takes as a path without
-    looking for it in the working tree.
-
-    Args:
-        text (str): the operand.
-    """
-    return any(char in text for char in WILDCARDS)
 
 
 def peel_to_commit(repo: BaseRepo, sha: bytes) -> Commit | None:
@@ -718,24 +840,37 @@ def _resolved_refs(
         yield name, sha
 
 
-def _ref_commits(repo: BaseRepo) -> list[Commit]:
-    """Every commit a ref points at, tags peeled, for ``--all``: the refs
-    in name order, then HEAD, then the HEADs of the repository's other
-    checkouts (git 2.50.1).
+def _ref_commits(
+    repo: BaseRepo, word: str, excludes: Sequence[str]
+) -> list[Commit]:
+    """Every commit the refs an option lists point at, tags peeled, in
+    name order. ``--all`` goes on to HEAD, then to the HEADs of the
+    repository's other checkouts (git 2.50.1).
 
     Args:
         repo (BaseRepo): repository whose refs to enumerate.
+        word (str): the option as typed.
+        excludes (Sequence[str]): the ``--exclude`` patterns before it.
 
     Raises:
         GitError: a ref names an object the repository lacks.
     """
-    names = (*sorted(repo.refs.allkeys() - {HEADREF}), HEADREF)
+    refs = [decode_text(ref) for ref in sorted(repo.refs.allkeys())]
+    chosen = [name for _, name in listed_refs(refs, word, excludes) or ()]
+    every = word == ALL_REFS
+    if every and not excluded_ref(HEAD, excludes):
+        chosen.append(HEAD)
     named = [
-        (decode_text(name), sha) for name, sha in _resolved_refs(repo, names)
+        (decode_text(name), sha)
+        for name, sha in _resolved_refs(repo, map(encode_text, chosen))
     ]
-    if isinstance(repo, Repo):
+    if every and isinstance(repo, Repo):
         others = other_heads(repo.dispatch, repo.location)
-        named.extend(run_async_from_sync(others, repo.loop))
+        named.extend(
+            (name, sha)
+            for name, sha in run_async_from_sync(others, repo.loop)
+            if not excluded_ref(name, excludes)
+        )
     commits: list[Commit] = []
     for name, sha in named:
         try:
@@ -991,19 +1126,19 @@ def _decorate_head(
 class _Simplifier:
     """git's default history simplification, for a walk limited to paths.
 
-    A commit is shown when it is not TREESAME to its parents, its tree
-    and theirs holding the same entries at the paths: a root when the
-    paths hold anything, a commit with one parent when it changed them,
-    and a merge only when no parent is TREESAME to it. A merge TREESAME
-    to a parent leads on to the first such parent alone, so history the
-    paths came by some other way drops out. A parent the walk hid on its
-    way down does not count, while one it was told to hide (``^A``, a
-    range's left end, the merge base of ``A...B``) does (git 2.47.3).
-    When merges are diffed
-    against each parent (``-m``, ``--diff-merges=first-parent``) git
-    keeps their whole history instead: a merge leads on to every parent
-    and is shown when it differs from any of them, or always where
-    ``--graph`` draws the history.
+    A commit is shown when it is not TREESAME to its parents, its tree and
+    theirs holding the same entries at the paths: a root when the paths hold
+    anything, a commit with one parent when it changed them, and a merge
+    only when no parent is TREESAME to it. A merge TREESAME to a parent
+    leads on to the first such parent alone, so history the paths came by
+    some other way drops out. A parent the walk hid on its way down does not
+    count, while one it was told to hide (``^A``, a range's left end, the
+    merge base of ``A...B``) does (git 2.47.3). A merge with no parent that
+    counts is shown when it differs from any, and ``--first-parent`` still
+    counts the second (git 2.50.1). When merges are diffed against each
+    parent (``-m``, ``--diff-merges=first-parent``) git keeps their whole
+    history instead: a merge leads on to every parent and is shown when it
+    differs from any of them, or always where ``--graph`` draws the history.
 
     Args:
         repo (BaseRepo): repository holding the commits.
@@ -1076,27 +1211,27 @@ class _Simplifier:
             hidden (Set[bytes]): the commits hidden so far.
         """
         self._hidden = hidden
+
+        def counts(parent: bytes) -> bool:
+            return parent not in hidden or parent in self._bottoms
+
         mine = self._view(commit.id)
         followed = list(parents)
+        counted = [parent for parent in parents if counts(parent)]
+        # --first-parent hands over one parent of several.
+        weighed = commit.parents[: len(parents) + 1]
+        compared = counted if any(map(counts, weighed)) else parents
         if not commit.parents:
             shown = mine is not None
         elif len(commit.parents) == 1:
             shown = mine != self._view(commit.parents[0])
         elif self._full:
-            shown = self._graph or any(
-                self._view(parent) != mine for parent in parents
-            )
+            shown = self._graph or any(self._view(p) != mine for p in compared)
         else:
-            same = next(
-                (
-                    parent
-                    for parent in parents
-                    if (parent not in hidden or parent in self._bottoms)
-                    and self._view(parent) == mine
-                ),
-                None,
+            same = next((p for p in counted if self._view(p) == mine), None)
+            shown = same is None and any(
+                self._view(p) != mine for p in compared
             )
-            shown = same is None
             if same is not None:
                 followed = [same]
         self.shown[commit.id] = shown
@@ -1157,13 +1292,43 @@ class _Simplifier:
         return self._known(sha) or ()
 
 
+def _hide(
+    shas: Iterable[bytes], hidden: set[bytes], known: Mapping[bytes, Commit]
+) -> None:
+    """Hide commits, and all that is known to lie below them.
+
+    Args:
+        shas (Iterable[bytes]): the ids to hide.
+        hidden (set[bytes]): takes every id hidden.
+        known (Mapping[bytes, Commit]): the commits read so far, by id.
+    """
+    stack = list(shas)
+    while stack:
+        sha = stack.pop()
+        if sha not in hidden:
+            hidden.add(sha)
+            stack.extend(known[sha].parents if sha in known else ())
+
+
+def _hide_tips(ends: WalkEnds, hidden: set[bytes]) -> None:
+    """Hide what a line hides before any walk: the tips it says and their
+    parents (git 2.50.1).
+
+    Args:
+        ends (WalkEnds): where the walk starts and stops.
+        hidden (set[bytes]): takes every id hidden.
+    """
+    known: dict[bytes, Commit] = {c.id: c for c in ends.tips}
+    hidden.update(ends.hidden)
+    for sha in ends.hidden:
+        _hide(known[sha].parents, hidden, known)
+
+
 def _walk_history(
     repo: BaseRepo,
-    starts: list[Commit],
+    ends: WalkEnds,
     first_parent: bool,
-    hidden: tuple[Commit, ...],
     left: set[bytes],
-    trace: _Trace | None = None,
     simplify: _Simplifier | None = None,
 ) -> Iterator[Commit]:
     """Walk history from a set of commits, newest first, along every
@@ -1173,70 +1338,53 @@ def _walk_history(
     what a git log without ``--topo-order`` prints. Each commit is
     visited once however many branches reach it.
 
-    A hidden commit takes its whole ancestry out of the walk, through
-    every parent even under ``--first-parent``, which is how git carries
-    a range's exclusion. With anything hidden the walk is git's limited
-    one: it holds what it finds, so a commit that a later hidden one
-    turns out to reach still drops out, and it runs past the point
-    where every queued commit is hidden by git's slop of five hidden
-    commits, restarted whenever one is dated no older than the last
-    shown one. That slack is what keeps a history whose dates run
-    backwards from leaking commits the hidden side reaches late.
-    Synchronous, for a worker thread.
+    A hidden commit takes its whole ancestry out of the walk, through every
+    parent even under ``--first-parent``, which is how git carries a range's
+    exclusion. Its parents are hidden from the start and theirs once it
+    leaves the queue, with everything known to lie below, which settles what
+    a merge limited to paths is compared with. With anything hidden the walk
+    is git's limited one: it holds what it finds, so a commit that a later
+    hidden one turns out to reach still drops out, and it runs past the
+    point where every queued commit is hidden by git's slop of five hidden
+    commits, restarted whenever one is dated no older than the last shown
+    one. That slack is what keeps a history whose dates run backwards from
+    leaking commits the hidden side reaches late. Synchronous, for a worker
+    thread.
 
     Args:
         repo (BaseRepo): repository to walk.
-        starts (list[Commit]): the commits to walk back from.
+        ends (WalkEnds): where the walk starts and stops.
         first_parent (bool): ``--first-parent``.
-        hidden (tuple[Commit, ...]): commits whose whole history is
-            left out, the ``A`` of ``A..B``.
         left (set[bytes]): the ``A`` of each ``A...B``, to which the walk
             adds every parent it goes on to from one.
-        trace (_Trace | None): where to record the queue's order and the
-            hidden set, for ``--boundary``.
         simplify (_Simplifier | None): the path limiting that picks which
             parents a commit leads on to, None to follow them all.
     """
-    seen: set[bytes] = set()
-    excluded: set[bytes] = set() if trace is None else trace.hidden
-    visited: dict[bytes, Commit] = {}
+    seen: dict[bytes, Commit] = {}
+    excluded: set[bytes] = set()
     queue: list[Commit] = []
     held: list[Commit] = []
 
-    def hide(shas: Iterable[bytes]) -> None:
-        stack = list(shas)
-        while stack:
-            sha = stack.pop()
-            if sha in excluded:
-                continue
-            excluded.add(sha)
-            known = visited.get(sha)
-            if known is not None:
-                stack.extend(known.parents)
-            elif sha not in seen:
-                seen.add(sha)
-                queue.append(read_commit(repo, sha))
+    def add(commit: Commit) -> None:
+        if commit.id not in seen:
+            seen[commit.id] = commit
+            queue.append(commit)
 
-    for commit in hidden:
-        if commit.id not in seen:
-            seen.add(commit.id)
-            excluded.add(commit.id)
-            queue.append(commit)
-    for commit in starts:
-        if commit.id not in seen:
-            seen.add(commit.id)
-            queue.append(commit)
-    limited = bool(hidden)
+    for commit in ends.tips:
+        add(commit)
+    _hide_tips(ends, excluded)
+    limited = bool(ends.hidden)
     slop = SLOP
     date = math.inf
     while queue:
         queue.sort(key=lambda commit: -commit.commit_time)
         commit = queue.pop(0)
-        visited[commit.id] = commit
-        if trace is not None:
-            trace.popped.append(commit.id)
         if commit.id in excluded:
-            hide(commit.parents)
+            for below in commit.parents:
+                _hide((below,), excluded, seen)
+                if below not in seen:
+                    add(read_commit(repo, below))
+                    _hide(seen[below].parents, excluded, seen)
             if not queue:
                 break
             newest = max(queued.commit_time for queued in queue)
@@ -1263,8 +1411,7 @@ def _walk_history(
             yield commit
         for parent in parents:
             if parent not in seen:
-                seen.add(parent)
-                queue.append(read_commit(repo, parent))
+                add(read_commit(repo, parent))
     yield from (commit for commit in held if commit.id not in excluded)
 
 
@@ -1373,8 +1520,10 @@ def _hits(pattern: LinePattern, text: str) -> bool:
         ) from exc
 
 
-def _message_matches(message: bytes, greps: tuple[LinePattern, ...]) -> bool:
-    """Whether a ``--grep`` pattern matches the message.
+def _message_matches(
+    message: bytes, greps: tuple[LinePattern, ...], every: bool
+) -> bool:
+    """Whether the ``--grep`` patterns match the message.
 
     git searches the message a line at a time, so ``^`` and ``$`` anchor
     to a line, and never the author or committer header.
@@ -1382,10 +1531,12 @@ def _message_matches(message: bytes, greps: tuple[LinePattern, ...]) -> bool:
     Args:
         message (bytes): the commit message.
         greps (tuple[LinePattern, ...]): the ``--grep`` patterns.
+        every (bool): ``--all-match``: each has to match some line.
     """
     # A byte that is no part of a character stays itself, as git matches it.
     lines = decode_text(message).split("\n")
-    return any(_hits(pattern, line) for pattern in greps for line in lines)
+    matched = (any(_hits(grep, line) for line in lines) for grep in greps)
+    return all(matched) if every else any(matched)
 
 
 def _ident_matches(
@@ -1413,8 +1564,9 @@ def _filters_pass(commit: Commit, flags: LogFlags) -> bool:
     """Whether a commit passes ``--author``, ``--grep``, ``--merges``,
     ``--no-merges`` and kin.
 
-    Several ``--author``s or several ``--grep``s are alternatives, while
-    an ``--author`` and a ``--grep`` must both match.
+    Several ``--author``s or several ``--grep``s are alternatives, except
+    that ``--all-match`` asks for every ``--grep``, while an ``--author``
+    and a ``--grep`` must both match.
 
     Args:
         commit (Commit): the commit.
@@ -1427,7 +1579,9 @@ def _filters_pass(commit: Commit, flags: LogFlags) -> bool:
     ):
         if patterns and not _ident_matches(ident, patterns, mailmap):
             return False
-    if flags.greps and not _message_matches(commit.message, flags.greps):
+    if flags.greps and not _message_matches(
+        commit.message, flags.greps, flags.all_match
+    ):
         return False
     count = len(commit.parents)
     if flags.min_parents is not None and count < flags.min_parents:
@@ -1443,95 +1597,85 @@ def _boundary_of(
     repo: BaseRepo,
     steps: list[WalkStep],
     dropped: Set[bytes],
-    trace: _Trace,
-    by_date: bool,
-    stopped: bool,
+    order: Literal["topo", "date"],
     parents: Mapping[bytes, tuple[bytes, ...]],
+    followed: Mapping[bytes, tuple[bytes, ...]],
 ) -> list[Commit]:
     """The commits ``--boundary`` prints after the walk, in git's order.
 
     A boundary commit is a parent, any parent, of a walked commit that
-    the walk did not take itself: a hidden one, one a filter left out,
-    or one past ``-n``. A pickaxe does not leave a commit out of the
-    walk, so the parents of a commit it passed by count too; the paths
-    do.
+    the walk did not take itself: a hidden one, one a filter left out, or
+    one past ``-n``. A pickaxe does not leave a commit out of the walk, so
+    the parents of a commit it passed by count too; the paths do.
 
-    Under ``--date-order`` they print newest first. Otherwise they
-    follow the walk: each one leaving the queue with no boundary child
-    listed goes to the front, and each listed one puts its boundary
-    parents right after itself, in parent order, so a run of commits git
-    reaches through one another prints together and later runs print
-    first. The ones ``-n`` cut off print before them all, and the ones
-    the walk never reached after, newest first (git 2.47.3; the order
-    differs at times where git reaches one only through another's
-    merge).
+    They print in the reverse of the order the walked commits first name
+    them in, except that none comes before a child of its own (git 2.50.1).
 
     Args:
         repo (BaseRepo): repository holding the commits.
         steps (list[WalkStep]): the walked commits.
         dropped (Set[bytes]): the commits of the side the line leaves
             out, which bound nothing.
-        trace (_Trace): the walk's queue order and hidden set.
-        by_date (bool): ``--date-order``.
-        stopped (bool): whether ``-n`` cut the walk short.
+        order (Literal["topo", "date"]): ``date`` under ``--date-order``.
         parents (Mapping[bytes, tuple[bytes, ...]]): the parents the
             walk prints its commits with, each commit's own when absent.
+        followed (Mapping[bytes, tuple[bytes, ...]]): the parents paths
+            cut a commit down to, each commit's own when absent.
     """
     walked = {step.commit.id for step in steps} | dropped
-    found: dict[bytes, Commit] = {}
-    for step in steps:
-        commit = step.commit
-        for parent in parents.get(commit.id, tuple(commit.parents)):
-            if parent not in walked and parent not in found:
-                found[parent] = read_commit(repo, parent)
-
-    def newest(shas: Iterable[bytes]) -> list[bytes]:
-        return sorted(shas, key=lambda sha: -found[sha].commit_time)
-
-    if by_date:
-        return [found[sha] for sha in newest(found)]
-    last = (
-        trace.popped.index(steps[-1].commit.id)
-        if stopped
-        else len(trace.popped)
+    named = dict.fromkeys(
+        parent
+        for step in steps
+        for parent in parents.get(step.commit.id, tuple(step.commit.parents))
+        if parent not in walked
     )
-    passed = trace.popped[: last + 1]
-    cut = newest(
-        sha
-        for sha in found
-        if sha not in trace.hidden and sha not in set(passed)
+    found = [read_commit(repo, sha) for sha in reversed(named)]
+    return _sort_commits(
+        found,
+        order,
+        {c.id: followed.get(c.id, tuple(c.parents)) for c in found},
     )
-    listed: list[bytes] = []
-    for sha in passed:
-        if sha in found and sha not in cut and sha not in listed:
-            listed.insert(0, sha)
-        if sha not in listed:
-            continue
-        at = listed.index(sha)
-        for parent in found[sha].parents:
-            if parent in found and parent not in cut and parent not in listed:
-                listed.insert(at + 1, parent)
-    rest = newest(sha for sha in found if sha not in cut and sha not in listed)
-    return [found[sha] for sha in (*cut, *listed, *rest)]
+
+
+def _named_commits(
+    ends: WalkEnds, first_parent: bool, simplify: _Simplifier | None
+) -> Iterator[Commit]:
+    """The commits a line names, each once, for ``--no-walk``.
+
+    Args:
+        ends (WalkEnds): the commits, and the order they print in.
+        first_parent (bool): ``--first-parent``.
+        simplify (_Simplifier | None): the path limiting that settles
+            which are shown, None for no paths.
+    """
+    hidden: set[bytes] = set()
+    _hide_tips(ends, hidden)
+    named = {c.id: c for c in ends.tips if c.id not in hidden}
+    commits = list(named.values())
+    if ends.no_walk == SORTED:
+        commits.sort(key=lambda commit: -commit.commit_time)
+    for commit in commits:
+        if simplify is not None:
+            parents = commit.parents[:1] if first_parent else commit.parents
+            simplify.follow(commit, parents, frozenset())
+        yield commit
 
 
 def walked(
     repo: BaseRepo,
-    starts: list[Commit],
+    ends: WalkEnds,
     flags: LogFlags,
-    hidden: tuple[Commit, ...] = (),
     diff: DiffFlags = PLUMBING_DIFF,
-    left: Sequence[Commit] = (),
 ) -> Walk:
     """The commits a log walks, in the order it walks them.
 
     Order of operations is git's: walk history, drop what the filters
-    reject, and cut at ``-n`` printed commits. A topological or date
-    order needs the whole walk first (git's limited walk), and is taken
-    over the commits inside the date window before the other filters
-    run. The pickaxe is the one filter that leaves a commit in the walk:
-    git still draws it into the graph and only declines to print it,
-    which is why ``--graph -S`` shows ``...`` rows.
+    reject, pass ``--skip`` commits by, and cut at ``-n`` printed commits. A
+    topological or date order needs the whole walk first (git's limited
+    walk), and is taken over the commits inside the date window before the
+    other filters run. The pickaxe is the one filter that leaves a commit in
+    the walk: git still draws it into the graph and only declines to print
+    it, which is why ``--graph -S`` shows ``...`` rows.
 
     ``-n`` cannot be pushed into the walker when a pickaxe is active,
     because the limit counts commits that survive the filter, not
@@ -1539,35 +1683,37 @@ def walked(
 
     Args:
         repo (BaseRepo): repository to walk.
-        starts (list[Commit]): the commits to walk back from; more than
-            one when ``--all`` seeds every ref.
+        ends (WalkEnds): where the walk starts and stops.
         flags (LogFlags): the parsed invocation.
-        hidden (tuple[Commit, ...]): commits whose whole history is
-            left out, the ``A`` of ``A..B``.
         diff (DiffFlags): the diff the pickaxe searches: its renames,
             its merge diff and its paths.
-        left (Sequence[Commit]): the ``A`` of each ``A...B``.
+
+    Raises:
+        IncompatibleLogOptionsError: ``--graph`` has no walk to draw.
     """
+    if ends.no_walk is not None and flags.graph:
+        raise IncompatibleLogOptionsError(NO_WALK, "--graph")
     if flags.max_count == 0:
         return Walk((), frozenset())
     diff = replace(diff, pickaxe=flags.pickaxe)
-    trace = _Trace() if flags.boundary else None
     simplify = (
         _Simplifier(
             repo,
             flags.pathspecs,
             flags.merge_diffs and diff.merge in ("separate", "first-parent"),
             flags.graph,
-            frozenset(commit.id for commit in hidden),
+            ends.hidden,
         )
         if flags.pathspecs
         else None
     )
-    lefts: set[bytes] = {commit.id for commit in left}
+    lefts = set(ends.left)
     source: Iterator[Commit] = (
         commit
-        for commit in _walk_history(
-            repo, starts, flags.first_parent, hidden, lefts, trace, simplify
+        for commit in (
+            _walk_history(repo, ends, flags.first_parent, lefts, simplify)
+            if ends.no_walk is None
+            else _named_commits(ends, flags.first_parent, simplify)
         )
         if _in_window(commit, flags)
     )
@@ -1610,10 +1756,14 @@ def walked(
     steps: list[WalkStep] = []
     marks: dict[bytes, str] = {}
     printed = 0
+    skipped = 0
     for commit in source:
         if not _filters_pass(commit, flags) or (
             simplify is not None and not simplify.shown[commit.id]
         ):
+            continue
+        if skipped < flags.skip:
+            skipped += 1
             continue
         shown = shows(repo, commit, diff)
         steps.append(WalkStep(commit, shown))
@@ -1625,9 +1775,8 @@ def walked(
     if flags.reverse:
         # Every commit prints after the walk, with the marks it ended on.
         marks = dict.fromkeys(lefts, LEFT_MARK)
-    stopped = flags.max_count is not None and printed >= flags.max_count
     on_left = frozenset(marks)
-    if trace is None:
+    if not flags.boundary:
         return Walk(
             tuple(steps),
             interesting,
@@ -1641,10 +1790,9 @@ def walked(
             repo,
             steps,
             dropped,
-            trace,
-            flags.order == "date",
-            stopped,
+            "date" if flags.order == "date" else "topo",
             parents,
+            simplify.followed if simplify is not None else {},
         )
         if shows(repo, commit, diff)
     ]
@@ -1665,11 +1813,9 @@ def walked(
 
 def select(
     repo: BaseRepo,
-    starts: list[Commit],
+    ends: WalkEnds,
     flags: LogFlags,
-    hidden: tuple[Commit, ...] = (),
     diff: DiffFlags = PLUMBING_DIFF,
-    left: Sequence[Commit] = (),
 ) -> list[Commit]:
     """The commits a log invocation prints, in the order it prints them.
 
@@ -1680,16 +1826,11 @@ def select(
 
     Args:
         repo (BaseRepo): repository to walk.
-        starts (list[Commit]): the commits to walk back from.
+        ends (WalkEnds): where the walk starts and stops.
         flags (LogFlags): the parsed invocation.
-        hidden (tuple[Commit, ...]): commits whose whole history is
-            left out, the ``A`` of ``A..B``.
         diff (DiffFlags): the diff the pickaxe searches.
-        left (Sequence[Commit]): the ``A`` of each ``A...B``.
     """
-    return in_print_order(
-        walked(repo, starts, flags, hidden, diff, left), flags
-    )
+    return in_print_order(walked(repo, ends, flags, diff), flags)
 
 
 def in_print_order(walk: Walk, flags: LogFlags) -> list[Commit]:

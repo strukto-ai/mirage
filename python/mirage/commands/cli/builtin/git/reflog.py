@@ -16,7 +16,6 @@ import asyncio
 import posixpath
 
 from mirage.commands.cli.builtin.git.constants import HEAD, LOGS_DIR
-from mirage.commands.cli.builtin.git.discover import is_bare
 from mirage.commands.cli.builtin.git.io import read_optional, write_file
 from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.repo import Abbreviator, config_values
@@ -111,7 +110,7 @@ async def logged(
     if values:
         normal = bool(maybe_bool(values[-1]))
     else:
-        normal = not await is_bare(vfs, location)
+        normal = not location.bare
     return normal and (name == HEAD or name.startswith(LOGGED_PREFIXES))
 
 

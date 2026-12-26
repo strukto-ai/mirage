@@ -122,5 +122,6 @@ export const LOGS_DIR = 'logs'
 export const WORKTREES = 'worktrees'
 export const GITDIR_FILE = 'gitdir'
 
-// What makes a word a pattern git reads as a path unseen.
-export const WILDCARDS = ['*', '?', '[', '\\']
+// What makes a word a pattern git reads as a path unseen: one of these with no
+// backslash before it (git 2.50.1).
+export const WILDCARD = /^(?:[^\\]|\\.)*?[*?[]/s

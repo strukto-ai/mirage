@@ -20,19 +20,15 @@ import {
   AmbiguousArgumentError,
   BadRevisionError,
   GitError,
+  LateOptionError,
   NoSuchPathError,
+  NoWalkOrderError,
   PatternCompileError,
   RevisionAndFilenameError,
+  UnbornBranchError,
+  UnresolvedRevisionError,
 } from './errors.ts'
-import {
-  BOUNDARY_MARK,
-  GRAFTED,
-  HEAD,
-  LEFT_MARK,
-  RIGHT_MARK,
-  TEMPLATE_KINDS,
-  WILDCARDS,
-} from './constants.ts'
+import { BOUNDARY_MARK, GRAFTED, HEAD, LEFT_MARK, RIGHT_MARK, TEMPLATE_KINDS } from './constants.ts'
 
 import { OPERAND } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
@@ -55,7 +51,11 @@ import { entries, shows, type DiffFlags } from './diff_output.ts'
 import { HUNK_CONTEXT } from './patch.ts'
 import type { Pickaxe } from './pickaxe.ts'
 import {
+  ALL_REFS,
   BRANCH_PREFIX,
+  EXCLUDE_OPTION,
+  excludedRef,
+  listedRefs,
   loadRefs,
   MAX_SYMREF_DEPTH,
   otherHeads,
@@ -71,10 +71,9 @@ import { sha1Hex } from '../../../../utils/hash.ts'
 import { loadMailmap, mappedIdentity, useMailmap } from './mailmap.ts'
 import { dateClock, parseDateMode } from './dates.ts'
 import { MARKER, maybeBool, splitMarked, startPoint } from './util.ts'
-import { absoluteOperand, pathspecPatterns } from './pathspec.ts'
+import { absoluteOperand, pathBase, pathspecPatterns, wildcard } from './pathspec.ts'
 import { exists } from './io.ts'
-import { splitRevisions } from './revparse.ts'
-import { inWorkTree, pathBase } from './session.ts'
+import { headBranch, resolveCommit, splitRevision } from './revparse.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { Context } from '../../../config.ts'
 import { Decoration, type DateMode, type MailmapEntry } from './types.ts'
@@ -116,8 +115,24 @@ const PERL_REGEXP = 'perl_regexp'
 const PATTERN_SYNTAXES = [BASIC_REGEXP, EXTENDED_REGEXP, FIXED_STRINGS, PERL_REGEXP]
 const COMMAND_LINE_ORIGIN = 'command line'
 const HEADER_ORIGIN = 'header'
-// What stands for every ref among a walk's revisions.
-const ALL_REFS = '--all'
+// The options that stand among a walk's revisions, by the name each is parsed
+// under, and the two orders of `--no-walk`.
+const PLACED_OPTIONS = [
+  'all',
+  'branches',
+  'tags',
+  'remotes',
+  'glob',
+  'exclude',
+  'not',
+  'no_walk',
+  'do_walk',
+]
+const NOT_OPTION = '--not'
+const NO_WALK = '--no-walk'
+const DO_WALK = '--do-walk'
+const SORTED = 'sorted'
+export const UNSORTED = 'unsorted'
 // What `log` and `show` label while the config names no other set.
 const LABELLED = [HEAD, 'refs/stash']
 const LABELLED_PREFIXES = [BRANCH_PREFIX, REMOTE_PREFIX, TAG_PREFIX]
@@ -130,6 +145,8 @@ export interface LogFlags {
   readonly authors: readonly LinePattern[]
   /** `--grep` patterns, any of which may match a line of the message. */
   readonly greps: readonly LinePattern[]
+  /** `--all-match`, each of which has to. */
+  readonly allMatch: boolean
   /** `--committer` patterns, any of which may match. */
   readonly committers: readonly LinePattern[]
   /** The worktree `.mailmap`, which `%aN`-style placeholders always read. */
@@ -152,6 +169,8 @@ export interface LogFlags {
   readonly decorate: Decoration
   /** `-n`/`--max-count`, how many commits to print; null when unlimited. */
   readonly maxCount: number | null
+  /** `--skip`, how many commits to pass by before that. */
+  readonly skip: number
   /** `--oneline`, one abbreviated row per commit. */
   readonly oneline: boolean
   /** `--reverse`, oldest first. */
@@ -168,8 +187,8 @@ export interface LogFlags {
    */
   readonly pretty: LogFormat
   /**
-   * Print abbreviated ids, which `--oneline` implies and
-   * `--pretty=oneline` alone does not.
+   * Print abbreviated ids, which `--abbrev-commit` asks for, `--oneline` implies
+   * and `--pretty=oneline` alone does not.
    */
   readonly abbrevCommit: boolean
   /** `--graph`, draw the history beside the commits. */
@@ -195,6 +214,27 @@ export interface LogFlags {
    * first-parent diff `--first-parent` implies leaves it simplified (git 2.47.3).
    */
   readonly mergeDiffs: boolean
+}
+
+/** Where a walk starts and stops. */
+export interface WalkEnds {
+  /**
+   * The commits the line names, in its order, what a range hides before what it
+   * shows.
+   */
+  readonly tips: readonly CommitFacts[]
+  /**
+   * The ids of the ones whose whole history is left out, the `A` of `A..B`; the
+   * rest are walked from.
+   */
+  readonly hidden: ReadonlySet<string>
+  /** The ids of the `A` of each `A...B`. */
+  readonly left: ReadonlySet<string>
+  /**
+   * `--no-walk`: show the tips alone, newest first (`sorted`) or as typed
+   * (`unsorted`); null to walk.
+   */
+  readonly noWalk: string | null
 }
 
 /** One commit of a walk: drawn by `--graph` always, printed unless `-S` passed it by. */
@@ -229,15 +269,6 @@ export interface Walk {
    * the rest.
    */
   readonly left: ReadonlySet<string>
-}
-
-/**
- * What a walk records for `--boundary`: every commit it took off its queue,
- * hidden ones included, in that order, and the commits it hid.
- */
-interface Trace {
-  readonly popped: string[]
-  readonly hidden: Set<string>
 }
 
 /**
@@ -362,6 +393,9 @@ export function parseFlags(
   signal?: AbortSignal,
 ): LogFlags {
   const oneline = fl.asBool('oneline')
+  let short = false
+  for (const [name] of fl.occurrences('abbrev_commit', 'no_abbrev_commit', 'oneline'))
+    short = name !== 'no_abbrev_commit'
   const pretty = prettyFormat(fl)
   const leftOnly = fl.asBool('left_only')
   const rightOnly = fl.asBool('right_only')
@@ -427,11 +461,13 @@ export function parseFlags(
     mailmap: [],
     useMailmap: true,
     greps,
+    allMatch: fl.asBool('all_match'),
     ignoreCase,
     date: parseDateMode(fl.asStr('date', 'default'), clock),
     decorate: Decoration.NONE,
     // git reads a negative count as no limit at all.
     maxCount: maxCount !== null && maxCount < 0 ? null : maxCount,
+    skip: fl.asInt('skip', 0),
     minParents: fl.asBool('merges') ? 2 : (fl.asInt('min_parents') ?? null),
     maxParents: fl.asBool('no_merges') ? 1 : (fl.asInt('max_parents') ?? null),
     firstParent: fl.asBool('first_parent'),
@@ -441,7 +477,7 @@ export function parseFlags(
     since: windowEnd(fl, ['after', 'since'], '--since', clock.now),
     until: windowEnd(fl, ['before', 'until'], '--until', clock.now),
     pretty,
-    abbrevCommit: oneline,
+    abbrevCommit: short,
     graph,
     order,
     boundary: fl.asBool('boundary'),
@@ -457,73 +493,136 @@ export function parseFlags(
 // or the first alone.
 const PARENT_DIFFS = new Set(['on', '1', 'm', 'separate', 'first-parent'])
 
+/** The first option typed after a line's first path, null for none. */
+function lateOption(argv: readonly string[], paths: readonly string[]): string | null {
+  const first = paths.length ? argv.indexOf(paths[0] ?? '') : -1
+  const tail = argv.slice(argv.length - paths.length)
+  if (first === -1 || paths.every((path, at) => path === tail[at])) return null
+  return argv.slice(first + 1).find((word) => word.startsWith('-')) ?? null
+}
+
 /**
- * A walk's operands as revisions, `--all` where it was typed among them, and
- * the patterns of the paths it is limited to, and whether `--` was on the line;
- * see `operands`.
+ * A walk's revisions, each option of `PLACED_OPTIONS` where it was typed among
+ * them, and the patterns of the paths the walk is limited to; see `operands`.
  *
  * @param ctx the line's context, carrying its argv
  * @param fl the verb's flags, for `-C`
  * @param repo the opened repository
  * @param texts the operands
+ * @param permuted whether options may follow the paths, as `shortlog` takes its
+ *   own
+ * @throws LateOptionError an option follows a path
  */
 export async function walkOperands(
   ctx: Context,
   fl: FlagView,
   repo: Repo,
   texts: readonly string[],
-): Promise<[string[], string[], boolean]> {
+  permuted = false,
+): Promise<[string[], string[]]> {
   const argv = ctx.argv ?? []
   const start = startPoint(fl).virtual
   const [leading, marked] = splitMarked(texts, argv)
   const dashed = argv.includes(MARKER)
   const present = dashed ? new Set<string>() : await presentOperands(repo, start, leading)
-  const inside = present.size > 0 && (await inWorkTree(repo.vfs, fl, repo.location))
-  const [revisions, paths] = await operands(repo, leading, dashed, present, inside)
-  if (fl.asBool('all')) {
-    const typed = fl.occurrences(OPERAND, 'all').map(([name]) => name)
-    revisions.splice(typed.indexOf('all'), 0, ALL_REFS)
+  const inside = repo.location.prefix !== null
+  const [words, paths] = await operands(repo, leading, dashed, present, inside)
+  const late = permuted ? null : lateOption(argv, paths)
+  if (late !== null) throw new LateOptionError(late)
+  for (const [at, [name, value]] of fl.occurrences(OPERAND, ...PLACED_OPTIONS).entries()) {
+    if (name === OPERAND || value === false) continue
+    const option = `--${name.replaceAll('_', '-')}`
+    words.splice(at, 0, value === true ? option : `${option}=${String(value)}`)
   }
-  const base = await pathBase(repo.vfs, fl, repo.location)
-  return [revisions, pathspecPatterns(repo.location, base, [...paths, ...marked]), dashed]
+  const base = pathBase(repo.location)
+  return [words, pathspecPatterns(repo.location, base, [...paths, ...marked])]
 }
 
 /**
- * The commits a walk starts from and hides, as `splitRevisions` reads them,
- * except that with `--` on the line a revision that resolves to nothing is a
- * bad revision (git 2.47.3).
+ * Whether a walk's words ask for any commit, rather than leave it at HEAD: a
+ * revision does, and an option that lists refs, though it finds none.
  *
- * The starts are in the order typed, since commits of the same second print in
- * the order the walk was given them (git 2.50.1).
+ * @param words the words, as `walkOperands` gives them
+ */
+export function namesRevisions(words: readonly string[]): boolean {
+  const modes = [NOT_OPTION, NO_WALK, DO_WALK, EXCLUDE_OPTION]
+  return words.some((word) => !modes.includes(word.split('=', 1)[0] ?? ''))
+}
+
+/**
+ * The commit a walk starts from when its line names none.
+ *
+ * @throws UnbornBranchError the branch HEAD is on has no commit
+ */
+async function headCommit(repo: Repo): Promise<CommitFacts> {
+  try {
+    return await commitFacts(repo, await resolveCommit(repo, HEAD))
+  } catch (err) {
+    if (!(err instanceof AmbiguousArgumentError)) throw err
+    const refs = await loadRefs(repo.vfs, repo.location.gitdir, repo.location.commondir)
+    const branch = headBranch(refs)
+    throw branch === null ? err : new UnbornBranchError(branch)
+  }
+}
+
+/**
+ * Where a walk's words start it and stop it, HEAD when they name nothing.
+ *
+ * The tips are in the order typed, since commits of the same second print in
+ * the order the walk was given them. `--not` swaps what the words after it show
+ * and hide until the next one, `--exclude` speaks to the next option that lists
+ * refs, and anything hidden makes the line a walk again, as `--do-walk` does
+ * (git 2.50.1).
  *
  * @param repo the opened repository
- * @param revisions the revision operands, `ALL_REFS` among them for every ref
- * @param dashed whether `--` is on the line
+ * @param words the words, as `walkOperands` gives them
+ * @param noWalk what the verb does without `--no-walk`
+ * @throws NoWalkOrderError `--no-walk` names no order there is
+ * @throws UnbornBranchError the line leaves it at HEAD, which has no commit
  */
 export async function walkEnds(
   repo: Repo,
-  revisions: readonly string[],
-  dashed: boolean,
-): Promise<[CommitFacts[], CommitFacts[], CommitFacts[]]> {
-  const starts: CommitFacts[] = []
-  const hidden: CommitFacts[] = []
-  const left: CommitFacts[] = []
-  for (const revision of revisions) {
-    if (revision === ALL_REFS) {
-      for (const commit of await refCommits(repo)) starts.push(commit)
+  words: readonly string[],
+  noWalk: string | null = null,
+): Promise<WalkEnds> {
+  // HEAD stands for itself, whatever `--not` says.
+  const tips = namesRevisions(words) ? [] : [await headCommit(repo)]
+  const hidden = new Set<string>()
+  const left = new Set<string>()
+  let excludes: string[] = []
+  let negated = false
+  for (const word of words) {
+    const equals = word.indexOf('=')
+    const name = equals === -1 ? word : word.slice(0, equals)
+    if (word === NOT_OPTION) {
+      negated = !negated
       continue
     }
-    try {
-      const [shown, excluded, lefts] = await splitRevisions(repo, [revision])
-      starts.push(...shown)
-      hidden.push(...excluded)
-      left.push(...lefts)
-    } catch (err) {
-      if (!dashed || !(err instanceof AmbiguousArgumentError)) throw err
-      throw new BadRevisionError(err.revision)
+    if (word === DO_WALK) {
+      noWalk = null
+      continue
     }
+    if (name === NO_WALK) {
+      noWalk = equals === -1 ? SORTED : word.slice(equals + 1)
+      if (noWalk !== SORTED && noWalk !== UNSORTED) throw new NoWalkOrderError(noWalk)
+      continue
+    }
+    if (name === EXCLUDE_OPTION) {
+      excludes.push(word.slice(equals + 1))
+      continue
+    }
+    const listing = word.startsWith('--')
+    const [shown, kept, lefts]: [CommitFacts[], CommitFacts[], CommitFacts[]] = listing
+      ? [await refCommits(repo, word, excludes), [], []]
+      : await splitRevision(repo, word)
+    if (listing) excludes = []
+    for (const commit of [...kept, ...shown]) tips.push(commit)
+    const excluded = negated ? shown : kept
+    if (excluded.length) noWalk = null
+    for (const commit of excluded) hidden.add(commit.oid)
+    for (const commit of lefts) left.add(commit.oid)
   }
-  return [starts, hidden, left]
+  return { tips, hidden, left, noWalk }
 }
 
 /**
@@ -543,19 +642,31 @@ async function presentOperands(
   return found
 }
 
-/** Whether an operand is a pattern, which git takes as a path without looking for it. */
-function wildcard(text: string): boolean {
-  return WILDCARDS.some((char) => text.includes(char))
+/**
+ * Resolve revisions a line resolves twice, dropping the warnings that gives
+ * this time.
+ *
+ * @param repo the opened repository
+ * @param resolve what resolves them
+ */
+export async function unwarned<T>(repo: Repo, resolve: () => Promise<T>): Promise<T> {
+  const kept = repo.ambiguous?.length ?? 0
+  try {
+    return await resolve()
+  } finally {
+    repo.ambiguous?.splice(kept)
+  }
 }
 
 /**
  * Split the operands before any `--` into revisions and paths.
  *
- * With `--` on the line they are all revisions. Without it each is a revision
- * while it resolves as one, and one that also names a file is refused as
- * ambiguous, though only in the work tree; the first that does not resolve
- * starts the paths, which then have to name something in the working tree, as
- * every later operand does, unless it is a wildcard pattern (git 2.47.3).
+ * With `--` on the line they are all revisions, and one that resolves to nothing
+ * is a bad revision. Without it each is a revision while it resolves as one,
+ * whatever the object, and one that also names a file is refused as ambiguous,
+ * though only in the work tree; the first that does not resolve starts the paths,
+ * which then have to name something in the working tree, as every later operand
+ * does, unless it is a wildcard pattern (git 2.47.3).
  *
  * @param inside whether the line runs in the work tree
  */
@@ -566,10 +677,15 @@ async function operands(
   present: ReadonlySet<string>,
   inside: boolean,
 ): Promise<[string[], string[]]> {
-  if (dashed) return [[...leading], []]
   for (const [index, text] of leading.entries()) {
-    if (!(await resolves(repo, text))) {
-      if (!present.has(text) && !wildcard(text)) throw new AmbiguousArgumentError(text)
+    try {
+      // The warnings resolving it gives are left to the walk, which resolves it
+      // again.
+      await unwarned(repo, () => splitRevision(repo, text))
+    } catch (err) {
+      if (!(err instanceof UnresolvedRevisionError)) throw err
+      if (dashed) throw new BadRevisionError(text)
+      if (!present.has(text) && !wildcard(text)) throw err
       for (const later of leading.slice(index + 1)) {
         if (!present.has(later) && !wildcard(later)) throw new NoSuchPathError(later)
       }
@@ -578,23 +694,6 @@ async function operands(
     if (inside && present.has(text)) throw new RevisionAndFilenameError(text)
   }
   return [[...leading], []]
-}
-
-/**
- * Whether an operand resolves as a revision, the warnings resolving it gives
- * left to the walk, which resolves it again.
- */
-async function resolves(repo: Repo, text: string): Promise<boolean> {
-  const kept = repo.ambiguous?.length ?? 0
-  try {
-    await splitRevisions(repo, [text])
-    return true
-  } catch (err) {
-    if (err instanceof AmbiguousArgumentError) return false
-    throw err
-  } finally {
-    repo.ambiguous?.splice(kept)
-  }
 }
 
 /** Whether an isomorphic-git error means "not that object type". */
@@ -641,21 +740,33 @@ export async function resolvedRefs(repo: Repo): Promise<Map<string, string>> {
 }
 
 /**
- * Every commit a ref points at, tags peeled, for `--all`: the refs in name
- * order, then HEAD, then the HEADs of the repository's other checkouts (git
- * 2.50.1).
+ * Every commit the refs an option lists point at, tags peeled, in name order.
+ * `--all` goes on to HEAD, then to the HEADs of the repository's other checkouts
+ * (git 2.50.1).
  *
+ * @param repo repository whose refs to enumerate
+ * @param word the option as typed
+ * @param excludes the `--exclude` patterns before it
  * @throws GitError a ref names an object the repository lacks
  */
-async function refCommits(repo: Repo): Promise<CommitFacts[]> {
+async function refCommits(
+  repo: Repo,
+  word: string,
+  excludes: readonly string[],
+): Promise<CommitFacts[]> {
   const refs = await resolvedRefs(repo)
-  const names = [...refs.keys()].filter((name) => name !== HEAD).sort(compareCodePoints)
+  const names = [...refs.keys()].sort(compareCodePoints)
+  const chosen = (listedRefs(names, word, excludes) ?? []).map(([, name]) => name)
+  const every = word === ALL_REFS
+  if (every && !excludedRef(HEAD, excludes)) chosen.push(HEAD)
   const named: [string, string][] = []
-  for (const name of [...names, HEAD]) {
+  for (const name of chosen) {
     const oid = refs.get(name)
     if (oid !== undefined) named.push([name, oid])
   }
-  for (const head of await otherHeads(repo.vfs, repo.location)) named.push(head)
+  if (every)
+    for (const head of await otherHeads(repo.vfs, repo.location))
+      if (!excludedRef(head[0], excludes)) named.push(head)
   const commits: CommitFacts[] = []
   for (const [name, oid] of named) {
     try {
@@ -866,17 +977,19 @@ async function decorateHead(
 /**
  * git's default history simplification, for a walk limited to paths.
  *
- * A commit is shown when it is not TREESAME to its parents, its tree and
- * theirs holding the same entries at the paths: a root when the paths hold
- * anything, a commit with one parent when it changed them, and a merge only
- * when no parent is TREESAME to it. A merge TREESAME to a parent leads on to
- * the first such parent alone, so history the paths came by some other way
- * drops out. A parent the walk hid on its way down does not count, while one it
- * was told to hide (`^A`, a range's left end, the merge base of `A...B`) does
- * (git 2.47.3). When merges are diffed against each parent (`-m`,
- * `--diff-merges=first-parent`) git keeps their whole history instead: a merge
- * leads on to every parent and is shown when it differs from any of them, or
- * always where `--graph` draws the history. Mirrors _Simplifier in history.py.
+ * A commit is shown when it is not TREESAME to its parents, its tree and theirs
+ * holding the same entries at the paths: a root when the paths hold anything, a
+ * commit with one parent when it changed them, and a merge only when no parent
+ * is TREESAME to it. A merge TREESAME to a parent leads on to the first such
+ * parent alone, so history the paths came by some other way drops out. A parent
+ * the walk hid on its way down does not count, while one it was told to hide
+ * (`^A`, a range's left end, the merge base of `A...B`) does (git 2.47.3). A
+ * merge with no parent that counts is shown when it differs from any, and
+ * `--first-parent` still counts the second (git 2.50.1). When merges are diffed
+ * against each parent (`-m`, `--diff-merges=first-parent`) git keeps their
+ * whole history instead: a merge leads on to every parent and is shown when it
+ * differs from any of them, or always where `--graph` draws the history.
+ * Mirrors _Simplifier in history.py.
  */
 class Simplifier {
   private readonly views = new Map<string, string | null>()
@@ -933,24 +1046,30 @@ class Simplifier {
     hidden: ReadonlySet<string>,
   ): Promise<readonly string[]> {
     this.hidden = hidden
+    const counts = (parent: string): boolean => !hidden.has(parent) || this.bottoms.has(parent)
+    const counted = parents.filter(counts)
+    // `--first-parent` hands over one parent of several.
+    const weighed = commit.parents.slice(0, parents.length + 1)
+    const compared = weighed.some(counts) ? counted : parents
+    const differs = async (): Promise<boolean> => {
+      for (const parent of compared) if (!(await this.same(commit.oid, parent))) return true
+      return false
+    }
     let followed = parents
     let shown: boolean
     const [first] = commit.parents
     if (first === undefined) shown = (await this.view(commit.oid)) !== null
     else if (commit.parents.length === 1) shown = !(await this.same(commit.oid, first))
-    else if (this.full) {
-      shown = this.graph
-      for (const parent of parents) if (!(await this.same(commit.oid, parent))) shown = true
-    } else {
+    else if (this.full) shown = this.graph || (await differs())
+    else {
       let same: string | null = null
-      for (const parent of parents) {
-        if (hidden.has(parent) && !this.bottoms.has(parent)) continue
+      for (const parent of counted) {
         if (await this.same(commit.oid, parent)) {
           same = parent
           break
         }
       }
-      shown = same === null
+      shown = same === null && (await differs())
       if (same !== null) followed = [same]
     }
     this.shown.set(commit.oid, shown)
@@ -1006,6 +1125,39 @@ class Simplifier {
 }
 
 /**
+ * Hide commits, and all that is known to lie below them.
+ *
+ * @param oids the ids to hide
+ * @param hidden takes every id hidden
+ * @param known the commits read so far, by id
+ */
+function hide(
+  oids: readonly string[],
+  hidden: Set<string>,
+  known: ReadonlyMap<string, CommitFacts>,
+): void {
+  const stack = [...oids]
+  for (let oid = stack.pop(); oid !== undefined; oid = stack.pop()) {
+    if (hidden.has(oid)) continue
+    hidden.add(oid)
+    for (const parent of known.get(oid)?.parents ?? []) stack.push(parent)
+  }
+}
+
+/**
+ * Hide what a line hides before any walk: the tips it says and their parents
+ * (git 2.50.1).
+ *
+ * @param ends where the walk starts and stops
+ * @param hidden takes every id hidden
+ */
+function hideTips(ends: WalkEnds, hidden: Set<string>): void {
+  const known = new Map(ends.tips.map((commit) => [commit.oid, commit]))
+  for (const oid of ends.hidden) hidden.add(oid)
+  for (const oid of ends.hidden) hide(known.get(oid)?.parents ?? [], hidden, known)
+}
+
+/**
  * Walk history from a set of commits, newest first, along every parent.
  *
  * Ordered by committer time with ties broken by insertion, which is what a
@@ -1014,62 +1166,57 @@ class Simplifier {
  *
  * A hidden commit takes its whole ancestry out of the walk, through every
  * parent even under `--first-parent`, which is how git carries a range's
- * exclusion. With anything hidden the walk is git's limited one: it holds what
- * it finds, so a commit that a later hidden one turns out to reach still drops
- * out, and it runs past the point where every queued commit is hidden by
- * git's slop of five hidden commits, restarted whenever one is dated no older
- * than the last shown one. That slack is what keeps a history whose dates run
- * backwards from leaking commits the hidden side reaches late.
+ * exclusion. Its parents are hidden from the start and theirs once it leaves
+ * the queue, with everything known to lie below, which settles what a merge
+ * limited to paths is compared with. With anything hidden the walk is git's
+ * limited one: it holds what it finds, so a commit that a later hidden one
+ * turns out to reach still drops out, and it runs past the point where every
+ * queued commit is hidden by git's slop of five hidden commits, restarted
+ * whenever one is dated no older than the last shown one. That slack is what
+ * keeps a history whose dates run backwards from leaking commits the hidden
+ * side reaches late.
+ *
+ * @param repo repository to walk
+ * @param ends where the walk starts and stops
+ * @param firstParent `--first-parent`
+ * @param left the `A` of each `A...B`, to which the walk adds every parent it
+ *   goes on to from one
+ * @param simplify the path limiting that picks which parents a commit leads on
+ *   to, null to follow them all
  */
 async function* walkHistory(
   repo: Repo,
-  starts: readonly CommitFacts[],
+  ends: WalkEnds,
   firstParent: boolean,
-  hidden: readonly CommitFacts[],
   left: Set<string>,
-  trace: Trace | null = null,
   simplify: Simplifier | null = null,
 ): AsyncGenerator<CommitFacts> {
-  const seen = new Set<string>()
-  const excluded = trace?.hidden ?? new Set<string>()
-  const visited = new Map<string, CommitFacts>()
+  const seen = new Map<string, CommitFacts>()
+  const excluded = new Set<string>()
   const queue: CommitFacts[] = []
   const held: CommitFacts[] = []
-  const hide = async (oids: readonly string[]): Promise<void> => {
-    const stack = [...oids]
-    for (let oid = stack.pop(); oid !== undefined; oid = stack.pop()) {
-      if (excluded.has(oid)) continue
-      excluded.add(oid)
-      const known = visited.get(oid)
-      if (known !== undefined) for (const item of known.parents) stack.push(item)
-      else if (!seen.has(oid)) {
-        seen.add(oid)
-        queue.push(await commitFacts(repo, oid))
-      }
-    }
-  }
-  for (const commit of hidden) {
-    if (seen.has(commit.oid)) continue
-    seen.add(commit.oid)
-    excluded.add(commit.oid)
+  const add = (commit: CommitFacts): void => {
+    if (seen.has(commit.oid)) return
+    seen.set(commit.oid, commit)
     queue.push(commit)
   }
-  for (const start of starts) {
-    if (seen.has(start.oid)) continue
-    seen.add(start.oid)
-    queue.push(start)
-  }
-  const limited = hidden.length > 0
+  for (const commit of ends.tips) add(commit)
+  hideTips(ends, excluded)
+  const limited = ends.hidden.size > 0
   let slop = SLOP
   let date = Infinity
   while (queue.length > 0) {
     queue.sort((a, b) => b.committerTime - a.committerTime)
     const next = queue.shift()
     if (next === undefined) break
-    visited.set(next.oid, next)
-    trace?.popped.push(next.oid)
     if (excluded.has(next.oid)) {
-      await hide(next.parents)
+      for (const parent of next.parents) {
+        hide([parent], excluded, seen)
+        if (seen.has(parent)) continue
+        const loaded = await commitFacts(repo, parent)
+        add(loaded)
+        hide(loaded.parents, excluded, seen)
+      }
       if (queue.length === 0) break
       const newest = queue.reduce((most, commit) => Math.max(most, commit.committerTime), -Infinity)
       if (date <= newest || !queue.every((commit) => excluded.has(commit.oid))) slop = SLOP
@@ -1083,11 +1230,7 @@ async function* walkHistory(
     if (left.has(next.oid)) for (const parent of parents) left.add(parent)
     if (limited) held.push(next)
     else yield next
-    for (const parent of parents) {
-      if (seen.has(parent)) continue
-      seen.add(parent)
-      queue.push(await commitFacts(repo, parent))
-    }
+    for (const parent of parents) if (!seen.has(parent)) add(await commitFacts(repo, parent))
   }
   for (const commit of held) if (!excluded.has(commit.oid)) yield commit
 }
@@ -1207,12 +1350,18 @@ function inWindow(commit: CommitFacts, flags: LogFlags): boolean {
 async function messageMatches(
   message: string,
   greps: readonly LinePattern[],
+  every: boolean,
   signal?: AbortSignal,
 ): Promise<boolean> {
   const lines = message.split('\n')
-  for (const pattern of greps)
+  const matches = async (pattern: LinePattern): Promise<boolean> => {
     for (const line of lines) if (await hits(pattern, line, signal)) return true
-  return false
+    return false
+  }
+  // The first pattern that settles it: one that fails when each has to match,
+  // one that matches when any may.
+  for (const pattern of greps) if ((await matches(pattern)) !== every) return !every
+  return every
 }
 
 /**
@@ -1237,8 +1386,9 @@ async function identMatches(
 
 /**
  * Whether a commit passes `--author`, `--grep`, `--merges`, `--no-merges` and
- * kin. Several `--author`s or several `--grep`s are alternatives, while an
- * `--author` and a `--grep` must both match.
+ * kin. Several `--author`s or several `--grep`s are alternatives, except that
+ * `--all-match` asks for every `--grep`, while an `--author` and a `--grep` must
+ * both match.
  */
 async function filtersPass(commit: CommitFacts, flags: LogFlags): Promise<boolean> {
   const mailmap = flags.useMailmap ? flags.mailmap : []
@@ -1254,7 +1404,12 @@ async function filtersPass(commit: CommitFacts, flags: LogFlags): Promise<boolea
   }
   if (
     flags.greps.length &&
-    !(await messageMatches(bytes?.message ?? commit.message, flags.greps, flags.signal))
+    !(await messageMatches(
+      bytes?.message ?? commit.message,
+      flags.greps,
+      flags.allMatch,
+      flags.signal,
+    ))
   )
     return false
   if (flags.minParents !== null && commit.parents.length < flags.minParents) return false
@@ -1270,100 +1425,89 @@ async function filtersPass(commit: CommitFacts, flags: LogFlags): Promise<boolea
  *
  * A boundary commit is a parent, any parent, of a walked commit that the walk
  * did not take itself: a hidden one, one a filter left out, or one past `-n`. A
- * pickaxe does not leave a commit out of the walk, so the parents of a commit
- * it passed by count too; the paths do.
+ * pickaxe does not leave a commit out of the walk, so the parents of a commit it
+ * passed by count too; the paths do.
  *
- * Under `--date-order` they print newest first. Otherwise they follow the walk:
- * each one leaving the queue with no boundary child listed goes to the front,
- * and each listed one puts its boundary parents right after itself, in parent
- * order, so a run of commits git reaches through one another prints together
- * and later runs print first. The ones `-n` cut off print before them all, and
- * the ones the walk never reached after, newest first (git 2.47.3; the order
- * differs at times where git reaches one only through another's merge).
+ * They print in the reverse of the order the walked commits first name them in,
+ * except that none comes before a child of its own (git 2.50.1).
  *
  * @param repo repository holding the commits
  * @param steps the walked commits
- * @param dropped the commits of the side the line leaves out, which bound
- *   nothing
- * @param trace the walk's queue order and hidden set
- * @param byDate `--date-order`
- * @param stopped whether `-n` cut the walk short
- * @param parents the parents the walk prints its commits with, each commit's
- *   own when absent
+ * @param dropped the commits of the side the line leaves out, which bound nothing
+ * @param order `date` under `--date-order`
+ * @param parents the parents the walk prints its commits with, each commit's own
+ *   when absent
+ * @param followed the parents paths cut a commit down to, each commit's own when
+ *   absent
  */
 async function boundaryOf(
   repo: Repo,
   steps: readonly WalkStep[],
   dropped: ReadonlySet<string>,
-  trace: Trace,
-  byDate: boolean,
-  stopped: boolean,
+  order: 'topo' | 'date',
   parents: ReadonlyMap<string, readonly string[]>,
+  followed: ReadonlyMap<string, readonly string[]>,
 ): Promise<CommitFacts[]> {
-  const walkedIds = new Set(steps.map((step) => step.commit.oid))
-  const found = new Map<string, CommitFacts>()
-  for (const step of steps) {
-    for (const parent of parents.get(step.commit.oid) ?? step.commit.parents) {
-      if (!walkedIds.has(parent) && !dropped.has(parent) && !found.has(parent))
-        found.set(parent, await commitFacts(repo, parent))
-    }
+  const taken = new Set([...steps.map((step) => step.commit.oid), ...dropped])
+  const named = new Set<string>()
+  for (const { commit } of steps)
+    for (const parent of parents.get(commit.oid) ?? commit.parents)
+      if (!taken.has(parent)) named.add(parent)
+  const found: CommitFacts[] = []
+  for (const oid of [...named].reverse()) found.push(await commitFacts(repo, oid))
+  const below = new Map(found.map(({ oid, parents }) => [oid, followed.get(oid) ?? parents]))
+  return sortCommits(found, order, below)
+}
+
+/**
+ * The commits a line names, each once, for `--no-walk`.
+ *
+ * @param ends the commits, and the order they print in
+ * @param firstParent `--first-parent`
+ * @param simplify the path limiting that settles which are shown, null for no
+ *   paths
+ */
+async function* namedCommits(
+  ends: WalkEnds,
+  firstParent: boolean,
+  simplify: Simplifier | null,
+): AsyncGenerator<CommitFacts> {
+  const hidden = new Set<string>()
+  hideTips(ends, hidden)
+  const named = new Map<string, CommitFacts>()
+  for (const commit of ends.tips) if (!hidden.has(commit.oid)) named.set(commit.oid, commit)
+  const commits = [...named.values()]
+  if (ends.noWalk === SORTED) commits.sort((a, b) => b.committerTime - a.committerTime)
+  for (const commit of commits) {
+    const parents = firstParent ? commit.parents.slice(0, 1) : commit.parents
+    await simplify?.follow(commit, parents, new Set())
+    yield commit
   }
-  const time = (oid: string): number => found.get(oid)?.committerTime ?? 0
-  const newest = (oids: Iterable<string>): string[] => [...oids].sort((a, b) => time(b) - time(a))
-  const facts = (oids: readonly string[]): CommitFacts[] =>
-    oids.flatMap((oid) => {
-      const commit = found.get(oid)
-      return commit === undefined ? [] : [commit]
-    })
-  if (byDate) return facts(newest(found.keys()))
-  const lastStep = steps[steps.length - 1]
-  const last =
-    stopped && lastStep !== undefined
-      ? trace.popped.indexOf(lastStep.commit.oid)
-      : trace.popped.length
-  const passed = trace.popped.slice(0, last + 1)
-  const reached = new Set(passed)
-  const cut = newest([...found.keys()].filter((oid) => !trace.hidden.has(oid) && !reached.has(oid)))
-  const cutSet = new Set(cut)
-  const listed: string[] = []
-  for (const oid of passed) {
-    if (found.has(oid) && !cutSet.has(oid) && !listed.includes(oid)) listed.unshift(oid)
-    const at = listed.indexOf(oid)
-    if (at === -1) continue
-    for (const parent of found.get(oid)?.parents ?? []) {
-      if (found.has(parent) && !cutSet.has(parent) && !listed.includes(parent))
-        listed.splice(at + 1, 0, parent)
-    }
-  }
-  const rest = newest([...found.keys()].filter((oid) => !cutSet.has(oid) && !listed.includes(oid)))
-  return facts([...cut, ...listed, ...rest])
 }
 
 /**
  * The commits a log walks, in the order it walks them.
  *
  * Order of operations is git's: walk history, drop what the filters reject,
- * and cut at `-n` printed commits. A topological or date order needs the whole
- * walk first (git's limited walk), and is taken over the commits inside the
- * date window before the other filters run. The pickaxe is the one filter that
- * leaves a commit in the walk: git still draws it into the graph and only
- * declines to print it, which is why `--graph -S` shows `...` rows.
+ * pass `--skip` commits by, and cut at `-n` printed commits. A topological or
+ * date order needs the whole walk first (git's limited walk), and is taken over
+ * the commits inside the date window before the other filters run. The pickaxe
+ * is the one filter that leaves a commit in the walk: git still draws it into
+ * the graph and only declines to print it, which is why `--graph -S` shows
+ * `...` rows.
  *
  * @param repo repository to walk
- * @param starts the commits to walk back from; more than one when `--all`
- *   seeds every ref
+ * @param ends where the walk starts and stops
  * @param flags the parsed invocation
- * @param hidden commits whose whole history is left out, the `A` of `A..B`
  * @param diff the diff the pickaxe searches: its renames, its merge diff and its paths
  */
 export async function walked(
   repo: Repo,
-  starts: readonly CommitFacts[],
+  ends: WalkEnds,
   flags: LogFlags,
-  hidden: readonly CommitFacts[] = [],
   diff: DiffFlags = PLUMBING_DIFF,
-  left: readonly CommitFacts[] = [],
 ): Promise<Walk> {
+  if (ends.noWalk !== null && flags.graph) throw new IncompatibleLogOptionsError(NO_WALK, '--graph')
   const steps: WalkStep[] = []
   const interesting = new Set<string>()
   // The parents a path-limited walk prints its commits with: the ones `--graph`
@@ -1374,28 +1518,22 @@ export async function walked(
   if (flags.maxCount === 0)
     return { steps, interesting, boundary: [], parents, marks, left: new Set() }
   const searched: DiffFlags = { ...diff, pickaxe: flags.pickaxe }
-  const trace: Trace | null = flags.boundary ? { popped: [], hidden: new Set() } : null
   const simplify = flags.pathspecs.length
     ? new Simplifier(
         repo,
         flags.pathspecs,
         flags.mergeDiffs && (diff.merge === 'separate' || diff.merge === 'first-parent'),
         flags.graph,
-        new Set(hidden.map((commit) => commit.oid)),
+        ends.hidden,
       )
     : null
   const kept = (commit: CommitFacts): boolean =>
     simplify === null || simplify.shown.get(commit.oid) === true
-  const lefts = new Set(left.map((commit) => commit.oid))
-  let source: AsyncIterable<CommitFacts> | Iterable<CommitFacts> = walkHistory(
-    repo,
-    starts,
-    flags.firstParent,
-    hidden,
-    lefts,
-    trace,
-    simplify,
-  )
+  const lefts = new Set(ends.left)
+  let source: AsyncIterable<CommitFacts> | Iterable<CommitFacts> =
+    ends.noWalk === null
+      ? walkHistory(repo, ends, flags.firstParent, lefts, simplify)
+      : namedCommits(ends, flags.firstParent, simplify)
   const dropped = new Set<string>()
   if (flags.side !== null) {
     // git ends the walk, and so its marks, before it leaves one out.
@@ -1419,8 +1557,13 @@ export async function walked(
     source = sortCommits(window, flags.order, simplify?.followed ?? null)
   }
   let printed = 0
+  let skipped = 0
   for await (const commit of source) {
     if (!inWindow(commit, flags) || !(await filtersPass(commit, flags)) || !kept(commit)) continue
+    if (skipped < flags.skip) {
+      skipped += 1
+      continue
+    }
     const shown = await shows(repo, commit, searched)
     steps.push({ commit, shown })
     if (lefts.has(commit.oid)) marks.set(commit.oid, LEFT_MARK)
@@ -1430,12 +1573,12 @@ export async function walked(
   // Under `--reverse` every commit prints after the walk, with the marks it
   // ended on.
   if (flags.reverse) for (const oid of lefts) marks.set(oid, LEFT_MARK)
-  const stopped = flags.maxCount !== null && printed >= flags.maxCount
   const onLeft = new Set(marks.keys())
-  if (trace === null) return { steps, interesting, boundary: [], parents, marks, left: onLeft }
+  if (!flags.boundary) return { steps, interesting, boundary: [], parents, marks, left: onLeft }
   const boundary: CommitFacts[] = []
-  const date = flags.order === 'date'
-  for (const commit of await boundaryOf(repo, steps, dropped, trace, date, stopped, parents)) {
+  const order = flags.order === 'date' ? 'date' : 'topo'
+  const cut = simplify?.followed ?? new Map<string, readonly string[]>()
+  for (const commit of await boundaryOf(repo, steps, dropped, order, parents, cut)) {
     if (await shows(repo, commit, searched)) boundary.push(commit)
   }
   for (const commit of boundary) {
@@ -1457,21 +1600,17 @@ export async function walked(
  * string rather than the most recent one to touch it.
  *
  * @param repo repository to walk
- * @param starts the commits to walk back from
+ * @param ends where the walk starts and stops
  * @param flags the parsed invocation
- * @param hidden commits whose whole history is left out, the `A` of `A..B`
  * @param diff the diff the pickaxe searches
- * @param left the `A` of each `A...B`
  */
 export async function select(
   repo: Repo,
-  starts: readonly CommitFacts[],
+  ends: WalkEnds,
   flags: LogFlags,
-  hidden: readonly CommitFacts[] = [],
   diff: DiffFlags = PLUMBING_DIFF,
-  left: readonly CommitFacts[] = [],
 ): Promise<CommitFacts[]> {
-  return inPrintOrder(await walked(repo, starts, flags, hidden, diff, left), flags)
+  return inPrintOrder(await walked(repo, ends, flags, diff), flags)
 }
 
 /**

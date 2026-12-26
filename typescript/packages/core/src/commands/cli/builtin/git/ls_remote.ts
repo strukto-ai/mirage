@@ -21,7 +21,6 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { configKey } from './config.ts'
 import { dateClock } from './dates.ts'
-import { isBare } from './discover.ts'
 import { GitError, MissingRepositoryError, UsageError } from './errors.ts'
 import { UNREACHABLE, configuredHeaders } from './fetch.ts'
 import { configLines, type ConfigLine } from './fs.ts'
@@ -206,7 +205,7 @@ export async function lsRemote(
   const url = rewriteUrl(urls[0] ?? remote, urlRules(cfg)[0])
   if (fl.asBool('get_url')) return [encodeText(`${url}\n`), new IOResult()]
   let start = startPoint(fl)
-  if (location !== null) start = (await isBare(vfs, location)) ? location.gitdir : location.worktree
+  if (location !== null) start = location.bare === true ? location.gitdir : location.worktree
   let adv: Advertisement
   try {
     const repo = location === null ? null : await opened(ctx, fl)

@@ -34,7 +34,6 @@ import {
 import { popplerHelp } from '../spec/help.ts'
 import { CommandSpec, Argument, UsageStyle } from '../spec/types.js'
 import { optionError, parseFlags } from '../../workspace/executor/command/flags.ts'
-import type { ParsedCommand } from '../../workspace/executor/command/types.ts'
 import { HIMALAYA } from './builtin/himalaya/index.ts'
 import { GroupedCommand } from './types.ts'
 import { findNode, leafParse, walk } from './walk.ts'
@@ -74,17 +73,9 @@ const USAGE =
   '                          too long\n' +
   '\n'
 
-function refused(
-  fields: Partial<
-    Pick<
-      ParsedCommand,
-      'invalidOptions' | 'ambiguousOptions' | 'optionErrorKinds' | 'needsValueOptions'
-    >
-  > = {},
-): Pick<
-  ParsedCommand,
-  'invalidOptions' | 'ambiguousOptions' | 'optionErrorKinds' | 'needsValueOptions'
-> {
+type Refused = Parameters<typeof leafRefusal>[2]
+
+function refused(fields: Partial<Refused> = {}): Refused {
   return {
     invalidOptions: [],
     ambiguousOptions: [],
@@ -194,6 +185,23 @@ describe('leafRefusal', () => {
       SPEC,
     )
     expect([DEC.decode(msg), code, shown]).toEqual([line, 129, null])
+  })
+
+  // The verbs that walk history read these words themselves, and refuse them in
+  // their own words with exit 128 (git 2.50.1).
+  it.each(['log', 'rev-list', 'shortlog'])('words a walk value its own way: %s', (verb) => {
+    const words = (fields: Partial<Refused>): [string, number] => {
+      const [msg, code] = leafRefusal(UsageStyle.GIT, ARGPARSE_MESSAGE, refused(fields), verb, SPEC)
+      return [DEC.decode(msg), code]
+    }
+    expect(words({ needsValueOptions: ['--skip'], optionErrorKinds: ['needs_value'] })).toEqual([
+      "fatal: Option '--skip' requires a value\n",
+      128,
+    ])
+    expect(words({ invalidIntOptions: [['--skip', 'x']], optionErrorKinds: ['int'] })).toEqual([
+      "fatal: 'x': not an integer\n",
+      128,
+    ])
   })
 
   it('leaves the default style exactly as it was', () => {

@@ -683,6 +683,206 @@
         "stdout": "",
         "stderr": ""
       }
+    },
+    {
+      "id": "git_starts_setup",
+      "seq": 17600168,
+      "command": "(git init -q -b scratch /repo/topic && cd /repo/topic && mkdir d && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com && tree() { echo $1 > m && echo $2 > d/h && git add . && git commit -qm x && git rev-parse 'HEAD^{tree}'; } && commit() { name=$1 at=\"A <a@example.com> 170000000$2 +0000\" tree=$3 && shift 3 && { echo tree $tree; for p in \"$@\"; do echo parent $p; done; printf 'author %s\\ncommitter %s\\n\\n%s\\n' \"$at\" \"$at\" \"$name\"; } | git hash-object -w -t commit --stdin; } && c1=$(commit c1 1 $(tree 1 1)) && c2=$(commit c2 2 $(tree 2 1) $c1) && t1=$(commit t1 3 $(tree 1 2) $c1) && mg=$(commit mg 4 $(tree 2 2) $c2 $t1) && commit c3 5 $(tree 3 2) $mg > .git/refs/heads/main && echo $t1 > .git/refs/heads/topic && commit alone 6 $(git rev-parse $t1^{tree}) > .git/refs/heads/alone && commit again 7 $(git rev-parse $mg^{tree}) $t1 $c2 > .git/refs/heads/again && mkdir -p .git/refs/remotes/origin && echo $c2 > .git/refs/remotes/origin/main && echo $c1 > .git/refs/tags/v1 && git rev-parse $c1:m > .git/refs/tags/blob && git symbolic-ref HEAD refs/heads/main && rm .git/refs/heads/scratch && echo x > topic && echo x > d/new) && (git init -q -b main /repo/below && cd /repo/below && t=$(git hash-object -w -t tree --stdin < /dev/null) && c() { name=$1 at='A <a@example.com> 9 +0000' && shift && { echo tree $t; for p in \"$@\"; do echo parent $p; done; printf 'author %s\\ncommitter %s\\n\\n%s\\n' \"$at\" \"$at\" $name; } | git hash-object -w -t commit --stdin; } && x0=$(c x0) && x1=$(c x1 $x0) && x2=$(c x2 $x1) && y=$(c y $x0) && c m1 $x1 $y > .git/refs/heads/m1 && c m2 $x2 > .git/refs/heads/m2 && echo $x2 > .git/refs/heads/x2 && echo $y > .git/refs/heads/y)",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_starts_from_the_refs_an_option_lists",
+      "seq": 17600169,
+      "command": "(cd /repo/topic && for line in 'log --format=%s --branches' 'log --format=%s --branches=t*' 'log --format=%s --branches=topic' 'log --format=%s --tags' 'log --format=%s --remotes' 'log --format=%s --remotes=origin' 'log --format=%s --glob=heads/a*' 'log --format=%s --glob=refs/remotes' 'log --format=%s --exclude=a* --branches' 'log --format=%s --exclude=refs/heads/a* --all' 'log --format=%s --exclude=a* --tags --branches=al*' 'rev-list --count --remotes' 'rev-list --count --branches --not main' 'shortlog -s --branches=t*'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log --format=%s --branches: again alone c3 mg t1 c2 c1\nlog --format=%s --branches=t*: t1 c1\nlog --format=%s --branches=topic:\nlog --format=%s --tags: c1\nlog --format=%s --remotes: c2 c1\nlog --format=%s --remotes=origin: c2 c1\nlog --format=%s --glob=heads/a*: again alone t1 c2 c1\nlog --format=%s --glob=refs/remotes: c2 c1\nlog --format=%s --exclude=a* --branches: c3 mg t1 c2 c1\nlog --format=%s --exclude=refs/heads/a* --all: c3 mg t1 c2 c1\nlog --format=%s --exclude=a* --tags --branches=al*: alone c1\nrev-list --count --remotes: 2\nrev-list --count --branches --not main: 2\nshortlog -s --branches=t*: 2 A\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_not_swaps_what_is_shown_and_hidden",
+      "seq": 17600170,
+      "command": "(cd /repo/topic && for line in 'log --format=%s main --not v1' 'log --format=%s --not v1 --not main' 'log --format=%s --not ^main~1' 'log --format=%s --not main..origin/main' 'log --format=%s main --not --remotes' 'log --format=%s v1..topic --not' 'log --format=%s --not -1' 'rev-list --count main --not --glob=heads/t*'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log --format=%s main --not v1: c3 mg t1 c2\nlog --format=%s --not v1 --not main: c3 mg t1 c2\nlog --format=%s --not ^main~1: mg t1 c2 c1\nlog --format=%s --not main..origin/main: c3 mg t1\nlog --format=%s main --not --remotes: c3 mg t1\nlog --format=%s v1..topic --not: t1\nlog --format=%s --not -1: c3\nrev-list --count main --not --glob=heads/t*: 3\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_no_walk_shows_only_what_a_line_names",
+      "seq": 17600171,
+      "command": "(cd /repo/topic && for line in 'log --format=%s --no-walk v1 main topic --' 'log --format=%s --no-walk main~1 main -- d' 'log --format=%s --no-walk main~1 main -- m d' 'log --format=%s --no-walk main ^main~1' 'log --format=%s --no-walk main~2..main' 'log --format=%s --no-walk topic --do-walk --' 'log --format=%s --no-walk=unsorted v1 main v1' 'rev-list --count --no-walk main topic main --'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log --format=%s --no-walk v1 main topic --: c3 t1 c1\nlog --format=%s --no-walk main~1 main -- d:\nlog --format=%s --no-walk main~1 main -- m d: c3 mg\nlog --format=%s --no-walk main ^main~1: c3\nlog --format=%s --no-walk main~2..main: c3 mg t1\nlog --format=%s --no-walk topic --do-walk --: t1 c1\nlog --format=%s --no-walk=unsorted v1 main v1: c1 c3\nrev-list --count --no-walk main topic main --: 2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_skip_counts_what_the_filters_keep",
+      "seq": 17600172,
+      "command": "(cd /repo/topic && for line in 'log --format=%s --skip=2 main' 'log --format=%s --skip=1 -2 main' 'log --format=%s --skip=1 -2 --reverse main' 'log --format=%s --skip=1 --no-merges main' 'log --format=%s --skip=1 main -- m' 'log --format=%m%s --skip=1 --boundary origin/main..main' 'rev-list --count --skip=1 main'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log --format=%s --skip=2 main: t1 c2 c1\nlog --format=%s --skip=1 -2 main: mg t1\nlog --format=%s --skip=1 -2 --reverse main: t1 mg\nlog --format=%s --skip=1 --no-merges main: t1 c2 c1\nlog --format=%s --skip=1 main -- m: c2 c1\nlog --format=%m%s --skip=1 --boundary origin/main..main: >mg >t1 -c2 -c1\nrev-list --count --skip=1 main: 4\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_abbreviates_every_commit_line",
+      "seq": 17600173,
+      "command": "(cd /repo/topic && for line in 'log -1 --abbrev-commit main' 'log -1 --abbrev-commit --pretty=raw main~1' 'log -1 --abbrev-commit --pretty=oneline main' 'log -1 --oneline --no-abbrev-commit main' 'log -1 -m --name-only --abbrev-commit main~1' 'show -s --abbrev-commit v1'; do echo \"$line:\"; git $line; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log -1 --abbrev-commit main:\ncommit 5037240\nAuthor: A <a@example.com>\nDate:   Tue Nov 14 22:13:25 2023 +0000\n\n    c3\nlog -1 --abbrev-commit --pretty=raw main~1:\ncommit 97288a7\ntree 92a37c1590a1e8cb85cf05c9e225a459eb5cd1fc\nparent a84f86ea5ceae5e67756186a15f680006c836051\nparent 21510143d4e5564f1df55d7199e4fab71e7d3eee\nauthor A <a@example.com> 1700000004 +0000\ncommitter A <a@example.com> 1700000004 +0000\n\n    mg\nlog -1 --abbrev-commit --pretty=oneline main:\n5037240 c3\nlog -1 --oneline --no-abbrev-commit main:\n5037240ad08ebc9b1fed1907beee6cf38e9da2de c3\nlog -1 -m --name-only --abbrev-commit main~1:\ncommit 97288a7 (from a84f86e)\nMerge: a84f86e 2151014\nAuthor: A <a@example.com>\nDate:   Tue Nov 14 22:13:24 2023 +0000\n\n    mg\n\nd/h\n\ncommit 97288a7 (from 2151014)\nMerge: a84f86e 2151014\nAuthor: A <a@example.com>\nDate:   Tue Nov 14 22:13:24 2023 +0000\n\n    mg\n\nm\nshow -s --abbrev-commit v1:\ncommit 2f41689\nAuthor: A <a@example.com>\nDate:   Tue Nov 14 22:13:21 2023 +0000\n\n    c1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_reads_a_commit_with_its_parents",
+      "seq": 17600174,
+      "command": "(cd /repo/topic && for line in 'log --format=%s main^!' 'log --format=%s main~1^@' 'log --format=%s main~1^-' 'log --format=%s main~1^-2' 'log --format=%s ^main~1^@ main' 'log --format=%s main:d' 'log --format=%s main:d topic --' 'rev-list --count blob main'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log --format=%s main^!: c3\nlog --format=%s main~1^@: t1 c2 c1\nlog --format=%s main~1^-: mg t1\nlog --format=%s main~1^-2: mg c2\nlog --format=%s ^main~1^@ main: c3 mg\nlog --format=%s main:d:\nlog --format=%s main:d topic --: t1 c1\nrev-list --count blob main: 5\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_compares_a_merge_whose_parents_are_all_hidden",
+      "seq": 17600175,
+      "command": "(cd /repo/topic && for line in 'log --format=%s again..main -- d' 'log --format=%s again..main -- m' 'log --format=%s again..main -- nosuch'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log --format=%s again..main -- d: mg\nlog --format=%s again..main -- m: c3 mg\nlog --format=%s again..main -- nosuch:\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_boundary_prints_the_last_named_first",
+      "seq": 17600176,
+      "command": "(cd /repo/below && for line in 'log --format=%m%s --boundary m1 m2 ^x2 ^y' 'log --format=%m%s --boundary m2 m1 ^x2 ^y' 'log --format=%m%s --boundary --date-order m2 m1 ^x2 ^y' 'log --format=%m%s --boundary --reverse m2 m1 ^x2 ^y' 'log --format=%m%s --boundary -1 m1 m2' 'log --format=%m%s --boundary m2...m1'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log --format=%m%s --boundary m1 m2 ^x2 ^y: >m1 >m2 -x2 -x1 -y\nlog --format=%m%s --boundary m2 m1 ^x2 ^y: >m2 >m1 -y -x2 -x1\nlog --format=%m%s --boundary --date-order m2 m1 ^x2 ^y: >m2 >m1 -y -x2 -x1\nlog --format=%m%s --boundary --reverse m2 m1 ^x2 ^y: -x1 -x2 -y >m1 >m2\nlog --format=%m%s --boundary -1 m1 m2: >m1 -y -x1\nlog --format=%m%s --boundary m2...m1: <m2 >m1 <x2 >y -x1 -x0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_show_leaves_out_a_commit_its_paths_do_not_touch",
+      "seq": 17600177,
+      "command": "(cd /repo/topic && for line in 'show -s --format=%s main -- d' 'show --format=%s --name-only main -- m' 'show -s --format=%s main~1 -- d' 'show -s --format=%s main~1 -- d m' 'show -m --format=%s --name-only main~1 -- d' 'show --first-parent -s --format=%s main~1 -- d' 'show --first-parent -s --format=%s main~1 -- m' 'show main:d -- m' 'show blob -- d'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "show -s --format=%s main -- d:\nshow --format=%s --name-only main -- m: c3 m\nshow -s --format=%s main~1 -- d:\nshow -s --format=%s main~1 -- d m: mg\nshow -m --format=%s --name-only main~1 -- d: mg d/h\nshow --first-parent -s --format=%s main~1 -- d: mg\nshow --first-parent -s --format=%s main~1 -- m:\nshow main:d -- m: tree main:d h\nshow blob -- d: 1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_show_walks_a_range",
+      "seq": 17600178,
+      "command": "(cd /repo/topic && for line in 'show -s --format=%m%s v1..main' 'show -s --format=%m%s topic~1...origin/main' 'show -s --format=%s main ^v1' 'show --format=%s --name-only v1..main -- d' 'show -s --format=%s blob main~1..main' 'show -s --format=%s main..main' 'show -s --format=%s main...alone' 'show -s --format=%s main~1^@'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "show -s --format=%m%s v1..main: >c3 >mg >t1 >c2\nshow -s --format=%m%s topic~1...origin/main: >c2\nshow -s --format=%s main ^v1: c3 mg t1 c2\nshow --format=%s --name-only v1..main -- d: t1 d/h\nshow -s --format=%s blob main~1..main: c3\nshow -s --format=%s main..main:\nshow -s --format=%s main...alone: c3 alone\nshow -s --format=%s main~1^@: c2 t1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_show_reads_words_as_log_does",
+      "seq": 17600179,
+      "command": "(cd /repo/topic && for line in 'show --format=%s --name-only main m' 'show --format=%s --name-only m' 'show -s --format=%s topic --' 'show -s topic' 'show main nosuch' 'show main d nosuch' 'show main:nosuch --' 'show main d -s'; do git $line; echo $?; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "c3\n\nm\n0\nc3\n\nm\n0\nt1\n0\n128\n128\n128\n128\n128\n",
+        "stderr": "fatal: ambiguous argument 'topic': both revision and filename\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\nfatal: ambiguous argument 'nosuch': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\nfatal: nosuch: no such path in the working tree.\nUse 'git <command> -- <path>...' to specify paths that do not exist locally.\nfatal: bad revision 'main:nosuch'\nfatal: option '-s' must come before non-option arguments\n"
+      }
+    },
+    {
+      "id": "git_show_reads_a_path_from_here",
+      "seq": 17600180,
+      "command": "(cd /repo/topic/d && for line in 'show main:./h' 'show main:../m' 'show main:../' 'show :./h' 'cat-file -p :0:../m' 'ls-tree main:./' 'show main:h' 'show :h' 'cat-file -p main:h' 'show main:./nosuch' 'show main:./new' 'show main:../../x'; do git $line; echo $?; done); git -C /repo/topic/.git show main:./h; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n0\n3\n0\ntree main:../\n\nd/\nm\n0\n2\n0\n3\n0\n0\n128\n128\n128\n128\n128\n128\n128\n",
+        "stderr": "fatal: path 'd/h' exists, but not 'h'\nhint: Did you mean 'main:d/h' aka 'main:./h'?\nfatal: path 'd/h' is in the index, but not 'h'\nhint: Did you mean ':0:d/h' aka ':0:./h'?\nfatal: path 'h' does not exist in 'main'\nfatal: path 'd/nosuch' does not exist in 'main'\nfatal: path 'd/new' exists on disk, but not in 'main'\nfatal: '../../x' is outside repository at '/repo/topic'\nfatal: relative path syntax can't be used outside working tree\n"
+      }
+    },
+    {
+      "id": "git_log_refuses_an_option_after_a_path",
+      "seq": 17600181,
+      "command": "(cd /repo/topic && for line in 'log --format=%s main d --oneline' 'rev-list main d -n 1' 'diff --name-only main~1 d m --stat' 'log --format=%s main -- d --oneline' 'shortlog -s main d -n'; do git $line; echo $?; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "128\n128\n128\nt1\nc1\n0\n     2\tA\n0\n",
+        "stderr": "fatal: option '--oneline' must come before non-option arguments\nfatal: option '-n' must come before non-option arguments\nfatal: option '--stat' must come before non-option arguments\n"
+      }
+    },
+    {
+      "id": "git_grep_checks_the_words_after_the_pattern",
+      "seq": 17600182,
+      "command": "(cd /repo/topic && for line in 'grep 2 main -- d' 'grep 2 main d' 'grep 2 topic' 'grep 2 main d nosuch' 'grep 2 main d -c' 'grep 2 main:nosuch -- d'; do git $line; echo $?; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "main:d/h:2\n0\nmain:d/h:2\n0\n128\n128\n128\n128\n",
+        "stderr": "fatal: ambiguous argument 'topic': both revision and filename\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\nfatal: nosuch: no such path in the working tree.\nUse 'git <command> -- <path>...' to specify paths that do not exist locally.\nfatal: option '-c' must come before non-option arguments\nfatal: unable to resolve revision: main:nosuch\n"
+      }
+    },
+    {
+      "id": "git_walk_options_refuse_a_value_they_cannot_read",
+      "seq": 17600183,
+      "command": "(cd /repo/topic && for line in 'log --skip=x main' 'log --skip' 'rev-list --max-count=1x main' 'log --glob' 'log --graph --no-walk main' 'log --no-walk=newest main'; do git $line; echo $?; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "128\n128\n128\n128\n128\n128\n",
+        "stderr": "fatal: 'x': not an integer\nfatal: Option '--skip' requires a value\nfatal: '1x': not an integer\nfatal: Option '--glob' requires a value\nfatal: options '--no-walk' and '--graph' cannot be used together\nerror: invalid argument to --no-walk\nfatal: unrecognized argument: --no-walk=newest\n"
+      }
+    },
+    {
+      "id": "git_shortlog_counts_with_a_bare_number",
+      "seq": 17600184,
+      "command": "(cd /repo/topic && for line in 'shortlog -2 main' 'shortlog -s -3 main' 'shortlog -s -n main' 'shortlog -s --skip=1 main'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "shortlog -2 main: A (2): mg c3\nshortlog -s -3 main: 3 A\nshortlog -s -n main: 5 A\nshortlog -s --skip=1 main: 4 A\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_stat_takes_a_width_a_name_width_and_a_count",
+      "seq": 17600185,
+      "command": "(cd /repo/topic && mkdir -p deep/er && seq 1 60 > deep/er/a-long-file-name.txt && seq 1 9 > b && git add deep b && for form in '' =40 =60,12 =60,12,1 =30,,1; do echo \"$form:\"; git diff --cached --stat$form; done; git diff --cached --stat --shortstat; git diff --stat=x; echo $?)",
+      "expect": {
+        "exit": 0,
+        "stdout": ":\n b                            |  9 +++++++\n deep/er/a-long-file-name.txt | 60 ++++++++++++++++++++++++++++++++++++++++++++\n 2 files changed, 69 insertions(+)\n=40:\n b                         |  9 +\n .../a-long-file-name.txt  | 60 +++++++\n 2 files changed, 69 insertions(+)\n=60,12:\n b            |  9 ++++++\n ...-name.txt | 60 ++++++++++++++++++++++++++++++++++++++++\n 2 files changed, 69 insertions(+)\n=60,12,1:\n b | 9 +++++++++\n ...\n 2 files changed, 69 insertions(+)\n=30,,1:\n b | 9 +++++++++\n ...\n 2 files changed, 69 insertions(+)\n b                            |  9 +++++++\n deep/er/a-long-file-name.txt | 60 ++++++++++++++++++++++++++++++++++++++++++++\n 2 files changed, 69 insertions(+)\n 2 files changed, 69 insertions(+)\n129\n",
+        "stderr": "error: invalid --stat value: x\n"
+      }
+    },
+    {
+      "id": "git_branch_with_no_commit_is_named",
+      "seq": 17600186,
+      "command": "(git init -q -b main /repo/unborn && cd /repo/unborn && for line in log 'log --not' 'log -- f' show 'log --all' 'rev-list --branches'; do git $line; echo $?; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "128\n128\n128\n128\n0\n0\n",
+        "stderr": "fatal: your current branch 'main' does not have any commits yet\nfatal: your current branch 'main' does not have any commits yet\nfatal: your current branch 'main' does not have any commits yet\nfatal: your current branch 'main' does not have any commits yet\n"
+      }
+    },
+    {
+      "id": "git_starts_cleanup",
+      "seq": 17600187,
+      "command": "rm -rf /repo/topic /repo/below /repo/unborn",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
     }
   ]
 }

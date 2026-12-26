@@ -22,7 +22,13 @@ from mirage.types import Limit, MountMode
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from tests.commands.cli.builtin.git.conftest import MOUNT, commit_file, run
+from tests.commands.cli.builtin.git.conftest import (
+    MOUNT,
+    TOPIC,
+    answers,
+    commit_file,
+    run,
+)
 
 STOPPED = b"fatal: stopped after 2 files (walk_limit); narrow the pathspec\n"
 
@@ -83,3 +89,36 @@ async def test_a_work_tree_counts_against_the_mount_serving_it(
         )
         result = await ws.shell(f"{git} grep {flag}-e e; echo $?")
         assert (await result.stdout_str(), await result.stderr_str()) == answer
+
+
+@pytest.mark.asyncio
+async def test_grep_checks_the_words_that_follow_the_pattern():
+    asked = {
+        "grep 2 main -- d": (0, "main:d/h:2", ""),
+        "grep 2 main d": (0, "main:d/h:2", ""),
+        "grep 2 topic": (
+            128,
+            "",
+            "fatal: ambiguous argument 'topic': both revision and filename\n"
+            "Use '--' to separate paths from revisions, like this:\n"
+            "'git <command> [<revision>...] -- [<file>...]'\n",
+        ),
+        "grep 2 main d nosuch": (
+            128,
+            "",
+            "fatal: nosuch: no such path in the working tree.\n"
+            "Use 'git <command> -- <path>...' to specify paths that do not "
+            "exist locally.\n",
+        ),
+        "grep 2 main d -c": (
+            128,
+            "",
+            "fatal: option '-c' must come before non-option arguments\n",
+        ),
+        "grep 2 main:nosuch -- d": (
+            128,
+            "",
+            "fatal: unable to resolve revision: main:nosuch\n",
+        ),
+    }
+    assert await answers(TOPIC, asked) == asked

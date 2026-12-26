@@ -26,6 +26,8 @@ from mirage.commands.cli.constants import (
     GIT_SYNOPSES,
     GIT_USAGE_GAP,
     GIT_USAGE_WIDTH,
+    GIT_WALK_VALUES,
+    GIT_WALKERS,
     HELP_EXIT,
     POPPLER_EXIT,
     USAGE_EXIT,
@@ -1142,8 +1144,12 @@ def leaf_refusal(
         needy = parsed.needs_value_options[0]
         if needy == "n" and path in ("log", "reflog", "rev-list"):
             return b"error: -n requires an argument\n", 128, None
-        if needy == "--max-count" and path != "grep":
-            return b"fatal: Option '--max-count' requires a value\n", 128, None
+        if needy in GIT_WALK_VALUES and path in GIT_WALKERS:
+            return (
+                encode_text(f"fatal: Option '{needy}' requires a value\n"),
+                128,
+                None,
+            )
         named = (
             f"option `{needy[2:]}'"
             if needy.startswith(LONG_PREFIX)
@@ -1154,6 +1160,9 @@ def leaf_refusal(
             USAGE_EXIT,
             None,
         )
+    if kind == "int" and path in GIT_WALKERS:
+        _, value = parsed.invalid_int_options[0]
+        return encode_text(f"fatal: '{value}': not an integer\n"), 128, None
     if kind in ("invalid", "unexpected_value") and parsed.invalid_options:
         token = parsed.invalid_options[0]
         word = token if token.startswith("-") else f"-{token}"

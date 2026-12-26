@@ -49,6 +49,15 @@ export interface RepoLocation {
    * name; read after every config file.
    */
   readonly overrides?: readonly (readonly [string, string | null])[]
+  /** The repository's own config says core.bare. */
+  readonly bare?: boolean
+  /** The line has no work tree, so git looks for no file and enters none. */
+  readonly noWorkTree?: boolean
+  /**
+   * The way from the top of the work tree down to the folder the line runs in,
+   * ending in a slash unless it is empty; null for a line outside the work tree.
+   */
+  readonly prefix?: string | null
 }
 
 /** A branch's configured upstream, and how far the two have moved. */

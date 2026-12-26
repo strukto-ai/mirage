@@ -125,6 +125,8 @@ tree=$({ git ls-tree main; printf '100644 blob %s\t\377.txt\n' "$blob"; } | git 
 at 2025-05-05T10:00:00Z
 git update-ref refs/heads/odd "$(git commit-tree "$tree" -p main -m 'odd name')"
 git tag light side
+git update-ref refs/remotes/origin/main main~1
+git update-ref refs/remotes/up/topic side
 at 2025-06-03T10:00:00Z
 git tag -a annotated -m 'release two' main~1
 # A hidden side whose path back to a shared commit runs through a commit
@@ -170,6 +172,12 @@ at 2025-08-06T10:00:00Z
 printf 'élan aA\n' >> casefold.txt
 GIT_AUTHOR_NAME=élodie git commit -qam 'élan aA'
 git switch -q main
+# A ref named as a file of the work tree and, where --all does not list them,
+# a second merge of the same two commits and a history of its own.
+at 2025-08-07T10:00:00Z
+git update-ref AGAIN_HEAD "$(git commit-tree "$(git rev-parse main^{tree})" -p main~1 -p side -m 'merge again')"
+git tag staged.txt side
+git update-ref ORPHAN_HEAD "$(git commit-tree "$(git rev-parse side^{tree})" -m 'no history')"
 printf 'staged\n' > staged.txt
 git add staged.txt
 printf 'not staged\n' >> staged.txt

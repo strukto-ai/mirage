@@ -78,6 +78,25 @@ function gitTable(rows: Record<string, string[]>): ReadonlyMap<string, readonly 
 // git's revision parser does.
 export const GIT_LONG_OPTIONS = gitTable(gitLongOptions)
 
+// The verbs whose line git's revision parser reads, and the options it takes a
+// value for there, which it refuses in its own words rather than parse-options'
+// (git 2.50.1).
+export const GIT_WALKERS = ['log', 'reflog', 'reflog show', 'rev-list', 'shortlog', 'show']
+export const GIT_WALK_VALUES = new Set([
+  '--after',
+  '--author',
+  '--before',
+  '--committer',
+  '--date',
+  '--exclude',
+  '--glob',
+  '--grep',
+  '--max-count',
+  '--since',
+  '--skip',
+  '--until',
+])
+
 // The synopsis lines git's usage block opens with, keyed like
 // GIT_LONG_OPTIONS ('' is the bare `git`). git's own lines, pinned on git
 // 2.47.3 (branch's on 2.56.0), cut down to the forms mirage implements; the

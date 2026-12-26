@@ -12,8 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Iterable
-
 import pytest
 from dulwich.objects import Commit
 from dulwich.repo import MemoryRepo, Repo
@@ -22,6 +20,7 @@ from mirage.commands.cli.builtin.git import GIT
 from mirage.commands.cli.builtin.git.errors import BadDateError, GitError
 from mirage.commands.cli.builtin.git.format import subject
 from mirage.commands.cli.builtin.git.history import (
+    WalkEnds,
     _hits,
     _Simplifier,
     decoration_style,
@@ -31,10 +30,12 @@ from mirage.commands.cli.builtin.git.history import (
 from mirage.commands.cli.builtin.git.types import Decoration
 from mirage.commands.spec import parse_command, parse_to_kwargs
 from mirage.commands.spec.flag_view import FlagView
-from mirage.types import MountMode
-from mirage.vfs.ram import RAMVFS
-from mirage.workspace import Workspace
-from tests.commands.cli.builtin.git.conftest import commit_file, run
+from tests.commands.cli.builtin.git.conftest import (
+    TOPIC,
+    answers,
+    commit_file,
+    printed,
+)
 
 NO_FLAGS: dict[str, object] = {}
 
@@ -59,7 +60,8 @@ def subjects(repo_path, flags: dict[str, object]) -> list[str]:
     """
     with Repo(str(repo_path)) as repo:
         parsed = parse_flags(FlagView(flags))
-        return [subject(c) for c in select(repo, [head_of(repo)], parsed)]
+        ends = WalkEnds((head_of(repo),))
+        return [subject(c) for c in select(repo, ends, parsed)]
 
 
 def test_flags_default_to_off():
@@ -366,35 +368,6 @@ c a2 0 $(c a1 0) > .git/refs/heads/other
 """
 
 
-async def _answers(
-    setup: str, lines: Iterable[str]
-) -> dict[str, tuple[int, str, str]]:
-    """The exit code, the words printed and the error of git lines run in
-    the repository a shell line builds.
-
-    Args:
-        setup (str): the shell line, which builds it at /repo.
-        lines (Iterable[str]): the lines, less the leading ``git``.
-    """
-    answers = {}
-    with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
-        ws.register_cli("git", GIT)
-        made = await ws.shell(setup)
-        assert (made.exit_code, made.stderr) == (0, None)
-        for line in lines:
-            code, out, err = await run(ws, line)
-            answers[line] = (
-                code,
-                " ".join(out.decode().split()),
-                err.decode(),
-            )
-    return answers
-
-
-def _printed(asked: dict[str, str]) -> dict[str, tuple[int, str, str]]:
-    return {line: (0, words, "") for line, words in asked.items()}
-
-
 @pytest.mark.asyncio
 async def test_all_starts_from_the_refs_by_name_and_head_last():
     # Commits of the same second print in the order the walk was given
@@ -412,14 +385,14 @@ async def test_all_starts_from_the_refs_by_name_and_head_last():
         f"rev-list {SUBJECTS} z --all": "z1 b1 m1 r1 a1 t1 d1 c1 c0",
         "shortlog --all": "A (9): c0 c1 d1 t1 a1 r1 z1 m1 b1",
     }
-    assert await _answers(ONE_SECOND, asked) == _printed(asked)
+    assert await answers(ONE_SECOND, asked) == printed(asked)
 
 
 @pytest.mark.asyncio
 async def test_all_needs_no_commit_at_head():
     unborn = "echo 'ref: refs/heads/new' > .git/HEAD\n"
     asked = {"log --format=%s --all": "b1 m1 z1 r1 a1 t1 c1 c0"}
-    assert await _answers(ONE_SECOND + unborn, asked) == _printed(asked)
+    assert await answers(ONE_SECOND + unborn, asked) == printed(asked)
 
 
 @pytest.mark.asyncio
@@ -432,7 +405,7 @@ async def test_all_ends_with_the_heads_of_the_other_checkouts():
         # Its own HEAD, the main checkout's, then the other linked one's.
         f"{two} log --format=%s --all": "b1 m1 z1 r1 a1 t1 x2 d1 x1 c1 c0",
     }
-    assert await _answers(ONE_SECOND + LINKED, asked) == _printed(asked)
+    assert await answers(ONE_SECOND + LINKED, asked) == printed(asked)
 
 
 @pytest.mark.asyncio
@@ -442,9 +415,7 @@ async def test_a_ref_whose_object_is_missing_stops_all_and_is_not_labelled(
 ):
     lost = f"echo {'1' * 40} > .git/{ref}\n"
     label = "log -1 --format=%D main"
-    assert await _answers(
-        ONE_SECOND + LINKED + lost, ["log --all", label]
-    ) == {
+    assert await answers(ONE_SECOND + LINKED + lost, ["log --all", label]) == {
         "log --all": (128, "", f"fatal: bad object {ref}\n"),
         label: (0, "main", ""),
     }
@@ -480,7 +451,7 @@ async def test_log_labels_the_refs_git_labels():
             f"{rest}refs/notes/commits, sub/x, main"
         ),
     }
-    assert await _answers(LABELS, asked) == _printed(asked)
+    assert await answers(LABELS, asked) == printed(asked)
 
 
 @pytest.mark.asyncio
@@ -500,7 +471,7 @@ async def test_head_is_labelled_with_the_branch_its_chain_ends_at(
         f"echo 'ref: {head}' > .git/HEAD\n"
     )
     asked = {"log --format=%D": label.format("tag: t, refs/stash, o/main")}
-    assert await _answers(LABELS + chain, asked) == _printed(asked)
+    assert await answers(LABELS + chain, asked) == printed(asked)
 
 
 @pytest.mark.asyncio
@@ -525,7 +496,7 @@ async def test_the_mark_tells_the_sides_of_a_symmetric_range():
             "<a2 <a1 >c1 >c2 >r1 >r2"
         ),
     }
-    assert await _answers(SIDES, asked) == _printed(asked)
+    assert await answers(SIDES, asked) == printed(asked)
 
 
 @pytest.mark.asyncio
@@ -561,7 +532,7 @@ async def test_left_right_marks_a_commit_before_its_id():
             "|/ o 320510e c2"
         ),
     }
-    assert await _answers(SIDES, asked) == _printed(asked)
+    assert await answers(SIDES, asked) == printed(asked)
 
 
 @pytest.mark.asyncio
@@ -583,7 +554,7 @@ async def test_left_right_counts_the_two_sides_apart():
         f"rev-list --left-right --count {line}": counts
         for line, counts in sides.items()
     }
-    assert await _answers(SIDES, asked) == _printed(asked)
+    assert await answers(SIDES, asked) == printed(asked)
 
 
 @pytest.mark.asyncio
@@ -605,7 +576,7 @@ async def test_one_side_leaves_out_the_commits_of_the_other():
         "rev-list --left-only --boundary --count left...main": "3",
         "shortlog --left-only left...main": "A (2): l1 l2",
     }
-    assert await _answers(SIDES, asked) == _printed(asked)
+    assert await answers(SIDES, asked) == printed(asked)
 
 
 @pytest.mark.asyncio
@@ -619,10 +590,152 @@ async def test_the_two_one_side_options_refuse_each_other():
         "log --right-only --left-only main": right,
         "rev-list --right-only --left-only main": right,
     }
-    assert await _answers(SIDES, asked) == {
+    assert await answers(SIDES, asked) == {
         line: (128, "", f"fatal: {names} cannot be used together\n")
         for line, names in asked.items()
     }
+
+
+@pytest.mark.asyncio
+async def test_not_swaps_what_the_words_after_it_show_and_hide():
+    asked = {
+        "log --format=%s main --not v1": "c3 mg t1 c2",
+        "log --format=%s --not v1 --not main": "c3 mg t1 c2",
+        "log --format=%s --not ^main~1": "mg t1 c2 c1",
+        "log --format=%s --not main..origin/main": "c3 mg t1",
+        "log --format=%s main --not --remotes": "c3 mg t1",
+        "log --format=%s v1..topic --not": "t1",
+        "log --format=%s --not -1": "c3",
+        "rev-list --count --all --not main~1": "3",
+        "rev-list --count main --not --glob=heads/t*": "3",
+    }
+    assert await answers(TOPIC, asked) == printed(asked)
+
+
+@pytest.mark.asyncio
+async def test_no_walk_shows_only_the_commits_a_line_names():
+    asked = {
+        "log --format=%s --no-walk v1 main topic --": "c3 t1 c1",
+        "log --format=%s --no-walk=unsorted v1 main v1": "c1 c3",
+        "log --format=%s --no-walk main~1 main -- d": "",
+        "log --format=%s --no-walk main~1 main -- m d": "c3 mg",
+        # What hides a commit makes the line a walk, and the last word wins.
+        "log --format=%s --no-walk main ^main~1": "c3",
+        "log --format=%s --no-walk main~2..main": "c3 mg t1",
+        "log --format=%s main~2..main --no-walk v1 alone": "alone c3",
+        "log --format=%s --no-walk topic --do-walk --": "t1 c1",
+        "rev-list --count --no-walk main topic main --": "2",
+    }
+    assert await answers(TOPIC, asked) == printed(asked)
+    refused = (
+        "fatal: options '--no-walk' and '--graph' cannot be used together\n"
+    )
+    line = "log --graph --no-walk main"
+    assert await answers(TOPIC, [line]) == {line: (128, "", refused)}
+
+
+@pytest.mark.asyncio
+async def test_skip_counts_the_commits_the_filters_keep():
+    asked = {
+        "log --format=%s --skip=2 main": "t1 c2 c1",
+        "log --format=%s --skip=1 -2 main": "mg t1",
+        "log --format=%s --skip=1 -2 --reverse main": "t1 mg",
+        "log --format=%s --skip=1 --no-merges main": "t1 c2 c1",
+        "log --format=%s --skip=1 main -- m": "c2 c1",
+        "log --format=%s --skip=-1 main -1": "c3",
+        # One passed by can still bound what prints after it.
+        "log --format=%m%s --skip=1 --boundary origin/main..main": ">mg >t1 -c2 -c1",
+    }
+    assert await answers(TOPIC, asked) == printed(asked)
+
+
+# Two tips and the commits below them, all of one second: x1 and y under m1,
+# x2, a child of x1, under m2.
+BELOW = r"""
+git init -q -b main /repo && cd /repo &&
+t=$(git hash-object -w -t tree --stdin < /dev/null) &&
+c() {
+  name=$1 at='A <a@example.com> 9 +0000' && shift &&
+  { echo tree $t; for p in "$@"; do echo parent $p; done
+    printf 'author %s\ncommitter %s\n\n%s\n' "$at" "$at" $name
+  } | git hash-object -w -t commit --stdin
+} &&
+x0=$(c x0) && x1=$(c x1 $x0) && x2=$(c x2 $x1) && y=$(c y $x0) &&
+c m1 $x1 $y > .git/refs/heads/m1 && c m2 $x2 > .git/refs/heads/m2 &&
+echo $x2 > .git/refs/heads/x2 && echo $y > .git/refs/heads/y
+"""
+
+
+@pytest.mark.asyncio
+async def test_a_boundary_prints_the_last_named_first_and_children_before_parents():
+    asked = {
+        "log --format=%m%s --boundary m1 m2 ^x2 ^y": ">m1 >m2 -x2 -x1 -y",
+        "log --format=%m%s --boundary m2 m1 ^x2 ^y": ">m2 >m1 -y -x2 -x1",
+        "log --format=%m%s --boundary --date-order m2 m1 ^x2 ^y": ">m2 >m1 -y -x2 -x1",
+        "log --format=%m%s --boundary --reverse m2 m1 ^x2 ^y": "-x1 -x2 -y >m1 >m2",
+        "log --format=%m%s --boundary -1 m1 m2": ">m1 -y -x1",
+    }
+    assert await answers(BELOW, asked) == printed(asked)
+
+
+@pytest.mark.asyncio
+async def test_a_commit_stands_for_its_parents_and_an_object_for_nothing():
+    asked = {
+        "log --format=%s main^!": "c3",
+        "log --format=%s main~1^@": "t1 c2 c1",
+        "log --format=%s main~1^-": "mg t1",
+        "log --format=%s main~1^-2": "mg c2",
+        "log --format=%s ^main~1^@ main": "c3 mg",
+        "log --format=%s main:d": "",
+        "log --format=%s main:d topic --": "t1 c1",
+        "rev-list --count blob main": "5",
+    }
+    assert await answers(TOPIC, asked) == printed(asked)
+
+
+@pytest.mark.asyncio
+async def test_a_merge_with_only_hidden_parents_is_compared_with_them():
+    # The merge on main has the same two parents as the one on again.
+    asked = {
+        "log --format=%s again..main -- d": "mg",
+        "log --format=%s again..main -- m": "c3 mg",
+        "log --format=%s again..main -- nosuch": "",
+    }
+    assert await answers(TOPIC, asked) == printed(asked)
+
+
+@pytest.mark.asyncio
+async def test_a_branch_with_no_commit_is_named():
+    unborn = (
+        "fatal: your current branch 'main' does not have any commits yet\n"
+    )
+    lines = ("log", "log --not", "log -- f", "show", "log --no-walk -1")
+    asked = {line: (128, "", unborn) for line in lines}
+    asked["log --all"] = (0, "", "")
+    asked["rev-list --branches"] = (0, "", "")
+    assert await answers("git init -q -b main /repo", asked) == asked
+
+
+@pytest.mark.asyncio
+async def test_an_option_after_a_path_is_refused():
+    def late(option: str) -> tuple[int, str, str]:
+        return (
+            128,
+            "",
+            f"fatal: option '{option}' must come before non-option arguments\n",
+        )
+
+    asked = {
+        "log --format=%s main d --oneline": late("--oneline"),
+        "rev-list main d -n 1": late("-n"),
+        "diff --name-only main~1 d m --stat": late("--stat"),
+        # A path that is also an option's value, and a verb whose own
+        # options may follow the paths.
+        "log --format=%s -S m m": (0, "", ""),
+        "shortlog -s main d -n": (0, "2 A", ""),
+        "log --format=%s main -- d --oneline": (0, "t1 c1", ""),
+    }
+    assert await answers(TOPIC, asked) == asked
 
 
 def test_a_long_untouched_stretch_reaches_the_next_shown_commit():

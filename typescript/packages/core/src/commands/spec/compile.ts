@@ -280,6 +280,7 @@ export function compileSpec(spec: CommandSpec): CompiledSpec {
     if (opt.required) requiredDests.push(canonical)
     if (opt.default !== null) defaults.set(canonical, opt.default)
     if (opt.env !== null) envByDest.set(canonical, opt.env)
+    if (opt.numericShorthand) numericDest = canonical
 
     for (const short of arg.names.filter((name) => !name.startsWith('--'))) {
       if (opt.action === 'store_true' || opt.action === 'count') {
@@ -293,7 +294,6 @@ export function compileSpec(spec: CommandSpec): CompiledSpec {
       } else {
         valueSpellings.push(short)
         kindOf.set(short, opt.type)
-        if (opt.numericShorthand) numericDest = canonical
       }
     }
     for (const long of arg.names.filter((name) => name.startsWith('--'))) {

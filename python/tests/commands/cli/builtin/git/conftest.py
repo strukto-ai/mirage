@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import contextlib
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from pathlib import Path
 
 import pytest
@@ -456,6 +456,73 @@ async def run(ws: Workspace, line: str) -> tuple[int, bytes, bytes]:
     """
     result = await ws.shell(f"git -C /repo {line}")
     return result.exit_code, result.stdout or b"", result.stderr or b""
+
+
+# A merge of two one-file changes with a commit on top, a branch with no
+# history in common, a tag naming a blob, and a file named as a branch.
+TOPIC = r"""
+git init -q -b scratch /repo && cd /repo && mkdir d &&
+export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com &&
+tree() {
+  echo $1 > m && echo $2 > d/h && git add . && git commit -qm x &&
+  git rev-parse 'HEAD^{tree}'
+} &&
+commit() {
+  name=$1 at="A <a@example.com> 170000000$2 +0000" tree=$3 && shift 3 &&
+  { echo tree $tree; for p in "$@"; do echo parent $p; done
+    printf 'author %s\ncommitter %s\n\n%s\n' "$at" "$at" "$name"
+  } | git hash-object -w -t commit --stdin
+} &&
+c1=$(commit c1 1 $(tree 1 1)) &&
+c2=$(commit c2 2 $(tree 2 1) $c1) &&
+t1=$(commit t1 3 $(tree 1 2) $c1) &&
+mg=$(commit mg 4 $(tree 2 2) $c2 $t1) &&
+commit c3 5 $(tree 3 2) $mg > .git/refs/heads/main &&
+echo $t1 > .git/refs/heads/topic &&
+commit alone 6 $(git rev-parse $t1^{tree}) > .git/refs/heads/alone &&
+commit again 7 $(git rev-parse $mg^{tree}) $t1 $c2 > .git/refs/heads/again &&
+mkdir -p .git/refs/remotes/origin &&
+echo $c2 > .git/refs/remotes/origin/main && echo $c1 > .git/refs/tags/v1 &&
+git rev-parse $c1:m > .git/refs/tags/blob &&
+git symbolic-ref HEAD refs/heads/main && rm .git/refs/heads/scratch &&
+echo x > topic && echo x > d/new
+"""
+
+
+async def answers(
+    setup: str, lines: Iterable[str], folder: str = "/repo"
+) -> dict[str, tuple[int, str, str]]:
+    """The exit code, the words printed and the error of git lines run in
+    a folder of the repository a shell line builds.
+
+    Args:
+        setup (str): the shell line, which builds it at /repo.
+        lines (Iterable[str]): the lines, less the leading ``git``.
+        folder (str): where the lines run.
+    """
+    told = {}
+    with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        made = await ws.shell(setup)
+        assert (made.exit_code, made.stderr) == (0, None)
+        for line in lines:
+            done = await ws.shell(f"cd {folder} && git {line}")
+            words = (await done.stdout_str()).split()
+            told[line] = (
+                done.exit_code,
+                " ".join(words),
+                await done.stderr_str(),
+            )
+    return told
+
+
+def printed(asked: dict[str, str]) -> dict[str, tuple[int, str, str]]:
+    """What ``answers`` gives for lines that print these words.
+
+    Args:
+        asked (dict[str, str]): the words by line.
+    """
+    return {line: (0, words, "") for line, words in asked.items()}
 
 
 def blobs(*contents: bytes) -> tuple[MemoryObjectStore, list[bytes]]:

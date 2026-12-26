@@ -14,6 +14,7 @@
 
 import logging
 import re
+from collections.abc import Iterable, Sequence
 from io import BytesIO
 
 from dulwich.objects import ObjectID
@@ -46,6 +47,8 @@ from mirage.commands.cli.builtin.git.types import (
 )
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
+from mirage.utils.fnmatch import fnmatch
+from mirage.utils.glob_walk import GLOB_CHARS
 from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
 
@@ -58,9 +61,78 @@ SYMREF_PREFIX = "ref: "
 BRANCH_PREFIX = "refs/heads/"
 TAG_PREFIX = "refs/tags/"
 REMOTE_PREFIX = "refs/remotes/"
+# The options that name refs rather than one revision, and where the
+# ones that name a kind of ref look.
+ALL_REFS = "--all"
+GLOB_OPTION = "--glob"
+EXCLUDE_OPTION = "--exclude"
+REF_NAMESPACES = {
+    "--branches": BRANCH_PREFIX,
+    "--tags": TAG_PREFIX,
+    "--remotes": REMOTE_PREFIX,
+}
 MAX_SYMREF_DEPTH = 5
 SAFE_ONE_LEVEL = re.compile(r"[A-Z_]+")
 HEX_ID = re.compile(r"[0-9a-f]{40}")
+
+
+def listed_refs(
+    names: Iterable[str], word: str, excludes: Sequence[str]
+) -> list[tuple[str, str]] | None:
+    """The refs an option that lists them selects, each as the option
+    spells it and in full, in the order given; None for any other word.
+
+    A pattern with no glob character means everything under it, and
+    ``--exclude`` reads the names the listing itself reads: short under
+    a namespace, whole under ``--all`` and ``--glob``.
+
+    Args:
+        names (Iterable[str]): every ref's full name.
+        word (str): the word as typed.
+        excludes (Sequence[str]): the ``--exclude`` patterns before it.
+    """
+    name, has_value, value = word.partition("=")
+    namespace = REF_NAMESPACES.get(name)
+    if word == ALL_REFS:
+        prefix, pattern = "", f"{REFS_DIR}/*"
+    elif namespace is not None:
+        prefix, pattern = namespace, namespace + "*"
+        if has_value:
+            pattern = _implied_glob(namespace + value, value)
+    elif name == GLOB_OPTION and has_value:
+        full = value if value.startswith("refs/") else "refs/" + value
+        prefix, pattern = "", _implied_glob(full, value)
+    else:
+        return None
+    return [
+        (ref[len(prefix) :], ref)
+        for ref in names
+        if fnmatch(ref, pattern)
+        and not excluded_ref(ref[len(prefix) :], excludes)
+    ]
+
+
+def excluded_ref(name: str, excludes: Sequence[str]) -> bool:
+    """Whether an ``--exclude`` pattern matches a ref's name.
+
+    Args:
+        name (str): the name as the listing spells it.
+        excludes (Sequence[str]): the patterns.
+    """
+    return any(fnmatch(name, pattern) for pattern in excludes)
+
+
+def _implied_glob(full: str, value: str) -> str:
+    """The pattern an option's value stands for: everything below it when
+    it holds no glob character.
+
+    Args:
+        full (str): the value with its namespace before it.
+        value (str): the value as typed.
+    """
+    if any(char in value for char in GLOB_CHARS):
+        return full
+    return f"{full}*" if full.endswith("/") else f"{full}/*"
 
 
 async def read_head(vfs: Files, gitdir: PathSpec) -> HeadRef:

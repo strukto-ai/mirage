@@ -13,8 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 from dulwich.objects import Blob, Commit, ObjectID, ShaFile, Tag, Tree
 from dulwich.repo import BaseRepo
@@ -24,11 +23,7 @@ from mirage.commands.cli.builtin.git.constants import (
     TERMINATED_KINDS,
     TREE,
 )
-from mirage.commands.cli.builtin.git.dates import (
-    date_clock,
-    parse_date_mode,
-    show_date,
-)
+from mirage.commands.cli.builtin.git.dates import show_date
 from mirage.commands.cli.builtin.git.diff import compared
 from mirage.commands.cli.builtin.git.diff_output import (
     DiffFlags,
@@ -41,30 +36,36 @@ from mirage.commands.cli.builtin.git.diff_output import (
     entries,
     parse_diff_flags,
     renames_enabled,
-    shows,
 )
 from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
     GitError,
     UsageError,
 )
-from mirage.commands.cli.builtin.git.format import (
-    DEFAULT_DATE,
-    LogFormat,
-)
 from mirage.commands.cli.builtin.git.history import (
+    UNSORTED,
+    LogFlags,
+    WalkEnds,
     decorations,
     displayed,
-    pretty_format,
+    parse_flags,
+    select,
+    unwarned,
+    walk_ends,
+    walk_operands,
 )
 from mirage.commands.cli.builtin.git.io import exists
+from mirage.commands.cli.builtin.git.log import logged
 from mirage.commands.cli.builtin.git.pathspec import (
     absolute_operand,
+    path_base,
     pathspec_patterns,
 )
 from mirage.commands.cli.builtin.git.ref_fields import ident_date
 from mirage.commands.cli.builtin.git.repo import Abbreviator, config_bool
 from mirage.commands.cli.builtin.git.revparse import (
+    parent_rows,
+    range_ends,
     resolve_commit,
     resolve_object,
     tree_id,
@@ -81,12 +82,7 @@ from mirage.commands.cli.builtin.git.seen import (
     place_named,
     shown_items,
 )
-from mirage.commands.cli.builtin.git.session import opened, path_base
-from mirage.commands.cli.builtin.git.types import (
-    DateMode,
-    Decoration,
-    MailmapEntry,
-)
+from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.util import (
     check_operands,
     lone_help,
@@ -104,72 +100,14 @@ from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 
 
-@dataclass(frozen=True, slots=True)
-class ShowFlags:
-    """The commit presentation and shared diff options.
-
-    Args:
-        diff (DiffFlags): the diff options.
-        pretty (LogFormat): how the commit renders.
-        abbrev_commit (bool): print an abbreviated id, which
-            ``--oneline`` implies and ``--pretty=oneline`` alone does
-            not.
-        date (DateMode): how dates render.
-        mailmap (tuple[MailmapEntry, ...]): the worktree ``.mailmap``.
-        use_mailmap (bool): map the header identities.
-        decorate (Decoration): how the commit is labelled with its refs;
-            parse_show_flags leaves it off, and ``decoration_for``
-            settles it once the repository's config can be read.
-        left_right (bool): ``log``'s ``--left-right``, off here.
-    """
-
-    diff: DiffFlags
-    pretty: LogFormat
-    abbrev_commit: bool = False
-    date: DateMode = DEFAULT_DATE
-    mailmap: tuple[MailmapEntry, ...] = ()
-    use_mailmap: bool = True
-    decorate: Decoration = Decoration.NONE
-    left_right: bool = False
-
-
-def parse_show_flags(
-    fl: FlagView,
-    default_renames: bool = True,
-    quote_path_fully: bool = True,
-    env: Mapping[str, str] | None = None,
-) -> ShowFlags:
-    """Read the raw show flag kwargs into a frozen struct.
-
-    Args:
-        fl (FlagView): spec-validated view over the raw flag kwargs.
-        default_renames (bool): ``diff.renames``.
-        quote_path_fully (bool): ``core.quotePath``.
-        env (Mapping[str, str] | None): the command environment, for the
-            clock dates are rendered by.
-    """
-    pretty = pretty_format(fl)
-    return ShowFlags(
-        diff=parse_diff_flags(
-            fl,
-            default_merge="dense-combined",
-            default_renames=default_renames,
-            quote_path_fully=quote_path_fully,
-        ),
-        date=parse_date_mode(fl.as_str("date", "default"), date_clock(env)),
-        pretty=pretty,
-        abbrev_commit=fl.as_bool("oneline"),
-    )
-
-
-def _tagger_lines(ident: str, flags: ShowFlags) -> str:
+def _tagger_lines(ident: str, flags: LogFlags) -> str:
     """The tagger as the format shows a person: nothing for oneline, the
     date under medium, ``TaggerDate`` under fuller, and the name alone
     otherwise.
 
     Args:
         ident (str): the tag's ``tagger`` header value.
-        flags (ShowFlags): the parsed invocation.
+        flags (LogFlags): the parsed invocation.
     """
     kind = flags.pretty.kind
     marker = ident.find(" <")
@@ -187,7 +125,7 @@ def _tagger_lines(ident: str, flags: ShowFlags) -> str:
 
 
 def _tag_block(
-    repo: BaseRepo, tag: Tag, flags: ShowFlags
+    repo: BaseRepo, tag: Tag, flags: LogFlags
 ) -> tuple[str, ShaFile]:
     """What ``git show`` prints for an annotated tag ahead of the object
     it points at, and that object.
@@ -199,7 +137,7 @@ def _tag_block(
     Args:
         repo (BaseRepo): repository to read.
         tag (Tag): the annotated tag.
-        flags (ShowFlags): the parsed invocation.
+        flags (LogFlags): the parsed invocation.
     """
     text = decode_text(tag.as_raw_string())
     end = text.find("\n\n")
@@ -220,41 +158,48 @@ def _tag_block(
     return block + ("" if end == -1 else text[end + 1 :]), target
 
 
-def _commits(
-    repo: BaseRepo,
-    objects: list[tuple[str, ShaFile]],
-    flags: ShowFlags,
-) -> list[Commit]:
-    """Every commit a line shows the diff of, tags peeled, synchronously.
+def _named_objects(
+    repo: BaseRepo, words: tuple[str, ...]
+) -> list[tuple[str, ShaFile]]:
+    """Each object a line shows, under its name, HEAD when it names none.
+
     A tree it lists is read here, so an entry git refuses refuses the
     line before anything prints; a tag's tree the session cannot see is
-    left to ``render`` to skip.
+    left to ``render`` to skip. Synchronous, for a worker thread.
 
     Args:
         repo (BaseRepo): repository to read.
-        objects (list[tuple[str, ShaFile]]): each name as typed and the
-            object it resolved to.
-        flags (ShowFlags): the parsed invocation.
+        words (tuple[str, ...]): the revisions as typed, none of which
+            hides anything.
     """
-    found = []
-    for _name, obj in objects:
+    names: list[str] = []
+    for word in words or (HEAD,):
+        ends = range_ends(word)
+        parents = parent_rows(repo, word)
+        if ends is not None:
+            # An ``A...B`` with no merge base, which is both its ends.
+            names.extend(ends[:2])
+        elif parents is not None:
+            names.extend(name for name, *_ in parents)
+        else:
+            names.append(word)
+    objects = [(name, resolve_object(repo, name)) for name in names]
+    for _, obj in objects:
         target = obj
-        tagged = isinstance(target, Tag)
         while isinstance(target, Tag):
-            _block, target = _tag_block(repo, target, flags)
-        if isinstance(target, Commit):
-            found.append(target)
-        elif isinstance(target, Tree) and (
-            not tagged or located(repo, target) is not None
+            target = repo.object_store[ObjectID(target.object[1])]
+        if isinstance(target, Tree) and (
+            obj is target or located(repo, target) is not None
         ):
             decoded(target)
-    return found
+    return objects
 
 
 def _render(
     repo: BaseRepo,
     objects: list[tuple[str, ShaFile]],
-    flags: ShowFlags,
+    flags: LogFlags,
+    diff: DiffFlags,
     sides: dict[bytes, list[Side]],
 ) -> bytes:
     """Render every resolved object a line names, synchronously.
@@ -264,16 +209,17 @@ def _render(
     loop that answers those fetches. A blank line goes ahead of every
     tag and tree but the first thing shown, and ahead of every later
     commit unless the format ends each entry itself (oneline, tformat);
-    a blob takes none and counts for none, and a commit named twice
-    prints once.
+    a blob takes none and counts for none. A commit named twice prints
+    once, and one the paths leave out not at all.
 
     Args:
         repo (BaseRepo): repository to read.
         objects (list[tuple[str, ShaFile]]): each name as typed and the
             object it resolved to.
-        flags (ShowFlags): the parsed invocation.
-        sides (dict[bytes, list[Side]]): each commit's comparisons, as
-            the session sees them.
+        flags (LogFlags): the parsed invocation.
+        diff (DiffFlags): the diff options.
+        sides (dict[bytes, list[Side]]): the comparisons of each commit
+            that prints, as the session sees them.
     """
     decor = decorations(repo, flags.decorate)
     ids = Abbreviator(repo)
@@ -306,27 +252,24 @@ def _render(
                 )
             )
             shown_one = True
-        elif isinstance(target, Commit) and target.id not in shown_commits:
+        elif target.id in sides and target.id not in shown_commits:
+            assert isinstance(target, Commit)
             shown_commits.add(target.id)
-            if flags.diff.diff_filter is not None and not shows(
-                repo, target, flags.diff
-            ):
-                continue
             entry = commit_entry(
                 repo,
                 ids,
                 target,
                 flags,
-                flags.diff,
+                diff,
                 sides[target.id],
                 decor,
-                flags.diff.summary
-                and not flags.diff.no_patch
+                diff.summary
+                and not diff.no_patch
                 and flags.pretty.kind != "oneline",
             )
             parts.append(
                 (
-                    flags.diff.terminator.encode()
+                    diff.terminator.encode()
                     if shown_one and not terminated
                     else b""
                 )
@@ -349,9 +292,10 @@ async def show(
     its listing and a blob as its bytes. Every name resolves before
     anything prints (pinned against git 2.50.1).
 
-    Operands after ``--`` are pathspecs, read once the revisions have
-    resolved, as git reads them; they limit the diff to the paths they
-    name.
+    The operands are read as ``log`` reads its own: paths limit the diff
+    and leave out a commit that changes none of them, and a range, or
+    anything else that hides a commit, makes the whole line a walk that
+    prints as ``log`` would, trees, blobs and tags left out (git 2.50.1).
 
     Args:
         client (BackendClient): git reaches no service.
@@ -361,45 +305,51 @@ async def show(
             through ``ctx.vfs``.
     """
     vfs = require_vfs(ctx)
-    flags = ctx.flags
-    fl = FlagView(flags)
+    fl = FlagView(ctx.flags)
     check_operands(ctx, texts)
-    revisions, pathspecs = split_marked(tuple(texts), ctx.argv)
+    parsed = parse_flags(fl, ctx.env)
     repo, location = await opened(ctx, fl)
-    parsed = parse_show_flags(
+    diff = parse_diff_flags(
         fl,
-        await renames_enabled(vfs, location),
-        await config_bool(vfs, location, b"core", b"quotepath", True),
-        ctx.env,
+        default_merge="dense-combined",
+        default_renames=await renames_enabled(vfs, location),
+        quote_path_fully=await config_bool(
+            vfs, location, b"core", b"quotepath", True
+        ),
     )
+    words, patterns = await walk_operands(ctx, fl, repo, location, texts)
     mailmap, mapped, decorate = await displayed(
         vfs, location, fl, parsed.pretty
     )
     parsed = replace(
-        parsed, mailmap=mailmap, use_mailmap=mapped, decorate=decorate
-    )
-    objects = [
-        (name, await asyncio.to_thread(resolve_object, repo, name))
-        for name in revisions or (HEAD,)
-    ]
-    base = await path_base(vfs, fl, location)
-    parsed = replace(
         parsed,
-        diff=replace(
-            parsed.diff,
-            pathspecs=pathspec_patterns(location, base, pathspecs),
-        ),
+        mailmap=mailmap,
+        use_mailmap=mapped,
+        decorate=decorate,
+        pathspecs=patterns,
     )
-    commits = await asyncio.to_thread(_commits, repo, objects, parsed)
+    diff = replace(diff, pathspecs=patterns)
+
+    def resolved() -> tuple[WalkEnds, list[tuple[str, ShaFile]]]:
+        # On a worker thread: resolving reads objects.
+        ends = walk_ends(repo, words, UNSORTED)
+        if ends.no_walk is None:
+            return ends, []
+        with unwarned(repo):
+            return ends, _named_objects(repo, words)
+
+    ends, objects = await asyncio.to_thread(resolved)
+    if ends.no_walk is None:
+        return await logged(repo, location, ends, parsed, diff)
+    commits = await asyncio.to_thread(select, repo, ends, parsed, diff)
     rows, spans = await asyncio.to_thread(
-        commit_deltas, repo, location, commits, parsed.diff
+        commit_deltas, repo, location, commits, diff
     )
 
     async def render(shown: list[Delta]) -> ByteSource | None:
-        rendered = await asyncio.to_thread(
-            _render, repo, objects, parsed, commit_shown(shown, spans)
+        return await asyncio.to_thread(
+            _render, repo, objects, parsed, diff, commit_shown(shown, spans)
         )
-        return rendered
 
     return None, IOResult(rows=Rows(rows, render))
 
@@ -485,8 +435,9 @@ async def diff_tree(
     )
     first = revisions[0]
     second, spare = await _second_tree(ctx, fl, repo, revisions[1:])
-    base = await path_base(vfs, fl, location)
-    patterns = pathspec_patterns(location, base, (*spare, *pathspecs))
+    patterns = pathspec_patterns(
+        location, path_base(location), (*spare, *pathspecs)
+    )
     recursive = fl.as_bool("r") or parsed.patch
     if second is not None:
         pair = await asyncio.to_thread(

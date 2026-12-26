@@ -101,6 +101,14 @@ describe('parseCommand — numericShorthand', () => {
     expect(p.flags['-n']).toBe('3')
   })
 
+  // git's shortlog counts with `-3` and `--max-count`, and its `-n` sorts.
+  it('needs no short spelling', () => {
+    const counted = new CommandSpec({
+      arguments: [new Argument('--max-count', { numericShorthand: true })],
+    })
+    expect(parseCommand(counted, ['-3'], '/').flags['--max-count']).toBe('3')
+  })
+
   it('does nothing for non-numeric short tokens', () => {
     const p = parseCommand(spec, ['-x', '/ram/x'], '/')
     expect(p.flags['-n']).toBeUndefined()

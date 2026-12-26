@@ -29,7 +29,7 @@ import {
   prefixConfig,
   type DiffFlags,
 } from './diff_output.ts'
-import { HEAD, WILDCARDS } from './constants.ts'
+import { HEAD } from './constants.ts'
 
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
@@ -40,15 +40,17 @@ import { walkOperands } from './history.ts'
 import { exists } from './io.ts'
 import {
   absoluteOperand,
+  pathBase,
   pathspecPatterns,
   pathspecSelects,
   patternRoots,
   visiblePath,
+  wildcard,
 } from './pathspec.ts'
 import { configValues, Abbreviator, configBool, readCommit, type Repo } from './repo.ts'
 import { deltas, shownSides, type Delta } from './rows.ts'
 import { shownEntries } from './seen.ts'
-import { opened, pathBase, requireWorkTree } from './session.ts'
+import { opened, requireWorkTree } from './session.ts'
 import { mergeBases, rangeCommits, resolveCommit, resolveObject, treeId } from './revparse.ts'
 import {
   loneHelp,
@@ -166,7 +168,7 @@ export async function diff(
     const [old, fresh, note] = await sides(repo, revisions)
     warning = note
     if (fresh === null) {
-      await requireWorkTree(vfs, fl, repo.location)
+      await requireWorkTree(vfs, repo.location)
       const state = await readIndex(repo, repo.vfs)
       after = await workEntries(repo, vfs, state, patternRoots(pathspecs))
       indexSide = shownEntries(repo, stagedEntries(state))
@@ -248,7 +250,7 @@ async function pathOperands(
 ): Promise<void> {
   const start = startPoint(fl).virtual
   for (const word of words) {
-    if (WILDCARDS.some((char) => word.includes(char))) continue
+    if (wildcard(word)) continue
     if (await exists(repo.vfs, PathSpec.fromStrPath(absoluteOperand(start, word)))) continue
     await resolveObject(repo, word)
     throw new UsageError('', verbUsage(ctx))
@@ -351,7 +353,7 @@ export async function diffIndex(
   const tree = await treeId(repo, first)
   await pathOperands(ctx, fl, repo, words.slice(1))
   const parsed = await plumbingFlags(fl, repo)
-  const base = await pathBase(vfs, fl, repo.location)
+  const base = pathBase(repo.location)
   const pathspecs = pathspecPatterns(repo.location, base, [...words.slice(1), ...marked])
   const before = shownEntries(repo, await treeEntries(repo, tree))
   const state = await readIndex(repo, repo.vfs)

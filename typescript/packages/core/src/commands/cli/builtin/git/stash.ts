@@ -8,15 +8,12 @@ import { HELP_SWITCH, gitUsage } from '../../refusal.ts'
 import { HEAD } from './constants.ts'
 import { diff } from './diff.ts'
 import {
-  FATAL_EXIT,
   AmbiguousArgumentError,
   BadRevisionError,
+  FATAL_EXIT,
   GitError,
-  InvalidRevisionNameError,
-  PathNotAtStageError,
-  PathNotInIndexError,
-  PathNotInRevisionError,
   UnrecognizedArgumentError,
+  UnresolvedRevisionError,
   UsageError,
 } from './errors.ts'
 import { readOptional } from './io.ts'
@@ -71,14 +68,7 @@ async function listingRef(repo: Repo, revision: string): Promise<[string, number
     const ref = await expandSelector(repo, stem, revision)
     return [ref, Number(selector?.[2] ?? 0)]
   } catch (error) {
-    if (
-      error instanceof AmbiguousArgumentError ||
-      error instanceof InvalidRevisionNameError ||
-      error instanceof PathNotAtStageError ||
-      error instanceof PathNotInIndexError ||
-      error instanceof PathNotInRevisionError
-    )
-      throw new BadRevisionError(revision)
+    if (error instanceof UnresolvedRevisionError) throw new BadRevisionError(revision)
     throw error
   }
 }

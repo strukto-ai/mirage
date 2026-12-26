@@ -18,7 +18,6 @@ from typing import BinaryIO, cast
 from dulwich.config import ConfigFile
 
 from mirage.commands.cli.builtin.git.dates import date_clock
-from mirage.commands.cli.builtin.git.discover import is_bare
 from mirage.commands.cli.builtin.git.errors import (
     GitError,
     MissingRepositoryError,
@@ -250,7 +249,7 @@ async def ls_remote(
         return encode_text(f"{url}\n"), IOResult()
     start = start_point(fl)
     if location is not None:
-        bare = await is_bare(vfs, location)
+        bare = location.bare
         start = location.gitdir if bare else location.worktree
     try:
         transport = await open_transport(

@@ -12,11 +12,8 @@ from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
     BadRevisionError,
     GitError,
-    InvalidRevisionNameError,
-    PathNotAtStageError,
-    PathNotInIndexError,
-    PathNotInRevisionError,
     UnrecognizedArgumentError,
+    UnresolvedRevisionError,
     UsageError,
 )
 from mirage.commands.cli.builtin.git.io import read_optional
@@ -104,13 +101,7 @@ def _listing_ref(repo: Repo, revision: str) -> tuple[str, int] | None:
         stem = selector[1] if selector else revision
         ref = expand_selector(repo, stem, revision)
         return ref, int(selector[2]) if selector else 0
-    except (
-        AmbiguousArgumentError,
-        InvalidRevisionNameError,
-        PathNotAtStageError,
-        PathNotInIndexError,
-        PathNotInRevisionError,
-    ) as exc:
+    except UnresolvedRevisionError as exc:
         raise BadRevisionError(revision) from exc
 
 

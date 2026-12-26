@@ -190,7 +190,12 @@ def _fitted_name(path: str, column: int) -> str:
     return ELIDED + decode_text(tail)
 
 
-def stat_table(stats: list[FileStat], width: int = STAT_WIDTH) -> list[str]:
+def stat_table(
+    stats: list[FileStat],
+    width: int = STAT_WIDTH,
+    name_width: int = 0,
+    count: int = 0,
+) -> list[str]:
     """git's diffstat table: one row per path, then the summary line.
 
     A row is `` <name> | <count> <graph>``, at most ``width - 1``
@@ -207,18 +212,29 @@ def stat_table(stats: list[FileStat], width: int = STAT_WIDTH) -> list[str]:
     least when both are nonzero. Measured against git 2.50.1 and
     2.47.3 over 400 tables at 24 widths each.
 
+    The rows past ``count`` are one `` ...`` row, and only the summary
+    counts them.
+
     Args:
         stats (list[FileStat]): per-path counts from ``diffstat``.
         width (int): total line budget, git's ``--stat-width``.
+        name_width (int): the most columns a name takes, 0 for no limit
+            of its own.
+        count (int): how many rows to show, 0 for all.
     """
     if not stats:
         return []
+    whole = stats
+    if count:
+        stats = stats[: max(count, 0)]
     texts = [s for s in stats if not s.binary]
     largest = max((s.insertions + s.deletions for s in texts), default=0)
     sizes = [f"{s.old_size} -> {s.new_size} bytes" for s in stats if s.binary]
     count_column = max(len(str(largest)), len(BINARY_COUNT) if sizes else 0)
     wanted = max([largest, *map(len, sizes)])
-    widest = max(columns(s.path) for s in stats)
+    widest = max((columns(s.path) for s in stats), default=0)
+    if name_width > 0:
+        widest = min(widest, name_width)
     width = max(width, NARROWEST_NAME + NARROWEST_GRAPH + count_column + FRAME)
     room = width - FRAME - count_column
     share = width * 3 // 8 - FRAME - count_column
@@ -255,13 +271,15 @@ def stat_table(stats: list[FileStat], width: int = STAT_WIDTH) -> list[str]:
                 minus = _marks(minus, graph, largest)
                 plus = total - minus
         bar = "+" * plus + "-" * minus
-        count = f"{stat.insertions + stat.deletions:>{count_column}}"
-        rows.append(f"{cell}{count}{' ' + bar if bar else ''}")
+        changed = f"{stat.insertions + stat.deletions:>{count_column}}"
+        rows.append(f"{cell}{changed}{' ' + bar if bar else ''}")
+    if len(stats) < len(whole):
+        rows.append(" ...")
     rows.append(
         stat_line(
-            sum(not s.unmerged for s in stats),
-            sum(s.insertions for s in stats),
-            sum(s.deletions for s in stats),
+            sum(not s.unmerged for s in whole),
+            sum(s.insertions for s in whole),
+            sum(s.deletions for s in whole),
         )
     )
     return rows

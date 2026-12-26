@@ -27,6 +27,7 @@ import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { gitBool } from './util.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
+import { rstripSlash } from '../../../../utils/slash.ts'
 
 const GITDIR_PREFIX = 'gitdir:'
 const COMMON_DIR = 'commondir'
@@ -143,7 +144,7 @@ export async function discover(
         ? new NotARepositoryError(resolved.virtual, false)
         : new NotARepositoryError(gitdir.rawPath)
     }
-    return location(vfs, resolved, common, start, worktree, root)
+    return location(vfs, resolved, common, start, worktree, root, start, true)
   }
   let current = start
   let first = true
@@ -153,7 +154,7 @@ export async function discover(
     if (info !== null) {
       const gitdir =
         info.type === FileType.DIRECTORY ? candidate : await followGitfile(vfs, candidate)
-      return location(vfs, gitdir, await commonDir(vfs, gitdir), current, worktree, root)
+      return location(vfs, gitdir, await commonDir(vfs, gitdir), current, worktree, root, start)
     }
     if (first) {
       // git enters `-C` before it looks for anything, so a path it cannot
@@ -173,9 +174,9 @@ export async function discover(
     if ((await statOf(vfs, current.join('HEAD')))?.type === FileType.FILE) {
       const common = await validated(vfs, current)
       if (common !== null) {
-        const found = await location(vfs, current, common, current, worktree, root)
+        const found = await location(vfs, current, common, current, worktree, root, start)
         const inCheckout = current.virtual.endsWith(`/${GIT_DIR}`)
-        if (!inCheckout || (await isBare(vfs, found))) return found
+        if (!inCheckout || found.bare === true) return found
       }
     }
     if (current.virtual === root.virtual || current.virtual === '/') throw new NotARepositoryError()
@@ -194,7 +195,15 @@ export async function discover(
  * tree and a linked worktree included. Divergence: the `config.worktree` that
  * `extensions.worktreeConfig` adds is not read, so a linked worktree never takes
  * either key; and a bare repository that also names a core.worktree stays bare
- * without git's "do not make sense" warning. Mirrors _location in discover.py.
+ * without git's "do not make sense" warning.
+ *
+ * A work tree the line names always is one. Otherwise a bare repository has
+ * none. Nor has a line run in the git directory, unless the config names a work
+ * tree, or the line names that directory: where it runs is then the work tree
+ * (git 2.50.1). Mirrors _location in discover.py.
+ *
+ * @param start the folder the line runs in
+ * @param typed whether the line names the git directory
  */
 async function location(
   vfs: Files,
@@ -203,50 +212,42 @@ async function location(
   defaultWorktree: PathSpec,
   worktree: PathSpec | null,
   root: PathSpec,
+  start: PathSpec,
+  typed = false,
 ): Promise<RepoLocation> {
-  const located: RepoLocation = {
-    gitdir,
-    commondir: common,
-    worktree: defaultWorktree,
-    mountRoot: root,
+  const found = { gitdir, commondir: common, worktree: defaultWorktree, mountRoot: root }
+  const bare = gitBool(await configValues(vfs, found, 'core.bare'), 'core.bare', false)
+  // A linked worktree takes neither key from its repository's config.
+  const linked = gitdir.virtual !== common.virtual
+  const located = { ...found, bare: bare && !linked }
+  if (worktree !== null) return standing({ ...located, worktree }, start)
+  const configured =
+    linked || bare ? undefined : (await configValues(vfs, located, 'core.worktree')).at(-1)
+  if (configured === undefined) {
+    const entered = typed || !inGitDir(start.virtual, located)
+    return standing(located, start, entered && !located.bare)
   }
-  const bare = gitBool(await configValues(vfs, located, 'core.bare'), 'core.bare', false)
-  if (worktree !== null) return { ...located, worktree }
-  const configured = bare ? null : await configuredWorkTree(vfs, located)
-  if (configured === null) return located
   const selected = PathSpec.fromStrPath(configured, undefined, gitdir)
   if (!configured.startsWith('/')) {
     const info = await statOf(vfs, selected)
     if (info === null) throw new WorkTreeChdirError(configured)
     if (info.type !== FileType.DIRECTORY) throw new WorkTreeChdirError(configured, 'ENOTDIR')
   }
-  return { ...located, worktree: selected }
+  return standing({ ...located, worktree: selected }, start)
 }
 
 /**
- * The work tree a repository's own config names, as a submodule's does, null
- * without one. A linked worktree takes none from there.
- */
-export async function configuredWorkTree(
-  vfs: Files,
-  location: RepoLocation,
-): Promise<string | null> {
-  if (location.gitdir.virtual !== location.commondir.virtual) return null
-  const own = { ...location, overrides: [] }
-  return (await configValues(vfs, own, 'core.worktree')).at(-1) ?? null
-}
-
-/**
- * Whether core.bare leaves the repository without a work tree.
+ * The location with where the line stands filled in.
  *
- * git reads core.bare, like core.worktree, only from a repository's own config,
- * whatever `-c` says, and a linked worktree's config is its repository's, so a
- * linked worktree is never bare. A named work tree overrides it.
+ * @param found the repository and its work tree
+ * @param start the folder the line runs in
+ * @param hasTree whether the line has a work tree
  */
-export async function isBare(vfs: Files, location: RepoLocation): Promise<boolean> {
-  if (location.gitdir.virtual !== location.commondir.virtual) return false
-  const own = { ...location, overrides: [] }
-  return gitBool(await configValues(vfs, own, 'core.bare'), 'core.bare', false)
+function standing(found: RepoLocation, start: PathSpec, hasTree = true): RepoLocation {
+  const top = `${rstripSlash(found.worktree.virtual)}/`
+  const here = `${rstripSlash(start.virtual)}/`
+  const inside = hasTree && here.startsWith(top)
+  return { ...found, noWorkTree: !hasTree, prefix: inside ? here.slice(top.length) : null }
 }
 
 /** Whether a directory is the git directory or inside it. */

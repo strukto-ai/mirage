@@ -24,12 +24,11 @@ export async function shortlog(
   if (word !== null) throw new ShortlogOptionError(word, verbUsage(ctx))
   const repo = await opened(ctx, fl)
   const mailmap = await loadMailmap(repo.vfs, repo.location)
-  const [revisions, pathspecs, dashed] = await walkOperands(ctx, fl, repo, texts)
-  const flags = { ...parseFlags(fl, null, ctx.signal), pathspecs }
-  const ends = await walkEnds(repo, revisions.length ? revisions : ['HEAD'], dashed)
-  const [starts, hidden, left] = ends
+  const [words, pathspecs] = await walkOperands(ctx, fl, repo, texts, true)
+  // git compares no contents here, so -S and -G choose nothing.
+  const flags = { ...parseFlags(fl, null, ctx.signal), pathspecs, pickaxe: null }
   const groups = new Map<string, string[]>()
-  const selected = await select(repo, starts, flags, hidden, undefined, left)
+  const selected = await select(repo, await walkEnds(repo, words), flags)
   for (const commit of selected.reverse()) {
     const identity = mappedIdentity(`${commit.authorName} <${commit.authorEmail}>`, mailmap)
     const name = fl.asBool('email') ? identity : identity.slice(0, identity.lastIndexOf(' <'))

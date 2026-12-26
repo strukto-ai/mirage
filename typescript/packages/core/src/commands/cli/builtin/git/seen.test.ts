@@ -152,6 +152,15 @@ describe('what a session is shown of history', () => {
       'git cat-file -p HEAD:{}',
       'git cat-file -s HEAD:{}',
       'git show :{}',
+      'git show {}',
+      'git show HEAD {}',
+      // From its folder, where git points at what lies there.
+      'cd box && git show HEAD:{}',
+      'cd box && git show HEAD:./{}',
+      'cd box && git show HEAD:../{}',
+      'cd box && git show :{}',
+      'cd box && git show :./{}',
+      'cd box && git show :1:./{}',
     ]) {
       const hidden = await shell(ws, line.replace('{}', 'secret.txt'), 'veiled')
       const missing = await shell(ws, line.replace('{}', 'nothere.txt'), 'veiled')

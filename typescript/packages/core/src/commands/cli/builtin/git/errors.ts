@@ -80,6 +80,14 @@ export class InvalidGitFileError extends GitError {
 }
 
 /**
+ * Base for a revision that names nothing.
+ *
+ * git says why, except with `--` on the line, where every one of them is a bad
+ * revision (git 2.50.1).
+ */
+export class UnresolvedRevisionError extends GitError {}
+
+/**
  * A revision that resolves to nothing.
  *
  * git answers every unresolvable revision with one wording, whether the ref is
@@ -87,13 +95,25 @@ export class InvalidGitFileError extends GitError {
  * of history (pinned against git 2.47.3 for `show`, `log` and `rev-parse`
  * alike).
  */
-export class AmbiguousArgumentError extends GitError {
-  constructor(readonly revision: string) {
+export class AmbiguousArgumentError extends UnresolvedRevisionError {
+  constructor(revision: string) {
     super(
       `ambiguous argument '${revision}': unknown revision or path not in the ` +
         `working tree.\nUse '--' to separate paths from revisions, like this:\n` +
         `'git <command> [<revision>...] -- [<file>...]'`,
     )
+  }
+}
+
+/**
+ * A walk with nothing to start from: the line names no revision, and the branch
+ * has no commit (git 2.50.1).
+ *
+ * @param branch the branch HEAD is on
+ */
+export class UnbornBranchError extends GitError {
+  constructor(branch: string) {
+    super(`your current branch '${branch}' does not have any commits yet`)
   }
 }
 
@@ -121,6 +141,13 @@ export class RevisionAndFilenameError extends GitError {
         `Use '--' to separate paths from revisions, like this:\n` +
         `'git <command> [<revision>...] -- [<file>...]'`,
     )
+  }
+}
+
+/** An option after a line's first path, where git takes only paths (git 2.50.1). */
+export class LateOptionError extends GitError {
+  constructor(option: string) {
+    super(`option '${option}' must come before non-option arguments`)
   }
 }
 
@@ -386,39 +413,84 @@ export class DetachPathError extends GitError {
 }
 
 /** `<rev>:<path>` whose revision names nothing (pinned against git 2.50.1). */
-export class InvalidRevisionNameError extends GitError {
+export class InvalidRevisionNameError extends UnresolvedRevisionError {
   constructor(rev: string) {
     super(`invalid object name '${rev}'.`)
   }
 }
 
 /**
- * `<rev>:<path>` whose tree has no such path, said differently when the working
- * tree has one (pinned against git 2.50.1).
+ * `<rev>:./<path>` where the line has no folder to read it from (git 2.50.1).
+ *
+ * @param path the path as typed
+ * @param root the top of the work tree the path climbs out of, null when the
+ *   line runs outside the work tree
  */
-export class PathNotInRevisionError extends GitError {
-  constructor(path: string, rev: string, onDisk: boolean) {
+export class RelativePathError extends GitError {
+  constructor(path: string, root: string | null) {
     super(
-      onDisk
-        ? `path '${path}' exists on disk, but not in '${rev}'`
-        : `path '${path}' does not exist in '${rev}'`,
+      root === null
+        ? "relative path syntax can't be used outside working tree"
+        : `'${path}' is outside repository at '${root}'`,
     )
   }
 }
 
-/** `:<path>` the index does not hold, said differently when the working tree does. */
-export class PathNotInIndexError extends GitError {
-  constructor(path: string, onDisk: boolean) {
+/**
+ * `<rev>:<path>` whose tree has no such path, said differently when the working
+ * tree has one, or when the tree has it below the folder the line runs in (git
+ * 2.50.1).
+ *
+ * @param path the path as typed
+ * @param rev the revision as typed
+ * @param onDisk whether the working tree holds the path
+ * @param below where the tree has it below that folder, null when it does not
+ */
+export class PathNotInRevisionError extends UnresolvedRevisionError {
+  /** The sentence without the hint at `below`, which `cat-file` leaves out. */
+  readonly plain: string
+  constructor(path: string, rev: string, onDisk: boolean, below: string | null = null) {
+    const plain = onDisk
+      ? `path '${path}' exists on disk, but not in '${rev}'`
+      : `path '${path}' does not exist in '${rev}'`
     super(
-      onDisk
-        ? `path '${path}' exists on disk, but not in the index`
-        : `path '${path}' does not exist (neither on disk nor in the index)`,
+      below === null
+        ? plain
+        : `path '${below}' exists, but not '${path}'\n` +
+            `hint: Did you mean '${rev}:${below}' aka '${rev}:./${path}'?`,
     )
+    this.plain = plain
+  }
+}
+
+/**
+ * `:<path>` the index does not hold, said differently when the working tree
+ * does, or when the index has it below the folder the line runs in.
+ *
+ * @param path the path, repository-relative
+ * @param onDisk whether the working tree holds the path
+ * @param below where the index has it below that folder, and at which stage
+ */
+export class PathNotInIndexError extends UnresolvedRevisionError {
+  /** The sentence without the hint at `below`, which `cat-file` leaves out. */
+  readonly plain: string
+  constructor(path: string, onDisk: boolean, below: readonly [string, number] | null = null) {
+    const plain = onDisk
+      ? `path '${path}' exists on disk, but not in the index`
+      : `path '${path}' does not exist (neither on disk nor in the index)`
+    const [whole, stage] = below ?? ['', 0]
+    super(
+      below === null
+        ? plain
+        : `path '${whole}' is in the index, but not '${path}'\n` +
+            `hint: Did you mean ':${String(stage)}:${whole}' aka ':${String(stage)}:./${path}'?`,
+    )
+    this.plain = plain
   }
 }
 
 /** `:<n>:<path>` the index holds at another stage, with git's hint at that one. */
-export class PathNotAtStageError extends GitError {
+export class PathNotAtStageError extends UnresolvedRevisionError {
   constructor(path: string, stage: number, held: number) {
     super(
       `path '${path}' is in the index, but not at stage ${String(stage)}\n` +
@@ -1598,6 +1670,16 @@ export class IncompatibleOptionsError extends GitError {
 
   constructor(first: string, second: string) {
     super(`options '${first}' and '${second}' cannot be used together`)
+  }
+}
+
+/** `--no-walk=<order>` with an order there is none of (git 2.50.1). */
+export class NoWalkOrderError extends GitError {
+  override readonly prefix = null
+  constructor(order: string) {
+    super(
+      'error: invalid argument to --no-walk\n' + `fatal: unrecognized argument: --no-walk=${order}`,
+    )
   }
 }
 

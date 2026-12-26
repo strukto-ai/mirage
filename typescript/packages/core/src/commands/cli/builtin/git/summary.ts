@@ -179,8 +179,14 @@ function fittedName(path: string, column: number): string {
  * @param stats per-path counts from `diffstat`
  * @param width total line budget, git's `--stat-width`
  */
-export function statTable(stats: readonly FileStat[], width: number = STAT_WIDTH): string[] {
-  if (stats.length === 0) return []
+export function statTable(
+  whole: readonly FileStat[],
+  width: number = STAT_WIDTH,
+  nameWidth = 0,
+  count = 0,
+): string[] {
+  if (whole.length === 0) return []
+  const stats = count === 0 ? whole : whole.slice(0, Math.max(count, 0))
   const largest = Math.max(
     0,
     ...stats.filter((s) => !s.binary).map((s) => s.insertions + s.deletions),
@@ -190,7 +196,8 @@ export function statTable(stats: readonly FileStat[], width: number = STAT_WIDTH
     .map((s) => `${String(s.oldSize)} -> ${String(s.newSize)} bytes`)
   const countColumn = Math.max(String(largest).length, sizes.length > 0 ? BINARY_COUNT.length : 0)
   const wanted = Math.max(largest, ...sizes.map((size) => size.length))
-  const widest = Math.max(...stats.map((s) => columns(s.path)))
+  const names = Math.max(0, ...stats.map((s) => columns(s.path)))
+  const widest = nameWidth > 0 ? Math.min(names, nameWidth) : names
   const total = Math.max(width, NARROWEST_NAME + NARROWEST_GRAPH + countColumn + FRAME)
   const room = total - FRAME - countColumn
   const share = Math.floor((total * 3) / 8) - FRAME - countColumn
@@ -211,22 +218,23 @@ export function statTable(stats: readonly FileStat[], width: number = STAT_WIDTH
     let plus = stat.insertions
     let minus = stat.deletions
     if (largest > graph) {
-      const whole = Math.max(marks(plus + minus, graph, largest), plus && minus ? 2 : 0)
+      const both = Math.max(marks(plus + minus, graph, largest), plus && minus ? 2 : 0)
       if (plus < minus) {
         plus = marks(plus, graph, largest)
-        minus = whole - plus
+        minus = both - plus
       } else {
         minus = marks(minus, graph, largest)
-        plus = whole - minus
+        plus = both - minus
       }
     }
     const bar = '+'.repeat(plus) + '-'.repeat(minus)
-    const count = String(stat.insertions + stat.deletions).padStart(countColumn)
-    return `${cell}${count}${bar ? ` ${bar}` : ''}`
+    const changed = String(stat.insertions + stat.deletions).padStart(countColumn)
+    return `${cell}${changed}${bar ? ` ${bar}` : ''}`
   })
-  const insertions = stats.reduce((sum, s) => sum + s.insertions, 0)
-  const deletions = stats.reduce((sum, s) => sum + s.deletions, 0)
-  return [...rows, statLine(stats.filter((s) => s.unmerged !== true).length, insertions, deletions)]
+  if (stats.length < whole.length) rows.push(' ...')
+  const insertions = whole.reduce((sum, s) => sum + s.insertions, 0)
+  const deletions = whole.reduce((sum, s) => sum + s.deletions, 0)
+  return [...rows, statLine(whole.filter((s) => s.unmerged !== true).length, insertions, deletions)]
 }
 
 /**

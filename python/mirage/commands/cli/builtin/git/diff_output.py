@@ -98,6 +98,8 @@ class DiffFlags:
     name_status: bool = False
     stat: bool = False
     stat_width: int = STAT_WIDTH
+    stat_name_width: int = 0
+    stat_count: int = 0
     ignore: str = ""
     numstat: bool = False
     shortstat: bool = False
@@ -326,8 +328,8 @@ def parse_diff_flags(
     if porcelain and fl.as_bool("first_parent"):
         merge = "first-parent"
     merge = {
-        "0": "off",
-        "1": "separate",
+        "none": "off",
+        "1": "first-parent",
         "on": "separate",
         "m": "separate",
         "c": "combined",
@@ -371,10 +373,26 @@ def parse_diff_flags(
         if isinstance(requested, str)
         else None
     )
-    width = fl.as_str("stat_width")
-    if width and not INT_VALUE.match(width):
-        raise UsageError("", "error: stat-width expects a numerical value")
-    stat_width = int(max(-MAX_CONTEXT, min(MAX_CONTEXT, float(width or 0))))
+    # Each --stat=<width>[,<name width>[,<count>]] sets the ones it spells.
+    sizes = [0, 0, 0]
+    for option, value in fl.occurrences("stat", "stat_width"):
+        if not isinstance(value, str):
+            continue
+        parts = value.split(",") if option == "stat" else [value]
+        if len(parts) > len(sizes) or any(
+            part and not INT_VALUE.match(part) for part in parts
+        ):
+            raise UsageError(
+                "",
+                f"error: invalid --stat value: {value}"
+                if option == "stat"
+                else "error: stat-width expects a numerical value",
+            )
+        for at, part in enumerate(parts):
+            sizes[at] = int(
+                max(-MAX_CONTEXT, min(MAX_CONTEXT, float(part or 0)))
+            )
+    stat_width, stat_name_width, stat_count = sizes
     ignore = ""
     for flag, mode in (
         ("ignore_all_space", "all"),
@@ -387,6 +405,8 @@ def parse_diff_flags(
             break
     return DiffFlags(
         stat_width=STAT_WIDTH if stat_width in (-1, 0) else stat_width,
+        stat_name_width=stat_name_width,
+        stat_count=stat_count,
         ignore=ignore,
         diff_filter=diff_filter_of(fl.as_str("diff_filter")),
         prefixes=_prefixes_of(fl, prefix_settings or {}),
@@ -697,10 +717,14 @@ def render_changes(
         "".join(line + flags.terminator for line in lines + numbers)
     )
     if not (flags.name_only or flags.name_status):
-        table = stat_table(stats, flags.stat_width)
-        text = (
-            table if flags.stat else table[-1:] if flags.shortstat else []
-        ) + summaries
+        table = stat_table(
+            stats, flags.stat_width, flags.stat_name_width, flags.stat_count
+        )
+        text = [
+            *(table if flags.stat else ()),
+            *(table[-1:] if flags.shortstat else ()),
+            *summaries,
+        ]
         output += encode_text("".join(line + "\n" for line in text))
     body = b"".join(patches)
     return (
@@ -1434,13 +1458,10 @@ def join_output(
             continue
         head = header
         if len(bodies) > 1 and kind not in TEMPLATE_KINDS:
-            parent = commit.parents[index].decode()
-            full = commit.id.decode()
-            if kind == "oneline":
-                full = cut(commit.id, width)
-                parent = cut(commit.parents[index], width)
+            shown = cut(commit.id, width)
+            parent = cut(commit.parents[index], width)
             head = head.replace(
-                encode_text(full), encode_text(f"{full} (from {parent})"), 1
+                encode_text(shown), encode_text(f"{shown} (from {parent})"), 1
             )
         gap = line if head and (body or is_combined(commit, flags)) else b""
         if not body and head and not gap and empty_summary:
@@ -1489,13 +1510,13 @@ def commit_entry(
         mark (str): what the header's %m prints.
     """
     width = diff.raw_width or abbrev_for(repo)
-    merged = display.pretty.kind == "oneline" and len(commit.parents) > 1
+    merged = display.abbrev_commit and len(commit.parents) > 1
     ids.learn_blocking(
         [
             *abbreviated_ids(
                 commit, display.pretty, display.abbrev_commit, parents
             ),
-            *([commit.id, *commit.parents] if merged else []),
+            *(commit.parents if merged else []),
         ]
         if width < OID_HEX
         else []
@@ -1508,7 +1529,7 @@ def commit_entry(
         header,
         commit_output(repo, ids, commit, diff, sides),
         display.pretty.kind,
-        width,
+        width if display.abbrev_commit else OID_HEX,
         ids.cut,
         diff,
         empty_summary,

@@ -21,30 +21,33 @@ import { ruledOut } from '../../../builtin/generic_bind/search.ts'
 import { searchTerms } from '../../../builtin/grep_pushdown.ts'
 import { mountsOf } from '../../../builtin/utils/links.ts'
 import {
-  AmbiguousArgumentError,
   FATAL_EXIT,
   GitError,
-  InvalidRevisionNameError,
+  LateOptionError,
   NoSuchPathError,
   PatternCompileError,
+  RevisionAndFilenameError,
+  UnresolvedRevisionError,
   UsageError,
 } from './errors.ts'
 import { readIndex } from './index_file.ts'
 import { exists, isDirectory, isLink, readOptional } from './io.ts'
 import { GITIGNORE, IgnoreStack } from './ignore.ts'
 import {
+  pathBase,
   pathspecPatterns,
   pathspecSelects,
   patternRoots,
   repoRelative,
   visibleEntries,
+  wildcard,
 } from './pathspec.ts'
 import { UNTRACKED_ALL, scan } from './worktree.ts'
 import { quotePath, relativePath } from './render.ts'
 import { EXECUTABLE, EXECUTABLE_MODE, REGULAR, REGULAR_MODE } from './constants.ts'
 import { blobData } from './patch.ts'
 import { configBool, type Repo } from './repo.ts'
-import { opened, pathBase, requireWorkTree } from './session.ts'
+import { opened, requireWorkTree } from './session.ts'
 import { BINARY_SNIFF } from './summary.ts'
 import { resolveObject, unwrapped } from './revparse.ts'
 import { placeNamed, shownEntries } from './seen.ts'
@@ -375,7 +378,7 @@ export async function grep(
   const flags = parseFlags(fl, patterns, origin, utf8Locale(ctx.env))
   const repo = await opened(ctx, fl)
   const start = startPoint(fl).virtual
-  const base = await pathBase(repo.vfs, fl, repo.location)
+  const base = pathBase(repo.location)
   const prefix = repoRelative(repo.location, base, '.')
   const cached = fl.asBool('cached')
   const untracked = fl.asBool('untracked')
@@ -386,32 +389,32 @@ export async function grep(
   if (untracked && marked && words.length)
     throw new GitError('--no-index or --untracked cannot be used with revs')
   const sources: [string, Map<string, TreeEntry>][] = []
-  for (const [index, word] of words.entries()) {
-    if (word.startsWith('-'))
-      throw new GitError(`option '${word}' must come before non-option arguments`)
-    if (untracked) {
-      const relative = repoRelative(repo.location, start, word)
-      if (!/[*?[]/.test(word) && !(await exists(repo.vfs, repo.location.worktree.join(relative))))
-        throw new NoSuchPathError(word)
-      paths.push(word)
-      continue
-    }
+  const namesFile = (word: string): Promise<boolean> =>
+    exists(repo.vfs, repo.location.worktree.join(repoRelative(repo.location, start, word)))
+  for (const word of untracked ? [] : words) {
+    if (word.startsWith('-')) throw new LateOptionError(word)
+    let tree: Map<string, TreeEntry>
     try {
-      sources.push([word, await searchEntries(repo, word)])
+      tree = await searchEntries(repo, word)
     } catch (err) {
-      if (!(err instanceof AmbiguousArgumentError || err instanceof InvalidRevisionNameError))
-        throw err
+      if (!(err instanceof UnresolvedRevisionError)) throw err
       if (marked) throw new GitError(`unable to resolve revision: ${word}`)
-      const relative = repoRelative(repo.location, start, word)
-      if (!/[*?[]/.test(word) && !(await exists(repo.vfs, repo.location.worktree.join(relative))))
-        throw new AmbiguousArgumentError(word)
+      if (!wildcard(word) && !(await namesFile(word))) throw err
       logger.debug?.(`Git grep operand is a pathspec: ${word}`)
-      paths = [...words.slice(index), ...paths]
       break
     }
+    if (!marked && repo.location.prefix !== null && (await namesFile(word)))
+      throw new RevisionAndFilenameError(word)
+    sources.push([word, tree])
   }
+  const rest = words.slice(sources.length)
+  for (const word of rest) {
+    if (word.startsWith('-')) throw new LateOptionError(word)
+    if (!wildcard(word) && !(await namesFile(word))) throw new NoSuchPathError(word)
+  }
+  paths = [...rest, ...paths]
   if (sources.length && cached) throw new GitError('both --cached and trees are given')
-  if (!sources.length && !cached) await requireWorkTree(repo.vfs, fl, repo.location)
+  if (!sources.length && !cached) await requireWorkTree(repo.vfs, repo.location)
   const specs = pathspecPatterns(repo.location, base, paths)
   if (!specs.length) specs.push(prefix)
   const fully = await configBool(repo, 'core.quotepath', true)

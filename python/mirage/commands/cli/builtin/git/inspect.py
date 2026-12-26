@@ -24,6 +24,7 @@ from mirage.commands.cli.builtin.git.errors import (
     GitError,
     NoSuchPathError,
     NotAWorkTreeError,
+    RelativePathError,
     SelectorError,
     SingleRevisionError,
     UnknownSubcommandError,
@@ -45,6 +46,7 @@ from mirage.commands.cli.builtin.git.history import (
     Walk,
     decorations,
     in_print_order,
+    names_revisions,
     parse_flags,
     walk_ends,
     walk_operands,
@@ -67,6 +69,8 @@ from mirage.commands.cli.builtin.git.ref_list import (
     unique_abbreviations,
 )
 from mirage.commands.cli.builtin.git.refs import (
+    EXCLUDE_OPTION,
+    listed_refs,
     load_refs,
     resolve_symbolic,
     valid_branch_name,
@@ -79,12 +83,13 @@ from mirage.commands.cli.builtin.git.revparse import (
     SELECTOR_OPEN,
     expand_selector,
     merge_bases,
+    parent_rows,
     range_ends,
     refs_named,
     resolve_commit,
     resolve_object,
 )
-from mirage.commands.cli.builtin.git.session import has_work_tree, opened
+from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     MARKER,
@@ -121,24 +126,13 @@ from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
-from mirage.utils.fnmatch import fnmatch
-from mirage.utils.glob_walk import GLOB_CHARS
 from mirage.version import __version__
 from mirage.workspace.files import Files
 
 SHOW_TOPLEVEL = "--show-toplevel"
-ALL_REFS = "--all"
-GLOB_OPTION = "--glob"
-EXCLUDE_OPTION = "--exclude"
-REF_NAMESPACES = {
-    "--branches": "refs/heads/",
-    "--tags": "refs/tags/",
-    "--remotes": "refs/remotes/",
-}
 PATH_ABSOLUTE = "absolute"
 PATH_RELATIVE = "relative"
 OBJECT_FORMAT_MODES = ("storage", "input", "output")
-PARENT_SUFFIX = "^"
 SYMBOLIC_AS_TYPED = "as-typed"
 SYMBOLIC_FULL = "full"
 SYMBOLIC_ABBREVIATED = "abbreviated"
@@ -226,7 +220,6 @@ class _RevParsePlace:
         top (str): the work tree's path, ending in a slash.
         bare (bool): whether the repository is bare.
         in_git_dir (bool): whether the line runs in the git directory.
-        work_tree (bool): whether the line has a work tree.
         in_work_tree (bool): whether the line runs in the work tree.
         prefix (str): the way from the work tree's top down to the line.
     """
@@ -236,7 +229,6 @@ class _RevParsePlace:
     top: str
     bare: bool
     in_git_dir: bool
-    work_tree: bool
     in_work_tree: bool
     prefix: str
 
@@ -771,11 +763,9 @@ def _listed(
     repo: BaseRepo,
     flags: LogFlags,
     fl: FlagView,
-    revisions: tuple[str, ...],
-    dashed: bool,
+    words: tuple[str, ...],
 ) -> bytes:
-    starts, hidden, left = walk_ends(repo, revisions, dashed)
-    walk = walked(repo, starts, flags, tuple(hidden), left=left)
+    walk = walked(repo, walk_ends(repo, words), flags)
     commits = in_print_order(walk, flags)
     count = fl.as_bool("count")
     if fl.as_bool("quiet"):
@@ -803,18 +793,13 @@ def _listed(
         else None
     )
     width = abbrev_for(repo)
-    short = False
-    for key, value in fl.occurrences(
-        "abbrev", "no_abbrev", "abbrev_commit", "no_abbrev_commit", "oneline"
-    ):
-        if key in ("abbrev", "no_abbrev"):
-            width = (
-                FULL_SHA
-                if key == "no_abbrev"
-                else abbrev_width(value, abbrev_for(repo))
-            )
-        else:
-            short = key != "no_abbrev_commit"
+    for key, value in fl.occurrences("abbrev", "no_abbrev"):
+        width = (
+            FULL_SHA
+            if key == "no_abbrev"
+            else abbrev_width(value, abbrev_for(repo))
+        )
+    short = flags.abbrev_commit
     parents = fl.as_bool("parents")
     header = not fl.as_bool("no_commit_header")
     ids = Abbreviator(repo)
@@ -877,8 +862,7 @@ def _listed(
             block = preset_block(
                 commit, pretty.kind, abbreviate, flags.date, parents=kept
             )
-            block[0] = f"commit {oid}{suffix}"
-            text = "\n".join(block) + "\n\n"
+            text = "\n".join((f"commit {oid}{suffix}", *block)) + "\n\n"
         out.extend(encode_text(graph.around(text) if graph else text))
     if count:
         out.extend(_counted(walk, commits, flags.left_right))
@@ -898,10 +882,8 @@ async def rev_list(
         raise UsageError("", verb_usage(ctx))
     repo, location = await opened(ctx, fl)
     flags = parse_flags(fl, ctx.env)
-    revisions, patterns, dashed = await walk_operands(
-        ctx, fl, repo, location, texts
-    )
-    if not revisions:
+    words, patterns = await walk_operands(ctx, fl, repo, location, texts)
+    if not names_revisions(words):
         raise UsageError("", verb_usage(ctx))
     walking = replace(flags, pathspecs=patterns)
     if re.search(r"%[ac][NE]", flags.pretty.template or ""):
@@ -912,7 +894,7 @@ async def rev_list(
             use_mailmap=False,
         )
     return await asyncio.to_thread(
-        _listed, repo, walking, fl, revisions, dashed
+        _listed, repo, walking, fl, words
     ), IOResult()
 
 
@@ -1043,28 +1025,20 @@ async def _place_of(
         fl.as_path("git_dir") is not None
         or fl.as_path("work_tree") is not None
     )
-    work_tree = await has_work_tree(vfs, fl, location)
     top = (
         "/"
         if location.worktree.virtual == "/"
         else location.worktree.virtual + "/"
     )
-    inside = work_tree and f"{start}/".startswith(top)
-    prefix = (
-        start[len(top) :] + "/"
-        if inside and start != location.worktree.virtual
-        else ""
-    )
     return _RevParsePlace(
         location=location,
         start=start,
         top=top,
-        bare=not work_tree
+        bare=location.no_work_tree
         and await config_bool(vfs, location, b"core", b"bare", False),
         in_git_dir=not named and in_git_dir(start, location),
-        work_tree=work_tree,
-        in_work_tree=inside,
-        prefix=prefix,
+        in_work_tree=location.prefix is not None,
+        prefix=location.prefix or "",
     )
 
 
@@ -1140,7 +1114,7 @@ async def _place_answer(
         case "--show-prefix":
             return encode_text(f"{place.prefix}\n")
         case "--show-cdup":
-            if not place.work_tree:
+            if location.no_work_tree:
                 return b""
             if not place.in_work_tree:
                 return encode_text(f"{location.worktree.virtual}\n")
@@ -1160,48 +1134,6 @@ async def _place_answer(
             return b"files\n"
         case _:
             return None
-
-
-def _ref_set(
-    table: dict[str, str], word: str, excludes: list[str]
-) -> list[tuple[str, str]] | None:
-    """The refs a word that lists them selects, each as its spelling and
-    id, None for any other word. A pattern with no glob character means
-    everything under it, and ``--exclude`` reads the names the listing
-    itself reads: short under a namespace, whole under ``--all``.
-
-    Args:
-        table (dict[str, str]): every ref's name and id.
-        word (str): the word as typed.
-        excludes (list[str]): the ``--exclude`` patterns before it.
-    """
-    name, has_value, value = word.partition("=")
-    namespace = REF_NAMESPACES.get(name)
-    if word == ALL_REFS:
-        prefix, pattern = "", "refs/*"
-    elif namespace is not None:
-        prefix, pattern = namespace, namespace + "*"
-        if has_value:
-            pattern = _implied_glob(namespace + value, value)
-    elif name == GLOB_OPTION and has_value:
-        full = value if value.startswith("refs/") else "refs/" + value
-        prefix, pattern = "", _implied_glob(full, value)
-    else:
-        return None
-    chosen = []
-    for ref in sorted(table):
-        if not fnmatch(ref, pattern):
-            continue
-        spelled = ref[len(prefix) :]
-        if not any(fnmatch(spelled, pat) for pat in excludes):
-            chosen.append((spelled, table[ref]))
-    return chosen
-
-
-def _implied_glob(full: str, value: str) -> str:
-    if any(char in value for char in GLOB_CHARS):
-        return full
-    return f"{full}*" if full.endswith("/") else f"{full}/*"
 
 
 async def _named_line(
@@ -1262,55 +1194,6 @@ async def _show(
     return encode_text(f"{sign}{oid[: unique[oid]]}\n")
 
 
-def _parent_suffix(word: str) -> tuple[str, str] | None:
-    """Split ``A^@``, ``A^!``, ``A^-`` or ``A^-n`` into the commit and
-    what follows its caret, None for anything else.
-
-    Args:
-        word (str): the word as typed.
-    """
-    at = word.rfind(PARENT_SUFFIX)
-    if at <= 0:
-        return None
-    tail = word[at + 1 :]
-    if tail in ("@", "!", "-") or (
-        tail.startswith("-") and tail[1:].isdigit() and int(tail[1:]) > 0
-    ):
-        return word[:at], tail
-    return None
-
-
-def _parent_rows(
-    repo: BaseRepo, word: str, base: str, tail: str
-) -> list[tuple[str, str, bool]]:
-    """The revisions a parent shorthand expands to.
-
-    Args:
-        repo (BaseRepo): the opened repository.
-        word (str): the whole word, named when it does not resolve.
-        base (str): the commit it starts from.
-        tail (str): what follows the caret.
-
-    Raises:
-        AmbiguousArgumentError: the commit or the parent does not exist.
-    """
-    try:
-        commit = resolve_commit(repo, base)
-    except AmbiguousArgumentError as exc:
-        raise AmbiguousArgumentError(word) from exc
-    parents = [parent.decode() for parent in commit.parents]
-    numbered = [(f"{base}^{at + 1}", oid) for at, oid in enumerate(parents)]
-    if tail == "@":
-        return [(name, oid, False) for name, oid in numbered]
-    head = (base, commit.id.decode(), False)
-    if tail == "!":
-        return [head, *((name, oid, True) for name, oid in numbered)]
-    index = int(tail[1:]) if len(tail) > 1 else 1
-    if index > len(numbered):
-        raise AmbiguousArgumentError(word)
-    return [head, (*numbered[index - 1], True)]
-
-
 _RevRow = tuple[str | None, str, bool]
 
 
@@ -1342,9 +1225,9 @@ def _revision_rows(repo: BaseRepo, word: str) -> list[_RevRow] | None:
             for base in merge_bases(repo, old, new)
         )
         return rows
-    parent = _parent_suffix(word)
-    if parent is not None:
-        return list(_parent_rows(repo, word, *parent))
+    parents = parent_rows(repo, word)
+    if parents is not None:
+        return list(parents)
     if word.startswith(NEGATION) and len(word) > len(NEGATION):
         name = word[len(NEGATION) :]
         try:
@@ -1375,7 +1258,7 @@ async def _show_revision(out: _RevParseOutput, word: str) -> bool:
             else:
                 out.rows.append(line)
             return True
-    except SelectorError:
+    except (RelativePathError, SelectorError):
         raise
     except GitError as exc:
         out.refused = exc
@@ -1471,11 +1354,11 @@ async def _rev_parse_operand(
     if answer is not None:
         out.rows.append(answer)
         return None
-    chosen = _ref_set(out.refs, word, out.excludes)
+    chosen = listed_refs(sorted(out.refs), word, out.excludes)
     if chosen is not None:
         out.excludes = []
-        for spelled, oid in chosen:
-            out.rows.append(await _show(out, spelled, oid, False))
+        for spelled, ref in chosen:
+            out.rows.append(await _show(out, spelled, out.refs[ref], False))
         return None
     if name in UNBUILT_REV_PARSE_OPTIONS:
         raise UnrecognizedArgumentError(word)
@@ -1547,7 +1430,7 @@ async def rev_parse(
         repo, location = await opened(ctx, fl)
         assert ctx.vfs is not None
         place = await _place_of(ctx.vfs, fl, location)
-        if toplevel and not place.work_tree:
+        if toplevel and location.no_work_tree:
             raise NotAWorkTreeError()
         warn = await config_bool(
             ctx.vfs, location, b"core", b"warnambiguousrefs", True

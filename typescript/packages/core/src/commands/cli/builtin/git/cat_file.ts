@@ -23,7 +23,8 @@ import {
   AmbiguousArgumentError,
   GitError,
   IncompatibleOptionsError,
-  InvalidRevisionNameError,
+  PathNotInIndexError,
+  PathNotInRevisionError,
   UsageError,
 } from './errors.ts'
 import { OBJECT_TYPES } from './constants.ts'
@@ -50,9 +51,9 @@ async function namedObject(repo: Repo, name: string): Promise<GitObject> {
   try {
     return await resolveObject(repo, name)
   } catch (err) {
-    if (err instanceof AmbiguousArgumentError || err instanceof InvalidRevisionNameError) {
-      throw new GitError(`Not a valid object name ${name}`)
-    }
+    if (err instanceof AmbiguousArgumentError) throw new GitError(`Not a valid object name ${name}`)
+    if (err instanceof PathNotInIndexError || err instanceof PathNotInRevisionError)
+      throw new GitError(err.plain)
     throw err
   }
 }

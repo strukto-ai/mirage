@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ConfigClient } from '../../../../core/api/base.ts'
-import { visibleEntries, matched, patternRoots, repoRelative } from './pathspec.ts'
+import { visibleEntries, matched, pathBase, patternRoots, repoRelative } from './pathspec.ts'
 import { type PathSpec, FileType } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
@@ -30,7 +30,7 @@ import { readIndex, writeIndex } from './index_file.ts'
 import { blockingAncestor, isLink, removeEmptyParents, removeFile, statOf } from './io.ts'
 
 import type { Repo } from './repo.ts'
-import { opened, pathBase } from './session.ts'
+import { opened } from './session.ts'
 import type { TreeEntry } from './tree.ts'
 import type { IndexEntry, RepoLocation, WorkTree } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
@@ -247,7 +247,7 @@ export async function rm(
     ...visibleEntries(repo.location, state.entries).keys(),
     ...visibleEntries(repo.location, state.conflicts).keys(),
   ])
-  const start = await pathBase(vfs, fl, repo.location)
+  const start = pathBase(repo.location)
   const selected = select(repo.location, start, texts, tracked, flags)
   if (!flags.force) {
     const checkable = selected.filter((path) => state.entries.has(path))

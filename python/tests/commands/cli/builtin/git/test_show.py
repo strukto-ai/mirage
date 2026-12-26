@@ -20,13 +20,21 @@ from dulwich.repo import Repo
 from mirage.commands.cli.builtin.git import GIT
 from tests.commands.cli.builtin.git.conftest import (
     AUTHOR,
+    TOPIC,
+    answers,
     commit_file,
     commit_merge,
     make_branch,
     mounted,
+    printed,
     write_branch,
 )
 from tests.commands.cli.builtin.git.conftest import run as run
+
+SEPARATE = (
+    "Use '--' to separate paths from revisions, like this:\n"
+    "'git <command> [<revision>...] -- [<file>...]'\n"
+)
 
 
 @pytest.mark.asyncio
@@ -330,3 +338,126 @@ async def test_a_path_under_a_missing_subtree_is_one_the_revision_lacks(
         b"",
         b"fatal: path 'dir/file' does not exist in 'gone'\n",
     )
+
+
+@pytest.mark.asyncio
+async def test_show_leaves_out_a_commit_its_paths_do_not_touch():
+    # A merge has to differ from every parent at the paths, not all at one
+    # path, unless it is diffed against each or the first alone.
+    asked = {
+        "show -s --format=%s main -- d": "",
+        "show --format=%s --name-only main -- m": "c3 m",
+        "show -s --format=%s main~1 -- d": "",
+        "show -s --format=%s main~1 -- d m": "mg",
+        "show -m --format=%s --name-only main~1 -- d": "mg d/h",
+        "show --first-parent -s --format=%s main~1 -- d": "mg",
+        "show --first-parent -s --format=%s main~1 -- m": "",
+        # What has no history has no paths to miss either.
+        "show main:d -- m": "tree main:d h",
+        "show blob -- d": "1",
+    }
+    assert await answers(TOPIC, asked) == printed(asked)
+
+
+@pytest.mark.asyncio
+async def test_show_reads_words_as_log_does():
+    asked = {
+        "show --format=%s --name-only main m": (0, "c3 m", ""),
+        "show --format=%s --name-only m": (0, "c3 m", ""),
+        "show -s --format=%s topic --": (0, "t1", ""),
+        "show -s --format=%s topic": (
+            128,
+            "",
+            "fatal: ambiguous argument 'topic': both revision and filename\n"
+            + SEPARATE,
+        ),
+        "show -s --format=%s main nosuch": (
+            128,
+            "",
+            "fatal: ambiguous argument 'nosuch': unknown revision or path "
+            "not in the working tree.\n" + SEPARATE,
+        ),
+        "show main d nosuch": (
+            128,
+            "",
+            "fatal: nosuch: no such path in the working tree.\n"
+            "Use 'git <command> -- <path>...' to specify paths that do not "
+            "exist locally.\n",
+        ),
+        "show main:nosuch --": (
+            128,
+            "",
+            "fatal: bad revision 'main:nosuch'\n",
+        ),
+    }
+    assert await answers(TOPIC, asked) == asked
+
+
+@pytest.mark.asyncio
+async def test_show_walks_a_range_as_log_does():
+    asked = {
+        "show -s --format=%m%s v1..main": ">c3 >mg >t1 >c2",
+        "show -s --format=%m%s topic~1...origin/main": ">c2",
+        "show -s --format=%s main ^v1": "c3 mg t1 c2",
+        "show --format=%s --name-only v1..main -- d": "t1 d/h",
+        "show -s --format=%s blob main~1..main": "c3",
+        "show -s --format=%s main..main": "",
+        # Histories with nothing in common hide nothing, so both ends are
+        # shown as named.
+        "show -s --format=%s main...alone": "c3 alone",
+        "show -s --format=%s main~1^@": "c2 t1",
+    }
+    assert await answers(TOPIC, asked) == printed(asked)
+
+
+@pytest.mark.asyncio
+async def test_a_path_from_here_names_what_a_revision_holds():
+    asked = {
+        "show main:./h": (0, "2", ""),
+        "show main:../m": (0, "3", ""),
+        "show main:../": (0, "tree main:../ d/ m", ""),
+        "show :./h": (0, "2", ""),
+        "cat-file -p :0:../m": (0, "3", ""),
+        "show main:h": (
+            128,
+            "",
+            "fatal: path 'd/h' exists, but not 'h'\n"
+            "hint: Did you mean 'main:d/h' aka 'main:./h'?\n",
+        ),
+        "show :h": (
+            128,
+            "",
+            "fatal: path 'd/h' is in the index, but not 'h'\n"
+            "hint: Did you mean ':0:d/h' aka ':0:./h'?\n",
+        ),
+        # cat-file gives no such hint.
+        "cat-file -p main:h": (
+            128,
+            "",
+            "fatal: path 'h' does not exist in 'main'\n",
+        ),
+        "show main:./new": (
+            128,
+            "",
+            "fatal: path 'd/new' exists on disk, but not in 'main'\n",
+        ),
+        "show :./new": (
+            128,
+            "",
+            "fatal: ambiguous argument ':./new': unknown revision or path "
+            "not in the working tree.\n" + SEPARATE,
+        ),
+        "show main:../../x": (
+            128,
+            "",
+            "fatal: '../../x' is outside repository at '/repo'\n",
+        ),
+    }
+    assert await answers(TOPIC, asked, "/repo/d") == asked
+    line = "show main:./h"
+    outside = (
+        "fatal: relative path syntax can't be used outside working tree\n"
+    )
+    assert await answers(TOPIC, [line], "/repo/.git") == {
+        line: (128, "", outside)
+    }

@@ -15,7 +15,13 @@
 import { PathSpec } from '../../../../types.ts'
 import { describe, expect, it } from 'vitest'
 import { EmptyPathspecError, OutsideRepositoryError, UnsupportedPathspecError } from './errors.ts'
-import { pathspecPatterns, pathspecSelects, patternRoots, repoRelative } from './pathspec.ts'
+import {
+  pathspecPatterns,
+  pathspecSelects,
+  patternRoots,
+  repoRelative,
+  wildcard,
+} from './pathspec.ts'
 import type { RepoLocation } from './types.ts'
 
 const LOCATION: RepoLocation = {
@@ -96,4 +102,20 @@ describe('patternRoots', () => {
   ] as [string[], string[] | null][])('%j reaches %j', (patterns, roots) => {
     expect(patternRoots(patterns)).toEqual(roots)
   })
+})
+
+it.each([
+  ['*.md', true],
+  ['no?such', true],
+  ['no[such', true],
+  ['no]such', false],
+  // A backslash takes the character after it as it is (git 2.50.1).
+  ['no\\such', false],
+  ['no\\*such', false],
+  ['no\\\\*such', true],
+  ['no\\\\\\*such', false],
+  ['no\\*such*', true],
+  ['nosuch\\', false],
+])('takes %s for a pattern by a wildcard it does not escape: %s', (word, pattern) => {
+  expect(wildcard(word)).toBe(pattern)
 })

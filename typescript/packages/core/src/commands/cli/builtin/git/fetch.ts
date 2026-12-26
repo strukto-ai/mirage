@@ -20,7 +20,6 @@ import { SYSTEM_IDS, type IdSource } from '../../../../utils/ids.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { isBare } from './discover.ts'
 import { FetchHeadReadOnlyError, GitError, MissingRepositoryError } from './errors.ts'
 import { configLines } from './fs.ts'
 import { peelToCommit, resolvedRefs } from './history.ts'
@@ -563,7 +562,7 @@ export async function fetch(
     if (remotes.at(-1) === name)
       merge = (await values(`branch.${head.branch}.merge`)).at(-1) ?? null
   }
-  const bare = await isBare(repo.vfs, location)
+  const bare = location.bare === true
   const start = bare ? location.gitdir : location.worktree
   let transport: Transport
   try {

@@ -22,7 +22,6 @@ from dulwich.refs import Ref
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.config import global_sources
-from mirage.commands.cli.builtin.git.discover import is_bare
 from mirage.commands.cli.builtin.git.errors import (
     FetchHeadReadOnlyError,
     GitError,
@@ -776,7 +775,7 @@ async def fetch(
                 cfg, (b"branch", encode_text(head.branch)), b"merge"
             )
             merge = decode_text(merges[-1]) if merges else None
-    bare = await is_bare(vfs, location)
+    bare = location.bare
     start = location.gitdir if bare else location.worktree
     try:
         transport = await open_transport(

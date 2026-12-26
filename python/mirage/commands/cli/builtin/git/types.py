@@ -73,6 +73,12 @@ class RepoLocation:
         overrides (tuple[tuple[str, str | None], ...]): what ``-c`` and
             ``--config-env`` set, dotted key then value, None for a
             bare name; read after every config file.
+        bare (bool): the repository's own config says core.bare.
+        no_work_tree (bool): the line has no work tree, so git looks for
+            no file and enters none.
+        prefix (str | None): the way from the top of the work tree down
+            to the folder the line runs in, ending in a slash unless it
+            is empty; None for a line outside the work tree.
     """
 
     gitdir: PathSpec
@@ -81,6 +87,9 @@ class RepoLocation:
     mount_root: PathSpec
     vfs: "Files | None" = None
     overrides: tuple[tuple[str, str | None], ...] = ()
+    bare: bool = False
+    no_work_tree: bool = False
+    prefix: str | None = ""
 
 
 # git's refusal for a verb a read-only mount turned down, built from the

@@ -24,7 +24,6 @@ from mirage.commands.cli.builtin.git.changes import (
     staged_entries,
     work_entries,
 )
-from mirage.commands.cli.builtin.git.constants import WILDCARDS
 from mirage.commands.cli.builtin.git.diff_output import (
     DiffFlags,
     changed_entries,
@@ -52,10 +51,12 @@ from mirage.commands.cli.builtin.git.index_file import (
 from mirage.commands.cli.builtin.git.io import exists
 from mirage.commands.cli.builtin.git.pathspec import (
     absolute_operand,
+    path_base,
     pathspec_patterns,
     pathspec_selects,
     pattern_roots,
     visible_path,
+    wildcard,
 )
 from mirage.commands.cli.builtin.git.repo import (
     Abbreviator,
@@ -75,11 +76,7 @@ from mirage.commands.cli.builtin.git.rows import (
     shown_sides,
 )
 from mirage.commands.cli.builtin.git.seen import shown_entries
-from mirage.commands.cli.builtin.git.session import (
-    opened,
-    path_base,
-    require_work_tree,
-)
+from mirage.commands.cli.builtin.git.session import opened, require_work_tree
 from mirage.commands.cli.builtin.git.tree import tree_entries
 from mirage.commands.cli.builtin.git.types import IndexState, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
@@ -221,9 +218,7 @@ async def diff(
         values = await config_values(vfs, location, b"core", b"whitespace")
         rules = parse_rules(values[-1] if values else None)
     warning = b""
-    revisions, patterns, _ = await walk_operands(
-        ctx, fl, repo, location, texts
-    )
+    revisions, patterns = await walk_operands(ctx, fl, repo, location, texts)
     state_side: Tree = {}
     if cached:
         state = await read_index(vfs, location.gitdir)
@@ -244,7 +239,7 @@ async def diff(
     else:
         old, new, warning = await asyncio.to_thread(_sides, repo, revisions)
         if new is None:
-            await require_work_tree(vfs, fl, location)
+            await require_work_tree(vfs, location)
             state = await read_index(vfs, location.gitdir)
             after = await work_entries(
                 vfs, repo, location, state, pattern_roots(patterns)
@@ -365,7 +360,7 @@ async def _path_operands(
     vfs = require_vfs(ctx)
     start = start_point(fl).virtual
     for word in words:
-        if any(char in word for char in WILDCARDS):
+        if wildcard(word):
             continue
         if await exists(
             vfs, PathSpec.from_str_path(absolute_operand(start, word))
@@ -531,8 +526,9 @@ async def diff_index(
     tree = await asyncio.to_thread(tree_id, repo, words[0])
     await _path_operands(ctx, fl, repo, words[1:])
     parsed = await _plumbing_flags(fl, vfs, location)
-    base = await path_base(vfs, fl, location)
-    patterns = pathspec_patterns(location, base, (*words[1:], *marked))
+    patterns = pathspec_patterns(
+        location, path_base(location), (*words[1:], *marked)
+    )
     before = await asyncio.to_thread(
         lambda: shown_entries(repo, tree_entries(repo, tree))
     )
