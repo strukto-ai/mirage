@@ -1,6 +1,11 @@
+import asyncio
+
 import pytest
 
+from mirage.io import yield_budget
+from mirage.rs.stream import OpenStream
 from mirage.types import MountMode
+from mirage.utils.abort import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
@@ -13,6 +18,54 @@ async def _shell(line: str) -> tuple[int, bytes, bytes]:
             r.exit_code,
             await r.materialize_stdout(),
             await r.materialize_stderr(),
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["scan", "exact", "loose"])
+async def test_cancel_patch_during_matching(monkeypatch, kind):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        original = (
+            b"x\n" * 20000 if kind == "scan" else b"a" + b" " * 262144 + b"b\n"
+        )
+        before = original if kind == "exact" else b"a b\n"
+        flags = "-fl" if kind == "loose" else "-f"
+        await ws.vfs.write("/data/early", b"old\n")
+        await ws.vfs.write("/data/busy", original)
+        await ws.vfs.write(
+            "/data/p",
+            b"--- early\n+++ early\n@@ -1 +1 @@\n-old\n+done\n"
+            b"--- busy\n+++ busy\n@@ -1 +1 @@\n-" + before + b"+new\n",
+        )
+        cancel = asyncio.Event()
+        paused = []
+        drain = OpenStream.drain
+
+        def stop_at_pause(stream):
+            data = drain(stream)
+            if stream.busy() and not cancel.is_set():
+                paused.append(stream)
+                cancel.set()
+            return data
+
+        with monkeypatch.context() as m:
+            m.setattr(yield_budget, "FIRST_CALLS", 0)
+            m.setattr(yield_budget, "YIELD_CALLS", 1)
+            m.setattr(OpenStream, "drain", stop_at_pause)
+            with pytest.raises(MirageAbortError):
+                await ws.shell(
+                    f"cd /data && patch {flags} -i p", cancel=cancel
+                )
+        assert len(paused) == 1 and not paused[0].live
+        assert await ws.vfs.read("/data/early") == b"done\n"
+        assert await ws.vfs.read("/data/busy") == original
+        assert not await ws.vfs.exists("/data/busy.orig")
+        assert not await ws.vfs.exists("/data/busy.rej")
+        assert (
+            await (await ws.shell("echo ok")).materialize_stdout() == b"ok\n"
         )
     finally:
         await ws.close()

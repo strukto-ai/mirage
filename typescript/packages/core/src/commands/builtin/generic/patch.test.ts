@@ -1,9 +1,122 @@
-import { expect, it } from 'vitest'
-import { MountMode } from '../../../types.ts'
+import { expect, it, vi } from 'vitest'
+import type { Context } from '../../config.ts'
+import { turn } from '../../../io/yield_budget.ts'
+import { OpenStream } from '../../../rs/stream.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { patchGeneric } from './patch.ts'
 
 const DEC = new TextDecoder()
+
+it('releases stalled patch input on abort', async () => {
+  const controller = new AbortController()
+  const close = vi.fn(() => Promise.resolve({ done: true, value: undefined }))
+  const stdin = {
+    [Symbol.asyncIterator]() {
+      return {
+        next() {
+          controller.abort()
+          return new Promise<never>(() => undefined)
+        },
+        return: close,
+      }
+    },
+  }
+  const ctx = {
+    flags: {},
+    cwd: PathSpec.fromStrPath('/'),
+    stdin,
+    signal: controller.signal,
+  } as unknown as Context
+  const unused = () => Promise.reject(new Error('unexpected file access'))
+  const changes = { mkdir: unused, unlink: unused, rmdir: unused }
+  await expect(
+    patchGeneric([], ctx, unused, unused, unused, changes, unused),
+  ).rejects.toMatchObject({
+    name: 'AbortError',
+  })
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it.each(['scan', 'exact', 'loose'])('stops patch at a matching pause (%s)', async (kind) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  const controller = new AbortController()
+  const original = kind === 'scan' ? 'x\n'.repeat(20000) : 'a' + ' '.repeat(262144) + 'b\n'
+  const before = kind === 'exact' ? original : 'a b\n'
+  const flags = kind === 'loose' ? '-fl' : '-f'
+  const paused: OpenStream[] = []
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the tested stream
+  const drain = OpenStream.prototype.drain
+  try {
+    await ws.vfs.write('/data/early', 'old\n')
+    await ws.vfs.write('/data/busy', original)
+    await ws.vfs.write(
+      '/data/p',
+      '--- early\n+++ early\n@@ -1 +1 @@\n-old\n+done\n' +
+        '--- busy\n+++ busy\n@@ -1 +1 @@\n-' +
+        before +
+        '+new\n',
+    )
+    const spy = vi.spyOn(OpenStream.prototype, 'drain').mockImplementation(function (
+      this: OpenStream,
+    ) {
+      const data = drain.call(this)
+      if (this.busy()) {
+        paused.push(this)
+        controller.abort()
+      }
+      return data
+    })
+    try {
+      await expect(
+        ws.shell(`cd /data && patch ${flags} -i p`, { signal: controller.signal }),
+      ).rejects.toMatchObject({ name: 'AbortError' })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(paused.map((stream) => stream.live)).toEqual([false])
+    expect(DEC.decode(await ws.vfs.read('/data/early'))).toBe('done\n')
+    expect(DEC.decode(await ws.vfs.read('/data/busy'))).toBe(original)
+    expect(await ws.vfs.exists('/data/busy.orig')).toBe(false)
+    expect(await ws.vfs.exists('/data/busy.rej')).toBe(false)
+    expect(DEC.decode((await ws.shell('echo ok')).stdout)).toBe('ok\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+it('joins a patch write already in flight at abort', async () => {
+  const ram = new RAMVFS()
+  const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE })
+  const controller = new AbortController()
+  const events: string[] = []
+  try {
+    await ws.vfs.write('/data/a', 'old\n')
+    await ws.vfs.write('/data/b', 'old\n')
+    const write = ram.write.bind(ram)
+    vi.spyOn(ram, 'write').mockImplementationOnce(async (...args) => {
+      controller.abort()
+      await turn()
+      await write(...args)
+      events.push('written')
+    })
+    const patch = ['a', 'b']
+      .map((f) => '--- ' + f + '\n+++ ' + f + '\n@@ -1 +1 @@\n-old\n+new\n')
+      .join('')
+    const run = ws.shell('cd /data && patch', {
+      stdin: new TextEncoder().encode(patch),
+      signal: controller.signal,
+    })
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' })
+    events.push('aborted')
+    expect(events).toEqual(['written', 'aborted'])
+    expect(DEC.decode(await ws.vfs.read('/data/a'))).toBe('new\n')
+    expect(DEC.decode(await ws.vfs.read('/data/b'))).toBe('old\n')
+  } finally {
+    await ws.close()
+  }
+})
 
 async function shell(line: string): Promise<[number, string, string]> {
   const ws = new Workspace({ '/data/': new RAMVFS() }, { mode: MountMode.WRITE })

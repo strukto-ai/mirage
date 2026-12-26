@@ -20,7 +20,6 @@ import { ByteSpool } from '../../../io/spool.ts'
 import { IOResult, type CommandOutput, materialize, type ByteSource } from '../../../io/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../types.ts'
 import type { Context } from '../../config.ts'
-import { readStdinAsync } from '../utils/stream.ts'
 import { extraOperandError } from '../../spec/usage.ts'
 import { CommandName, type FlagValue } from '../../spec/types.ts'
 import { classify } from '../../../errors/classify.ts'
@@ -59,9 +58,10 @@ async function loadPatchData(
   source: PathSpec | null,
   stdin: ByteSource | null,
   read: (p: PathSpec) => Promise<Uint8Array>,
+  signal?: AbortSignal,
 ): Promise<Uint8Array | string> {
   try {
-    if (source === null) return (await readStdinAsync(stdin)) ?? new Uint8Array()
+    if (source === null) return await materialize(stdin, signal)
     return await read(source)
   } catch (err) {
     if (!isFsError(err)) throw err
@@ -103,6 +103,7 @@ class PatchFiles {
     private readonly links: LinkView | undefined,
     private readonly changes: PatchChanges,
     private readonly chmod: PatchChmod,
+    private readonly signal?: AbortSignal,
   ) {}
 
   /**
@@ -202,7 +203,7 @@ class PatchFiles {
       return { reply: await this.change((p) => this.chmod(p, mode), path) }
     }
     if (request.file !== true) {
-      const patch = await loadPatchData(this.source, this.stdin, this.read)
+      const patch = await loadPatchData(this.source, this.stdin, this.read, this.signal)
       if (typeof patch === 'string') return { reply: { line: byteView(patch) } }
       return { reply: { end: true }, data: patch }
     }
@@ -384,6 +385,7 @@ export async function patchGeneric(
     linksOf(ctx),
     changes,
     chmod,
+    ctx.signal,
   )
   const engine = await openStream('patch', {
     strip: parsed.strip === null ? null : byteView(parsed.strip),
@@ -405,13 +407,23 @@ export async function patchGeneric(
     verbose: parsed.verbose,
     file: orig === null ? null : byteView(orig.rawPath),
   })
+  const requests = serveRequests(engine, files, ctx.signal)
   try {
-    const output = await materialize(serveRequests(engine, files))
+    let output: Uint8Array
+    try {
+      output = await materialize(requests, ctx.signal)
+    } finally {
+      // An abort can end collection while a write is still using the stream.
+      await requests.return(undefined)
+    }
     const stderr = await files.errors.output()
     return [
       output.byteLength > 0 ? output : null,
       new IOResult({ exitCode: engine.status(), stderr }),
     ]
+  } catch (error) {
+    await files.errors.close()
+    throw error
   } finally {
     engine.close()
   }

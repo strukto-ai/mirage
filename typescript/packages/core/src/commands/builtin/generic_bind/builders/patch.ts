@@ -30,7 +30,7 @@ const patch: CommandFn = async (_accessor, paths, _texts, ctx) => {
     ctx,
     async (p) => {
       await stat(p)
-      return materialize(files.read(p))
+      return materialize(files.read(p), ctx.signal)
     },
     (p, d) => files.write(p, d),
     stat,

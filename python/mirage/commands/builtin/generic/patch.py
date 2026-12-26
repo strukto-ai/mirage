@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import aclosing
 from dataclasses import dataclass
 
 from mirage.commands.builtin.utils.links import (
@@ -316,7 +317,7 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> PatchFlags | IOResult:
                 "fuzz": None if fuzz is None else byte_view(fuzz),
                 "version": None if version is None else byte_view(version),
             },
-        )
+        ).close()
     except StreamRefusal as refusal:
         return refused(refusal)
     return PatchFlags(
@@ -486,9 +487,18 @@ async def patch_generic(
             ),
         },
     )
-    output = b"".join([chunk async for chunk in serve_requests(engine, files)])
-    stderr = await files.errors.output()
-    return output or None, IOResult(exit_code=engine.status(), stderr=stderr)
+    try:
+        async with aclosing(serve_requests(engine, files)) as requests:
+            output = b"".join([chunk async for chunk in requests])
+        stderr = await files.errors.output()
+        return output or None, IOResult(
+            exit_code=engine.status(), stderr=stderr
+        )
+    except BaseException:
+        await files.errors.close()
+        raise
+    finally:
+        engine.close()
 
 
 __all__ = ["patch_generic"]

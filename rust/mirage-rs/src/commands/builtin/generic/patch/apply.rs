@@ -3,9 +3,11 @@
 //! with, so a last line without one matches only a hunk line a `\` line
 //! marks so.
 
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use super::parse::{CUT, Hunk, Line};
+use crate::constants::WORK;
+use crate::task::pause;
 
 /// How hunks are placed: `-F`, `-l`, and what `-f` and `-t` do about a
 /// patch that reads the other way round; `--verbose` reports every hunk.
@@ -18,32 +20,105 @@ pub(super) struct Placing {
     pub(super) verbose: bool,
 }
 
-/// Whether two lines match with their blanks taken loosely (`-l`): any run
-/// of blanks matches any other, and blanks at the end of a line count for
-/// nothing.
-fn loosely_same(left: &[u8], right: &[u8]) -> bool {
-    let blank = |byte: &u8| matches!(*byte, b' ' | b'\t' | b'\n' | b'\r');
-    let trim = |line: &'_ [u8]| -> usize {
-        line.len() - line.iter().rev().take_while(|byte| blank(byte)).count()
-    };
-    let (left, right) = (&left[..trim(left)], &right[..trim(right)]);
-    let (mut a, mut b) = (0, 0);
-    while a < left.len() && b < right.len() {
-        if blank(&left[a]) && blank(&right[b]) {
-            while a < left.len() && blank(&left[a]) {
-                a += 1;
-            }
-            while b < right.len() && blank(&right[b]) {
-                b += 1;
-            }
-        } else if left[a] == right[b] {
-            a += 1;
-            b += 1;
-        } else {
-            return false;
+// Per poll: at most 256 short probes, WORK exact bytes or 409 loose
+// bytes. Loose scans must also reach a host turn on a frozen clock,
+// where a turn may take 4096 drains of four polls each.
+const PROBE_WORK: usize = 64;
+const LOOSE_BYTE_WORK: usize = 40;
+
+/// Work left in this poll, shared by every search in the command.
+pub(super) struct MatchBudget(usize);
+
+impl Default for MatchBudget {
+    fn default() -> Self {
+        Self(WORK)
+    }
+}
+
+impl MatchBudget {
+    fn needs_pause(&mut self, work: usize) -> bool {
+        let pause = work > self.0;
+        if pause {
+            self.0 = WORK;
+        }
+        self.0 -= work;
+        pause
+    }
+
+    async fn charge(&mut self, work: usize) {
+        if self.needs_pause(work) {
+            pause().await;
         }
     }
-    a == left.len() && b == right.len()
+
+    async fn refill(&mut self) {
+        pause().await;
+        self.0 = WORK;
+    }
+}
+
+fn blank(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+async fn after_blanks<'a>(mut line: &'a [u8], work: &mut MatchBudget) -> &'a [u8] {
+    while !line.is_empty() {
+        if work.0 < LOOSE_BYTE_WORK {
+            work.refill().await;
+        }
+        let width = line.len().min(work.0 / LOOSE_BYTE_WORK);
+        if let Some(end) = line[..width].iter().position(|&byte| !blank(byte)) {
+            work.0 -= (end + 1) * LOOSE_BYTE_WORK;
+            return &line[end..];
+        }
+        work.0 -= width * LOOSE_BYTE_WORK;
+        line = &line[width..];
+    }
+    line
+}
+
+/// With `-l`, paired blank runs match and trailing blanks are ignored.
+/// If an equal prefix ends in a blank, resume by consuming the rest of
+/// that run on both sides, even when only one side still has blanks.
+pub(super) async fn loosely_same(
+    mut left: &[u8],
+    mut right: &[u8],
+    work: &mut MatchBudget,
+) -> bool {
+    loop {
+        if left.is_empty() {
+            return after_blanks(right, work).await.is_empty();
+        }
+        if right.is_empty() {
+            return after_blanks(left, work).await.is_empty();
+        }
+        if blank(left[0]) && blank(right[0]) {
+            left = after_blanks(left, work).await;
+            right = after_blanks(right, work).await;
+            continue;
+        }
+        if left[0] != right[0] {
+            return false;
+        }
+        if work.0 < LOOSE_BYTE_WORK {
+            work.refill().await;
+        }
+        let width = left.len().min(right.len()).min(work.0 / LOOSE_BYTE_WORK);
+        let (a, b) = (&left[..width], &right[..width]);
+        // After a blank run the remaining suffix may match byte for byte.
+        if width == left.len() && width == right.len() && a == b {
+            work.0 -= width;
+            return true;
+        }
+        let same = a.iter().zip(b).position(|(a, b)| a != b).unwrap_or(width);
+        work.0 -= same * LOOSE_BYTE_WORK;
+        left = &left[same..];
+        right = &right[same..];
+        if blank(a[same - 1]) {
+            left = after_blanks(left, work).await;
+            right = after_blanks(right, work).await;
+        }
+    }
 }
 
 /// What a hunk looks for in the file: its old side (context and removed
@@ -122,13 +197,17 @@ fn starts(lines: &[&[u8]], kept: &Range<usize>) -> (i64, i64) {
 /// reach back into what earlier hunks used up: one meeting the end must
 /// start at or after `used`, and one meeting the start must make its first
 /// change at or after it.
-fn sits(
+async fn sits(
     lines: &[&[u8]],
     needle: &Needle<'_>,
     at: i64,
     compared: (usize, usize),
     used: i64,
+    work: &mut MatchBudget,
 ) -> bool {
+    if work.needs_pause(PROBE_WORK) {
+        pause().await;
+    }
     let (above, below) = compared;
     let kept = kept(needle, compared);
     let (first, last) = starts(lines, &kept);
@@ -142,13 +221,59 @@ fn sits(
     if above < below && needle.claimed <= 1 && (at != 0 || (needle.lead as i64) < used) {
         return false;
     }
-    kept.into_iter().all(|index| {
+    let mut index = kept.start;
+    while index < kept.end {
+        // Consume the equal prefix with a local counter. Keep the common
+        // short-line loop free of suspension points and save its position
+        // before a refill or a comparison that can itself pause.
+        let mut remaining = work.0;
+        while index < kept.end {
+            let old = needle.old[index];
+            let cost = old.len().max(PROBE_WORK);
+            if cost > remaining || lines[(at + index as i64) as usize] != old {
+                break;
+            }
+            remaining -= cost;
+            index += 1;
+        }
+        work.0 = remaining;
+        if index == kept.end {
+            break;
+        }
         let (line, old) = (lines[(at + index as i64) as usize], needle.old[index]);
-        line == old || (needle.loose && loosely_same(line, old))
-    })
+        let cost = if line.len() == old.len() {
+            old.len().max(PROBE_WORK)
+        } else {
+            PROBE_WORK
+        };
+        if cost <= WORK {
+            if cost > remaining {
+                work.refill().await;
+                continue;
+            }
+            work.0 -= cost;
+            if !needle.loose {
+                return false;
+            }
+        }
+        if needle.loose {
+            if !loosely_same(line, old, work).await {
+                return false;
+            }
+        } else {
+            for (a, b) in line.chunks(WORK).zip(old.chunks(WORK)) {
+                work.charge(a.len()).await;
+                if a != b {
+                    return false;
+                }
+            }
+        }
+        index += 1;
+    }
+    true
 }
 
-/// The first line `found` takes, in the order GNU patch 2.8 tries a hunk.
+/// Candidate lines in the order GNU patch 2.8 tries a hunk.
 /// From an expected line at or past `used` (the lines the hunks placed
 /// before it used up) the search fans out: the expected line, one line
 /// later, one earlier, two later and so on, so at equal distance the later
@@ -158,55 +283,46 @@ fn sits(
 /// lines between them in file order, then the lines after `used`: with 20
 /// lines used and a hunk expected at line 15 it tries 9, 21, 10, 11, ...,
 /// 20, 22, ... (1-based). There, a hunk expected past the last line it
-/// fits at (`last`) is not tried anywhere. `found` is asked only about the
+/// fits at (`last`) is not tried anywhere. The search visits only the
 /// lines from `first` to `last`, those the hunk can start at (`starts`).
-pub(super) fn search(
+pub(super) fn candidates(
     expected: i64,
     used: i64,
     first: i64,
     last: i64,
-    mut found: impl FnMut(i64) -> bool,
-) -> Option<i64> {
-    if first > last {
-        return None;
-    }
-    if expected < used {
-        if expected > last {
-            return None;
-        }
+) -> impl Iterator<Item = i64> {
+    let mut behind = (expected < used && expected <= last).then(|| {
         let farthest = expected.saturating_mul(2).saturating_sub(used);
-        return [farthest, used]
+        [farthest, used]
             .into_iter()
-            .filter(|at| (first..=last).contains(at))
+            .filter(move |at| (first..=last).contains(at))
             .chain((farthest + 1).max(first)..used.min(last + 1))
             .chain(used.saturating_add(1).max(first)..=last)
-            .find(|&at| found(at));
-    }
+    });
     let low = used.max(first);
-    if low > last {
-        return None;
-    }
-    if expected > last {
-        return (low..=last).rev().find(|&at| found(at));
-    }
-    if expected < low {
-        return (low..=last).find(|&at| found(at));
-    }
-    if found(expected) {
-        return Some(expected);
-    }
-    for step in 1..=(last - expected).max(expected - low) {
-        if expected + step <= last && found(expected + step) {
-            return Some(expected + step);
+    let pivot = expected.min(last).max(low);
+    let mut later = pivot..=last;
+    let mut center = later.next();
+    let mut earlier = (low..pivot).rev();
+    let mut take_earlier = false;
+    std::iter::from_fn(move || {
+        if expected < used {
+            return behind.as_mut()?.next();
         }
-        if expected - step >= low && found(expected - step) {
-            return Some(expected - step);
+        if let Some(at) = center.take() {
+            return Some(at);
         }
-    }
-    None
+        let earlier_first = take_earlier;
+        take_earlier = !take_earlier;
+        if earlier_first {
+            earlier.next().or_else(|| later.next())
+        } else {
+            later.next().or_else(|| earlier.next())
+        }
+    })
 }
 
-/// Whether `search` ever tries line `at`.
+/// Whether `candidates` ever tries line `at`.
 pub(super) fn is_tried(at: i64, expected: i64, used: i64, first: i64, last: i64) -> bool {
     if !(first..=last).contains(&at) {
         return false;
@@ -230,7 +346,14 @@ pub(super) fn is_tried(at: i64, expected: i64, used: i64, first: i64, last: i64)
 /// at all, though one landing higher still is found there (GNU: `-0,0`
 /// expected one line up fails plainly, expected two lines up it fails as
 /// misordered).
-fn seek(lines: &[&[u8]], needle: &Needle<'_>, fuzz: i64, expected: i64, used: i64) -> Option<i64> {
+async fn seek(
+    lines: &[&[u8]],
+    needle: &Needle<'_>,
+    fuzz: i64,
+    expected: i64,
+    used: i64,
+    work: &mut MatchBudget,
+) -> Option<i64> {
     let mut found = Some(expected);
     if !needle.old.is_empty() {
         let compared = compared_at(needle, fuzz);
@@ -243,27 +366,28 @@ fn seek(lines: &[&[u8]], needle: &Needle<'_>, fuzz: i64, expected: i64, used: i6
         } else {
             None
         };
-        let sits = |at| sits(lines, needle, at, compared, used);
-        found = match edge {
-            None => search(expected, used, first, last, sits),
-            Some(edge) => {
-                (is_tried(edge, expected, used, first, last) && sits(edge)).then_some(edge)
+        found = None;
+        if let Some(at) = edge {
+            if is_tried(at, expected, used, first, last)
+                && sits(lines, needle, at, compared, used, work).await
+            {
+                found = Some(at);
             }
-        };
+        } else {
+            for at in candidates(expected, used, first, last) {
+                if sits(lines, needle, at, compared, used, work).await {
+                    found = Some(at);
+                    break;
+                }
+            }
+        }
     }
     found.filter(|&at| at != -1)
 }
 
 /// The fuzz levels worth trying, each one comparing less than the last.
-fn fuzz_steps(needle: &Needle<'_>, most: i64) -> Vec<i64> {
-    let mut steps: Vec<i64> = Vec::new();
-    for fuzz in 0..=most.min(needle.lead.max(needle.trail) as i64) {
-        let seen = steps.last().map(|&last| compared_at(needle, last));
-        if seen != Some(compared_at(needle, fuzz)) {
-            steps.push(fuzz);
-        }
-    }
-    steps
+fn fuzz_steps(needle: &Needle<'_>, most: i64) -> RangeInclusive<i64> {
+    0..=most.min(needle.lead.max(needle.trail) as i64)
 }
 
 /// Write the hunk's changes, placed at 0-based line `at`, onto `out`, and
@@ -372,12 +496,13 @@ pub(super) struct Outcome<'a> {
 /// placement would pass `i64`'s bounds instead, it stops at them: the line
 /// each misordered hunk reaches is twice as far as the last one's, and
 /// the reference, overflowing there, searches on without end.
-pub(super) fn section<'a>(
+pub(super) async fn section<'a>(
     lines: &[&'a [u8]],
     hunks: &[Hunk<'a>],
     reverse: bool,
     forward: bool,
     placing: Placing,
+    work: &mut MatchBudget,
 ) -> Outcome<'a> {
     let mut out = Vec::with_capacity(lines.len());
     let mut notes = Vec::new();
@@ -386,6 +511,7 @@ pub(super) fn section<'a>(
     let (mut used, mut shift, mut grown) = (0i64, 0i64, 0i64);
     let crlf = |line: Option<&[u8]>| line.is_some_and(|line| line.ends_with(b"\r\n"));
     for (index, given) in hunks.iter().enumerate() {
+        work.charge(PROBE_WORK).await;
         let ordinal = index + 1;
         if given.cut {
             notes.push(CUT.to_owned());
@@ -397,19 +523,24 @@ pub(super) fn section<'a>(
         let expected = (want.claimed - 1).saturating_add(shift);
         let mut placed = None;
         for fuzz in fuzz_steps(&want, placing.fuzz) {
-            if let Some(at) = seek(lines, &want, fuzz, expected, used) {
+            work.charge(PROBE_WORK).await;
+            if let Some(at) = seek(lines, &want, fuzz, expected, used, work).await {
                 placed = Some((at, fuzz));
                 break;
             }
             if let Some(other) = &other {
-                if seek(lines, other, fuzz, other.claimed - 1, 0).is_some() {
+                if seek(lines, other, fuzz, other.claimed - 1, 0, work)
+                    .await
+                    .is_some()
+                {
                     if placing.batch && !forward {
                         let again = Placing {
                             force: true,
                             batch: false,
                             ..placing
                         };
-                        let mut outcome = section(lines, hunks, !reverse, forward, again);
+                        let mut outcome =
+                            Box::pin(section(lines, hunks, !reverse, forward, again, work)).await;
                         outcome.notes.insert(0, batch_note(reverse));
                         return outcome;
                     }
