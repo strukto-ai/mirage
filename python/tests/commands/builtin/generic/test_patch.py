@@ -24,9 +24,10 @@ async def _shell(line: str) -> tuple[int, bytes, bytes]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("write", ["unconditional", "staged"])
 @pytest.mark.parametrize("kind", ["scan", "exact", "loose"])
-async def test_cancel_patch_during_matching(monkeypatch, kind):
-    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+async def test_cancel_patch_during_matching(monkeypatch, kind, write):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE, write=write)
     try:
         original = (
             b"x\n" * 20000 if kind == "scan" else b"a" + b" " * 262144 + b"b\n"
@@ -52,15 +53,21 @@ async def test_cancel_patch_during_matching(monkeypatch, kind):
             return data
 
         with monkeypatch.context() as m:
-            m.setattr(yield_budget, "FIRST_CALLS", 0)
-            m.setattr(yield_budget, "YIELD_CALLS", 1)
+            if kind == "loose":
+                # Let the dispatcher refuse the next write before the
+                # cancellation waiter can interrupt the command's task.
+                m.setattr(yield_budget, "YIELD_SWITCHES", float("inf"))
+            else:
+                m.setattr(yield_budget, "FIRST_CALLS", 0)
+                m.setattr(yield_budget, "YIELD_CALLS", 1)
             m.setattr(OpenStream, "drain", stop_at_pause)
             with pytest.raises(MirageAbortError):
                 await ws.shell(
                     f"cd /data && patch {flags} -i p", cancel=cancel
                 )
         assert len(paused) == 1 and not paused[0].live
-        assert await ws.vfs.read("/data/early") == b"done\n"
+        early = b"old\n" if write == "staged" else b"done\n"
+        assert await ws.vfs.read("/data/early") == early
         assert await ws.vfs.read("/data/busy") == original
         assert not await ws.vfs.exists("/data/busy.orig")
         assert not await ws.vfs.exists("/data/busy.rej")

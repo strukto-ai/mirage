@@ -108,6 +108,7 @@ from mirage.shell.variable import ShellVar, VarAttr
 from mirage.shell.voice import shell_voice
 from mirage.shell.xtrace import trace_command
 from mirage.types import PathSpec, Producer, word_text
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.glob_walk import glob_pattern, unmark_globs
 from mirage.utils.path import (
     CycleError,
@@ -1562,7 +1563,7 @@ async def _run_argv(
                 if runner is not None
                 else await run_redirected(stdin, sink, redirects)
             )
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, MirageAbortError):
             if stage is not None:
                 stage.drop()
             raise
