@@ -67,7 +67,11 @@ export class PipeConsole extends JobConsole {
     super()
     this.outside = outside
     this.pipe = new BytePipe(bufferBytes, false, gate, true)
-    if (ordered && errors !== undefined) this.pipe.unread = () => errors.unread(Channel.STDOUT)
+    this.pipe.passedOn = ordered
+    if (ordered && errors !== undefined) {
+      this.pipe.unread = () => errors.unread(Channel.STDOUT)
+      this.pipe.onward = errors.pipeFor(Channel.STDOUT)
+    }
   }
 
   override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {

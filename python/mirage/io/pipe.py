@@ -47,6 +47,8 @@ class BytePipe:
         feeds (BytePipe | None): the pipe the pipeline's stage reading here
             writes.
         read_last (bool): that stage is the pipeline's last.
+        passed_on (bool): only the shell reads here, to pass it on.
+        onward (BytePipe | None): the pipe it passes it on to, if any.
     """
 
     def __init__(
@@ -75,12 +77,13 @@ class BytePipe:
         self.ends_reader = False
         self.feeds: BytePipe | None = None
         self.read_last = False
+        self.passed_on = False
+        self.onward: BytePipe | None = None
         self._started = False
         self._paced = 0
         self._begun = 0
         self._writing = 0
         self._left = False
-        self._onward: BytePipe | None = None
         self._begun_by_then: int | None = None
         self._later: int | None = None
         self._chunks: deque[bytes] = deque()
@@ -129,7 +132,7 @@ class BytePipe:
         self, steady: bool, relayed: "BytePipe | None" = None
     ) -> None:
         """Note a command starting to write here. A write between two of
-        them (a loop's builtins, a job) counts as a new one's.
+        them (a loop's builtins, a job) counts as several new ones'.
 
         Args:
             steady (bool): its output waits on nothing but storage and
@@ -141,7 +144,7 @@ class BytePipe:
         self._writing += 1
         if relayed is not None:
             self.feeders.append(relayed)
-            relayed._onward = self
+            relayed.onward = self
         elif not steady:
             self._paced += 1
 
@@ -218,7 +221,7 @@ class BytePipe:
         if self._left:
             return
         self._left = True
-        if self._ended or (self._onward is not None and self._onward._left):
+        if self._ended or (self.onward is not None and self.onward._left):
             return
         self.settle()
 
@@ -271,7 +274,7 @@ class BytePipe:
         pipe: BytePipe | None = self
         while pipe is not None:
             yield pipe
-            pipe = None if pipe.closed_reader else pipe._onward or pipe.feeds
+            pipe = None if pipe.closed_reader else pipe.onward or pipe.feeds
 
     def _calm(self) -> bool:
         """Whether every reader down the line waits for more to come, or
@@ -286,9 +289,15 @@ class BytePipe:
         here starts: a process takes longer to start than they take to read
         what was written by then, and to leave. They start themselves while
         the first program does, so it gives them one turn only, unless the
-        pipeline's last command reads here."""
-        starting = not (self._started or self.read_last)
-        self._started = True
+        pipeline's last command reads here. The shell alone passing it on
+        to no pipe leaves nobody to wait for."""
+        read = self
+        while read.passed_on:
+            if read.onward is None:
+                return
+            read = read.onward
+        starting = not (read._started or read.read_last)
+        read._started = True
         for _ in range(1 if starting else READER_TURNS):
             if self._calm():
                 return
@@ -303,7 +312,7 @@ class BytePipe:
         if self._gate is not None:
             await self._gate()
         if not self._writing:
-            self._begun += 1
+            self._begun += 2
         for start in range(0, len(data), CHUNK_SIZE):
             chunk = data[start : start + CHUNK_SIZE]
             if self.closed_reader:

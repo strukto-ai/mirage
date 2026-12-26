@@ -829,7 +829,8 @@ async function runCommandBody(
     xtrace = false
   }
   const piped = sink?.pipeFor(Channel.STDOUT) ?? null
-  if (piped !== null && forks(node, session, [argv.name, ...argv.args])) await piped.readersFirst()
+  if (piped !== null && forks(node, session, [argv.name, ...argv.args]))
+    await piped.readersFirst(signal)
   const [ranStdout, io, execNode] = await runArgv(
     argvDeps,
     recurse,

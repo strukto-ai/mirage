@@ -98,8 +98,10 @@ class PipeConsole(JobConsole):
         self._pipe = BytePipe(buffer_bytes, gate, shell=True)
         self._errors = errors
         self._ordered = ordered
+        self._pipe.passed_on = ordered
         if ordered and errors is not None:
             self._pipe.unread = partial(errors.unread, Channel.STDOUT)
+            self._pipe.onward = errors.pipe_for(Channel.STDOUT)
         self._held = 0
 
     async def emit(self, channel: Channel, data: bytes) -> None:

@@ -1,4 +1,4 @@
-import { makeAbortError } from '../utils/abort.ts'
+import { abortable, makeAbortError } from '../utils/abort.ts'
 import { concat } from '../utils/bytes.ts'
 import { CHUNK_SIZE, SEALED } from './cooperative.ts'
 import { PipeClosed } from './errors.ts'
@@ -20,6 +20,10 @@ export class BytePipe {
   feeds: BytePipe | null = null
   /** That stage is the pipeline's last. */
   readLast = false
+  /** Only the shell reads here, to pass it on. */
+  passedOn = false
+  /** The pipe it passes it on to, if any. */
+  onward: BytePipe | null = null
   /** Resolves once what the pipes that feed this one hold counts as written by the time the reader left. */
   settled: Promise<void> = Promise.resolve()
   /**
@@ -72,7 +76,6 @@ export class BytePipe {
   private ended = false
   private readerClosed = false
   private left = false
-  private onward: BytePipe | null = null
   private reading = false
   private waiting = false
   private delivered = 0
@@ -104,8 +107,8 @@ export class BytePipe {
    * Note a command starting to write here, `steady` when its output waits on
    * nothing but storage and its input (`OutputStream.steady`). `relayed` is
    * the pipe it passes on, whose writer it waits on instead. A write between
-   * two of them (a loop's builtins, a job) counts as a new one's. Mirrors
-   * Python's begin_writer.
+   * two of them (a loop's builtins, a job) counts as several new ones'.
+   * Mirrors Python's begin_writer.
    */
   beginWriter(steady: boolean, relayed: BytePipe | null = null): void {
     this.begun += 1
@@ -261,14 +264,21 @@ export class BytePipe {
    * starts: a process takes longer to start than they take to read what was
    * written by then, and to leave, which closes their pipe. They start
    * themselves while the first program does, so it gives them one turn only,
-   * unless the pipeline's last command reads here. Mirrors Python's
-   * readers_first.
+   * unless the pipeline's last command reads here. The shell alone passing it
+   * on to no pipe leaves nobody to wait for. `signal` stops the program.
+   * Mirrors Python's readers_first.
    */
-  async readersFirst(): Promise<void> {
-    const starting = !this.started && !this.readLast
-    this.started = true
+  async readersFirst(signal?: AbortSignal): Promise<void> {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    let read: BytePipe = this
+    while (read.passedOn) {
+      if (read.onward === null) return
+      read = read.onward
+    }
+    const starting = !read.started && !read.readLast
+    read.started = true
     for (let turns = starting ? 1 : READER_TURNS; turns > 0 && !this.calm(); turns--)
-      await runFirst()
+      await abortable(runFirst(), signal)
     for (const pipe of this.downstream()) if (pipe.left) pipe.closeReader()
   }
 
@@ -276,7 +286,7 @@ export class BytePipe {
   async write(data: Uint8Array, signal?: AbortSignal): Promise<void> {
     const held = this.gate?.() ?? null
     if (held !== null) await held
-    if (this.writing === 0) this.begun += 1
+    if (this.writing === 0) this.begun += 2
     for (let start = 0; start < data.byteLength; start += CHUNK_SIZE) {
       signal?.throwIfAborted()
       if (this.closedReader) throw new PipeClosed(start)

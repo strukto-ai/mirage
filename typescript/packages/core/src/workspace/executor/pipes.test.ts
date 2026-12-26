@@ -867,6 +867,19 @@ it.each([
   10_000,
 )
 
+// Mirrors python's test_a_pipeline_killed_as_it_starts_is_gone_by_the_next_line.
+it('leaves nothing of a pipeline killed as it starts to the next line', async () => {
+  // Its last command never reads, so the first may still wait for it.
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('sleep 60 | sleep 60 & kill $(jobs -p) $!')
+    const io = await ws.shell('ps -o cmd=')
+    expect(io.stdoutText).toBe('ps -o cmd=\n')
+  } finally {
+    await ws.close()
+  }
+})
+
 // Mirrors python's test_a_stage_past_its_reader_leaves_the_rest_as_bash_s_does.
 it('leaves the rest as a stage past its reader does in bash', async () => {
   // Of commands reading one input in turn, the one that ends takes what ended
@@ -892,12 +905,13 @@ it('leaves the rest as a stage past its reader does in bash', async () => {
 // Mirrors python's test_a_stage_past_its_reader_waits_for_no_job.
 it.each([
   ['{ sleep 60 & echo a; echo b; } | cat | head -n 1', 'a\n0 0 0'],
+  ['{ sleep 60 & for i in a b; do echo $i; done; } | cat | head -n 1', 'a\n0 0 0'],
   ['cat <(sleep 60 & echo a; echo b) | head -n 1', 'a\n0 0'],
   ['{ sleep 60 & yes; } | head -c 1 >/dev/null', '141 0'],
 ])(
   'waits for no job past its reader: %s',
   async (line, said) => {
-    // bash prints the same, the first two once the sleep they wait for ends.
+    // bash prints the same, the first three once the sleep they wait for ends.
     const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
     try {
       const io = await ws.shell(`${line}; echo "\${PIPESTATUS[*]}"`)
