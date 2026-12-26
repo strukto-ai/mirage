@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { Context } from '../../config.ts'
-import { turn } from '../../../io/yield_budget.ts'
+import { turn, YieldBudget } from '../../../io/yield_budget.ts'
 import { OpenStream } from '../../../rs/stream.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -39,9 +39,16 @@ it('releases stalled patch input on abort', async () => {
   expect(close).toHaveBeenCalledOnce()
 })
 
-it.each(['scan', 'exact', 'loose'])('stops patch at a matching pause (%s)', async (kind) => {
-  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+it.each([
+  ['scan', 'unconditional'],
+  ['exact', 'unconditional'],
+  ['loose', 'unconditional'],
+  ['exact', 'staged'],
+] as const)('stops patch at a matching pause (%s, %s)', async (kind, write) => {
+  const ram = new RAMVFS()
+  const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE, write })
   const controller = new AbortController()
+  const reason = new Error('cancel patch')
   const original = kind === 'scan' ? 'x\n'.repeat(20000) : 'a' + ' '.repeat(262144) + 'b\n'
   const before = kind === 'exact' ? original : 'a b\n'
   const flags = kind === 'loose' ? '-fl' : '-f'
@@ -58,25 +65,47 @@ it.each(['scan', 'exact', 'loose'])('stops patch at a matching pause (%s)', asyn
         before +
         '+new\n',
     )
+    const writes: [string, boolean][] = []
+    const commit = ram.write.bind(ram)
+    vi.spyOn(ram, 'write').mockImplementation((path, ...args) => {
+      writes.push([path.virtual, controller.signal.aborted])
+      return commit(path, ...args)
+    })
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the tested budget
+    const run = YieldBudget.prototype.run
+    const budget = vi.spyOn(YieldBudget.prototype, 'run')
     const spy = vi.spyOn(OpenStream.prototype, 'drain').mockImplementation(function (
       this: OpenStream,
     ) {
       const data = drain.call(this)
       if (this.busy()) {
         paused.push(this)
-        controller.abort()
+        if (kind === 'exact') {
+          // Abort when the collector checks the chunk it just received.
+          // Its budget throws the caller's reason directly.
+          budget.mockImplementationOnce(function (this: YieldBudget) {
+            controller.abort(reason)
+            return run.call(this)
+          })
+        } else controller.abort()
       }
       return data
     })
     try {
       await expect(
         ws.shell(`cd /data && patch ${flags} -i p`, { signal: controller.signal }),
-      ).rejects.toMatchObject({ name: 'AbortError' })
+      ).rejects.toMatchObject(
+        kind === 'exact' ? { name: 'AbortError', cause: reason } : { name: 'AbortError' },
+      )
     } finally {
       spy.mockRestore()
+      budget.mockRestore()
     }
     expect(paused.map((stream) => stream.live)).toEqual([false])
-    expect(DEC.decode(await ws.vfs.read('/data/early'))).toBe('done\n')
+    expect(writes).toEqual(write === 'staged' ? [] : [['/data/early', false]])
+    expect(DEC.decode(await ws.vfs.read('/data/early'))).toBe(
+      write === 'staged' ? 'old\n' : 'done\n',
+    )
     expect(DEC.decode(await ws.vfs.read('/data/busy'))).toBe(original)
     expect(await ws.vfs.exists('/data/busy.orig')).toBe(false)
     expect(await ws.vfs.exists('/data/busy.rej')).toBe(false)

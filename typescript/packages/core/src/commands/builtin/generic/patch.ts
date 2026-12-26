@@ -15,6 +15,7 @@
 import type { util } from 'zod'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+import { hasAborted, makeAbortError } from '../../../utils/abort.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { IOResult, type CommandOutput, materialize, type ByteSource } from '../../../io/types.ts'
@@ -423,6 +424,9 @@ export async function patchGeneric(
     ]
   } catch (error) {
     await files.errors.close()
+    // A budget can throw the caller's raw reason. The command stage
+    // recognizes AbortError to discard its pending writes.
+    if (hasAborted(ctx.signal)) throw makeAbortError(ctx.signal)
     throw error
   } finally {
     engine.close()
