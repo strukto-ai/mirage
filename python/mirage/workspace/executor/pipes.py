@@ -493,7 +493,7 @@ async def handle_pipe(
         return io.exit_code
 
     async def reaped(i: int, process: ProcessHandle) -> int:
-        code = await process.reap()
+        code = await process.reap(current_caller().process)
         ios[i].exit_code = code
         return code
 

@@ -773,10 +773,11 @@ export async function executeNode(
       }
       return [processSubs.own(stdout), io, execNode]
     }
-    const outer = context.frame.diagnostics
-    const outerReports = context.frame.reports
+    const { diagnostics: outer, reports: outerReports, errors, spoken } = context.frame
     context.frame.diagnostics = []
     context.frame.reports = []
+    context.frame.errors = deps.sink === undefined ? null : [node, deps.sink]
+    context.frame.spoken = []
     try {
       const [stdout, io, execNode] = await executeNodeBody(
         deps,
@@ -797,8 +798,10 @@ export async function executeNode(
         const err = diagnosticStderr(node, context)
         if (deps.sink === undefined) io.stderr = concat([err, await io.materializeStderr()])
         else await deps.sink.emit(Channel.STDERR, err)
-        execNode.stderr = concat([err, execNode.stderr])
+        context.frame.spoken.push(err)
       }
+      if (context.frame.spoken.length > 0)
+        execNode.stderr = concat([...context.frame.spoken, execNode.stderr])
       // A child it reaped is told of after its stderr, with the jobs a signal
       // ended meanwhile, as bash tells once it reaped one.
       const reports = context.frame.reports
@@ -821,6 +824,8 @@ export async function executeNode(
     } finally {
       context.frame.diagnostics = outer
       context.frame.reports = outerReports
+      context.frame.errors = errors
+      context.frame.spoken = spoken
     }
   } catch (err) {
     // `exit`, `return` or `break` ends the node as its last command did:

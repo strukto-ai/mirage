@@ -267,6 +267,59 @@ describe('the line deadline inside a long expansion', () => {
   })
 })
 
+// find and xargs run on once their reader left, since a write kills their
+// commands and not them. A reader the deadline stopped did not leave, whether it
+// was reading, had stopped or never began.
+describe('the line deadline stops what find and xargs run', () => {
+  const lines = [
+    "find /data/a -exec sh -c 'BODY' \\;",
+    "printf '/data/a\\0' | find -files0-from - -exec sh -c 'BODY' \\;",
+    "echo a | xargs sh -c 'BODY'",
+  ]
+  const readers = ['', ' | tail -n 1', ' | head -n 1', ' | sleep 5']
+  it.each(readers.flatMap((reader) => lines.map((l) => l + reader)))('%s', async (line) => {
+    const ram = new RAMVFS()
+    ram.store.files.set('/a', new Uint8Array([97]))
+    const ws = new Workspace(
+      { '/data': ram },
+      { mode: MountMode.WRITE, commandLimits: { '@line': new Limit({ timeoutSeconds: 0.2 }) } },
+    )
+    try {
+      const r = await ws.shell(line.replace('BODY', 'yes; sleep 1; echo > /data/late'))
+      expect(r.exitCode).toBe(124)
+      for (const left of ws.jobTable.processes.live()) await left.join()
+      expect([...ram.store.files.keys()]).toEqual(['/a'])
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
+// A substitution writes to its shell's stderr, so what it said is not lost
+// with it.
+it.each([
+  ['x=$(echo a >&2; sleep 5)', 124, '', 'a\nline: timed out after 0.5s\n'],
+  [
+    'echo $(echo a >&2) $(cat /nope; sleep 5)',
+    124,
+    '',
+    'a\ncat: /nope: No such file or directory\nline: timed out after 0.5s\n',
+  ],
+  ['{ x=$(echo a >&2; sleep 5); } 2>&1 | cat', 124, 'a\n', 'line: timed out after 0.5s\n'],
+  ['x=$(echo a >&2; kill $$)', 143, '', 'a\n'],
+])('a stopped line keeps what its substitution said: %s', async (line, code, out, err) => {
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.WRITE, commandLimits: { '@line': new Limit({ timeoutSeconds: 0.5 }) } },
+  )
+  try {
+    const r = await ws.shell(line)
+    expect([r.exitCode, r.stdoutText, r.stderrText]).toEqual([code, out, err])
+  } finally {
+    await ws.close()
+  }
+})
+
 // A job runs under the `@line` limit of the line that started it, from its
 // own start: past it the job answers 124 and the line's message, while the
 // line's own deadline leaves it alone.

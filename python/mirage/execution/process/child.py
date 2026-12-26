@@ -34,6 +34,7 @@ class ChildProcess:
             output.end()
 
         process.task.add_done_callback(finished)
+        process.spawned = True
         self._process = process
         self.stdin = stdin
         self.stdout: AsyncIterator[bytes] = output.stdout.stream()

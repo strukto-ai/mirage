@@ -1541,7 +1541,13 @@ async def _apply_find_actions(
     async def close() -> None:
         nonlocal closing
         if closing is None:
-            closing = asyncio.create_task(finalize())
+            # A cancel of who closes a find that goes on lands here, and a
+            # task that had not begun would end without finishing `state`.
+            closing = asyncio.Task(
+                finalize(),
+                loop=asyncio.get_running_loop(),
+                eager_start=bool(expr.execs),
+            )
         await closing
 
     async def output() -> AsyncIterator[bytes]:
@@ -1553,10 +1559,12 @@ async def _apply_find_actions(
                         # find's own write meets the pipe its reader left.
                         died = True
                         break
+                    reader = asyncio.current_task()
                     try:
                         yield chunk
                     except GeneratorExit:
-                        if not expr.execs:
+                        # A reader that was stopped did not leave.
+                        if not expr.execs or (reader and reader.cancelling()):
                             raise
                         left = True
                         if refused:
@@ -1570,5 +1578,8 @@ async def _apply_find_actions(
         # leaves the runs are the ones a write kills, not find.
         io.closed_stdout = ClosedPipe()
     return OutputStream(
-        with_caller(output(), caller), close, paced=bool(expr.execs)
+        with_caller(output(), caller),
+        close,
+        paced=bool(expr.execs),
+        runs_on=bool(expr.execs),
     )

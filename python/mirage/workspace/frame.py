@@ -119,9 +119,15 @@ class ExecutionFrame:
     shared by every frame it forks (``folder_holders``).
     ``dry_gate`` is what the gate said about the test a construct handed
     over, until that test's own gate takes it.
+    ``diagnostics`` are what the running statement's words have to say;
+    ``errors`` is the statement and where it writes that, around its own
+    redirects, and ``spoken`` what it wrote there already (``speak``).
+    None keeps it all for the statement's end.
     """
 
     diagnostics: list[str | bytes] = field(default_factory=list)
+    errors: tuple[TSNodeLike, JobConsole] | None = None
+    spoken: list[bytes] = field(default_factory=list)
     reports: list[bytes] = field(default_factory=list)
     cmdsub_seq: int = 0
     cmdsub_status: int = 0

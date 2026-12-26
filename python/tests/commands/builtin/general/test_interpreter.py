@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from contextlib import suppress
 
 import pytest
 
@@ -187,6 +188,46 @@ async def test_run_output_stops_the_run_when_its_reader_goes_away():
     assert stopped.is_set()
     assert io.exit_code == 141
     assert source.closed
+
+
+class _Unread(JobConsole):
+    """A console nobody reads any more, so a write that goes on to it is
+    refused."""
+
+    def unread(self, channel: Channel) -> bool:
+        return True
+
+
+# At whichever turn of the loop its reader is stopped, the run is stopped too
+# and its cleanup done: one that only a stop of its reader ends (``stops``),
+# and one whose write was refused.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stops", [True, False])
+@pytest.mark.parametrize("onward", [None, _Unread()])
+async def test_run_output_ends_with_a_reader_stopped_at_any_turn(
+    stops, onward
+):
+    running: list[bool] = []
+
+    async def run(output, errors):
+        running.append(True)
+        try:
+            with suppress(PipeClosed):
+                await output(b"a")
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            running.pop()
+        return RunResult(exit_code=0)
+
+    for turns in range(8):
+        stdout, _ = run_output(run, stops=stops, onward=onward)
+        reader = asyncio.create_task(materialize(stdout))
+        for _ in range(turns):
+            await asyncio.sleep(0)
+        reader.cancel()
+        await asyncio.wait({reader})
+        assert not running, f"stopped after {turns} turns"
 
 
 @pytest.mark.asyncio

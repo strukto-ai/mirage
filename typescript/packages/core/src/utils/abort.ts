@@ -190,8 +190,22 @@ export function atDeadline(seconds: number, fire: () => void): () => void {
  * throws the reason itself and every check keys on that name.
  */
 export class SignalStop extends DOMException {
-  constructor(readonly signal: number) {
+  /** @param sent the signal, or the process it stopped, which names the one it ends of. */
+  constructor(
+    private readonly sent:
+      | number
+      | { readonly stoppedBy: number | null; logSignal(): number | null },
+  ) {
     super('execute aborted', 'AbortError')
+  }
+
+  get signal(): number {
+    return typeof this.sent === 'number' ? this.sent : (this.sent.stoppedBy ?? 9)
+  }
+
+  /** The signal for the line's log, which no later one changes. */
+  logged(): number {
+    return typeof this.sent === 'number' ? this.sent : (this.sent.logSignal() ?? 9)
   }
 }
 

@@ -12,8 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
-
 from mirage.context import (
     current_caller,
     session_voice,
@@ -264,10 +262,10 @@ async def handle_kill(
             continue
         signalled = True
     runner = current_caller().process
-    if runner is not None and runner.record.state == ProcessState.STOPPING:
-        # The shell running kill stopped itself (`kill $$`): the signal
-        # lands here, before its next statement.
-        raise asyncio.CancelledError
+    if runner is not None:
+        # The shell running kill may have stopped itself (`kill $$`): the
+        # signal lands here, before its next statement.
+        await runner.land_stop()
     code = 0 if signalled else 1
     if not taken and session is not None and session.fatal_signal is not None:
         # One it takes to run its EXIT action first lands as kill ends, so

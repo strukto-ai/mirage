@@ -923,8 +923,14 @@ async def execute_node(
         else:
             outer = context.frame.diagnostics
             outer_reports = context.frame.reports
+            outer_errors, outer_spoken = (
+                context.frame.errors,
+                context.frame.spoken,
+            )
             context.frame.diagnostics = []
             context.frame.reports = []
+            context.frame.errors = None if sink is None else (node, sink)
+            context.frame.spoken = []
             try:
                 stdout, io, exec_node = await shallow(run())
                 if context.frame.diagnostics:
@@ -933,6 +939,9 @@ async def execute_node(
                         io.stderr = err + await io.materialize_stderr()
                     else:
                         await sink.emit(Channel.STDERR, err)
+                    context.frame.spoken.append(err)
+                if context.frame.spoken:
+                    err = b"".join(context.frame.spoken)
                     exec_node.stderr = err + (exec_node.stderr or b"")
                 # A child it reaped is told of after its stderr, with the
                 # jobs a signal ended meanwhile, as bash tells once it
@@ -951,6 +960,8 @@ async def execute_node(
             finally:
                 context.frame.diagnostics = outer
                 context.frame.reports = outer_reports
+                context.frame.errors = outer_errors
+                context.frame.spoken = outer_spoken
         return process_subs.own(stdout), io, exec_node
     except Unwinding:
         # `exit`, `return` or `break` ends the node as its last command
@@ -1172,7 +1183,7 @@ async def _fork_subshell(
         session.process_id,
         forked,
     )
-    code = await process.reap()
+    code = await process.reap(owner)
     report_reaped(context, [(process, code, node)])
     if results:
         return results[0]

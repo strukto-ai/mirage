@@ -1,0 +1,148 @@
+{
+  "cases": [
+    {
+      "id": "cmdsub_stderr_before_output",
+      "seq": 1346230,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "{ echo $(echo a >&2; echo b); bash -c 'echo $0' $(echo c >&2; echo d); for i in $(echo e >&2; echo f); do echo $i; done; echo $(cat /nope) g; } 2>&1",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nb\nc\nd\ne\nf\ncat: /nope: No such file or directory\ng\n",
+        "stderr": ""
+      },
+      "note": "A substitution writes to the stderr of its shell, as it goes, so before the command its value is for writes (debian:stable-slim)."
+    },
+    {
+      "id": "cmdsub_stderr_redirects",
+      "seq": 1346231,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "echo $(echo a >&2; echo b) 2>/dev/null; x=$(echo c >&2) 2>/dev/null; { x=$(echo no >&2); } 2>/dev/null; for i in $(echo no >&2; echo d); do echo $i; done 2>/dev/null",
+      "expect": {
+        "exit": 0,
+        "stdout": "b\nd\n",
+        "stderr": "a\nc\n"
+      },
+      "note": "A command's words expand before its redirects apply, and a construct's under them (debian:stable-slim)."
+    },
+    {
+      "id": "cmdsub_stderr_as_written",
+      "seq": 1346232,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "{ x=$(echo a >&2; until [ -e {mount}/cmdsub-go ]; do sleep 0.1; done; echo b); echo $x; } 2>&1 | { read l; echo $l; echo > {mount}/cmdsub-go; cat; }; rm {mount}/cmdsub-go",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nb\n",
+        "stderr": ""
+      },
+      "note": "The substitution waits for a file its reader makes once it has read the first line."
+    },
+    {
+      "id": "cmdsub_stderr_outlives_a_stop",
+      "seq": 1346233,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "timeout 0.5 bash -c 'x=$(echo a >&2; sleep 5)'; echo $?; x=$(echo b >&2; kill $$); echo went on",
+      "expect": {
+        "exit": 143,
+        "stdout": "124\n",
+        "stderr": "a\nb\n"
+      },
+      "note": "What it said is not lost with it when its shell is stopped (debian:stable-slim)."
+    }
+  ]
+}

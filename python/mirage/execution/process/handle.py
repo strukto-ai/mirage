@@ -17,7 +17,7 @@ from mirage.execution.process.types import (
     ProcessUsage,
 )
 from mirage.execution.types import MachineName, MachinePid
-from mirage.shell.constants import SIGTERM
+from mirage.shell.constants import SIGINT, SIGTERM
 from mirage.utils.clock import system_now
 
 logger = logging.getLogger(__name__)
@@ -75,6 +75,8 @@ class ProcessHandle:
         self._programs: dict[asyncio.Task[Any], int | None] = {}
         self._takes: dict[asyncio.Task[Any], frozenset[int] | None] = {}
         self._signal: int | None = None
+        self._stopped_by: int | None = None
+        self._logged = False
         self._program_code: int | None = None
         self._program_signal: int | None = None
         self._completion: Future[Process] = Future()
@@ -95,6 +97,12 @@ class ProcessHandle:
         # It belongs to a background job, so nothing waits on it unless
         # something asks to.
         self.background = False
+        # The shell that waits for it as for a command, which holds an INT
+        # sent to it meanwhile.
+        self.waiter: ProcessHandle | None = None
+        # It runs a spawned command (``ChildProcess``), which may handle a
+        # signal that ends a shell.
+        self.spawned = False
         # What a ``kill -STOP`` holds, its table's, by pid: each entry is
         # done at the ``kill -CONT``.
         self.pauses: dict[int, Future[None]] = {}
@@ -155,9 +163,27 @@ class ProcessHandle:
 
     @property
     def signal(self) -> int | None:
-        """The signal the runner was stopped with, None while it runs."""
+        """The last signal the runner was stopped with, None while it
+        runs."""
         with self._lock:
             return self._signal
+
+    @property
+    def stopped_by(self) -> int | None:
+        """The signal a stopped runner ends of, None while it runs: the
+        first, as a shell is gone from then on. A KILL takes over from one
+        that a program or a spawned command may have handled, and from an
+        INT, which a shell acts on once it can, until the line is logged
+        (``log_signal``)."""
+        with self._lock:
+            return self._stopped_by
+
+    def log_signal(self) -> int | None:
+        """``stopped_by`` for the log of the line the runner ran. No later
+        signal changes it, so the line answers as its log says."""
+        with self._lock:
+            self._logged = self._stopped_by is not None
+            return self._stopped_by
 
     @property
     def ended_by(self) -> int | None:
@@ -168,7 +194,7 @@ class ProcessHandle:
         if not self.task.done():
             return None
         if self.task.cancelled():
-            return self.signal or 9
+            return self.stopped_by or 9
         with self._lock:
             ended = self._program_signal
             code = self._record.exit
@@ -406,6 +432,15 @@ class ProcessHandle:
         while (held := self._held_by()) is not None:
             await asyncio.shield(asyncio.wrap_future(held))
 
+    async def land_stop(self) -> None:
+        """Stop here if a signal stopped this runner. ``terminate`` queued
+        its cancel, which lands on this wait: before the runner's shell runs
+        anything more, and as the only cancel its cleanup sees.
+        """
+        if self.record.state == ProcessState.STOPPING:
+            await asyncio.sleep(0)
+            raise asyncio.CancelledError
+
     async def placed(self, seconds: float) -> None:
         """Wait until ``$!`` can name the program this runs: its pid on
         its machine is known or it has ended, for at most ``seconds``.
@@ -534,7 +569,7 @@ class ProcessHandle:
                 and self._signal != 9
             )
             if stopped:
-                self._signal = signal
+                self._signal = self._stopped_by = signal
                 self.task.get_loop().call_soon_threadsafe(self.task.cancel)
                 self._record = replace(
                     self._record, state=ProcessState.STOPPING
@@ -542,6 +577,12 @@ class ProcessHandle:
                 self._tell()
             elif escalated:
                 self._signal = signal
+                if not self._logged and (
+                    self.spawned
+                    or self._record.is_program
+                    or self._stopped_by == SIGINT
+                ):
+                    self._stopped_by = signal
         if children and (stopped or exited or escalated):
             self._cancel_children(signal)
         return stopped or escalated
@@ -555,11 +596,11 @@ class ProcessHandle:
             # Read with the exit published, so a KILL another thread sends
             # meanwhile is either refused or the status it reports.
             if cancelled:
-                code = 128 + (self._signal or 9)
-                signal: int | None = self._signal or 9
+                code = 128 + (self._stopped_by or 9)
+                signal: int | None = self._stopped_by or 9
             else:
                 code = 1 if error is not None else task.result()
-                stop, ended = self._signal, self._program_signal
+                stop, ended = self._stopped_by, self._program_signal
                 if stop is not None and code == 128 + stop:
                     signal = stop
                 elif ended is not None and code == 128 + ended:
@@ -587,21 +628,25 @@ class ProcessHandle:
         """Wait asynchronously, including from a different event loop."""
         return await asyncio.shield(asyncio.wrap_future(self._completion))
 
-    async def reap(self) -> int:
+    async def reap(self, waiter: ProcessHandle | None = None) -> int:
         """Wait for the runner from the shell that forked it, as wait(2)
         does: its exit status, 128 plus the signal that stopped it. A
         stop of the waiting shell itself stops the runner with it, unless
         the runner's shell took the signal to run its EXIT action first
         (``exiting``), which it runs to its end before the wait goes on
         stopping; a runner the host stopped (``revoked``) ends the wait
-        cancelled.
+        cancelled. A runner that stopped the shell itself (``$(kill $$)``)
+        may end before the shell's cancel lands, so the wait ends in it.
+
+        Args:
+            waiter (ProcessHandle | None): the waiting shell's process.
 
         Returns:
             int: the status.
         """
         try:
             await FirstDone([self.task])
-            return self.task.result()
+            code = self.task.result()
         except asyncio.CancelledError:
             current = asyncio.current_task()
             if self.revoked or (current is not None and current.cancelling()):
@@ -609,4 +654,7 @@ class ProcessHandle:
                     self.task.cancel()
                 await asyncio.wait({self.task})
                 raise
-            return 128 + (self.signal or 9)
+            code = 128 + (self.stopped_by or 9)
+        if waiter is not None:
+            await waiter.land_stop()
+        return code

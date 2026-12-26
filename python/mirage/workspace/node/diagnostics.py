@@ -12,7 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Awaitable, Callable
+
+from mirage.io.memory import check_memory
 from mirage.shell.bytes import encode_text
+from mirage.shell.console import Channel
 from mirage.shell.helpers import get_text
 from mirage.shell.types import TSNodeLike
 from mirage.shell.voice import shell_voice
@@ -44,6 +48,40 @@ def diagnostic_stderr(
             message = encode_text(prefix + message + "\n")
         parts.append(message)
     return b"".join(parts)
+
+
+async def speak(
+    context: EvaluationContext,
+) -> Callable[[bytes], Awaitable[None]] | None:
+    """Write what the running statement's words have said, ahead of what
+    comes next: a substitution, or the command itself.
+
+    Args:
+        context (EvaluationContext): the evaluation holding it.
+
+    Returns:
+        Callable[[bytes], Awaitable[None]] | None: what writes there after
+        it, for a substitution, whose stderr is its shell's; None when it
+        is all kept for the statement's end.
+    """
+    if context.frame.errors is None:
+        return None
+    node, sink = context.frame.errors
+    spoken = context.frame.spoken
+    held = sum(len(part) for part in spoken)
+
+    async def say(data: bytes) -> None:
+        nonlocal held
+        held += len(data)
+        check_memory(held)
+        spoken.append(data)
+        await sink.emit(Channel.STDERR, data)
+
+    said = diagnostic_stderr(node, context)
+    context.frame.diagnostics.clear()
+    if said:
+        await say(said)
+    return say
 
 
 def _diagnostic_prefix(node: TSNodeLike | None) -> str:

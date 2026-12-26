@@ -33,7 +33,6 @@ import {
   FD_STDOUT,
   FORK_FAILED,
   FORK_FAILED_STATUS,
-  INTERRUPTED_STATUS,
   PPID,
   SHELL_IGNORED_SIGNALS,
   SIGPIPE,
@@ -77,6 +76,7 @@ import {
   abortable,
   ABORT_JOIN_MS,
   runCancellable,
+  SignalStop,
   stopSignal,
 } from '../../utils/abort.ts'
 import { lineStatusWriter, runWithLineAbort } from '../abort.ts'
@@ -116,6 +116,7 @@ import {
   type Judged,
   type Walked,
 } from '../node/explain.ts'
+import { speak } from '../node/diagnostics.ts'
 import { parseRows, refusedRow } from '../node/program.ts'
 import { runCommandTree } from '../node/run_tree.ts'
 import type { DriftQueue } from '../snapshot/drift.ts'
@@ -463,7 +464,8 @@ async function runLine(
         command,
         cwd: PathSpec.fromStrPath(lineOptions.cwd ?? targetSession.cwd),
         cancel: () => {
-          abort.abort()
+          // One the host stopped ends as its caller's abort does.
+          abort.abort(process.revoked ? undefined : new SignalStop(process))
         },
         started: (line) => {
           targetSession.processId = targetSession.shellPid = line.record.id.pid
@@ -644,6 +646,7 @@ function recurse(
     if (session !== innerContext.session)
       innerContext = new EvaluationContext(session, innerContext.frame.fork(), innerContext)
     innerOpts.evaluation = innerContext
+    const errors = opts.substitution === true ? await speak(innerContext) : null
     if (opts.substitution === true && opts.node?.type === NT.COMMAND_SUBSTITUTION) {
       // A background evaluation can outlive the line that created this entry point.
       const substitutionParser = parser.fork()
@@ -657,7 +660,7 @@ function recurse(
           }
           // The file is the substitution's value, never what the line
           // shows: the read writes to its capture alone.
-          const capture = new Capture(opts.limit ?? null)
+          const capture = new Capture(opts.limit, undefined, null, errors)
           const route = (await env.registry.policies.wantsFor('postExecute', session.sessionId))
             ? env.router.context(
                 cmd,
@@ -753,6 +756,7 @@ function recurse(
         child?.terminate()
       },
       outside,
+      errors,
     )
     const waits = new JobWaits(
       capture.jobs,
@@ -856,6 +860,8 @@ function recurse(
         },
         (forked) => {
           child = forked
+          // Its shell reads it, so an INT ends that shell at once.
+          forked.waiter = null
           session.processId = forked.record.id.pid
           innerContext.frame.shell = forked
           opts.started?.(forked, session)
@@ -1549,10 +1555,8 @@ async function runOnLineRuntime(
   } catch (error) {
     env.records.add(lineRecords)
     if (isLine) {
-      const aborted = killed?.aborted === true
-      const failed = failureResult(aborted ? makeAbortError(killed) : error, command)
-      if (aborted) failed.exitCode = INTERRUPTED_STATUS
-      await logLine(new IOResult(failed))
+      const failure = killed?.aborted === true ? makeAbortError(killed) : error
+      await logLine(new IOResult(failureResult(failure, command)))
     }
     throw error
   }
@@ -1863,7 +1867,6 @@ async function runParsedLine(
               : error,
         }
         const failed = failureResult(executionFailure.error)
-        if (aborted) failed.exitCode = INTERRUPTED_STATUS
         return [null, new IOResult(failed), new ExecutionNode({ command, ...failed })]
       } finally {
         disarm?.()
@@ -1933,7 +1936,7 @@ async function runParsedLine(
       // An aborted invocation is the caller's outcome, not the shell's.
       if (isLine) restoreStatus(targetSession, statusBefore, lineStatusWriter(targetSession))
       executionFailure = { error: makeAbortError(killed) }
-      io.exitCode = INTERRUPTED_STATUS
+      io.exitCode = failureResult(executionFailure.error).exitCode
       stdoutBytes = new Uint8Array()
     } else {
       // Lazy reads can fail while draining (e.g. head/tail that open the

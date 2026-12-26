@@ -299,6 +299,9 @@ class Capture(Terminal):
         full (Callable[[], None]): called once the value passes it.
         outside (Outside | None): the streams the substitution's shell was
             handed from around it, and where they go on.
+        errors (Callable[[bytes], Awaitable[None]] | None): writes to its
+            shell's own stderr, which is its too; None keeps what it says
+            for its shell to write.
     """
 
     def __init__(
@@ -306,11 +309,15 @@ class Capture(Terminal):
         limit: int | None = None,
         full: Callable[[], None] = lambda: None,
         outside: Outside | None = None,
+        errors: Callable[[bytes], Awaitable[None]] | None = None,
     ) -> None:
         super().__init__(outside)
         self.limit = limit
+        self.errors = errors
         self.over = False
         self._full = full
+        # What went to ``errors``, which its shell keeps as this keeps the rest.
+        self._said = 0
         # The value so far: the output less its NUL bytes and the newlines
         # it ends in, which count once anything follows them.
         self._size = 0
@@ -329,7 +336,12 @@ class Capture(Terminal):
                 await asyncio.sleep(0)
             if self.over:
                 raise PipeClosed()
-        await super().put(channel, data, job)
+        check_memory(self.held + self._said + len(data))
+        if channel == Channel.STDERR and self.errors is not None:
+            self._said += len(data)
+            await self.errors(data)
+        else:
+            await super().put(channel, data, job)
 
     def aside(self) -> Terminal:
         """A terminal for a line that writes here whose output a policy

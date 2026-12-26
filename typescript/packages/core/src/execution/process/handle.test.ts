@@ -249,8 +249,16 @@ describe('ProcessHandle', () => {
 
   // A KILL while the runner still stops under a gentler signal takes over,
   // for the runner and what it started, as a second `kill -KILL` does; a
-  // repeated stop does not.
-  it('a kill takes over a gentler stop', async () => {
+  // repeated stop does not. It is what a program ends of, which may have
+  // handled the first one, and a shell sent an INT, which it acts on once it
+  // can. A shell is gone from any other signal on, and what the log says stays.
+  it.each([
+    [15, false, false, 15],
+    [15, true, false, 9],
+    [15, true, true, 15],
+    [2, false, false, 9],
+    [2, false, true, 2],
+  ])('a kill takes over a gentler stop: %i %s %s', async (first, program, logged, endsOf) => {
     const abort = new AbortController()
     const run = (): Promise<number> =>
       new Promise((_resolve, reject) => {
@@ -262,7 +270,7 @@ describe('ProcessHandle', () => {
       })
     const children: number[] = []
     const handle = new ProcessHandle(
-      info(),
+      { ...info(), program },
       run,
       () => {
         abort.abort()
@@ -273,12 +281,15 @@ describe('ProcessHandle', () => {
       },
     )
     handle.start()
-    expect(handle.terminate(15)).toBe(true)
-    expect(handle.terminate(15)).toBe(false)
+    expect(handle.logSignal()).toBe(null)
+    expect(handle.terminate(first)).toBe(true)
+    expect(handle.terminate(first)).toBe(false)
+    if (logged) expect(handle.logSignal()).toBe(first)
     expect(handle.terminate(9)).toBe(true)
     expect(handle.terminate(9)).toBe(false)
     const done = await handle.join()
-    expect([done.exit, handle.signal, children]).toEqual([137, 9, [15, 9]])
+    expect([done.exit, done.signal]).toEqual([128 + endsOf, endsOf])
+    expect([handle.signal, children]).toEqual([9, [first, 9]])
   })
 
   it('ignores only what the program that takes it inherits', () => {

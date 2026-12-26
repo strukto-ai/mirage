@@ -12,10 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import logging
 
 from mirage.commands.errors import UsageError
-from mirage.context.session_context import missing_program
+from mirage.context.session_context import current_caller, missing_program
 from mirage.errors.render import format_fs_error
 from mirage.errors.types import CommandTimeoutError
 from mirage.io import IOResult
@@ -31,9 +32,11 @@ from mirage.policy.builtin.output_cap import LINE_NAME
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import (
     CANNOT_EXECUTE_STATUS,
+    INTERRUPTED_STATUS,
     SIGPIPE_STATUS,
     TIMEOUT_STATUS,
 )
+from mirage.utils.abort import MirageAbortError
 from mirage.workspace.workspace.utils import command_name
 
 logger = logging.getLogger(__name__)
@@ -64,8 +67,9 @@ def failure_result(exc: BaseException, command: str) -> IOResult:
     A failed line reports like a failed command in bash: a diagnostic
     on stderr naming the command, and an exit code. Nothing here
     escapes as an exception; the caller re-raises the few kinds that
-    are the caller's problem (abort, drift, policy misconfiguration)
-    before reaching this.
+    are the caller's problem (abort, drift, policy misconfiguration),
+    whose result is the line's record. A line whose shell a signal
+    stopped (``kill $$``) has the status the shell answers with.
 
     Args:
         exc (BaseException): the exception the line raised.
@@ -73,6 +77,14 @@ def failure_result(exc: BaseException, command: str) -> IOResult:
     """
     if isinstance(exc, PipeClosed):
         return IOResult(exit_code=SIGPIPE_STATUS)
+    if isinstance(exc, (MirageAbortError, asyncio.CancelledError)):
+        shell = current_caller().process
+        signal = shell.log_signal() if shell else None
+        if shell and signal is not None and not shell.revoked:
+            return IOResult(exit_code=128 + signal)
+        return IOResult(
+            exit_code=INTERRUPTED_STATUS, stderr=b"execute aborted\n"
+        )
     if isinstance(exc, CommandTimeoutError):
         return IOResult(
             exit_code=TIMEOUT_STATUS, stderr=encode_text(str(exc) + "\n")

@@ -306,7 +306,7 @@ class JobHandle:
         program exited with after handling the signal, when the job is
         that one program, else 128 plus the signal, KILL's 137 without
         one."""
-        signal = self.process.signal if self.process is not None else None
+        signal = self.process.stopped_by if self.process is not None else None
         if signal is None:
             signal = KILLED_EXIT_CODE - 128
         if self.process is not None and self.simple:

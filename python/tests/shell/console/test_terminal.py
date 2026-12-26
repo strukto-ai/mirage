@@ -327,3 +327,24 @@ async def test_a_capture_sends_a_stream_from_outside_on():
     await capture.emit_to(Inherited(StreamOwner(), Channel.STDOUT), b"kept\n")
     assert await around.snapshot(Channel.STDOUT) == b"line\njob\n"
     assert [data for _, data, _ in capture.chunks] == [b"kept\n"]
+
+
+# Its shell's stderr is its own too, so what it, its jobs and a line a policy
+# judges say there goes out at once, and only its value is kept.
+@pytest.mark.asyncio
+async def test_a_capture_says_its_stderr_as_its_shell_does():
+    said: list[bytes] = []
+
+    async def say(data: bytes) -> None:
+        said.append(data)
+
+    capture = Capture(errors=say)
+    for writer, name in (
+        (capture, b"line"),
+        (capture.jobs, b"job"),
+        (capture.aside(), b"judged"),
+    ):
+        await writer.emit(Channel.STDERR, name)
+    await capture.emit(Channel.STDOUT, b"value")
+    assert said == [b"line", b"job", b"judged"]
+    assert capture.take() == (b"value", b"")

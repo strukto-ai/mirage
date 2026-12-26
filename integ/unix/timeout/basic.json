@@ -865,6 +865,42 @@
         "stdout": "rc=137\nrc=138\nrc=124\nrc=143\n",
         "stderr": "Terminated\n"
       }
+    },
+    {
+      "id": "timeout_ends_a_program_with_the_command_it_runs",
+      "seq": 1300109,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "timeout 0.3 find {mount}/a.txt -exec sh -c 'sleep 2; echo BAD > {mount}/timeout-find' \\; ; echo code=$?; echo a | timeout 0.3 xargs sh -c 'sleep 2; echo BAD > {mount}/timeout-xargs'; echo code=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "code=124\ncode=124\n",
+        "stderr": ""
+      },
+      "note": "The signal ends find and xargs too, so neither reports how its command ended (debian:stable-slim)."
     }
   ]
 }

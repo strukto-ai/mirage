@@ -166,6 +166,73 @@ async def test_a_nested_line_shares_the_line_deadline(nested):
     assert (await r.stderr_str()) == "line: timed out after 0.05s\n"
 
 
+# find and xargs run on once their reader left, since a write kills their
+# commands and not them. A reader the deadline stopped did not leave, whether
+# it was reading, had stopped or never began.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reader", ["", " | tail -n 1", " | head -n 1", " | sleep 5"]
+)
+@pytest.mark.parametrize(
+    "line",
+    [
+        "find /data/a -exec sh -c '{}' \\;",
+        "printf '/data/a\\0' | find -files0-from - -exec sh -c '{}' \\;",
+        "echo a | xargs sh -c '{}'",
+    ],
+)
+async def test_the_line_deadline_stops_what_find_and_xargs_run(line, reader):
+    ram = RAMVFS()
+    ram.accessor.store.files["/a"] = b"a\n"
+    ws = Workspace(
+        {"/data": ram}, mode=MountMode.WRITE, command_limits=_line(0.2)
+    )
+    r = await ws.shell(line.format("yes; sleep 1; echo > /data/late") + reader)
+    assert r.exit_code == 124
+    await ws.process_table.drain()
+    assert list(ram.accessor.store.files) == ["/a"]
+
+
+# A substitution writes to its shell's stderr, so what it said is not lost
+# with it.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,code,out,err",
+    [
+        (
+            "x=$(echo a >&2; sleep 5)",
+            124,
+            "",
+            "a\nline: timed out after 0.5s\n",
+        ),
+        (
+            "echo $(echo a >&2) $(cat /nope; sleep 5)",
+            124,
+            "",
+            "a\ncat: /nope: No such file or directory\n"
+            "line: timed out after 0.5s\n",
+        ),
+        (
+            "{ x=$(echo a >&2; sleep 5); } 2>&1 | cat",
+            124,
+            "a\n",
+            "line: timed out after 0.5s\n",
+        ),
+        ("x=$(echo a >&2; kill $$)", 143, "", "a\n"),
+    ],
+)
+async def test_a_stopped_line_keeps_what_its_substitution_said(
+    line, code, out, err
+):
+    ws = _ws(line=0.5)
+    r = await ws.shell(line)
+    assert (r.exit_code, await r.stdout_str(), await r.stderr_str()) == (
+        code,
+        out,
+        err,
+    )
+
+
 @pytest.mark.asyncio
 async def test_foreground_timeout_leaves_a_background_job_alone():
     ws = _ws(line=0.6)

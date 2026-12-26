@@ -114,6 +114,69 @@ async def test_a_substitution_reads_the_input_of_its_shell(line, expected):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr"),
+    [
+        # What the words say goes out before the command writes.
+        ("{ echo $(echo a >&2; echo b); } 2>&1", "a\nb\n", ""),
+        ("{ bash -c 'echo $0' $(echo a >&2; echo b); } 2>&1", "a\nb\n", ""),
+        ("{ cat <<< $(echo a >&2; echo b); } 2>&1", "a\nb\n", ""),
+        ("{ echo $(echo a >&2) $(echo b >&2) c; } 2>&1", "a\nb\nc\n", ""),
+        (
+            "{ for i in $(echo a >&2; echo b); do echo $i; done; } 2>&1",
+            "a\nb\n",
+            "",
+        ),
+        (
+            "{ x=$(y=$(echo a >&2; echo c); echo b >&2; echo $y); "
+            "echo $x; } 2>&1",
+            "a\nb\nc\n",
+            "",
+        ),
+        (
+            "{ v=(1); echo ${v[-5]} $(echo a >&2) b; } 2>&1",
+            "bash: line 1: v: bad array subscript\na\nb\n",
+            "",
+        ),
+        (
+            "{ echo $(< /nope) a; } 2>&1",
+            "bash: line 1: /nope: No such file or directory\na\n",
+            "",
+        ),
+        # A command's own redirect does not reach its words, and a
+        # construct's does.
+        ("echo $(echo a >&2; echo b) 2>/dev/null", "b\n", "a\n"),
+        ("x=$(echo a >&2; echo b) 2>/dev/null; echo $x", "b\n", "a\n"),
+        ("{ x=$(echo a >&2; echo b); } 2>/dev/null; echo $x", "b\n", ""),
+        (
+            "for i in $(echo a >&2; echo b); do echo $i; done 2>/dev/null",
+            "b\n",
+            "",
+        ),
+        # It goes out as it is said: the substitution waits for its reader.
+        (
+            "{ x=$(echo a >&2; until [ -e /go ]; do sleep 0.01; done; "
+            "echo b); echo $x; } 2>&1 | { read l; echo $l; : > /go; cat; }",
+            "a\nb\n",
+            "",
+        ),
+    ],
+)
+async def test_a_substitution_writes_to_the_stderr_of_its_shell(
+    line, stdout, stderr
+):
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await asyncio.wait_for(ws.shell(line), 10)
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            stdout,
+            stderr,
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_substitution_leaves_a_pipe_still_being_written():
     # The writer waits for what the reader does with the first line, so a
     # substitution that read ahead to the end would never return.

@@ -408,7 +408,7 @@ async def _in_process(
     process = start_shell(
         job_table.processes, session, label, runner, parent_pid, started
     )
-    code = await process.reap()
+    code = await process.reap(current_caller().process)
     # A program that runs it (`xargs sh -c`) is its parent, not the shell.
     node = caller.session._line_node
     if node is not None and not is_program_invocation(caller.session):

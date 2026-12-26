@@ -34,6 +34,7 @@ from mirage.commands.spec.usage import (
     unknown_option_error,
     usage_hint,
 )
+from mirage.concurrency.limiter import owned_task
 from mirage.context import (
     current_caller,
     reset_caller,
@@ -534,7 +535,8 @@ async def _supervise(
                 await _cancel(process.task)
             console.end()
 
-    watching = asyncio.ensure_future(watch())
+    # Started at once: one cancelled before it began would stop nothing.
+    watching = owned_task(watch())
     io = IOResult()
     io.output = state = OutputState()
     node = ExecutionNode(command="timeout")
@@ -660,7 +662,7 @@ async def _deadline(
     if task in done and task.cancelled():
         # A signal from elsewhere ended the command, a nested shell that
         # runs as it included (`bash -c 'kill $$'`).
-        return await _ended(console, held, [], 128 + (process.signal or 9))
+        return await _ended(console, held, [], 128 + (process.ended_by or 9))
     if task in done:
         task.result()
         stdout, io = ran[0]
@@ -736,7 +738,7 @@ async def _deadline(
         )
         return await _ended(console, held, said, code, finished=True)
     return await _ended(
-        console, held, said, _signalled_status(process.signal, preserve)
+        console, held, said, _signalled_status(process.ended_by, preserve)
     )
 
 

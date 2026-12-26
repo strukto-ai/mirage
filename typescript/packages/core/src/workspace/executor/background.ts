@@ -720,6 +720,7 @@ export function startShell(
       ignores: new Set([...SHELL_IGNORED_SIGNALS, ...ignoredSignals(session)]),
       programIgnores: ignoredSignals(session),
       oneCommand,
+      awaited: true,
       stdin,
       traits: currentCaller().traits,
     })

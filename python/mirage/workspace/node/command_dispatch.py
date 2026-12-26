@@ -232,6 +232,7 @@ from mirage.workspace.node.admission import (
     admit_redirect,
     classified_words,
 )
+from mirage.workspace.node.diagnostics import speak
 from mirage.workspace.node.explain import UNREADABLE_LINES
 from mirage.workspace.node.inner_lines import (
     Word,
@@ -769,11 +770,16 @@ async def _landed(
             raise
         except BaseException:
             close = getattr(pulled, "aclose", None)
-            if close is not None:
-                await close()
-            if _cancelling(reader) or _cancelling(asyncio.current_task()):
-                stage.drop()
-            else:
+            try:
+                if close is not None:
+                    await close()
+            finally:
+                stopped = _cancelling(reader) or _cancelling(
+                    asyncio.current_task()
+                )
+                if stopped:
+                    stage.drop()
+            if not stopped:
                 await land()
             raise
         await land()
@@ -947,6 +953,8 @@ async def _run_command_body(
     )
     if expanded is not None:
         expanded.words = (argv.name, *argv.args)
+    if context.frame.diagnostics:
+        await speak(context)
 
     body = _run_argv(
         deps,

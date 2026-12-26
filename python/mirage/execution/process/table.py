@@ -3,6 +3,7 @@ import errno
 import logging
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
+from functools import partial
 from threading import RLock
 
 from mirage.execution.constants import (
@@ -27,7 +28,14 @@ from mirage.execution.types import (
     MachineResources,
     ProcessId,
 )
-from mirage.shell.constants import SIGCHLD, SIGCONT, SIGHUP, SIGKILL, SIGSTOP
+from mirage.shell.constants import (
+    SIGCHLD,
+    SIGCONT,
+    SIGHUP,
+    SIGINT,
+    SIGKILL,
+    SIGSTOP,
+)
 from mirage.types import PathSpec, ProcessScope, under_ceiling
 from mirage.utils.clock import system_now
 
@@ -103,6 +111,8 @@ class ProcessTable:
         # ``kill -CONT``, and the signal each was sent meanwhile.
         self._pauses: dict[int, Future[None]] = {}
         self._held_signals: dict[int, tuple[int, bool, bool]] = {}
+        # What delivers the INT a shell holds while it waits for a child.
+        self._interrupts: dict[ProcessHandle, Callable[[], bool]] = {}
         # The host's ceiling on any session's limit, a lifted one
         # included, whatever profile, snapshot or store set it.
         self.ceiling: int | None = None
@@ -146,6 +156,7 @@ class ProcessTable:
         one_command: bool = False,
         program_ignores: frozenset[int] = frozenset(),
         background: bool = False,
+        awaited: bool = False,
         stdin: int | None = None,
         fd: dict[int, int] | None = None,
         argv: tuple[int, ...] = (),
@@ -194,6 +205,8 @@ class ProcessTable:
                 as well, where ``ignores`` is more than a shell's.
             background (bool): it is a background job, as what it starts
                 is too.
+            awaited (bool): its parent's shell waits for it as for a
+                command (``ProcessHandle.waiter``).
             stdin (int | None): the pid whose stdout is its stdin.
             fd (dict[int, int] | None): the pid writing each descriptor a
                 ``<( )`` gave it, by number.
@@ -296,6 +309,7 @@ class ProcessTable:
             handle.one_command = one_command
             handle.pauses = self._pauses
             handle.program_ignores = program_ignores | traits.ignores
+            handle.waiter = above[1] if awaited and above else None
             handle.background = background or (
                 above is not None and above[1].background
             )
@@ -516,7 +530,8 @@ class ProcessTable:
         signal leaves it as it is, and any other stops it unless the shell
         running a statement in it traps or ignores it (``catcher``), or
         takes it to run its EXIT action first (``exit_catcher``), which
-        a KILL to it or a shell above it cuts short. One of
+        a KILL to it or a shell above it cuts short. An INT waits for
+        the child the shell waits for (``_hold_interrupt``). One of
         a group
         leaves what it started to their own delivery and, if it ignores
         the signal, hands it to the program it runs right now
@@ -562,6 +577,8 @@ class ProcessTable:
                 handle.interrupt(signal)
             if caught or (caught is False and signal not in handle.ignores):
                 return True
+        if signal == SIGINT and self._hold_interrupt(handle, group, whole):
+            return True
         ending = handle.exit_catcher
         if (
             signal != SIGKILL
@@ -776,6 +793,32 @@ class ProcessTable:
                 if pid in self._ancestors.get(handle.record.pid, ())
             ]
 
+    def _awaits(self, shell: ProcessHandle) -> bool:
+        return any(handle.waiter is shell for _, handle in self._live.values())
+
+    def _hold_interrupt(
+        self, handle: ProcessHandle, group: bool, whole: bool
+    ) -> bool:
+        """Hold an INT sent to a shell that waits for a child, as bash does:
+        the shell ends of it only if that child, or the last of a pipeline to
+        end, died of one, and goes on if not (``_retire``).
+
+        Args:
+            handle (ProcessHandle): the shell's process.
+            group (bool): it was sent as one of a group.
+            whole (bool): it was sent to the whole group.
+
+        Returns:
+            bool: whether it is held.
+        """
+        with self._lock:
+            if SIGINT in handle.ignores or not self._awaits(handle):
+                return False
+            self._interrupts[handle] = partial(
+                self._signal_own, handle, SIGINT, group, whole
+            )
+            return True
+
     def _retire(self, pid: int, handle: ProcessHandle) -> None:
         with self._lock:
             entry = self._live.get(pid)
@@ -785,7 +828,16 @@ class ProcessTable:
             self._ended.pop(pid, None)
             self._ended[pid] = (entry[0], handle.record)
             self._prune()
+            self._interrupts.pop(handle, None)
+            shell = handle.waiter
+            interrupt = (
+                self._interrupts.pop(shell)
+                if shell in self._interrupts and not self._awaits(shell)
+                else None
+            )
         self.resume(handle)
+        if interrupt is not None and handle.record.signal == SIGINT:
+            interrupt()
         if self._ended_hook is not None:
             try:
                 self._ended_hook(handle.record)

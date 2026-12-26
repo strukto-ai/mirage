@@ -2,6 +2,7 @@ import asyncio
 import errno
 from collections.abc import Awaitable, Callable
 from dataclasses import FrozenInstanceError
+from functools import partial
 
 import pytest
 
@@ -559,6 +560,11 @@ async def test_cancel_reaches_a_grandchild_past_an_exited_parent_below_the_leade
 
 async def _hangs() -> int:
     await asyncio.Event().wait()
+    return 0
+
+
+async def _ends_with(event: asyncio.Event) -> int:
+    await event.wait()
     return 0
 
 
@@ -1244,3 +1250,40 @@ async def test_a_killed_shell_tells_what_it_started_that_it_goes_on():
     assert told == [True, False]
     done.set()
     await program.join()
+
+
+# A line's shell can end before a child it waited for, and the next line's
+# shell takes its pid: an INT sent to that one waits for its own child only.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("waits", [False, True])
+async def test_a_shell_holds_an_int_for_its_own_child_only(waits):
+    processes = ProcessTable()
+    over, gone = asyncio.Event(), asyncio.Event()
+
+    def start(run, parent=None, pid=None) -> ProcessHandle:
+        return processes.start(
+            session_id="a",
+            command="sh",
+            cwd=PathSpec.from_str_path("/"),
+            run=run,
+            parent=None if parent is None else parent.record.pid,
+            awaited=parent is not None,
+            pid=pid,
+        )
+
+    first = start(partial(_ends_with, over))
+    left = start(partial(_ends_with, gone), parent=first)
+    over.set()
+    await first.join()
+    second = start(_hangs, pid=first.record.pid)
+    own = start(_hangs, parent=second) if waits else None
+    assert second.record.pid == first.record.pid
+    await processes.signal(second, 2)
+    if own is not None:
+        assert second.record.state == ProcessState.RUNNING
+        own.terminate(2)
+    async with asyncio.timeout(5):
+        assert (await second.join()).signal == 2
+    assert left.record.state == ProcessState.RUNNING
+    gone.set()
+    await left.join()

@@ -6,7 +6,7 @@ import { PLAIN_TRAITS, type Process, type ProcessRunner, type ProcessTraits } fr
 import type { SessionProcesses } from './session.ts'
 import { HISTORY_MAX_RECORDS, HISTORY_SECONDS, LOCAL_MACHINE } from '../constants.ts'
 import { type LineId, type MachineName, type MachineResources, ProcessId } from '../types.ts'
-import { SIGCHLD, SIGCONT, SIGHUP, SIGKILL, SIGSTOP } from '../../shell/constants.ts'
+import { SIGCHLD, SIGCONT, SIGHUP, SIGINT, SIGKILL, SIGSTOP } from '../../shell/constants.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import { systemNow } from '../../utils/clock.ts'
 import { SignalStop } from '../../utils/abort.ts'
@@ -43,6 +43,8 @@ export class ProcessTable {
   // What waits for a shell that runs its EXIT action for a signal to end, by
   // pid: a group's signal to the shell above it (`deliverPastExits`).
   private readonly pastExits = new Map<number, (() => void)[]>()
+  // What delivers the INT a shell holds while it waits for a child.
+  private readonly interrupts = new Map<ProcessHandle, () => void>()
   private readonly heldSignals = new Map<
     number,
     readonly [signal: number, group: boolean, whole: boolean]
@@ -132,7 +134,8 @@ export class ProcessTable {
    * program there, false for Mirage itself. `oneCommand` marks a runner that runs exactly one
    * command, whose program it is (`ProcessHandle.take`), and
    * `programIgnores` what that program ignores as well, where `ignores` is
-   * more than a shell's. `stdin` is the pid whose stdout is its stdin, `fd`
+   * more than a shell's. `awaited` marks one its parent's shell waits for as
+   * for a command. `stdin` is the pid whose stdout is its stdin, `fd`
    * the pid writing each descriptor a `<( )` gave it, by number, and `argv`
    * the pids whose output became its arguments. `traits` are what the
    * wrappers it runs under changed: its niceness, the signals it ignores as
@@ -155,6 +158,7 @@ export class ProcessTable {
     program?: boolean
     oneCommand?: boolean
     background?: boolean
+    awaited?: boolean
     programIgnores?: ReadonlySet<number>
     stdin?: number | null
     fd?: Readonly<Record<number, number>>
@@ -221,6 +225,13 @@ export class ProcessTable {
         this.history.set(id, { generation: entry.generation, record: handle.record })
         this.prune()
         this.resume(handle)
+        this.interrupts.delete(handle)
+        const shell = handle.waiter
+        const interrupt = shell === null ? undefined : this.interrupts.get(shell)
+        if (shell !== null && interrupt !== undefined && !this.awaits(shell)) {
+          this.interrupts.delete(shell)
+          if (handle.record.signal === SIGINT) interrupt()
+        }
         const waiting = this.pastExits.get(id) ?? []
         this.pastExits.delete(id)
         for (const then of waiting) then()
@@ -239,6 +250,7 @@ export class ProcessTable {
     )
     handle.oneCommand = init.oneCommand === true
     handle.pauses = this.pauses
+    handle.waiter = init.awaited === true ? (above?.handle ?? null) : null
     handle.background = init.background === true || above?.handle.background === true
     handle.programIgnores = new Set([...(init.programIgnores ?? []), ...traits.ignores])
     const eager = init.started !== undefined && !this.queued()
@@ -409,8 +421,9 @@ export class ProcessTable {
    * sent, since only KILL ends a stopped program; a kept signal leaves it as it is, and
    * any other stops it unless the shell running a statement in it traps or
    * ignores it (`catcher`), or takes it to run its EXIT action first
-   * (`exitCatcher`), which a KILL to it or a shell above it cuts short. One of a group leaves what it started to their own
-   * delivery and, if it ignores the signal, hands it to the program it runs
+   * (`exitCatcher`), which a KILL to it or a shell above it cuts short. An INT
+   * waits for the child the shell waits for (`holdInterrupt`). One of a group leaves what it started to
+   * their own delivery and, if it ignores the signal, hands it to the program it runs
    * right now (`deliver`); one signalled alone stops what it started too, and
    * if it ignores the signal nothing happens. A signal sent to the whole group
    * (`killpg`, `whole`) reaches the program its shell runs right now even when
@@ -447,6 +460,7 @@ export class ProcessTable {
       if (caught === true && whole) handle.interrupt(signal)
       if (caught === true || (caught === false && !handle.ignores.has(signal))) return true
     }
+    if (signal === SIGINT && this.holdInterrupt(handle, group, whole)) return true
     if (
       signal !== SIGKILL &&
       !handle.ignores.has(signal) &&
@@ -631,6 +645,21 @@ export class ProcessTable {
     return this.live()
       .filter((handle) => handle.record.group === groupId)
       .sort((a, b) => depth(b) - depth(a))
+  }
+
+  private awaits(shell: ProcessHandle): boolean {
+    return this.live().some((child) => child.waiter === shell)
+  }
+
+  /**
+   * Hold an INT sent to a shell that waits for a child, as bash does: the shell
+   * ends of it only if that child, or the last of a pipeline to end, died of
+   * one, and goes on if not. Mirrors Python's `_hold_interrupt`.
+   */
+  private holdInterrupt(handle: ProcessHandle, group: boolean, whole: boolean): boolean {
+    if (handle.ignores.has(SIGINT) || !this.awaits(handle)) return false
+    this.interrupts.set(handle, () => this.signalOwn(handle, SIGINT, group, whole))
+    return true
   }
 
   private under(pid: number): ProcessHandle[] {

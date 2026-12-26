@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from mirage.context import get_current_evaluation
+from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
 from mirage.io.types import materialize
 from mirage.shell.console import Channel, JobConsole
@@ -484,6 +485,23 @@ async def test_output_goes_out_as_the_command_writes_it():
     await asyncio.wait_for(chunks.aclose(), 1)
 
 
+# A reader that leaves with the command's first bytes, before the loop has
+# turned, ends the command as well.
+@pytest.mark.asyncio
+async def test_a_reader_gone_at_the_first_write_ends_the_command():
+    processes = ProcessTable()
+    stdout, io, _ = await handle_timeout(
+        FakeShell(delay=60, early=b"a\n"),
+        ["9", "x"],
+        make_context(),
+        processes=processes,
+    )
+    assert not isinstance(stdout, bytes) and stdout is not None
+    assert await anext(stdout) == b"a\n"
+    await stdout.aclose()
+    assert (processes.live(), io.exit_code) == ((), 141)
+
+
 # The command's stderr goes where the statement writes as it writes it,
 # once the stdout before it has been handed on, so the two keep the order
 # GNU's command wrote them in where they meet.
@@ -520,6 +538,25 @@ async def test_the_deadline_stops_the_jobs_its_command_started():
     assert out[:3] == ["124", "124", "124"]
     assert "sleep 30" not in out
     assert "sleep 31" in out and "sleep 32" in out
+
+
+# The signal ends find and xargs with the command they run, so neither
+# says how that ended.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "timeout 0.2 find / -exec sh -c 'sleep 30' \\;",
+        "echo a | timeout 0.2 xargs sh -c 'sleep 30'",
+    ],
+)
+async def test_the_deadline_ends_a_program_with_the_command_it_runs(line):
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(line)
+        assert (io.exit_code, await io.stderr_str()) == (124, "")
+    finally:
+        await ws.close()
 
 
 # A job's shell ignores INT, but what it forks right now takes it, so the

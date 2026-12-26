@@ -155,7 +155,7 @@ import {
   underCeiling,
   WritePolicy,
 } from '../../types.ts'
-import { abortable, makeAbortError } from '../../utils/abort.ts'
+import { abortable, makeAbortError, SignalStop } from '../../utils/abort.ts'
 import { asyncContextIsolatesTasks, callersOwn, serving } from '../../utils/async_context.ts'
 import {
   type Clock,
@@ -1662,7 +1662,7 @@ export class Workspace {
       parent: session.processId,
       limit: session.processes.max,
       cancel: () => {
-        abort.abort()
+        abort.abort(process.revoked ? undefined : new SignalStop(process))
         input.stop()
         output.stop()
       },

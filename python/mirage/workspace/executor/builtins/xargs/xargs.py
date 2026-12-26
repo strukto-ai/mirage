@@ -1289,8 +1289,8 @@ async def _run_lines(
                 if stop != _SIGNALED_STATUS:
                     stop = 124
 
-    async def next_event() -> str | list[bytes]:
-        return await anext(events)
+    async def next_event() -> str | list[bytes] | None:
+        return await anext(events, None)
 
     async def one_ends() -> None:
         while not ended:
@@ -1301,7 +1301,7 @@ async def _run_lines(
     # An input that fails ends the reading: the commands it started end
     # first, and its error goes on after them.
     failure: Exception | None = None
-    pull: asyncio.Task[str | list[bytes]] | None = None
+    pull: asyncio.Task[str | list[bytes] | None] | None = None
     try:
         while True:
             # The read runs at once, as one of input that is ready does,
@@ -1322,10 +1322,10 @@ async def _run_lines(
                 break
             try:
                 event = pull.result()
-            except StopAsyncIteration:
-                break
             except Exception as exc:
                 failure = exc
+                break
+            if event is None:
                 break
             if isinstance(event, str):
                 await say(event)
@@ -1591,9 +1591,13 @@ async def handle_xargs(
         settled = False
         try:
             async for chunk in out.stream():
+                reader = asyncio.current_task()
                 try:
                     yield chunk
                 except GeneratorExit:
+                    # A reader that was stopped did not leave.
+                    if reader and reader.cancelling():
+                        raise
                     # Once the reader leaves, xargs goes on as GNU's does:
                     # what it runs writes into the closed pipe and dies of
                     # it (or, with SIGPIPE ignored, fails its write), which
@@ -1641,7 +1645,7 @@ async def handle_xargs(
         # settles: once the reader is done, stops early or never starts.
         state.finish()
 
-    return OutputStream(output(), close), merged, node
+    return OutputStream(output(), close, runs_on=True), merged, node
 
 
 async def xargs_builtin(call: BuiltinCall) -> Result:

@@ -185,6 +185,26 @@ describe('max_env', () => {
   })
 
   it.each([
+    '$(yes | head -c 2000000 >&2)',
+    // With its value, and with what the substitutions before it said.
+    '$(yes | head -c 600000 >&2; yes | head -c 600000)',
+    '$(yes | head -c 600000 >&2)$(yes | head -c 600000 >&2)',
+  ])('counts what a substitution says against max_memory: %s', async (said) => {
+    // It goes out as it is written, and the statement's record keeps it.
+    const ws = new Workspace({ '/': new RAMVFS() }, { maxMemory: 1 << 20 })
+    try {
+      const io = await ws.shell(`{ : ${said}; } 2>/dev/null; echo after`)
+      expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([
+        '',
+        'line: memory exhausted\n',
+        1,
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each([
     // Neither the newlines it ends in nor its NUL bytes are its value.
     ["x=$(yes '' | head -n 5000); echo ${#x}", '0\n'],
     ['x=$(head -c 5000 /dev/zero 2>&1); echo ${#x}', '0\n'],

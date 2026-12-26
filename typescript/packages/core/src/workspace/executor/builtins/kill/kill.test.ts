@@ -15,8 +15,13 @@
 import { describe, expect, it } from 'vitest'
 import { stderrStr, stdoutStr } from '../../../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { JobTable } from '../../../../execution/job/index.ts'
+import type { Context } from '../../../../commands/config.ts'
+import { LanguageRuntime } from '../../../../runtime/language.ts'
+import type { Program, RunResult } from '../../../../runtime/types.ts'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { RAMNamespaceStore } from '../../../mount/namespace/ram.ts'
+import type { RecordFields } from '../../../record/types.ts'
 import { SessionState } from '../../../session/session.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { handleKill } from './kill.ts'
@@ -121,6 +126,146 @@ it("$$ names the session's shell", async () => {
         "bash -c 'kill $$; echo no'; echo nested=$?",
     )
     expect(stdoutStr(io)).toBe(`143 ${pid}\nquit=0\njob=0\nown\nnested=143\n`)
+  } finally {
+    await ws.close()
+  }
+})
+
+// A child's signal to its shell lands where the shell waits for the child, so
+// the shell runs nothing more, as bash dies in that wait. The log holds what
+// the line answered with.
+it.each([
+  ['echo hi; kill $$', 'hi\n', 143],
+  ['echo hi; kill -9 $$; echo no', 'hi\n', 137],
+  ['x=$(echo hi; kill $$); echo no', '', 143],
+  ['x=$(kill -9 $$); echo no', '', 137],
+  ['x=$(kill -- -$$); echo no', '', 143],
+  ['(kill $$; kill -9 $$); echo no', '', 143],
+  ['echo $(kill $$; echo in) out', '', 143],
+  ["bash -c 'echo hi; kill $PPID'; echo no", 'hi\n', 143],
+  ['(kill $$) && echo no; echo no', '', 143],
+  ['for i in 1 2; do echo $i; (kill $$); done', '1\n', 143],
+  ['cat <(kill $$); echo no', '', 143],
+  ['echo a | kill $$; echo no', '', 143],
+  ["bash -c 'x=$(kill $$); echo no'; echo $?", '143\n', 0],
+  ["trap 'echo T' TERM; x=$(kill $$); echo $?", 'T\n0\n', 0],
+  ["trap 'echo bye' EXIT; x=$(kill $$); echo no", 'bye\n', 143],
+])('a killed shell runs nothing more: %s', async (line, out, code) => {
+  const ws = buildWs()
+  try {
+    const io = await ws.shell(line)
+    expect([stdoutStr(io), io.exitCode]).toEqual([out, code])
+    const logged = (await ws.history()).at(-1)
+    expect([logged?.stdout, logged?.exit_code]).toEqual([out, code])
+    expect(logged?.stderr).toBe(stderrStr(io))
+  } finally {
+    await ws.close()
+  }
+})
+
+// bash holds an INT while it waits for a child: it ends of it only if the child
+// died of one, and otherwise goes on. It reads a substitution, which holds none.
+// In a pipeline the last stage to end counts, so there one waits for the other.
+// A program that runs another (xargs, find) holds none either.
+it.each([
+  ['(kill -INT $$); echo went $?', 'went 0\n', 0],
+  ['(kill -INT $$; exit 3); echo went $?', 'went 3\n', 0],
+  ['(kill -INT $$; sleep 0.05; echo in); echo went', 'in\nwent\n', 0],
+  ["bash -c 'kill -INT $PPID'; echo went $?", 'went 0\n', 0],
+  ['true | kill -INT $$; echo went $?', 'went 0\n', 0],
+  [
+    '(echo $BASHPID; exec sleep 5) | { read p; kill -INT $$ $p; ' +
+      'while kill -0 $p; do sleep 0.01; done; } 2>/dev/null; echo $?',
+    '0\n',
+    0,
+  ],
+  [
+    '(echo $BASHPID) | { read p; while kill -0 $p; do sleep 0.01; done; ' +
+      'kill -INT $$ $BASHPID; } 2>/dev/null; echo went',
+    '',
+    130,
+  ],
+  ['for i in 1 2; do (kill -INT $$); echo $i; done', '1\n2\n', 0],
+  ['(kill -INT $$); (kill -INT $BASHPID); echo $?', '130\n', 0],
+  ['(kill -INT $$; kill -INT $BASHPID); echo went', '', 130],
+  ['(kill -INT -- -$$); echo went', '', 130],
+  ['x=$(kill -INT $$; echo in); echo went', '', 130],
+  ['(kill -INT $$; kill -9 $$); echo went', '', 137],
+  ["printf 'a\\nb\\n' | xargs -n1 sh -c 'echo $0; kill -INT $PPID'; echo $?", 'a\n130\n', 0],
+  ["true | find / -maxdepth 0 -exec sh -c 'kill -INT $PPID' \\; -print; echo $?", '130\n', 0],
+  [`bash -c 'trap "echo bye" EXIT; (kill -INT $$); echo went'`, 'went\nbye\n', 0],
+  ["trap 'echo bye' EXIT; (kill -INT $$; kill -INT $BASHPID); echo no", 'bye\n', 130],
+])('an INT waits for the child its shell waits for: %s', async (line, out, code) => {
+  const ws = buildWs()
+  try {
+    const io = await ws.shell(line)
+    expect([stdoutStr(io), io.exitCode]).toEqual([out, code])
+    expect((await ws.history()).at(-1)?.exit_code).toBe(code)
+  } finally {
+    await ws.close()
+  }
+})
+
+/** Runs a program that takes until `over` to stop. */
+class SlowToStop extends LanguageRuntime {
+  readonly language = 'python'
+  readonly name = 'slow'
+  over = (): void => undefined
+
+  /** `started` is told as the program runs and `stopping` once it is to stop. */
+  constructor(
+    private readonly started: () => void,
+    private readonly stopping: () => void,
+  ) {
+    super({ captures: ['python3'] })
+  }
+
+  async interpret(_engine: unknown, _program: Program, ctx: Context): Promise<RunResult> {
+    ctx.signal?.addEventListener('abort', this.stopping)
+    const over = new Promise<void>((resolve) => {
+      this.over = resolve
+    })
+    this.started()
+    await over
+    return { exitCode: 0 }
+  }
+}
+
+// A shell is gone from the TERM on, so a KILL while its program still stops, or
+// while the session is saved, changes neither what the line answers with nor
+// what the log holds. It acts on an INT only once that program has ended.
+it.each([
+  [15, 'stopping', 143],
+  [15, 'saved', 143],
+  [2, 'stopping', 137],
+  [2, 'saved', 130],
+])('a line answers as logged when a KILL follows %i: %s', async (first, when, status) => {
+  const signal = (number: number): void => {
+    const [shell] = ws.processTable.live()
+    if (shell !== undefined) void ws.processTable.signal(shell, number)
+  }
+  class Store extends RAMNamespaceStore {
+    override casSet(key: string, fields: RecordFields, generation: number): Promise<boolean> {
+      if (when === 'saved') signal(9)
+      return super.casSet(key, fields, generation)
+    }
+  }
+  const slow = new SlowToStop(
+    () => {
+      signal(first)
+    },
+    () => {
+      if (when === 'stopping') signal(9)
+      slow.over()
+    },
+  )
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.EXEC, machines: [slow], sessionStore: new Store() },
+  )
+  try {
+    expect((await ws.shell('x=1; python3 -c x')).exitCode).toBe(status)
+    expect((await ws.history()).at(-1)?.exit_code).toBe(status)
   } finally {
     await ws.close()
   }

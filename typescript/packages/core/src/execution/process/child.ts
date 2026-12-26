@@ -20,6 +20,7 @@ export class ChildProcess {
     private readonly output: ProcessOutput,
     private readonly cancel: (signal: number) => void,
   ) {
+    process.spawned = true
     void process.join().then(() => {
       stdin.stop()
       output.end()

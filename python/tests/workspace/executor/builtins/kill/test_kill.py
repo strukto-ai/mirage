@@ -13,16 +13,21 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from functools import partial
 
 import pytest
 
 from mirage.execution.job import JobTable
 from mirage.execution.process.config import ProcessPermissions
 from mirage.execution.process.types import ProcessState
+from mirage.runtime.language import LanguageRuntime
+from mirage.runtime.types import RunResult
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.kill.kill import handle_kill
+from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 from mirage.workspace.session.session import SessionState
 from tests.fixtures.job_runners import (
     submit_pending,
@@ -162,6 +167,181 @@ async def test_dollar_dollar_names_the_sessions_shell():
         assert await io.stdout_str() == (
             f"143 {pid}\nquit=0\njob=0\nown\nnested=143\n"
         )
+    finally:
+        await ws.close()
+
+
+class _WaitingStore(RAMNamespaceStore):
+    """A session store whose save waits, as one on a network does."""
+
+    waits: Callable[[], Awaitable[None]] = partial(asyncio.sleep, 0)
+
+    async def cas_set(self, *args, **kwargs):
+        await self.waits()
+        return await super().cas_set(*args, **kwargs)
+
+
+# A child's signal to its shell lands where the shell waits for the child, so
+# the shell runs nothing more, as bash dies in that wait. The log holds what
+# the line answered with, and keeps it while the session's save waits.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,out,code",
+    [
+        ("echo hi; kill $$", "hi\n", 143),
+        ("echo hi; kill -9 $$; echo no", "hi\n", 137),
+        ("x=$(echo hi; kill $$); echo no", "", 143),
+        ("x=$(kill -9 $$); echo no", "", 137),
+        ("x=$(kill -- -$$); echo no", "", 143),
+        ("(kill $$; kill -9 $$); echo no", "", 143),
+        ("echo $(kill $$; echo in) out", "", 143),
+        ("bash -c 'echo hi; kill $PPID'; echo no", "hi\n", 143),
+        ("(kill $$) && echo no; echo no", "", 143),
+        ("for i in 1 2; do echo $i; (kill $$); done", "1\n", 143),
+        ("cat <(kill $$); echo no", "", 143),
+        ("echo a | kill $$; echo no", "", 143),
+        ("bash -c 'x=$(kill $$); echo no'; echo $?", "143\n", 0),
+        ("trap 'echo T' TERM; x=$(kill $$); echo $?", "T\n0\n", 0),
+        ("trap 'echo bye' EXIT; x=$(kill $$); echo no", "bye\n", 143),
+    ],
+)
+async def test_a_killed_shell_runs_nothing_more(line, out, code):
+    ws = Workspace(
+        {"/m": RAMVFS()}, mode=MountMode.WRITE, session_store=_WaitingStore()
+    )
+    try:
+        io = await ws.shell(line)
+        assert (await io.stdout_str(), io.exit_code) == (out, code)
+        logged = (await ws.history())[-1]
+        assert (logged["stdout"], logged["exit_code"]) == (out, code)
+        assert logged["stderr"] == await io.stderr_str()
+    finally:
+        await ws.close()
+
+
+# bash holds an INT while it waits for a child: it ends of it only if the child
+# died of one, and otherwise goes on. It reads a substitution, which holds none.
+# In a pipeline the last stage to end counts, so there one waits for the other.
+# A program that runs another (xargs, find) holds none either.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,out,code",
+    [
+        ("(kill -INT $$); echo went $?", "went 0\n", 0),
+        ("(kill -INT $$; exit 3); echo went $?", "went 3\n", 0),
+        ("(kill -INT $$; sleep 0.05; echo in); echo went", "in\nwent\n", 0),
+        ("bash -c 'kill -INT $PPID'; echo went $?", "went 0\n", 0),
+        ("true | kill -INT $$; echo went $?", "went 0\n", 0),
+        (
+            "(echo $BASHPID; exec sleep 5) | { read p; kill -INT $$ $p; "
+            "while kill -0 $p; do sleep 0.01; done; } 2>/dev/null; echo $?",
+            "0\n",
+            0,
+        ),
+        (
+            "(echo $BASHPID) | { read p; while kill -0 $p; do sleep 0.01; "
+            "done; kill -INT $$ $BASHPID; } 2>/dev/null; echo went",
+            "",
+            130,
+        ),
+        ("for i in 1 2; do (kill -INT $$); echo $i; done", "1\n2\n", 0),
+        ("(kill -INT $$); (kill -INT $BASHPID); echo $?", "130\n", 0),
+        ("(kill -INT $$; kill -INT $BASHPID); echo went", "", 130),
+        ("(kill -INT -- -$$); echo went", "", 130),
+        ("x=$(kill -INT $$; echo in); echo went", "", 130),
+        ("(kill -INT $$; kill -9 $$); echo went", "", 137),
+        (
+            "printf 'a\\nb\\n' | xargs -n1 sh -c 'echo $0; kill -INT $PPID'; "
+            "echo $?",
+            "a\n130\n",
+            0,
+        ),
+        (
+            "true | find / -maxdepth 0 -exec sh -c 'kill -INT $PPID' \\; "
+            "-print; echo $?",
+            "130\n",
+            0,
+        ),
+        (
+            "bash -c 'trap \"echo bye\" EXIT; (kill -INT $$); echo went'",
+            "went\nbye\n",
+            0,
+        ),
+        (
+            "trap 'echo bye' EXIT; (kill -INT $$; kill -INT $BASHPID); echo no",
+            "bye\n",
+            130,
+        ),
+    ],
+)
+async def test_an_int_waits_for_the_child_its_shell_waits_for(line, out, code):
+    ws = _workspace()
+    try:
+        io = await ws.shell(line)
+        assert (await io.stdout_str(), io.exit_code) == (out, code)
+        assert (await ws.history())[-1]["exit_code"] == code
+    finally:
+        await ws.close()
+
+
+class _SlowToStop(LanguageRuntime):
+    """Runs a program that takes until ``over`` to stop."""
+
+    name = "slow"
+    language = "python"
+
+    def __init__(self) -> None:
+        super().__init__(captures=["python3"])
+        self.started, self.stopping = asyncio.Event(), asyncio.Event()
+        self.over = asyncio.Event()
+
+    async def interpret(
+        self, engine, program, ctx, output, errors
+    ) -> RunResult:
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            self.stopping.set()
+            await self.over.wait()
+        return RunResult(exit_code=0)
+
+
+# A shell is gone from the TERM on, so a KILL while its program still stops,
+# or while the session is saved, changes neither what the line answers with
+# nor what the log holds. It acts on an INT only once that program has ended.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first,saving,status",
+    [(15, False, 143), (15, True, 143), (2, False, 137), (2, True, 130)],
+)
+async def test_a_line_answers_as_logged_when_a_kill_follows(
+    first, saving, status
+):
+    slow, store = _SlowToStop(), _WaitingStore()
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.EXEC,
+        machines=[slow],
+        session_store=store,
+    )
+
+    async def signal(number: int) -> None:
+        shell = min(ws.process_table.live(), key=lambda p: p.record.pid)
+        await ws.process_table.signal(shell, number)
+
+    try:
+        line = asyncio.create_task(ws.shell("x=1; python3 -c x"))
+        await slow.started.wait()
+        await signal(first)
+        await slow.stopping.wait()
+        if saving:
+            store.waits = partial(signal, 9)
+        else:
+            await signal(9)
+        slow.over.set()
+        assert (await line).exit_code == status
+        assert (await ws.history())[-1]["exit_code"] == status
     finally:
         await ws.close()
 

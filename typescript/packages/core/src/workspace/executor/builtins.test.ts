@@ -3227,6 +3227,21 @@ describe('handleTimeout', () => {
     }
   })
 
+  // The signal ends find and xargs with the command they run, so neither says
+  // how that ended.
+  it.each([
+    "timeout 0.2 find / -exec sh -c 'sleep 30' \\;",
+    "echo a | timeout 0.2 xargs sh -c 'sleep 30'",
+  ])('ends a program with the command it runs: %s', async (line) => {
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(line)
+      expect([io.exitCode, io.stderrText]).toEqual([124, ''])
+    } finally {
+      await ws.close()
+    }
+  })
+
   // A job's shell ignores INT, but what it forks right now takes it, so the
   // job goes on past it with 130: a program, a subshell whole, and each stage
   // of a pipeline still running, one that ended keeping its status. A

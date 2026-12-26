@@ -70,7 +70,6 @@ from mirage.shell.constants import (
     FD_STDOUT,
     FORK_FAILED,
     FORK_FAILED_STATUS,
-    INTERRUPTED_STATUS,
     PPID,
     SHELL_IGNORED_SIGNALS,
     SIGPIPE,
@@ -110,6 +109,7 @@ from mirage.workspace.history.line import LineHistory
 from mirage.workspace.lookup.lookup import runs_on_machine
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.mount.registry import MountRegistry
+from mirage.workspace.node.diagnostics import speak
 from mirage.workspace.node.explain import (
     Judged,
     Walked,
@@ -321,6 +321,7 @@ async def recurse(
         context = EvaluationContext(session)
     elif context.session is not session:
         context = EvaluationContext(session, context.frame.fork(), context)
+    errors = await speak(context) if substitution else None
     if (
         substitution
         and node is not None
@@ -355,7 +356,7 @@ async def recurse(
                     )
                     else None
                 )
-                capture = Capture(limit)
+                capture = Capture(limit, errors=errors)
                 written = capture if route is None else capture.aside()
                 deps = ExecuteNodeDeps(
                     ws.dispatch,
@@ -433,7 +434,7 @@ async def recurse(
         if child is not None:
             child.terminate()
 
-    capture = Capture(limit, full, outside)
+    capture = Capture(limit, full, outside, errors)
     waits = JobWaits(
         capture.jobs,
         session.job_output or session.tty.jobs,
@@ -528,6 +529,8 @@ async def recurse(
             def started(process: ProcessHandle) -> None:
                 nonlocal child
                 child = process
+                # Its shell reads it, so an INT ends that shell at once.
+                process.waiter = None
                 session.process_id = process.record.pid
                 context.frame.shell = process
                 if began is not None:
@@ -541,7 +544,7 @@ async def recurse(
                 session.process_id,
                 started,
             )
-            code = await process.reap()
+            code = await process.reap(current_caller().process)
             io = done[0] if done else IOResult(exit_code=code)
             await waits.join()
             out, err = _captured(capture)
@@ -1794,12 +1797,10 @@ async def run_prepared_line(
         io = failure_result(exc, command)
         record_status(session, io.exit_code)
         return io
-    except (MirageAbortError, asyncio.CancelledError):
+    except (MirageAbortError, asyncio.CancelledError) as exc:
         # An aborted invocation is the caller's outcome, not the shell's;
         # the record says so, and ``Workspace.shell`` restores `$?`.
-        io = IOResult(
-            exit_code=INTERRUPTED_STATUS, stderr=b"execute aborted\n"
-        )
+        io = failure_result(exc, command)
         raise
     except (ContentDriftError, RouteError, SyncModeNotImplementedError) as exc:
         io = failure_result(exc, command)
