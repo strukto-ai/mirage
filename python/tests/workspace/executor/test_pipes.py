@@ -752,7 +752,9 @@ async def test_a_program_starts_once_its_readers_have_gone_on(line, said):
 
 
 @pytest.mark.asyncio
-async def test_a_pipeline_killed_as_it_starts_is_gone_by_the_next_line():
+async def test_a_pipeline_killed_as_it_starts_is_gone_by_the_next_line(
+    recwarn: pytest.WarningsRecorder,
+):
     # Its last command never reads, so the first may still wait for it.
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     try:
@@ -761,6 +763,7 @@ async def test_a_pipeline_killed_as_it_starts_is_gone_by_the_next_line():
         assert await io.stdout_str() == "ps -o cmd=\n"
     finally:
         await ws.close()
+    assert not [w for w in recwarn if "was never awaited" in str(w.message)]
 
 
 @pytest.mark.asyncio
