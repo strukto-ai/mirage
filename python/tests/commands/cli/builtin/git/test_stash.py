@@ -28,6 +28,13 @@ async def test_stash_reads_native_reflog_and_diff(repo_path):
         check=True,
         capture_output=True,
     )
+    _native(repo_path, "checkout", "-qb", "other").check_returncode()
+    _native(repo_path, "checkout", "-q", "main").check_returncode()
+    tree, blob = (
+        _native(repo_path, "rev-parse", "HEAD^{tree}", "HEAD:a.txt")
+        .stdout.decode()
+        .splitlines()
+    )
     with mounted(repo_path) as ws:
         ws.register_cli("git", GIT)
         for arguments in (
@@ -42,6 +49,12 @@ async def test_stash_reads_native_reflog_and_diff(repo_path):
             ["stash", "list", "@{0}"],
             ["stash", "list", "stash@{0}"],
             ["stash", "list", "@"],
+            ["stash", "list", "@{-1}"],
+            ["stash", "list", "@{-1}@{0}"],
+            ["stash", "list", "HEAD@{1}^0"],
+            ["stash", "list", "HEAD^{tree}"],
+            ["stash", "list", "HEAD:a.txt"],
+            ["stash", "list", tree, blob],
             ["stash", "show"],
             ["stash", "show", "-p"],
             ["stash", "show", "--name-only", "stash@{0}"],
@@ -59,6 +72,8 @@ async def test_stash_reads_native_reflog_and_diff(repo_path):
             ("list --bogus", 128, "fatal: unrecognized argument: --bogus\n"),
             ("list missing", 128, "fatal: bad revision 'missing'\n"),
             ("list HEAD missing", 128, "fatal: bad revision 'missing'\n"),
+            ("list HEAD:missing", 128, "fatal: bad revision 'HEAD:missing'\n"),
+            ("list @{-3}", 128, "fatal: bad revision '@{-3}'\n"),
             ("show --bogus", 129, "usage: git stash show "),
             ("show --bogus 0", 129, "usage: git stash show "),
             (

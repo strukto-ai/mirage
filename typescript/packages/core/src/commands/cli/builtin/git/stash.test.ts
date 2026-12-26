@@ -39,6 +39,9 @@ it.each([false, true])('reads native stashes (packed=%s)', async (packed) => {
     native(root, ['commit', '-qm', 'first'])
     writeFileSync(join(root, 'a.txt'), 'before\nafter\n')
     native(root, ['stash', 'push', '-m', 'saved'])
+    native(root, ['checkout', '-qb', 'other'])
+    native(root, ['checkout', '-q', 'main'])
+    const ids = native(root, ['rev-parse', 'HEAD^{tree}', 'HEAD:a.txt']).trim().split('\n')
     if (packed) native(root, ['gc', '--prune=now'])
     await load(ws, root)
     for (const args of [
@@ -53,6 +56,12 @@ it.each([false, true])('reads native stashes (packed=%s)', async (packed) => {
       ['stash', 'list', '@{0}'],
       ['stash', 'list', 'stash@{0}'],
       ['stash', 'list', '@'],
+      ['stash', 'list', '@{-1}'],
+      ['stash', 'list', '@{-1}@{0}'],
+      ['stash', 'list', 'HEAD@{1}^0'],
+      ['stash', 'list', 'HEAD^{tree}'],
+      ['stash', 'list', 'HEAD:a.txt'],
+      ['stash', 'list', ...ids],
       ['stash', 'show'],
       ['stash', 'show', '-p'],
       ['stash', 'show', '--name-only', 'stash@{0}'],
@@ -68,6 +77,8 @@ it.each([false, true])('reads native stashes (packed=%s)', async (packed) => {
       ['list --bogus', 128, 'fatal: unrecognized argument: --bogus\n'],
       ['list missing', 128, "fatal: bad revision 'missing'\n"],
       ['list HEAD missing', 128, "fatal: bad revision 'missing'\n"],
+      ['list HEAD:missing', 128, "fatal: bad revision 'HEAD:missing'\n"],
+      ['list @{-3}', 128, "fatal: bad revision '@{-3}'\n"],
       ['show --bogus', 129, 'usage: git stash show '],
       ['show --bogus 0', 129, 'usage: git stash show '],
       ['show --bogus 1', 128, "fatal: log for 'refs/stash' only has 1 entries\n"],

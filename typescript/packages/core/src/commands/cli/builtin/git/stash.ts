@@ -12,6 +12,10 @@ import {
   AmbiguousArgumentError,
   BadRevisionError,
   GitError,
+  InvalidRevisionNameError,
+  PathNotAtStageError,
+  PathNotInIndexError,
+  PathNotInRevisionError,
   UnrecognizedArgumentError,
   UsageError,
 } from './errors.ts'
@@ -19,9 +23,9 @@ import { readOptional } from './io.ts'
 import { shortenRef } from './ref_fields.ts'
 import { namedLog } from './reflog.ts'
 import { loadRefs, readHead, validRefName } from './refs.ts'
-import { readCommit } from './repo.ts'
+import { readCommit, type Repo } from './repo.ts'
 import { opened } from './session.ts'
-import { resolveCommit } from './revparse.ts'
+import { COMMIT, expandSelector, resolveCommit, resolveObject, unwrapped } from './revparse.ts'
 import { splitMarked } from './util.ts'
 
 function stashError(message: string): CommandFnResult {
@@ -59,6 +63,29 @@ function listing(name: string, data: Uint8Array | null, start = 0): [number, str
   return entries
 }
 
+/** Validate the object, then keep the ref and offset for a reflog walk. */
+async function listingRef(repo: Repo, revision: string): Promise<[string, number] | null> {
+  try {
+    const obj = await resolveObject(repo, revision)
+    if (revision.includes(':') || (await unwrapped(repo, obj, revision)).type !== COMMIT)
+      return null
+    const selector = /^([^~^]*)@\{([0-9]+)\}(?:[~^].*)?$/.exec(revision)
+    const stem = selector?.[1] ?? revision
+    const ref = await expandSelector(repo, stem, revision)
+    return [ref, Number(selector?.[2] ?? 0)]
+  } catch (error) {
+    if (
+      error instanceof AmbiguousArgumentError ||
+      error instanceof InvalidRevisionNameError ||
+      error instanceof PathNotAtStageError ||
+      error instanceof PathNotInIndexError ||
+      error instanceof PathNotInRevisionError
+    )
+      throw new BadRevisionError(revision)
+    throw error
+  }
+}
+
 /** Read the same newest-first stash reflog that real Git writes. */
 export async function stashList(
   _accessor: NOOPAccessor,
@@ -74,16 +101,10 @@ export async function stashList(
   const logs: [number, string][][] = []
   for (const revision of texts) {
     if (revision.startsWith('-')) throw new UnrecognizedArgumentError(revision)
-    try {
-      await resolveCommit(repo, revision)
-    } catch (error) {
-      if (!(error instanceof AmbiguousArgumentError)) throw error
-      throw new BadRevisionError(revision)
-    }
-    const selector = /^(.*)@\{([0-9]+)\}$/.exec(revision)
-    let ref = selector?.[1] ?? revision
-    if (!ref) ref = (await readHead(repo.vfs, repo.location.gitdir)).ref ?? HEAD
-    if (ref === '@') ref = HEAD
+    const selected = await listingRef(repo, revision)
+    if (selected === null) continue
+    const [stem, start] = selected
+    const ref = stem || ((await readHead(repo.vfs, repo.location.gitdir)).ref ?? HEAD)
     if (!validRefName(ref)) continue
     const [name, log] = await namedLog(repo.vfs, repo.location, ref)
     if (log?.length) {
@@ -92,7 +113,7 @@ export async function stashList(
         const table = await loadRefs(repo.vfs, repo.location.gitdir, repo.location.commondir)
         shown = shortenRef(name, new Set(table.keys()))
       }
-      logs.push(listing(shown, log, Number(selector?.[2] ?? 0)))
+      logs.push(listing(shown, log, start))
     }
   }
   logs.push(stash)

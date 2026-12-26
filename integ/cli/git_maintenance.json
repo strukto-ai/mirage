@@ -121,10 +121,10 @@
       "id": "git_stash_list_merges_reflogs_with_head_first_on_ties",
       "seq": 19127966,
       "targets": ["git-disk", "git-ram"],
-      "command": "mkdir /repo/stash-order && (cd /repo/stash-order && cp -r ../.git .git && a=$(git rev-parse 98b4ffe) && b=$(git rev-parse 265ec3a) && z=0000000000000000000000000000000000000000 && printf '%s\\n' $b > .git/refs/stash && printf '%s %s A <a@example.com> 170000000%s +0000\\t%s\\n' $z $a 1 first $a $b 3 latest > .git/logs/HEAD && printf '%s %s A <a@example.com> 170000000%s +0000\\t%s\\n' $z $a 2 saved $a $b 3 tied > .git/logs/refs/stash && git stash list HEAD) && rm -r /repo/stash-order",
+      "command": "mkdir /repo/stash-order && (cd /repo/stash-order && cp -r ../.git .git && a=$(git rev-parse 98b4ffe) && b=$(git rev-parse 265ec3a) && z=0000000000000000000000000000000000000000 && printf '%s\\n' $b > .git/refs/stash && printf '%s %s A <a@example.com> 170000000%s +0000\\t%s\\n' $z $a 1 first $a $b 3 'checkout: moving from topic to main' > .git/logs/HEAD && printf '%s\\n' $a > .git/refs/heads/topic && head -1 .git/logs/HEAD > .git/logs/refs/heads/topic && printf '%s %s A <a@example.com> 170000000%s +0000\\t%s\\n' $z $a 2 saved $a $b 3 tied > .git/logs/refs/stash && git stash list HEAD '@{-1}' 'HEAD^{tree}') && rm -r /repo/stash-order",
       "expect": {
         "exit": 0,
-        "stdout": "HEAD@{0}: latest\nstash@{0}: tied\nstash@{1}: saved\nHEAD@{1}: first\n",
+        "stdout": "HEAD@{0}: checkout: moving from topic to main\nstash@{0}: tied\nstash@{1}: saved\nHEAD@{1}: first\ntopic@{0}: first\n",
         "stderr": ""
       }
     }

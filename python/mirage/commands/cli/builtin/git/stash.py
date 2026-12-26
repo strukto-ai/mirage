@@ -3,6 +3,8 @@ import heapq
 import re
 from dataclasses import replace
 
+from dulwich.objects import Commit
+
 from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.constants import HEAD
 from mirage.commands.cli.builtin.git.diff import diff
@@ -11,6 +13,10 @@ from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
     BadRevisionError,
     GitError,
+    InvalidRevisionNameError,
+    PathNotAtStageError,
+    PathNotInIndexError,
+    PathNotInRevisionError,
     UnrecognizedArgumentError,
     UsageError,
 )
@@ -18,7 +24,13 @@ from mirage.commands.cli.builtin.git.io import read_optional
 from mirage.commands.cli.builtin.git.ref_fields import shorten_ref
 from mirage.commands.cli.builtin.git.reflog import named_log
 from mirage.commands.cli.builtin.git.refs import read_head, valid_ref_name
-from mirage.commands.cli.builtin.git.revparse import resolve_commit
+from mirage.commands.cli.builtin.git.repo import Repo
+from mirage.commands.cli.builtin.git.revparse import (
+    expand_selector,
+    resolve_commit,
+    resolve_object,
+    unwrapped,
+)
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.util import split_marked
 from mirage.commands.cli.refusal import HELP_SWITCH, git_usage
@@ -72,6 +84,33 @@ def _listing(
     return entries
 
 
+def _listing_ref(repo: Repo, revision: str) -> tuple[str, int] | None:
+    """Validate the object, then keep the ref and offset for a reflog walk.
+
+    Args:
+        repo (Repo): the opened repository.
+        revision (str): a revision supplied to stash list.
+    """
+    try:
+        obj = resolve_object(repo, revision)
+        if ":" in revision or not isinstance(
+            unwrapped(repo, obj, revision), Commit
+        ):
+            return None
+        selector = re.fullmatch(r"([^~^]*)@\{([0-9]+)\}(?:[~^].*)?", revision)
+        stem = selector[1] if selector else revision
+        ref = expand_selector(repo, stem, revision)
+        return ref, int(selector[2]) if selector else 0
+    except (
+        AmbiguousArgumentError,
+        InvalidRevisionNameError,
+        PathNotAtStageError,
+        PathNotInIndexError,
+        PathNotInRevisionError,
+    ) as exc:
+        raise BadRevisionError(revision) from exc
+
+
 async def stash_list(
     accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
 ) -> tuple[ByteSource | None, IOResult]:
@@ -96,16 +135,12 @@ async def stash_list(
     for revision in texts:
         if revision.startswith("-"):
             raise UnrecognizedArgumentError(revision)
-        try:
-            await asyncio.to_thread(resolve_commit, repo, revision)
-        except AmbiguousArgumentError as exc:
-            raise BadRevisionError(revision) from exc
-        selector = re.fullmatch(r"(.*)@\{([0-9]+)\}", revision)
-        ref = selector[1] if selector else revision
+        selected = await asyncio.to_thread(_listing_ref, repo, revision)
+        if selected is None:
+            continue
+        ref, start = selected
         if not ref:
             ref = (await read_head(ctx.vfs, location.gitdir)).ref or HEAD
-        if ref == "@":
-            ref = HEAD
         if not valid_ref_name(ref):
             continue
         name, log = await named_log(ctx.vfs, location, ref)
@@ -115,9 +150,7 @@ async def stash_list(
                     key.decode(errors="replace") for key in repo.refs.allkeys()
                 }
                 name = shorten_ref(name, known)
-            logs.append(
-                _listing(name, log, int(selector[2]) if selector else 0)
-            )
+            logs.append(_listing(name, log, start))
     merged = heapq.merge(
         *logs, stash, key=lambda entry: entry[0], reverse=True
     )
