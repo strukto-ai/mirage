@@ -32,6 +32,16 @@ async def test_stash_reads_native_reflog_and_diff(repo_path):
         ws.register_cli("git", GIT)
         for arguments in (
             ["stash", "list"],
+            ["stash", "list", "HEAD"],
+            ["stash", "list", "--", "HEAD"],
+            ["stash", "list", "main"],
+            ["stash", "list", "refs/heads/main"],
+            ["stash", "list", "HEAD", "main"],
+            ["stash", "list", "HEAD^0"],
+            ["stash", "list", "HEAD@{0}"],
+            ["stash", "list", "@{0}"],
+            ["stash", "list", "stash@{0}"],
+            ["stash", "list", "@"],
             ["stash", "show"],
             ["stash", "show", "-p"],
             ["stash", "show", "--name-only", "stash@{0}"],
@@ -48,6 +58,7 @@ async def test_stash_reads_native_reflog_and_diff(repo_path):
         for command, code, diagnostic in (
             ("list --bogus", 128, "fatal: unrecognized argument: --bogus\n"),
             ("list missing", 128, "fatal: bad revision 'missing'\n"),
+            ("list HEAD missing", 128, "fatal: bad revision 'missing'\n"),
             ("show --bogus", 129, "usage: git stash show "),
             ("show --bogus 0", 129, "usage: git stash show "),
             (
@@ -102,6 +113,7 @@ async def test_stash_skips_blank_reflog_rows_as_git_does(repo_path):
         ws.register_cli("git", GIT)
         for arguments in (
             ["stash", "list"],
+            ["stash", "list", "stash@{1}"],
             ["stash", "show"],
             ["stash", "show", "stash@{1}"],
             ["stash", "show", "1"],

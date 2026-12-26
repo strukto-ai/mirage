@@ -159,7 +159,7 @@ async function logOf(vfs: Files, location: RepoLocation, ref: string): Promise<U
  * full rev-parse rules (a tag, a remote) is printed by its full name (git
  * 2.47.3 and 2.50.1).
  */
-async function namedLog(
+export async function namedLog(
   vfs: Files,
   location: RepoLocation,
   revision: string,

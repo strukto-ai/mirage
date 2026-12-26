@@ -5,6 +5,7 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 import { HELP_SWITCH, gitUsage } from '../../refusal.ts'
+import { HEAD } from './constants.ts'
 import { diff } from './diff.ts'
 import {
   FATAL_EXIT,
@@ -15,6 +16,9 @@ import {
   UsageError,
 } from './errors.ts'
 import { readOptional } from './io.ts'
+import { shortenRef } from './ref_fields.ts'
+import { namedLog } from './reflog.ts'
+import { loadRefs, readHead, validRefName } from './refs.ts'
 import { readCommit } from './repo.ts'
 import { opened } from './session.ts'
 import { resolveCommit } from './revparse.ts'
@@ -37,6 +41,24 @@ function stashWords(ctx: Context, texts: string[]): [string[], string[]] {
   return [leading, paths]
 }
 
+/** Pair each displayed selector with the time of its reflog update. */
+function listing(name: string, data: Uint8Array | null, start = 0): [number, string][] {
+  const rows = new TextDecoder()
+    .decode(data ?? new Uint8Array())
+    .split('\n')
+    .filter(Boolean)
+  const entries: [number, string][] = []
+  for (const [i, row] of rows.entries()) {
+    const index = rows.length - 1 - i
+    if (index < start) break
+    const tab = row.indexOf('\t')
+    const match = / ([0-9]+) [+-][0-9]{4}$/.exec(tab < 0 ? row : row.slice(0, tab))
+    const message = tab < 0 ? '' : row.slice(tab + 1)
+    entries.push([Number(match?.[1] ?? 0), `${name}@{${String(index)}}: ${message}\n`])
+  }
+  return entries
+}
+
 /** Read the same newest-first stash reflog that real Git writes. */
 export async function stashList(
   _accessor: NOOPAccessor,
@@ -47,19 +69,49 @@ export async function stashList(
   const repo = await opened(ctx, new FlagView(ctx.flags))
   stashWords(ctx, texts)
   const data = await readOptional(repo.vfs, repo.location.commondir.join('logs/refs/stash'))
-  const rows = new TextDecoder()
-    .decode(data ?? new Uint8Array())
-    .split('\n')
-    .filter(Boolean)
-    .reverse()
-  if (rows.length && texts[0] !== undefined) {
-    if (texts[0].startsWith('-')) throw new UnrecognizedArgumentError(texts[0])
-    throw new BadRevisionError(texts[0])
+  const stash = listing('stash', data)
+  if (!stash.length) return [new Uint8Array(), new IOResult()]
+  const logs: [number, string][][] = []
+  for (const revision of texts) {
+    if (revision.startsWith('-')) throw new UnrecognizedArgumentError(revision)
+    try {
+      await resolveCommit(repo, revision)
+    } catch (error) {
+      if (!(error instanceof AmbiguousArgumentError)) throw error
+      throw new BadRevisionError(revision)
+    }
+    const selector = /^(.*)@\{([0-9]+)\}$/.exec(revision)
+    let ref = selector?.[1] ?? revision
+    if (!ref) ref = (await readHead(repo.vfs, repo.location.gitdir)).ref ?? HEAD
+    if (ref === '@') ref = HEAD
+    if (!validRefName(ref)) continue
+    const [name, log] = await namedLog(repo.vfs, repo.location, ref)
+    if (log?.length) {
+      let shown = name
+      if (name.startsWith('refs/')) {
+        const table = await loadRefs(repo.vfs, repo.location.gitdir, repo.location.commondir)
+        shown = shortenRef(name, new Set(table.keys()))
+      }
+      logs.push(listing(shown, log, Number(selector?.[2] ?? 0)))
+    }
   }
-  const text = rows
-    .map((row, index) => `stash@{${String(index)}}: ${row.slice(row.indexOf('\t') + 1)}\n`)
-    .join('')
-  return [new TextEncoder().encode(text), new IOResult()]
+  logs.push(stash)
+  const lines: string[] = []
+  for (;;) {
+    let newest: [number, string][] | undefined
+    let when = -1
+    for (const log of logs) {
+      const next = log.at(-1)
+      if (next && next[0] > when) {
+        when = next[0]
+        newest = log
+      }
+    }
+    const row = newest?.pop()
+    if (!row) break
+    lines.push(row[1])
+  }
+  return [new TextEncoder().encode(lines.join('')), new IOResult()]
 }
 
 /** Compare the saved working tree with the stash's first parent, never current HEAD. */

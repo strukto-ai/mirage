@@ -43,6 +43,16 @@ it.each([false, true])('reads native stashes (packed=%s)', async (packed) => {
     await load(ws, root)
     for (const args of [
       ['stash', 'list'],
+      ['stash', 'list', 'HEAD'],
+      ['stash', 'list', '--', 'HEAD'],
+      ['stash', 'list', 'main'],
+      ['stash', 'list', 'refs/heads/main'],
+      ['stash', 'list', 'HEAD', 'main'],
+      ['stash', 'list', 'HEAD^0'],
+      ['stash', 'list', 'HEAD@{0}'],
+      ['stash', 'list', '@{0}'],
+      ['stash', 'list', 'stash@{0}'],
+      ['stash', 'list', '@'],
       ['stash', 'show'],
       ['stash', 'show', '-p'],
       ['stash', 'show', '--name-only', 'stash@{0}'],
@@ -57,6 +67,7 @@ it.each([false, true])('reads native stashes (packed=%s)', async (packed) => {
     for (const [command, code, diagnostic] of [
       ['list --bogus', 128, 'fatal: unrecognized argument: --bogus\n'],
       ['list missing', 128, "fatal: bad revision 'missing'\n"],
+      ['list HEAD missing', 128, "fatal: bad revision 'missing'\n"],
       ['show --bogus', 129, 'usage: git stash show '],
       ['show --bogus 0', 129, 'usage: git stash show '],
       ['show --bogus 1', 128, "fatal: log for 'refs/stash' only has 1 entries\n"],
@@ -93,6 +104,7 @@ it('skips blank stash reflog rows as git does', async () => {
     await load(ws, root)
     for (const args of [
       ['stash', 'list'],
+      ['stash', 'list', 'stash@{1}'],
       ['stash', 'show'],
       ['stash', 'show', 'stash@{1}'],
       ['stash', 'show', '1'],

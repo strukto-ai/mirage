@@ -1,8 +1,10 @@
 import asyncio
+import heapq
 import re
 from dataclasses import replace
 
 from mirage.accessor.base import Accessor
+from mirage.commands.cli.builtin.git.constants import HEAD
 from mirage.commands.cli.builtin.git.diff import diff
 from mirage.commands.cli.builtin.git.errors import (
     FATAL_EXIT,
@@ -13,6 +15,9 @@ from mirage.commands.cli.builtin.git.errors import (
     UsageError,
 )
 from mirage.commands.cli.builtin.git.io import read_optional
+from mirage.commands.cli.builtin.git.ref_fields import shorten_ref
+from mirage.commands.cli.builtin.git.reflog import named_log
+from mirage.commands.cli.builtin.git.refs import read_head, valid_ref_name
 from mirage.commands.cli.builtin.git.revparse import resolve_commit
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.util import split_marked
@@ -44,6 +49,29 @@ def _stash_words(
     return leading, paths
 
 
+def _listing(
+    name: str, data: bytes | None, start: int = 0
+) -> list[tuple[int, bytes]]:
+    """Pair each displayed selector with the time of its reflog update.
+
+    Args:
+        name (str): short name shown before each selector.
+        data (bytes | None): the ref's log, oldest entry first.
+        start (int): the first selector to display, counting from newest.
+    """
+    entries = []
+    rows = (row for row in reversed((data or b"").splitlines()) if row)
+    for index, row in enumerate(rows):
+        if index < start:
+            continue
+        record, _, message = row.partition(b"\t")
+        match = re.search(rb" ([0-9]+) [+-][0-9]{4}$", record)
+        when = int(match[1]) if match else 0
+        line = f"{name}@{{{index}}}: ".encode() + message + b"\n"
+        entries.append((when, line))
+    return entries
+
+
 async def stash_list(
     accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
 ) -> tuple[ByteSource | None, IOResult]:
@@ -55,22 +83,45 @@ async def stash_list(
         texts (list[str]): the operands.
         ctx (Context): the line's context.
     """
-    _, location = await opened(ctx, FlagView(ctx.flags))
+    repo, location = await opened(ctx, FlagView(ctx.flags))
     _stash_words(ctx, texts)
     assert ctx.vfs is not None
     data = await read_optional(
         ctx.vfs, location.commondir.join("logs/refs/stash")
     )
-    rows = [row for row in reversed((data or b"").splitlines()) if row]
-    if rows and texts:
-        if texts[0].startswith("-"):
-            raise UnrecognizedArgumentError(texts[0])
-        raise BadRevisionError(texts[0])
-    text = b"".join(
-        f"stash@{{{index}}}: ".encode() + row.split(b"\t", 1)[-1] + b"\n"
-        for index, row in enumerate(rows)
+    stash = _listing("stash", data)
+    if not stash:
+        return b"", IOResult()
+    logs = []
+    for revision in texts:
+        if revision.startswith("-"):
+            raise UnrecognizedArgumentError(revision)
+        try:
+            await asyncio.to_thread(resolve_commit, repo, revision)
+        except AmbiguousArgumentError as exc:
+            raise BadRevisionError(revision) from exc
+        selector = re.fullmatch(r"(.*)@\{([0-9]+)\}", revision)
+        ref = selector[1] if selector else revision
+        if not ref:
+            ref = (await read_head(ctx.vfs, location.gitdir)).ref or HEAD
+        if ref == "@":
+            ref = HEAD
+        if not valid_ref_name(ref):
+            continue
+        name, log = await named_log(ctx.vfs, location, ref)
+        if log:
+            if name.startswith("refs/"):
+                known = {
+                    key.decode(errors="replace") for key in repo.refs.allkeys()
+                }
+                name = shorten_ref(name, known)
+            logs.append(
+                _listing(name, log, int(selector[2]) if selector else 0)
+            )
+    merged = heapq.merge(
+        *logs, stash, key=lambda entry: entry[0], reverse=True
     )
-    return text, IOResult()
+    return b"".join(line for _, line in merged), IOResult()
 
 
 async def stash_show(

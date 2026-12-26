@@ -166,7 +166,7 @@ async def _log_of(
     return await read_optional(vfs, root.join(LOGS_DIR, ref))
 
 
-async def _named_log(
+async def named_log(
     vfs: Files, location: RepoLocation, revision: str
 ) -> tuple[str, bytes | None]:
     """The log a reflog walk reads, and the name its rows print.
@@ -214,7 +214,7 @@ async def reflog(
     assert ctx.vfs is not None
     revision = texts[0] if texts else HEAD
     await asyncio.to_thread(resolve_commit, repo, revision)
-    name, data = await _named_log(ctx.vfs, location, revision)
+    name, data = await named_log(ctx.vfs, location, revision)
     rows = [row for row in reversed((data or b"").splitlines()) if row]
     limit = fl.as_int("max_count")
     if limit is not None and limit >= 0:
