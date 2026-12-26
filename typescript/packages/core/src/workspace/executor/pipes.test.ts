@@ -770,6 +770,192 @@ it('runs a steady writer on into the room its pipe had once the reader leaves', 
   }
 })
 
+// The first stage writes, waits until the last one is gone, and may write
+// again; the last one reads only once the first has run two commands.
+const GONE =
+  'until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; sleep 0.01'
+const GONE_FILE = 'until [ -e gone ]; do sleep 0.01; done'
+const FIRST = `echo a; echo b; : > go; ${GONE}`
+const LAST = 'echo $BASHPID > last'
+const LATE = `{ ${LAST}; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }`
+
+// Mirrors python's test_a_stage_past_its_reader_ends_as_bash_s_does.
+it.each([
+  ['a burst', '{ echo a; echo b; echo c; } | cat | head -c 1 >/dev/null', '0 0 0'],
+  [
+    'a quick loop',
+    'for i in 1 2 3 4 5 6 7 8 9; do echo x$i; done | sed s/x/y/ | head -n 1 >/dev/null',
+    '0 0 0',
+  ],
+  ['one write more', `{ ${FIRST}; echo c; } | cat | ${LATE}`, '0 141 0'],
+  ['a loop', `{ ${FIRST}; while :; do echo c; sleep 0.01; done; } | cat | ${LATE}`, '141 141 0'],
+  ['its input ends', `{ ${FIRST}; } | cat - nosuch 2>/dev/null | ${LATE}`, '0 1 0'],
+  ['two in a row', `{ ${FIRST}; echo c; } | cat | cat | ${LATE}`, '0 0 141 0'],
+  ['a group', `{ ${FIRST}; echo c; } | { cat; } | ${LATE}`, '0 141 0'],
+  ['a group that passes a pipeline on', `{ { ${FIRST}; echo c; } | cat; } | ${LATE}`, '141 0'],
+  ['a nested shell', `bash -c '${FIRST}; echo c' | cat | ${LATE}`, '0 141 0'],
+  [
+    'a program that has ended',
+    `{ timeout 5 true && ${FIRST}; echo c; } | cat | ${LATE}`,
+    '0 141 0',
+  ],
+  ['a function', `f() { ${FIRST}; echo c; }; f | cat | ${LATE}`, '0 141 0'],
+  [
+    'a pipeline',
+    `{ echo a | cat; ${GONE}; echo b | cat; } | cat | { ${LAST}; head -c 1 >/dev/null; }`,
+    '0 141 0',
+  ],
+  [
+    'stderr',
+    `{ echo a >&2; echo b >&2; : > go; ${GONE}; echo c >&2; } 2>&1 | cat | ${LATE}`,
+    '0 141 0',
+  ],
+  ['a substitution', `cat <(${FIRST}; echo c) | ${LATE}`, '141 0'],
+  [
+    'its files',
+    'for i in 1 2 3 4 5; do head -c 20000 /dev/zero > f$i; done; ' +
+      '{ echo x; cat f1 f2 f3 f4 f5; } | head -c 1 >/dev/null',
+    '141 0',
+  ],
+])(
+  'ends a stage past its reader as bash does: %s',
+  async (_name, line, status) => {
+    // What was written by the time its reader left was on its way to it, and
+    // what a command writes after that breaks its pipe; it ends as itself when
+    // its input does (bash 5.2.37 on debian:stable-slim).
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(`cd /data; ${line}; echo "\${PIPESTATUS[*]}"`)
+      expect([io.stdoutText, io.stderrText]).toEqual([`${status}\n`, ''])
+    } finally {
+      await ws.close()
+    }
+  },
+  10_000,
+)
+
+// Mirrors python's test_a_stage_past_its_reader_leaves_the_rest_as_bash_s_does.
+it('leaves the rest as a stage past its reader does in bash', async () => {
+  // Of commands reading one input in turn, the one that ends takes what ended
+  // it with it, and under `trap '' PIPE` its write fails instead (bash 5.2.37
+  // on debian:stable-slim).
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(
+      `cd /data; { ${FIRST}; echo c; until [ -e next ]; do sleep 0.01; done; echo d; } | ` +
+        `{ cat | ${LATE}; echo in \${PIPESTATUS[*]}; : > next; cat; }; rm go last; ` +
+        `trap '' PIPE; { ${FIRST}; echo c; } | cat | ${LATE}; ` +
+        'echo "${PIPESTATUS[*]}"',
+    )
+    expect([io.stdoutText, io.stderrText]).toEqual([
+      'in 141 0\nd\n0 1 0\n',
+      'cat: write error: Broken pipe\n',
+    ])
+  } finally {
+    await ws.close()
+  }
+}, 10_000)
+
+// Mirrors python's test_a_stage_past_its_reader_waits_for_no_job.
+it.each([
+  ['{ sleep 60 & echo a; echo b; } | cat | head -n 1', 'a\n0 0 0'],
+  ['cat <(sleep 60 & echo a; echo b) | head -n 1', 'a\n0 0'],
+  ['{ sleep 60 & yes; } | head -c 1 >/dev/null', '141 0'],
+])(
+  'waits for no job past its reader: %s',
+  async (line, said) => {
+    // bash prints the same, the first two once the sleep they wait for ends.
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(`${line}; echo "\${PIPESTATUS[*]}"`)
+      expect(io.stdoutText).toBe(`${said}\n`)
+    } finally {
+      await ws.close()
+    }
+  },
+  10_000,
+)
+
+// Mirrors python's test_a_stage_past_its_reader_ends_at_a_job_s_write.
+it.each([
+  ['a job', `(${GONE_FILE}; echo b; echo c > all) & echo a; : > go`, '0 141 0 c'],
+  [
+    'a job the group waits for',
+    `(${GONE_FILE}; echo b; echo c > all) & echo a; : > go; ` +
+      'until [ -s all ]; do sleep 0.01; done; sleep 0.01; echo d',
+    '141 141 0 c',
+  ],
+  ['a job that ended', `sleep 0.01 & wait $!; echo c > all; ${FIRST}; echo b`, '0 141 0 c'],
+])(
+  'ends a stage past its reader at the write of %s',
+  async (_name, feed, said) => {
+    // The job goes on past that write, as in bash.
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('cd /data')
+      const io = await ws.shell(
+        `{ ${GONE}; : > gone; } & { ${feed}; } | cat | ${LATE}; ` +
+          'said="${PIPESTATUS[*]}"; until [ -s all ]; do sleep 0.01; done; echo "$said $(cat all)"',
+      )
+      expect(io.stdoutText).toBe(`${said}\n`)
+    } finally {
+      await ws.close()
+    }
+  },
+  10_000,
+)
+
+// Mirrors python's test_a_stage_past_its_reader_answers_a_refused_write.
+it.each([
+  ['tee all', 'echo c', '0 141 0 a b'],
+  ['tee -p all', 'echo c; echo d', '0 0 0 a b c d'],
+  ["sed -u 'w all'", 'echo c', '0 141 0 a b c'],
+  ['rg --line-buffered .', 'echo c', '0 1 0'],
+  ['rg --line-buffered b', ':', '0 0 0'],
+])(
+  'answers a refused write past its reader: %s',
+  async (command, more, said) => {
+    // tee writes to its stdout before its files and sed after them, tee -p
+    // goes on without its stdout, and ripgrep counts for nothing the search
+    // whose write was refused (coreutils 9.7 and sed 4.9 on
+    // debian:stable-slim, ripgrep 14.1.1).
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(
+        `cd /data; touch all; { ${FIRST}; ${more}; } | ${command} | ${LATE}; ` +
+          'echo "${PIPESTATUS[*]}" $(cat all)',
+      )
+      expect([io.stdoutText, io.stderrText]).toEqual([`${said}\n`, ''])
+    } finally {
+      await ws.close()
+    }
+  },
+  10_000,
+)
+
+// Mirrors python's test_a_filter_past_its_reader_ends_without_a_match.
+it.each([
+  ['grep --line-buffered tick0', '141 141 0'],
+  ['rg --line-buffered tick0', '141 1 0'],
+  ["sed -u -n -e /tick0/p -e 'w all'", '141 141 0 tick0 tick1'],
+])(
+  'ends a filter past its reader without a match: %s',
+  async (command, said) => {
+    // The real ones read on until they write again, which may be never.
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(
+        'cd /data; touch all; i=0; while :; do echo tick$((i++)); sleep 0.01; done | ' +
+          `${command} | head -n 1; echo "\${PIPESTATUS[*]}" $(head -n 2 all)`,
+      )
+      expect(io.stdoutText).toBe(`tick0\n${said}\n`)
+    } finally {
+      await ws.close()
+    }
+  },
+  10_000,
+)
+
 // Mirrors python's test_a_writer_running_a_second_command_runs_on_no_more.
 it('runs a writer on no more once it runs a second command', async () => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })

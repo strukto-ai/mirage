@@ -163,3 +163,39 @@ it('refuses a write nobody reads any more in a relay', async () => {
   await expect(pipe.write(new Uint8Array([66]))).rejects.toThrow(PipeClosed)
   expect(pipe.closedReader).toBe(true)
 })
+
+function shellPipe(): BytePipe {
+  return new BytePipe(CAPACITY, false, null, true)
+}
+
+// Mirrors python's test_a_reader_that_leaves_is_told_once_to_each_pipe_upstream.
+it('tells each pipe upstream once that a reader left', () => {
+  // Nested pipelines share the pipes that feed them: following every way
+  // through these would take 2**40 steps.
+  let pipe = shellPipe()
+  for (let level = 0; level < 40; level++) {
+    const fed = shellPipe()
+    fed.feeders.push(pipe, pipe)
+    pipe = fed
+  }
+  expect(pipe.runsOn()).toBe(true)
+  pipe.closeReader()
+})
+
+// Mirrors python's test_a_command_goes_on_past_its_reader_unless_its_input_waits.
+it('lets a command go on past its reader unless its input waits', () => {
+  const [feed, passedOn, out] = [shellPipe(), shellPipe(), shellPipe()]
+  out.feeders.push(feed)
+  expect(out.runsOn()).toBe(true)
+  feed.beginWriter(false)
+  expect(out.runsOn()).toBe(false)
+  feed.endWriter(false)
+  feed.beginWriter(true, passedOn)
+  expect(out.runsOn()).toBe(true)
+  passedOn.beginWriter(false)
+  expect(out.runsOn()).toBe(false)
+  feed.endWriter(true, passedOn)
+  expect(out.runsOn()).toBe(true)
+  feed.fedUnsteadily = true
+  expect(out.runsOn()).toBe(false)
+})

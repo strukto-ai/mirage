@@ -16,8 +16,9 @@ import { concat, findBytes } from '../utils/bytes.ts'
 import { abortable } from '../utils/abort.ts'
 import { YieldBudget } from './yield_budget.ts'
 import { chunks } from './cooperative.ts'
-import { MemoryExhausted } from './errors.ts'
+import { MemoryExhausted, PipeClosed } from './errors.ts'
 import { checkMemory, memoryRoom } from './memory.ts'
+import { type BytePipe, pipeReadBy } from './pipe.ts'
 import {
   type ByteSource,
   DeviceInput,
@@ -76,8 +77,11 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
   private released = false
   private discarded = false
   private closeFailed = false
+  private readonly pipe: BytePipe | null
 
   constructor(readonly input: ByteSource | AsyncIterator<Uint8Array>) {
+    this.pipe = pipeReadBy(input)
+    if (this.pipe !== null) this.pipe.shared = true
     const s = this.input as AsyncIterable<Uint8Array>
     if (this.input instanceof Uint8Array) {
       this.source = chunks(this.input)
@@ -214,9 +218,11 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
   /**
    * Close the source after a failed read, unless it was a reader's own abort
    * on a pipe an `exec` keeps, which stays open with `taken`, what the read
-   * had taken, put back. Mirrors Python's _failed.
+   * had taken, put back, or a broken pipe, which ends the reader and leaves
+   * the rest to the next (`BytePipe.checkReader`). Mirrors Python's _failed.
    */
   private async failed(error: unknown, taken: readonly Uint8Array[] = []): Promise<void> {
+    if (error instanceof PipeClosed) return
     const aborted = error instanceof DOMException && error.name === 'AbortError'
     if (this.input instanceof PipeInput && aborted) {
       if (taken.length > 0) this.buf = concat([...taken, this.buf])
@@ -284,6 +290,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
    * for another's reads the buffer again. Mirrors Python's `_next_chunk`.
    */
   private async pull(signal?: AbortSignal): Promise<void> {
+    this.pipe?.checkReader()
     if (this.landing !== null) return abortable(this.landing, signal)
     let landed = (): void => undefined
     this.landing = new Promise<void>((resolve) => {
@@ -632,6 +639,11 @@ export function share(stdin: ByteSource | null): ByteSource | null {
     return stdin
   }
   return new SharedInput(stdin)
+}
+
+/** The pipe of a shell line a command's stdin reads, shared or not; null when it reads none. Mirrors Python's pipe_reader_of. */
+export function pipeReaderOf(stdin: ByteSource | null): BytePipe | null {
+  return pipeReadBy(stdin instanceof SharedInput ? stdin.lines.input : stdin)
 }
 
 /**

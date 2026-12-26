@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest'
 import { DevicePipe } from './pipe.ts'
+import { PipeClosed } from '../../io/errors.ts'
+import { BytePipe, CAPACITY } from '../../io/pipe.ts'
 import { PathSpec } from '../../types.ts'
 
 const PATH = PathSpec.fromStrPath('/dev/fd/63')
@@ -61,4 +63,26 @@ it('cancelled reader leaves its chunk to the next reader', async () => {
   endpoint.pipe.end()
   expect(endpoint.pipe.closedReader).toBe(false)
   expect(DEC.decode(await endpoint.read(PATH))).toBe('data')
+})
+
+// Mirrors python's test_a_reader_past_its_own_leaves_the_rest_to_the_next.
+it('a reader past its own leaves the rest to the next', async () => {
+  const endpoint = new DevicePipe(true)
+  await endpoint.pipe.write(ENC.encode('a'))
+  const out = new BytePipe(CAPACITY, false, null, true)
+  out.feeders.push(endpoint.pipe)
+  out.closeReader()
+  await out.settled
+  await endpoint.pipe.write(ENC.encode('b'))
+  out.runOn(1)
+  const stream = endpoint.stream(PATH)
+  for (const word of ['a', 'b']) {
+    const next = await stream.next()
+    expect(next.done === true ? '' : DEC.decode(next.value)).toBe(word)
+  }
+  await expect(stream.next()).rejects.toBeInstanceOf(PipeClosed)
+  out.stopRunOn()
+  await endpoint.pipe.write(ENC.encode('c'))
+  endpoint.pipe.end()
+  expect(DEC.decode(await endpoint.read(PATH))).toBe('c')
 })

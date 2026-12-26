@@ -19,7 +19,7 @@ import { type Caller, currentCaller, bindCaller } from '../../context/session_co
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { holdInputs, type SharedInput } from '../../io/async_line_iterator.ts'
 import { LineEnded, PipeClosed } from '../../io/errors.ts'
-import type { BytePipe } from '../../io/pipe.ts'
+import { type BytePipe, pipeReadBy } from '../../io/pipe.ts'
 import { OutputStream } from '../../io/stream.ts'
 import type { ByteSource, UnreadableInput } from '../../io/types.ts'
 import { IOResult } from '../../io/types.ts'
@@ -110,10 +110,11 @@ const logger = getLogger('mirage.workspace.executor.background')
  * ahead into the pipe's buffer, as bash's `seq 1 | sleep 30` writer does and
  * exits. A steady source on a shell's pipe goes on once its reader left
  * (`runOn`), so it ends with its own status or a broken pipe as bash's writer
- * does; output already made (bytes) is steady, and a stage that runs a second
- * command is steady no more (`BytePipe.beginWriter`). With `io`, the stderr
- * the command writes as its stream is read goes out among the chunks
- * (`interleaved`); the rest stays on `io`.
+ * does; output already made (bytes) is steady. What a pipeline passes on (the
+ * stream of its last pipe) waits as that pipe does, which feeds the one
+ * written here meanwhile. With `io`, the stderr the command writes as its
+ * stream is read goes out among the chunks (`interleaved`); the rest stays on
+ * `io`.
  */
 export async function pump(
   console_: JobConsole,
@@ -124,48 +125,52 @@ export async function pump(
   if (stream === null) return
   const steady = stream instanceof Uint8Array || (stream instanceof OutputStream && stream.steady)
   const own = console_.pipeFor(channel)
-  if (own !== null) own.beginWriter(steady)
-  if (stream instanceof Uint8Array) {
-    if (stream.byteLength > 0) await console_.emit(channel, stream)
-    return
-  }
-  const eager = stream instanceof OutputStream && stream.eager
-  const parts: AsyncIterator<[Channel, Uint8Array]> = (
-    io !== null ? interleaved(stream, io) : tagged(channel, stream)
-  )[Symbol.asyncIterator]()
+  const relayed = pipeReadBy(stream)
+  own?.beginWriter(steady, relayed)
   try {
-    for (;;) {
-      const next = await parts.next()
-      if (next.done === true) return
-      const [partChannel, chunk] = next.value
-      if (chunk.byteLength > 0) await console_.emit(partChannel, chunk)
-      const pipe = console_.pipeFor(partChannel)
-      if (pipe === null) continue
-      if (!eager) await pipe.drain()
-      if (pipe.closedReader) {
-        if (steady && pipe.runsOn()) {
-          try {
-            await runOn(console_, parts, pipe, chunk.byteLength)
-          } finally {
-            pipe.runOnRoom = null
+    if (stream instanceof Uint8Array) {
+      if (stream.byteLength > 0) await console_.emit(channel, stream)
+      return
+    }
+    const eager = stream instanceof OutputStream && stream.eager
+    const parts: AsyncIterator<[Channel, Uint8Array]> = (
+      io !== null ? interleaved(stream, io) : tagged(channel, stream)
+    )[Symbol.asyncIterator]()
+    try {
+      for (;;) {
+        const next = await parts.next()
+        if (next.done === true) return
+        const [partChannel, chunk] = next.value
+        if (chunk.byteLength > 0) await console_.emit(partChannel, chunk)
+        const pipe = console_.pipeFor(partChannel)
+        if (pipe === null) continue
+        if (!eager) await pipe.drain()
+        if (pipe.closedReader) {
+          if (steady && pipe.runsOn()) {
+            try {
+              await runOn(console_, parts, pipe, chunk.byteLength)
+            } finally {
+              pipe.stopRunOn()
+            }
           }
+          return
         }
-        return
       }
+    } finally {
+      await parts.return?.()
     }
   } finally {
-    await parts.return?.()
+    own?.endWriter(steady, relayed)
   }
 }
 
 /**
- * Go on pulling a writer whose reader left, as a writer process goes on into
- * a kernel pipe's buffer: it ends with its own status when its output ends
- * within the room the buffer had, counting the chunk the reader was handed
- * last as unread (`ahead`), and with a broken pipe once it passes it. What it
- * writes to another channel still goes out; a writer whose input stops being
- * steadily fed writes what it pulled after its reader is gone, a broken pipe
- * too. Mirrors Python's `_run_on`.
+ * Go on pulling a writer whose reader left (`BytePipe.runOn`): it ends with
+ * its own status when its output ends within the room its pipe's buffer had,
+ * and with a broken pipe once it passes it, or once it reads what came after
+ * its reader left. What it writes to another channel still goes out; a writer
+ * whose input starts to wait (`BytePipe.runsOn`) writes what it pulled after
+ * its reader is gone, a broken pipe too. Mirrors Python's `_run_on`.
  */
 async function runOn(
   console_: JobConsole,
@@ -173,9 +178,8 @@ async function runOn(
   pipe: BytePipe,
   ahead: number,
 ): Promise<void> {
-  pipe.runOnRoom = pipe.capacity
-  pipe.checkRemaining(ahead)
-  pipe.runOnRoom -= ahead
+  pipe.runOn(ahead)
+  await pipe.settled
   for (;;) {
     const next = await parts.next()
     if (next.done === true) return
@@ -184,8 +188,7 @@ async function runOn(
       if (chunk.byteLength > 0) await console_.emit(partChannel, chunk)
       continue
     }
-    pipe.checkRemaining(chunk.byteLength)
-    pipe.runOnRoom -= chunk.byteLength
+    pipe.takeRoom(chunk.byteLength)
     if (!pipe.runsOn()) {
       if (chunk.byteLength > 0) throw new PipeClosed()
       return

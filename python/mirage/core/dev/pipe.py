@@ -42,6 +42,7 @@ class DevicePipe:
     def __init__(self, readable: bool) -> None:
         self.readable = readable
         self.pipe = BytePipe()
+        self.pipe.shared = True
         self._source: AsyncIterator[bytes] | None = None
         self._pull: asyncio.Task[bytes] | None = None
         self._pending = b""
@@ -81,6 +82,7 @@ class DevicePipe:
                 left of the current chunk.
         """
         async with self._turn:
+            self.pipe.check_reader()
             if not self._pending:
                 pull = self._pull or asyncio.create_task(self._next())
                 self._pull = pull

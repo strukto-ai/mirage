@@ -93,3 +93,32 @@ async def test_a_relay_refuses_a_write_nobody_reads_any_more():
     with pytest.raises(PipeClosed):
         await pipe.write(b"refused")
     assert pipe.closed_reader
+
+
+def test_a_reader_that_leaves_is_told_once_to_each_pipe_upstream():
+    # Nested pipelines share the pipes that feed them: following every way
+    # through these would take 2**40 steps.
+    pipe = BytePipe(shell=True)
+    for _ in range(40):
+        fed = BytePipe(shell=True)
+        fed.feeders += [pipe, pipe]
+        pipe = fed
+    assert pipe.runs_on()
+    pipe.close_reader()
+
+
+def test_a_command_goes_on_past_its_reader_unless_its_input_waits():
+    feed, passed_on, out = (BytePipe(shell=True) for _ in range(3))
+    out.feeders.append(feed)
+    assert out.runs_on()
+    feed.begin_writer(False)
+    assert not out.runs_on()
+    feed.end_writer(False)
+    feed.begin_writer(True, passed_on)
+    assert out.runs_on()
+    passed_on.begin_writer(False)
+    assert not out.runs_on()
+    feed.end_writer(True, passed_on)
+    assert out.runs_on()
+    feed.fed_unsteadily = True
+    assert not out.runs_on()

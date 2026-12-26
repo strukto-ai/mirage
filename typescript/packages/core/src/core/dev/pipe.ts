@@ -37,7 +37,9 @@ export class DevicePipe {
   private pending: Uint8Array = new Uint8Array()
   private turn: Promise<unknown> = Promise.resolve()
 
-  constructor(readonly readable: boolean) {}
+  constructor(readonly readable: boolean) {
+    this.pipe.shared = true
+  }
 
   async write(data: Uint8Array, path: PathSpec, signal?: AbortSignal): Promise<void> {
     if (this.readable) throw ebadf(path)
@@ -83,6 +85,7 @@ export class DevicePipe {
 
   private async next(size: number | null, signal?: AbortSignal): Promise<Uint8Array> {
     if (signal?.aborted === true) throw makeAbortError(signal)
+    this.pipe.checkReader()
     if (this.pending.byteLength === 0) {
       this.source ??= this.pipe.stream()[Symbol.asyncIterator]()
       // A pull outlives a reader that gives up while it waits: what it

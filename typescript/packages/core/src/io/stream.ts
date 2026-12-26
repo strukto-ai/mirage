@@ -166,7 +166,7 @@ export function withFlagsOf(
   )
 }
 
-/** The streams one after another, `paced` if any of them is. Mirrors Python's async_chain. */
+/** The streams one after another, `paced` if any of them is and `steady` if all are. Mirrors Python's async_chain. */
 export function asyncChain(streams: Iterable<ByteSource | null>): AsyncIterable<Uint8Array> {
   const sources = [...streams]
   async function* output(): AsyncGenerator<Uint8Array> {
@@ -181,6 +181,12 @@ export function asyncChain(streams: Iterable<ByteSource | null>): AsyncIterable<
     },
     false,
     sources.some((source) => source instanceof OutputStream && source.paced),
+    sources.every(
+      (source) =>
+        source === null ||
+        source instanceof Uint8Array ||
+        (source instanceof OutputStream && source.steady),
+    ),
   )
 }
 

@@ -38,6 +38,7 @@ import { fsErrorLine } from '../../../errors/render.ts'
 import { StoreError } from '../../../errors/types.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
+import { PipeClosed } from '../../../io/errors.ts'
 import { checkMemory } from '../../../io/memory.ts'
 import { ByteSpool, spooledPair } from '../../../io/spool.ts'
 import { drain } from '../../../io/stream.ts'
@@ -928,7 +929,8 @@ export class StreamHost {
 
 /**
  * Run a stream that reaches files through `host`, yielding its output as it
- * settles; output closed early still lets what it wrote to its files land.
+ * settles; output closed early, before its next write or where it reads on
+ * (`BytePipe.checkReader`), still lets what it wrote to its files land.
  * What it says on stderr goes to a reader keeping errors among the output
  * before the chunk that follows it. `open` opens it on the module that
  * carries it, the main one by default. Mirrors Python's `hosted_stream`.
@@ -949,6 +951,7 @@ export async function* hostedStream(
   // no Wasm handle.
   const engine = await open(kind, config, signal)
   let closed = true
+  let reading = false
   let told = 0
   try {
     for await (const chunk of serveRequests(engine, host, signal)) {
@@ -957,11 +960,14 @@ export async function* hostedStream(
     }
     closed = false
   } catch (err) {
-    closed = false
+    closed = reading = err instanceof PipeClosed
     throw err
   } finally {
     try {
-      if (closed && engine.cancel()) await drain(serveRequests(engine, host, signal))
+      if (closed && engine.cancel()) {
+        if (reading) engine.respond({ end: true }, [])
+        await drain(serveRequests(engine, host, signal))
+      }
       io.exitCode = engine.status()
     } finally {
       io.stderr = await host.errors.output(told)

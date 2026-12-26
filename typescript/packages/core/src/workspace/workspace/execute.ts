@@ -758,10 +758,13 @@ function recurse(
       outside,
       errors,
     )
+    const piped = opts.sink?.pipeFor(Channel.STDOUT) ?? null
     const waits = new JobWaits(
       capture.jobs,
       session.jobOutput ?? session.tty.jobs,
       session.jobWaits,
+      undefined,
+      piped === null ? null : () => piped.readerGone(),
     )
     if (substitution) {
       session.terminalOutput = false
