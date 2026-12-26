@@ -38,7 +38,7 @@ from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.glob import AnyTailMatcher, any_tail_matcher
 from mirage.rs.scan import refused, scan
-from mirage.shell.bytes import encode_text, utf8_locale
+from mirage.shell.bytes import decode_text, encode_text, utf8_locale
 from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
@@ -649,7 +649,7 @@ async def _gitignore(
         raw_path=f"{directory.raw_path.rstrip('/')}/.gitignore",
     )
     try:
-        text = (await materialize(opts.read(path))).decode(errors="replace")
+        text = decode_text(await materialize(opts.read(path)))
     except WALK_ERRORS as exc:
         logger.debug("tree: cannot read %s: %s", path.virtual, exc)
         _note_failure(opts.stopped, path, exc)

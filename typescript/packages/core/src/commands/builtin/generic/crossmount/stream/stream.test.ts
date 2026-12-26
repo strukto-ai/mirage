@@ -131,6 +131,27 @@ it('drains an owned failed fetch before merging stderr and skips its stdout', as
   expect(io.exitCode).toBe(1)
 })
 
+it('reports a failed fetch by the bytes of its name', async () => {
+  const run: RunSingle = (_cmd, paths) =>
+    Promise.resolve(
+      paths[0]?.virtual === '/b/no\udcff'
+        ? [
+            null,
+            new IOResult({
+              exitCode: 1,
+              stderr: Buffer.from('cat: /b/no\xff: No such file or directory\n', 'latin1'),
+            }),
+          ]
+        : [ENC.encode('kept\n'), new IOResult()],
+    )
+  const paths = ['/a/x', '/b/no\udcff'].map((path) => PathSpec.fromStrPath(path))
+  const [out, io] = await runStream(Cmd.SED, paths, [], {}, run)
+  expect(DEC.decode(await materialize(out))).toBe('kept\n')
+  expect(Buffer.from(await materialize(io.stderr)).toString('latin1')).toBe(
+    "sed: can't read /b/no\xff: No such file or directory\n",
+  )
+})
+
 it('merges late fetch diagnostics in operand order', async () => {
   const run: RunSingle = (_cmd, paths) => {
     const path = paths[0]?.virtual ?? ''

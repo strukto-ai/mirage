@@ -174,6 +174,41 @@
         "stdout": " 72 67 3a 20 6e 6f ef bf bd 3a 20 49 4f 20 65 72\n 72 6f 72 20 66 6f 72 20 6f 70 65 72 61 74 69 6f\n 6e 20 6f 6e 20 6e 6f ef bf bd 3a 20 4e 6f 20 73\n 75 63 68 20 66 69 6c 65 20 6f 72 20 64 69 72 65\n 63 74 6f 72 79 20 28 6f 73 20 65 72 72 6f 72 20\n 32 29 0a 72 67 3a 20 6e 6f ef bf bd 3a 20 4e 6f\n 20 73 75 63 68 20 66 69 6c 65 20 6f 72 20 64 69\n 72 65 63 74 6f 72 79 20 28 6f 73 20 65 72 72 6f\n 72 20 32 29 0a 72 67 3a 20 6e 6f ef bf bd 3a 20\n 4e 6f 20 73 75 63 68 20 66 69 6c 65 20 6f 72 20\n 64 69 72 65 63 74 6f 72 79 20 28 6f 73 20 65 72\n 72 6f 72 20 32 29 0a 72 67 3a 20 ef bf bd 74 ef\n bf bd 3a 20 4e 6f 20 73 75 63 68 20 66 69 6c 65\n 20 6f 72 20 64 69 72 65 63 74 6f 72 79 20 28 6f\n 73 20 65 72 72 6f 72 20 32 29 0a 72 67 3a 20 c3\n a9 ef bf bd 3a 20 4e 6f 20 73 75 63 68 20 66 69\n 6c 65 20 6f 72 20 64 69 72 65 63 74 6f 72 79 20\n 28 6f 73 20 65 72 72 6f 72 20 32 29 0a\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "a_missing_file_on_another_mount_is_named_by_its_bytes",
+      "seq": 28160084,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "echo b > /data2/nmx; for c in sort 'cat -n' nl 'sed -n p' 'head -n 1' 'wc -l' 'grep b' 'cut -c1'; do $c $'/data/no\\xff' /data2/nmx; done > /dev/null 2> /data2/nme; cat -v /data2/nme; rm /data2/nmx /data2/nme",
+      "expect": {
+        "exit": 0,
+        "stdout": "sort: cannot read: /data/noM-^?: No such file or directory\ncat: /data/noM-^?: No such file or directory\nnl: /data/noM-^?: No such file or directory\nsed: can't read /data/noM-^?: No such file or directory\nhead: cannot open '/data/noM-^?' for reading: No such file or directory\nwc: /data/noM-^?: No such file or directory\ngrep: /data/noM-^?: No such file or directory\ncut: /data/noM-^?: No such file or directory\n",
+        "stderr": ""
+      }
     }
   ]
 }

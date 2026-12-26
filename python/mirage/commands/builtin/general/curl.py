@@ -43,7 +43,7 @@ from mirage.io.stream import (
     close_quietly,
 )
 from mirage.io.types import ByteSource, IOResult, materialize
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
@@ -231,13 +231,13 @@ async def _read_cookies(name: str, ctx: Context) -> str:
         return ""
     try:
         if name == "-":
-            return (await materialize(ctx.stdin)).decode(errors="replace")
+            return decode_text(await materialize(ctx.stdin))
         if ctx.vfs is None:
             return ""
         content, _ = await ctx.vfs.dispatch(
             "read", resolve_target(name, ctx.cwd)
         )
-        return (await materialize(content)).decode(errors="replace")
+        return decode_text(await materialize(content))
     except WALK_ERRORS as exc:
         logger.debug("curl: cookie file %s not read: %s", name, exc)
         return ""
@@ -354,7 +354,7 @@ def basic_auth(user: str, stdin: bytes) -> tuple[str, bytes]:
     prompt = b""
     if ":" not in user:
         prompt = encode_text(f"Enter host password for user '{user}':\n")
-        user = f"{user}:{stdin[:-1].decode(errors='replace')}"
+        user = f"{user}:{decode_text(stdin[:-1])}"
     token = base64.b64encode(encode_text(user)).decode()
     return f"Basic {token}", prompt
 
@@ -593,7 +593,7 @@ async def curl(
     # longer retain the spelling, so each option names its usual one.
     if template.startswith("@"):
         raw = await _read_at("-w", template[1:], ctx, fl.as_bool("silent"))
-        template = raw.decode(errors="replace")
+        template = decode_text(raw)
     body, json = await request_body(fl, ctx)
     # A custom header of a name curl would add itself takes its place,
     # so curl's own goes only where the line names none, and an empty -A

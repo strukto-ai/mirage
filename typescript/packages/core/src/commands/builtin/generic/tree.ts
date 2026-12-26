@@ -77,7 +77,6 @@ const SI_TENTHS_BELOW = 9.948
 // The lines a drawing holds before it writes them, whatever comes next.
 const HELD_LINES = 1024
 const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 
 // tree's ASCII (C-locale) drawing set, matching `tree` in the battery's
 // docker oracle; the vertical/indent continuations are 4 columns wide.
@@ -614,7 +613,7 @@ async function gitignore(
   })
   let text: string
   try {
-    text = DEC.decode(await materialize(read(path)))
+    text = decodeText(await materialize(read(path)))
   } catch (err) {
     if (!isWalkError(err)) throw err
     logger.debug?.(`tree: cannot read ${virtual}: ${String(err)}`)

@@ -579,6 +579,8 @@ async def jq_generic(
         return yield_bytes(plan), IOResult()
     options = plan.config
     program_file = plan.program
+    # jq keeps a path as a string of its own, so it looks for a module where
+    # the text of the path names, U+FFFD for a byte that is not UTF-8.
     cwd = lossy_text(ctx.cwd.virtual)
     home = (env or {}).get("HOME")
     if isinstance(program_file, PathSpec):

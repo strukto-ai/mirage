@@ -14,7 +14,7 @@
 
 import { rstripNewlines } from '../../utils/text.ts'
 import { concat } from '../../utils/bytes.ts'
-import { encodeText } from '../../shell/bytes.ts'
+import { decodeText, encodeText } from '../../shell/bytes.ts'
 
 export function concatAggregate(results: [path: string, data: Uint8Array][]): Uint8Array {
   const chunks = results.map(([, data]) => data)
@@ -38,11 +38,10 @@ export function headerAggregate(results: [path: string, data: Uint8Array][]): Ui
 }
 
 export function prefixAggregate(results: [path: string, data: Uint8Array][]): Uint8Array {
-  const dec = new TextDecoder()
   const lines: string[] = []
   for (const [path, data] of results) {
     if (data.byteLength === 0) continue
-    const text = rstripNewlines(dec.decode(data))
+    const text = rstripNewlines(decodeText(data))
     for (const line of text.split('\n')) {
       lines.push(results.length > 1 ? `${path}:${line}` : line)
     }

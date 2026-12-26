@@ -12,10 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// The index file as bytes. isomorphic-git reads and writes the same file, but
-// makes a byte of a path that is not UTF-8 U+FFFD, so an entry would name
-// another file.
-
 import { byteView, decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { Digest } from '../../../../utils/hash.ts'
 import { fromHex, toHex } from '../../../../utils/hex.ts'
@@ -54,9 +50,10 @@ export interface IndexRow {
 }
 
 /**
- * The rows of an index file, a byte of a path that is not UTF-8 kept as its
- * surrogate escape; none where there is no file. A broken file is refused in
- * git's words, pinned against git 2.50.1.
+ * The rows of an index file, none where there is no file. A byte of a path
+ * that is not UTF-8 is kept as its surrogate escape, where isomorphic-git makes
+ * it U+FFFD, which names another file. A broken file is refused in git's words,
+ * pinned against git 2.50.1.
  */
 export function parseIndex(data: Uint8Array | null): IndexRow[] {
   if (data === null) return []

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 
 
 async def concat_aggregate(results: list[tuple[str, bytes]]) -> bytes:
@@ -36,7 +36,7 @@ async def prefix_aggregate(results: list[tuple[str, bytes]]) -> bytes:
     for path, data in results:
         if not data:
             continue
-        for line in data.decode(errors="replace").rstrip("\n").split("\n"):
+        for line in decode_text(data).rstrip("\n").split("\n"):
             if len(results) > 1:
                 lines.append(f"{path}:{line}")
             else:

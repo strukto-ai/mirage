@@ -39,10 +39,9 @@ import { encodeBase64 } from '../../../utils/base64.ts'
 import { renderWriteOut } from './curl_write_out.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { getLogger } from '../../../utils/log.ts'
-import { encodeText } from '../../../shell/bytes.ts'
+import { decodeText, encodeText } from '../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 
 const logger = getLogger('mirage.commands.builtin.general.curl')
 
@@ -209,10 +208,10 @@ async function readAt(
 async function readCookies(name: string, ctx: Context): Promise<string> {
   if (name === '') return ''
   try {
-    if (name === '-') return DEC.decode(await materialize(ctx.stdin))
+    if (name === '-') return decodeText(await materialize(ctx.stdin))
     if (ctx.vfs === undefined) return ''
     const [content] = await ctx.vfs.dispatch('read', resolveTarget(name, ctx.cwd.virtual), [])
-    return DEC.decode(await materialize(content as ByteSource))
+    return decodeText(await materialize(content as ByteSource))
   } catch (err) {
     if (!isWalkError(err)) throw err
     logger.debug?.(`curl: cookie file ${name} not read: ${String(err)}`)
@@ -302,7 +301,7 @@ export function basicAuth(user: string, stdin: Uint8Array): [string, Uint8Array]
   let pair = user
   if (!user.includes(':')) {
     prompt = encodeText(`Enter host password for user '${user}':\n`)
-    pair = `${user}:${new TextDecoder().decode(stdin.slice(0, -1))}`
+    pair = `${user}:${decodeText(stdin.slice(0, -1))}`
   }
   return [`Basic ${encodeBase64(encodeText(pair))}`, prompt]
 }
@@ -479,7 +478,7 @@ async function curl(
   // spelling, so each option names its usual one.
   if (template.startsWith('@')) {
     const raw = await readAt('-w', template.slice(1), ctx, fl.asBool('silent'))
-    template = new TextDecoder().decode(raw)
+    template = decodeText(raw)
   }
   const [body, json] = await requestBody(fl, ctx)
   // A custom header of a name curl would add itself takes its place, so

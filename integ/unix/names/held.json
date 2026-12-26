@@ -38,6 +38,33 @@
         "stdout": " 74 6f ff 0a 2e 2f 67 ff 0a 67 ff 0a 67 ff 0a 32\n 20 67 ff 0a ff 0a\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "a_file_of_names_is_read_by_its_bytes",
+      "seq": 28160082,
+      "targets": [
+        "ram"
+      ],
+      "command": "mkdir -p /data/nx/x /data/nx/y && cd /data/nx && echo 1 | tee x/k > $'x/n\\xff' && echo 2 | tee y/k > $'y/n\\xff' && printf 'n\\xff\\n' > pats && { diff -rq -X pats x y; diff -rq x y; printf '*\\xff\\n' > x/.gitignore; tree --charset=ascii --gitignore --noreport x; echo $'a \\xff' > g; echo $'a \\xfe' > /data2/g; grep -a a g /data2/g; } | cat -v; rm -r /data/nx /data2/g",
+      "expect": {
+        "exit": 0,
+        "stdout": "Files x/k and y/k differ\nFiles x/k and y/k differ\nFiles x/nM-^? and y/nM-^? differ\nx\n`-- k\ng:a M-^?\n/data2/g:a M-~\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "jq_looks_for_a_module_where_the_text_of_its_path_names",
+      "seq": 28160083,
+      "targets": [
+        "ram"
+      ],
+      "note": "jq keeps a path as a string of its own, U+FFFD for a byte that is not UTF-8. Pinned against jq 1.7.1 for -L and against jq 1.8.2's jq_realpath for the working directory, since a Mac holds no such folder.",
+      "command": "mkdir -p $'/data/jq\\xff' $'/data/jq\\xef\\xbf\\xbd' && echo 'def f: \"bytes\";' > $'/data/jq\\xff/m.jq' && echo 'def f: \"text\";' > $'/data/jq\\xef\\xbf\\xbd/m.jq' && jq -nc -L $'/data/jq\\xff' 'include \"m\"; f, get_search_list'; rm -r $'/data/jq\\xef\\xbf\\xbd'; cd $'/data/jq\\xff' && jq -n 'include \"m\"; f'; cd /; rm -r $'/data/jq\\xff'",
+      "expect": {
+        "exit": 0,
+        "stdout": "\"text\"\n[\"/data/jq�\"]\n",
+        "stderr": "jq: error: module not found: m\n\njq: 1 compile error\n"
+      }
     }
   ]
 }

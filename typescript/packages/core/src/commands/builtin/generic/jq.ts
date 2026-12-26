@@ -490,6 +490,8 @@ export async function jqGeneric(
     }
     expression = DEC.decode(data)
   }
+  // jq keeps a path as a string of its own, so it looks for a module where the
+  // text of the path names, U+FFFD for a byte that is not UTF-8.
   const cwd = lossyText(ctx.cwd.virtual)
   const home = ctx.env?.HOME ?? null
   const origin = programFile === null ? cwd : lossyText(parent(programFile.virtual))

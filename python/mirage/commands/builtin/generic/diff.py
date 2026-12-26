@@ -65,6 +65,7 @@ from mirage.rs.stream import open_stream
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import (
     byte_view,
+    decode_text,
     encode_text,
     from_byte_view,
     utf8_locale,
@@ -929,7 +930,7 @@ async def _excluded_patterns(
 ) -> tuple[tuple[str, bool], ...]:
     patterns = list(flags.exclude)
     for path, nocase in flags.exclude_from:
-        text = (await materialize(stream(path))).decode(errors="replace")
+        text = decode_text(await materialize(stream(path)))
         patterns.extend((line, nocase) for line in text.split("\n") if line)
     return tuple(patterns)
 
@@ -1505,7 +1506,7 @@ async def _read_in_order(
         if stream is None:
             continue
         try:
-            text = (await materialize(stream(source))).decode(errors="replace")
+            text = decode_text(await materialize(stream(source)))
         except FS_ERRORS as exc:
             return patterns, (format_fs_error("diff", exc, [source]), 2)
         except (ApiError, RuntimeError) as exc:

@@ -159,6 +159,26 @@ async def test_owned_failed_fetch_is_drained_before_merging_stderr():
 
 
 @pytest.mark.asyncio
+async def test_a_failed_fetch_is_reported_by_the_bytes_of_its_name():
+    async def run_single(cmd, paths, texts, flags, **kwargs):
+        if paths and paths[0].virtual == "/b/no\udcff":
+            return None, IOResult(
+                stderr=b"cat: /b/no\xff: No such file or directory\n",
+                exit_code=1,
+            )
+        return b"kept\n", IOResult()
+
+    out, io = await run_stream(
+        "sed", [_scope("/a/x"), _scope("/b/no\udcff")], [], {}, run_single
+    )
+    assert await materialize(out) == b"kept\n"
+    assert (
+        await io.materialize_stderr()
+        == b"sed: can't read /b/no\xff: No such file or directory\n"
+    )
+
+
+@pytest.mark.asyncio
 async def test_late_fetch_diagnostics_merge_in_operand_order():
     async def run_single(cmd, paths, texts, flags, **kwargs):
         path = paths[0].virtual

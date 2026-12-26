@@ -18,7 +18,7 @@ import { OutputStream, closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { comparePair } from '../../../rs/diff.ts'
 import type { DiffOptions, PairResult } from '../../../rs/diff_types.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
-import { byteView, encodeText, fromByteView, utf8Locale } from '../../../shell/bytes.ts'
+import { byteView, decodeText, encodeText, fromByteView, utf8Locale } from '../../../shell/bytes.ts'
 import { refused } from '../../../rs/scan.ts'
 import { openStreamSync } from '../../../rs/stream.ts'
 import type { Argument } from '../../spec/types.ts'
@@ -267,7 +267,7 @@ async function readInOrder(
     if (stream === null) continue
     let text: string
     try {
-      text = DEC.decode(await materialize(stream(source)))
+      text = decodeText(await materialize(stream(source)))
     } catch (err) {
       if (isFsError(err)) return [patterns, [formatFsError('diff', err, [source]), 2]]
       if (!(err instanceof ApiError)) throw err
@@ -1072,7 +1072,7 @@ async function excludedPatterns(
 ): Promise<(readonly [string, boolean])[]> {
   const patterns = [...flags.exclude]
   for (const [path, nocase] of flags.excludeFrom) {
-    const text = DEC.decode(await materialize(stream(path)))
+    const text = decodeText(await materialize(stream(path)))
     for (const line of text.split('\n')) if (line !== '') patterns.push([line, nocase])
   }
   return patterns
