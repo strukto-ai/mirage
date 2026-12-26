@@ -214,6 +214,24 @@ def validate_connection(
     return provider
 
 
+def validate_token(
+    token: JsonValue, scheme: JsonValue, *, allow_pointers: bool = False
+) -> None:
+    """Basic encodes the password before it reaches the header.
+
+    Args:
+        token (JsonValue): the credential or secret reference.
+        scheme (JsonValue): the HTTP auth type, if specified.
+        allow_pointers (bool): accept a reference before resolution.
+    """
+    if allow_pointers and is_config_pointer(token):
+        return
+    if not isinstance(token, str) or (
+        scheme != "basic" and not HEADER_VALUE.fullmatch(token)
+    ):
+        raise InvalidConnection("invalid connection token")
+
+
 def validate_credential(
     provider: ConnectionProvider,
     fields: Mapping[str, JsonValue],
@@ -229,11 +247,10 @@ def validate_credential(
     """
     if provider.credential not in fields:
         raise InvalidConnection("invalid connection fields")
-    token = fields[provider.credential]
-    if not (
-        (isinstance(token, str) and HEADER_VALUE.fullmatch(token))
-        or (allow_pointers and is_config_pointer(token))
-    ):
-        raise InvalidConnection("invalid connection token")
+    validate_token(
+        fields[provider.credential],
+        fields.get("auth.type"),
+        allow_pointers=allow_pointers,
+    )
     if fields.keys() - {provider.credential} - _auth_fields(provider, fields):
         raise InvalidConnection("invalid connection fields")

@@ -25,6 +25,7 @@ from mirage.auth.validation import (
     validate_auth_header,
     validate_connection,
     validate_credential,
+    validate_token,
 )
 from mirage.secrets.sources import is_config_pointer
 
@@ -75,9 +76,8 @@ def validate_resolved_auth(name: str, config: Mapping[str, Any]) -> None:
     settings = config.get("auth") if provider.auth_types else config
     key = provider.credential
     if isinstance(settings, Mapping) and key in settings:
-        validate_credential(
-            provider, {key: settings[key]}, allow_pointers=False
-        )
+        scheme = settings.get("type") if provider.auth_types else None
+        validate_token(settings[key], scheme)
 
 
 def _authenticated(

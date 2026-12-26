@@ -176,6 +176,13 @@ export function validateConnection(
   return provider
 }
 
+/** Basic encodes the password before it reaches the header. */
+export function validateToken(token: unknown, scheme: unknown, allowPointers = false): void {
+  if (allowPointers && isConfigPointer(token)) return
+  if (typeof token !== 'string' || (scheme !== 'basic' && !HEADER_VALUE.test(token)))
+    throw new InvalidConnection('invalid connection token')
+}
+
 /** Validate a token and its authentication settings independently of URLs. */
 export function validateCredential(
   provider: ConnectionProvider,
@@ -184,15 +191,7 @@ export function validateCredential(
 ): void {
   if (!Object.hasOwn(fields, provider.credential))
     throw new InvalidConnection('invalid connection fields')
-  const token = fields[provider.credential]
-  if (
-    !(
-      (typeof token === 'string' && HEADER_VALUE.test(token)) ||
-      (allowPointers && isConfigPointer(token))
-    )
-  ) {
-    throw new InvalidConnection('invalid connection token')
-  }
+  validateToken(fields[provider.credential], fields['auth.type'], allowPointers)
   const allowed = authFields(provider, fields)
   if (Object.keys(fields).some((key) => key !== provider.credential && !allowed.has(key)))
     throw new InvalidConnection('invalid connection fields')

@@ -34,11 +34,11 @@ import {
 
 // A stateless streamable-HTTP MCP server for the `mcp` CLI cases. Every
 // request is its own session, so both hosts share one instance. It takes
-// the token as a bearer, as `X-Api-Key`, or as basic auth for the user
-// `integ`. The public endpoint refuses credentials from another install.
+// a bearer token, an `X-Api-Key` or a UTF-8 Basic password. The public
+// endpoint refuses credentials from another install.
 
 const TOKEN = 'integ-token'
-const BASIC = `Basic ${Buffer.from(`integ:${TOKEN}`).toString('base64')}`
+const BASIC = `Basic ${Buffer.from('integ:päss').toString('base64')}`
 const PAGE = 2
 
 const TOOLS: Tool[] = [

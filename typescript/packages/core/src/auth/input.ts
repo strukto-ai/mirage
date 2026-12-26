@@ -18,7 +18,12 @@ import type { JsonValue } from '../types.ts'
 import { isPlainObject } from '../utils/records.ts'
 import { CONNECTION_PROVIDERS } from './constants.ts'
 import { InvalidConnection } from './errors.ts'
-import { validateConnection, validateCredential, validateAuthHeader } from './validation.ts'
+import {
+  validateAuthHeader,
+  validateConnection,
+  validateCredential,
+  validateToken,
+} from './validation.ts'
 
 const CLI_PROVIDERS = new Map<string, string>()
 for (const [kind, provider] of CONNECTION_PROVIDERS) {
@@ -57,7 +62,7 @@ export function validateResolvedAuth(name: string, config: Record<string, unknow
   const settings = provider.authTypes ? config.auth : config
   const key = provider.credential
   if (isPlainObject(settings) && Object.hasOwn(settings, key))
-    validateCredential(provider, { [key]: settings[key] as JsonValue }, false)
+    validateToken(settings[key], provider.authTypes ? settings.type : undefined)
 }
 
 function authenticated(

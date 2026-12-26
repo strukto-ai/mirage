@@ -21,7 +21,7 @@ from mirage.auth.input import tool_input, vfs_input
 from mirage.config import WorkspaceConfig, resolve_secrets
 from mirage.core.github.config import GitHubConfig
 from mirage.core.mcp.config import MCPConfig, MCPMountConfig
-from mirage.tools.sources import CLITool, MCPTool
+from mirage.tools.sources import CLITool, GraphQLTool, MCPTool
 
 TOKEN = "private-test-credential"
 REPO = {"owner": "org", "repo": "private"}
@@ -148,7 +148,10 @@ def test_http_schemes_use_one_transport_config(kind):
         {"type": "header", "name": "X-Key"},
         {"type": "basic", "username": "user"},
     ]:
-        auth = {**fields, "token": TOKEN}
+        auth = {
+            **fields,
+            "token": "päss" if fields["type"] == "basic" else TOKEN,
+        }
         tool = tool_input({"source": source, "auth": auth})
         assert tool["config"] == {"auth": auth}
     oauth = {
@@ -163,6 +166,37 @@ def test_http_schemes_use_one_transport_config(kind):
         "url": URL,
         "oauth": oauth,
     }
+
+
+@pytest.mark.asyncio
+async def test_basic_password_is_encoded_after_secret_resolution(monkeypatch):
+    monkeypatch.setenv("AUTH_TEST_PASSWORD", "päss")
+    ref = {"from": "env", "key": "AUTH_TEST_PASSWORD"}
+    basic: Auth = {"type": "basic", "username": "user", "token": ref}
+    literal: Auth = {"type": "basic", "username": "user", "token": "päss"}
+    mount = {"vfs": "mcp", "config": {"url": URL, "auth": basic}}
+    cfg = WorkspaceConfig.model_validate({"mounts": {"/wiki": mount}})
+    resolved = await resolve_secrets(cfg)
+    for mcp in (
+        MCPVFS(url=URL, auth=literal),
+        build_vfs("mcp", resolved.mounts["/wiki"].config),
+    ):
+        assert (
+            mcp.client.headers()["Authorization"] == "Basic dXNlcjpww6Rzcw=="
+        )
+        assert "päss" not in json.dumps(mcp.get_state(), ensure_ascii=False)
+    with pytest.raises(ValueError, match="invalid connection token"):
+        MCPVFS(url=URL, auth=basic)
+    with Workspace({}) as ws:
+        tool = GraphQLTool(
+            "query List { items }", auth=basic, config={"base_url": URL}
+        )
+        await ws.add_tools({"api": tool})
+        assert ws.clis()["api"].config.auth.token.get_secret_value() == "päss"
+        with pytest.raises(ValueError, match="invalid connection token"):
+            await ws.add_tools(
+                {"wiki": MCPTool(URL, auth={"type": "bearer", "token": ref})}
+            )
 
 
 @pytest.mark.asyncio

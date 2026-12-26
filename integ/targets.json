@@ -2668,7 +2668,7 @@
             "auth": {
               "type": "basic",
               "username": "integ",
-              "token": "integ-token"
+              "token": "päss"
             }
           }
         },

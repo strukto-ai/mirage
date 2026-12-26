@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { expect, it } from 'vitest'
+import { assert, expect, it } from 'vitest'
 import * as z from 'zod'
 import '../clis/gh.ts'
 import { MCPConfig } from '../core/mcp/config.ts'
 import { registerSecrets } from '../secrets/registry.ts'
-import { CLITool, MCPTool } from '../tools/sources.ts'
+import { CLITool, GraphQLTool, MCPTool } from '../tools/sources.ts'
 import { VFS } from '../vfs/base.ts'
 import { MCPVFS } from '../vfs/direct/mcp.ts'
 import { GitHubVFS } from '../vfs/github/github.ts'
@@ -149,7 +149,7 @@ it.each(['mcp', 'openapi', 'graphql'])('uses the shared HTTP transport config fo
     { type: 'header', name: 'X-Key' },
     { type: 'basic', username: 'user' },
   ] as const) {
-    const http = { ...fields, token }
+    const http = { ...fields, token: fields.type === 'basic' ? 'päss' : token }
     expect(toolInput({ source, auth: http })).toHaveProperty('config', { auth: http })
   }
   const oauth = {
@@ -160,6 +160,38 @@ it.each(['mcp', 'openapi', 'graphql'])('uses the shared HTTP transport config fo
   const grant = { type: 'oauth2', ...oauth } as const
   expect(toolInput({ source, auth: grant })).toHaveProperty('config', { oauth })
   expect(vfsInput('mcp', { url, auth: grant })).toEqual({ url, oauth })
+})
+
+it('encodes a Basic password after secret resolution', async () => {
+  registerSecrets('auth-input-password', z.strictObject({}), () =>
+    Promise.resolve({ fields: { KEY: 'päss' } }),
+  )
+  const ref = { from: 'auth-input-password', key: 'KEY' }
+  const basic = { type: 'basic', username: 'user', token: ref } satisfies Auth
+  const literal = { ...basic, token: 'päss' }
+  for (const mcp of [
+    new MCPVFS({ url, auth: literal }),
+    await buildVfsFrom(DIRECT_REGISTRY, {}, 'mcp', { url, auth: basic }),
+  ]) {
+    assert(mcp instanceof MCPVFS)
+    expect(mcp.client.headers().Authorization).toBe('Basic dXNlcjpww6Rzcw==')
+    expect(JSON.stringify(await mcp.getState())).not.toContain('päss')
+  }
+  expect(() => new MCPVFS({ url, auth: basic })).toThrow('invalid connection token')
+  const ws = new Workspace({})
+  try {
+    await ws.addTools({
+      api: new GraphQLTool('query List { items }', { auth: basic, config: { base_url: url } }),
+    })
+    expect(ws.clis().get('api')?.config).toHaveProperty('auth.token', 'päss')
+    await expect(
+      ws.addTools({
+        wiki: new MCPTool(url, { auth: { type: 'bearer', token: ref } }),
+      }),
+    ).rejects.toThrow('invalid connection token')
+  } finally {
+    await ws.close()
+  }
 })
 
 it('refuses blank secret references for mounts and tools', async () => {
