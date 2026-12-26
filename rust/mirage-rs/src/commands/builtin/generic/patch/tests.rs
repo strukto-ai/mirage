@@ -421,6 +421,21 @@ fn a_long_miss_rejects_or_finds_the_reverse_across_pauses() {
 }
 
 #[test]
+fn repeated_exact_context_reaches_a_turn_even_with_a_frozen_clock() {
+    let line = format!("{}\n", "x".repeat(249));
+    let original = line.repeat(8192);
+    let context = format!(" {line}").repeat(48);
+    let diff = format!("--- f\n+++ f\n@@ -1,97 +1,97 @@\n{context}-missing\n+new\n{context}");
+    let mut host = Host::with(&[("f", &original)], &diff);
+    host.chunk = Some(original.len());
+    let (status, _, err) = patch(&mut host, r#"{"force":true}"#);
+    assert_eq!(status, 1);
+    assert!(err.is_empty());
+    assert!(host.drains >= 4 * 4096, "{} drains", host.drains);
+    assert_eq!(file(&host, "f"), Some(original));
+}
+
+#[test]
 fn a_long_exact_comparison_resumes_within_one_candidate() {
     let prefix = "x".repeat(512 * 1024);
     let diff = format!("--- f\n+++ f\n@@ -1 +1 @@\n-{prefix}X\n+new\n");
@@ -431,7 +446,7 @@ fn a_long_exact_comparison_resumes_within_one_candidate() {
         let (status, _, err) = patch(&mut host, r#"{"force":true}"#);
         assert_eq!(status, want_status);
         assert!(err.is_empty());
-        assert!((32..64).contains(&host.drains), "{} drains", host.drains);
+        assert!((128..160).contains(&host.drains), "{} drains", host.drains);
         let want = if want_status == 0 { "new\n" } else { &original };
         assert_eq!(file(&host, "f").as_deref(), Some(want));
     }

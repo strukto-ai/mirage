@@ -20,18 +20,19 @@ pub(super) struct Placing {
     pub(super) verbose: bool,
 }
 
-// Per poll: at most 256 short probes, WORK exact bytes or 409 loose
-// bytes. Loose scans must also reach a host turn on a frozen clock,
-// where a turn may take 4096 drains of four polls each.
-const PROBE_WORK: usize = 64;
-const LOOSE_BYTE_WORK: usize = 40;
+// A frozen clock can take 4096 drains of four polls each to yield.
+// Limit each poll to 4 KiB of exact comparisons (64 MiB per turn),
+// 256 short probes or 409 loose bytes.
+const MATCH_WORK: usize = WORK / 4;
+const PROBE_WORK: usize = 16;
+const LOOSE_BYTE_WORK: usize = 10;
 
 /// Work left in this poll, shared by every search in the command.
 pub(super) struct MatchBudget(usize);
 
 impl Default for MatchBudget {
     fn default() -> Self {
-        Self(WORK)
+        Self(MATCH_WORK)
     }
 }
 
@@ -39,7 +40,7 @@ impl MatchBudget {
     fn needs_pause(&mut self, work: usize) -> bool {
         let pause = work > self.0;
         if pause {
-            self.0 = WORK;
+            self.0 = MATCH_WORK;
         }
         self.0 -= work;
         pause
@@ -53,7 +54,7 @@ impl MatchBudget {
 
     async fn refill(&mut self) {
         pause().await;
-        self.0 = WORK;
+        self.0 = MATCH_WORK;
     }
 }
 
@@ -246,7 +247,7 @@ async fn sits(
         } else {
             PROBE_WORK
         };
-        if cost <= WORK {
+        if cost <= MATCH_WORK {
             if cost > remaining {
                 work.refill().await;
                 continue;
@@ -261,7 +262,7 @@ async fn sits(
                 return false;
             }
         } else {
-            for (a, b) in line.chunks(WORK).zip(old.chunks(WORK)) {
+            for (a, b) in line.chunks(MATCH_WORK).zip(old.chunks(MATCH_WORK)) {
                 work.charge(a.len()).await;
                 if a != b {
                     return false;
