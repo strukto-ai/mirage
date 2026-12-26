@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { CLI, CLIHandler, type CLIVerbFn } from '../../commands/cli/types.ts'
@@ -19,6 +19,7 @@ import type { Context } from '../../commands/config.ts'
 import { Argument, CommandSpec, type FlagValue } from '../../commands/spec/types.ts'
 import { networkBound, type NetworkRule } from '../../io/network.ts'
 import { IOResult } from '../../io/types.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import type { AskHandler } from '../../policy/decisions.ts'
 import type { Action, CommandContext, Policy } from '../../policy/index.ts'
 import { SessionProfile } from '../../policy/profile.ts'
@@ -34,11 +35,13 @@ import { registerSecrets } from '../../secrets/registry.ts'
 import type { ResolvedSecret } from '../../secrets/types.ts'
 import { parse } from '../../shell/parse/parse.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
-import { VarAttr } from '../../shell/variable.ts'
+import { makeVar, VarAttr } from '../../shell/variable.ts'
 import { Limit, MountMode, type PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { toStateDict } from '../snapshot/state.ts'
-import { guestBound } from './fill.ts'
+import { unrefusedNodes } from '../node/explain.ts'
+import { SessionState } from '../session/session.ts'
+import { fillNames, guestBound, lineNodes } from './fill.ts'
 import { Workspace } from './workspace.ts'
 
 const FakeConfig = z.strictObject({})
@@ -1941,18 +1944,20 @@ describe('fillEnv through execute', () => {
 })
 
 describe('guestBound', () => {
-  it('a non-workspace binding on a line word counts; the workspace does not', () => {
+  it('a non-workspace binding on a line word counts; the workspace does not', async () => {
     const node = parse('python3 -c "print()"') as unknown as TSNodeLike
     const guest = { name: 'monty' } as unknown as Runtime
     const decided = (bindings: Record<string, Runtime | null>): RouteDecision<Runtime> => ({
       bindings,
       fallback: null,
     })
-    expect(guestBound([node], decided({ python3: guest }))).toBe(true)
-    expect(guestBound([node], decided({ python3: new WorkspaceRuntime() }))).toBe(false)
-    expect(guestBound([node], decided({ other: guest }))).toBe(false)
-    expect(guestBound([node], decided({ '@line': guest }))).toBe(true)
-    expect(guestBound([node], decided({ python3: null }))).toBe(false)
+    expect(await guestBound([node], decided({ python3: guest }), new YieldBudget())).toBe(true)
+    expect(
+      await guestBound([node], decided({ python3: new WorkspaceRuntime() }), new YieldBudget()),
+    ).toBe(false)
+    expect(await guestBound([node], decided({ other: guest }), new YieldBudget())).toBe(false)
+    expect(await guestBound([node], decided({ '@line': guest }), new YieldBudget())).toBe(true)
+    expect(await guestBound([node], decided({ python3: null }), new YieldBudget())).toBe(false)
   })
 })
 
@@ -2263,4 +2268,292 @@ describe('a managed fetch under the invocation signal', () => {
       await ws.close()
     }
   })
+})
+
+/** A budget that counts the turns planning asks it for. */
+class CountingBudget extends YieldBudget {
+  asked = 0
+
+  override run(): Promise<void> | undefined {
+    this.asked += 1
+    return super.run()
+  }
+}
+
+/** A session with one unfetched managed name and stored functions. */
+function planningSession(bodies: Record<string, string>): SessionState {
+  const session = new SessionState({ sessionId: 's' })
+  session.vars.set('TOKEN', {
+    ...makeVar(),
+    managed: { source: 'fake', ref: 'r', key: 'TOKEN', eager: false },
+  })
+  for (const [name, body] of Object.entries(bodies)) {
+    session.functions[name] = `${name}() {\n${body}}`
+  }
+  return session
+}
+
+async function plan(
+  session: SessionState,
+  line: string,
+  budget = new YieldBudget(),
+  read = (nodes: TSNodeLike[]): TSNodeLike[] => nodes,
+): Promise<ReadonlySet<string>> {
+  const nodes = await lineNodes(parse(line), session, budget)
+  return fillNames(session, read(nodes), false, new Set(), budget)
+}
+
+const repeat = (count: number, line: (at: number) => string): string =>
+  Array.from({ length: count }, (_, at) => line(at)).join('')
+
+/** Assignments that lead `x{length}` back to `x0`. */
+const chain = (length: number): string =>
+  `x0=1\n${repeat(length, (at) => `x${String(at + 1)}=x${String(at)}\n`)}`
+
+const LONG_BODIES: Record<string, (size: number) => Record<string, string>> = {
+  assignments: (n) => ({ big: 'x=1\n'.repeat(n) }),
+  'assignments after a command': (n) => ({ big: `cat /dev/null\n${'x=1\n'.repeat(n)}` }),
+  'values and reads of one name': (n) => ({
+    big: repeat(n, (at) => `x=${String(at)}\n`) + ': $((x))\n'.repeat(n),
+  }),
+  'reads of a chain': (n) => ({ big: chain(n) + `: $((x${String(n)}))\n`.repeat(n) }),
+  'masked reads of a chain': (n) => ({
+    big: chain(n) + `{ y=1; : $((x${String(n)})); }\n`.repeat(n),
+  }),
+  'functions reading a chain': (n) => ({
+    big: chain(n) + repeat(n, (at) => `f${String(at)}\n`),
+    ...Object.fromEntries(
+      Array.from({ length: n }, (_, at) => [`f${String(at)}`, `: $((x${String(n)}))\n`]),
+    ),
+  }),
+}
+
+/**
+ * A stored statement seen through `fields`, which answers what a test
+ * changes of it and, as `parent`, of the nodes it stands in.
+ */
+function seen(
+  node: TSNodeLike,
+  fields: (node: TSNodeLike, field: string | symbol) => unknown,
+): TSNodeLike {
+  return new Proxy(node, {
+    get: (target, field) => {
+      if (field === 'parent') {
+        return target.parent == null ? null : seen(target.parent, fields)
+      }
+      const value = fields(target, field)
+      return typeof value === 'function' ? (value.bind(target) as unknown) : value
+    },
+  })
+}
+
+describe('planning a long stored body', () => {
+  it.each(Object.keys(LONG_BODIES))('grows with it, not its square: %s', async (shape) => {
+    const asked: number[] = []
+    for (const size of [100, 200]) {
+      const budget = new CountingBudget()
+      await plan(planningSession(LONG_BODIES[shape]?.(size) ?? {}), 'big', budget)
+      asked.push(budget.asked)
+    }
+    const [small = 0, large = 0] = asked
+    expect(small).toBeGreaterThan(100)
+    expect(large).toBeLessThanOrEqual(2.1 * small)
+  })
+
+  it.each(['', 'cat /dev/null\n'])("reads the body's statements once after %j", async (first) => {
+    let reads = 0
+    const counted = (node: TSNodeLike, field: string | symbol): unknown => {
+      if (field === 'children' && node.type === 'compound_statement') reads += 1
+      return Reflect.get(node, field)
+    }
+    const session = planningSession({ big: first + 'x=1\n'.repeat(20) })
+    await plan(session, 'big', new YieldBudget(), (nodes) =>
+      nodes.map((node, at) => (at === 0 ? node : seen(node, counted))),
+    )
+    expect(reads).toBe(1)
+  })
+
+  it.each([
+    ['none', []],
+    ['startIndex', ['TOKEN']],
+    ['endIndex', ['TOKEN']],
+    ['id', ['TOKEN']],
+  ])('fetches a name whose mask it cannot place, a node missing %s', async (missing, names) => {
+    const without = (node: TSNodeLike, field: string | symbol): unknown => {
+      if (field === missing) return undefined
+      if (field === 'children') return node.children.map((child) => seen(child, without))
+      return Reflect.get(node, field)
+    }
+    const session = planningSession({ f: 'TOKEN=1\n: $TOKEN\n' })
+    const planned = await plan(session, 'f', new YieldBudget(), (nodes) =>
+      nodes.map((node, at) => (at === 0 ? node : seen(node, without))),
+    )
+    expect([...planned]).toEqual(names)
+  })
+
+  it('fetches an arithmetic read through a nameref', async () => {
+    const session = planningSession({ f: 'TOKEN=1\n: $((x))\n' })
+    session.vars.set('ref', makeVar('TOKEN', new Set([VarAttr.Nameref])))
+    session.vars.set('x', makeVar('ref'))
+    expect(await plan(session, 'f')).toEqual(new Set(['TOKEN']))
+  })
+
+  // The clock stands still while planning computes, so the call bound is
+  // what gives the peer its turn.
+  it('lets a ready peer run', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
+    try {
+      const session = planningSession({ big: 'x=1\n'.repeat(2400) })
+      const budget = new YieldBudget()
+      const nodes = await lineNodes(parse('big'), session, budget)
+      const order: string[] = []
+      setImmediate(() => order.push('peer'))
+      await fillNames(session, nodes, false, new Set(), budget)
+      order.push('planned')
+      expect(order).toEqual(['peer', 'planned'])
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  // The turns planning asks for are its own: short of its bound it takes
+  // none, and the write after it still counts as the job's first work.
+  it('keeps a job that plans ahead of what its line runs next', async () => {
+    const { fetch } = countingSource({ TOKEN: 't0' })
+    registerSecrets('fake-job', FakeConfig, fetch)
+    const ws = makeWs({ TOKEN: { from: 'fake-job', ref: 'r' } })
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
+    try {
+      await ws.shell(`f() {\n${'x=1\n'.repeat(500)}}`)
+      await ws.shell("eval 'echo hi > /a; f' &")
+      expect(stdoutStr(await ws.shell('cat /a; wait'))).toBe('hi\n')
+    } finally {
+      clock.mockRestore()
+      await ws.close()
+    }
+  })
+
+  it('is placed once by the policy pass', async () => {
+    const ws = makeWs(undefined, ruled('deny', 'printenv', 'printenv is off'))
+    try {
+      const counts: number[] = []
+      for (const size of [5, 50]) {
+        let reads = 0
+        const counted = (node: TSNodeLike, field: string | symbol): unknown => {
+          if (field === 'text' && node.type === 'function_definition') reads += 1
+          return Reflect.get(node, field)
+        }
+        const session = planningSession({ f: 'echo $TOKEN\n'.repeat(size) })
+        const budget = new YieldBudget()
+        const nodes = (await lineNodes(parse('f'), session, budget)).map((node, at) =>
+          at === 0 ? node : seen(node, counted),
+        )
+        const served = await unrefusedNodes(
+          nodes,
+          session,
+          ws.registry,
+          ws.namespace,
+          { claimed: [], parent: null, origin: null },
+          (text) => parse(text),
+          budget,
+        )
+        expect(served).toHaveLength(size + 1)
+        counts.push(reads)
+      }
+      expect(counts[0]).toBeGreaterThan(0)
+      expect(counts[1]).toBe(counts[0])
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
+// What a statement reads before a mask, or past one that is not its own, is
+// the standing value; what it reads after its own mask is not.
+describe('a stored statement reads past the masks before it', () => {
+  it.each<[string[], string, string[]]>([
+    [['f() { y=~; HOME=/b; : $y; }'], 'f', ['home']],
+    [['f() { HOME=/b; y=~; : $y; }'], 'f', []],
+    [['f() { y=$((x)); TOKEN=1; : $y; }'], 'f', ['token']],
+    [['f() { TOKEN=1; y=$((x)); : $y; }'], 'f', []],
+    [['f() { { TOKEN=1; : $((x)); }; }'], 'f', []],
+    [['f() { { TOKEN=1; : $((x)); }; : $((x)); }'], 'f', ['token']],
+    [['f() { TOKEN=1; : $((x)); }'], 'f', []],
+    [['f() { TOKEN=1; : $((x)); }', 'g() { : $((x)); }'], 'f; g', ['token']],
+    [['a=x; b=x', 'f() { { TOKEN=1; : $((a)); }; : $((b)); }'], 'f', ['token']],
+  ])('%j then %s fetches %j', async (setup, line, fetched) => {
+    const { calls, fetch } = countingSource({ TOKEN: '5', HOME: '/h' })
+    registerSecrets('fake-stored', FakeConfig, fetch)
+    const ws = makeWs({
+      TOKEN: { from: 'fake-stored', ref: 'token', key: 'TOKEN' },
+      HOME: { from: 'fake-stored', ref: 'home', key: 'HOME' },
+    })
+    try {
+      for (const text of ['x=TOKEN', ...setup]) await ws.shell(text)
+      expect(calls).toEqual([])
+      expect((await ws.shell(line)).exitCode).toBe(0)
+      expect(calls).toEqual(fetched)
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
+// Planning checks the signal at every turn it asks for, so an abort at any of
+// them ends the line there, a line `eval` runs included: nothing is fetched,
+// nothing runs, and the caller finds its reason.
+it.each(['big', 'eval big'])('an abort at any turn of planning ends the line: %s', async (line) => {
+  const { calls, fetch } = countingSource({ TOKEN: 't0' })
+  const reason = new Error('the caller left')
+  let asked = 0
+  let asksBeforeFetch = 0
+  let abortAt = 0
+  let controller = new AbortController()
+  registerSecrets('fake-aborted', FakeConfig, (config, ref) => {
+    asksBeforeFetch = asked
+    return fetch(config, ref)
+  })
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const run = YieldBudget.prototype.run
+  const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (
+    this: YieldBudget,
+  ) {
+    asked += 1
+    if (asked === abortAt) controller.abort(reason)
+    return run.call(this)
+  })
+  const body = `big() {\necho effect > /made\n${'x=1\n'.repeat(4)}echo $TOKEN\n}`
+  const fresh = async (): Promise<Workspace> => {
+    const ws = makeWs({ TOKEN: { from: 'fake-aborted', ref: 'r' } })
+    await ws.shell(body)
+    asked = 0
+    calls.length = 0
+    controller = new AbortController()
+    return ws
+  }
+  try {
+    const whole = await fresh()
+    await whole.shell(line, { signal: controller.signal })
+    await whole.close()
+    const total = asksBeforeFetch
+    expect(total).toBeGreaterThan(20)
+    for (let at = 1; at <= total; at++) {
+      const ws = await fresh()
+      try {
+        abortAt = at
+        await expect(ws.shell(line, { signal: controller.signal })).rejects.toMatchObject({
+          name: 'AbortError',
+          cause: reason,
+        })
+        abortAt = 0
+        expect(calls).toEqual([])
+        expect((await ws.shell('test -e /made')).exitCode).toBe(1)
+        expect(stdoutStr(await ws.shell('echo $TOKEN'))).toBe('t0\n')
+      } finally {
+        await ws.close()
+      }
+    }
+  } finally {
+    spy.mockRestore()
+  }
 })

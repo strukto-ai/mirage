@@ -23,6 +23,7 @@ from mirage.workspace.node.occurrence import (
     body_frame,
     claimant_for,
     evaluated_from,
+    gate_frame,
     line_frame,
     occurrence_in,
     occurrence_of,
@@ -30,6 +31,7 @@ from mirage.workspace.node.occurrence import (
     segment_frames,
     whole_occurrence,
 )
+from mirage.workspace.session import SessionState
 
 
 def _all(node, kind: str) -> list:
@@ -247,3 +249,23 @@ def test_a_line_read_from_a_node_stands_under_it():
     cat = _commands(parse("cat /data/secret.txt"))[0]
     assert occurrence_of(cat, under_first).parent == under_first.origin
     assert occurrence_of(cat, under_first) != occurrence_of(cat, under_second)
+
+
+def test_statements_of_one_body_share_the_frame_a_definition_has_alone():
+    session = SessionState(session_id="s")
+    source = "f() {\ng() { cat /a; }\ng() { cat /a; } > /o\ncat /a\ncat /b\n}"
+    session.functions["f"] = source
+    line = parse("f")
+    body = _first(parse(source), "compound_statement")
+    frames: dict[int, Frame] = {}
+    read = [
+        gate_frame(node, line, session, HandOff(), frames)
+        for node in body.named_children
+    ]
+    assert read == [
+        gate_frame(node, line, session, HandOff(), {})
+        for node in body.named_children
+    ]
+    definition, redirected, first, second = read
+    assert first is second
+    assert first not in (definition, redirected)

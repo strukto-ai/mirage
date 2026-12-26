@@ -12,10 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
+from dataclasses import dataclass
 from functools import partial
 
 from mirage.commands.cli.walk import invoked_env_names, supplied_env_names
+from mirage.io.yield_budget import YieldBudget
 from mirage.runtime.constants import WHOLE_LINE
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.runtime.workspace import WorkspaceRuntime
@@ -87,7 +89,9 @@ def _defined_bodies(node: TSNodeLike) -> dict[str, list[TSNodeLike]]:
     return out
 
 
-def line_nodes(node: TSNodeLike, session: SessionState) -> list[TSNodeLike]:
+async def line_nodes(
+    node: TSNodeLike, session: SessionState, budget: YieldBudget
+) -> list[TSNodeLike]:
     """The line's tree plus every body its command words can run.
 
     A body runs at invocation, not where it is defined, so the read
@@ -109,6 +113,7 @@ def line_nodes(node: TSNodeLike, session: SessionState) -> list[TSNodeLike]:
         node (TSNodeLike): the parsed line.
         session (SessionState): the session the line runs in (stored
             functions, aliases, shopts).
+        budget (YieldBudget): the plan's turns.
     """
     defined = _defined_bodies(node)
     live: Mapping[str, str] = (
@@ -123,6 +128,7 @@ def line_nodes(node: TSNodeLike, session: SessionState) -> list[TSNodeLike]:
     expanded: set[tuple[str, int]] = set()
     frontier: list[tuple[TSNodeLike, Mapping[str, str]]] = [(node, live)]
     while frontier:
+        await budget.run()
         current, aliases = frontier.pop()
         nested = _SUBSTITUTIONS if aliases is not live else frozenset()
         frontier.extend(
@@ -178,9 +184,10 @@ def line_nodes(node: TSNodeLike, session: SessionState) -> list[TSNodeLike]:
     return nodes
 
 
-def guest_bound(
+async def guest_bound(
     nodes: Sequence[TSNodeLike],
     decision: RouteDecision[RuntimeIdentity],
+    budget: YieldBudget,
 ) -> bool:
     """Whether any of the line's commands runs on a guest runtime.
 
@@ -197,12 +204,14 @@ def guest_bound(
         nodes (Sequence[TSNodeLike]): the line's walked set
             (``line_nodes``).
         decision (RouteDecision): the line's placement decision.
+        budget (YieldBudget): the plan's turns.
     """
     bindings = decision.bindings
     if not bindings:
         return False
     words: set[str] = {WHOLE_LINE}
     for node in nodes:
+        await budget.run()
         words |= command_words(node)
     for word in words:
         runtime = bindings.get(word)
@@ -211,8 +220,11 @@ def guest_bound(
     return False
 
 
-def cli_env_names(
-    nodes: Sequence[TSNodeLike], session: SessionState, registry: MountRegistry
+async def cli_env_names(
+    nodes: Sequence[TSNodeLike],
+    session: SessionState,
+    registry: MountRegistry,
+    budget: YieldBudget,
 ) -> frozenset[str]:
     """Env names the line's installed CLIs are about to read.
 
@@ -235,9 +247,11 @@ def cli_env_names(
             (``line_nodes``).
         session (SessionState): the session the line runs in.
         registry (MountRegistry): the registry holding the installs.
+        budget (YieldBudget): the plan's turns.
     """
     out: set[str] = set()
     for node in nodes:
+        await budget.run()
         for head, args in command_invocations(node):
             if head is None:
                 continue
@@ -372,13 +386,14 @@ def _unset_masks(stmt: TSNodeLike) -> frozenset[str] | None:
     return frozenset(names)
 
 
-def masked_names(
+async def masked_names(
     node: TSNodeLike,
     session: SessionState,
+    budget: YieldBudget,
     in_body: bool = False,
-    before: TSNodeLike | None = None,
-) -> frozenset[str]:
-    """Names one unit definitely replaces before anything can read them.
+) -> dict[str, int]:
+    """Names one unit definitely replaces before anything can read them,
+    each with the offset its replacing statement ends at.
 
     The unit's leading run of plain statements that only assign,
     declare-with-value or unset masks its names for everything after:
@@ -389,7 +404,9 @@ def masked_names(
     it to a subshell, so nothing persists), or that touches a readonly
     name (the write fails and the standing value stays observable). A
     name read while still unmasked (``TOKEN=$TOKEN``) stays fetched:
-    within a statement the read precedes the write.
+    within a statement the read precedes the write. A replaced name stays
+    replaced, so its one offset tells every later statement of the unit
+    whether the replacement ran before it.
 
     The unit is the typed line for the top-level prefix, and a defined
     body for that body's own reads (``_own_masks``); ``in_body`` says
@@ -399,20 +416,17 @@ def masked_names(
     Args:
         node (TSNodeLike): the unit's parsed tree -- the line's
             own, one defined body's, or a stored statement's parent
-            container (with ``before`` naming the statement).
+            container.
         session (SessionState): the session the line runs in.
+        budget (YieldBudget): the plan's turns.
         in_body (bool): the unit is a function body, where ``local``
             assigns.
-        before (TSNodeLike | None): stop at this child, so a
-            stored statement is discounted by exactly the prefix that
-            runs before it and never by its own writes.
     """
-    masked: set[str] = set()
+    masked: dict[str, int] = {}
     needed: set[str] = set()
     children = node.children
     for idx, stmt in enumerate(children):
-        if before is not None and stmt.id == before.id:
-            break
+        await budget.run()
         if not stmt.is_named or stmt.type == "comment":
             continue
         if stmt.type in ("variable_assignment", "variable_assignments"):
@@ -443,8 +457,9 @@ def masked_names(
             for target in (name, deref(session, name)):
                 if target not in masked:
                     needed.add(target)
-        masked |= masks
-    return frozenset(masked - needed)
+        for name in masks - needed:
+            masked.setdefault(name, stmt.end_byte)
+    return masked
 
 
 # A defined body joins the walk as one of these containers; an alias
@@ -452,7 +467,48 @@ def masked_names(
 _BODY_CONTAINERS = frozenset({"compound_statement", "subshell"})
 
 
-def _own_masks(node: TSNodeLike, session: SessionState) -> frozenset[str]:
+@dataclass(frozen=True, slots=True)
+class _Masks:
+    """The names replaced before a walked unit can read them.
+
+    Args:
+        own (Mapping[str, int]): those its own leading statements replace.
+        body (Mapping[str, int]): those leading statements of the stored
+            body it stands in replace, with the offset each is replaced by
+            (``masked_names``).
+        start (int): the offset it starts at in that body.
+    """
+
+    own: Mapping[str, int]
+    body: Mapping[str, int]
+    start: int
+
+    def hides(self, name: str) -> bool:
+        """Whether the name was replaced before the unit reads it.
+
+        Args:
+            name (str): the name read.
+        """
+        replaced = self.body.get(name)
+        return name in self.own or (
+            replaced is not None and replaced <= self.start
+        )
+
+    def exposed(self, names: Set[str]) -> set[str]:
+        """The names whose standing value the unit reads.
+
+        Args:
+            names (Set[str]): the names it reads.
+        """
+        return {name for name in names if not self.hides(name)}
+
+
+async def _own_masks(
+    node: TSNodeLike,
+    session: SessionState,
+    bodies: dict[int, dict[str, int]],
+    budget: YieldBudget,
+) -> _Masks:
     """A walked unit's own leading masks, discounting its own reads.
 
     A defined body's prefix masks the body's later reads exactly as the
@@ -464,108 +520,133 @@ def _own_masks(node: TSNodeLike, session: SessionState) -> frozenset[str]:
     statements, one node each (the granularity the per-statement policy
     pass judges at), but the stored list keeps the original container
     alive, so each statement recovers its body scope through its
-    parent: the prefix that runs before it (``before``) discounts its
-    reads exactly as a same-line body's prefix would.
+    parent: the prefix that runs before it discounts its reads exactly as
+    a same-line body's prefix would. The parent is read once per plan.
 
     Args:
         node (TSNodeLike): one walked unit past the line itself.
         session (SessionState): the session the line runs in.
+        bodies (dict[int, dict[str, int]]): what each stored body this
+            plan has read replaces, by node, extended in place.
+        budget (YieldBudget): the plan's turns.
     """
-    own: frozenset[str] = frozenset()
+    own: dict[str, int] = {}
     if node.type in _BODY_CONTAINERS:
-        own = masked_names(node, session, in_body=True)
+        own = await masked_names(node, session, budget, in_body=True)
     elif node.type == "program":
-        own = masked_names(node, session)
+        own = await masked_names(node, session, budget)
     parent = node.parent
-    if parent is not None and parent.type in _BODY_CONTAINERS:
-        own |= masked_names(parent, session, in_body=True, before=node)
-    return own
+    if parent is None or parent.type not in _BODY_CONTAINERS:
+        return _Masks(own, {}, node.start_byte)
+    if parent.id not in bodies:
+        bodies[parent.id] = await masked_names(
+            parent, session, budget, in_body=True
+        )
+    return _Masks(own, bodies[parent.id], node.start_byte)
 
 
-def _assigned_reach(
-    nodes: Sequence[TSNodeLike],
-) -> dict[str, tuple[set[str], set[str]]]:
-    """What the line's own assignments may leave in each target.
+def _spelled_names(
+    session: SessionState, name: str, assigned: Mapping[str, Set[str]]
+) -> set[str]:
+    """The names an arithmetic read of one name reads next.
 
-    Per target name, the literal values assigned anywhere in the walked
-    set and, for dynamic values, the names those values read. Both feed
-    the arithmetic chase: an arithmetic read of the target recurses
-    into whichever value lands, and ordering is not modelled -- every
-    candidate counts, which only over-fetches.
-
-    Args:
-        nodes (Sequence[TSNodeLike]): the line's walked set.
-    """
-    out: dict[str, tuple[set[str], set[str]]] = {}
-    for node in nodes:
-        for name, literal, reads in assignment_values(node):
-            values, names = out.setdefault(name, (set(), set()))
-            if literal is not None:
-                values.add(literal)
-            names.update(reads)
-    return out
-
-
-def _arith_targets(
-    session: SessionState,
-    names: frozenset[str],
-    assigned: Mapping[str, tuple[set[str], set[str]]],
-) -> frozenset[str]:
-    """Every name an arithmetic read may reach through stored values.
-
-    Arithmetic resolution recurses: a name's value is evaluated as an
-    expression of its own, so ``name=TOKEN; echo $((name))`` reads
-    TOKEN. The chase follows each read name through its session value,
-    its nameref target, and the line's own assignments
-    (``_assigned_reach``), tokenizing values with ``identifier_names``.
-    A pending managed name has no value yet, so the chase adds it and
-    stops there: what its fetched value may spell is unknowable before
-    the fetch. The executor closes that hole by planning again once the
-    values land, so a fetched value naming another managed variable is
-    reached on the next pass.
+    Its nameref target, the names spelled in its session value and in what
+    the line's own assignments may leave in it. Any element of an array or
+    map value may be the one the recursion lands on (``arr=(TOKEN);
+    $((arr))`` reads arr[0]), so every string in the structure counts.
 
     Args:
         session (SessionState): the session the line runs in.
-        names (frozenset[str]): the unit's arithmetic reads.
-        assigned (Mapping[str, tuple[set[str], set[str]]]): the line's
-            assignment candidates per target.
+        name (str): the name read.
+        assigned (Mapping[str, Set[str]]): where the line's assignments
+            lead each target.
     """
-    out: set[str] = set()
-    frontier = list(names)
+    out = {deref(session, name), *assigned.get(name, ())}
+    var = session.vars.get(name)
+    value = var.value if var is not None else None
+    if isinstance(value, str):
+        out.update(identifier_names(value))
+    elif isinstance(value, dict):
+        for item in value.values():
+            out.update(identifier_names(item))
+    elif value is not None:
+        for element in value.elements.values():
+            out.update(identifier_names(element))
+    return out
+
+
+async def _arith_leads(
+    session: SessionState,
+    nodes: Sequence[TSNodeLike],
+    evaluated: Set[str],
+    pending: Mapping[str, ManagedRef],
+    budget: YieldBudget,
+) -> dict[str, set[str]]:
+    """The pending names an arithmetic read of each name may reach.
+
+    Arithmetic resolution recurses: a name's value is evaluated as an
+    expression of its own, so ``name=TOKEN; echo $((name))`` reads
+    TOKEN. The chase follows every name the line reads so through its
+    session value, its nameref target and the line's own assignments,
+    tokenizing values with ``identifier_names``. Which value lands is not
+    modelled: every candidate counts, which only over-fetches. A pending
+    managed name has no value yet, so the chase stops there: what its
+    fetched value may spell is unknowable before the fetch. The executor
+    closes that hole by planning again once the values land, so a fetched
+    value naming another managed variable is reached on the next pass.
+
+    Each name is followed once for the whole line, then each pending name
+    (or nameref to one) found is carried back to the names leading to it.
+
+    Args:
+        session (SessionState): the session the line runs in.
+        nodes (Sequence[TSNodeLike]): the line's walked set.
+        evaluated (Set[str]): the names the line's arithmetic reads.
+        pending (Mapping[str, ManagedRef]): unfetched managed vars.
+        budget (YieldBudget): the plan's turns.
+    """
+    assigned: dict[str, set[str]] = {}
+    for node in nodes:
+        await budget.run()
+        for name, literal, reads in assignment_values(node):
+            names = assigned.setdefault(name, set())
+            names.update(reads)
+            if literal is not None:
+                names.update(identifier_names(literal))
+    readers: dict[str, set[str]] = {}
+    seen: set[str] = set()
+    frontier = list(evaluated)
     while frontier:
+        await budget.run()
         name = frontier.pop()
-        if name in out:
+        if name in seen:
             continue
-        out.add(name)
-        target = deref(session, name)
-        if target not in out:
-            frontier.append(target)
-        var = session.vars.get(name)
-        value = var.value if var is not None else None
-        # Any element of an array or map value may be the one the
-        # recursion lands on (`arr=(TOKEN); $((arr))` reads arr[0]),
-        # so every string in the structure is chased.
-        if isinstance(value, str):
-            frontier.extend(identifier_names(value))
-        elif isinstance(value, dict):
-            for item in value.values():
-                frontier.extend(identifier_names(item))
-        elif value is not None:
-            for element in value.elements.values():
-                frontier.extend(identifier_names(element))
-        values, reads = assigned.get(name, (set(), set()))
-        for literal in values:
-            frontier.extend(identifier_names(literal))
-        frontier.extend(reads)
-    return frozenset(out)
+        seen.add(name)
+        for spelled in _spelled_names(session, name, assigned):
+            readers.setdefault(spelled, set()).add(name)
+            frontier.append(spelled)
+    leads: dict[str, set[str]] = {}
+    for target in seen:
+        if target not in pending and deref(session, target) not in pending:
+            continue
+        back = [target]
+        while back:
+            await budget.run()
+            name = back.pop()
+            reached = leads.setdefault(name, set())
+            if target not in reached:
+                reached.add(target)
+                back.extend(readers.get(name, ()))
+    return leads
 
 
-def _wanted(
+async def _wanted(
     session: SessionState,
     nodes: Sequence[TSNodeLike],
     pending: Mapping[str, ManagedRef],
     cli_env_names: frozenset[str],
     masked: frozenset[str],
+    budget: YieldBudget,
 ) -> frozenset[str]:
     """The pending names the line's walked set is about to read.
 
@@ -576,7 +657,7 @@ def _wanted(
     (nameref targets resolved through the session), the printing forms'
     explicit targets, the implicit reads (``implicit_reads``: a tilde
     reads ``$HOME``, a bare ``cd`` does too), the names an arithmetic
-    read reaches through stored values (``_arith_targets``:
+    read reaches through stored values (``_arith_leads``:
     ``name=TOKEN; echo $((name))`` reads TOKEN), the routed CLIs' env
     names, the eager-marked entries, and, when some command renders the
     whole environment, everything pending except what every such render
@@ -597,20 +678,27 @@ def _wanted(
             CLIs read (``cli_env_names``).
         masked (frozenset[str]): names the line replaces before any
             read (``masked_names``).
+        budget (YieldBudget): the plan's turns.
     """
     referenced: set[str] = set()
     printed: set[str] = set()
     implicit: set[str] = set()
     rendered_any = False
     rendered_excluded: frozenset[str] | None = None
-    assigned = _assigned_reach(nodes)
+    arith: list[tuple[_Masks, frozenset[str]]] = []
+    bodies: dict[int, dict[str, int]] = {}
     for position, node in enumerate(nodes):
+        await budget.run()
         rendered, names, excluded = env_reads(node)
         if opaque_reads(node):
             return frozenset(pending.keys() - masked)
         if any(head is None for head, _ in command_invocations(node)):
             return frozenset(pending.keys() - masked)
-        own = _own_masks(node, session) if position else frozenset()
+        masks = (
+            await _own_masks(node, session, bodies, budget)
+            if position
+            else _Masks({}, {}, 0)
+        )
         if rendered:
             rendered_any = True
             rendered_excluded = (
@@ -618,12 +706,18 @@ def _wanted(
                 if rendered_excluded is None
                 else rendered_excluded & excluded
             )
-        arith = arith_reads(node)
-        if arith:
-            referenced |= _arith_targets(session, arith, assigned) - own
-        printed |= names - own
-        implicit |= implicit_reads(node) - own
-        referenced |= referenced_names(node) - own
+        reads = arith_reads(node)
+        if reads:
+            arith.append((masks, reads))
+        printed |= masks.exposed(names)
+        implicit |= masks.exposed(implicit_reads(node))
+        referenced |= masks.exposed(referenced_names(node))
+    if arith:
+        evaluated = {name for _, names in arith for name in names}
+        leads = await _arith_leads(session, nodes, evaluated, pending, budget)
+        for masks, names in arith:
+            for name in names:
+                referenced |= masks.exposed(leads.get(name, set()))
     wanted = (
         printed
         | implicit
@@ -657,9 +751,10 @@ def _pending_of(session: SessionState) -> dict[str, ManagedRef]:
     return out
 
 
-def fill_names(
+async def fill_names(
     session: SessionState,
     nodes: Sequence[TSNodeLike],
+    budget: YieldBudget,
     *,
     whole: bool,
     cli_env_names: frozenset[str],
@@ -678,6 +773,7 @@ def fill_names(
         session (SessionState): the session the line runs in.
         nodes (Sequence[TSNodeLike]): the line's walked set
             (``line_nodes``).
+        budget (YieldBudget): the plan's turns.
         whole (bool): the line runs as one opaque program (a whole-line
             runtime), so every managed name may be read.
         cli_env_names (frozenset[str]): env names the line's installed
@@ -688,8 +784,10 @@ def fill_names(
         return frozenset()
     if whole:
         return frozenset(pending)
-    masked = masked_names(nodes[0], session) if nodes else frozenset()
-    return _wanted(session, nodes, pending, cli_env_names, masked)
+    masked = await masked_names(nodes[0], session, budget) if nodes else {}
+    return await _wanted(
+        session, nodes, pending, cli_env_names, frozenset(masked), budget
+    )
 
 
 async def fill_env(

@@ -2319,6 +2319,7 @@ async def unrefused_nodes(
     registry: MountRegistry,
     namespace: Namespace | None,
     handed: HandOff,
+    budget: YieldBudget,
     cancel: asyncio.Event | None = None,
 ) -> list[Any]:
     """The walked nodes whose reads an env-plane fetch still serves.
@@ -2355,11 +2356,14 @@ async def unrefused_nodes(
         namespace (Namespace | None): the link table.
         handed (HandOff): the line's hand-off, on which an approval
             given here is claimed for the gate.
+        budget (YieldBudget): the plan's turns.
         cancel (asyncio.Event | None): the run's kill channel, carried
             because an unanswered ask is put to the host here.
     """
     out: list[Any] = []
+    frames: dict[int, Frame] = {}
     for position, node in enumerate(nodes):
+        await budget.run()
         # Each node is read in the frame of its own tree: the line's,
         # or the one a stored body was parsed from, which is the frame
         # its gate will read it in. An alias expansion is parsed here
@@ -2367,7 +2371,7 @@ async def unrefused_nodes(
         # is never one literal command and its frame goes unread; its
         # gate reads it under the word that invoked it.
         item = _sole_literal_command(
-            node, session, gate_frame(node, nodes[0], session, handed)
+            node, session, gate_frame(node, nodes[0], session, handed, frames)
         )
         if item is None:
             out.append(node)

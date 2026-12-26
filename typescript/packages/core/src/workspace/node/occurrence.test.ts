@@ -7,6 +7,7 @@ import {
   bodyFrame,
   claimantFor,
   evaluatedFrom,
+  gateFrame,
   type Frame,
   lineFrame,
   occurrenceIn,
@@ -16,6 +17,7 @@ import {
   wholeOccurrence,
 } from './occurrence.ts'
 import { parse } from '../../shell/parse/parse.ts'
+import { SessionState } from '../session/session.ts'
 
 /** Every command node of a parse, in source order, nested ones included. */
 function commands(root: TSNodeLike): TSNodeLike[] {
@@ -239,5 +241,23 @@ describe('occurrence', () => {
     const cat = command(parse('cat /data/secret.txt'), 0)
     expect(occurrenceOf(cat, underFirst).parent).toEqual(underFirst.origin)
     expect(occurrenceOf(cat, underFirst)).not.toEqual(occurrenceOf(cat, underSecond))
+  })
+
+  it('shares one frame between the statements of a body, but for a definition', () => {
+    const session = new SessionState({ sessionId: 's' })
+    const source = 'f() {\ng() { cat /a; }\ng() { cat /a; } > /o\ncat /a\ncat /b\n}'
+    session.functions.f = source
+    const line = parse('f')
+    const handed: HandOff = { claimed: [], parent: null, origin: null }
+    const statements = first(parse(source), 'compound_statement').namedChildren
+    const frames = new Map<number | TSNodeLike, Frame>()
+    const read = statements.map((node) => gateFrame(node, line, session, handed, frames))
+    expect(read).toEqual(
+      statements.map((node) => gateFrame(node, line, session, handed, new Map())),
+    )
+    const [definition, redirected, one, two] = read
+    expect(two).toBe(one)
+    expect(definition).not.toEqual(one)
+    expect(redirected).not.toEqual(one)
   })
 })

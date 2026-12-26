@@ -41,6 +41,7 @@ import {
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import { concat } from '../../utils/bytes.ts'
 import { activeRecords, lostPaths, recordingScope } from '../../observe/context.ts'
 import type { Observer } from '../../observe/observer.ts'
@@ -1356,12 +1357,13 @@ async function fillManaged(
   whole: boolean,
   lineCliEnvNames: ReadonlySet<string>,
   probeText: boolean,
+  budget: YieldBudget,
 ): Promise<ExecuteResult | null> {
   try {
     let planNodes = nodes
     let planWhole = whole
     let planCli = lineCliEnvNames
-    let names = fillNames(effectiveSession, planNodes, planWhole, planCli)
+    let names = await fillNames(effectiveSession, planNodes, planWhole, planCli, budget)
     if (names.size > 0 && probeText) {
       const served = await unrefusedNodes(
         nodes,
@@ -1370,16 +1372,17 @@ async function fillManaged(
         env.namespace,
         handed,
         reparse,
+        budget,
         killed,
       )
       if (served.length !== nodes.length) {
         planNodes = served
-        planWhole = guestBound(served, decision)
-        planCli = cliEnvNames(served, effectiveSession, env.registry)
+        planWhole = await guestBound(served, decision, budget)
+        planCli = await cliEnvNames(served, effectiveSession, env.registry, budget)
         names =
           served.length === 0
             ? new Set<string>()
-            : fillNames(effectiveSession, planNodes, planWhole, planCli)
+            : await fillNames(effectiveSession, planNodes, planWhole, planCli, budget)
       }
     }
     // A fetched value can name another managed variable (the
@@ -1399,7 +1402,7 @@ async function fillManaged(
       // the loop's later passes cost one await.
       const sources = await abortable(env.secretSources(), killed)
       await fillEnv(effectiveSession, names, sources, killed)
-      names = fillNames(effectiveSession, planNodes, planWhole, planCli)
+      names = await fillNames(effectiveSession, planNodes, planWhole, planCli, budget)
     }
     return null
   } catch (err) {
@@ -1647,6 +1650,7 @@ async function runParsedLine(
   // for the tree: a question put to a host has to answer to both, and
   // both admission passes below can put one.
   const killed = mergeSignals(deps.signal, context.frame.abortSignal)
+  const planning = new YieldBudget(killed)
   const lineRuntime = wholeLineRuntime(decision.bindings)
   const fill = (
     nodes: TSNodeLike[],
@@ -1666,6 +1670,7 @@ async function runParsedLine(
       whole,
       lineCliEnvNames,
       probeText,
+      planning,
     )
   const statusBefore = snapshotStatus(targetSession)
   let held = false
@@ -1738,14 +1743,11 @@ async function runParsedLine(
       // The walked set carries stored function bodies and alias
       // expansions too, so a body invoked by bare name still fills what
       // it reads.
-      const nodes = lineNodes(rootNode, effectiveSession)
+      const nodes = await lineNodes(rootNode, effectiveSession, planning)
+      const guest = await guestBound(nodes, decision, planning)
+      const cliNames = await cliEnvNames(nodes, effectiveSession, env.registry, planning)
       const filled = await runWithNetwork(env.registry.network, () =>
-        fill(
-          nodes,
-          guestBound(nodes, decision),
-          cliEnvNames(nodes, effectiveSession, env.registry),
-          true,
-        ),
+        fill(nodes, guest, cliNames, true),
       )
       if (filled !== null) return filled
     }

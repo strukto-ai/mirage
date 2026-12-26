@@ -33,8 +33,10 @@ from mirage import (
 )
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec, FlagValue
-from mirage.io import IOResult
+from mirage.io import IOResult, yield_budget
 from mirage.io.network import NetworkRule, network_bound
+from mirage.io.yield_budget import YieldBudget
+from mirage.policy import HandOff
 from mirage.policy.match import Outcome
 from mirage.policy.types import Decision, RouteContext, Scope
 from mirage.runtime.base import Runtime
@@ -45,10 +47,18 @@ from mirage.secrets import registry
 from mirage.secrets.errors import SecretsError
 from mirage.secrets.registry import register_secrets
 from mirage.secrets.types import ResolvedSecret
+from mirage.shell.parse import parse
 from mirage.shell.variable import ManagedRef, ShellVar, VarAttr
 from mirage.types import HiddenVars, Limit, Visibility
+from mirage.utils.abort import MirageAbortError
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.node import occurrence
+from mirage.workspace.node.explain import unrefused_nodes
+from mirage.workspace.session import SessionState
 from mirage.workspace.snapshot.state import to_state_dict
+from mirage.workspace.workspace import execute
+from mirage.workspace.workspace.fill import fill_names, line_nodes
+from tests.fixtures.held_loop import HeldLoop, run_on_held_loop
 
 FetchFn = Callable[[Any, str], Coroutine[Any, Any, ResolvedSecret]]
 
@@ -2479,5 +2489,323 @@ async def test_a_profile_policy_keeps_the_masks():
         io = await ws.shell("TOKEN=local; printenv TOKEN")
         assert (await io.stdout_str()) == "local\n"
         assert calls == []
+    finally:
+        await ws.close()
+
+
+class CountingBudget(YieldBudget):
+    """A budget that counts the turns planning asks it for."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked = 0
+
+    async def run(self) -> None:
+        self.asked += 1
+        await super().run()
+
+
+def _planning_session(bodies: dict[str, str]) -> SessionState:
+    """A session with one unfetched managed name and stored functions.
+
+    Args:
+        bodies (dict[str, str]): each function's statements by name.
+    """
+    session = SessionState(session_id="s")
+    session.vars["TOKEN"] = ShellVar(
+        None, managed=ManagedRef("fake", "r", "TOKEN", False)
+    )
+    for name, body in bodies.items():
+        session.functions[name] = f"{name}() {{\n{body}}}"
+    return session
+
+
+async def _plan(session: SessionState, line: str, budget: YieldBudget):
+    nodes = await line_nodes(parse(line), session, budget)
+    return await fill_names(
+        session, nodes, budget, whole=False, cli_env_names=frozenset()
+    )
+
+
+def _chain(length: int) -> str:
+    """Assignments that lead ``x{length}`` back to ``x0``.
+
+    Args:
+        length (int): how many names the chain passes.
+    """
+    return "x0=1\n" + "".join(f"x{i + 1}=x{i}\n" for i in range(length))
+
+
+_LONG_BODIES: dict[str, Callable[[int], dict[str, str]]] = {
+    "assignments": lambda n: {"big": "x=1\n" * n},
+    "assignments after a command": lambda n: {
+        "big": "cat /dev/null\n" + "x=1\n" * n
+    },
+    "values and reads of one name": lambda n: {
+        "big": "".join(f"x={i}\n" for i in range(n)) + ": $((x))\n" * n
+    },
+    "reads of a chain": lambda n: {"big": _chain(n) + f": $((x{n}))\n" * n},
+    "masked reads of a chain": lambda n: {
+        "big": _chain(n) + f"{{ y=1; : $((x{n})); }}\n" * n
+    },
+    "functions reading a chain": lambda n: {
+        "big": _chain(n) + "".join(f"f{i}\n" for i in range(n)),
+        **{f"f{i}": f": $((x{n}))\n" for i in range(n)},
+    },
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", _LONG_BODIES)
+async def test_planning_grows_with_a_stored_body_not_its_square(shape):
+    asked = []
+    for size in (100, 200):
+        budget = CountingBudget()
+        await _plan(
+            _planning_session(_LONG_BODIES[shape](size)), "big", budget
+        )
+        asked.append(budget.asked)
+    assert asked[0] > 100
+    assert asked[1] <= 2.1 * asked[0]
+
+
+class _Body:
+    """A stored body that counts the reads of its statements."""
+
+    def __init__(self, node: Any) -> None:
+        self._node = node
+        self.reads = 0
+
+    @property
+    def children(self) -> list[Any]:
+        self.reads += 1
+        return self._node.children
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._node, name)
+
+
+class _Statement:
+    """A statement that stands in a counted body."""
+
+    def __init__(self, node: Any, parent: _Body) -> None:
+        self._node = node
+        self.parent = parent
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._node, name)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["", "cat /dev/null\n"])
+async def test_a_plan_reads_a_stored_bodys_statements_once(first):
+    session = _planning_session({"big": first + "x=1\n" * 20})
+    budget = YieldBudget()
+    line, *stored = await line_nodes(parse("big"), session, budget)
+    body = _Body(stored[0].parent)
+    nodes = [line, *(_Statement(node, body) for node in stored)]
+    await fill_names(
+        session, nodes, budget, whole=False, cli_env_names=frozenset()
+    )
+    assert body.reads == 1
+
+
+# What a statement reads before a mask, or past one that is not its own,
+# is the standing value; what it reads after its own mask is not.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("setup", "line", "fetched"),
+    [
+        (["f() { y=~; HOME=/b; : $y; }"], "f", ["home"]),
+        (["f() { HOME=/b; y=~; : $y; }"], "f", []),
+        (["f() { y=$((x)); TOKEN=1; : $y; }"], "f", ["token"]),
+        (["f() { TOKEN=1; y=$((x)); : $y; }"], "f", []),
+        (["f() { { TOKEN=1; : $((x)); }; }"], "f", []),
+        (["f() { { TOKEN=1; : $((x)); }; : $((x)); }"], "f", ["token"]),
+        (["f() { TOKEN=1; : $((x)); }"], "f", []),
+        (
+            ["f() { TOKEN=1; : $((x)); }", "g() { : $((x)); }"],
+            "f; g",
+            ["token"],
+        ),
+        (
+            ["a=x; b=x", "f() { { TOKEN=1; : $((a)); }; : $((b)); }"],
+            "f",
+            ["token"],
+        ),
+    ],
+)
+async def test_a_stored_statement_reads_past_the_masks_before_it(
+    setup, line, fetched
+):
+    calls, fetch = counting_source({"TOKEN": "5", "HOME": "/h"})
+    register_secrets("fake", FakeConfig, fetch)
+    ws = _ws(
+        {
+            "TOKEN": {"from": "fake", "ref": "token", "key": "TOKEN"},
+            "HOME": {"from": "fake", "ref": "home", "key": "HOME"},
+        }
+    )
+    try:
+        for text in ["x=TOKEN", *setup]:
+            await ws.shell(text)
+        assert calls == []
+        assert (await ws.shell(line)).exit_code == 0
+        assert calls == fetched
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_an_arithmetic_read_fetches_through_a_nameref():
+    session = _planning_session({"f": "TOKEN=1\n: $((x))\n"})
+    session.vars["ref"] = ShellVar("TOKEN", frozenset({VarAttr.NAMEREF}))
+    session.vars["x"] = ShellVar("ref")
+    assert await _plan(session, "f", YieldBudget()) == {"TOKEN"}
+
+
+def test_a_ready_peer_runs_while_a_long_body_is_planned():
+    # The clock stands still while planning computes, so the call bound is
+    # what gives the peer its turn.
+    session = _planning_session({"big": "x=1\n" * 2400})
+    order: list[str] = []
+
+    async def main(loop: HeldLoop) -> None:
+        async def peer() -> None:
+            order.append("peer")
+            loop.now += 1
+
+        budget = YieldBudget()
+        nodes = await line_nodes(parse("big"), session, budget)
+        waiting = asyncio.create_task(peer())
+        await fill_names(
+            session, nodes, budget, whole=False, cli_env_names=frozenset()
+        )
+        order.append("planned")
+        await waiting
+
+    run_on_held_loop(main)
+    assert order == ["peer", "planned"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("step", ["line_nodes", "fill_names"])
+async def test_an_abort_lands_while_a_line_is_planned(step, monkeypatch):
+    monkeypatch.setattr(yield_budget, "YIELD_CALLS", 1)
+    calls, fetch = counting_source({"TOKEN": "t0"})
+    register_secrets("fake", FakeConfig, fetch)
+    ws = _ws({"TOKEN": {"from": "fake", "ref": "r"}})
+    cancel = asyncio.Event()
+    planned = getattr(execute, step)
+    finished: list[str] = []
+
+    async def aborted(*args: Any, **kwargs: Any) -> Any:
+        cancel.set()
+        out = await planned(*args, **kwargs)
+        finished.append(step)
+        return out
+
+    try:
+        await ws.shell(
+            "big() {\necho effect > /made\n" + "x=1\n" * 50 + "echo $TOKEN\n}"
+        )
+        with monkeypatch.context() as patched:
+            patched.setattr(execute, step, aborted)
+            with pytest.raises(MirageAbortError):
+                await ws.shell("big", cancel=cancel)
+        assert finished == []
+        assert calls == []
+        assert (await ws.shell("test -e /made")).exit_code == 1
+        io = await ws.shell("echo $TOKEN")
+        assert (await io.stdout_str()) == "t0\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_value_an_aborted_line_was_fetching_is_not_written():
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def fetch(config: FakeConfig, ref: str) -> ResolvedSecret:
+        asked.set()
+        await answer.wait()
+        return ResolvedSecret(fields={"TOKEN": "late"})
+
+    register_secrets("fake", FakeConfig, fetch)
+    ws = _ws({"TOKEN": {"from": "fake", "ref": "r"}})
+    cancel = asyncio.Event()
+    try:
+        line = asyncio.create_task(ws.shell("echo $TOKEN", cancel=cancel))
+        await asked.wait()
+        cancel.set()
+        with pytest.raises(MirageAbortError):
+            await line
+        answer.set()
+        await asyncio.sleep(0)
+        session = ws.get_session(ws.default_session_id)
+        assert session.vars["TOKEN"].value is None
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_job_that_plans_writes_before_its_line_goes_on(monkeypatch):
+    # The turns planning asks for are its own: short of its bound it takes
+    # none, and the write after it still counts as the job's first work.
+    asked: list[int] = []
+
+    class Recorded(CountingBudget):
+        async def run(self) -> None:
+            await super().run()
+            asked.append(self.asked)
+
+    async def ran() -> str:
+        calls, fetch = counting_source({"TOKEN": "t0"})
+        register_secrets("fake", FakeConfig, fetch)
+        ws = _ws({"TOKEN": {"from": "fake", "ref": "r"}})
+        try:
+            await ws.shell("f() {\n" + "x=1\n" * 100 + "}")
+            asked.clear()
+            await ws.shell("eval 'echo hi > /a; f' &")
+            io = await ws.shell("cat /a; wait")
+            return await io.stdout_str()
+        finally:
+            await ws.close()
+
+    monkeypatch.setattr(yield_budget, "YIELD_SWITCHES", 10**6)
+    with monkeypatch.context() as patched:
+        patched.setattr(execute, "YieldBudget", Recorded)
+        assert await ran() == "hi\n"
+    monkeypatch.setattr(yield_budget, "YIELD_CALLS", max(asked) + 1)
+    assert await ran() == "hi\n"
+
+
+@pytest.mark.asyncio
+async def test_the_policy_pass_places_a_stored_body_once(monkeypatch):
+    calls, fetch = counting_source({"TOKEN": "t0"})
+    register_secrets("fake", FakeConfig, fetch)
+    ws = _policed_ws("printenv", {"TOKEN": {"from": "fake", "ref": "r"}})
+    placed: list[Any] = []
+    root_frame = occurrence.root_frame
+
+    def counted(node: Any, *args: Any) -> Any:
+        placed.append(node)
+        return root_frame(node, *args)
+
+    monkeypatch.setattr(occurrence, "root_frame", counted)
+    counts = []
+    try:
+        session = ws.get_session(ws.default_session_id)
+        for size in (5, 50):
+            await ws.shell("f() {\n" + "echo $TOKEN\n" * size + "}")
+            budget = YieldBudget()
+            nodes = await line_nodes(parse("f"), session, budget)
+            placed.clear()
+            served = await unrefused_nodes(
+                nodes, session, ws.registry, ws.namespace, HandOff(), budget
+            )
+            assert len(served) == size + 1
+            counts.append(len(placed))
+        assert counts[0] == counts[1]
     finally:
         await ws.close()

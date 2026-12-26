@@ -45,6 +45,7 @@ from mirage.io.gateway import run_with_egress
 from mirage.io.memory import run_with_memory
 from mirage.io.network import run_with_network
 from mirage.io.types import ByteSource
+from mirage.io.yield_budget import YieldBudget
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.observe.context import RecordingScope, active_records
 from mirage.observe.observer import Observer
@@ -1021,19 +1022,21 @@ async def _fill_managed(
         handed (HandOff): the line's hand-off.
         cancel (asyncio.Event | None): the caller's event.
     """
-    nodes = line_nodes(ast, effective_session)
+    budget = YieldBudget()
+    nodes = await line_nodes(ast, effective_session, budget)
 
-    def plan_names(subset: Sequence[TSNodeLike]) -> frozenset[str]:
-        return fill_names(
+    async def plan_names(subset: Sequence[TSNodeLike]) -> frozenset[str]:
+        return await fill_names(
             effective_session,
             subset,
-            whole=guest_bound(subset, decision),
-            cli_env_names=cli_env_names(
-                subset, effective_session, ws.registry
+            budget,
+            whole=await guest_bound(subset, decision, budget),
+            cli_env_names=await cli_env_names(
+                subset, effective_session, ws.registry, budget
             ),
         )
 
-    names = plan_names(nodes)
+    names = await plan_names(nodes)
     if names:
         served = await unrefused_nodes(
             nodes,
@@ -1041,11 +1044,12 @@ async def _fill_managed(
             ws.registry,
             ws.namespace,
             handed,
+            budget,
             cancel,
         )
         if len(served) != len(nodes):
             nodes = served
-            names = plan_names(served) if served else frozenset()
+            names = await plan_names(served) if served else frozenset()
         # A fetched value can name another managed variable
         # (the arithmetic chase recurses through values), and
         # what a value spells is unknowable before its fetch,
@@ -1069,7 +1073,7 @@ async def _fill_managed(
                 ws.registry.network,
                 fill_env(effective_session, names, sources),
             )
-            names = plan_names(nodes)
+            names = await plan_names(nodes)
 
 
 async def _run_on_line_runtime(
@@ -1138,9 +1142,10 @@ async def _run_on_line_runtime(
         # read any name, so the walk is not consulted. A
         # SecretsError raises through to the generic fold
         # below: the line exits 1 and never runs.
-        whole_names = fill_names(
+        whole_names = await fill_names(
             effective_session,
             [ast],
+            YieldBudget(),
             whole=True,
             cli_env_names=frozenset(),
         )

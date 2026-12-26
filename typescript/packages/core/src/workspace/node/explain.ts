@@ -1958,10 +1958,13 @@ export async function unrefusedNodes(
   // for the gate.
   handed: HandOff,
   reparse: (line: string) => TSNodeLike,
+  budget: YieldBudget,
   signal?: AbortSignal,
 ): Promise<TSNodeLike[]> {
   const out: TSNodeLike[] = []
+  const frames = new Map<number | TSNodeLike, Frame>()
   for (const [position, node] of nodes.entries()) {
+    await budget.run()
     // Each node is read in the frame of its own tree: the line's, or
     // the one a stored body was parsed from, which is the frame its gate
     // will read it in. An alias expansion is parsed here with a rest
@@ -1971,7 +1974,7 @@ export async function unrefusedNodes(
     const item = soleLiteralCommand(
       node,
       session,
-      gateFrame(node, nodes[0] ?? node, session, handed),
+      gateFrame(node, nodes[0] ?? node, session, handed, frames),
       reparse,
     )
     if (item === null) {
