@@ -43,7 +43,7 @@ const WRITES = [
 
 // Mirrors python's tests/commands/cli/builtin/trello/test_tree.py.
 describe('trello tree', () => {
-  it('keeps the verbs the mount spoke and registers itself', () => {
+  it('registers the Trello command tree', () => {
     expect(TRELLO.spec.subcommands.map((g) => g.name)).toEqual(['board', 'list', 'label', 'card'])
     expect(leaf('board').subcommands.map((v) => v.name)).toEqual(['list', 'show', 'members'])
     expect(leaf('card').subcommands.map((v) => v.name)).toEqual([

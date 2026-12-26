@@ -39,10 +39,9 @@ def entry_stat(
     a child listing to read back. A kind whose shape differs builds its
     own row instead.
 
-    ``filetype`` is the node's kind: a ``FileType`` for a non-regular
-    node (a directory entry, e.g. a linear team or trello board), a
-    ``ContentType`` for a regular file, whose node kind is then FILE, or
-    None for a regular file typed by its name (a mail attachment).
+    ``filetype`` is a ``FileType`` for a non-regular node such as a
+    directory. A regular file takes a ``ContentType`` or None when
+    its name determines the type (a mail attachment).
 
     Args:
         id_field (str): the ``extra`` key the node's id rides under.

@@ -7,7 +7,7 @@ import { stripSlash } from '@struktoai/mirage-core/utils/slash'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { HfBucketsClient } from '../../core/hf_buckets/client.ts'
 import { GridFSVFS } from '../gridfs/gridfs.ts'
-import { HfModelsVFS } from '@struktoai/mirage-core/vfs/hf_models/hf_models'
+import { HfDatasetsVFS } from '@struktoai/mirage-core/vfs/hf_datasets/hf_datasets'
 import { R2VFS } from '@struktoai/mirage-core/vfs/r2/r2'
 import { S3VFS } from './s3.ts'
 import { installS3Mock, S3MockStore, type S3Mock } from '../../../tests/vfs/s3/mock.ts'
@@ -42,7 +42,7 @@ const PREFIX_BACKENDS: Record<string, (keyPrefix: string | undefined) => string 
   r2: (p) => new R2VFS({ bucket: BUCKET, accountId: 'a', ...opt(p) }).client.config.keyPrefix,
   gridfs: (p) => new GridFSVFS({ uri: 'mongodb://h', database: 'd', ...opt(p) }).config.keyPrefix,
   hf_buckets: (p) => new HfBucketsClient({ bucket: 'o/b', ...opt(p) }).keyPrefix,
-  hf_models: (p) => new HfModelsVFS({ repoId: 'o/r', ...opt(p) }).client.keyPrefix,
+  hf_datasets: (p) => new HfDatasetsVFS({ repoId: 'o/r', ...opt(p) }).client.keyPrefix,
 }
 
 describe('one key prefix rule across backends', () => {

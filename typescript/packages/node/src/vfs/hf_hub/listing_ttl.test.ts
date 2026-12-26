@@ -40,10 +40,10 @@ afterEach(async () => {
   repos = []
 })
 
-// A model repository of its own holding sub/a.txt, sub/b.txt and top.txt,
+// A dataset repository of its own holding sub/a.txt, sub/b.txt and top.txt,
 // its requests recorded from then on.
 async function hub(): Promise<HubRepo> {
-  const repo = await madeRepo(origin)
+  const repo = await madeRepo(origin, 'datasets')
   repos.push(repo)
   await repo.commit({
     'sub/a.txt': ENC.encode('alpha\n'),
@@ -55,7 +55,7 @@ async function hub(): Promise<HubRepo> {
 }
 
 function vfsOf(repo: HubRepo): Promise<VFS> {
-  return buildVfs('hf_models', repo.config())
+  return buildVfs('hf_datasets', repo.config())
 }
 
 function ws(vfs: VFS, ttl = 600): Workspace {

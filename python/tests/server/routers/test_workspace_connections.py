@@ -208,7 +208,6 @@ async def test_restart_reopens_one_connection_for_a_mount_and_a_tool(
             "token",
             {"start_time": "2026-01-01T00:00:00Z"},
         ),
-        ("linear", "linear", "api_key", {"team_ids": ["team"]}),
         ("notion", "ntn", "api_key", {}),
         ("slack", "slack", "token", {"end_time": "2026-02-01T00:00:00Z"}),
     ],
@@ -239,6 +238,39 @@ async def test_one_account_binds_to_both_consumers(
         == TOKEN
     )
     assert getattr(ws.clis()["work"].config, field).get_secret_value() == TOKEN
+    assert await app.state.registry.saved_config("demo", None) == config
+
+
+@pytest.mark.asyncio
+async def test_linear_connection_binds_to_the_scoped_cli_only(app, client):
+    saved = await client.post(
+        "/v1/connections",
+        json={"type": "linear", "name": "team", "fields": {"api_key": TOKEN}},
+    )
+    assert saved.status_code == 201, saved.text
+    assert TOKEN not in saved.text
+    mount = {"connection": "team"}
+    refused = await client.post(
+        "/v1/workspaces",
+        json={"id": "bad", "config": {"mounts": {"/data": mount}}},
+    )
+    assert refused.status_code == 400, refused.text
+    assert TOKEN not in refused.text
+    tool = {
+        "source": {"cli": "linear"},
+        "connection": "team",
+        "config": {"team_ids": ["team"]},
+    }
+    config = {"mounts": {}, "tools": {"work": tool}}
+    made = await client.post(
+        "/v1/workspaces", json={"id": "demo", "config": config}
+    )
+    assert made.status_code == 201, made.text
+    assert TOKEN not in made.text
+    ws = app.state.registry.get("demo").runner.ws
+    bound = ws.clis()["work"].config
+    assert bound.api_key.get_secret_value() == TOKEN
+    assert bound.team_ids == ["team"]
     assert await app.state.registry.saved_config("demo", None) == config
 
 

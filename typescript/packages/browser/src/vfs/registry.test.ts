@@ -18,8 +18,6 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { tokenUrl } from '@struktoai/mirage-core/core/google/client'
 import type { TokenManager } from '@struktoai/mirage-core/core/google/client'
-import { VFSName } from '@struktoai/mirage-core/types'
-import { TrelloVFS } from '@struktoai/mirage-core/vfs/trello/trello'
 import { buildVfs, knownVfsNames, registerVfs } from './registry.ts'
 
 describe('browser VFS registry', () => {
@@ -64,11 +62,6 @@ describe('browser VFS registry', () => {
   it('normalizes snake_case config for every hand-wired backend', async () => {
     const provider = (): Promise<string> => Promise.resolve('https://example.com/signed')
     const cases: [string, Record<string, unknown>, Record<string, unknown>][] = [
-      [
-        'trello',
-        { api_key: 'k', api_token: 't', workspace_id: 'w', board_ids: ['b'], base_url: 'u' },
-        { workspaceId: 'w', boardIds: ['b'], baseUrl: 'u' },
-      ],
       [
         'langfuse',
         { public_key: 'p', secret_key: 's', default_trace_limit: 5 },
@@ -176,8 +169,8 @@ describe('browser VFS registry', () => {
   // the spelling the block wrote, the way the node registry and python's
   // `build_vfs` refuse it.
   it('refuses an unknown config key, schema or none', async () => {
-    await expect(buildVfs('linear', { api_key: 'k', team_idz: ['x'] })).rejects.toThrow(
-      /^linear: team_idz: unrecognized_keys$/,
+    await expect(buildVfs('airtable', { token: 'k', base_idz: ['x'] })).rejects.toThrow(
+      /^airtable: base_idz: unrecognized_keys$/,
     )
     await expect(buildVfs('ram', { root: '/' })).rejects.toThrow(/^ram: root: unrecognized_keys$/)
     await expect(buildVfs('opfs', { root: 'r', roots: 'x' })).rejects.toThrow(
@@ -268,27 +261,6 @@ describe('browser VFS registry', () => {
     expect(knownVfsNames()).toContain('mock-fs')
     const r = await buildVfs('mock-fs', {})
     expect(r.name).toBe('ram')
-  })
-})
-
-describe('browser registry: trello', () => {
-  it('builds trello VFS with apiKey/apiToken', async () => {
-    const r = await buildVfs('trello', { apiKey: 'k', apiToken: 't' })
-    expect(r.name).toBe(VFSName.TRELLO)
-    expect(r).toBeInstanceOf(TrelloVFS)
-  })
-
-  it('accepts snake_case config (api_key, api_token, workspace_id, board_ids)', async () => {
-    const r = (await buildVfs('trello', {
-      api_key: 'k',
-      api_token: 't',
-      workspace_id: 'w1',
-      board_ids: ['b1', 'b2'],
-    })) as TrelloVFS
-    expect(r.config.apiKey).toBe('k')
-    expect(r.config.apiToken).toBe('t')
-    expect(r.config.workspaceId).toBe('w1')
-    expect(r.config.boardIds).toEqual(['b1', 'b2'])
   })
 })
 

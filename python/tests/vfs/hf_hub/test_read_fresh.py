@@ -26,14 +26,14 @@ from mirage.workspace.mount import Mount
 from mirage.workspace.snapshot.drift import ContentDriftError
 from mirage.workspace.snapshot.state import to_state_dict
 from tests.fixtures.handed import call
-from tests.fixtures.hub_repo import BRIDGE, RESOLVE, HubRepo, blob_oid
+from tests.fixtures.hub_repo import BRIDGE, DATASET_RESOLVE, HubRepo, blob_oid
 
 OLD = b"version one\n"
 NEW = b"version two, longer\n"
 
 
 def _vfs(hub: HubRepo):
-    return build_vfs("hf_models", hub.config())
+    return build_vfs("hf_datasets", hub.config())
 
 
 def _ws(vfs, policy: ReadPolicy = ReadPolicy.FRESH) -> Workspace:
@@ -77,7 +77,7 @@ async def _listed_before_the_bytes(hub: HubRepo, path: str, new: bytes):
         # drop the download it holds.
         await hub.commit({path: new}, xet=False)
 
-    await hub.run.before_next([("GET", RESOLVE)], change)
+    await hub.run.before_next([("GET", DATASET_RESOLVE)], change)
 
 
 @pytest.mark.asyncio

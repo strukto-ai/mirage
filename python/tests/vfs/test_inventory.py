@@ -100,7 +100,6 @@ SERVED = {
     },
     "history": {"read", "readdir", "stat"},
     "langfuse": {"read", "readdir", "stat"},
-    "linear": {"read", "readdir", "stat"},
     "mongodb": {"read", "readdir", "stat"},
     "nextcloud": {
         "append",
@@ -222,7 +221,6 @@ SERVED = {
         "unlink",
         "write",
     },
-    "trello": {"read", "readdir", "stat"},
 }
 
 

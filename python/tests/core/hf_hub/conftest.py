@@ -23,12 +23,8 @@ from mirage.types import PathSpec
 from mirage.vfs.hf_buckets.config import HfRepoConfig
 
 
-class FakeClient(HfHubClient):
-    REPO_TYPE = "model"
-    VFS_NAME = "hf_models"
-
-    def __init__(self, config: HfRepoConfig) -> None:
-        super().__init__(account_of(config), config)
+def handle(config: HfRepoConfig, repo_type: str = "model") -> HfHubClient:
+    return HfHubClient(account_of(config), config, repo_type)
 
 
 @pytest.fixture(autouse=True)
@@ -57,14 +53,12 @@ def tree(monkeypatch):
 
 @pytest.fixture
 def client():
-    return FakeClient(HfRepoConfig(repo_id="acme/widget"))
+    return handle(HfRepoConfig(repo_id="acme/widget"))
 
 
 @pytest.fixture
 def prefixed():
-    return FakeClient(
-        HfRepoConfig(repo_id="acme/widget", key_prefix="sub/dir")
-    )
+    return handle(HfRepoConfig(repo_id="acme/widget", key_prefix="sub/dir"))
 
 
 @pytest.fixture

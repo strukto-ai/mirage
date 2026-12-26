@@ -136,7 +136,7 @@
       "targets": [
         "cli-trello"
       ],
-      "command": "trello card update --card_id crd_export --desc_file /board/workspaces/Strukto__org_strukto/boards/Roadmap_Q3__brd_roadmap/members/Sam_Rivera__mem_sam.json | jq -r '.desc' | jq -r '.full_name'",
+      "command": "trello board members brd_roadmap | jq '.[] | select(.member_id == \"mem_sam\")' > /scratch/member.json && trello card update --card_id crd_export --desc_file /scratch/member.json >/dev/null && trello card show crd_export | jq -r '.desc' | jq -r '.full_name'",
       "expect": {
         "exit": 0,
         "stdout": "Sam Rivera\n",
@@ -162,7 +162,7 @@
       "targets": [
         "cli-trello"
       ],
-      "command": "trello card comment --card_id crd_search --text_file /board/workspaces/Strukto__org_strukto/boards/Roadmap_Q3__brd_roadmap/board.json | jq -r '.text' | jq -r '.board_name'",
+      "command": "trello board show brd_roadmap > /scratch/board.json && trello card comment --card_id crd_search --text_file /scratch/board.json | jq -r '.text' | jq -r '.board_name'",
       "expect": {
         "exit": 0,
         "stdout": "Roadmap Q3\n",
@@ -222,7 +222,7 @@
       }
     },
     {
-      "id": "tr_write_desc_file_other_mount",
+      "id": "tr_write_desc_file_preserves_newline",
       "seq": 940019,
       "targets": [
         "cli-trello"
@@ -296,6 +296,32 @@
       "expect": {
         "exit": 0,
         "stdout": "edited note\nedited note\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tr_scope_listing",
+      "seq": 939000,
+      "targets": [
+        "cli-trello-scoped"
+      ],
+      "command": "trello board list | jq -r '.[].board_name'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Ops\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tr_scope_allowed_read",
+      "seq": 939005,
+      "targets": [
+        "cli-trello-scoped"
+      ],
+      "command": "trello board show brd_ops | jq -r .board_id",
+      "expect": {
+        "exit": 0,
+        "stdout": "brd_ops\n",
         "stderr": ""
       }
     },

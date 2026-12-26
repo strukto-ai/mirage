@@ -19,8 +19,6 @@ from mirage.core.hf_hub.client import (
     HfAccountClient,
     HfDatasetsClient,
     HfHubClient,
-    HfModelsClient,
-    HfSpacesClient,
     account_of,
     hub_for,
 )
@@ -30,30 +28,30 @@ from mirage.vfs.hf_buckets.config import HfRepoConfig
 _ACCOUNT = HfAccountClient(HfConfig(endpoint="https://hub.test"))
 
 
-def models(config: HfRepoConfig) -> HfModelsClient:
-    """A model mount's handle, over the account the mount builds."""
-    return HfModelsClient(account_of(config), config)
+def datasets(config: HfRepoConfig) -> HfDatasetsClient:
+    """A dataset mount's handle, over the account the mount builds."""
+    return HfDatasetsClient(account_of(config), config)
 
 
 def test_revision_defaults_to_main_without_a_request():
     """Unlike GitHub's default branch, the Hub creates every repository
     with `main` and offers no way to change which branch is default, so
     naming no revision costs nothing to resolve."""
-    assert models(HfRepoConfig(repo_id="a/b")).revision == "main"
+    assert datasets(HfRepoConfig(repo_id="a/b")).revision == "main"
 
 
 def test_revision_honours_an_explicit_pin():
-    acc = models(HfRepoConfig(repo_id="a/b", revision="v2"))
+    acc = datasets(HfRepoConfig(repo_id="a/b", revision="v2"))
     assert acc.revision == "v2"
 
 
 def test_key_prefix_is_normalized_with_a_trailing_slash():
-    acc = models(HfRepoConfig(repo_id="a/b", key_prefix="/sub/dir"))
+    acc = datasets(HfRepoConfig(repo_id="a/b", key_prefix="/sub/dir"))
     assert acc.key_prefix == "sub/dir/"
 
 
 def test_key_prefix_is_empty_when_unset():
-    assert models(HfRepoConfig(repo_id="a/b")).key_prefix == ""
+    assert datasets(HfRepoConfig(repo_id="a/b")).key_prefix == ""
 
 
 @pytest.mark.parametrize(
@@ -69,35 +67,33 @@ def test_key_prefix_is_empty_when_unset():
 def test_repo_path_joins_the_prefix_exactly_once(prefix, local, expected):
     """The prefix is normalized with a trailing slash, so a hand-written
     join produced `sub/dir//a.txt` and 404'd every prefixed read."""
-    acc = models(HfRepoConfig(repo_id="a/b", key_prefix=prefix))
+    acc = datasets(HfRepoConfig(repo_id="a/b", key_prefix=prefix))
     assert acc.repo_path(local) == expected
 
 
 def test_expand_commits_defaults_to_deciding_by_size():
-    assert models(HfRepoConfig(repo_id="a/b")).expand_commits is None
+    assert datasets(HfRepoConfig(repo_id="a/b")).expand_commits is None
 
 
 def test_the_pool_waits_the_configured_timeout_without_progress():
-    assert models(HfRepoConfig(repo_id="a/b")).account.pool._timeout == (
+    assert datasets(HfRepoConfig(repo_id="a/b")).account.pool._timeout == (
         stall_timeout(30)
     )
-    assert models(
+    assert datasets(
         HfRepoConfig(repo_id="a/b", timeout=5)
     ).account.pool._timeout == stall_timeout(5)
 
 
 @pytest.mark.parametrize(
-    "client_cls,repo_type,uri",
+    "repo_type,uri",
     [
-        (HfModelsClient, "model", "hf://models/org/repo"),
-        (HfDatasetsClient, "dataset", "hf://datasets/org/repo"),
-        (HfSpacesClient, "space", "hf://spaces/org/repo"),
+        ("model", "hf://models/org/repo"),
+        ("dataset", "hf://datasets/org/repo"),
+        ("space", "hf://spaces/org/repo"),
     ],
 )
-def test_each_repo_kind_sends_its_own_type(client_cls, repo_type, uri):
-    config = HfRepoConfig(repo_id="org/repo")
-    acc = client_cls(account_of(config), config)
-    assert acc.REPO_TYPE == repo_type
+def test_each_repo_kind_sends_its_own_type(repo_type, uri):
+    acc = hub_for(_ACCOUNT, "org/repo", repo_type)
     assert acc.repo_type == repo_type
     assert acc.bucket_uri == uri
 
@@ -106,7 +102,7 @@ def test_the_mount_account_carries_its_credential_and_origin():
     config = HfRepoConfig(
         repo_id="a/b", token="t", endpoint="https://hub.example"
     )
-    acc = models(config)
+    acc = datasets(config)
     assert acc.account.token.get_secret_value() == "t"
     assert acc.endpoint == "https://hub.example"
 

@@ -30,10 +30,10 @@ import { MountRegistry } from '../workspace/mount/registry.ts'
 import { buildMountArgs, toStateDict } from '../workspace/snapshot/state.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { VFS, VFS_BRAND } from './base.ts'
+import { GitHubVFS } from './github/github.ts'
 import { RAMVFS } from './ram/ram.ts'
 import { RAMStore } from './ram/store.ts'
 import { vfsStateRequiresOverride } from './secrets.ts'
-import { TrelloVFS } from './trello/trello.ts'
 import type { Handed } from './types.ts'
 import { type VFSOptions } from './base.ts'
 
@@ -572,10 +572,10 @@ describe('supports', () => {
         ])
       }
     }
-    const limited = { apiKey: 'k', apiToken: 't' }
-    const uncapped = new TrelloVFS(limited)
+    const limited = { owner: 'org', repo: 'repo' }
+    const uncapped = new GitHubVFS(limited)
     uncapped.walkLimit = -1
     expect(uncapped.supports('files_containing')).toBe(false)
-    expect(new TrelloVFS(limited).supports('files_containing')).toBe(true)
+    expect(new GitHubVFS(limited).supports('files_containing')).toBe(true)
   })
 })

@@ -100,7 +100,7 @@ class LenientStat extends Minimal {
 
 /**
  * Reads through its folder's row and answers existence from the row at the
- * path, as Trello and Box do. Mirrors Python's `RowsHanded`.
+ * path, as Box does. Mirrors Python's `RowsHanded`.
  */
 class RowsHanded extends Minimal {
   override readonly handed = { read: ['parent'], exists: ['entry'] } as const

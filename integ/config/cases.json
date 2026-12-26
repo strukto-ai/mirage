@@ -179,15 +179,15 @@
     },
     {
       "id": "unknown_key_is_refused_by_name",
-      "vfs": "linear",
+      "vfs": "airtable",
       "config": {
-        "api_key": "k",
-        "team_idz": [
+        "token": "k",
+        "base_idz": [
           "x"
         ]
       },
       "expect": {
-        "refused": "linear: team_idz: "
+        "refused": "airtable: base_idz: "
       }
     },
     {

@@ -12,11 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import re
-from collections.abc import Collection, Iterable
-from typing import Any
-
-from mirage.core.render.json import json_text
 from mirage.types import JsonValue
 
 _HEX_LETTERS = frozenset("abcdef")
@@ -24,12 +19,8 @@ _HEX_LETTERS = frozenset("abcdef")
 # digit closing a ``\u00XX`` control character. Each can run into the word
 # after it, so ``\nice`` holds "nice" where the message holds "ice".
 _ESCAPE_LETTERS = frozenset("abcdefnrt")
-# A word a provider's search reads as grep -w does: ASCII letters and
-# digits, with sentence punctuation around them at most.
 # The largest rendered file whose text a listing entry keeps (``kept_text``).
 KEPT_TEXT_MAX = 8192
-_ASCII_SPACE = re.compile(r"[ \t\n\r\f\v]+")
-_PLAIN_WORD = re.compile(r"[.,;:!?\"'()\[\]]*[A-Za-z0-9]+[.,;:!?\"'()\[\]]*")
 
 
 def record_queries(
@@ -71,64 +62,6 @@ def record_queries(
     if not rest:
         return None
     return [text, rest] if whole_word else [rest]
-
-
-def non_plain_words(text: str) -> list[str]:
-    """The words of ``text`` a provider's search may split otherwise than
-    grep -w: a link, an address, markup, an entity, a hyphenated or
-    non-ASCII word. Words split at ASCII whitespace only, so both hosts
-    split alike and a non-ASCII space stays inside its word.
-
-    Args:
-        text (str): a field the provider's search reads.
-    """
-    return [
-        word
-        for word in _ASCII_SPACE.split(text)
-        if word and not _PLAIN_WORD.fullmatch(word)
-    ]
-
-
-def unsearched_text(
-    fields: Iterable[tuple[str, Any]], searched: Collection[str]
-) -> str:
-    """The normalized fields and words a provider's search does not read.
-
-    Args:
-        fields (Iterable[tuple[str, Any]]): normalized record fields.
-        searched (Collection[str]): fields searched for plain words.
-    """
-    rest = {}
-    words = []
-    for key, value in fields:
-        if key not in searched:
-            rest[key] = value
-        elif isinstance(value, str):
-            words.extend(non_plain_words(value))
-    return " ".join([json_text(rest), *words]).lower()
-
-
-def may_hold(
-    asked: list[list[str]],
-    named: dict[str, set[str]],
-    record_id: str,
-    kept: str,
-) -> bool:
-    """Whether a record may hold one of the asked texts: each word of one
-    is named for the record by the provider's search, asked word by word,
-    or held by the text the listing kept.
-
-    Args:
-        asked (list[list[str]]): each searched text's lowercase words.
-        named (dict[str, set[str]]): the record ids each word's search
-            named.
-        record_id (str): the record's id.
-        kept (str): the record's kept text, lowercase.
-    """
-    return any(
-        all(record_id in named[word] or word in kept for word in words)
-        for words in asked
-    )
 
 
 def kept_text(rendered: bytes) -> dict[str, JsonValue]:

@@ -44,8 +44,6 @@ const REVALIDATABLE = [
   'gridfs',
   'hf_buckets',
   'hf_datasets',
-  'hf_models',
-  'hf_spaces',
   'minio',
   'oci',
   'onedrive',

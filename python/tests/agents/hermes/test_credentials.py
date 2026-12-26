@@ -297,10 +297,7 @@ UNCHECKED_VFS = {
     "github",
     "hf_buckets",
     "hf_datasets",
-    "hf_models",
-    "hf_spaces",
     "langfuse",
-    "linear",
     "machine",
     "nextcloud",
     "notion",
@@ -313,7 +310,6 @@ UNCHECKED_VFS = {
     "slack",
     "sql",
     "tidb_filesystem",
-    "trello",
     "wandb",
 }
 UNCHECKED_MACHINES = {

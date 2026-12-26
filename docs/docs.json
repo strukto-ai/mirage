@@ -198,8 +198,7 @@
                     "icon": "sparkles",
                     "pages": [
                       "home/setup/qdrant",
-                      "home/setup/hf_datasets",
-                      "home/setup/hf_models"
+                      "home/setup/hf_datasets"
                     ]
                   },
                   {
@@ -207,8 +206,6 @@
                     "icon": "code",
                     "pages": [
                       "home/setup/github",
-                      "home/setup/hf_spaces",
-                      "home/setup/linear",
                       "home/setup/wandb",
                       "home/setup/langfuse"
                     ]
@@ -227,8 +224,7 @@
                     "group": "Productivity",
                     "icon": "list-check",
                     "pages": [
-                      "home/setup/notion",
-                      "home/setup/trello"
+                      "home/setup/notion"
                     ]
                   }
                 ]
@@ -615,8 +611,7 @@
                 "icon": "sparkles",
                 "pages": [
                   "python/vfs/qdrant",
-                  "python/vfs/hf_datasets",
-                  "python/vfs/hf_models"
+                  "python/vfs/hf_datasets"
                 ]
               },
               {
@@ -624,8 +619,6 @@
                 "icon": "code",
                 "pages": [
                   "python/vfs/github",
-                  "python/vfs/hf_spaces",
-                  "python/vfs/linear",
                   "python/vfs/wandb",
                   "python/vfs/langfuse",
                   "python/vfs/mcp"
@@ -646,8 +639,7 @@
                 "group": "Productivity",
                 "icon": "list-check",
                 "pages": [
-                  "python/vfs/notion",
-                  "python/vfs/trello"
+                  "python/vfs/notion"
                 ]
               },
               "python/vfs/new"
@@ -887,8 +879,7 @@
                 "icon": "sparkles",
                 "pages": [
                   "typescript/vfs/qdrant",
-                  "typescript/vfs/hf_datasets",
-                  "typescript/vfs/hf_models"
+                  "typescript/vfs/hf_datasets"
                 ]
               },
               {
@@ -896,8 +887,6 @@
                 "icon": "code",
                 "pages": [
                   "typescript/vfs/github",
-                  "typescript/vfs/hf_spaces",
-                  "typescript/vfs/linear",
                   "typescript/vfs/wandb",
                   "typescript/vfs/langfuse",
                   "typescript/vfs/mcp"
@@ -918,8 +907,7 @@
                 "group": "Productivity",
                 "icon": "list-check",
                 "pages": [
-                  "typescript/vfs/notion",
-                  "typescript/vfs/trello"
+                  "typescript/vfs/notion"
                 ]
               },
               "typescript/vfs/new"
@@ -1266,6 +1254,14 @@
       "destination": "/home/setup/vfs"
     },
     {
+      "source": "/home/setup/hf_models",
+      "destination": "/home/setup/cli/hf"
+    },
+    {
+      "source": "/home/setup/hf_spaces",
+      "destination": "/home/setup/cli/hf"
+    },
+    {
       "source": "/home/setup/jaeger",
       "destination": "/home/setup/vfs"
     },
@@ -1274,8 +1270,16 @@
       "destination": "/home/setup/vfs"
     },
     {
+      "source": "/home/setup/linear",
+      "destination": "/home/setup/cli/linear"
+    },
+    {
       "source": "/home/setup/mem0",
       "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/setup/trello",
+      "destination": "/home/setup/cli/trello"
     },
     {
       "source": "/home/setup/onenote",
@@ -1290,6 +1294,14 @@
       "destination": "/home/setup/vfs"
     },
     {
+      "source": "/python/vfs/hf_models",
+      "destination": "/python/cli/hf"
+    },
+    {
+      "source": "/python/vfs/hf_spaces",
+      "destination": "/python/cli/hf"
+    },
+    {
       "source": "/python/vfs/jaeger",
       "destination": "/home/setup/vfs"
     },
@@ -1298,8 +1310,16 @@
       "destination": "/home/setup/vfs"
     },
     {
+      "source": "/python/vfs/linear",
+      "destination": "/python/cli/linear"
+    },
+    {
       "source": "/python/vfs/mem0",
       "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/python/vfs/trello",
+      "destination": "/python/cli/trello"
     },
     {
       "source": "/python/vfs/onenote",
@@ -1314,6 +1334,14 @@
       "destination": "/home/setup/vfs"
     },
     {
+      "source": "/typescript/vfs/hf_models",
+      "destination": "/typescript/cli/hf"
+    },
+    {
+      "source": "/typescript/vfs/hf_spaces",
+      "destination": "/typescript/cli/hf"
+    },
+    {
       "source": "/typescript/vfs/jaeger",
       "destination": "/home/setup/vfs"
     },
@@ -1322,8 +1350,16 @@
       "destination": "/home/setup/vfs"
     },
     {
+      "source": "/typescript/vfs/linear",
+      "destination": "/typescript/cli/linear"
+    },
+    {
       "source": "/typescript/vfs/mem0",
       "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/typescript/vfs/trello",
+      "destination": "/typescript/cli/trello"
     },
     {
       "source": "/typescript/vfs/onenote",
@@ -1559,11 +1595,11 @@
     },
     {
       "source": "/typescript/setup/hf_models",
-      "destination": "/typescript/vfs/hf_models"
+      "destination": "/typescript/cli/hf"
     },
     {
       "source": "/typescript/setup/hf_spaces",
-      "destination": "/typescript/vfs/hf_spaces"
+      "destination": "/typescript/cli/hf"
     },
     {
       "source": "/typescript/setup/jaeger",
@@ -1579,7 +1615,7 @@
     },
     {
       "source": "/typescript/setup/linear",
-      "destination": "/typescript/vfs/linear"
+      "destination": "/typescript/cli/linear"
     },
     {
       "source": "/typescript/setup/machine",
@@ -1683,7 +1719,7 @@
     },
     {
       "source": "/typescript/setup/trello",
-      "destination": "/typescript/vfs/trello"
+      "destination": "/typescript/cli/trello"
     },
     {
       "source": "/typescript/setup/upstash",
@@ -2151,11 +2187,11 @@
     },
     {
       "source": "/python/resource/hf_models",
-      "destination": "/python/vfs/hf_models"
+      "destination": "/python/cli/hf"
     },
     {
       "source": "/python/resource/hf_spaces",
-      "destination": "/python/vfs/hf_spaces"
+      "destination": "/python/cli/hf"
     },
     {
       "source": "/python/resource/index",
@@ -2171,7 +2207,7 @@
     },
     {
       "source": "/python/resource/linear",
-      "destination": "/python/vfs/linear"
+      "destination": "/python/cli/linear"
     },
     {
       "source": "/python/resource/mem0",
@@ -2271,7 +2307,7 @@
     },
     {
       "source": "/python/resource/trello",
-      "destination": "/python/vfs/trello"
+      "destination": "/python/cli/trello"
     },
     {
       "source": "/python/resource/wasabi",
@@ -2359,7 +2395,7 @@
     },
     {
       "source": "/python/setup/linear",
-      "destination": "/python/vfs/linear"
+      "destination": "/python/cli/linear"
     },
     {
       "source": "/python/setup/mem0",
@@ -2403,7 +2439,7 @@
     },
     {
       "source": "/python/setup/trello",
-      "destination": "/python/vfs/trello"
+      "destination": "/python/cli/trello"
     },
     {
       "source": "/python/watch",

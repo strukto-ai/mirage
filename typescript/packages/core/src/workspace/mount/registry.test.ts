@@ -239,20 +239,20 @@ describe('MountRegistry.resolveMount: cross-mount fallback', () => {
 
   it('finds nested VFS mount even when a parent mount intercepts cwd', async () => {
     const reg = new MountRegistry(
-      { '/home': new RAMStubVFS(), '/home/zecheng/linear': new RAMStubVFS() },
+      { '/home': new RAMStubVFS(), '/home/zecheng/notes': new RAMStubVFS() },
       MountMode.READ,
     )
-    const linear = reg.mountForPrefix('/home/zecheng/linear')
-    const [linearSearch] = command({
-      name: 'linear-search',
+    const notes = reg.mountForPrefix('/home/zecheng/notes')
+    const [notesSearch] = command({
+      name: 'notes-search',
       vfs: 'ram',
       spec: EMPTY_SPEC,
       fn: NOOP_CMD,
     })
-    if (linearSearch === undefined) throw new Error('missing linear-search cmd')
-    linear.register(linearSearch)
-    const mount = await reg.resolveMount('linear-search', [], '/home/zecheng')
-    expect(mount).toBe(linear)
+    if (notesSearch === undefined) throw new Error('missing notes-search cmd')
+    notes.register(notesSearch)
+    const mount = await reg.resolveMount('notes-search', [], '/home/zecheng')
+    expect(mount).toBe(notes)
   })
 
   it('returns null when no mount has the command', async () => {
@@ -266,7 +266,7 @@ describe('MountRegistry.resolveMount: cross-mount fallback', () => {
 
   it('returns null when cwd matches no mount and no mount has the command', async () => {
     const reg = new MountRegistry({ '/a': new RAMStubVFS() }, MountMode.READ)
-    const mount = await reg.resolveMount('linear-search', [], '/somewhere/else')
+    const mount = await reg.resolveMount('notes-search', [], '/somewhere/else')
     expect(mount).toBeNull()
   })
 

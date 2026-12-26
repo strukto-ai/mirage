@@ -1,8 +1,6 @@
 {
   "targets": [
     "langfuse",
-    "trello",
-    "linear",
     "slack",
     "gmail",
     "email"
@@ -43,8 +41,6 @@
       "seq": 620003,
       "targets": [
         "langfuse",
-        "trello",
-        "linear",
         "slack"
       ],
       "command": "grep x {mount}/__nf_missing__",
@@ -79,8 +75,6 @@
       "seq": 620006,
       "targets": [
         "langfuse",
-        "trello",
-        "linear",
         "slack",
         "gmail",
         "email"
@@ -103,8 +97,6 @@
       },
       "targets": [
         "langfuse",
-        "trello",
-        "linear",
         "slack",
         "gmail",
         "email"
@@ -325,8 +317,6 @@
       "seq": 620041,
       "targets": [
         "langfuse",
-        "trello",
-        "linear",
         "slack"
       ],
       "command": "rg x {mount}/__nf_missing__",
@@ -351,8 +341,6 @@
       "seq": 620044,
       "targets": [
         "langfuse",
-        "trello",
-        "linear",
         "slack",
         "gmail",
         "email"
@@ -385,8 +373,6 @@
       },
       "targets": [
         "langfuse",
-        "trello",
-        "linear",
         "slack",
         "gmail",
         "email"

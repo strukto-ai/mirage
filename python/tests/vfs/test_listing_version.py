@@ -125,49 +125,44 @@ async def _hub_counts(hub: HubRepo) -> tuple[int, int]:
     return (await hub.count("revision"), await hub.count("tree"))
 
 
-def _hf(
-    name: str, segment: str
-) -> Callable[[pytest.FixtureRequest], AsyncIterator[Harness]]:
-    @asynccontextmanager
-    async def harness(
-        request: pytest.FixtureRequest,
-    ) -> AsyncIterator[Harness]:
-        # The repository runs on a loop of its own, as GitHub's does.
-        origin = request.getfixturevalue("hub_origin")
-        thread = LoopThread()
+@asynccontextmanager
+async def _hf_datasets(
+    request: pytest.FixtureRequest,
+) -> AsyncIterator[Harness]:
+    # The repository runs on a loop of its own, as GitHub's does.
+    origin = request.getfixturevalue("hub_origin")
+    thread = LoopThread()
+    try:
+        hub = thread.run(made_repo(origin, "datasets"))
         try:
-            hub = thread.run(made_repo(origin, segment))
-            try:
-                thread.run(
-                    hub.commit({"docs/sub/a.txt": b"a\n", "top.txt": b"t\n"})
-                )
-                ws = Workspace(
-                    {
-                        "/m": Mount(
-                            vfs=build_vfs(name, hub.config()),
-                            mode=MountMode.READ,
-                            read=ReadSpec(policy=ReadPolicy.FRESH, ttl=600),
-                        )
-                    }
-                )
-                try:
-                    yield Harness(
-                        ws=ws,
-                        key="/m",
-                        nested="/m/docs/sub",
-                        counts=lambda: thread.run(_hub_counts(hub)),
-                        change=lambda: thread.run(
-                            hub.commit({"docs/new.txt": b"n\n"})
-                        ),
+            thread.run(
+                hub.commit({"docs/sub/a.txt": b"a\n", "top.txt": b"t\n"})
+            )
+            ws = Workspace(
+                {
+                    "/m": Mount(
+                        vfs=build_vfs("hf_datasets", hub.config()),
+                        mode=MountMode.READ,
+                        read=ReadSpec(policy=ReadPolicy.FRESH, ttl=600),
                     )
-                finally:
-                    await ws.close()
+                }
+            )
+            try:
+                yield Harness(
+                    ws=ws,
+                    key="/m",
+                    nested="/m/docs/sub",
+                    counts=lambda: thread.run(_hub_counts(hub)),
+                    change=lambda: thread.run(
+                        hub.commit({"docs/new.txt": b"n\n"})
+                    ),
+                )
             finally:
-                thread.run(hub.run.close())
+                await ws.close()
         finally:
-            thread.close()
-
-    return harness
+            thread.run(hub.run.close())
+    finally:
+        thread.close()
 
 
 @asynccontextmanager
@@ -246,9 +241,7 @@ HARNESSES: dict[
     str, Callable[[pytest.FixtureRequest], AsyncIterator[Harness]]
 ] = {
     "github": _github,
-    "hf_models": _hf("hf_models", "models"),
-    "hf_datasets": _hf("hf_datasets", "datasets"),
-    "hf_spaces": _hf("hf_spaces", "spaces"),
+    "hf_datasets": _hf_datasets,
     "disk": _disk,
 }
 
@@ -275,8 +268,6 @@ def test_the_harness_roster_is_pinned():
         "disk",
         "github",
         "hf_datasets",
-        "hf_models",
-        "hf_spaces",
     ]
 
 

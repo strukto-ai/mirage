@@ -148,15 +148,12 @@ need their client packages installed.
 | --- | :-: | :-: | :-: | :-: |
 | <img noZoom src="/images/qdrant-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Qdrant](/home/setup/qdrant) | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/huggingface-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Hugging Face Datasets](/home/setup/hf_datasets) | ✓ | ✓ |  | ✓ |
-| <img noZoom src="/images/huggingface-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Hugging Face Models](/home/setup/hf_models) | ✓ | ✓ |  | ✓ |
 
 ### Developer
 
 | VFS | Python | Node.js | Browser | Cloudflare |
 | --- | :-: | :-: | :-: | :-: |
 | <Icon icon="github" size={14} /> [GitHub](/home/setup/github) | ✓ | ✓ | ✓ | ✓ |
-| <img noZoom src="/images/huggingface-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Hugging Face Spaces](/home/setup/hf_spaces) | ✓ | ✓ |  | ✓ |
-| <img noZoom src="/images/linear-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Linear](/home/setup/linear) | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/wandb-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Weights & Biases](/home/setup/wandb) | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/langfuse-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Langfuse](/home/setup/langfuse) | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/mcp-icon.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[MCP resources](/home/tools/mcp#read-resources-as-files) | ✓ | ✓ |  | ✓ |
@@ -176,7 +173,6 @@ need their client packages installed.
 | VFS | Python | Node.js | Browser | Cloudflare |
 | --- | :-: | :-: | :-: | :-: |
 | <img noZoom src="/images/notion-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Notion](/home/setup/notion) | ✓ | ✓ | ✓ | ✓ |
-| <img noZoom src="/images/trello-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Trello](/home/setup/trello) | ✓ | ✓ | ✓ | ✓ |
 
 To virtualize anything else, see [Adding a New VFS](/home/setup/vfs/new).
 
@@ -213,7 +209,7 @@ VFS.
 | `bounded` | Without asking the VFS, for `ttl` seconds: 600 by default. The default. |
 | `fresh` | Only after the VFS confirms the file did not change, by ETag or version. |
 
-Under `bounded`, a command that needs one answer from a service such as Linear
+Under `bounded`, a command that needs one answer from a service such as Slack
 or Gmail twice asks for it once, and uses it for at most 30 seconds. Under
 `fresh`, it asks every time.
 

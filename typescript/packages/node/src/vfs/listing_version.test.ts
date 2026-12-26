@@ -89,23 +89,21 @@ async function githubHarness(): Promise<Harness> {
   }
 }
 
-function hfHarness(name: string, segment: string): () => Promise<Harness> {
-  return async () => {
-    const repo = await madeRepo(hfHubOrigin, segment)
-    await repo.commit({ 'docs/sub/a.txt': 'a\n', 'top.txt': 't\n' })
-    await repo.run.recordRequests()
-    const vfs = await buildVfs(name, repo.config())
-    const ws = new NodeWorkspace({
-      '/m': new Mount(vfs, { mode: MountMode.READ, read: { policy: ReadPolicy.FRESH, ttl: 600 } }),
-    })
-    return {
-      ws,
-      key: '/m',
-      nested: '/m/docs/sub',
-      counts: async () => [await repo.count('revision'), await repo.count('tree')],
-      change: () => repo.commit({ 'docs/new.txt': 'n\n' }),
-      close: () => repo.run.close(),
-    }
+async function hfDatasetsHarness(): Promise<Harness> {
+  const repo = await madeRepo(hfHubOrigin, 'datasets')
+  await repo.commit({ 'docs/sub/a.txt': 'a\n', 'top.txt': 't\n' })
+  await repo.run.recordRequests()
+  const vfs = await buildVfs('hf_datasets', repo.config())
+  const ws = new NodeWorkspace({
+    '/m': new Mount(vfs, { mode: MountMode.READ, read: { policy: ReadPolicy.FRESH, ttl: 600 } }),
+  })
+  return {
+    ws,
+    key: '/m',
+    nested: '/m/docs/sub',
+    counts: async () => [await repo.count('revision'), await repo.count('tree')],
+    change: () => repo.commit({ 'docs/new.txt': 'n\n' }),
+    close: () => repo.run.close(),
   }
 }
 
@@ -178,9 +176,7 @@ async function diskHarness(): Promise<Harness> {
 // declaring backend adds its row with its declaration.
 const HARNESSES: Record<string, () => Promise<Harness>> = {
   github: githubHarness,
-  hf_models: hfHarness('hf_models', 'models'),
-  hf_datasets: hfHarness('hf_datasets', 'datasets'),
-  hf_spaces: hfHarness('hf_spaces', 'spaces'),
+  hf_datasets: hfDatasetsHarness,
   disk: diskHarness,
 }
 
@@ -253,13 +249,7 @@ describe('listing version declarations', () => {
   it('the harness roster is pinned', () => {
     // A literal, not the derived set: the expectation must not move with the
     // spec it checks.
-    expect(Object.keys(HARNESSES).sort()).toEqual([
-      'disk',
-      'github',
-      'hf_datasets',
-      'hf_models',
-      'hf_spaces',
-    ])
+    expect(Object.keys(HARNESSES).sort()).toEqual(['disk', 'github', 'hf_datasets'])
   })
 })
 

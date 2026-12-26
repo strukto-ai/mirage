@@ -75,12 +75,12 @@ def served(*mocks: type) -> set[str]:
     }
 
 
-def test_a_service_on_a_mock_is_a_cli_and_a_mount():
+def test_services_on_mocks_use_their_cli_and_available_mounts():
     workspace = MirageWorkspace(
         "http://gateway:18765/mcp",
         None,
         GatewayClock(),
-        ("linear", "hubspot"),
+        ("linear", "hubspot", "airtable"),
     )
     config = workspace.config("pat@example.com", None)
     linear = {
@@ -96,17 +96,19 @@ def test_a_service_on_a_mock_is_a_cli_and_a_mount():
     assert config["tools"]["hubspot"]["config"]["base_url"] == (
         "http://hubspot:8090"
     )
-    assert config["mounts"]["/linear"] == {
-        "vfs": "linear",
-        "config": linear,
+    assert config["mounts"]["/airtable"] == {
+        "vfs": "airtable",
+        "config": config["tools"]["airtable"]["config"],
         "read": "bounded",
         "ttl": 1,
     }
+    assert "/linear" not in config["mounts"]
     assert "/hubspot" not in config["mounts"]
     assert config["network"]["allowed_domains"] == [
         "gateway",
         "linear",
         "hubspot",
+        "airtable",
     ]
 
 

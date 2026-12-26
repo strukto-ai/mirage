@@ -61,10 +61,6 @@ query TeamMembers($teamId: String!, $first: Int!, $after: String) {
 }
 """
 
-# The one selection an issue renders from. issue.json's size rides the
-# team listing (sizes_always_known) while a read fetches the issue alone,
-# so the two queries must select the same fields or the listed size
-# disagrees with the bytes a read delivers; both are built from this.
 ISSUE_FIELDS = """
 id
 identifier
@@ -95,26 +91,6 @@ query GetIssuesForState(
     + ISSUE_FIELDS
     + """}
     pageInfo { hasNextPage endCursor }
-  }
-}
-"""
-)
-
-TEAM_ISSUES_QUERY = (
-    """
-query TeamIssues(
-  $teamId: String!, $first: Int!, $after: String
-) {
-  team(id: $teamId) {
-    issues(first: $first, after: $after) {
-      nodes {"""
-    + ISSUE_FIELDS
-    + """}
-      pageInfo {
-        hasNextPage
-        endCursor
-      }
-    }
   }
 }
 """

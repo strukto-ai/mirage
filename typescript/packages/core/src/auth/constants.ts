@@ -35,7 +35,7 @@ export const CONNECTION_PROVIDERS: ReadonlyMap<string, ConnectionProvider> = new
       authTypes: CONNECTION_AUTH_TYPES,
     },
   ],
-  ['linear', { credential: 'api_key', cli: 'linear', mount: ['team_ids'], tool: ['team_ids'] }],
+  ['linear', { credential: 'api_key', cli: 'linear', tool: ['team_ids'] }],
   [
     'mcp',
     { credential: 'token', endpoints: ['url'], mount: ['view'], authTypes: CONNECTION_AUTH_TYPES },

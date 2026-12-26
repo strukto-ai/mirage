@@ -12,36 +12,22 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import Any
 
 from mirage.core.api.base import SessionClient
-from mirage.core.api.responses import (
-    CommandAnswers,
-    ListingBodies,
-    ResponseCache,
-)
+from mirage.core.api.responses import CommandAnswers, ResponseCache
 from mirage.core.linear.config import LinearConfig
 
 
 class LinearClient(SessionClient):
-    def __init__(
-        self,
-        config: LinearConfig,
-        capped: Callable[[], bool] = lambda: True,
-    ) -> None:
+    def __init__(self, config: LinearConfig) -> None:
         """Args:
         config (LinearConfig): the account and its team filter.
-        capped (Callable[[], bool]): whether the mount walks under a
-            ``walk_limit``, asked when a listing runs, since the mount
-            settles its own once mounted; a listing then keeps each
-            issue's unsearched text for the search.
         """
         super().__init__(config.timeout)
         self.config = config
-        self.capped = capped
-        self.bodies = ListingBodies()
         self.answers = CommandAnswers()
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.bodies, self.answers)
+        return (self.answers,)

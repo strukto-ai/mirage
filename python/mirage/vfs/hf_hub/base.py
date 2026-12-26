@@ -35,14 +35,7 @@ A = TypeVar("A", bound=HfHubClient)
 
 
 class HfHubVFS(VFS, Generic[A]):
-    """Everything a Hub repo mount does, for whichever repo type it is.
-
-    Models, datasets and spaces are one API and one tree; they differ only
-    in the `repo_type` their client sends and the prompt they carry. A
-    subclass therefore declares `name`, `prompt` and the client class,
-    and nothing else. Keeping the behaviour here rather than copying it
-    three times is what the TypeScript side already does.
-    """
+    """Read a versioned tree from the Hub for a dataset mount."""
 
     client: A
     CLIENT: type[A]

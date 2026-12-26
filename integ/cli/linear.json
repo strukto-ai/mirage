@@ -1172,12 +1172,12 @@
       }
     },
     {
-      "id": "ln_relation_cache_before",
+      "id": "ln_relation_list_before",
       "seq": 567206,
       "targets": [
         "cli-linear"
       ],
-      "command": "cat /issues/teams/PLAT__Platform__team_plat/issues/PLAT-1__iss_plat_1/issue.json | jq -r .state_name",
+      "command": "linear issue list --team PLAT --all-assignees --all-states --json | jq -r '.[] | select(.identifier == \"PLAT-1\") | .state.name'",
       "expect": {
         "exit": 0,
         "stdout": "Done\n",
@@ -1198,12 +1198,12 @@
       }
     },
     {
-      "id": "ln_relation_cache_after",
+      "id": "ln_relation_list_after",
       "seq": 567208,
       "targets": [
         "cli-linear"
       ],
-      "command": "cat /issues/teams/PLAT__Platform__team_plat/issues/PLAT-1__iss_plat_1/issue.json | jq -r .state_name",
+      "command": "linear issue list --team PLAT --all-assignees --all-states --json | jq -r '.[] | select(.identifier == \"PLAT-1\") | .state.name'",
       "expect": {
         "exit": 0,
         "stdout": "Duplicate\n",
@@ -1263,12 +1263,12 @@
       }
     },
     {
-      "id": "ln_relation_cache_restored",
+      "id": "ln_relation_list_restored",
       "seq": 567213,
       "targets": [
         "cli-linear"
       ],
-      "command": "cat /issues/teams/PLAT__Platform__team_plat/issues/PLAT-1__iss_plat_1/issue.json | jq -r .state_name",
+      "command": "linear issue list --team PLAT --all-assignees --all-states --json | jq -r '.[] | select(.identifier == \"PLAT-1\") | .state.name'",
       "expect": {
         "exit": 0,
         "stdout": "Todo\n",

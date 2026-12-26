@@ -40,8 +40,6 @@ NATIVE_RANGE = {
     "gridfs",
     "hf_buckets",
     "hf_datasets",
-    "hf_models",
-    "hf_spaces",
     "machine",
     "nextcloud",
     "onedrive",

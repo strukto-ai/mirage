@@ -48,7 +48,6 @@ import {
   ISSUE_UPDATE_MUTATION,
   TEAM_CYCLES_QUERY,
   TEAM_DOCUMENTS_QUERY,
-  TEAM_ISSUES_QUERY,
   TEAM_LABELS_QUERY,
   TEAM_LIST_QUERY,
   TEAM_MEMBERS_QUERY,
@@ -91,24 +90,6 @@ export function listFilteredIssues(
   sort.push({ manual: { order: 'Ascending', nulls: 'last' } })
   const filter = { ...filters, team: { id: { eq: teamId } } }
   return paginateConnection(transport, FILTERED_ISSUES_QUERY, { filter, sort }, ['issues'], limit)
-}
-
-export function teamIssuePages(
-  transport: LinearTransport,
-  teamId: string,
-  limit?: number,
-): AsyncGenerator<Record<string, unknown>[]> {
-  return connectionPages(transport, TEAM_ISSUES_QUERY, { teamId }, ['team', 'issues'], limit)
-}
-
-export async function listTeamIssues(
-  transport: LinearTransport,
-  teamId: string,
-  limit?: number,
-): Promise<Record<string, unknown>[]> {
-  const issues: Record<string, unknown>[] = []
-  for await (const page of teamIssuePages(transport, teamId, limit)) issues.push(...page)
-  return issues
 }
 
 export function projectIssuePages(

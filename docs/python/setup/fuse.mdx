@@ -85,8 +85,8 @@ mounts:
 
 ## Behavior
 
-- **Files of unknown size.** API mounts (Slack, Trello, ...) report
-  0 bytes until a file is opened. `ls -l`, `du` and `find -size` show 0, and
+- **Files of unknown size.** If a mount cannot report a file's size before
+  opening it, `ls -l`, `du` and `find -size` show 0 bytes.
   `tar` and `rsync` copy such files empty. `cat`, `grep`, `cp` and `wc -c`
   read the full content through `fuse`, and read the file as empty through
   `nfs` and `fskit`, which Mirage warns about. On Windows, `fuse` also shows
@@ -116,7 +116,7 @@ with Workspace(
   unmount, and refuses a `mountpoint` anywhere else.
 - Every VFS on an FSKit mount must know its files' sizes: a file that stats
   0 before it is opened reads as empty. Byte stores (RAM, Disk, Redis, S3,
-  GridFS) and Linear qualify; Mirage warns at mount time about any other.
+  GridFS) qualify. Mirage warns at mount time if sizes can be unknown.
 - `fskit` raises on other OSes; there is no automatic choice between it and
   `fuse`.
 

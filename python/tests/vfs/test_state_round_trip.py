@@ -244,9 +244,9 @@ REDACTION_CASES = [
         ["HF-BUCKET-TOKEN-LEAK"],
     ),
     (
-        "mirage.vfs.hf_models",
-        "HfModelsVFS",
-        "HfModelsConfig",
+        "mirage.vfs.hf_datasets",
+        "HfDatasetsVFS",
+        "HfDatasetsConfig",
         dict(repo_id="o/r", token="HF-REPO-TOKEN-LEAK"),
         ["HF-REPO-TOKEN-LEAK"],
     ),
@@ -292,20 +292,6 @@ REDACTION_CASES = [
         "NotionConfig",
         dict(api_key="NOTION-KEY-LEAK"),
         ["NOTION-KEY-LEAK"],
-    ),
-    (
-        "mirage.vfs.linear",
-        "LinearVFS",
-        "LinearConfig",
-        dict(api_key="LINEAR-KEY-LEAK"),
-        ["LINEAR-KEY-LEAK"],
-    ),
-    (
-        "mirage.vfs.trello",
-        "TrelloVFS",
-        "TrelloConfig",
-        dict(api_key="TRELLO-KEY-LEAK", api_token="TRELLO-TOKEN-LEAK"),
-        ["TRELLO-KEY-LEAK", "TRELLO-TOKEN-LEAK"],
     ),
     (
         "mirage.vfs.email",

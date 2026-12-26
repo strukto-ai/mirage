@@ -61,14 +61,12 @@ describe('VFSName', () => {
     expect(VFSName.S3).toBe('s3')
     expect(VFSName.RAM).toBe('ram')
     expect(VFSName.GITHUB).toBe('github')
-    expect(VFSName.LINEAR).toBe('linear')
     expect(VFSName.GDRIVE).toBe('gdrive')
     expect(VFSName.ONEDRIVE).toBe('onedrive')
     expect(VFSName.SHAREPOINT).toBe('sharepoint')
     expect(VFSName.SLACK).toBe('slack')
     expect(VFSName.DISCORD).toBe('discord')
     expect(VFSName.GMAIL).toBe('gmail')
-    expect(VFSName.TRELLO).toBe('trello')
     expect(VFSName.MONGODB).toBe('mongodb')
     expect(VFSName.GRIDFS).toBe('gridfs')
     expect(VFSName.NOTION).toBe('notion')
@@ -116,11 +114,8 @@ describe('VFSName', () => {
       'gridfs',
       'hf_buckets',
       'hf_datasets',
-      'hf_models',
-      'hf_spaces',
       'history',
       'langfuse',
-      'linear',
       'machine',
       'mcp',
       'minio',
@@ -147,7 +142,6 @@ describe('VFSName', () => {
       'supabase',
       'tencent',
       'tidb_filesystem',
-      'trello',
       'wandb',
       'wasabi',
     ])

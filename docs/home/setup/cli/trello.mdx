@@ -16,8 +16,16 @@ import License from '/snippets/cli/license/trello.mdx'
 
 Mirage provides a custom `trello` command for the [Trello REST API](https://developer.atlassian.com/cloud/trello/rest/).
 
-Create an API key and token in [Trello setup](/home/setup/trello), then
-register them on an existing `ws`.
+## Connect Trello
+
+1. Open the [Power-Up admin portal](https://trello.com/apps/admin) and
+   create a Power-Up or open an existing one.
+2. Under **Trello Auth**, select **Generate a new API Key** and copy the key.
+3. Follow the **Token** link next to the key, review the permissions and
+   select **Allow**. Read access is enough to browse boards. To edit cards,
+   the token also needs write access.
+4. Store the key and token as `TRELLO_API_KEY` and `TRELLO_API_TOKEN` in the
+   host environment.
 
 <Tabs>
   <Tab title="YAML" icon="file-code">
@@ -61,9 +69,11 @@ register them on an existing `ws`.
 ## Read a board
 
 Run `trello board list` to find a board ID, then pass that ID to
-`trello board show`. For example, to read the board with ID `brd_001`, run
+`trello board show`. The first command below pairs each visible board with
+its workspace ID. Replace `brd_001` with a board ID from the output.
 
 ```bash
+trello board list | jq -r '.[] | [.workspace_id, .board_id, .board_name] | @tsv'
 trello board show brd_001
 ```
 

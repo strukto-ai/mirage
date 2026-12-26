@@ -310,11 +310,10 @@ class FakeOpenKwargsVFS(VFS):
 
 
 def test_an_unknown_config_key_is_refused_by_name():
-    """A key no field takes used to be dropped without a word, so a
-    typo'd ``team_idz`` built a linear mount that exposed every team."""
+    """A typo in the configured bases must never expand access."""
     with pytest.raises(ValueError) as caught:
-        build_vfs("linear", {"api_key": "k", "team_idz": ["x"]})
-    assert str(caught.value) == "linear: team_idz: extra_forbidden"
+        build_vfs("airtable", {"token": "k", "base_idz": ["x"]})
+    assert str(caught.value) == "airtable: base_idz: extra_forbidden"
 
 
 def test_every_unknown_key_is_named_in_the_order_given():

@@ -1796,21 +1796,15 @@
       "mounts": [
         {
           "path": "/repo",
-          "vfs": "hf_models",
+          "vfs": "hf_datasets",
           "backend": "hf_hub",
-          "repo": "integ/repo-v1"
+          "repo": "integ/files-v1"
         },
         {
           "path": "/data",
           "vfs": "hf_datasets",
           "backend": "hf_hub",
           "repo": "integ/data-v1"
-        },
-        {
-          "path": "/space",
-          "vfs": "hf_spaces",
-          "backend": "hf_hub",
-          "repo": "integ/space-v1"
         }
       ]
     },
@@ -1826,12 +1820,6 @@
         "hf"
       ],
       "mounts": [
-        {
-          "path": "/repo",
-          "vfs": "hf_models",
-          "backend": "hf_hub",
-          "repo": "integ/repo-cli"
-        },
         {
           "path": "/scratch",
           "vfs": "ram",
@@ -2528,10 +2516,6 @@
       ],
       "mounts": [
         {
-          "path": "/issues",
-          "vfs": "linear"
-        },
-        {
           "path": "/scratch",
           "vfs": "ram",
           "backend": "memory"
@@ -2835,12 +2819,6 @@
       ],
       "mounts": [
         {
-          "path": "/board",
-          "vfs": "trello",
-          "backend": "trello",
-          "mode": "read"
-        },
-        {
           "path": "/scratch",
           "vfs": "ram",
           "backend": "memory"
@@ -2858,19 +2836,17 @@
       "clis": [
         "trello"
       ],
-      "cli_scope": "/scoped",
+      "trello_scope": {
+        "workspace_id": "org_strukto",
+        "board_ids": [
+          "brd_ops"
+        ]
+      },
       "mounts": [
         {
-          "path": "/scoped",
-          "vfs": "trello",
-          "backend": "trello",
-          "mode": "read",
-          "config": {
-            "workspace_id": "org_strukto",
-            "board_ids": [
-              "brd_ops"
-            ]
-          }
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "memory"
         }
       ]
     },
@@ -3047,70 +3023,6 @@
       ]
     },
     {
-      "id": "trello",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "trello",
-      "facet": "project",
-      "mounts": [
-        {
-          "path": "/board",
-          "vfs": "trello",
-          "backend": "trello"
-        },
-        {
-          "path": "/scratch",
-          "vfs": "ram",
-          "backend": "ram"
-        }
-      ]
-    },
-    {
-      "id": "trello-scoped",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "trello",
-      "facet": "project",
-      "mounts": [
-        {
-          "path": "/scoped",
-          "vfs": "trello",
-          "backend": "trello",
-          "config": {
-            "workspace_id": "org_strukto",
-            "board_ids": [
-              "brd_ops"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": "linear",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "service": "linear",
-      "facet": "project",
-      "mounts": [
-        {
-          "path": "/issues",
-          "vfs": "linear",
-          "backend": "linear"
-        },
-        {
-          "path": "/scratch",
-          "vfs": "ram",
-          "backend": "ram"
-        }
-      ]
-    },
-    {
       "id": "langfuse",
       "hosts": [
         "python",
@@ -3262,22 +3174,6 @@
       ]
     },
     {
-      "id": "argerr-linear",
-      "facet": "argerr",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "mounts": [
-        {
-          "path": "/linear",
-          "vfs": "arg_error",
-          "backend": "linear",
-          "mode": "read"
-        }
-      ]
-    },
-    {
       "id": "argerr-onedrive",
       "facet": "argerr",
       "hosts": [
@@ -3321,22 +3217,6 @@
           "path": "/slack",
           "vfs": "arg_error",
           "backend": "slack",
-          "mode": "read"
-        }
-      ]
-    },
-    {
-      "id": "argerr-trello",
-      "facet": "argerr",
-      "hosts": [
-        "python",
-        "typescript-node"
-      ],
-      "mounts": [
-        {
-          "path": "/trello",
-          "vfs": "arg_error",
-          "backend": "trello",
           "mode": "read"
         }
       ]

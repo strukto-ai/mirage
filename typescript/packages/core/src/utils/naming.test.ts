@@ -72,10 +72,7 @@ describe('makeIdName', () => {
 
 describe('fitIdName', () => {
   it('does not re-sanitize the label', () => {
-    // Linear's team directory joins two sanitized parts with the separator
-    // itself; running sanitizeName over that would collapse `__` to `_` and
-    // change the name's shape, which is why the budget takes an
-    // already-transformed label.
+    // Sanitizing the label again would collapse the separator to one underscore.
     expect(fitIdName('ENG__Engineering', 't1')).toBe('ENG__Engineering__t1')
   })
 

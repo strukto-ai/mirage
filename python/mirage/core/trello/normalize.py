@@ -25,13 +25,6 @@ from mirage.utils.records import (
 )
 
 
-def normalize_workspace(workspace: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "workspace_id": pick_string(workspace, "id"),
-        "workspace_name": pick_string(workspace, "displayName", "name"),
-    }
-
-
 def normalize_board(board: dict[str, Any]) -> dict[str, Any]:
     return {
         "board_id": pick_string(board, "id"),
@@ -103,8 +96,3 @@ def normalize_comment(
         "text": string_of(data, "text"),
         "created_at": pick_string(comment, "date"),
     }
-
-
-# The fields of a card's JSON Trello's search reads; every other field is
-# checked against the listing instead (``unsearched_text``).
-SEARCHED_FIELDS = ("card_name", "desc")

@@ -20,13 +20,6 @@ import {
   pickStringArray,
 } from '../../utils/records.ts'
 
-export function normalizeWorkspace(workspace: JsonObject) {
-  return {
-    workspace_id: pickString(workspace, 'id'),
-    workspace_name: pickString(workspace, 'displayName', 'name'),
-  }
-}
-
 export function normalizeBoard(board: JsonObject) {
   return {
     board_id: pickString(board, 'id'),
@@ -110,7 +103,3 @@ export function normalizeComment(comment: JsonObject, cardId: string) {
     created_at: pickString(comment, 'date'),
   }
 }
-
-// The fields of a card's JSON Trello's search reads; every other field is
-// checked against the listing instead (`unsearchedText`).
-export const SEARCHED_FIELDS: ReadonlySet<string> = new Set(['card_name', 'desc'])

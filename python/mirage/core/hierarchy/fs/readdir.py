@@ -126,8 +126,7 @@ def make_readdir(
     already proven by its parent's listing: it is handed the row that
     listing named (``entry``), so entering a directory a traversal just
     listed costs no call beyond its own listing. The facts a child
-    listing needs beyond the API's own answers ride that row's ``extra``
-    (trello stashes each ``card.json`` size on the card's row).
+    listing needs beyond the API's own answers ride that row's ``extra``.
 
     A parent-entry lister is for a directory whose existence is decided
     by its PARENT's row rather than its own: a dated-message day dir is
