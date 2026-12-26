@@ -15,6 +15,7 @@
 from pydantic import ConfigDict, SecretStr, ValidationInfo, field_validator
 
 from mirage.core.api.config import TimeoutConfig
+from mirage.core.langfuse.constants import DEFAULT_HOST, DEFAULT_TRACE_LIMIT
 from mirage.vfs.secrets import reveal_secret
 
 
@@ -25,10 +26,10 @@ class LangfuseConfig(TimeoutConfig):
     """Langfuse project public key."""
     secret_key: SecretStr
     """Langfuse project secret key."""
-    host: str = "https://cloud.langfuse.com"
+    host: str = DEFAULT_HOST
     """Langfuse API host; override for a self-hosted or regional
     instance."""
-    default_trace_limit: int = 100
+    default_trace_limit: int = DEFAULT_TRACE_LIMIT
     """The most traces one trace listing (`traces/` or a session's traces)
     shows. An older trace is still readable by its id."""
     default_from_timestamp: str | None = None

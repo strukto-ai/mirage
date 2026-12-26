@@ -78,6 +78,25 @@ def test_config_list_malformed_toml_fails_cleanly(monkeypatch, tmp_path):
     assert "Traceback" not in r.output
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        'auth_token "secret"',
+        'auth_token = "secret" extra',
+        'auth_token = "secret',
+    ],
+)
+def test_config_rejects_malformed_tokens_privately(
+    monkeypatch, tmp_path, line
+):
+    _isolate_home(monkeypatch, tmp_path)
+    (tmp_path / "config.toml").write_text(f"[daemon]\n{line}\n")
+    result = runner.invoke(app, ["list"])
+    assert result.exit_code == 2
+    assert "malformed" in result.output
+    assert "secret" not in result.output
+
+
 def test_config_list_warns_on_unknown_keys(monkeypatch, tmp_path):
     _isolate_home(monkeypatch, tmp_path)
     (tmp_path / "config.toml").write_text('[daemon]\ntypo_key = "x"\n')

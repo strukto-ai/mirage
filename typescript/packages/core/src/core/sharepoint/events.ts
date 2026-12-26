@@ -17,6 +17,7 @@ import type { PathSpec } from '../../types.ts'
 import { mountPrefixOf } from '../../utils/key_prefix.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import type { DeltaHook } from '../../events/base.ts'
+import { idSegment } from '../msgraph/client.ts'
 import { graphApi } from '../msgraph/config.ts'
 import { GraphDeltaHook, type DeltaTarget } from '../msgraph/events.ts'
 import { driveEntries, resolve, siteEntries } from './resolve.ts'
@@ -33,8 +34,7 @@ import { driveEntries, resolve, siteEntries } from './resolve.ts'
  */
 export function buildDeltaHook(client: SharePointClient): DeltaHook {
   const config = client.config
-  const drive = (driveId: string): string =>
-    `${graphApi(config)}/drives/${encodeURIComponent(driveId)}`
+  const drive = (driveId: string): string => `${graphApi(config)}/drives/${idSegment(driveId)}`
   const targets = async (root: PathSpec): Promise<DeltaTarget[]> => {
     const prefix = mountPrefixOf(root.virtual, root.vfsPath)
     const resolved = await resolve(client, root)

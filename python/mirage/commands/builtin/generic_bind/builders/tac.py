@@ -193,7 +193,7 @@ async def _reversed(
                     await report_fs_error(io, "tac", path, failed.error)
             else:
                 spooled = _Spooled(errors)
-                async with ByteSpool() as spooled.spool:
+                async with spooled.spool:
                     await spooled.spool.fill(given)
                     engine.begin({"size": spooled.spool.size})
                     async with aclosing(

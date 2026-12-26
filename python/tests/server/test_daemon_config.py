@@ -33,10 +33,11 @@ def test_read_daemon_table_no_daemon_section(tmp_path):
 
 def test_read_daemon_table_reads_keys(tmp_path):
     (tmp_path / "config.toml").write_text(
-        '[daemon]\nurl = "http://h:1"\nlogin_client_id = "mirage-cli"\n'
+        '[daemon]\nurl = "http://h:1/#test" # fragment\n'
+        "login_client_id = 'mirage-cli' # literal\n"
     )
     table = read_daemon_table(tmp_path)
-    assert table["url"] == "http://h:1"
+    assert table["url"] == "http://h:1/#test"
     assert table["login_client_id"] == "mirage-cli"
 
 

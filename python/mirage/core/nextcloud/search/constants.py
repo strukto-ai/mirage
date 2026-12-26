@@ -2,6 +2,11 @@ from http import HTTPStatus
 
 from mirage.core.nextcloud.search.types import Namespace, Property
 
+PREFIXES = {
+    Namespace.DAV: "d",
+    Namespace.OWNCLOUD: "oc",
+    Namespace.SEARCHDAV: "sd",
+}
 DISPLAY_NAME = Property(Namespace.DAV, "displayname")
 RESOURCE_TYPE = Property(Namespace.DAV, "resourcetype")
 CONTENT_LENGTH = Property(Namespace.DAV, "getcontentlength")

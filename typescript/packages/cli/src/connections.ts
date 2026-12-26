@@ -38,7 +38,7 @@ interface Kind {
   noun: string
 }
 
-const KINDS: readonly Kind[] = [
+export const KINDS: readonly Kind[] = [
   { name: 'connection', route: '/v1/connections', noun: 'connection' },
   { name: 'vfs', route: '/v1/vfs', noun: 'VFS' },
   { name: 'tool', route: '/v1/tools', noun: 'tool' },
@@ -485,7 +485,7 @@ function editOptions(cmd: Command, connection: boolean): Command {
 }
 
 /** The commands of one kind of saved resource, one per route. */
-function registerKindCommands(program: Command, kind: Kind): void {
+export function kindApp(program: Command, kind: Kind): Command {
   const group = program
     .command(kind.name)
     .description(
@@ -636,9 +636,5 @@ function registerKindCommands(program: Command, kind: Kind): void {
       await handleResponse(r)
       process.stdout.write(`Deleted ${kind.noun} ${name}.\n`)
     })
-}
-
-/** Register the commands for each kind of saved entry. */
-export function registerConnectionCommands(program: Command): void {
-  for (const kind of KINDS) registerKindCommands(program, kind)
+  return group
 }

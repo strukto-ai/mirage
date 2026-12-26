@@ -1,7 +1,5 @@
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from http import HTTPStatus
-from xml.etree import ElementTree
 
 from mirage.core.nextcloud.search.constants import (
     CONTENT_LENGTH,
@@ -15,31 +13,18 @@ from mirage.core.nextcloud.search.types import (
     SearchTarget,
     XmlElement,
 )
-from mirage.core.nextcloud.search.xml import dav
-
-
-def successful_status(status: str) -> bool:
-    parts = status.split()
-    return len(parts) >= 2 and parts[1] == str(HTTPStatus.OK.value)
-
-
-def successful_properties(response: XmlElement) -> list[XmlElement]:
-    properties: list[XmlElement] = []
-    for propstat in response.findall(dav("propstat")):
-        status = propstat.findtext(dav("status"), "")
-        prop = propstat.find(dav("prop"))
-        if successful_status(status) and prop is not None:
-            properties.append(prop)
-    if not properties:
-        raise ValueError(
-            "Nextcloud Files Search result has no successful properties"
-        )
-    return properties
+from mirage.core.nextcloud.search.xml import (
+    dav,
+    parse_xml,
+    qname,
+    successful_properties,
+)
 
 
 def find_text(properties: list[XmlElement], field: Property) -> str | None:
+    tag = qname(field.namespace, field.name)
     for prop in properties:
-        value = prop.findtext(field.tag)
+        value = prop.findtext(tag)
         if value is not None:
             return value
     return None
@@ -47,7 +32,7 @@ def find_text(properties: list[XmlElement], field: Property) -> str | None:
 
 def has_collection(properties: list[XmlElement]) -> bool:
     for prop in properties:
-        resource_type = prop.find(RESOURCE_TYPE.tag)
+        resource_type = prop.find(dav(RESOURCE_TYPE.name))
         if (
             resource_type is not None
             and resource_type.find(dav("collection")) is not None
@@ -95,6 +80,10 @@ def parse_response(response: XmlElement, target: SearchTarget) -> SearchEntry:
     if href is None:
         raise ValueError("Nextcloud Files Search result is missing href")
     properties = successful_properties(response)
+    if not properties:
+        raise ValueError(
+            "Nextcloud Files Search result has no successful properties"
+        )
     folder = has_collection(properties)
     return SearchEntry(
         key=relative_path(href, target),
@@ -105,9 +94,7 @@ def parse_response(response: XmlElement, target: SearchTarget) -> SearchEntry:
 
 
 def parse_page(content: bytes, target: SearchTarget) -> list[SearchEntry]:
-    root = ElementTree.fromstring(content)
-    if root.tag != dav("multistatus"):
-        raise ValueError("invalid Nextcloud Files Search response")
+    root = parse_xml(content, search=True)
     return [
         parse_response(response, target)
         for response in root.findall(dav("response"))

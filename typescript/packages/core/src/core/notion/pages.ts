@@ -37,8 +37,16 @@ async function paginateTool(
   return items.map(asObject)
 }
 
-export async function searchDataSources(transport: NotionTransport): Promise<JsonObject[]> {
-  const baseArgs = { filter: { value: 'data_source', property: 'object' }, page_size: 100 }
+export async function searchDataSources(
+  transport: NotionTransport,
+  query = '',
+  pageSize = MAX_PAGE_SIZE,
+): Promise<JsonObject[]> {
+  const baseArgs: JsonObject = {
+    filter: { value: 'data_source', property: 'object' },
+    page_size: Math.min(pageSize, MAX_PAGE_SIZE),
+  }
+  if (query !== '') baseArgs.query = query
   return paginateTool(transport, 'API-post-search', baseArgs)
 }
 
@@ -131,10 +139,11 @@ export async function queryDataSourcePage(
 export async function listBlockChildren(
   transport: NotionTransport,
   blockId: string,
+  pageSize = MAX_PAGE_SIZE,
 ): Promise<JsonObject[]> {
   return paginateTool(transport, 'API-retrieve-block-children', {
     block_id: blockId,
-    page_size: 100,
+    page_size: Math.min(pageSize, MAX_PAGE_SIZE),
   })
 }
 
@@ -149,8 +158,9 @@ export async function listBlockTree(
   if (depth >= MAX_BLOCK_DEPTH) return blocks
   for (const block of blocks) {
     const btype = block.type
-    if (btype === 'child_page' || btype === 'child_database') continue
-    if (block.has_children === true && typeof block.id === 'string') {
+    if (block.has_children !== true || btype === 'child_page' || btype === 'child_database')
+      continue
+    if (typeof block.id === 'string' && block.id.trim() !== '') {
       block.children = await listBlockTree(transport, block.id, depth + 1)
     }
   }
@@ -160,7 +170,7 @@ export async function listBlockTree(
 export async function searchPages(
   transport: NotionTransport,
   query = '',
-  pageSize = 100,
+  pageSize = MAX_PAGE_SIZE,
   maxResults?: number,
 ): Promise<JsonObject[]> {
   const baseArgs: JsonObject = {

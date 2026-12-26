@@ -15,7 +15,10 @@
 import pytest
 
 from mirage import Workspace, build_vfs
+from mirage.auth.github_config import GitHubAppAuth
 from mirage.commands.cli.builtin.gh import GH
+from mirage.core.github.client import GitHubClient
+from mirage.core.github.config import GhConfig
 from mirage.core.github.constants import RAW_BASE
 from mirage.core.github.tree_entry import TreeEntry
 from mirage.vfs.github import GitHubConfig, GitHubVFS
@@ -42,6 +45,9 @@ async def test_a_gh_install_rides_the_github_mounts_pool_on_one_token(repo):
         )
         pool = vfs.client.account.pool
         assert ws.clis()["gh"].client.pool is pool
+        transport = vfs.client.account.transport
+        assert ws.clis()["gh"].client.transport is transport
+        assert ws.clis()["w"].client.transport is not transport
         assert ws.clis()["w"].client.pool is not pool
         for command in ("gh api user", "w api user"):
             assert (await ws.shell(command)).exit_code == 0
@@ -59,6 +65,32 @@ async def test_a_gh_install_rides_the_github_mounts_pool_on_one_token(repo):
     finally:
         await ws.close()
     assert session.closed
+
+
+@pytest.mark.asyncio
+async def test_only_the_original_app_scope_can_share_a_transport():
+    app = GitHubAppAuth(
+        app_id=7,
+        private_key="key",
+        installation_id=42,
+        repositories=["r"],
+        permissions={"contents": "read", "issues": "read"},
+    )
+    config = GhConfig(app=app)
+    original = config.model_copy(deep=True)
+    async with GitHubClient(config) as account:
+        app.repositories.append("another")
+        async with GitHubClient(config) as broader:
+            broader.join([account])
+            assert broader.transport is not account.transport
+        app.repositories.pop()
+        app.permissions["contents"] = "write"
+        async with GitHubClient(config) as writer:
+            writer.join([account])
+            assert writer.transport is not account.transport
+        async with GitHubClient(original) as peer:
+            peer.join([account])
+            assert peer.transport is account.transport
 
 
 @pytest.mark.asyncio

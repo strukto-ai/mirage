@@ -18,9 +18,8 @@ from typing import Any
 import pytest
 
 import mirage.core.slack.fs.read as read_mod
-import mirage.core.slack.search as search_mod
 from mirage.core.slack.client import SlackClient
-from mirage.core.slack.transport import slack_get
+from mirage.core.slack.transport import HttpSlackTransport
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.types import FileStat, Limit, MountMode, PathSpec
 from mirage.vfs.slack.slack import SlackVFS
@@ -37,10 +36,10 @@ async def _impatient_search(
     params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not method.startswith("search."):
-        return await slack_get(client, method, params)
+        return await HttpSlackTransport.call(client.transport, method, params)
     config = client.config.model_copy(update={"timeout": seconds})
     async with SlackClient(config) as sdk:
-        return await slack_get(sdk, method, params)
+        return await sdk.transport.call(method, params)
 
 
 @pytest.fixture
@@ -106,8 +105,10 @@ def slack(slack_workspace: SlackWorkspace, monkeypatch):
         try:
             with monkeypatch.context() as patched:
                 if search_timeout is not None:
-                    impatient = partial(_impatient_search, search_timeout)
-                    patched.setattr(search_mod, "slack_get", impatient)
+                    impatient = partial(
+                        _impatient_search, search_timeout, vfs.client
+                    )
+                    patched.setattr(vfs.client.transport, "call", impatient)
                 result = await ws.shell(line)
                 out = await result.stdout_str()
         finally:

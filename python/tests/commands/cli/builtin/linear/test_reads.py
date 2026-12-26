@@ -19,7 +19,7 @@ import pytest
 from mirage.commands.cli.builtin.linear import reads
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
-from mirage.core.linear import transport
+from mirage.core.linear.graphql import HttpLinearTransport
 from mirage.io.types import materialize
 
 
@@ -99,7 +99,7 @@ async def test_issue_view_marks_the_active_cycle(linear_account, client):
 async def test_issue_markdown_scopes_links_and_hides_resolved_threads(
     linear_account, monkeypatch
 ):
-    graphql = transport.graphql_request
+    graphql = HttpLinearTransport.graphql
 
     async def with_thread(account, query, variables=None):
         data = await graphql(account, query, variables)
@@ -141,7 +141,7 @@ async def test_issue_markdown_scopes_links_and_hides_resolved_threads(
             ]
         return data
 
-    monkeypatch.setattr(transport, "graphql_request", with_thread)
+    monkeypatch.setattr(HttpLinearTransport, "graphql", with_thread)
     scoped = linear_account.client(team_ids=["TEAM1"])
     try:
         out, _io = await reads.issue_view(scoped, [], ["ENG-1"], Context())

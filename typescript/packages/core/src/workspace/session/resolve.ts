@@ -68,21 +68,24 @@ interface ReasonReply {
   readonly patterns: number[][]
   readonly reason: number[]
 }
+interface ShowReply {
+  readonly path: number[]
+  readonly mode: MountMode | null
+}
 interface PathsReply {
   readonly hide: number[][]
-  readonly show: readonly { readonly path: number[]; readonly mode: MountMode | null }[]
+  readonly show: readonly ShowReply[]
   readonly reasons: readonly ReasonReply[]
+}
+interface MountReply {
+  readonly prefix: number[]
+  readonly mode: MountMode | null
+  readonly paths: PathsReply | null
 }
 interface ProfileReply {
   readonly paths: PathsReply | null
   readonly vars: number[][] | null
-  readonly mounts:
-    | readonly {
-        readonly prefix: number[]
-        readonly mode: MountMode | null
-        readonly paths: PathsReply | null
-      }[]
-    | null
+  readonly mounts: readonly MountReply[] | null
 }
 interface PlanReply {
   readonly visibility: Parameters<typeof visibilityFrom>[0]

@@ -27,12 +27,6 @@ export const DEFAULT_PROCESS_PERMISSIONS: ProcessPermissions = Object.freeze({
 
 const SCOPES: readonly ProcessScope[] = ['session', 'workspace']
 
-function parseScope(value: unknown, key: string): ProcessScope {
-  if (value !== 'session' && value !== 'workspace')
-    throw new Error(`invalid processes.${key} scope`)
-  return value
-}
-
 /** The narrower of two scopes. Mirrors Python's `nearer`. */
 export function nearer(a: ProcessScope, b: ProcessScope): ProcessScope {
   return SCOPES[Math.min(SCOPES.indexOf(a), SCOPES.indexOf(b))] ?? 'session'
@@ -43,25 +37,25 @@ export function nearer(a: ProcessScope, b: ProcessScope): ProcessScope {
  * `list` as the block reads alone, as Python validates one block.
  */
 export function statedProcesses(value: unknown): Partial<ProcessPermissions> {
-  if (typeof value === 'string') {
-    const scope = parseScope(value, 'list')
-    return Object.freeze({ list: scope, kill: scope })
-  }
+  const block = typeof value === 'string' ? { list: value, kill: value } : value
   if (
-    typeof value !== 'object' ||
-    value === null ||
-    Array.isArray(value) ||
-    (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
+    typeof block !== 'object' ||
+    block === null ||
+    Array.isArray(block) ||
+    (Object.getPrototypeOf(block) !== Object.prototype && Object.getPrototypeOf(block) !== null)
   )
     throw new Error('processes must be a scope or a mapping')
   const out: { list?: ProcessScope; kill?: ProcessScope; max?: number | null } = {}
-  for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+  for (const [key, v] of Object.entries(block as Record<string, unknown>)) {
     if (key === 'max') {
       if (v !== null && !(Number.isInteger(v) && (v as number) >= 1))
         throw new Error('processes.max must be a positive integer')
       out.max = v as number | null
-    } else if (key === 'list' || key === 'kill') out[key] = parseScope(v, key)
-    else throw new Error(`processes: unknown field ${key}`)
+    } else if (key === 'list' || key === 'kill') {
+      const scope = SCOPES.find((s) => v === s)
+      if (scope === undefined) throw new Error(`invalid processes.${key} scope`)
+      out[key] = scope
+    } else throw new Error(`processes: unknown field ${key}`)
   }
   if (SCOPES.indexOf(out.kill ?? 'session') > SCOPES.indexOf(out.list ?? 'session'))
     throw new Error('processes.kill cannot reach past processes.list')

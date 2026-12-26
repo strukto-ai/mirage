@@ -85,44 +85,38 @@ export function lineVersion(
   return [true, fingerprint !== '' ? fingerprint : null]
 }
 
-const lostByLine = new WeakMap<readonly OpRecord[], LostPaths>()
-const indexByLine = new WeakMap<readonly OpRecord[], RecordIndex>()
-
-/** The version index of the line whose records these are; one per line. */
-export function recordIndex(records: readonly OpRecord[]): RecordIndex {
-  let index = indexByLine.get(records)
-  if (index === undefined) {
-    index = new RecordIndex(records)
-    indexByLine.set(records, index)
+/** The version index and lost paths share the line's record array, even across mount contexts. */
+export function freshRecorder(opLog: OpLog | null = null, clock: Clock = SYSTEM_CLOCK): Recorder {
+  const records: OpRecord[] = []
+  return {
+    records,
+    index: new RecordIndex(records),
+    lost: new LostPaths(records),
+    mountId: null,
+    opLog,
+    clock,
   }
-  return index
 }
 
-/** The lost paths of the line whose records these are, null outside a line. */
-export function lostPaths(records: readonly OpRecord[] | undefined): LostPaths | null {
-  if (records === undefined) return null
-  let lost = lostByLine.get(records)
-  if (lost === undefined) {
-    lost = new LostPaths(records)
-    lostByLine.set(records, lost)
-  }
-  return lost
+/** The running line's lost paths, or null outside a recorded line. */
+export function activeLost(): LostPaths | null {
+  return currentCaller().recording?.lost ?? null
 }
 
 /** Mark `key` lost on the running line, if one is recording. */
 export function markLost(path: PathSpec, version: string | null = null): void {
   currentCaller().write?.context?.lose?.(path, version)
-  lostPaths(currentCaller().recording?.records)?.mark(path.virtual, version)
+  activeLost()?.mark(path.virtual, version)
 }
 
 /** The running line's marks so far, for a later `liftLost`. Mirrors Python's `lost_count`. */
 export function lostCount(): number {
-  return lostPaths(currentCaller().recording?.records)?.count ?? 0
+  return activeLost()?.count ?? 0
 }
 
 /** Lift the running line's marks a removal or move of `key` ended. Mirrors Python's `lift_lost`. */
 export function liftLost(path: PathSpec, upto: number, subtree = false): void {
-  lostPaths(currentCaller().recording?.records)?.lift(path.virtual, upto, subtree)
+  activeLost()?.lift(path.virtual, upto, subtree)
 }
 
 export function activeRecords(): readonly OpRecord[] | undefined {
@@ -140,7 +134,7 @@ export async function recordingScope<T>(
   opLog: OpLog | null = null,
   clock: Clock = SYSTEM_CLOCK,
 ): Promise<[T, OpRecord[]]> {
-  const state: Recorder = { records: [], mountId: null, opLog, clock }
+  const state = freshRecorder(opLog, clock)
   const value = await bindCaller({ ...currentCaller(), recording: state }, fn)
   return [value, state.records]
 }
@@ -148,7 +142,7 @@ export async function recordingScope<T>(
 /**
  * Run `fn` with `mountId` as the mount its records belong to.
  *
- * Derives a state for this async branch and shares only the records array,
+ * Derives a state for this async branch and shares the line’s records and index,
  * so two mounts consumed concurrently (`cat /s3/a & cat /db/b`) cannot see
  * or clobber each other's mount. Mirrors python's `set_mount_context`,
  * whose `Recorder` is frozen and re-set per task for the same reason.

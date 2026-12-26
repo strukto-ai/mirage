@@ -283,16 +283,18 @@ it('requires a mapping for a bound mount config', () => {
   }
 })
 
-it.each(['HTTPS://example.org/spec', 'https://bad^host/spec'])(
-  'refuses an OpenAPI spec that cannot be fetched as an HTTPS URL: %s',
-  (url) => {
-    const fields = { spec: url, base_url: base, token }
-    const host = { orders: { type: 'openapi', fields } }
-    expect(() => bindTool('orders', host, { openapi: url })).toThrow(
-      /^spec must be an HTTPS URL without credentials, query or fragment$/,
-    )
-  },
-)
+it.each([
+  'HTTPS://example.org/spec',
+  'https://bad^host/spec',
+  'https://example.org:/spec',
+  'https://[::1]:',
+])('refuses an OpenAPI spec that cannot be fetched as an HTTPS URL: %s', (url) => {
+  const fields = { spec: url, base_url: base, token }
+  const host = { orders: { type: 'openapi', fields } }
+  expect(() => bindTool('orders', host, { openapi: url })).toThrow(
+    /^spec must be an HTTPS URL without credentials, query or fragment$/,
+  )
+})
 
 it('validates host values before use', () => {
   expect(() => bindTool('work', connections, { cli: 'gh', mcp })).toThrow(/does not match/)

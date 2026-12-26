@@ -354,7 +354,9 @@ export class OpLog {
  * op recorded here is timed and stamped on.
  */
 export interface Recorder {
-  records: OpRecord[]
+  readonly records: OpRecord[]
+  readonly index: RecordIndex
+  readonly lost: LostPaths
   mountId: string | null
   opLog: OpLog | null
   clock: Clock
@@ -376,8 +378,8 @@ export interface LostMark {
  * cached again. The version the write lost on is the one a retry sends, so
  * it is refused again until a read. A read or write of the path after the
  * loss names the bytes now there, and lifts the mark. Mirrors Python's
- * `LostPaths`, which rides the recorder; here it is keyed by the line's
- * records, since `keepVersions` runs after the recording scope ends.
+ * `LostPaths`. The recorder retains these marks through `keepVersions`
+ * after the recording scope ends.
  */
 export class LostPaths {
   readonly marks = new Map<string, LostMark>()

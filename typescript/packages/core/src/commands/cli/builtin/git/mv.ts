@@ -27,7 +27,7 @@ import {
   RenameFailedError,
   UsageError,
 } from './errors.ts'
-import { readIndex, updateIndex } from './index_file.ts'
+import { readIndex, writeIndex } from './index_file.ts'
 import { lstat, removeFile, renamePath } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
@@ -400,7 +400,7 @@ export async function mv(
         })
       }
     }
-    await updateIndex(repo, staged, removed)
+    await writeIndex(repo, staged, removed)
   }
   if (lines.length === 0) return [null, new IOResult()]
   return [encodeText(lines.map((line) => `${line}\n`).join('')), new IOResult()]

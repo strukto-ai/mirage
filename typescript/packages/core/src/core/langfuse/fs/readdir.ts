@@ -29,9 +29,6 @@ import {
 } from '../transport.ts'
 import { detectScope, TOP_LEVEL_DIRS } from '../scope.ts'
 
-// Mirrors LangfuseConfig.default_trace_limit in python.
-const DEFAULT_TRACE_LIMIT = 100
-
 function sessionExtra(match: ScopeMatch): Record<string, string> {
   return { session_id: match.slots.session_id ?? '' }
 }
@@ -106,7 +103,7 @@ async function listTraces(client: LangfuseClient, match: ScopeMatch): Promise<Di
   // traces that read() happily serves, and python applies no window either.
   const traces = await fetchTraces(client.transport, {
     sessionId: match.slots.session_id,
-    limit: client.config.defaultTraceLimit ?? DEFAULT_TRACE_LIMIT,
+    limit: client.config.defaultTraceLimit,
     maxNames: match.limit,
     fromTimestamp: client.config.defaultFromTimestamp,
   })
@@ -124,7 +121,7 @@ async function listSessions(client: LangfuseClient, match: ScopeMatch): Promise<
   // The sessions of one page of the newest traces: an older one that drops
   // off it has not been deleted, so the listing evicts nothing.
   const sessions = await fetchSessions(client.transport, {
-    limit: client.config.defaultTraceLimit ?? DEFAULT_TRACE_LIMIT,
+    limit: client.config.defaultTraceLimit,
     maxNames: match.limit,
     fromTimestamp: client.config.defaultFromTimestamp,
   })

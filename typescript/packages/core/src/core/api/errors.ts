@@ -14,7 +14,8 @@
 
 import type { JsonObject } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
-import { asObject } from '../../utils/records.ts'
+import { maskValues } from '../../secrets/summary.ts'
+import { asObject, isRecord } from '../../utils/records.ts'
 
 const logger = getLogger('mirage.core.api.errors')
 
@@ -35,6 +36,35 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.status = status
   }
+}
+
+/** Credentials a service might echo, with or without a scheme. */
+export function headerSecrets(headers: Readonly<Record<string, string>>): string[] {
+  const values: string[] = []
+  for (const [name, value] of Object.entries(headers)) {
+    const lower = name.toLowerCase()
+    if (lower === 'authorization' || lower === 'proxy-authorization') {
+      values.push(value)
+      const at = value.indexOf(' ')
+      if (at >= 0) values.push(value.slice(at + 1).trim())
+    } else if (lower === 'x-api-key' || lower === 'cookie') values.push(value)
+  }
+  return values
+}
+
+/** Remove credentials from a decoded service error, including details. */
+export function maskError(value: unknown, secrets: readonly string[]): unknown {
+  if (typeof value === 'string') return maskValues(value, secrets)
+  if (Array.isArray(value)) return value.map((item: unknown) => maskError(item, secrets))
+  if (isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([name, item]) => [
+        maskValues(name, secrets),
+        maskError(item, secrets),
+      ]),
+    )
+  }
+  return value
 }
 
 /** The JSON object an error answer carries, else an empty one. */

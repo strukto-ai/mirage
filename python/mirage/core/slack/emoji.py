@@ -15,7 +15,6 @@
 from typing import Any
 
 from mirage.core.slack.client import SlackClient
-from mirage.core.slack.transport import slack_get
 
 
 async def list_emoji(client: SlackClient) -> dict[str, Any]:
@@ -27,6 +26,6 @@ async def list_emoji(client: SlackClient) -> dict[str, Any]:
     Returns:
         dict: emoji name to image URL (or alias:<name>) mapping.
     """
-    data = await slack_get(client, "emoji.list")
+    data = await client.transport.call("emoji.list")
     emoji = data.get("emoji")
     return emoji if isinstance(emoji, dict) else {}

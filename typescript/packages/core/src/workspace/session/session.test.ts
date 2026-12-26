@@ -575,6 +575,25 @@ describe('managed serialization', () => {
     })
   })
 
+  it('serializes only the pointer for managed arrays', () => {
+    const managed = { source: 'env', ref: '', key: 'TOKEN', eager: false }
+    const session = new SessionState({
+      sessionId: 's',
+      vars: {
+        INDEXED: { ...makeVar(makeArray(['sensitive'])), managed },
+        KEYED: { ...makeVar({ key: 'sensitive' }), managed },
+        PLAIN: makeVar(makeArray(['public'])),
+        MAP: makeVar({ key: 'public' }),
+      },
+    })
+    const data = session.toDict()
+    expect(JSON.stringify(data)).not.toContain('sensitive')
+    const pointer = { from: 'env', ref: '', key: 'TOKEN' }
+    expect(data.managed).toEqual({ INDEXED: pointer, KEYED: pointer })
+    expect(data.arrays).toEqual({ PLAIN: { '0': 'public' } })
+    expect(data.assocs).toEqual({ MAP: { key: 'public' } })
+  })
+
   it('writes fetch only when eager', () => {
     const session = new SessionState({ sessionId: 's', cwd: '/' })
     session.vars.set('E', {
@@ -601,6 +620,19 @@ describe('managed serialization', () => {
     const restored = SessionState.fromDict(data as Parameters<typeof SessionState.fromDict>[0])
     expect(restored.vars.get('TOKEN')?.value).toBeNull()
     expect(restored.vars.get('TOKEN')?.managed).not.toBeUndefined()
+  })
+
+  it('restores managed pointers over stored array values', () => {
+    const data = managedSession('s3cr3t').toDict()
+    for (const extra of [
+      { arrays: { TOKEN: { '0': 'planted' } } },
+      { assocs: { TOKEN: { key: 'planted' } } },
+    ]) {
+      const restored = SessionState.fromDict({ ...data, session_id: 's', ...extra })
+      expect(restored.vars.get('TOKEN')?.value).toBeNull()
+      expect(restored.vars.get('TOKEN')?.managed).toBeDefined()
+      expect(JSON.stringify(restored.toDict())).not.toContain('planted')
+    }
   })
 })
 

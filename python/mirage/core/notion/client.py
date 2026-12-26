@@ -16,15 +16,16 @@ from collections.abc import Iterable
 from typing import Any
 
 from mirage.core.api.base import SessionClient
-from mirage.core.api.responses import CommandAnswers, ResponseCache
+from mirage.core.api.responses import ResponseCache
 from mirage.core.notion.config import NotionConfig
+from mirage.core.notion.transport import HttpNotionTransport
 
 
 class NotionClient(SessionClient):
     def __init__(self, config: NotionConfig) -> None:
         super().__init__(config.timeout)
         self.config = config
-        self.answers = CommandAnswers()
+        self.transport = HttpNotionTransport(config, self.pool)
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.answers,)
+        return (self.transport.answers,)

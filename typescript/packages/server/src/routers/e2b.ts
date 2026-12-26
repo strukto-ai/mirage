@@ -14,8 +14,7 @@ import { SandboxFiles } from '../e2b/files.ts'
 import {
   isProcessRequest,
   isProcessStart,
-  registerControl,
-  registerStart,
+  registerProcessRoutes,
   type SandboxOf,
 } from '../e2b/process.ts'
 import {
@@ -26,8 +25,8 @@ import {
   nowMs,
   Sandbox,
   type SandboxRecord,
-  verifyAccess,
 } from '../e2b/sandbox.ts'
+import { verifyAccess } from '../e2b/routing.ts'
 import { errorOf, HttpError } from '../errors.ts'
 import { MAX_REQUEST_PART, partEvents } from '../multipart.ts'
 import {
@@ -287,100 +286,129 @@ interface LifecycleContext {
   readonly owner: string
 }
 
+async function createSandbox(
+  contextOf: (request: RouteRequest) => LifecycleContext,
+  req: RouteRequest,
+  reply: RouteReply,
+) {
+  const input = CreateSandboxRequest.safeParse(req.body === undefined ? {} : req.body)
+  if (!input.success) throw new HttpError('invalid_request', 'invalid sandbox create request')
+  const { templateID, timeout, envVars, ...options } = input.data
+  const unsupported =
+    req.headers['idempotency-key'] === undefined
+      ? unsupportedCreateOption(options)
+      : 'Idempotency-Key'
+  if (unsupported !== undefined) {
+    return unsupportedLifecycle(reply, `sandbox create option is unsupported: ${unsupported}`)
+  }
+  if (templateID !== constants.BASE_TEMPLATE) {
+    throw new HttpError('not_found', 'sandbox template not found')
+  }
+  const { backend, owner } = contextOf(req)
+  const workspaceId = await backend.start(owner, templateID)
+  const record = newRecord(owner, workspaceId, envVars, timeout)
+  try {
+    await backend.put(record)
+  } catch (error) {
+    await backend.stop(workspaceId)
+    throw error
+  }
+  void reply.status(201)
+  return present(record)
+}
+
+async function connectSandbox(
+  contextOf: (request: RouteRequest) => LifecycleContext,
+  req: RouteRequest<{ Params: SandboxParams }>,
+  reply: RouteReply,
+) {
+  const input = ConnectSandboxRequest.safeParse(req.body === undefined ? {} : req.body)
+  if (!input.success) throw new HttpError('invalid_request', 'invalid sandbox connect request')
+  const { timeout, ...options } = input.data
+  const invalid = Object.entries(options).find(
+    ([name, value]) => name !== 'memory' || value !== true,
+  )
+  if (invalid !== undefined) {
+    return unsupportedLifecycle(reply, `sandbox connect option is unsupported: ${invalid[0]}`)
+  }
+  const { backend, owner } = contextOf(req)
+  const { sandboxId } = await ownedSandbox(backend, req.params.id, owner)
+  const extended = await backend.setExpiry(sandboxId, nowMs() + timeout * 1000, true)
+  if (extended === null) throw missingSandbox()
+  return present(extended)
+}
+
+async function setSandboxTimeout(
+  contextOf: (request: RouteRequest) => LifecycleContext,
+  req: RouteRequest<{ Params: SandboxParams }>,
+  reply: RouteReply,
+) {
+  const input = SetSandboxTimeoutRequest.safeParse(req.body)
+  if (!input.success) throw new HttpError('invalid_request', 'invalid sandbox timeout request')
+  const { backend, owner } = contextOf(req)
+  const { sandboxId } = await ownedSandbox(backend, req.params.id, owner)
+  const set = await backend.setExpiry(sandboxId, nowMs() + input.data.timeout * 1000, false)
+  if (set === null) throw missingSandbox()
+  return reply.status(204).send()
+}
+
+async function killSandbox(
+  contextOf: (request: RouteRequest) => LifecycleContext,
+  req: RouteRequest<{ Params: SandboxParams }>,
+  reply: RouteReply,
+) {
+  const { backend, owner } = contextOf(req)
+  const record = await ownedSandbox(backend, req.params.id, owner)
+  if ((await backend.setExpiry(record.sandboxId, nowMs(), false)) === null) throw missingSandbox()
+  await backend.stop(record.workspaceId)
+  await backend.delete(record.sandboxId)
+  return reply.status(204).send()
+}
+
+function rejectLifecycle(_req: RouteRequest, reply: RouteReply): RouteReply {
+  return unsupportedLifecycle(reply, 'E2B sandbox operation is unsupported by Mirage')
+}
+
 /**
  * Create, connect, set timeout and delete, over the context's backend, for
  * its owner; the lifecycle routes E2B serves but Mirage does not answer 501.
  * A sandbox another owner owns answers as one that does not exist.
  */
-function registerLifecycle(
-  app: RouteApp,
-  contextOf: (request: RouteRequest) => LifecycleContext,
-): void {
-  app.post(constants.CREATE, { bodyLimit: MAX_REQUEST_PART }, async (req, reply) => {
-    const input = CreateSandboxRequest.safeParse(req.body === undefined ? {} : req.body)
-    if (!input.success) throw new HttpError('invalid_request', 'invalid sandbox create request')
-    const { templateID, timeout, envVars, ...options } = input.data
-    const unsupported =
-      req.headers['idempotency-key'] === undefined
-        ? unsupportedCreateOption(options)
-        : 'Idempotency-Key'
-    if (unsupported !== undefined) {
-      return unsupportedLifecycle(reply, `sandbox create option is unsupported: ${unsupported}`)
-    }
-    if (templateID !== constants.BASE_TEMPLATE) {
-      throw new HttpError('not_found', 'sandbox template not found')
-    }
-    const { backend, owner } = contextOf(req)
-    const workspaceId = await backend.start(owner, templateID)
-    const record = newRecord(owner, workspaceId, envVars, timeout)
-    try {
-      await backend.put(record)
-    } catch (error) {
-      await backend.stop(workspaceId)
-      throw error
-    }
-    void reply.status(201)
-    return present(record)
-  })
+function registerLifecycle(app: E2BRoutes<LifecycleContext>): void {
+  const contextOf = app.contextOf.bind(app)
+  app.post(
+    constants.CREATE,
+    { bodyLimit: MAX_REQUEST_PART },
+    createSandbox.bind(undefined, contextOf),
+  )
   app.post<{ Params: SandboxParams }>(
     constants.CONNECT,
     { bodyLimit: MAX_REQUEST_PART },
-    async (req, reply) => {
-      const input = ConnectSandboxRequest.safeParse(req.body === undefined ? {} : req.body)
-      if (!input.success) throw new HttpError('invalid_request', 'invalid sandbox connect request')
-      const { timeout, ...options } = input.data
-      const invalid = Object.entries(options).find(
-        ([name, value]) => name !== 'memory' || value !== true,
-      )
-      if (invalid !== undefined) {
-        return unsupportedLifecycle(reply, `sandbox connect option is unsupported: ${invalid[0]}`)
-      }
-      const { backend, owner } = contextOf(req)
-      const { sandboxId } = await ownedSandbox(backend, req.params.id, owner)
-      const extended = await backend.setExpiry(sandboxId, nowMs() + timeout * 1000, true)
-      if (extended === null) throw missingSandbox()
-      return present(extended)
-    },
+    connectSandbox.bind(undefined, contextOf),
   )
   app.post<{ Params: SandboxParams }>(
     constants.SET_TIMEOUT,
     { bodyLimit: MAX_REQUEST_PART },
-    async (req, reply) => {
-      const input = SetSandboxTimeoutRequest.safeParse(req.body)
-      if (!input.success) throw new HttpError('invalid_request', 'invalid sandbox timeout request')
-      const { backend, owner } = contextOf(req)
-      const { sandboxId } = await ownedSandbox(backend, req.params.id, owner)
-      const set = await backend.setExpiry(sandboxId, nowMs() + input.data.timeout * 1000, false)
-      if (set === null) throw missingSandbox()
-      return reply.status(204).send()
-    },
+    setSandboxTimeout.bind(undefined, contextOf),
   )
-  app.delete<{ Params: SandboxParams }>(constants.KILL, async (req, reply) => {
-    const { backend, owner } = contextOf(req)
-    const record = await ownedSandbox(backend, req.params.id, owner)
-    if ((await backend.setExpiry(record.sandboxId, nowMs(), false)) === null) throw missingSandbox()
-    await backend.stop(record.workspaceId)
-    await backend.delete(record.sandboxId)
-    return reply.status(204).send()
-  })
+  app.delete<{ Params: SandboxParams }>(constants.KILL, killSandbox.bind(undefined, contextOf))
   for (const [method, url] of constants.UNSUPPORTED_LIFECYCLE_ROUTES) {
     app.route({
       method,
       url,
-      handler: (_req, reply) =>
-        unsupportedLifecycle(reply, 'E2B sandbox operation is unsupported by Mirage'),
+      handler: rejectLifecycle,
     })
   }
 }
 
-const LIFECYCLE = new E2BRoutes<LifecycleContext>()
-registerLifecycle(LIFECYCLE, (request) => LIFECYCLE.contextOf(request))
+const router = new E2BRoutes<LifecycleContext>()
+registerLifecycle(router)
 
 /** The lifecycle routes over `backend`, as one web handler that runs as `owner`. */
 export function lifecycleRoutes(
   backend: LifecycleBackend,
 ): (request: Request, owner: string) => Promise<Response> {
-  return (request, owner) => LIFECYCLE.fetch(request, owner, { backend, owner })
+  return (request, owner) => router.fetch(request, owner, { backend, owner })
 }
 
 const Path = z.object({ path: z.string() })
@@ -545,6 +573,122 @@ function downloadOf(
   })
 }
 
+function sandboxHealth(_req: RouteRequest, reply: RouteReply): RouteReply {
+  return reply.status(204).send()
+}
+
+async function download(
+  sandboxOf: SandboxOf,
+  hooksOf: (request: RouteRequest) => DataHooks,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  try {
+    const sandbox = sandboxOf(request)
+    const body = await downloadOf(sandbox, hooksOf(request), queryPath(request), request.closed)
+    return reply.type('application/octet-stream').header('Cache-Control', 'no-store').send(body)
+  } catch (error) {
+    return failure(reply, error)
+  }
+}
+
+async function upload(
+  sandboxOf: SandboxOf,
+  hooksOf: (request: RouteRequest) => DataHooks,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  try {
+    const sandbox = sandboxOf(request)
+    if (Object.keys(request.headers).some((name) => name.startsWith('x-metadata-'))) {
+      throw new FileError('unimplemented', 'file metadata is unsupported')
+    }
+    const path = queryPath(request)
+    const contentType = request.headers['content-type'] ?? ''
+    if (contentType.split(';', 1)[0]?.trim().toLowerCase() !== 'multipart/form-data') {
+      throw new FileError('invalid_argument', 'expected a multipart file upload')
+    }
+    const hooks = hooksOf(request)
+    const limit = hooks.maxUploadBytes ?? constants.MAX_UPLOAD_BYTES
+    const maxBytes =
+      Number.isFinite(limit) && limit >= 0
+        ? Math.min(limit, constants.MAX_UPLOAD_BYTES)
+        : constants.MAX_UPLOAD_BYTES
+    const write = { kind: 'write', path } as const
+    return await withFiles(sandbox, hooks, write, request.closed, async (files, signal) => [
+      await files.write(path, await multipartFile(request, contentType, signal, maxBytes)),
+    ])
+  } catch (error) {
+    return failure(reply, error)
+  }
+}
+
+async function rpcEndpoint(
+  sandboxOf: SandboxOf,
+  hooksOf: (request: RouteRequest) => DataHooks,
+  method: constants.FileMethod,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  try {
+    const sandbox = sandboxOf(request)
+    unaryContentType(request, constants.CONNECT_STREAM)
+    const body = await readJsonBody(
+      request,
+      AbortSignal.any([sandbox.stopped, request.closed]),
+      DEFAULT_MAX_REQUEST_BODY_SIZE,
+    )
+    sandbox.stopped.throwIfAborted()
+    if (method === 'Move') {
+      const parsed = Move.safeParse(body)
+      if (!parsed.success) {
+        throw new FileError('invalid_argument', 'expected source and destination paths')
+      }
+      const { source, destination } = parsed.data
+      const move = { kind: 'move', path: source, destination } as const
+      return await withFiles(sandbox, hooksOf(request), move, request.closed, async (files) => ({
+        entry: await files.move(source, destination),
+      }))
+    }
+    if (method === 'ListDir') {
+      const parsed = List.safeParse(body)
+      if (!parsed.success) {
+        throw new FileError('invalid_argument', 'expected a file path and list depth')
+      }
+      const list = { kind: 'list', path: parsed.data.path } as const
+      return await withFiles(sandbox, hooksOf(request), list, request.closed, async (files) => ({
+        entries: await files.listDir(parsed.data.path, parsed.data.depth),
+      }))
+    }
+    const parsed = Path.safeParse(body)
+    if (!parsed.success) throw new FileError('invalid_argument', 'expected a file path')
+    const { path } = parsed.data
+    const kind = method === 'Stat' ? 'stat' : method === 'MakeDir' ? 'mkdir' : 'remove'
+    return await withFiles(
+      sandbox,
+      hooksOf(request),
+      { kind, path },
+      request.closed,
+      async (files) => {
+        if (method === 'Stat') return { entry: await files.stat(path) }
+        if (method === 'MakeDir') await files.mkdir(path)
+        else await files.remove(path)
+        return {}
+      },
+    )
+  } catch (error) {
+    return failure(reply, error, true)
+  }
+}
+
+function rejectRpc(_request: RouteRequest, reply: RouteReply): RouteReply {
+  return failure(
+    reply,
+    new FileError('unimplemented', 'E2B data operation is unsupported by Mirage'),
+    true,
+  )
+}
+
 /**
  * The routes that run against one sandbox's workspace: health, the command
  * stream, upload, download and the filesystem calls. Each runs against the
@@ -555,127 +699,30 @@ function registerData(
   sandboxOf: SandboxOf,
   hooksOf: (request: RouteRequest) => DataHooks,
 ): void {
-  registerStart(app, sandboxOf, hooksOf)
-  registerControl(app, sandboxOf)
-  app.get(constants.HEALTH, (_req, reply) => reply.status(204).send())
-  app.get(constants.FILES, async (request, reply) => {
-    try {
-      const sandbox = sandboxOf(request)
-      const body = await downloadOf(sandbox, hooksOf(request), queryPath(request), request.closed)
-      return reply.type('application/octet-stream').header('Cache-Control', 'no-store').send(body)
-    } catch (error) {
-      return failure(reply, error)
-    }
-  })
+  registerProcessRoutes(app, sandboxOf, hooksOf)
+  app.get(constants.HEALTH, sandboxHealth)
+  app.get(constants.FILES, download.bind(undefined, sandboxOf, hooksOf))
 
-  app.post(constants.FILES, async (request, reply) => {
-    try {
-      const sandbox = sandboxOf(request)
-      if (Object.keys(request.headers).some((name) => name.startsWith('x-metadata-'))) {
-        throw new FileError('unimplemented', 'file metadata is unsupported')
-      }
-      const path = queryPath(request)
-      const contentType = request.headers['content-type'] ?? ''
-      if (contentType.split(';', 1)[0]?.trim().toLowerCase() !== 'multipart/form-data') {
-        throw new FileError('invalid_argument', 'expected a multipart file upload')
-      }
-      const hooks = hooksOf(request)
-      const limit = hooks.maxUploadBytes ?? constants.MAX_UPLOAD_BYTES
-      const maxBytes =
-        Number.isFinite(limit) && limit >= 0
-          ? Math.min(limit, constants.MAX_UPLOAD_BYTES)
-          : constants.MAX_UPLOAD_BYTES
-      const write = { kind: 'write', path } as const
-      return await withFiles(sandbox, hooks, write, request.closed, async (files, signal) => [
-        await files.write(path, await multipartFile(request, contentType, signal, maxBytes)),
-      ])
-    } catch (error) {
-      return failure(reply, error)
-    }
-  })
+  app.post(constants.FILES, upload.bind(undefined, sandboxOf, hooksOf))
 
   for (const method of constants.METHODS) {
-    app.post(constants.RPC_PREFIX + method, { rawBody: true }, async (request, reply) => {
-      try {
-        const sandbox = sandboxOf(request)
-        unaryContentType(request, constants.CONNECT_STREAM)
-        const body = await readJsonBody(
-          request,
-          AbortSignal.any([sandbox.stopped, request.closed]),
-          DEFAULT_MAX_REQUEST_BODY_SIZE,
-        )
-        sandbox.stopped.throwIfAborted()
-        if (method === 'Move') {
-          const parsed = Move.safeParse(body)
-          if (!parsed.success) {
-            throw new FileError('invalid_argument', 'expected source and destination paths')
-          }
-          const { source, destination } = parsed.data
-          const move = { kind: 'move', path: source, destination } as const
-          return await withFiles(
-            sandbox,
-            hooksOf(request),
-            move,
-            request.closed,
-            async (files) => ({
-              entry: await files.move(source, destination),
-            }),
-          )
-        }
-        if (method === 'ListDir') {
-          const parsed = List.safeParse(body)
-          if (!parsed.success) {
-            throw new FileError('invalid_argument', 'expected a file path and list depth')
-          }
-          const list = { kind: 'list', path: parsed.data.path } as const
-          return await withFiles(
-            sandbox,
-            hooksOf(request),
-            list,
-            request.closed,
-            async (files) => ({
-              entries: await files.listDir(parsed.data.path, parsed.data.depth),
-            }),
-          )
-        }
-        const parsed = Path.safeParse(body)
-        if (!parsed.success) throw new FileError('invalid_argument', 'expected a file path')
-        const { path } = parsed.data
-        const kind = method === 'Stat' ? 'stat' : method === 'MakeDir' ? 'mkdir' : 'remove'
-        return await withFiles(
-          sandbox,
-          hooksOf(request),
-          { kind, path },
-          request.closed,
-          async (files) => {
-            if (method === 'Stat') return { entry: await files.stat(path) }
-            if (method === 'MakeDir') await files.mkdir(path)
-            else await files.remove(path)
-            return {}
-          },
-        )
-      } catch (error) {
-        return failure(reply, error, true)
-      }
-    })
+    app.post(
+      constants.RPC_PREFIX + method,
+      { rawBody: true },
+      rpcEndpoint.bind(undefined, sandboxOf, hooksOf, method),
+    )
   }
 
   for (const url of constants.UNSUPPORTED_RPC_PATHS) {
-    app.post(url, (_request, reply) =>
-      failure(
-        reply,
-        new FileError('unimplemented', 'E2B data operation is unsupported by Mirage'),
-        true,
-      ),
-    )
+    app.post(url, rejectRpc)
   }
 }
 
-const WEB = new E2BRoutes<{ readonly sandbox: Sandbox; readonly hooks: DataHooks }>()
+const dataRouter = new E2BRoutes<{ readonly sandbox: Sandbox; readonly hooks: DataHooks }>()
 registerData(
-  WEB,
-  (request) => WEB.contextOf(request).sandbox,
-  (request) => WEB.contextOf(request).hooks,
+  dataRouter,
+  (request) => dataRouter.contextOf(request).sandbox,
+  (request) => dataRouter.contextOf(request).hooks,
 )
 
 /**
@@ -687,7 +734,7 @@ export const dataRoutes = (
   request: Request,
   sandbox: Sandbox,
   hooks: DataHooks = {},
-): Promise<Response> => WEB.fetch(request, null, { sandbox, hooks })
+): Promise<Response> => dataRouter.fetch(request, null, { sandbox, hooks })
 
 /**
  * The answer that refuses a data request, or null when it may proceed: the
@@ -713,4 +760,7 @@ export function checkSandboxAccess(
 }
 
 /** Every E2B route, for a host whose framework registers routes one by one. */
-export const ROUTES: readonly { method: string; url: string }[] = [...LIFECYCLE.list, ...WEB.list]
+export const ROUTES: readonly { method: string; url: string }[] = [
+  ...router.list,
+  ...dataRouter.list,
+]

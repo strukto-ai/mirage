@@ -116,8 +116,8 @@ export function readsOfTest(
 }
 
 /** The text the gate works with: the literal when it has one, the word as typed otherwise. */
-export function wordValue(word: Word): string {
-  return word.text ?? word.raw
+export function wordValue(word: Word | undefined): string {
+  return word?.text ?? word?.raw ?? ''
 }
 
 /**
@@ -126,11 +126,6 @@ export function wordValue(word: Word): string {
  */
 export function wordLiteral(word: Word): boolean {
   return word.text !== null && word.glob !== true
-}
-
-function valueAt(args: readonly Word[], index: number): string {
-  const word = args[index]
-  return word === undefined ? '' : wordValue(word)
 }
 
 /**
@@ -193,9 +188,9 @@ function tail(args: readonly Word[], count: number): Word[] {
 // run expands may be either, so it is unreadable.
 function commandInner(args: readonly Word[]): InnerLine[] {
   let i = 0
-  while (i < args.length && valueAt(args, i).startsWith('-')) {
+  while (i < args.length && wordValue(args[i]).startsWith('-')) {
     if (args[i]?.text === null) return [UNREADABLE]
-    const word = valueAt(args, i)
+    const word = wordValue(args[i])
     i += 1
     if (word === '--') break
     if (word.includes('v') || word.includes('V')) return []
@@ -208,14 +203,14 @@ function commandInner(args: readonly Word[]): InnerLine[] {
 // read; an option only the run expands may be either, so it is unreadable.
 function execInner(args: readonly Word[]): InnerLine[] {
   let i = 0
-  while (i < args.length && valueAt(args, i).startsWith('-')) {
+  while (i < args.length && wordValue(args[i]).startsWith('-')) {
     if (args[i]?.text === null) return [UNREADABLE]
-    const word = valueAt(args, i)
+    const word = wordValue(args[i])
     i += 1
     if (word === '--') break
     if (word.includes('l')) return [UNREADABLE]
     if (word.endsWith('a')) {
-      if (args[i]?.text === null || valueAt(args, i).startsWith('-')) return [UNREADABLE]
+      if (args[i]?.text === null || wordValue(args[i]).startsWith('-')) return [UNREADABLE]
       i += 1
     }
   }
@@ -298,7 +293,7 @@ function envInner(args: readonly Word[]): InnerLine[] {
   let foreign = false
   let i = 0
   while (i < args.length) {
-    const word = valueAt(args, i)
+    const word = wordValue(args[i])
     if (word.startsWith('-') && args[i]?.text === null) return [UNREADABLE]
     if (word === '--') {
       i += 1
@@ -329,7 +324,7 @@ function envInner(args: readonly Word[]): InnerLine[] {
     break
   }
   while (i < args.length) {
-    const word = valueAt(args, i)
+    const word = wordValue(args[i])
     if (!word.includes('=') || word.startsWith('=')) break
     const name = word.split('=', 1)[0] ?? ''
     // A name only the run expands may be a hook's.
@@ -383,13 +378,13 @@ function findInner(args: readonly Word[]): InnerLine[] {
   const inner: InnerLine[] = []
   let i = 0
   while (i < args.length) {
-    if (!FIND_EXEC.has(valueAt(args, i))) {
+    if (!FIND_EXEC.has(wordValue(args[i]))) {
       i += 1
       continue
     }
     i += 1
     const start = i
-    while (i < args.length && ![';', '+'].includes(valueAt(args, i))) i += 1
+    while (i < args.length && ![';', '+'].includes(wordValue(args[i]))) i += 1
     for (const item of asArgv(args.slice(start, i), true)) inner.push(item)
   }
   return inner
@@ -399,17 +394,14 @@ function findInner(args: readonly Word[]): InnerLine[] {
 // `nohup`, `nice`, `stdbuf`, `setsid` and `ionice` run what stands after
 // their own options.
 function wrapperInner(head: string, args: readonly Word[]): InnerLine[] {
-  const [at] = readWrapper(
-    head,
-    args.map((_, i) => valueAt(args, i)),
-  )
+  const [at] = readWrapper(head, args.map(wordValue))
   return at === null ? [] : asArgv(args.slice(at))
 }
 
 // `time [-p] COMMAND [ARG]...`.
 function timeInner(args: readonly Word[]): InnerLine[] {
   let i = 0
-  while (i < args.length && ['-p', '--'].includes(valueAt(args, i))) i += 1
+  while (i < args.length && ['-p', '--'].includes(wordValue(args[i]))) i += 1
   return asArgv(args.slice(i))
 }
 
@@ -417,7 +409,7 @@ function timeInner(args: readonly Word[]): InnerLine[] {
 // `--`.
 function argvInner(args: readonly Word[]): InnerLine[] {
   const first = args[0]
-  return asArgv(first !== undefined && wordValue(first) === '--' ? args.slice(1) : args)
+  return asArgv(wordValue(first) === '--' ? args.slice(1) : args)
 }
 
 /**
@@ -471,12 +463,12 @@ function shellInner(args: readonly Word[]): InnerLine[] {
 // when a condition fires. `-` or a number first resets the conditions, a lone
 // operand resets it, and an option only lists.
 function trapInner(args: readonly Word[]): InnerLine[] {
-  const first = args.length > 0 ? valueAt(args, 0) : ''
+  const first = wordValue(args[0])
   // The run may expand it to `--`, leaving an action to run.
   if (first.startsWith('-') && args[0]?.text === null) return [UNREADABLE]
   if (first.startsWith('-') && first !== '-' && first !== '--') return []
   const rest = first === '--' ? args.slice(1) : args
-  const action = rest.length > 0 ? valueAt(rest, 0) : ''
+  const action = wordValue(rest[0])
   if (rest.length < 2 || action === '-' || /^[0-9]+$/.test(action)) return []
   return [{ line: action, argv: [], open: false }]
 }

@@ -35,7 +35,6 @@ from mirage.core.discord.entry import (
     snowflake_to_date,
 )
 from mirage.core.discord.files import file_blob_name, is_listed
-from mirage.core.discord.transport import discord_request
 from mirage.events.payload import event_at, field, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 
@@ -98,7 +97,7 @@ class DiscordEventHook:
         Args:
             endpoint (str): The path under the API root.
         """
-        data = await discord_request(self._client, "GET", endpoint)
+        data = await self._client.transport.call("GET", endpoint)
         return data if isinstance(data, dict) else {}
 
     async def _guild_dir(self, guild_id: str) -> str | None:

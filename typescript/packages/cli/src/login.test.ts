@@ -79,6 +79,7 @@ class FakeClerk {
       metaStatus?: number
       tokenEndpoint?: string
       refuseCode?: boolean
+      emptyToken?: boolean
     } = {},
   ) {}
 
@@ -113,7 +114,7 @@ class FakeClerk {
             return
           }
           reply(200, {
-            access_token: jwt({ sub: 'user_alice' }),
+            access_token: this.opts.emptyToken === true ? '' : jwt({ sub: 'user_alice' }),
             refresh_token: 'r1',
             expires_in: 86400,
             token_type: 'Bearer',
@@ -269,22 +270,37 @@ describe('mirage login', () => {
     expect(sent.get('redirect_uri')).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/)
   })
 
-  it('turns away a callback with another state', async () => {
+  it('turns away an ambiguous or mismatched callback', async () => {
     const forger = join(dir, 'forger')
     writeFileSync(
       forger,
       `#!${process.execPath}\n` +
-        'const back = new URL(process.argv[2]).searchParams.get("redirect_uri")\n' +
-        'fetch(back + "?code=forged&state=other").then(async (r) => {\n' +
-        `  require('node:fs').writeFileSync(${JSON.stringify(join(dir, 'forged'))}, String(r.status))\n` +
-        '  const done = await fetch(process.argv[2])\n' +
-        '  process.exit(done.ok ? 0 : 1)\n' +
-        '})\n',
+        `const params = new URL(process.argv[2]).searchParams
+const back = params.get("redirect_uri")
+const state = params.get("state")
+async function visit() {
+  const statuses = []
+  for (const query of [
+    "code=forged&state=other",
+    "code=forged&state=other&state=" + state,
+    "code=forged&state=" + state + "&state=other",
+    "code=a&code=b&state=" + state,
+    "code=a&error=denied&state=" + state,
+  ]) {
+    const response = await fetch(back + "?" + query)
+    statuses.push(response.status)
+  }
+  require('node:fs').writeFileSync(${JSON.stringify(join(dir, 'forged'))}, statuses.join(','))
+  const done = await fetch(process.argv[2])
+  process.exit(done.ok ? 0 : 1)
+}
+visit()
+`,
     )
     chmodSync(forger, 0o755)
     vi.stubEnv('BROWSER', forger)
     const login = await browserLogin(clerk.url)
-    expect(readFileSync(join(dir, 'forged'), 'utf-8')).toBe('404')
+    expect(readFileSync(join(dir, 'forged'), 'utf-8')).toBe('404,404,404,404,404')
     expect(login?.refresh_token).toBe('r1')
   })
 
@@ -334,6 +350,7 @@ describe('mirage login', () => {
       [{ metaStatus: 500 }, /oauth-authorization-server answered 500/],
       [{ tokenEndpoint: `${down.url}/oauth/token` }, /could not reach the issuer/],
       [{ refuseCode: true }, /the issuer refused the code: invalid_grant/],
+      [{ emptyToken: true }, /the issuer did not return a valid access token/],
     ]
     try {
       for (const [opts, message] of cases) {

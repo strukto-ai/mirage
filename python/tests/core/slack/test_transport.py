@@ -23,8 +23,6 @@ from mirage.core.slack.config import SlackConfig
 from mirage.core.slack.transport import (
     SlackApiError,
     download_file,
-    slack_get,
-    slack_post,
 )
 from mirage.types import DEFAULT_READ_SPEC
 
@@ -42,8 +40,8 @@ async def test_slack_get_success(client):
     url = f"{BASE}/conversations.list?limit=10"
     with aioresponses() as m:
         m.get(url, payload={"ok": True, "channels": []})
-        result = await slack_get(
-            client, "conversations.list", params={"limit": 10}
+        result = await client.transport.call(
+            "conversations.list", params={"limit": 10}
         )
         sent = m.requests[("GET", URL(url))]
     assert result["ok"] is True
@@ -60,8 +58,8 @@ async def test_slack_get_uses_search_token_for_search_methods():
     with aioresponses() as m:
         m.get(url, payload={"ok": True, "messages": {"matches": []}})
         async with SlackClient(config) as client:
-            result = await slack_get(
-                client, "search.messages", params={"query": "hello"}
+            result = await client.transport.call(
+                "search.messages", params={"query": "hello"}
             )
         sent = m.requests[("GET", URL(url))]
     assert result["ok"] is True
@@ -77,7 +75,7 @@ async def test_slack_get_error(client):
         with pytest.raises(
             SlackApiError, match=r"\(conversations\.info\): channel_not_found"
         ):
-            await slack_get(client, "conversations.info")
+            await client.transport.call("conversations.info")
 
 
 @pytest.mark.asyncio
@@ -94,12 +92,12 @@ async def test_a_command_keeps_no_failure_and_asks_again_after_a_post(
         m.get(url, payload={"ok": True, "topic": "new"})
         async with command_scope():
             with pytest.raises(SlackApiError):
-                await slack_get(client, "conversations.info")
+                await client.transport.call("conversations.info")
             for _ in range(2):
-                info = await slack_get(client, "conversations.info")
+                info = await client.transport.call("conversations.info")
                 assert info["topic"] == "old"
-            await slack_post(client, "conversations.setTopic", body={})
-            info = await slack_get(client, "conversations.info")
+            await client.transport.call("conversations.setTopic", body={})
+            info = await client.transport.call("conversations.info")
     assert info["topic"] == "new"
 
 
@@ -120,7 +118,7 @@ async def test_slack_get_http_error_keeps_slack_wording(client):
         with pytest.raises(
             SlackApiError, match=r"\(conversations\.info\): ratelimited"
         ):
-            await slack_get(client, "conversations.info")
+            await client.transport.call("conversations.info")
 
 
 @pytest.mark.asyncio
@@ -131,7 +129,7 @@ async def test_slack_get_http_error_without_envelope_reports_status(client):
         with pytest.raises(
             SlackApiError, match=r"\(conversations\.info\): HTTP 502"
         ):
-            await slack_get(client, "conversations.info")
+            await client.transport.call("conversations.info")
 
 
 @pytest.mark.asyncio
@@ -155,7 +153,7 @@ async def test_slack_get_missing_scope_surfaces_scopes(client):
                 r"provided: channels:read,users:read\)"
             ),
         ):
-            await slack_get(client, "conversations.list")
+            await client.transport.call("conversations.list")
 
 
 @pytest.mark.asyncio
@@ -164,7 +162,7 @@ async def test_slack_get_missing_scope_no_needed_falls_back(client):
     with aioresponses() as m:
         m.get(url, payload={"ok": False, "error": "missing_scope"})
         with pytest.raises(SlackApiError) as ei:
-            await slack_get(client, "conversations.list")
+            await client.transport.call("conversations.list")
         assert str(ei.value).endswith(
             "Slack API error (conversations.list): missing_scope"
         )
@@ -175,8 +173,7 @@ async def test_slack_post_success(client):
     url = f"{BASE}/chat.postMessage"
     with aioresponses() as m:
         m.post(url, payload={"ok": True, "ts": "1234567890.123456"})
-        result = await slack_post(
-            client,
+        result = await client.transport.call(
             "chat.postMessage",
             body={
                 "channel": "C123",
@@ -198,8 +195,24 @@ async def test_download_file_uses_bot_token():
         m.get("http://x", body=b"OK")
         m.get("http://x", body=b"OK")
         async with both, bot:
-            await download_file(both, "http://x")
-            await download_file(bot, "http://x")
+            await download_file(both.transport, "http://x")
+            await download_file(bot.transport, "http://x")
         sent = m.requests[("GET", URL("http://x"))]
     assert sent[0].kwargs["headers"] == {"Authorization": "Bearer xoxb-bot"}
     assert sent[1].kwargs["headers"] == {"Authorization": "Bearer xoxb-bot"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [200, 403])
+async def test_slack_requires_boolean_success_and_masks_errors(client, status):
+    response = {
+        "ok": "false",
+        "error": "invalid_auth",
+        "details": ["xoxb-test-token"],
+    }
+    with aioresponses() as http:
+        http.get(f"{BASE}/auth.test", status=status, payload=response)
+        with pytest.raises(SlackApiError) as refused:
+            await client.transport.call("auth.test")
+    assert refused.value.slack_error == "invalid_auth"
+    assert refused.value.payload == {**response, "details": ["***"]}

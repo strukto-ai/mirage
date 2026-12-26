@@ -26,6 +26,7 @@ from mirage.cli.env import ENV_CONTEXT
 from mirage.cli.settings import is_local_url
 from mirage.server.daemon_config import DaemonConfigError
 from mirage.utils.loader import load_attr
+from mirage.version import __version__
 
 _COMMANDS = {
     "api": "mirage.cli.api:api_cmd",
@@ -57,12 +58,26 @@ _SUBGROUPS = {
 }
 
 
+def _resolve_version(show: bool) -> None:
+    if show:
+        typer.echo(__version__)
+        raise typer.Exit()
+
+
 def root(
     context: str | None = typer.Option(
         None,
         "--context",
         help="Run this one command in another context; "
         "$MIRAGE_CONTEXT does the same.",
+    ),
+    version: bool = typer.Option(
+        False,
+        "--version",
+        "-V",
+        is_eager=True,
+        callback=_resolve_version,
+        help="Show the installed version and exit.",
     ),
 ) -> None:
     """Mirage daemon CLI: manage workspaces and run shell lines."""
@@ -114,6 +129,8 @@ def _build_program(command: str = "", child: str = "") -> typer.Typer:
         no_args_is_help=True,
         callback=root,
     )
+    if command in ("--version", "-V"):
+        return app
     groups: dict[str, str | typer.Typer] = {
         **_WORKSPACE_GROUPS,
         **_DAEMON_GROUPS,

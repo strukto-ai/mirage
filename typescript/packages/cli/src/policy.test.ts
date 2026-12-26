@@ -49,7 +49,7 @@ vi.mock('./client.ts', () => ({
   }),
 }))
 
-const { itemsOf, registerPolicyCommands } = await import('./policy.ts')
+const { itemsOf, app: registerPolicyCommands } = await import('./policy.ts')
 
 let out = ''
 const dirs: string[] = []

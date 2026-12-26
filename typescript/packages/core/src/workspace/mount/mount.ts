@@ -46,7 +46,7 @@ import { ROOT_CWD } from '../../commands/constants.ts'
 import { IncompatibleSearchGrammar } from '../../commands/errors.ts'
 import { isBuiltinGrammar, specOf } from '../../commands/spec/builtins.ts'
 import { STDIN_DASH_COMMANDS, STDIN_DASH_LEADING } from '../../commands/spec/constants.ts'
-import { FlagView, flagOccurrences } from '../../commands/spec/flag_view.ts'
+import { FlagView, flagBag } from '../../commands/spec/flag_view.ts'
 import { hasInjectedHelp, hasInjectedVersion } from '../../commands/spec/standard.ts'
 import { CommandSpec, type CommandSpecInit, type FlagValue } from '../../commands/spec/types.ts'
 import { failureExitCode } from '../../commands/spec/usage.ts'
@@ -214,20 +214,6 @@ function writeSource(args: readonly unknown[]): ByteSource {
   )
     return first as AsyncIterable<Uint8Array>
   throw new TypeError('write op requires bytes or an async byte source as the first arg')
-}
-
-function lengthArg(value: unknown): number {
-  if (typeof value !== 'number') {
-    throw new TypeError('truncate op requires a number length as the first arg')
-  }
-  return value
-}
-
-function offsetArg(value: unknown, path: PathSpec): number {
-  if (typeof value !== 'number') {
-    throw new TypeError('pwrite op requires a number offset as the second arg')
-  }
-  return expectOffset(value, path)
 }
 
 function dstArg(value: unknown): PathSpec {
@@ -1178,18 +1164,31 @@ export class MountEntry {
     if (name === 'append' && (vfs.supports('append') || vfs.supports('write'))) {
       return [(scope, args, kw) => this.writeSource(vfs, scope, writeSource(args), true, kw)]
     }
-    if (name === 'truncate' && !vfs.supports(name)) {
-      if (!vfs.supports('write')) return []
+    if (name === 'truncate' || name === 'pwrite') {
+      const native = vfs.supports(name)
+      if (native ? declared(vfs.constructor, name) === null : !vfs.supports('write')) return []
+      if (name === 'truncate') {
+        return [
+          (scope, [length], kw) => {
+            if (typeof length !== 'number')
+              throw new TypeError('truncate op requires a number length as the first arg')
+            const noCreate = kw.no_create === true
+            return native
+              ? vfs.truncate(scope, length, noCreate, handedOf(kw))
+              : this.truncateByRewrite(scope, length, noCreate, kw.index)
+          },
+        ]
+      }
       return [
-        (scope, args, kw) =>
-          this.truncateByRewrite(scope, lengthArg(args[0]), kw.no_create === true, kw.index),
-      ]
-    }
-    if (name === 'pwrite' && !vfs.supports(name)) {
-      if (!vfs.supports('write')) return []
-      return [
-        (scope, args, kw) =>
-          this.pwriteByRewrite(scope, writeSource(args), offsetArg(args[1], scope), kw.index),
+        (scope, args, kw) => {
+          const data = writeSource(args)
+          if (typeof args[1] !== 'number')
+            throw new TypeError('pwrite op requires a number offset as the second arg')
+          const offset = expectOffset(args[1], scope)
+          return native
+            ? this.pwriteSource(vfs, scope, data, offset, handedOf(kw))
+            : this.pwriteByRewrite(scope, data, offset, kw.index)
+        },
       ]
     }
     if (declared(vfs.constructor, name) === null) return []
@@ -1212,17 +1211,6 @@ export class MountEntry {
         ]
       case 'stat':
         return [(scope, _args, kw) => vfs.stat(scope, handedOf(kw))]
-      case 'pwrite':
-        return [
-          (scope, args, kw) =>
-            this.pwriteSource(
-              vfs,
-              scope,
-              writeSource(args),
-              offsetArg(args[1], scope),
-              handedOf(kw),
-            ),
-        ]
       case 'create':
         return [(scope, _args, kw) => vfs.create(scope, handedOf(kw))]
       case 'mkdir':
@@ -1298,11 +1286,6 @@ export class MountEntry {
         return [
           (scope, _args, kw) =>
             vfs.beforeFullWalk(scope, typeof kw.files === 'number' ? kw.files : null, handedOf(kw)),
-        ]
-      case 'truncate':
-        return [
-          (scope, args, kw) =>
-            vfs.truncate(scope, lengthArg(args[0]), kw.no_create === true, handedOf(kw)),
         ]
       case 'setattr':
         return [(scope, _args, kw) => vfs.setattr(scope, kw as SetAttrFields, handedOf(kw))]
@@ -2533,8 +2516,7 @@ export class MountEntry {
    * through unchanged. Mirrors Python's MountEntry._keyed_flags.
    */
   private keyedFlags(flags: Record<string, FlagValue>): Record<string, FlagValue> {
-    const stampedFlags: Record<string, FlagValue> = { ...flags }
-    flagOccurrences(stampedFlags).push(...flagOccurrences(flags))
+    const stampedFlags = flagBag(flags)
     for (const [key, value] of Object.entries(flags)) {
       if (value instanceof PathSpec) stampedFlags[key] = this.keyed(value)
       else if (Array.isArray(value) && value.some((item) => item instanceof PathSpec)) {
@@ -2846,6 +2828,24 @@ export class MountEntry {
       return this.framed(
         async () => (await this.callKeyed(name, scope, args, effectiveKwargs, access)) ?? null,
       )
+    })
+  }
+
+  /**
+   * A directory a glob walk lists for a pattern (`PathSpec.dir` shaped), as the
+   * mount lists it: with the pattern, which a backend whose listing
+   * is a window moves the window by. Null for any other path; a glob word left
+   * as typed names no directory. Mirrors Python's MountEntry._scope.
+   */
+  globScope(path: PathSpec): PathSpec | null {
+    const folder = rstripSlash(path.virtual) || '/'
+    if (path.pattern === null || folder !== (rstripSlash(path.directory) || '/')) return null
+    return new PathSpec({
+      virtual: folder,
+      directory: folder,
+      vfsPath: mountKey(folder, rstripSlash(this.prefix)),
+      pattern: path.pattern,
+      resolved: false,
     })
   }
 

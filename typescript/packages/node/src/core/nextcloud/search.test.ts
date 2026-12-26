@@ -4,6 +4,7 @@ import { NextcloudClient } from './client.ts'
 import { searchFiles } from './search/index.ts'
 import { SEARCH_PAGE_SIZE } from './search/constants.ts'
 import { requestBody } from './search/query.ts'
+import { parsePage } from './search/response.ts'
 import { relativePath, searchTarget } from './search/target.ts'
 
 function multistatus(paths: { href: string; directory?: boolean }[]): string {
@@ -110,6 +111,19 @@ describe('Nextcloud Files Search transport', () => {
   it.each([404, 405, 500, 501])('falls back when SEARCH returns HTTP %s', async (status) => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status })))
     await expect(searchFiles(client(), PathSpec.fromStrPath('/Documents'))).resolves.toBeNull()
+  })
+
+  it('reads only successful property groups', async () => {
+    const target = requiredTarget('https://cloud.example/remote.php/dav/files/user/')
+    const page = `<multistatus xmlns="DAV:"><response>
+      <href>/files/user/report.txt</href>
+      <propstat><prop><getcontentlength>7</getcontentlength></prop>
+      <status>HTTP/1.1 404 Not Found</status></propstat>
+      <propstat><prop><getcontentlength>42</getcontentlength></prop>
+      <status>HTTP/1.1 200 OK</status></propstat>
+    </response></multistatus>`
+    const [entry] = await parsePage(page, target)
+    expect(entry?.size).toBe(42)
   })
 
   it('accepts an empty multistatus page', async () => {

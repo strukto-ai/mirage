@@ -17,6 +17,8 @@ import { auth } from '@modelcontextprotocol/client'
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
+import { commandScope } from '../../cache/index/scope.ts'
+import { DEFAULT_READ_SPEC } from '../../types.ts'
 import { onLog } from '../../test-utils.ts'
 import {
   HttpNotionTransport,
@@ -267,6 +269,39 @@ describe('HttpNotionTransport', () => {
     expect(requests[0]?.url).toBe('http://mock/v1/comments')
     expect(requests[0]?.method).toBe('POST')
     expect(requests[0]?.body).toBe('{"parent":{"page_id":"p1"}}')
+  })
+
+  it('masks credentials in the error message and code', async () => {
+    const { transport } = makeHttpTransport([
+      { status: 401, payload: { message: 'invalid k-123 and other-secret', code: 'k-123' } },
+    ])
+    await expect(
+      transport.request({
+        method: 'GET',
+        path: '/users/me',
+        headers: { Authorization: 'Bearer other-secret' },
+      }),
+    ).rejects.toMatchObject({
+      message: 'invalid *** and ***',
+      code: '***',
+    })
+  })
+
+  it('never reuses or replaces default answers for a request with custom headers', async () => {
+    const { transport, requests } = makeHttpTransport([
+      { status: 200, payload: { id: 'default' } },
+      { status: 200, payload: { id: 'other' } },
+    ])
+    transport.answers.govern(DEFAULT_READ_SPEC)
+    const call = { method: 'GET', path: '/users/me' } as const
+    await commandScope(async () => {
+      expect(await transport.request(call)).toEqual({ id: 'default' })
+      const headers = { authorization: 'Bearer alternate' }
+      expect(await transport.request({ ...call, headers })).toEqual({ id: 'other' })
+      expect(await transport.request(call)).toEqual({ id: 'default' })
+    })
+    expect(requests).toHaveLength(2)
+    expect(new Headers(requests[1]?.headers).get('authorization')).toBe('Bearer alternate')
   })
 
   it('throws NotionAPIError with status and code on HTTP errors', async () => {

@@ -15,7 +15,6 @@
 from typing import Any, cast
 
 from mirage.core.discord.client import DiscordClient
-from mirage.core.discord.transport import discord_request
 
 PIN_PAGE_SIZE = 50
 
@@ -30,8 +29,8 @@ async def pin_message(
         channel_id (str): channel ID.
         message_id (str): message ID.
     """
-    await discord_request(
-        client, "PUT", f"/channels/{channel_id}/messages/pins/{message_id}"
+    await client.transport.call(
+        "PUT", f"/channels/{channel_id}/messages/pins/{message_id}"
     )
 
 
@@ -45,10 +44,8 @@ async def unpin_message(
         channel_id (str): channel ID.
         message_id (str): message ID.
     """
-    await discord_request(
-        client,
-        "DELETE",
-        f"/channels/{channel_id}/messages/pins/{message_id}",
+    await client.transport.call(
+        "DELETE", f"/channels/{channel_id}/messages/pins/{message_id}"
     )
 
 
@@ -66,11 +63,8 @@ async def list_pins(
     while True:
         page = cast(
             dict[str, Any],
-            await discord_request(
-                client,
-                "GET",
-                f"/channels/{channel_id}/messages/pins",
-                params,
+            await client.transport.call(
+                "GET", f"/channels/{channel_id}/messages/pins", params
             ),
         )
         items = page.get("items", [])

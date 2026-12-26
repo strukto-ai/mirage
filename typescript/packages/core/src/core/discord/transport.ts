@@ -15,11 +15,11 @@
 import { eacces, enoent } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import { mimeTypeFor } from '../../utils/filetype.ts'
-import { pickString } from '../../utils/records.ts'
+import { asObject, stringOf } from '../../utils/records.ts'
 import { CommandAnswers } from '../api/responses.ts'
 import { NO_RETRY, apiRequest, type ReadMode, type RetryPolicy } from '../api/client.ts'
 import { DISCORD_API, GONE_STATUS, MAX_RETRIES, REFUSED_STATUSES } from './constants.ts'
-import { ApiError, errorBody } from '../api/errors.ts'
+import { ApiError, errorBody, headerSecrets, maskError } from '../api/errors.ts'
 
 const RATE_LIMIT_RETRY: RetryPolicy = {
   ...NO_RETRY,
@@ -37,8 +37,9 @@ export class DiscordApiError extends ApiError {
     status: number,
     public readonly discordError: string,
     public readonly payload?: unknown,
+    message = discordError,
   ) {
-    super(`Discord API error (${endpoint}): ${discordError}`, status)
+    super(`Discord API error (${endpoint}): ${message}`, status)
     this.name = 'DiscordApiError'
   }
 }
@@ -64,12 +65,22 @@ export async function refusalsDenied<T>(pathSpec: PathSpec, run: () => Promise<T
   }
 }
 
-function discordError(endpoint: string, response: Response, body: string): DiscordApiError {
-  const payload = errorBody(body)
-  const message =
-    response.status === 429
-      ? 'rate_limited'
-      : (pickString(payload, 'message') ?? `http_${String(response.status)}`)
+function discordError(
+  endpoint: string,
+  response: Response,
+  body: string,
+  headers: Record<string, string>,
+  retried: boolean,
+): DiscordApiError {
+  const payload = asObject(maskError(errorBody(body), headerSecrets(headers)))
+  if (response.status === 429) {
+    const retry = typeof payload.retry_after === 'number' ? payload.retry_after : 1
+    const message = retried
+      ? `Rate limited after ${String(MAX_RETRIES)} attempts`
+      : `Rate limited, retry after ${String(retry)}s`
+    return new DiscordApiError(endpoint, response.status, 'rate_limited', payload, message)
+  }
+  const message = stringOf(payload, 'message') || `http_${String(response.status)}`
   return new DiscordApiError(endpoint, response.status, message, payload)
 }
 
@@ -124,7 +135,8 @@ export abstract class HttpDiscordTransport implements DiscordTransport {
         ...(json === undefined ? {} : { json }),
         read,
         retry: method === 'GET' ? RATE_LIMIT_RETRY : NO_RETRY,
-        errorOf: (response, text) => discordError(endpoint, response, text),
+        errorOf: (response, text) =>
+          discordError(endpoint, response, text, headers, method === 'GET'),
       })
     if (method === 'GET') return this.answers.ask([endpoint, params], send)
     return this.answers.change(() =>
@@ -160,7 +172,7 @@ export abstract class HttpDiscordTransport implements DiscordTransport {
         timeout: this.timeout,
         headers,
         body: form,
-        errorOf: (response, text) => discordError(endpoint, response, text),
+        errorOf: (response, text) => discordError(endpoint, response, text, headers, false),
       }),
     )
   }

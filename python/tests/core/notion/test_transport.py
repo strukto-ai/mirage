@@ -18,14 +18,15 @@ import pytest
 from aioresponses import aioresponses
 from yarl import URL
 
+from mirage.cache.index.scope import command_scope
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
+from mirage.core.notion.pages import paginate_tool
 from mirage.core.notion.transport import (
+    HttpNotionTransport,
     NotionAPIError,
-    notion_request,
-    paginate_list,
-    paginate_post,
 )
+from mirage.types import DEFAULT_READ_SPEC
 
 BASE = "https://api.notion.com/v1"
 CONFIG = NotionConfig(api_key="ntn_test123")
@@ -40,7 +41,7 @@ def test_notion_api_error():
 
 
 @pytest.mark.asyncio
-async def test_paginate_post_stops_at_max_results():
+async def test_paginate_tool_post_stops_at_max_results():
     calls = []
 
     async def fake_request(client, method, path, body):
@@ -52,10 +53,16 @@ async def test_paginate_post_stops_at_max_results():
         }
 
     with patch(
-        "mirage.core.notion.transport.notion_request", new=fake_request
+        "mirage.core.notion.transport.HttpNotionTransport.request",
+        new=fake_request,
     ):
-        results = await paginate_post(
-            CLIENT, "/search", {}, page_size=250, max_results=3
+        results = await paginate_tool(
+            CLIENT.transport,
+            "POST",
+            "/search",
+            {},
+            page_size=250,
+            max_results=3,
         )
     assert [r["n"] for r in results] == [1, 2, 3]
     assert len(calls) == 2
@@ -63,10 +70,10 @@ async def test_paginate_post_stops_at_max_results():
 
 
 @pytest.mark.asyncio
-async def test_paginate_list_rides_one_session_across_pages():
+async def test_paginate_tool_get_rides_one_session_across_pages():
     """The partial dropped the session, so every page of a cursor walk
     opened and closed its own ClientSession."""
-    seen: list[NotionClient] = []
+    seen: list[HttpNotionTransport] = []
 
     async def fake_request(client, method, path, params=None):
         seen.append(client)
@@ -78,12 +85,15 @@ async def test_paginate_list_rides_one_session_across_pages():
         }
 
     with patch(
-        "mirage.core.notion.transport.notion_request", new=fake_request
+        "mirage.core.notion.transport.HttpNotionTransport.request",
+        new=fake_request,
     ):
-        rows = await paginate_list(CLIENT, "/blocks/b1/children")
+        rows = await paginate_tool(
+            CLIENT.transport, "GET", "/blocks/b1/children"
+        )
     assert [r["n"] for r in rows] == [1, 2]
     assert len(seen) == 2
-    assert all(s is CLIENT for s in seen)
+    assert all(s is CLIENT.transport for s in seen)
 
 
 @pytest.mark.asyncio
@@ -91,7 +101,7 @@ async def test_a_get_returns_the_body_and_sends_the_headers():
     async with NotionClient(CONFIG) as client:
         with aioresponses() as m:
             m.get(f"{BASE}/users/me", payload={"object": "user", "id": "u1"})
-            result = await notion_request(client, "GET", "/users/me")
+            result = await client.transport.request("GET", "/users/me")
             sent = m.requests[("GET", URL(f"{BASE}/users/me"))]
     assert result == {"object": "user", "id": "u1"}
     headers = sent[0].kwargs["headers"]
@@ -114,7 +124,7 @@ async def test_a_get_maps_an_error_body():
                 },
             )
             with pytest.raises(NotionAPIError) as exc:
-                await notion_request(client, "GET", "/pages/p1")
+                await client.transport.request("GET", "/pages/p1")
     assert str(exc.value) == "Could not find page"
     assert exc.value.status == 404
     assert exc.value.code == "object_not_found"
@@ -126,7 +136,7 @@ async def test_notion_error_without_a_message_reports_the_status():
         with aioresponses() as m:
             m.get(f"{BASE}/pages/p1", status=502, body="bad gateway")
             with pytest.raises(NotionAPIError) as exc:
-                await notion_request(client, "GET", "/pages/p1")
+                await client.transport.request("GET", "/pages/p1")
     assert str(exc.value) == "Notion API error: HTTP 502"
     assert exc.value.code is None
 
@@ -136,7 +146,7 @@ async def test_a_post_sends_an_empty_object_for_no_body():
     async with NotionClient(CONFIG) as client:
         with aioresponses() as m:
             m.post(f"{BASE}/search", payload={"results": []})
-            await notion_request(client, "POST", "/search")
+            await client.transport.request("POST", "/search")
             sent = m.requests[("POST", URL(f"{BASE}/search"))]
     assert sent[0].kwargs["json"] == {}
 
@@ -164,9 +174,13 @@ async def test_truncated_query_is_not_successful_partial_listing():
     async def post(*args, **kwargs):
         return next(pages)
 
-    with patch("mirage.core.notion.transport.notion_request", new=post):
+    with patch(
+        "mirage.core.notion.transport.HttpNotionTransport.request", new=post
+    ):
         with pytest.raises(NotionAPIError, match="query_result_limit_reached"):
-            await paginate_post(CLIENT, "/data_sources/ds/query")
+            await paginate_tool(
+                CLIENT.transport, "POST", "/data_sources/ds/query"
+            )
 
 
 @pytest.mark.asyncio
@@ -187,7 +201,7 @@ async def test_rate_limit_honors_retry_after_and_stops_after_three_retries():
                 payload={"message": "slow"},
             )
             http.get(url, payload={"id": "p"})
-            assert await notion_request(client, "GET", "/pages/p") == {
+            assert await client.transport.request("GET", "/pages/p") == {
                 "id": "p"
             }
             sleep.assert_awaited_once_with(2.0)
@@ -198,6 +212,54 @@ async def test_rate_limit_honors_retry_after_and_stops_after_three_retries():
         ):
             http.get(url, status=429, repeat=True, payload={"message": "slow"})
             with pytest.raises(NotionAPIError, match="slow"):
-                await notion_request(client, "GET", "/pages/p")
+                await client.transport.request("GET", "/pages/p")
             assert sleep.await_count == 3
             assert len(http.requests[("GET", URL(url))]) == 4
+
+
+@pytest.mark.asyncio
+async def test_notion_masks_credentials_in_the_error_message_and_code():
+    async with NotionClient(CONFIG) as client:
+        with aioresponses() as http:
+            http.get(
+                f"{BASE}/users/me",
+                status=401,
+                payload={
+                    "message": "invalid ntn_test123 and other-secret",
+                    "code": "ntn_test123",
+                },
+            )
+            with pytest.raises(NotionAPIError) as exc:
+                await client.transport.request(
+                    "GET",
+                    "/users/me",
+                    extra_headers={"Authorization": "Bearer other-secret"},
+                )
+    assert str(exc.value) == "invalid *** and ***"
+    assert exc.value.code == "***"
+
+
+@pytest.mark.asyncio
+async def test_custom_headers_never_reuse_or_replace_default_answers():
+    async with NotionClient(CONFIG) as client:
+        client.govern(DEFAULT_READ_SPEC)
+        with aioresponses() as http:
+            url = f"{BASE}/users/me"
+            http.get(url, payload={"id": "default"})
+            http.get(url, payload={"id": "other"})
+            async with command_scope():
+                request = client.transport.request
+                assert await request("GET", "/users/me") == {"id": "default"}
+                override = {"authorization": "Bearer alternate"}
+                assert await request(
+                    "GET", "/users/me", extra_headers=override
+                ) == {"id": "other"}
+                assert await request("GET", "/users/me") == {"id": "default"}
+            sent = next(iter(http.requests.values()))
+            assert len(sent) == 2
+            headers = sent[1].kwargs["headers"]
+            assert [
+                value
+                for name, value in headers.items()
+                if name.lower() == "authorization"
+            ] == ["Bearer alternate"]

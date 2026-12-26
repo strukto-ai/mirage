@@ -64,9 +64,13 @@ async def read(
     timer = start_op()
     url = _raw_source(client, path_spec, sha)
     if url is None:
-        data = await fetch_blob(client.account, client.owner, client.repo, sha)
+        data = await fetch_blob(
+            client.account.transport, client.owner, client.repo, sha
+        )
     else:
-        async with aclosing(stream_raw(client.account, url)) as source:
+        async with aclosing(
+            stream_raw(client.account.transport, url)
+        ) as source:
             data = b"".join([chunk async for chunk in source])
     record(
         "read",
@@ -194,9 +198,9 @@ async def read_stream(
     )
     url = _raw_source(client, path_spec, sha)
     async with aclosing(
-        stream_blob(client.account, client.owner, client.repo, sha)
+        stream_blob(client.account.transport, client.owner, client.repo, sha)
         if url is None
-        else stream_raw(client.account, url)
+        else stream_raw(client.account.transport, url)
     ) as source:
         async for chunk in source:
             if rec is not None:

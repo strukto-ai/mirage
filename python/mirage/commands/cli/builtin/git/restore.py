@@ -60,6 +60,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
     visible_entries,
 )
 from mirage.commands.cli.builtin.git.refs import BRANCH_PREFIX
+from mirage.commands.cli.builtin.git.repo import read_blob_bytes
 from mirage.commands.cli.builtin.git.reset import restored
 from mirage.commands.cli.builtin.git.revparse import (
     TREE,
@@ -70,7 +71,6 @@ from mirage.commands.cli.builtin.git.seen import check_rules, ruled_under
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.tree import (
     Tree,
-    blob_bytes,
     commit_entries,
     tree_entries,
     valid_path,
@@ -490,7 +490,7 @@ async def restore_paths(
             # Read before anything standing in the entry's way is
             # removed, so a blob that cannot be read takes nothing of the
             # working tree with it.
-            blob = await asyncio.to_thread(blob_bytes, repo, sha)
+            blob = await asyncio.to_thread(read_blob_bytes, repo, sha)
             # The write direction takes the same component the
             # other way round: the entry needs a directory where it
             # stands, so git replaces it with one rather than

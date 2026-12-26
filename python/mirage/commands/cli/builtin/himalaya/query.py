@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any
+from typing import Any, Literal, get_args
 
 from mirage.commands.builtin.utils.constants import MONTHS
 from mirage.core.email.transport import quote_string
@@ -56,13 +56,18 @@ LABEL_MARGIN = 2
 MATCH_NOTHING = "NOT ALL"
 
 
+SortKind = Literal["date", "from", "to", "subject"]
+SORT_KINDS: tuple[SortKind, ...] = get_args(SortKind)
+type Parsed[T] = tuple[T, int] | None
+
+
 class QueryError(ValueError):
     """The query does not parse."""
 
 
 @dataclass(frozen=True, slots=True)
 class Sorter:
-    kind: str
+    kind: SortKind
     descending: bool
 
 
@@ -161,8 +166,8 @@ class _Grammar:
         self,
         label: str,
         start: int,
-        parser: Callable[[], tuple[str, int] | None],
-    ) -> tuple[str, int] | None:
+        parser: Callable[[], Parsed[str]],
+    ) -> Parsed[str]:
         best = self.best
         labels = list(self.labels)
         result = parser()
@@ -172,9 +177,7 @@ class _Grammar:
             self.fail(start, label)
         return result
 
-    def escaped_run(
-        self, pos: int, stops: str, at_least: int
-    ) -> tuple[str, int] | None:
+    def escaped_run(self, pos: int, stops: str, at_least: int) -> Parsed[str]:
         chars: list[str] = []
         while True:
             char = self.at(pos)
@@ -197,7 +200,7 @@ class _Grammar:
             return None
         return "".join(chars), pos
 
-    def quoted(self, pos: int) -> tuple[str, int] | None:
+    def quoted(self, pos: int) -> Parsed[str]:
         after = self.char(pos, '"', "double quote")
         if after is None:
             return None
@@ -207,13 +210,13 @@ class _Grammar:
         end = self.char(body[1], '"', "double quote")
         return None if end is None else (body[0], end)
 
-    def unquoted(self, pos: int) -> tuple[str, int] | None:
+    def unquoted(self, pos: int) -> Parsed[str]:
         return self.escaped_run(pos, UNQUOTED_ESCAPES, 1)
 
-    def pattern(self, pos: int) -> tuple[str, int] | None:
+    def pattern(self, pos: int) -> Parsed[str]:
         return self.quoted(pos) or self.unquoted(pos)
 
-    def date_value(self, pos: int) -> tuple[str, int] | None:
+    def date_value(self, pos: int) -> Parsed[str]:
         best = self.best
         labels = list(self.labels)
         parsed = self.pattern(pos)
@@ -231,8 +234,8 @@ class _Grammar:
         pos: int,
         word: str,
         label: str,
-        value: Callable[[int], tuple[str, int] | None],
-    ) -> tuple[str, int] | None:
+        value: Callable[[int], Parsed[str]],
+    ) -> Parsed[str]:
         after = self.word(pos, word, f"`{word}`")
         if after is None:
             return None
@@ -242,13 +245,13 @@ class _Grammar:
         start = after
         return self.labelled(label, start, lambda: value(start))
 
-    def date_condition(self, pos: int) -> tuple[str, int] | None:
+    def date_condition(self, pos: int) -> Parsed[str]:
         found = self.keyword(
             pos, "date", "date format after `date`", self.date_value
         )
         return None if found is None else (f"SENTON {found[0]}", found[1])
 
-    def after_condition(self, pos: int) -> tuple[str, int] | None:
+    def after_condition(self, pos: int) -> Parsed[str]:
         found = self.keyword(
             pos, "after", "pattern after `after`", self.date_value
         )
@@ -257,7 +260,7 @@ class _Grammar:
         day = datetime.strptime(found[0], "%d-%b-%Y").date()
         return f"SENTSINCE {_format_date(day + timedelta(days=1))}", found[1]
 
-    def text_condition(self, pos: int, word: str) -> tuple[str, int] | None:
+    def text_condition(self, pos: int, word: str) -> Parsed[str]:
         found = self.keyword(
             pos, word, f"pattern after `{word}`", self.pattern
         )
@@ -265,7 +268,7 @@ class _Grammar:
             return None
         return _text_criteria(word, found[0]), found[1]
 
-    def flag_condition(self, pos: int) -> tuple[str, int] | None:
+    def flag_condition(self, pos: int) -> Parsed[str]:
         found = self.keyword(
             pos, "flag", "flag name after `flag`", self.unquoted
         )
@@ -277,7 +280,7 @@ class _Grammar:
             raise QueryError(f"Invalid IMAP keyword `{found[0]}`")
         return (key if key else f"KEYWORD {found[0]}"), found[1]
 
-    def nested(self, pos: int) -> tuple[str, int] | None:
+    def nested(self, pos: int) -> Parsed[str]:
         after = self.char(pos, "(", "nested filter opening '('")
         if after is None:
             return None
@@ -287,7 +290,7 @@ class _Grammar:
         end = self.char(inner[1], ")", "nested filter closing ')'")
         return None if end is None else (inner[0], end)
 
-    def condition(self, pos: int) -> tuple[str, int] | None:
+    def condition(self, pos: int) -> Parsed[str]:
         found = (
             self.date_condition(pos)
             or self.after_condition(pos)
@@ -303,7 +306,7 @@ class _Grammar:
         end = self.spaces(found[1], "space between filters", 0)
         return None if end is None else (found[0], end)
 
-    def parse_not(self, pos: int) -> tuple[str, int] | None:
+    def parse_not(self, pos: int) -> Parsed[str]:
         negations = 0
         while True:
             after = self.word(pos, "not", "`not`")
@@ -322,7 +325,7 @@ class _Grammar:
             criteria = f"NOT {criteria}"
         return criteria, found[1]
 
-    def parse_and(self, pos: int) -> tuple[str, int] | None:
+    def parse_and(self, pos: int) -> Parsed[str]:
         left = self.parse_not(pos)
         if left is None:
             return None
@@ -338,7 +341,7 @@ class _Grammar:
                 return left
             left = (f"({left[0]} {right[0]})", right[1])
 
-    def parse_or(self, pos: int) -> tuple[str, int] | None:
+    def parse_or(self, pos: int) -> Parsed[str]:
         left = self.parse_and(pos)
         if left is None:
             return None
@@ -354,7 +357,7 @@ class _Grammar:
                 return left
             left = (f"OR {left[0]} {right[0]}", right[1])
 
-    def sorter(self, pos: int) -> tuple[Sorter, int] | None:
+    def sorter(self, pos: int) -> Parsed[Sorter]:
         for kind in SORT_KINDS:
             after = self.word(pos, kind, f"`{kind}`")
             if after is None:
@@ -389,9 +392,6 @@ class _Grammar:
         shown = END_OF_INPUT if found is None else f"'{found}'"
         message = f"found {shown} expected {_expected(self.labels)}"
         return QueryError(_report(self.source, self.best, message))
-
-
-SORT_KINDS = ("date", "from", "to", "subject")
 
 
 def _line_at(source: str, offset: int) -> tuple[int, int, int, int]:
@@ -579,7 +579,7 @@ def _uid_number(header: dict[str, Any]) -> int:
     return int(header.get("uid") or 0)
 
 
-SORT_KEYS: dict[str, Callable[[dict[str, Any]], Any]] = {
+SORT_KEYS: dict[SortKind, Callable[[dict[str, Any]], Any]] = {
     "date": _sent_at,
     "from": lambda header: str((header.get("from") or {}).get("email", "")),
     "to": lambda header: str((header.get("to") or [{}])[0].get("email", "")),

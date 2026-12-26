@@ -16,7 +16,7 @@ import type { OutlookClient } from './client.ts'
 import { FileStat, FileType } from '../../types.ts'
 import { NAME_MAX_BYTES, byteLength, pathSafeName, truncateBytes } from '../../utils/sanitize.ts'
 import { isoDateShaped } from '../hierarchy/codec.ts'
-import { graphList } from '../msgraph/client.ts'
+import { graphList, idSegment } from '../msgraph/client.ts'
 import { HEADERS, mailbox } from './messages.ts'
 
 export type MailFolder = Record<string, unknown>
@@ -33,7 +33,7 @@ export async function listFolders(
   parentId: string | null = null,
 ): Promise<MailFolder[]> {
   const base = `${mailbox(client)}/mailFolders`
-  const url = parentId === null ? base : `${base}/${encodeURIComponent(parentId)}/childFolders`
+  const url = parentId === null ? base : `${base}/${idSegment(parentId)}/childFolders`
   return graphList(client.config, url, { $select: FOLDER_FIELDS, $top: FOLDER_PAGE }, undefined, {
     ...HEADERS,
   })

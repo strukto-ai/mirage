@@ -22,8 +22,8 @@ import { format } from 'node:util'
 import { errorOf, errorResponse, fsError, HttpError, WorkspaceMissing } from '../errors.ts'
 import { answered, bodyOf, CallArgsError, checked, customAnswer } from '../io_serde.ts'
 import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
-import { streamOf, type RouteApp, type RouteReply } from '../routes.ts'
-import { VFS_CALLS } from '../vfs_calls.ts'
+import { streamOf, type RouteApp, type RouteReply, type RouteRequest } from '../routes.ts'
+import { VFS_CALLS, type VfsCall } from '../vfs_calls.ts'
 
 // Diagnostics go to stderr, never stdout, which a stdio transport speaks on;
 // written whole, as a Worker's node:console cannot build a Console.
@@ -44,8 +44,9 @@ export function requireEntry(
   wsId: string,
   account: string | null,
 ): WorkspaceEntry {
-  if (registry.visible(wsId, account) === null) throw new WorkspaceMissing(wsId)
-  return registry.get(wsId)
+  const entry = registry.visible(wsId, account)
+  if (entry === null) throw new WorkspaceMissing(wsId)
+  return entry
 }
 
 /** The session a call acts as: the one named, or the default. Mirrors Python's `session_of`. */
@@ -113,6 +114,23 @@ export function failure(reply: RouteReply, err: unknown): RouteReply {
   return errorResponse(reply, errorOf(err))
 }
 
+async function streamedRead(
+  session: Session,
+  args: Record<string, unknown>,
+  reply: RouteReply,
+): Promise<RouteReply> {
+  const source = await session.vfs.read(args.path as string, {
+    offset: (args.offset as number | undefined) ?? 0,
+    size: (args.size as number | null | undefined) ?? null,
+    raw: args.raw === true,
+    stream: true,
+  })
+  return reply
+    .type('application/octet-stream')
+    .header('Cache-Control', 'no-store')
+    .send(streamOf(source))
+}
+
 /**
  * Serve each `session.vfs` call at `POST /v1/workspaces/:wsId/vfs/<call>`,
  * as the session `?session_id=` names. `?explain=true` answers what a VFS call
@@ -120,72 +138,66 @@ export function failure(reply: RouteReply, err: unknown): RouteReply {
  * bytes as they are pulled, over HTTP only, where the body can carry them
  * raw. Mirrors Python's `vfs_route`.
  */
-export function router(
-  app: RouteApp,
-  deps: {
-    registry: WorkspaceRegistry
-  },
-): void {
+async function vfsRoute(
+  registry: WorkspaceRegistry,
+  call: VfsCall,
+  req: RouteRequest<{ Params: { wsId: string }; Querystring: CallQuery }>,
+  reply: RouteReply,
+): Promise<RouteReply> {
+  let body: JsonValue
+  try {
+    const { explain } = queryFlag(req.query, 'explain')
+    const ws = requireEntry(registry, req.params.wsId, req.account).runner.ws
+    const params = jsonBody(req.body)
+    const asked = call.name === 'read' && params.stream !== undefined
+    const stream = asked ? params.stream : false
+    if (typeof stream !== 'boolean') {
+      throw new HttpError('invalid_value', 'stream must be a boolean', { param: 'stream' })
+    }
+    const args = await checked(
+      call,
+      asked
+        ? Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'stream'))
+        : params,
+    )
+    const session = await sessionOf(ws, req.query.session_id)
+    if (stream && !explain) {
+      return await streamedRead(session, args, reply)
+    }
+    body = bodyOf(call, await answered(session, call, args, explain), explain)
+  } catch (err) {
+    logger.debug('vfs/%s failed', call.name, err)
+    return failure(reply, err)
+  }
+  return reply.type('application/json; charset=utf-8').send(JSON.stringify(body))
+}
+
+async function customFunction(
+  registry: WorkspaceRegistry,
+  req: RouteRequest<{ Params: { wsId: string; name: string }; Querystring: CallQuery }>,
+  reply: RouteReply,
+): Promise<RouteReply> {
+  try {
+    const ws = requireEntry(registry, req.params.wsId, req.account).runner.ws
+    const params = jsonBody(req.body)
+    const session = await sessionOf(ws, req.query.session_id)
+    return reply
+      .type('application/json; charset=utf-8')
+      .send(JSON.stringify(bodyOf(undefined, await customAnswer(session, req.params.name, params))))
+  } catch (err) {
+    logger.debug('vfs/%s failed', req.params.name, err)
+    return failure(reply, err)
+  }
+}
+
+export function router(app: RouteApp, deps: { registry: WorkspaceRegistry }): void {
+  const config = { bodyLimit: DEFAULT_MAX_REQUEST_BODY_SIZE }
   for (const call of VFS_CALLS) {
-    app.post<{ Params: { wsId: string }; Querystring: CallQuery }>(
+    app.post(
       `/v1/workspaces/:wsId/vfs/${call.name}`,
-      { bodyLimit: DEFAULT_MAX_REQUEST_BODY_SIZE },
-      async (req, reply) => {
-        let body: JsonValue
-        try {
-          const { explain } = queryFlag(req.query, 'explain')
-          const ws = requireEntry(deps.registry, req.params.wsId, req.account).runner.ws
-          const params = jsonBody(req.body)
-          const asked = call.name === 'read' && params.stream !== undefined
-          const stream = asked ? params.stream : false
-          if (typeof stream !== 'boolean') {
-            throw new HttpError('invalid_value', 'stream must be a boolean', { param: 'stream' })
-          }
-          const args = await checked(
-            call,
-            asked
-              ? Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'stream'))
-              : params,
-          )
-          const session = await sessionOf(ws, req.query.session_id)
-          if (stream && !explain) {
-            const source = await session.vfs.read(args.path as string, {
-              offset: (args.offset as number | undefined) ?? 0,
-              size: (args.size as number | null | undefined) ?? null,
-              raw: args.raw === true,
-              stream: true,
-            })
-            return reply
-              .type('application/octet-stream')
-              .header('Cache-Control', 'no-store')
-              .send(streamOf(source))
-          }
-          body = bodyOf(call, await answered(session, call, args, explain), explain)
-        } catch (err) {
-          logger.debug('vfs/%s failed', call.name, err)
-          return failure(reply, err)
-        }
-        return reply.type('application/json; charset=utf-8').send(JSON.stringify(body))
-      },
+      config,
+      vfsRoute.bind(undefined, deps.registry, call),
     )
   }
-  app.post<{ Params: { wsId: string; name: string }; Querystring: CallQuery }>(
-    '/v1/workspaces/:wsId/vfs/:name',
-    { bodyLimit: DEFAULT_MAX_REQUEST_BODY_SIZE },
-    async (req, reply) => {
-      try {
-        const ws = requireEntry(deps.registry, req.params.wsId, req.account).runner.ws
-        const params = jsonBody(req.body)
-        const session = await sessionOf(ws, req.query.session_id)
-        return reply
-          .type('application/json; charset=utf-8')
-          .send(
-            JSON.stringify(bodyOf(undefined, await customAnswer(session, req.params.name, params))),
-          )
-      } catch (err) {
-        logger.debug('vfs/%s failed', req.params.name, err)
-        return failure(reply, err)
-      }
-    },
-  )
+  app.post('/v1/workspaces/:wsId/vfs/:name', config, customFunction.bind(undefined, deps.registry))
 }

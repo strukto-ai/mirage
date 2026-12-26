@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -25,19 +26,6 @@ from mirage.cli.settings import WORKSPACE, resolve_workspace
 app = typer.Typer(no_args_is_help=True, help="Manage workspace sessions.")
 
 SESSION = typer.Option(..., "--session", "-s", help="Session id.")
-PROFILE = typer.Option(
-    None, "--profile", "-p", help="Replace the live session's profile."
-)
-PROFILE_FILE = typer.Option(
-    None,
-    "--profile-file",
-    exists=True,
-    readable=True,
-    help="Replace it with this YAML/JSON profile document.",
-)
-DEFAULT_PROFILE = typer.Option(
-    False, "--default-profile", help="Use the workspace default profile."
-)
 MOUNT = typer.Option(
     [],
     "--mount",
@@ -95,6 +83,13 @@ def _session_path(workspace_id: str, session_id: str | None = None) -> str:
     )
 
 
+def _send(method: str, path: str, body: dict[str, Any] | None = None) -> None:
+    with make_client() as client:
+        client.ensure_running(allow_spawn=False)
+        response = client.request(method, path, json=body)
+    emit(handle_response(response))
+
+
 @app.command("create")
 def create_cmd(
     workspace_id: str | None = WORKSPACE,
@@ -116,10 +111,7 @@ def create_cmd(
     if profile:
         body["profile"] = profile
     path = _session_path(resolve_workspace(workspace_id))
-    with make_client() as client:
-        client.ensure_running(allow_spawn=False)
-        r = client.request("POST", path, json=body)
-    emit(handle_response(r))
+    _send("POST", path, body)
 
 
 @app.command("list")
@@ -132,49 +124,54 @@ def list_cmd(workspace_id: str | None = WORKSPACE) -> None:
     emit(handle_list(r))
 
 
-@app.command("delete")
-def delete_cmd(
-    workspace_id: str | None = WORKSPACE, session_id: str = SESSION
-) -> None:
-    """Close a session."""
-    path = _session_path(resolve_workspace(workspace_id), session_id)
-    with make_client() as client:
-        client.ensure_running(allow_spawn=False)
-        r = client.request("DELETE", path)
-    emit(handle_response(r))
+ACTIONS = (
+    ("delete", "Close a session.", "DELETE", ""),
+    (
+        "cancel",
+        "Cancel the session's running and queued commands.",
+        "POST",
+        "/cancel",
+    ),
+    (
+        "kill",
+        "Kill the session's background jobs; the session stays open.",
+        "POST",
+        "/kill",
+    ),
+)
 
 
-@app.command("cancel")
-def cancel_cmd(
-    workspace_id: str | None = WORKSPACE, session_id: str = SESSION
-) -> None:
-    """Cancel the session's running and queued commands."""
-    path = _session_path(resolve_workspace(workspace_id), session_id)
-    with make_client() as client:
-        client.ensure_running(allow_spawn=False)
-        r = client.request("POST", f"{path}/cancel")
-    emit(handle_response(r))
+def _action_cmd(method: str, suffix: str) -> Callable[[str | None, str], None]:
+    def run(
+        workspace_id: str | None = WORKSPACE, session_id: str = SESSION
+    ) -> None:
+        path = _session_path(resolve_workspace(workspace_id), session_id)
+        _send(method, path + suffix)
+
+    return run
 
 
-@app.command("kill")
-def kill_cmd(
-    workspace_id: str | None = WORKSPACE, session_id: str = SESSION
-) -> None:
-    """Kill the session's background jobs; the session stays open."""
-    path = _session_path(resolve_workspace(workspace_id), session_id)
-    with make_client() as client:
-        client.ensure_running(allow_spawn=False)
-        r = client.request("POST", f"{path}/kill")
-    emit(handle_response(r))
+for _name, _description, _method, _suffix in ACTIONS:
+    app.command(_name, help=_description)(_action_cmd(_method, _suffix))
 
 
 @app.command("update")
 def update_cmd(
     workspace_id: str | None = WORKSPACE,
     session_id: str = SESSION,
-    profile: str | None = PROFILE,
-    profile_file: Path | None = PROFILE_FILE,
-    default_profile: bool = DEFAULT_PROFILE,
+    profile: str | None = typer.Option(
+        None, "--profile", "-p", help="Replace the live session's profile."
+    ),
+    profile_file: Path | None = typer.Option(
+        None,
+        "--profile-file",
+        exists=True,
+        readable=True,
+        help="Replace it with this YAML/JSON profile document.",
+    ),
+    default_profile: bool = typer.Option(
+        False, "--default-profile", help="Use the workspace default profile."
+    ),
 ) -> None:
     """Replace the session's profile; its cwd, env and history stay."""
     if (
@@ -191,7 +188,4 @@ def update_cmd(
         resolved = load_profile_argument(profile_file)
     body = {"profile": resolved}
     path = _session_path(resolve_workspace(workspace_id), session_id)
-    with make_client() as client:
-        client.ensure_running(allow_spawn=False)
-        r = client.request("PATCH", path, json=body)
-    emit(handle_response(r))
+    _send("PATCH", path, body)

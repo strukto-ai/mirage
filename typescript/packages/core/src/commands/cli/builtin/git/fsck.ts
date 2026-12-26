@@ -10,6 +10,7 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { GITLINK, GITLINK_MODE } from './constants.ts'
 import { EmptyTreeNameError, GitError } from './errors.ts'
+import { FANOUT_SIZE, IDX_MAGIC, packLayout, SHA_BYTES } from './fs.ts'
 import { readIndex } from './index_file.ts'
 import { readFile, readNames, readOptional, readRange, statOf } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
@@ -42,8 +43,8 @@ export async function checkPack(vfs: Files, path: PathSpec, expected: Uint8Array
         const buffered = new Uint8Array(tail.length + chunk.length)
         buffered.set(tail)
         buffered.set(chunk, tail.length)
-        if (buffered.length > 20) digest.update(buffered.subarray(0, -20))
-        tail = buffered.slice(-20)
+        if (buffered.length > SHA_BYTES) digest.update(buffered.subarray(0, -SHA_BYTES))
+        tail = buffered.slice(-SHA_BYTES)
         if (offset % (4 * PACK_BLOCK) === 0)
           await new Promise<void>((resolve) => setTimeout(resolve, 0))
         if (size === null && chunk.length < count) break
@@ -74,26 +75,34 @@ async function objectIds(repo: Repo): Promise<Set<string>> {
       if (/^[0-9a-f]{40}$/.test(oid)) ids.add(oid)
     }
   }
-  for (const entry of await readNames(repo.vfs, root.join('pack'))) {
+  await checkPacks(repo.vfs, root.join('pack'), ids)
+  return ids
+}
+
+/** Validate each pack and collect its object ids in the same pass. */
+async function checkPacks(vfs: Files, root: PathSpec, ids: Set<string>): Promise<void> {
+  for (const entry of await readNames(vfs, root)) {
     const name = entryName(entry)
     if (!name.endsWith('.idx')) continue
-    const data = await readFile(repo.vfs, root.join(`pack/${name}`))
-    if (data.length < 1064) throw new GitError(`truncated pack index: ${name}`)
-    if ((await sha1Hex(data.subarray(0, -20))) !== toHex(data.subarray(-20)))
+    const data = await readFile(vfs, root.join(name))
+    if (data.length < FANOUT_SIZE + 2 * SHA_BYTES)
+      throw new GitError(`truncated pack index: ${name}`)
+    if ((await sha1Hex(data.subarray(0, -SHA_BYTES))) !== toHex(data.subarray(-SHA_BYTES)))
       throw new GitError(`pack index checksum mismatch: ${name}`)
     const packName = name.slice(0, -4) + '.pack'
-    await checkPack(repo.vfs, root.join(`pack/${packName}`), data.subarray(-40, -20))
+    await checkPack(vfs, root.join(packName), data.subarray(-2 * SHA_BYTES, -SHA_BYTES))
     const view = new DataView(data.buffer, data.byteOffset, data.length)
-    const v2 = view.getUint32(0) === 0xff744f63
+    const v2 = IDX_MAGIC.every((value, i) => data[i] === value)
     if (v2 && view.getUint32(4) !== 2) throw new GitError(`unsupported pack index: ${name}`)
-    const count = view.getUint32((v2 ? 8 : 0) + 255 * 4)
+    const { namesAt, lead, stride } = packLayout(v2)
+    const count = view.getUint32(namesAt - 4)
     for (let index = 0; index < count; index += 1) {
-      const offset = v2 ? 1032 + index * 20 : 1024 + index * 24 + 4
-      if (offset + 20 > data.length - 40) throw new GitError(`truncated pack index: ${name}`)
-      ids.add(toHex(data.subarray(offset, offset + 20)))
+      const offset = namesAt + index * stride + lead
+      if (offset + SHA_BYTES > data.length - 2 * SHA_BYTES)
+        throw new GitError(`truncated pack index: ${name}`)
+      ids.add(toHex(data.subarray(offset, offset + SHA_BYTES)))
     }
   }
-  return ids
 }
 
 async function logRoots(vfs: Files, path: PathSpec): Promise<Set<string>> {
@@ -128,27 +137,14 @@ function reachable(
   return seen
 }
 
-/** Hash and decode every object, including unreachable objects and packed objects. */
-export async function fsck(
-  _client: ConfigClient,
-  paths: PathSpec[],
-  texts: string[],
-  ctx: Context,
+/** Hash and decode every object, then check links against the set of roots. */
+async function check(
+  repo: Repo,
+  roots: ReadonlySet<string>,
+  dangling: boolean,
+  unreachable: boolean,
 ): Promise<CommandFnResult> {
-  const fl = new FlagView(ctx.flags)
-  const repo = await opened(ctx, fl)
   const args = repoArgs(repo)
-  const refs = await loadRefs(repo.vfs, repo.location.gitdir, repo.location.commondir)
-  const roots = new Set([...refs.values()].filter((oid) => !oid.startsWith('ref: ')))
-  const index = await readIndex(repo, repo.vfs)
-  for (const entry of index.entries.values()) if (entry.mode !== GITLINK) roots.add(entry.oid)
-  for (const conflict of index.conflicts.values()) {
-    for (const entry of [conflict.ancestor, conflict.this, conflict.other])
-      if (entry !== null && entry.mode !== GITLINK) roots.add(entry.oid)
-  }
-  for (const directory of new Set([repo.location.gitdir, repo.location.commondir])) {
-    for (const oid of await logRoots(repo.vfs, directory.join('logs'))) roots.add(oid)
-  }
   const referenced = new Set(roots)
   const broken = new Set<string>()
   const edges = new Map<string, string[]>()
@@ -199,11 +195,10 @@ export async function fsck(
       `notice: HEAD points to an unborn branch (${branch})\nnotice: No default references\n` +
       stderr
   }
-  const unreachable = fl.asBool('unreachable')
   const excluded = unreachable ? reachable(roots, edges) : referenced
   const label = unreachable ? 'unreachable' : 'dangling'
   const stdout =
-    unreachable || !fl.asBool('no_dangling')
+    unreachable || dangling
       ? [...objects]
           .filter(([oid]) => !excluded.has(oid))
           .sort(([a], [b]) => compareCodePoints(a, b))
@@ -214,4 +209,27 @@ export async function fsck(
     encodeText(stdout),
     new IOResult({ exitCode: errors.length ? 1 : 0, stderr: encodeText(stderr) }),
   ]
+}
+
+/** Hash and decode every object, including unreachable objects and packed objects. */
+export async function fsck(
+  _client: ConfigClient,
+  paths: PathSpec[],
+  texts: string[],
+  ctx: Context,
+): Promise<CommandFnResult> {
+  const fl = new FlagView(ctx.flags)
+  const repo = await opened(ctx, fl)
+  const refs = await loadRefs(repo.vfs, repo.location.gitdir, repo.location.commondir)
+  const roots = new Set([...refs.values()].filter((oid) => !oid.startsWith('ref: ')))
+  const index = await readIndex(repo, repo.vfs)
+  for (const entry of index.entries.values()) if (entry.mode !== GITLINK) roots.add(entry.oid)
+  for (const conflict of index.conflicts.values()) {
+    for (const entry of [conflict.ancestor, conflict.this, conflict.other])
+      if (entry !== null && entry.mode !== GITLINK) roots.add(entry.oid)
+  }
+  for (const directory of new Set([repo.location.gitdir, repo.location.commondir])) {
+    for (const oid of await logRoots(repo.vfs, directory.join('logs'))) roots.add(oid)
+  }
+  return check(repo, roots, !fl.asBool('no_dangling'), fl.asBool('unreachable'))
 }

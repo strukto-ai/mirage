@@ -25,24 +25,22 @@ import { rstripSlash } from '../../utils/slash.ts'
  * neither credential, to read a public repository anonymously.
  */
 export class GitHubClient extends BackendClient {
+  readonly config: GhConfig
+  readonly apiBase: string
+  readonly anonymous: boolean
   transport: GitHubTransport
 
-  constructor(
-    readonly config: GhConfig,
-    transport?: GitHubTransport,
-  ) {
+  constructor(config: GhConfig, transport?: GitHubTransport) {
     super()
+    this.config = structuredClone(config)
     this.transport = transport ?? new HttpGitHubTransport(config)
-  }
-
-  /** The REST base its calls go to: github.com's when none is set. */
-  get apiBase(): string {
-    return rstripSlash(this.config.baseUrl ?? API_BASE)
-  }
-
-  /** Whether it holds neither a token nor an App, so its calls carry no Authorization. */
-  get anonymous(): boolean {
-    return this.config.token === undefined && this.config.app === undefined
+    if (this.transport instanceof HttpGitHubTransport) {
+      this.apiBase = this.transport.baseUrl
+      this.anonymous = this.transport.anonymous
+    } else {
+      this.apiBase = rstripSlash(config.baseUrl ?? API_BASE)
+      this.anonymous = config.token === undefined && config.app === undefined
+    }
   }
 
   /**
@@ -75,8 +73,9 @@ export class GitHubClient extends BackendClient {
       if (
         account !== null &&
         account !== this &&
-        account.config.token === this.config.token &&
-        JSON.stringify(account.config.app) === JSON.stringify(this.config.app)
+        this.transport instanceof HttpGitHubTransport &&
+        account.transport instanceof HttpGitHubTransport &&
+        this.transport.sameCredentials(account.transport)
       ) {
         this.transport = account.transport
         return

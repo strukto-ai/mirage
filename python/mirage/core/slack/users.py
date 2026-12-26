@@ -19,7 +19,6 @@ from mirage.core.hierarchy.fs.readdir import held_pages
 from mirage.core.render.json import compact_json_bytes
 from mirage.core.slack.client import SlackClient
 from mirage.core.slack.paginate import cursor_pages
-from mirage.core.slack.transport import slack_get
 from mirage.core.slack.types import SlackUser
 
 
@@ -102,7 +101,7 @@ async def get_user_profile(client: SlackClient, user_id: str) -> SlackUser:
     Returns:
         dict: user info.
     """
-    data = await slack_get(client, "users.info", params={"user": user_id})
+    data = await client.transport.call("users.info", params={"user": user_id})
     return cast(SlackUser, data.get("user", {}))
 
 

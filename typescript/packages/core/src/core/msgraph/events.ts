@@ -17,7 +17,7 @@ import { changesUnder, folderPath, justMade, movedBelow, settle } from '../../ev
 import { Delta, FileChangeKind, type PathSpec } from '../../types.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { sortedJson } from '../../utils/sort.ts'
-import { encodedPath, GraphError, graphGet } from './client.ts'
+import { encodedPath, GraphError, graphGet, idSegment } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { parentId } from './drive.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -270,7 +270,7 @@ export class GraphDeltaHook implements DeltaHook {
   private async lookUp(drive: string, folderId: string): Promise<[string, string] | null> {
     let item: GraphItem
     try {
-      item = (await graphGet(this.config, `${drive}/items/${encodeURIComponent(folderId)}`, {
+      item = (await graphGet(this.config, `${drive}/items/${idSegment(folderId)}`, {
         $select: 'id,name,parentReference,root',
       })) as GraphItem
     } catch (err) {

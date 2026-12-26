@@ -26,16 +26,9 @@ import { IOResult } from '../../../../io/types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 
-import {
-  applyDelta,
-  configValues,
-  gitFs,
-  inflate,
-  openPacks,
-  packedObject,
-  storedZlib,
-} from './fs.ts'
+import { applyDelta, gitFs, inflate, openPacks, packedObject, storedZlib } from './fs.ts'
 import { ensureDir } from './io.ts'
+import { configValues } from './repo.ts'
 import type { CallerDispatchFn } from '../../../../context/session_context.ts'
 import { Files } from '../../../../workspace/files.ts'
 

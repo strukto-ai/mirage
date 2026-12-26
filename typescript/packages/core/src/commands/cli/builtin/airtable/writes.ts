@@ -42,11 +42,14 @@ import {
   noOperands,
   oneOperand,
   optionalOperand,
+  parseJson,
   run,
   scopedBase,
   stdinText,
 } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+
+type Rows = JsonObject[]
 
 /**
  * Stdin's JSONL, one normalized record per line, validated whole. A line is
@@ -55,17 +58,12 @@ import { encodeText } from '../../../../shell/bytes.ts'
  * must not leave ten records already written. A blank line is skipped but
  * still counted, so a refusal names the line an editor shows.
  */
-function recordLines(text: string, need: { id: boolean; fields: boolean }): JsonObject[] {
-  const rows: JsonObject[] = []
+function recordLines(text: string, need: { id: boolean; fields: boolean }): Rows {
+  const rows: Rows = []
   text.split('\n').forEach((line, index) => {
     if (/^[ \t\r]*$/.test(line)) return
     const where = `stdin line ${String(index + 1)}`
-    let row: unknown
-    try {
-      row = JSON.parse(line) as unknown
-    } catch {
-      throw new UsageError(`${where}: not valid JSON`)
-    }
+    const row = parseJson(line, `${where}: not valid JSON`)
     if (!isRecord(row)) throw new UsageError(`${where}: not a JSON object`)
     const unknown = Object.keys(row)
       .filter((key) => !LINE_KEYS.has(key))
@@ -100,7 +98,7 @@ async function stdinRecords(
   ctx: Context,
   need: { id: boolean; fields: boolean },
   missing: string,
-): Promise<JsonObject[]> {
+): Promise<Rows> {
   const rows = ctx.stdin === null ? [] : recordLines(await stdinText(ctx.stdin), need)
   if (rows.length === 0) throw new UsageError(missing)
   return rows
@@ -111,8 +109,8 @@ async function writable(
   client: AirtableClient,
   baseId: string,
   table: string,
-  cells: JsonObject[],
-): Promise<JsonObject[]> {
+  cells: Rows,
+): Promise<Rows> {
   const found = findTable(await listTables(client, baseId), table)
   const fields = asRows(asRow(found).fields)
   const computed = new Set(
@@ -131,10 +129,10 @@ async function writable(
  * installed under, and the error names its call.
  */
 async function landed(
-  batches: AsyncIterable<JsonObject[]>,
-  render: (rows: JsonObject[]) => Uint8Array,
+  batches: AsyncIterable<Rows>,
+  render: (rows: Rows) => Uint8Array,
 ): Promise<CommandFnResult> {
-  const done: JsonObject[] = []
+  const done: Rows = []
   try {
     for await (const batch of batches) done.push(...batch)
   } catch (err) {
@@ -154,7 +152,7 @@ async function recordCreateBody(
   noOperands(texts)
   const fields = fl.asStr('fields')
   const table = fl.asStr('table', '')
-  let cells: JsonObject[]
+  let cells: Rows
   let piped = false
   if (fields !== undefined) {
     cells = [jsonObject('--fields', fields)]
@@ -191,7 +189,7 @@ async function recordUpdateBody(
     throw new UsageError('RECORD is required with --fields')
   }
   let ids: string[]
-  let cells: JsonObject[]
+  let cells: Rows
   let piped = false
   if (recordId !== null && fields !== undefined) {
     ids = [recordId]

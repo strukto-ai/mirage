@@ -14,14 +14,17 @@
 
 import logging
 from http import HTTPStatus
-from xml.etree import ElementTree
 
 from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.constants import CHECKSUM_PROPFIND, CHECKSUM_TYPES
 from mirage.core.nextcloud.dav import dav_request, dav_url
-from mirage.core.nextcloud.search.response import successful_status
 from mirage.core.nextcloud.search.types import Namespace
-from mirage.core.nextcloud.search.xml import dav, qname
+from mirage.core.nextcloud.search.xml import (
+    dav,
+    parse_xml,
+    qname,
+    successful_properties,
+)
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 
@@ -68,14 +71,9 @@ async def checksum(
             response.status_code,
         )
         return None
-    root = ElementTree.fromstring(response.content)
+    root = parse_xml(response.content)
     listed: list[str] = []
-    for propstat in root.iter(dav("propstat")):
-        prop = propstat.find(dav("prop"))
-        if prop is None or not successful_status(
-            propstat.findtext(dav("status"), "")
-        ):
-            continue
+    for prop in successful_properties(root):
         if prop.find(f"{dav('resourcetype')}/{dav('collection')}") is not None:
             return None
         for item in prop.iter(qname(Namespace.OWNCLOUD, "checksum")):

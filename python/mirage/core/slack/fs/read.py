@@ -28,7 +28,6 @@ from mirage.core.slack.history import (
 from mirage.core.slack.scope import detect_scope
 from mirage.core.slack.transport import (
     download_file,
-    download_file_stream,
     refusals_denied,
 )
 from mirage.core.slack.types import SlackMessage
@@ -115,7 +114,7 @@ async def _read_blob(
     parent: FileStat | None,
 ) -> bytes:
     url = await _blob_url(client, path, entry)
-    return await download_file(client, url, 0, None)
+    return await download_file(client.transport, url, 0, None)
 
 
 async def _read_blob_range(
@@ -128,7 +127,7 @@ async def _read_blob_range(
     size: int | None,
 ) -> bytes:
     url = await _blob_url(client, path, entry)
-    return await download_file(client, url, offset, size)
+    return await download_file(client.transport, url, offset, size)
 
 
 read = make_read(
@@ -168,7 +167,7 @@ async def read_stream(
     """
     if detect_scope(path).kind == "file_blob":
         url = await _blob_url(client, path, entry)
-        source = download_file_stream(client, url)
+        source = client.transport.download_file_stream(url)
     else:
         source = chunks(await read(client, path, entry, parent))
     async with aclosing(source):

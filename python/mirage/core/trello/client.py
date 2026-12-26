@@ -16,8 +16,9 @@ from collections.abc import Iterable
 from typing import Any
 
 from mirage.core.api.base import SessionClient
-from mirage.core.api.responses import CommandAnswers, ResponseCache
+from mirage.core.api.responses import ResponseCache
 from mirage.core.trello.config import TrelloConfig
+from mirage.core.trello.transport import HttpTrelloTransport
 
 
 class TrelloClient(SessionClient):
@@ -27,7 +28,7 @@ class TrelloClient(SessionClient):
         """
         super().__init__(config.timeout)
         self.config = config
-        self.answers = CommandAnswers()
+        self.transport = HttpTrelloTransport(config, self.pool)
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.answers,)
+        return (self.transport.answers,)

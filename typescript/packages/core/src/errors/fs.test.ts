@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { ResponseTooLargeError } from '../core/api/errors.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import * as fsErrors from './fs.ts'
 import { classify } from './classify.ts'
 import { OPERAND_CONDITIONS } from './constants.ts'
@@ -117,6 +117,13 @@ describe('the constructors', () => {
     expect(err.virtualPath).toBe('/mail/inbox/a.txt')
     expect(err.message).toContain('no op registered: unlink')
     expect(fsStrerror(err)).toBe('Operation not supported')
+  })
+
+  it('requires the path and a walk error code alongside the marker', () => {
+    expect(isDotWalkError(Object.assign(new Error(), { code: 'ENOENT', dotWalk: true }))).toBe(
+      false,
+    )
+    expect(isDotWalkError(Object.assign(eacces('a'), { dotWalk: true }))).toBe(false)
   })
 
   it('stamps a walk refusal for each code a walk meets', () => {
@@ -301,4 +308,13 @@ describe('non-error rejections', () => {
       expect(fsErrors.isMissingOp(thrown, 'read')).toBe(false)
     })
   }
+})
+
+it('keeps the specific failure code and descriptor state on each refusal', () => {
+  expectTypeOf(ebadf('fd').unopened).toEqualTypeOf<boolean>()
+  expectTypeOf(efbig('file').code).toEqualTypeOf<'EFBIG'>()
+  expectTypeOf(edquot('file').code).toEqualTypeOf<'EDQUOT'>()
+  expectTypeOf(erofs('file').code).toEqualTypeOf<'EROFS'>()
+  expectTypeOf(eloop('link').code).toEqualTypeOf<'ELOOP'>()
+  expectTypeOf(dotWalkError('a/..', 'ENOTDIR').code).toEqualTypeOf<'ENOTDIR'>()
 })

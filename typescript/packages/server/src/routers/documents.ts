@@ -14,83 +14,82 @@
 
 import { classify } from '@struktoai/mirage-core/errors/classify'
 import { PolicyError } from '@struktoai/mirage-core/policy/errors'
-import { fsError, HttpError, loaderError, WorkspaceMissing } from '../errors.ts'
-import type { RouteApp } from '../routes.ts'
+import { fsError, HttpError, loaderError } from '../errors.ts'
+import { requireEntry } from './vfs.ts'
+import type { RouteApp, RouteReply, RouteRequest } from '../routes.ts'
 import type { WorkspaceRegistry } from '../registry.ts'
 
-interface DocumentParams {
-  wsId: string
-  sessionId?: string
-}
-interface DocumentQuery {
-  profile?: string
-  session_id?: string
-}
 interface DocumentPath {
   path: string
 }
 
-export function router(
-  app: RouteApp,
-  deps: {
-    registry: WorkspaceRegistry
-  },
-): void {
-  for (const kind of ['vfs', 'skill'] as const) {
-    for (const base of ['/v1/workspaces/:wsId', '/v1/workspaces/:wsId/sessions/:sessionId']) {
-      for (const method of ['GET', 'PUT'] as const) {
-        app.route<{ Params: DocumentParams; Querystring: DocumentQuery; Body: DocumentPath }>({
-          method,
-          url: `${base}/${kind}-md`,
-          ...(method === 'PUT'
-            ? {
-                schema: {
-                  body: {
-                    type: 'object',
-                    properties: { path: { type: 'string' } },
-                    required: ['path'],
-                    additionalProperties: false,
-                  },
+async function document(
+  registry: WorkspaceRegistry,
+  kind: 'vfs' | 'skill',
+  method: 'GET' | 'PUT',
+  req: RouteRequest<{
+    Params: { wsId: string; sessionId?: string }
+    Querystring: { profile?: string; session_id?: string }
+    Body: DocumentPath
+  }>,
+  reply: RouteReply,
+): Promise<RouteReply> {
+  const ws = requireEntry(registry, req.params.wsId, req.account).runner.ws
+  // Loaded before the error mapping: a store that cannot be read
+  // is the server's failure, never a 403 or 404 to the client.
+  await ws.ensureSessionsLoaded()
+  const sessionId = req.params.sessionId ?? req.query.session_id
+  const path = method === 'PUT' ? req.body.path : undefined
+  try {
+    const options = {
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      ...(req.query.profile !== undefined ? { profile: req.query.profile } : {}),
+    }
+    const content = await (kind === 'vfs' ? ws.vfsMd(path, options) : ws.skillMd(path, options))
+    return reply.type('text/markdown; charset=utf-8').send(content)
+  } catch (error) {
+    // The session is looked up inside the call, as Python does, so
+    // one closed since the request arrived answers 404 too.
+    if (error instanceof Error && error.message.startsWith('unknown session'))
+      throw new HttpError('not_found', 'session not found', { cause: error })
+    if (
+      error instanceof PolicyError ||
+      (error instanceof Error &&
+        (error.message.startsWith('profile is only') ||
+          error.message.startsWith('document path must')))
+    ) {
+      throw loaderError(error)
+    }
+    if (classify(error) !== null) throw fsError(error)
+    throw error
+  }
+}
+
+function register(app: RouteApp, registry: WorkspaceRegistry, kind: 'vfs' | 'skill'): void {
+  for (const base of ['/v1/workspaces/:wsId', '/v1/workspaces/:wsId/sessions/:sessionId']) {
+    for (const method of ['GET', 'PUT'] as const) {
+      app.route({
+        method,
+        url: `${base}/${kind}-md`,
+        ...(method === 'PUT'
+          ? {
+              schema: {
+                body: {
+                  type: 'object',
+                  properties: { path: { type: 'string' } },
+                  required: ['path'],
+                  additionalProperties: false,
                 },
-              }
-            : {}),
-          handler: async (req, reply) => {
-            const entry = deps.registry.visible(req.params.wsId, req.account)
-            if (entry === null) throw new WorkspaceMissing(req.params.wsId)
-            const ws = entry.runner.ws
-            // Loaded before the error mapping: a store that cannot be read
-            // is the server's failure, never a 403 or 404 to the client.
-            await ws.ensureSessionsLoaded()
-            const sessionId = req.params.sessionId ?? req.query.session_id
-            const path = method === 'PUT' ? req.body.path : undefined
-            try {
-              const options = {
-                ...(sessionId !== undefined ? { sessionId } : {}),
-                ...(req.query.profile !== undefined ? { profile: req.query.profile } : {}),
-              }
-              const content = await (kind === 'vfs'
-                ? ws.vfsMd(path, options)
-                : ws.skillMd(path, options))
-              return reply.type('text/markdown; charset=utf-8').send(content)
-            } catch (error) {
-              // The session is looked up inside the call, as Python does, so
-              // one closed since the request arrived answers 404 too.
-              if (error instanceof Error && error.message.startsWith('unknown session'))
-                throw new HttpError('not_found', 'session not found', { cause: error })
-              if (
-                error instanceof PolicyError ||
-                (error instanceof Error &&
-                  (error.message.startsWith('profile is only') ||
-                    error.message.startsWith('document path must')))
-              ) {
-                throw loaderError(error)
-              }
-              if (classify(error) !== null) throw fsError(error)
-              throw error
+              },
             }
-          },
-        })
-      }
+          : {}),
+        handler: document.bind(undefined, registry, kind, method),
+      })
     }
   }
+}
+
+export function router(app: RouteApp, deps: { registry: WorkspaceRegistry }): void {
+  register(app, deps.registry, 'vfs')
+  register(app, deps.registry, 'skill')
 }

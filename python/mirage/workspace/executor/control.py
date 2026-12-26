@@ -24,6 +24,7 @@ from mirage.io.async_line_iterator import SharedInput, line_buffer
 from mirage.io.stream import async_chain
 from mirage.io.types import ByteSource, UnreadableInput, materialize
 from mirage.policy import PolicyDenied
+from mirage.rs.shell import ShellSlot
 from mirage.shell.bytes import encode_text
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import Channel, JobConsole
@@ -1041,7 +1042,7 @@ def _statements(
     return parsed
 
 
-def _slot(exprs: list[TSNodeLike]) -> tuple[list[ShellNode], Any] | None:
+def _slot(exprs: list[TSNodeLike]) -> ShellSlot | None:
     """A C-style ``for`` expression as the shell reads it: its nodes and
     the node whose start ends its text, None for an empty slot.
 

@@ -126,30 +126,28 @@ export const WHICH_DST = -2
 // a typed array, which spreading would walk through its iterator.
 const CHUNK = 4096
 
-// The flags word that opens a path's row in a batch read, one bit for each
-// field set; RARE marks an owner, a group, an access time or an extended
-// attribute, after which the owner, the group and the access time follow
-// the target, and NODE a node at the path.
-const TARGET = 1
-const MTIME = 2
-const MODE = 4
-const OBSERVED_MTIME = 8
-const RARE = 16
-const NODE = 32
-// The bytes of one row: flags, target length, mtime, observed mtime, mode.
-const ROW = 32
+// The two fixed-size records in shell-wasm/src/namespace.rs. Each starts
+// with a flags word. Variable-length fields follow all records in the batch.
+const NodeLayout = {
+  BYTES: 32,
+  TARGET: 1,
+  MTIME: 2,
+  MODE: 4,
+  OBSERVED_MTIME: 8,
+  RARE: 16, // owner, group, access time or extended attributes
+  NODE: 32,
+} as const
 
-// The flags word that opens a patch's row, one bit for each field set, and
-// the bytes of one row: flags, four unused, mode, modified, link count. The
-// name, owner, group and access time follow the rows where set.
-const PATCH_NAME = 1
-const PATCH_MODE = 2
-const PATCH_MODIFIED = 4
-const PATCH_NLINK = 8
-const PATCH_UID = 16
-const PATCH_GID = 32
-const PATCH_ATIME = 64
-const PATCH_ROW = 32
+const PatchLayout = {
+  BYTES: 32,
+  NAME: 1,
+  MODE: 2,
+  MODIFIED: 4,
+  NLINK: 8,
+  UID: 16,
+  GID: 32,
+  ATIME: 64,
+} as const
 
 // Text crosses as UTF-8, a lone surrogate written as its own three bytes
 // (Python's `surrogatepass`), so a string arrives whole: `out` takes the
@@ -228,17 +226,88 @@ export function text(item: Item): string {
   return typeof item === 'string' ? item : decode(item as Uint8Array)
 }
 
-// The instance's memory as bytes and as numbers, taken again once a call has
-// grown it, which detaches the old buffer.
-let heap = new Uint8Array()
-let words = new DataView(heap.buffer)
+/** Shared wire format for the direct namespace and index requests.
+ * Each handle reuses its own cursor. A call can grow linear memory, so
+ * every new argument or reply position also checks the two views. */
+export class WireCursor {
+  static readonly NONE = 0xffffffff
+  bytes = new Uint8Array()
+  words = new DataView(this.bytes.buffer)
+  pos = 0
+  private start = 0
 
-export function memory(wasm: Exports): Uint8Array {
-  if (heap.buffer !== wasm.memory.buffer) {
-    heap = new Uint8Array(wasm.memory.buffer)
-    words = new DataView(wasm.memory.buffer)
+  /** A length word and at most three UTF-8 bytes per UTF-16 unit. */
+  static room(text: string | null): number {
+    return 4 + 3 * (text?.length ?? 0)
   }
-  return heap
+
+  begin(wasm: Exports, size: number): void {
+    this.reset(wasm, wasm.mirage_rs_args(size))
+  }
+
+  reset(wasm: Exports, at: number): void {
+    if (this.bytes.buffer !== wasm.memory.buffer) {
+      this.bytes = new Uint8Array(wasm.memory.buffer)
+      this.words = new DataView(this.bytes.buffer)
+    }
+    this.start = at
+    this.pos = at
+  }
+
+  get used(): number {
+    return this.pos - this.start
+  }
+
+  putWord(value: number): void {
+    this.words.setUint32(this.pos, value, true)
+    this.pos += 4
+  }
+
+  putByte(value: number): void {
+    this.bytes[this.pos++] = value
+  }
+
+  putFloat(value: number): void {
+    this.words.setFloat64(this.pos, value, true)
+    this.pos += 8
+  }
+
+  putText(value: string | null): void {
+    if (value === null) {
+      this.putWord(WireCursor.NONE)
+      return
+    }
+    const length = encodeInto(value, this.bytes, this.pos + 4)
+    this.putWord(length)
+    this.pos += length
+  }
+
+  takeByte(): number {
+    return this.bytes[this.pos++] ?? 0
+  }
+
+  takeWord(): number {
+    const value = this.words.getUint32(this.pos, true)
+    this.pos += 4
+    return value
+  }
+
+  takeFloat(): number {
+    const value = this.words.getFloat64(this.pos, true)
+    this.pos += 8
+    return value
+  }
+
+  takeText(length = this.takeWord()): string {
+    const start = this.pos
+    this.pos += length
+    return decode(this.bytes.subarray(start, this.pos))
+  }
+
+  takeNullableText(): string | null {
+    const length = this.takeWord()
+    return length === WireCursor.NONE ? null : this.takeText(length)
+  }
 }
 
 function maybeText(item: Item): string | null {
@@ -306,148 +375,8 @@ function changed(item: Item): Changed {
   return [done === true, held === null || held === undefined ? null : row(held)]
 }
 
-// Where the walk's arguments are written next, and its events read next,
-// in the instance's memory.
-let cursor = 0
-
-/** The bytes a text takes in the walk's arguments, at most three per unit. */
-function room4(text: string | null): number {
-  return 4 + 3 * (text?.length ?? 0)
-}
-
 function roomOf([held, raw, dotted]: Spelling): number {
-  return 1 + room4(held) + room4(raw) + room4(dotted)
-}
-
-function putWord(value: number): void {
-  words.setUint32(cursor, value, true)
-  cursor += 4
-}
-
-function putByte(value: number): void {
-  heap[cursor] = value
-  cursor += 1
-}
-
-// A text as its length then its bytes; a missing one as the length 2^32 - 1.
-function putText(text: string | null): void {
-  if (text === null) {
-    putWord(0xffffffff)
-    return
-  }
-  const len = encodeInto(text, heap, cursor + 4)
-  words.setUint32(cursor, len, true)
-  cursor += 4 + len
-}
-
-function putSpelling([held, raw, dotted, refused]: Spelling): void {
-  putText(held)
-  putText(raw)
-  putText(dotted)
-  putByte(refused ? 1 : 0)
-}
-
-function takeText(): string {
-  const len = words.getUint32(cursor, true)
-  const text = decode(heap.subarray(cursor + 4, cursor + 4 + len))
-  cursor += 4 + len
-  return text
-}
-
-function takeWhich(): number {
-  const held = words.getInt32(cursor, true)
-  cursor += 4
-  return held
-}
-
-function takeSubject(): Subject {
-  const kind = heap[cursor] ?? SubjectKind.TEXT
-  cursor += 1
-  return kind === SubjectKind.TEXT ? [kind, takeText()] : [kind, takeWhich()]
-}
-
-// An owner or a group after a patch row, as the engine's lay_owner writes
-// it: 1 and an id, or 2 and a text.
-function takeOwner(): number | string {
-  const tag = heap[cursor]
-  cursor += 1
-  if (tag !== 1) return takeText()
-  cursor += 8
-  return Number(words.getBigInt64(cursor - 8, true))
-}
-
-/** The patch whose row is at `row`, on `dev`, its tail read from the cursor. */
-function takePatch(row: number, dev: number): StatFields {
-  const flags = words.getUint32(row, true)
-  const patch: StatFields = { dev }
-  if ((flags & PATCH_MODE) !== 0) patch.mode = words.getFloat64(row + 8, true)
-  if ((flags & PATCH_MODIFIED) !== 0) patch.modified = words.getFloat64(row + 16, true)
-  if ((flags & PATCH_NLINK) !== 0) patch.nlink = words.getFloat64(row + 24, true)
-  if ((flags & PATCH_NAME) !== 0) patch.name = takeText()
-  if ((flags & PATCH_UID) !== 0) patch.uid = takeOwner()
-  if ((flags & PATCH_GID) !== 0) patch.gid = takeOwner()
-  if ((flags & PATCH_ATIME) !== 0) patch.atime = takeText()
-  return patch
-}
-
-/** `count` patches laid out from `at`, their rows then their tails, each on `dev`. */
-function takePatches(at: number, count: number, dev: number): StatFields[] {
-  cursor = at + PATCH_ROW * count
-  const out: StatFields[] = []
-  for (let index = 0; index < count; index++) out.push(takePatch(at + PATCH_ROW * index, dev))
-  return out
-}
-
-function putFloat(value: number): void {
-  words.setFloat64(cursor, value, true)
-  cursor += 8
-}
-
-function putHidden(hidden: readonly number[]): void {
-  putWord(hidden.length)
-  for (const at of hidden) putWord(at)
-}
-
-/** The walk's events as the engine laid them out, each a tag byte and what it names. */
-function walkEvents(reply: number, size: number): WalkEventRow[] {
-  cursor = reply
-  const end = reply + size
-  const out: WalkEventRow[] = []
-  while (cursor < end) {
-    const tag = heap[cursor] ?? 0
-    cursor += 1
-    switch (tag) {
-      case WalkEvent.PROBE: {
-        const path = takeText()
-        out.push([tag, path, words.getUint32(cursor, true)])
-        cursor += 4
-        break
-      }
-      case WalkEvent.JUDGE: {
-        const count = heap[cursor] ?? 0
-        cursor += 1
-        const named: Subject[] = []
-        for (let index = 0; index < count; index++) named.push(takeSubject())
-        out.push([tag, named])
-        break
-      }
-      case WalkEvent.REFUSE: {
-        const code = heap[cursor] ?? 0
-        cursor += 1
-        out.push([tag, code, takeSubject()])
-        break
-      }
-      case WalkEvent.WALKED:
-      case WalkEvent.FOLLOWED: {
-        const held = takeWhich()
-        out.push([tag, held, takeText()])
-        break
-      }
-      default:
-        out.push([tag])
-    }
-  }
-  return out
+  return 1 + WireCursor.room(held) + WireCursor.room(raw) + WireCursor.room(dotted)
 }
 
 function texts(item: Item): string[] {
@@ -469,12 +398,105 @@ const tables = new FinalizationRegistry<number>((handle) => {
  */
 export class Namespace {
   private readonly handle: number
+  private readonly io = new WireCursor()
   // How many nodes the table holds, asked again after a change.
   private held: number | null = 0
 
   constructor() {
     this.handle = call('new', []) as number
     tables.register(this, this.handle)
+  }
+
+  private putSpelling([held, raw, dotted, refused]: Spelling): void {
+    this.io.putText(held)
+    this.io.putText(raw)
+    this.io.putText(dotted)
+    this.io.putByte(refused ? 1 : 0)
+  }
+
+  private takeWhich(): number {
+    const held = this.io.words.getInt32(this.io.pos, true)
+    this.io.pos += 4
+    return held
+  }
+
+  private takeSubject(): Subject {
+    const kind = this.io.takeByte()
+    return kind === SubjectKind.TEXT ? [kind, this.io.takeText()] : [kind, this.takeWhich()]
+  }
+
+  // An owner or a group after a patch row, as the engine's lay_owner writes
+  // it: 1 and an id, or 2 and a text.
+  private takeOwner(tag = this.io.takeByte()): number | string {
+    if (tag !== 1) return this.io.takeText()
+    this.io.pos += 8
+    return Number(this.io.words.getBigInt64(this.io.pos - 8, true))
+  }
+
+  /** Read fixed fields from the patch row and variable fields from its tail. */
+  private takePatch(row: number, dev: number): StatFields {
+    const flags = this.io.words.getUint32(row, true)
+    const patch: StatFields = { dev }
+    if ((flags & PatchLayout.MODE) !== 0) patch.mode = this.io.words.getFloat64(row + 8, true)
+    if ((flags & PatchLayout.MODIFIED) !== 0)
+      patch.modified = this.io.words.getFloat64(row + 16, true)
+    if ((flags & PatchLayout.NLINK) !== 0) patch.nlink = this.io.words.getFloat64(row + 24, true)
+    if ((flags & PatchLayout.NAME) !== 0) patch.name = this.io.takeText()
+    if ((flags & PatchLayout.UID) !== 0) patch.uid = this.takeOwner()
+    if ((flags & PatchLayout.GID) !== 0) patch.gid = this.takeOwner()
+    if ((flags & PatchLayout.ATIME) !== 0) patch.atime = this.io.takeText()
+    return patch
+  }
+
+  /** `count` patches laid out from `at`, their rows then their tails, each on `dev`. */
+  private takePatches(at: number, count: number, dev: number): StatFields[] {
+    this.io.pos = at + PatchLayout.BYTES * count
+    const out: StatFields[] = []
+    for (let index = 0; index < count; index++)
+      out.push(this.takePatch(at + PatchLayout.BYTES * index, dev))
+    return out
+  }
+
+  private putHidden(hidden: readonly number[]): void {
+    this.io.putWord(hidden.length)
+    for (const at of hidden) this.io.putWord(at)
+  }
+
+  /** The walk's events as the engine laid them out, each a tag byte and what it names. */
+  private walkEvents(size: number): WalkEventRow[] {
+    const end = this.io.pos + size
+    const out: WalkEventRow[] = []
+    while (this.io.pos < end) {
+      const tag = this.io.takeByte()
+      switch (tag) {
+        case WalkEvent.PROBE: {
+          const path = this.io.takeText()
+          out.push([tag, path, this.io.takeWord()])
+          break
+        }
+        case WalkEvent.JUDGE: {
+          const count = this.io.takeByte()
+          const named: Subject[] = []
+          for (let index = 0; index < count; index++) named.push(this.takeSubject())
+          out.push([tag, named])
+          break
+        }
+        case WalkEvent.REFUSE: {
+          const code = this.io.takeByte()
+          out.push([tag, code, this.takeSubject()])
+          break
+        }
+        case WalkEvent.WALKED:
+        case WalkEvent.FOLLOWED: {
+          const held = this.takeWhich()
+          out.push([tag, held, this.io.takeText()])
+          break
+        }
+        default:
+          out.push([tag])
+      }
+    }
+    return out
   }
 
   private change(op: string, args: readonly Item[]): Item {
@@ -555,44 +577,42 @@ export class Namespace {
     const wasm = instance()
     let room =
       22 +
-      room4(vis) +
-      probed.reduce((sum, [held]) => sum + 1 + room4(held), 0) +
+      WireCursor.room(vis) +
+      probed.reduce((sum, [held]) => sum + 1 + WireCursor.room(held), 0) +
       roomOf(path) +
       operands.reduce((sum, operand) => sum + roomOf(operand), 0)
     if (dst !== null) room += roomOf(dst)
-    if (walked !== null) room += 2 + room4(walked[0]) + room4(walked[1])
-    const at = wasm.mirage_rs_args(room)
-    memory(wasm)
-    cursor = at
-    putWord(classes)
-    putByte(nofollow ? 1 : 0)
-    putText(vis)
-    putWord(probed.length)
+    if (walked !== null) room += 2 + WireCursor.room(walked[0]) + WireCursor.room(walked[1])
+    const io = this.io
+    io.begin(wasm, room)
+    io.putWord(classes)
+    io.putByte(nofollow ? 1 : 0)
+    io.putText(vis)
+    io.putWord(probed.length)
     for (const [held, exists, isDir] of probed) {
-      putText(held)
-      putByte((exists ? 1 : 0) | (isDir ? 2 : 0))
+      io.putText(held)
+      io.putByte((exists ? 1 : 0) | (isDir ? 2 : 0))
     }
-    putSpelling(path)
-    putByte(dst === null ? 0 : 1)
-    if (dst !== null) putSpelling(dst)
-    putWord(operands.length)
-    for (const operand of operands) putSpelling(operand)
+    this.putSpelling(path)
+    io.putByte(dst === null ? 0 : 1)
+    if (dst !== null) this.putSpelling(dst)
+    io.putWord(operands.length)
+    for (const operand of operands) this.putSpelling(operand)
     if (later === 1) {
-      putByte(walked === null ? 0 : 1)
+      io.putByte(walked === null ? 0 : 1)
       if (walked !== null) {
-        putText(walked[0])
-        putText(walked[1])
-        putByte(walked[2] ? 1 : 0)
-        putByte(walked[3] ? 1 : 0)
+        io.putText(walked[0])
+        io.putText(walked[1])
+        io.putByte(walked[2] ? 1 : 0)
+        io.putByte(walked[3] ? 1 : 0)
       }
     }
-    const used = cursor
-    const size = wasm.mirage_rs_namespace_walk(this.handle, later, used - at)
+    const size = wasm.mirage_rs_namespace_walk(this.handle, later, io.used)
     if (size === -2) throw new Error(`no namespace ${String(this.handle)}`)
     if (size < 0) throw new Error(`the walk refused its arguments (${String(size)})`)
     const reply = wasm.mirage_rs_namespace_reply()
-    memory(wasm)
-    return walkEvents(reply, size)
+    io.reset(wasm, reply)
+    return this.walkEvents(size)
   }
 
   /** Take `prefixes` as the mount table, in the registry's order. */
@@ -633,42 +653,43 @@ export class Namespace {
     checked: readonly number[],
   ): StatAnswerRow {
     const wasm = instance()
-    const at = wasm.mirage_rs_args(
-      25 + room4(vis) + 4 * hidden.length + room4(path) + checked.length,
+    const io = this.io
+    io.begin(
+      wasm,
+      25 + WireCursor.room(vis) + 4 * hidden.length + WireCursor.room(path) + checked.length,
     )
-    memory(wasm)
-    cursor = at
-    putText(vis)
-    putHidden(hidden)
-    putText(path)
+    io.putText(vis)
+    this.putHidden(hidden)
+    io.putText(path)
     if (held === null) {
-      putByte(0)
-      putFloat(0)
+      io.putByte(0)
+      io.putFloat(0)
     } else {
       const [directory, root, dated, nlink] = held
-      putByte(
+      io.putByte(
         1 | (directory ? 2 : 0) | (root ? 4 : 0) | (dated ? 8 : 0) | (nlink === null ? 0 : 16),
       )
-      putFloat(nlink ?? 0)
+      io.putFloat(nlink ?? 0)
     }
-    putWord(checked.length)
-    for (const code of checked) putByte(code)
-    const size = wasm.mirage_rs_namespace_stat(this.handle, cursor - at)
+    io.putWord(checked.length)
+    for (const code of checked) io.putByte(code)
+    const size = wasm.mirage_rs_namespace_stat(this.handle, io.used)
     if (size === -2) throw new Error(`no namespace ${String(this.handle)}`)
     if (size < 0) throw new Error(`the stat answer refused its arguments (${String(size)})`)
     const reply = wasm.mirage_rs_namespace_reply()
-    memory(wasm)
-    const tag = heap[reply] ?? StatAnswer.MISSING
+    io.reset(wasm, reply)
+    const tag = io.takeByte()
     if (tag === StatAnswer.MISSING) return [StatAnswer.MISSING]
     if (tag === StatAnswer.CHECK) {
-      const count = words.getUint32(reply + 1, true)
-      cursor = reply + 5
+      const count = io.takeWord()
       const names: string[] = []
-      for (let index = 0; index < count; index++) names.push(takeText())
+      for (let index = 0; index < count; index++) names.push(io.takeText())
       return [StatAnswer.CHECK, names]
     }
-    cursor = reply + 9 + PATCH_ROW
-    const patch = takePatch(reply + 9, words.getFloat64(reply + 1, true))
+    const dev = io.takeFloat()
+    const row = io.pos
+    io.pos += PatchLayout.BYTES
+    const patch = this.takePatch(row, dev)
     return [tag === StatAnswer.MADE ? StatAnswer.MADE : StatAnswer.ROW, patch]
   }
 
@@ -680,25 +701,24 @@ export class Namespace {
     entries: readonly TreeEntry[],
   ): StatFields[] {
     const wasm = instance()
-    let room = room4(vis) + 4 + 4 * hidden.length + room4(path)
-    for (const [rel] of entries) room += 9 + room4(rel)
-    const at = wasm.mirage_rs_args(room)
-    memory(wasm)
-    cursor = at
-    putText(vis)
-    putHidden(hidden)
-    putText(path)
+    let room = WireCursor.room(vis) + 4 + 4 * hidden.length + WireCursor.room(path)
+    for (const [rel] of entries) room += 9 + WireCursor.room(rel)
+    const io = this.io
+    io.begin(wasm, room)
+    io.putText(vis)
+    this.putHidden(hidden)
+    io.putText(path)
     for (const [rel, dated, nlink] of entries) {
-      putText(rel)
-      putByte((dated ? 1 : 0) | (nlink === null ? 0 : 2))
-      putFloat(nlink ?? 0)
+      io.putText(rel)
+      io.putByte((dated ? 1 : 0) | (nlink === null ? 0 : 2))
+      io.putFloat(nlink ?? 0)
     }
-    const size = wasm.mirage_rs_namespace_tree(this.handle, entries.length, cursor - at)
+    const size = wasm.mirage_rs_namespace_tree(this.handle, entries.length, io.used)
     if (size === -2) throw new Error(`no namespace ${String(this.handle)}`)
     if (size < 0) throw new Error(`the tree answer refused its arguments (${String(size)})`)
     const reply = wasm.mirage_rs_namespace_reply()
-    memory(wasm)
-    return takePatches(reply + 8, entries.length, words.getFloat64(reply, true))
+    io.reset(wasm, reply)
+    return this.takePatches(reply + 8, entries.length, io.takeFloat())
   }
 
   /** Every path, in table order. */
@@ -728,54 +748,40 @@ export class Namespace {
   metaForEach(paths: readonly string[]): (NodeRow | null)[] {
     const wasm = instance()
     let room = 0
-    for (const path of paths) room += 4 + 3 * path.length
-    const at = wasm.mirage_rs_args(room)
-    let bytes = memory(wasm)
-    let used = at
-    for (const path of paths) {
-      const len = encodeInto(path, bytes, used + 4)
-      words.setUint32(used, len, true)
-      used += 4 + len
-    }
-    const size = wasm.mirage_rs_namespace_nodes(this.handle, paths.length, used - at)
+    for (const path of paths) room += WireCursor.room(path)
+    const io = this.io
+    io.begin(wasm, room)
+    for (const path of paths) io.putText(path)
+    const size = wasm.mirage_rs_namespace_nodes(this.handle, paths.length, io.used)
     if (size < 0) throw new Error(`no namespace ${String(this.handle)}`)
     const reply = wasm.mirage_rs_namespace_reply()
-    bytes = memory(wasm)
-    let tail = reply + ROW * paths.length
-    // A rare field after a row's target, as the engine's lay_owner and
-    // lay_text write it: a tag, then an id or a text.
+    io.reset(wasm, reply + NodeLayout.BYTES * paths.length)
+    const { words } = io
+    // Optional metadata uses the same owner encoding as a stat patch,
+    // with a zero tag for a missing field.
     const field = (): number | string | null => {
-      const tag = bytes[tail]
-      tail += 1
-      if (tag === 1) {
-        tail += 8
-        return Number(words.getBigInt64(tail - 8, true))
-      }
-      if (tag !== 2) return null
-      const end = tail + 4 + words.getUint32(tail, true)
-      const value = decode(bytes.subarray(tail + 4, end))
-      tail = end
-      return value
+      const tag = io.takeByte()
+      return tag === 0 ? null : this.takeOwner(tag)
     }
     return paths.map((_, index) => {
-      const row = reply + ROW * index
+      const row = reply + NodeLayout.BYTES * index
       const flags = words.getUint32(row, true)
-      if ((flags & NODE) === 0) return null
-      const end = tail + words.getUint32(row + 4, true)
-      const target = (flags & TARGET) !== 0 ? decode(bytes.subarray(tail, end)) : null
-      tail = end
-      const rare = (flags & RARE) !== 0
+      if ((flags & NodeLayout.NODE) === 0) return null
+      const length = words.getUint32(row + 4, true)
+      const target = (flags & NodeLayout.TARGET) !== 0 ? io.takeText(length) : null
+      const rare = (flags & NodeLayout.RARE) !== 0
       const uid = rare ? field() : null
       const gid = rare ? field() : null
       const atime = rare ? field() : null
       return {
         target,
-        mtime: (flags & MTIME) !== 0 ? words.getFloat64(row + 8, true) : null,
-        mode: (flags & MODE) !== 0 ? words.getFloat64(row + 24, true) : null,
+        mtime: (flags & NodeLayout.MTIME) !== 0 ? words.getFloat64(row + 8, true) : null,
+        mode: (flags & NodeLayout.MODE) !== 0 ? words.getFloat64(row + 24, true) : null,
         uid,
         gid,
         atime: typeof atime === 'string' ? atime : null,
-        observedMtime: (flags & OBSERVED_MTIME) !== 0 ? words.getFloat64(row + 16, true) : null,
+        observedMtime:
+          (flags & NodeLayout.OBSERVED_MTIME) !== 0 ? words.getFloat64(row + 16, true) : null,
         xattrs: [],
       }
     })

@@ -23,7 +23,7 @@ import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { GITLINK_MODE } from './constants.ts'
 import { GIT } from './index.ts'
 import { filePatch } from './patch.ts'
-import { Abbreviator, addShallow, openRepo, uniqueWidth } from './repo.ts'
+import { Abbreviator, addShallow, openRepo, readConfig, uniqueWidth } from './repo.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 
 const DEC = new TextDecoder()
@@ -45,6 +45,31 @@ async function load(ws: Workspace, root: string, relative = ''): Promise<void> {
     } else await ws.dispatch('write', `/repo/${name}`, [readFileSync(join(root, name))])
   }
 }
+
+it('preserves repeated config values before command-line overrides', async () => {
+  const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const top = PathSpec.fromStrPath('/repo')
+    const gitdir = top.join('.git')
+    await ws.shell('mkdir /repo/.git')
+    const text = '[VersionSort]\n\tsuffix = -rc\n\tsuffix = -pre\n'
+    await ws.dispatch('write', '/repo/.git/config', [new TextEncoder().encode(text)])
+    const cfg = await readConfig(ws.vfs, {
+      gitdir,
+      commondir: gitdir,
+      worktree: top,
+      mountRoot: top,
+      overrides: [
+        ['versionsort.suffix', '-test'],
+        ['diff.noprefix', null],
+      ],
+    })
+    expect(cfg.get('versionsort.suffix')).toEqual(['-rc', '-pre', '-test'])
+    expect(cfg.get('diff.noprefix')).toEqual(['true'])
+  } finally {
+    await ws.close()
+  }
+})
 
 it('reads a shallow commit parentless and keeps its raw parent line', async () => {
   const root = mkdtempSync(join(tmpdir(), 'mirage-shallow-'))

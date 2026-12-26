@@ -160,12 +160,11 @@ async def test_attachment_stream_closes_before_fetching_tail(slack_workspace):
         finally:
             closed.append(True)
 
-    with patch(
-        "mirage.core.slack.fs.read.download_file_stream", return_value=source()
+    client = slack_workspace.client()
+    with patch.object(
+        client.transport, "download_file_stream", return_value=source()
     ):
-        stream = read_stream(
-            slack_workspace.client(), spec(BLOB), blob_row(slack_workspace)
-        )
+        stream = read_stream(client, spec(BLOB), blob_row(slack_workspace))
         assert await anext(stream) == b"first\n"
         await stream.aclose()
     assert closed == [True]

@@ -1,28 +1,29 @@
 import { Namespace, type Property } from './types.ts'
 
+export const PREFIXES = {
+  [Namespace.DAV]: 'd',
+  [Namespace.OWNCLOUD]: 'oc',
+  [Namespace.SEARCHDAV]: 'sd',
+} as const
+
 export const DISPLAY_NAME: Property = {
   namespace: Namespace.DAV,
-  prefix: 'd',
   name: 'displayname',
 }
 export const RESOURCE_TYPE: Property = {
   namespace: Namespace.DAV,
-  prefix: 'd',
   name: 'resourcetype',
 }
 export const CONTENT_LENGTH: Property = {
   namespace: Namespace.DAV,
-  prefix: 'd',
   name: 'getcontentlength',
 }
 export const LAST_MODIFIED: Property = {
   namespace: Namespace.DAV,
-  prefix: 'd',
   name: 'getlastmodified',
 }
 export const SIZE: Property = {
   namespace: Namespace.OWNCLOUD,
-  prefix: 'oc',
   name: 'size',
 }
 export const SELECT_PROPERTIES = [RESOURCE_TYPE, CONTENT_LENGTH, LAST_MODIFIED]

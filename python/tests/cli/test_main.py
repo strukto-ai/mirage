@@ -25,6 +25,15 @@ from mirage.cli import main as main_module
 from mirage.cli import stream
 from mirage.cli.client import DaemonUnreachable
 from mirage.server.daemon_config import DaemonConfigError
+from mirage.version import __version__
+
+
+@pytest.mark.parametrize("flag", ["--version", "-V"])
+def test_version_prints_only_the_installed_version(capsys, flag):
+    with pytest.raises(SystemExit) as exc:
+        main_module.main([flag])
+    assert exc.value.code == 0
+    assert capsys.readouterr() == (f"{__version__}\n", "")
 
 
 def test_an_unreachable_daemon_is_one_line_and_exit_one(monkeypatch, capsys):

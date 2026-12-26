@@ -14,7 +14,7 @@
 
 import type { PosixStat } from '../stat.ts'
 import type { VFSEntry, VFSStat } from '../types.ts'
-import { S_IFCHR, S_IFMT } from '../../utils/stat_view.ts'
+import { nanoseconds, S_IFCHR, S_IFMT } from '../../utils/stat_view.ts'
 import { ALL_RIGHTS, FT_CHR, FT_DIR, FT_REG, FT_SYMLINK, FT_UNKNOWN } from './constants.ts'
 
 /**
@@ -53,14 +53,6 @@ export function packFdstat(filetype: number): Uint8Array {
   view.setBigUint64(8, ALL_RIGHTS, true)
   view.setBigUint64(16, ALL_RIGHTS, true)
   return record
-}
-
-/** Epoch milliseconds as the nanoseconds preview1 asks in, to the
- * microsecond: the product alone is past 2**53, and a millisecond float
- * this far from the epoch holds no finer digit. */
-function nanoseconds(ms: number): bigint {
-  const whole = Math.floor(ms)
-  return BigInt(whole) * 1_000_000n + BigInt(Math.round((ms - whole) * 1000)) * 1000n
 }
 
 /**

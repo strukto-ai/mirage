@@ -171,13 +171,18 @@ export function literalSpan(literal: string): [string, string] | null {
 const GLOB_MARKS: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(QUOTED_CHARS).map(([mark, ch]) => [ch, mark]),
 )
-const GLOB_CHAR_OF: Readonly<Record<string, string>> = Object.fromEntries(
-  Object.entries(GLOB_MARKS).map(([ch, mark]) => [mark, ch]),
+const GLOB_CLASSES: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(QUOTED_CHARS)
+    .filter(([, ch]) => GLOB_CHARS.includes(ch))
+    .map(([mark, ch]) => [mark, `[${ch}]`]),
 )
+
 // One native pass, not a per-character rebuild: every expanded word is
 // marked and unmarked, so a JS-level loop made the cost quadratic in a
 // loop that grows one word (`while true; do export X=$X.; done`).
-const GLOB_MARK_RE = /[\uFDD0-\uFDD8]/g
+function respell(text: string, spellings: Readonly<Record<string, string>>): string {
+  return text.replace(/[\uFDD0-\uFDD8]/g, (mark) => spellings[mark] ?? mark)
+}
 
 export function hasGlob(segment: string, access?: SessionAccess): boolean {
   return (
@@ -193,12 +198,12 @@ export function markGlobs(text: string): string {
 
 // The literal spelling: every quoted glob character as itself.
 export function unmarkGlobs(text: string): string {
-  return text.replace(GLOB_MARK_RE, (ch) => GLOB_CHAR_OF[ch] ?? ch)
+  return respell(text, QUOTED_CHARS)
 }
 
 // Whether text still carries a glob character quoting made literal.
 function hasGlobMarks(text: string): boolean {
-  return Object.keys(GLOB_CHAR_OF).some((mark) => text.includes(mark))
+  return Object.keys(QUOTED_CHARS).some((mark) => text.includes(mark))
 }
 
 /**
@@ -237,9 +242,7 @@ export function markEscapedGlobs(text: string): string {
  * would create a nested bracket expression; unquoting it could create a group.
  */
 export function globPattern(segment: string): string {
-  return segment.replace(GLOB_MARK_RE, (ch) =>
-    GLOB_CHARS.includes(GLOB_CHAR_OF[ch] ?? '') ? `[${GLOB_CHAR_OF[ch] ?? ch}]` : ch,
-  )
+  return respell(segment, GLOB_CLASSES)
 }
 
 // Drop the marks from a spec, leaving the literal path it names.

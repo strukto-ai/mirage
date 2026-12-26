@@ -1,11 +1,10 @@
 from http import HTTPStatus
-from xml.etree import ElementTree
 
 from opendal.exceptions import NotFound
 
 from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.dav import dav_request, dav_url
-from mirage.core.nextcloud.search.xml import dav
+from mirage.core.nextcloud.search.xml import dav, parse_xml
 from mirage.core.nextcloud.util import nextcloud_key
 from mirage.errors.fs import eacces, eexist, enoent, fs_error
 from mirage.errors.types import FsCondition
@@ -30,7 +29,7 @@ def failed_status(content: bytes) -> int:
     Args:
         content (bytes): the 207 multistatus body.
     """
-    root = ElementTree.fromstring(content)
+    root = parse_xml(content)
     for status in root.iter(dav("status")):
         parts = (status.text or "").split()
         if len(parts) >= 2 and parts[1].isdigit() and int(parts[1]) >= 300:

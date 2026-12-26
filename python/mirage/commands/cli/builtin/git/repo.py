@@ -19,7 +19,7 @@ from io import BytesIO
 from os.path import commonprefix
 
 from dulwich.config import ConfigFile
-from dulwich.objects import ObjectID
+from dulwich.objects import Blob, Commit, ObjectID, object_class
 from dulwich.refs import RefsContainer
 from dulwich.repo import BaseRepo
 
@@ -31,7 +31,7 @@ from mirage.commands.cli.builtin.git.objects import (
     load_object_store,
 )
 from mirage.commands.cli.builtin.git.refs import load_refs
-from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.commands.cli.builtin.git.types import RefObject, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     VALUE_ESCAPES,
     git_bool,
@@ -140,6 +140,51 @@ async def open_repo(
     return Repo(
         store, refs, vfs, location, asyncio.get_running_loop(), ambiguous
     )
+
+
+def raw_object(repo: BaseRepo, oid: str) -> RefObject:
+    """Read an object's type and raw bytes without parsing its content.
+
+    Args:
+        repo (BaseRepo): the opened repository.
+        oid (str): the hex object id.
+    """
+    kind, raw = repo.object_store.get_raw(ObjectID(oid.encode()))
+    cls = object_class(kind)
+    return RefObject(
+        oid=oid,
+        type=cls.type_name.decode() if cls is not None else "",
+        raw=raw,
+    )
+
+
+def read_blob_bytes(repo: BaseRepo, sha: bytes) -> bytes:
+    """One blob's bytes, read off the event loop as its entry is written.
+
+    Reading a single blob at a time bounds the memory used to check
+    out a clone.
+
+    Args:
+        repo (BaseRepo): the opened repository.
+        sha (bytes): the blob id.
+    """
+    obj = repo.object_store[ObjectID(sha)]
+    return obj.data if isinstance(obj, Blob) else b""
+
+
+def read_commit(repo: BaseRepo, sha: bytes) -> Commit:
+    """One commit by id, for a walk that only ever follows parents.
+
+    Args:
+        repo (BaseRepo): repository holding the object.
+        sha (bytes): hex object id.
+    """
+    obj = repo.object_store[ObjectID(sha)]
+    if not isinstance(obj, Commit):
+        raise TypeError(
+            f"{sha.decode()} is a {obj.type_name.decode()}, not a commit"
+        )
+    return obj
 
 
 def overrides_text(overrides: tuple[tuple[str, str | None], ...]) -> bytes:

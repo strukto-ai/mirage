@@ -19,6 +19,7 @@ import type { JsonValue } from '@struktoai/mirage-core/types'
 import type { Field, TypeTable } from './types.ts'
 
 const MAX_BYTES = 16 * 1024
+const POINTER_KEYS = new Set<string>(['from', 'ref', 'key'] satisfies (keyof StorePointer)[])
 
 /** An entry's values split as they are kept: `config` plain, `sealed` write-only. */
 export interface Checked {
@@ -33,7 +34,7 @@ function invalid(message: string): ResourceError {
 /** A pointer to a store's secret: `ref` addresses the secret, `key` its field. */
 interface StorePointer {
   from: string
-  ref?: string
+  ref?: string | null
   key: string
 }
 
@@ -45,7 +46,7 @@ function isPointer(v: unknown): v is StorePointer {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
   const o = v as Record<string, unknown>
   return (
-    Object.keys(o).every((k) => k === 'from' || k === 'ref' || k === 'key') &&
+    Object.keys(o).every((k) => POINTER_KEYS.has(k)) &&
     typeof o.from === 'string' &&
     o.from !== '' &&
     typeof o.key === 'string' &&
@@ -75,6 +76,16 @@ function textOf(value: JsonValue): string {
   return typeof value === 'object' ? JSON.stringify(value) : String(value)
 }
 
+function pointerOf(field: Field, raw: StorePointer, at: string): Fields {
+  if (raw.from === STRUKTO) throw invalid(`${at} must be a value or a secret store`)
+  if (field.options !== undefined) throw invalid(`${at} must be one of ${field.options.join(', ')}`)
+  const ref = raw.ref?.trim() ?? ''
+  if (ref === '') throw invalid(`${at} must be a pointer with a ref`)
+  const key = raw.key.trim()
+  if (key === '') throw invalid(`${at} must be a pointer with a key`)
+  return { from: raw.from, ref, key }
+}
+
 /**
  * Check one field against its type. A connection can reference a host
  * secret only for a credential, never for its destination. A list holds
@@ -83,16 +94,9 @@ function textOf(value: JsonValue): string {
  */
 export function valueOf(kind: EntryKind, field: Field, raw: unknown, at: string): JsonValue {
   const bad = (what: string) => invalid(`${at} must be ${what}`)
-  if (kind === 'connection' && field.secret && field.type === 'string' && isPointer(raw))
-    return { ...raw }
-  if (isPointer(raw) && kind !== 'store' && kind !== 'connection' && field.type === 'string') {
-    if (raw.from === STRUKTO) throw bad('a value or a secret store')
-    if (field.options !== undefined) throw bad(`one of ${field.options.join(', ')}`)
-    const ref = raw.ref?.trim() ?? ''
-    if (ref === '') throw bad('a pointer with a ref')
-    const key = raw.key.trim()
-    if (key === '') throw bad('a pointer with a key')
-    return { from: raw.from, ref, key }
+  if (isPointer(raw) && field.type === 'string') {
+    if (kind === 'connection' && field.secret) return { ...raw }
+    if (kind !== 'store' && kind !== 'connection') return pointerOf(field, raw, at)
   }
   let value: JsonValue
   if (field.type === 'list') {

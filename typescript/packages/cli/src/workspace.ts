@@ -26,7 +26,7 @@ import type { Command } from 'commander'
 import { boundedMap } from '@struktoai/mirage-core/concurrency/limiter'
 import { type DaemonClient, makeClient } from './client.ts'
 import { keepPolicyNames } from './policy.ts'
-import { header, isLocalUrl, resolveWorkspace } from './settings.ts'
+import { header, isLocalUrl, resolveWorkspace, WORKSPACE } from './settings.ts'
 import {
   emit,
   errorMessage,
@@ -37,7 +37,6 @@ import {
   handleResponse,
   writeBody,
 } from './output.ts'
-import { WORKSPACE_FLAGS, WORKSPACE_HELP } from './vfs.ts'
 
 const logger = getLogger('mirage.cli.workspace')
 
@@ -207,36 +206,43 @@ interface AskRecord {
   note: string
 }
 
-interface LineRecord {
-  id: string
+interface ExecutionRecord {
   session_id: string
   command: string
   state: string
   exit: number | null
 }
 
-interface JobRecord {
+interface LineRecord extends ExecutionRecord {
   id: string
+}
+
+interface JobRecord extends LineRecord {
   number: number
   pid: number | null
-  session_id: string
-  command: string
-  state: string
-  exit: number | null
 }
 
-interface ProcessRecord {
+interface MachineRef {
+  type: string
+  name: string
+  id: string
+}
+
+interface ProcessRecord extends ExecutionRecord {
   pid: number
   parent: number | null
-  machine: { type: string; name: string; id: string }
-  session_id: string
+  machine: MachineRef
+}
+
+interface LogRecord {
+  id: string
   command: string
-  state: string
-  exit: number | null
+  started_at: string
+  exit_code: number | null
 }
 
 interface LogPage {
-  items: { id: string; command: string; started_at: string; exit_code: number | null }[]
+  items: LogRecord[]
   next: string | null
 }
 
@@ -267,7 +273,7 @@ function formatAsks(items: AskRecord[]): string {
   )
 }
 
-function exitCell(item: { exit: number | null }): string {
+function exitCell(item: ExecutionRecord): string {
   return item.exit === null ? '-' : String(item.exit)
 }
 
@@ -311,10 +317,7 @@ function formatProcesses(items: ProcessRecord[]): string {
   )
 }
 
-interface MachineRecord {
-  type: string
-  name: string
-  id: string
+interface MachineRecord extends MachineRef {
   state: string
 }
 
@@ -376,31 +379,37 @@ async function listRecords(
   return handleList(r)
 }
 
+async function documentCmd(
+  kind: 'skill' | 'vfs',
+  wsId: string,
+  opts: { path?: string; session?: string; profile?: string },
+): Promise<void> {
+  if (opts.profile !== undefined && (opts.path !== undefined || opts.session !== undefined))
+    fail('--profile requires no --path or --session', 2)
+  const c = makeClient()
+  await c.ensureRunning({ allowSpawn: false })
+  let route = `/v1/workspaces/${encodeURIComponent(wsId)}`
+  if (opts.session !== undefined) route += `/sessions/${encodeURIComponent(opts.session)}`
+  route += `/${kind}-md`
+  if (opts.profile !== undefined) route += `?profile=${encodeURIComponent(opts.profile)}`
+  const response =
+    opts.path === undefined
+      ? await c.request('GET', route)
+      : await c.request('PUT', route, { body: JSON.stringify({ path: opts.path }) })
+  if (!response.ok) await handleResponse(response)
+  if (opts.path === undefined) process.stdout.write(await response.text())
+}
+
 export function app(program: Command): Command {
   const ws = program.command('workspace').description('Manage workspaces.')
-  for (const kind of ['vfs', 'skill']) {
+  for (const kind of ['vfs', 'skill'] as const) {
     ws.command(`${kind}-md`)
       .argument('<wsId>')
       .description(`Generate ${kind} Markdown, or expose it inside the workspace with --path.`)
       .option('--path <path>', 'Expose a live file at this workspace path.')
       .option('--session <id>', 'Limit exposure or generation to this session.')
       .option('--profile <name>', 'Preview a profile without creating a file.')
-      .action(async (wsId: string, opts: { path?: string; session?: string; profile?: string }) => {
-        if (opts.profile !== undefined && (opts.path !== undefined || opts.session !== undefined))
-          fail('--profile requires no --path or --session', 2)
-        const c = makeClient()
-        await c.ensureRunning({ allowSpawn: false })
-        let route = `/v1/workspaces/${encodeURIComponent(wsId)}`
-        if (opts.session !== undefined) route += `/sessions/${encodeURIComponent(opts.session)}`
-        route += `/${kind}-md`
-        if (opts.profile !== undefined) route += `?profile=${encodeURIComponent(opts.profile)}`
-        const response =
-          opts.path === undefined
-            ? await c.request('GET', route)
-            : await c.request('PUT', route, { body: JSON.stringify({ path: opts.path }) })
-        if (!response.ok) await handleResponse(response)
-        if (opts.path === undefined) process.stdout.write(await response.text())
-      })
+      .action(documentCmd.bind(undefined, kind))
   }
 
   ws.command('create')
@@ -456,7 +465,7 @@ export function app(program: Command): Command {
 
   ws.command('logs')
     .description('Show completed commands, newest first.')
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option(...WORKSPACE)
     .option('-s, --session <id>', "Only this session's commands")
     .option('--limit <count>', 'Commands per page (1-200)', '50')
     .option('--after <cursor>', 'Cursor from the previous page')
@@ -464,21 +473,21 @@ export function app(program: Command): Command {
     .action(logsCmd)
   ws.command('list-asks')
     .description('List pending asks (every decision with --all).')
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option(...WORKSPACE)
     .option('-s, --session <id>', "Only this session's asks")
     .option('--all', 'Include settled decisions, not just pending asks')
     .action(listAsksCmd)
 
   ws.command('list-lines')
     .description('List the lines the workspace keeps: running and newest ended.')
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option(...WORKSPACE)
     .option('-s, --session <id>', "Only this session's lines")
     .option('--state <state>', 'Only the lines in this state')
     .action(listLinesCmd)
 
   ws.command('list-jobs')
     .description("List the workspace's jobs, as each session's jobs shows them.")
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option(...WORKSPACE)
     .option('-s, --session <id>', "Only this session's jobs")
     .option('--state <state>', 'Only the jobs in this state')
     .option('--line <lineId>', 'Only the jobs this line started')
@@ -486,7 +495,7 @@ export function app(program: Command): Command {
 
   ws.command('list-processes')
     .description('List the processes the workspace keeps: live and newest ended.')
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option(...WORKSPACE)
     .option('-s, --session <id>', "Only this session's processes")
     .option('--state <state>', 'Only the processes in this state')
     .option('--line <lineId>', 'Only the processes this line ran')
@@ -496,14 +505,14 @@ export function app(program: Command): Command {
 
   ws.command('list-machines')
     .description('List the machines the workspace runs programs on, each checked now.')
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option(...WORKSPACE)
     .action(listMachinesCmd)
 
   ws.command('doctor')
     .description(
       'Check what each machine has of what Mirage needs there, changing nothing; each finding names its fix. A machine that checking would start, such as an E2B sandbox not running for the workspace, is left alone.',
     )
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option(...WORKSPACE)
     .option('--machine <machine>', 'Only this machine (provider:name)')
     .action(doctorCmd)
 

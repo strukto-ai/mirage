@@ -18,7 +18,6 @@ from typing import Any, Literal, overload
 from mirage.core.api.paginate import PageShape
 from mirage.core.api.paginate import cursor_pages as api_pages
 from mirage.core.slack.client import SlackClient
-from mirage.core.slack.transport import slack_get
 from mirage.core.slack.types import SlackChannel, SlackMessage, SlackUser
 
 
@@ -70,7 +69,7 @@ def cursor_pages(
 
     async def fetch_page(cursor: str | None) -> dict[str, Any]:
         params = {**base_params, "cursor": cursor} if cursor else base_params
-        return await slack_get(client, endpoint, params=params)
+        return await client.transport.call(endpoint, params=params)
 
     return api_pages(fetch_page, shape=PageShape(items_key, _next_cursor))
 

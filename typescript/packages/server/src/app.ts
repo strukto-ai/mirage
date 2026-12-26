@@ -262,10 +262,6 @@ function lenientJson(app: FastifyInstance): void {
   })
 }
 
-function noop(): void {
-  /* nothing to undo yet */
-}
-
 export function resolveE2bPort(
   port?: number,
   env: Record<string, string | undefined> = process.env,
@@ -524,7 +520,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     })
   }
   // Reported once the app is up, so one whose setup fails never is.
-  let unregisterMetrics = noop
+  let unregisterMetrics: (() => void) | undefined
   app.addHook('onReady', (done) => {
     unregisterMetrics = registerMetrics(registry)
     done()
@@ -550,7 +546,7 @@ export function buildApp(options: BuildAppOptions = {}) {
       try {
         await registry.closeAll()
       } finally {
-        unregisterMetrics()
+        unregisterMetrics?.()
       }
     }
   })

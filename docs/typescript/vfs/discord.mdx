@@ -23,7 +23,8 @@ npm install @struktoai/mirage-node
 ```ts
 import { DiscordVFS, MountMode, Workspace } from '@struktoai/mirage-node'
 
-const discord = new DiscordVFS({ token: process.env.DISCORD_BOT_TOKEN! })
+const auth = { type: 'token', token: process.env.DISCORD_BOT_TOKEN! } as const
+const discord = new DiscordVFS({ auth })
 const ws = new Workspace({ '/discord': discord }, { mode: MountMode.READ })
 
 const result = await ws.shell('ls /discord && tree -L 2 /discord')

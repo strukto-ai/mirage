@@ -1697,6 +1697,19 @@
         "stdout": "",
         "stderr": "error: the argument '--method <METHOD>' cannot be used multiple times\n\nUsage: ntn api [OPTIONS] [PATH] [INPUT]...\n       ntn api [OPTIONS] [PATH] [INPUT]... <COMMAND>\n\nFor more information, try 'help'.\n"
       }
+    },
+    {
+      "id": "ntn_api_request_version_stays_local",
+      "seq": 566199,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api v1/databases/eeee1111-2222-3333-4444-555566667777 --notion-version 2025-09-03 | jq -r 'has(\"data_sources\")'; ntn api v1/databases/eeee1111-2222-3333-4444-555566667777 notion-version:2022-06-28 | jq -r 'has(\"data_sources\")'; ntn api v1/databases/eeee1111-2222-3333-4444-555566667777 | jq -r 'has(\"data_sources\")'",
+      "expect": {
+        "exit": 0,
+        "stdout": "true\nfalse\ntrue\n",
+        "stderr": ""
+      }
     }
   ]
 }

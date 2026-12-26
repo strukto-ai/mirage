@@ -53,6 +53,7 @@ from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileRead, FileStat, PathSpec, VFSName
 from mirage.vfs.base import VFS
 from mirage.vfs.s3.config import S3Config
+from mirage.vfs.s3.storage_id import s3_storage_location
 from mirage.vfs.types import BatchStream, ReadDirOptions
 
 
@@ -276,17 +277,7 @@ class S3VFS(VFS):
         return await _truncate(self.client, path, length, no_create)
 
     def storage_location(self) -> str:
-        # Endpoint, bucket and key prefix pin the object namespace. The
-        # endpoint matters because the same bucket name on two providers
-        # (AWS vs MinIO vs R2) is two different stores, so it, not an
-        # alias's name, tells them apart: an s3 mount and a minio mount of
-        # one endpoint and bucket are one store. The prefix joins
-        # path-like so two mounts whose prefixes nest still resolve to
-        # one key once the mount-relative path is appended.
-        cfg = self.config
-        prefix = (cfg.key_prefix or "").strip("/")
-        base = f"{VFSName.S3}:{cfg.endpoint_url or 'aws'}:{cfg.bucket}"
-        return f"{base}/{prefix}" if prefix else base
+        return s3_storage_location(self.config)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

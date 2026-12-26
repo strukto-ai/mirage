@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import * as z from 'zod'
+import { httpEndpoint } from '../http.ts'
 import { LOOPBACK_HOSTS } from '../../core/api/constants.ts'
 import { secretStr } from '../../secrets/schema.ts'
 
@@ -21,12 +22,10 @@ import { secretStr } from '../../secrets/schema.ts'
  * over https, or over http to this machine only.
  */
 export function carriesCredentials(url: string): boolean {
-  // Reject missing hosts, userinfo and empty ports before URL normalization.
-  const authority = /^https?:\/\/([^/\\?#@\s]+)(?:[/?#]|$)/i.exec(url)?.[1]
-  if (!authority || authority.endsWith(':') || !URL.canParse(url)) return false
-  const parsed = new URL(url)
+  const parsed = httpEndpoint(url)
+  if (parsed === null) return false
   const host = parsed.hostname.replace(/^\[|\]$/g, '')
-  return parsed.port !== '0' && (parsed.protocol === 'https:' || LOOPBACK_HOSTS.has(host))
+  return parsed.protocol === 'https:' || LOOPBACK_HOSTS.has(host)
 }
 
 /**
@@ -50,6 +49,9 @@ export const OAuthConfig = z
   })
   .superRefine((oauth, ctx) => {
     const none = (value: unknown): boolean => value === undefined || value === null
+    if (!oauth.client_id.trim()) {
+      ctx.addIssue({ code: 'custom', message: 'oauth client_id must not be blank' })
+    }
     for (const value of [oauth.client_secret, oauth.refresh_token]) {
       if (value != null && !value.trim()) {
         ctx.addIssue({ code: 'custom', message: 'oauth credentials must not be blank' })

@@ -166,7 +166,10 @@ async def test_the_token_stays_back_from_a_clone_of_another_origin(git_clone):
 @pytest.mark.parametrize(
     "token,password", [("app", "app"), (None, "")], ids=["app", "anonymous"]
 )
-@patch(f"{REPO}.github_token", new_callable=AsyncMock)
+@patch(
+    "mirage.core.github.transport.HttpGitHubTransport.token",
+    new_callable=AsyncMock,
+)
 async def test_git_gets_an_app_installation_s_current_token(
     github_token, token, password
 ):

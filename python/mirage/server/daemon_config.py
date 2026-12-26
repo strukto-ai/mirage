@@ -105,6 +105,23 @@ def validate_daemon_table(table: dict[str, Any]) -> None:
         )
 
 
+def parse_daemon_table(path: Path) -> dict[str, Any]:
+    """Read the daemon table, returning an empty table for a missing file.
+
+    Args:
+        path (Path): the config file selected by the CLI or daemon.
+    """
+    try:
+        with path.open("rb") as file:
+            data = tomllib.load(file)
+    except FileNotFoundError:
+        return {}
+    except tomllib.TOMLDecodeError as exc:
+        raise DaemonConfigError(f"malformed {path}: {exc}") from exc
+    table = data.get("daemon", {})
+    return table if isinstance(table, dict) else {}
+
+
 def read_daemon_table(home: Path) -> dict[str, Any]:
     """Read the ``[daemon]`` table from ``home/config.toml``.
 
@@ -119,13 +136,4 @@ def read_daemon_table(home: Path) -> dict[str, Any]:
     Raises:
         DaemonConfigError: the file exists but is not valid TOML.
     """
-    path = home / "config.toml"
-    if not path.exists():
-        return {}
-    try:
-        with open(path, "rb") as f:
-            data = tomllib.load(f)
-    except tomllib.TOMLDecodeError as e:
-        raise DaemonConfigError(f"malformed {path}: {e}") from e
-    table = data.get("daemon", {})
-    return table if isinstance(table, dict) else {}
+    return parse_daemon_table(home / "config.toml")

@@ -16,7 +16,7 @@ import asyncio
 import hashlib
 import re
 
-from dulwich.objects import Blob, Commit, ShaFile, Tag, Tree
+from dulwich.objects import object_class
 
 from mirage.commands.builtin.utils.stream import read_stdin_async
 from mirage.commands.cli.builtin.git.constants import OBJECT_TYPES
@@ -41,12 +41,6 @@ from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
-OBJECT_CLASSES: dict[str, type[ShaFile]] = {
-    "blob": Blob,
-    "tree": Tree,
-    "commit": Commit,
-    "tag": Tag,
-}
 HEX_ID = re.compile(rb"[0-9a-f]{40}")
 # fsck's ident: a name, an email in angle brackets, a time and a zone.
 IDENT = re.compile(rb"[^<>\n]*<[^<>\n]*> [0-9]+ [+-][0-9]{4}")
@@ -180,7 +174,8 @@ async def hash_object(
         raise GitError("refusing to create malformed object")
     if fl.as_bool("w") and contents:
         repo, _ = await opened(ctx, fl)
-        cls = OBJECT_CLASSES[kind]
+        cls = object_class(kind.encode())
+        assert cls is not None
         for data in contents:
             obj = cls.from_raw_string(cls.type_num, data)
             await asyncio.to_thread(repo.object_store.add_object, obj)

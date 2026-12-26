@@ -19,6 +19,7 @@ export const HEALTH = '/health'
 export const FILES = '/files'
 export const RPC_PREFIX = '/filesystem.Filesystem/'
 export const METHODS = ['Stat', 'ListDir', 'MakeDir', 'Move', 'Remove'] as const
+export type FileMethod = (typeof METHODS)[number]
 export const UNSUPPORTED_LIFECYCLE_ROUTES = [
   ['GET', CREATE],
   ['GET', '/sandboxes'],

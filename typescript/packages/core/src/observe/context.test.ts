@@ -18,6 +18,8 @@ import { MountMode } from '../types.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { type Caller, currentCaller, bindCaller } from '../context/session_context.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
+import { Files } from '../workspace/files.ts'
+import { IOResult } from '../io/types.ts'
 import {
   commandRecords,
   record,
@@ -28,7 +30,7 @@ import {
   startOp,
   withMountContext,
 } from './context.ts'
-import type { OpRecord } from './record.ts'
+import { OpLog, type OpRecord } from './record.ts'
 import { ManualClock, SystemClock } from '../utils/clock.ts'
 
 describe('the recording clock', () => {
@@ -143,6 +145,30 @@ describe('recordingScope / record / setMountContext', () => {
     expect(new Set(records.map((r) => `${r.path}=${String(r.mountId)}`))).toEqual(
       new Set(['/s3/alpha.txt=s3-id', '/db/beta.txt=db-id']),
     )
+  })
+
+  it('a file read during a mount stream joins the line', async () => {
+    const log = new OpLog()
+    const data = new Uint8Array([1])
+    const files = new Files(
+      async (name, path) => {
+        record(name, path.virtual, 'ram', data.byteLength, startOp())
+        return [data, new IOResult()]
+      },
+      null,
+      null,
+      { records: log },
+    )
+    const lazy = async function* (): AsyncGenerator<Uint8Array> {
+      yield await files.read('/input')
+    }
+    const [, records] = await recordingScope(async () => {
+      const chunks: Uint8Array[] = []
+      for await (const chunk of withMountContext(lazy(), 'mount-a')) chunks.push(chunk)
+      expect(chunks).toEqual([data])
+    }, log)
+    expect(records.map((r) => [r.path, r.mountId])).toEqual([['/input', 'mount-a']])
+    expect(log.records).toEqual([])
   })
 
   // The stream is built under `s3-id` and drained under a foreign `db-id`

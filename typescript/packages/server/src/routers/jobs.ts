@@ -14,26 +14,12 @@
 
 import type { Job, JobState } from '@struktoai/mirage-core/execution/job/types'
 import { JobId, LineId } from '@struktoai/mirage-core/execution/types'
-import type { RouteApp } from '../routes.ts'
+import type { RouteApp, RouteRequest } from '../routes.ts'
 import { msToRfc3339 } from '@struktoai/mirage-core/utils/dates'
 import type { WorkspaceRegistry } from '../registry.ts'
 import type { Instant } from '../schemas.ts'
-import { HttpError, oneOf, WorkspaceMissing } from '../errors.ts'
-
-interface WsIdParams {
-  wsId: string
-}
-
-interface WsJobParams {
-  wsId: string
-  jobId: string
-}
-
-interface ListJobsQuery {
-  session_id?: string
-  state?: string
-  line_id?: string
-}
+import { HttpError, oneOf } from '../errors.ts'
+import { requireEntry } from './vfs.ts'
 
 interface JobResponse {
   id: string
@@ -79,50 +65,47 @@ function toResponse(record: Job): JobResponse {
   }
 }
 
-export function router(
-  app: RouteApp,
-  deps: {
-    registry: WorkspaceRegistry
-  },
-): void {
-  app.get<{ Params: WsIdParams; Querystring: ListJobsQuery }>(
-    '/v1/workspaces/:wsId/jobs',
-    async (req): Promise<JobList> => {
-      // The jobs the workspace's sessions list, as `jobs` does, a
-      // session's, those in a state or those a line started when named.
-      const { wsId } = req.params
-      const { session_id: sessionId, state, line_id: lineId } = req.query
-      if (state !== undefined && !(STATES as readonly string[]).includes(state)) {
-        throw new HttpError('invalid_value', `state must be ${oneOf(STATES)}`, { param: 'state' })
-      }
-      if (deps.registry.visible(wsId, req.account) === null) {
-        throw new WorkspaceMissing(wsId)
-      }
-      const ws = deps.registry.get(wsId).runner.ws
-      const records = await ws.jobs({
-        ...(sessionId !== undefined && sessionId !== '' ? { sessionId } : {}),
-        ...(state !== undefined ? { state: state as JobState } : {}),
-        ...(lineId !== undefined && lineId !== '' ? { lineId: new LineId(lineId) } : {}),
-      })
-      return { items: records.map(toResponse) }
-    },
-  )
-
-  app.get<{ Params: WsJobParams }>('/v1/workspaces/:wsId/jobs/:jobId', async (req) => {
-    // One job, named by the id its listing gives, with the pids of the
-    // processes it ran that the workspace still keeps: its own and every
-    // one under it.
-    const { wsId, jobId } = req.params
-    if (deps.registry.visible(wsId, req.account) === null) {
-      throw new WorkspaceMissing(wsId)
-    }
-    const ws = deps.registry.get(wsId).runner.ws
-    const record = await ws.job(new JobId(ws.workspaceId, jobId))
-    if (record === null) throw new HttpError('not_found', 'job not found')
-    const detail: JobDetailResponse = {
-      ...toResponse(record),
-      processes: (await ws.processes({ jobId: record.id })).map((process) => process.id.pid),
-    }
-    return detail
+/** The jobs the workspace's sessions list, as `jobs` does, a
+ * session's, those in a state or those a line started when named. */
+async function listJobs(
+  registry: WorkspaceRegistry,
+  req: RouteRequest<{
+    Params: { wsId: string }
+    Querystring: { session_id?: string; state?: string; line_id?: string }
+  }>,
+): Promise<JobList> {
+  const { wsId } = req.params
+  const { session_id: sessionId, state, line_id: lineId } = req.query
+  if (state !== undefined && !(STATES as readonly string[]).includes(state)) {
+    throw new HttpError('invalid_value', `state must be ${oneOf(STATES)}`, { param: 'state' })
+  }
+  const ws = requireEntry(registry, wsId, req.account).runner.ws
+  const records = await ws.jobs({
+    ...(sessionId !== undefined && sessionId !== '' ? { sessionId } : {}),
+    ...(state !== undefined ? { state: state as JobState } : {}),
+    ...(lineId !== undefined && lineId !== '' ? { lineId: new LineId(lineId) } : {}),
   })
+  return { items: records.map(toResponse) }
+}
+
+/** One job, named by the id its listing gives, with the pids of the
+ * processes it ran that the workspace still keeps: its own and every
+ * one under it. */
+async function getJob(
+  registry: WorkspaceRegistry,
+  req: RouteRequest<{ Params: { wsId: string; jobId: string } }>,
+): Promise<JobDetailResponse> {
+  const { wsId, jobId } = req.params
+  const ws = requireEntry(registry, wsId, req.account).runner.ws
+  const record = await ws.job(new JobId(ws.workspaceId, jobId))
+  if (record === null) throw new HttpError('not_found', 'job not found')
+  return {
+    ...toResponse(record),
+    processes: (await ws.processes({ jobId: record.id })).map((process) => process.id.pid),
+  }
+}
+
+export function router(app: RouteApp, deps: { registry: WorkspaceRegistry }): void {
+  app.get('/v1/workspaces/:wsId/jobs', listJobs.bind(undefined, deps.registry))
+  app.get('/v1/workspaces/:wsId/jobs/:jobId', getJob.bind(undefined, deps.registry))
 }

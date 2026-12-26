@@ -12,14 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import copy
 import json
 
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.notion.client import NotionClient
+from mirage.core.notion.constants import API_VERSION
 from mirage.core.notion.normalize import plain_text_of
+from mirage.core.notion.transport import HttpNotionTransport
 from mirage.core.render.json import json_text
 from mirage.io.types import ByteSource, materialize
 from mirage.shell.bytes import encode_text
@@ -245,27 +246,21 @@ def parse_json_text(text: str, flag: str) -> dict[str, JsonValue]:
     return parsed
 
 
-def notion_transport(client: NotionClient, ctx: Context) -> NotionClient:
-    """The install's client with this line's Notion-Version applied.
+def notion_transport(
+    client: NotionClient, ctx: Context
+) -> HttpNotionTransport:
+    """Reuse the install's pool with this invocation's Notion-Version.
 
-    ``--notion-version`` is upstream's per-invocation override of the
-    header, and the executor has already filled it from
-    ``NOTION_API_VERSION`` when the line omitted it, so a verb reads one
-    flag and never the environment. Every verb goes through here rather
-    than passing ``client`` straight down, or the override would work
-    on whichever verbs remembered it. The copy shares ``client.pool``:
-    only the header changes per line.
+    The executor resolves the flag from NOTION_API_VERSION when omitted.
+    A version override gets its own answers because the same URL may
+    return different fields under another version.
 
     Args:
-        client (NotionClient): the install's client.
+        client (NotionClient): the installed client.
         ctx (Context): the leaf's context, carrying its flags.
-
-    Returns:
-        NotionClient: the client to hand the client.
     """
     version = FlagView(ctx.flags, ctx.spec).as_str("notion_version")
-    if not version:
-        return client
-    line = copy.copy(client)
-    line.config = client.config.model_copy(update={"api_version": version})
-    return line
+    if not version or version == (client.config.api_version or API_VERSION):
+        return client.transport
+    config = client.config.model_copy(update={"api_version": version})
+    return HttpNotionTransport(config, client.pool)

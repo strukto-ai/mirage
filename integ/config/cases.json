@@ -735,6 +735,27 @@
       }
     },
     {
+      "id": "graphql_refuses_a_malformed_endpoint_before_discovery",
+      "vfs": "workspace",
+      "config": {
+        "mounts": {},
+        "tools": {
+          "reports": {
+            "source": {
+              "graphql": "query Orders { total }"
+            },
+            "config": {
+              "base_url": "https://example.org:/graphql",
+              "schema_sdl": "type Query { total: Int! }"
+            }
+          }
+        }
+      },
+      "expect": {
+        "refused": "CLI 'reports': base"
+      }
+    },
+    {
       "id": "graphql_connection_endpoint_override",
       "vfs": "workspace",
       "config": {

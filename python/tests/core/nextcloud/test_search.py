@@ -7,6 +7,7 @@ from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.search import search_files
 from mirage.core.nextcloud.search.constants import SEARCH_PAGE_SIZE
 from mirage.core.nextcloud.search.query import request_body
+from mirage.core.nextcloud.search.response import parse_page
 from mirage.core.nextcloud.search.target import relative_path, search_target
 from mirage.types import PathSpec
 from mirage.vfs.nextcloud import NextcloudConfig
@@ -93,6 +94,20 @@ def test_relative_path_preserves_literal_percent_in_subroot():
         )
         == "/report.pdf"
     )
+
+
+def test_search_reads_only_successful_property_groups():
+    target = search_target("https://cloud.example/remote.php/dav/files/user/")
+    assert target is not None
+    page = b"""<multistatus xmlns="DAV:"><response>
+        <href>/files/user/report.txt</href>
+        <propstat><prop><getcontentlength>7</getcontentlength></prop>
+        <status>HTTP/1.1 404 Not Found</status></propstat>
+        <propstat><prop><getcontentlength>42</getcontentlength></prop>
+        <status>HTTP/1.1 200 OK</status></propstat>
+    </response></multistatus>"""
+    [entry] = parse_page(page, target)
+    assert entry.size == 42
 
 
 def test_scope_preserves_spaces_unicode_and_xml_escapes_ampersand():

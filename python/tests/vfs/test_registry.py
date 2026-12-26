@@ -154,7 +154,9 @@ class NamelessVFS(VFS):
 @pytest.fixture
 def clean_registry(monkeypatch):
     monkeypatch.setattr(registry, "_CUSTOM", {})
-    monkeypatch.setattr(registry, "_entry_points_loaded", False)
+    registry._load_entry_point_vfs.cache_clear()
+    yield
+    registry._load_entry_point_vfs.cache_clear()
 
 
 def test_register_vfs_class_and_config(clean_registry):

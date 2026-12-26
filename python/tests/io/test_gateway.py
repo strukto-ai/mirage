@@ -384,7 +384,7 @@ async def test_a_bound_socket_is_refused_while_a_policy_listens(port):
 async def test_each_address_a_connection_falls_back_to_is_judged(
     port, monkeypatch
 ):
-    resolve = network._resolve
+    resolve = network.Lookup._resolve
 
     def two(host, *args, **kwargs):
         name = host.decode() if isinstance(host, bytes) else host
@@ -394,7 +394,7 @@ async def test_each_address_a_connection_falls_back_to_is_judged(
         far = [(*info[:4], ("10.255.255.1", *info[4][1:])) for info in first]
         return far + first
 
-    monkeypatch.setattr(network, "_resolve", two)
+    monkeypatch.setattr(network.Lookup, "_resolve", two)
     watch = _Watch(refused=("10.255.255.1",))
     line = "curl -sS http://two.test:{port}/"
     assert await _held(port, line, watch) == 0

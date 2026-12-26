@@ -45,7 +45,7 @@ import { OPERAND_CONCURRENCY } from '../../constants.ts'
 import { boundedMapStream } from '../../../../concurrency/limiter.ts'
 import { IncompatibleSearchGrammar } from '../../../errors.ts'
 import { specOf, type SearchName } from '../../../spec/builtins.ts'
-import { FlagView, flagOccurrences, specFlagNames } from '../../../spec/flag_view.ts'
+import { FlagView, flagBag, specFlagNames } from '../../../spec/flag_view.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
@@ -603,8 +603,7 @@ export async function runSearch(
           if (!quietly) say(encodeText(message))
           continue
         }
-        const local = grep === null ? labelFlags(flags) : { ...flags }
-        if (grep !== null) flagOccurrences(local).push(...flagOccurrences(flags))
+        const local = grep === null ? labelFlags(flags) : flagBag(flags)
         if (grep !== null && filenameMode(view) === null) {
           const target = scope.resolveHint ?? scope.path
           const owner = mountView(files)?.rootOf(target.virtual)

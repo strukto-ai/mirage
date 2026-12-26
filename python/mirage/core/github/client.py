@@ -15,10 +15,10 @@
 import asyncio
 from collections.abc import Iterable
 
-from mirage.auth.github_app import AppTokens
 from mirage.core.api.base import BackendClient, SessionClient
 from mirage.core.github.config import GhConfig
 from mirage.core.github.constants import API_BASE, RAW_BASE
+from mirage.core.github.transport import HttpGitHubTransport
 from mirage.core.github.tree_entry import TreeEntry
 
 
@@ -37,23 +37,20 @@ class GitHubClient(SessionClient):
 
     def __init__(self, config: GhConfig) -> None:
         super().__init__(config.timeout)
-        self.config = config
-        # An App's installation token, minted on the first call and
-        # replaced before it expires; None for a fixed token.
-        self.app_tokens: AppTokens | None = (
-            None if config.app is None else AppTokens(config.app)
-        )
+        self.config = config.model_copy(deep=True)
+        base_url = (config.base_url or API_BASE).rstrip("/")
+        self.transport = HttpGitHubTransport(config, base_url, self.pool)
 
     @property
     def api_base(self) -> str:
         """The REST base its calls go to: github.com's when none is set."""
-        return (self.config.base_url or API_BASE).rstrip("/")
+        return self.transport.base_url
 
     @property
     def anonymous(self) -> bool:
         """Whether it holds neither a token nor an App, so its calls carry
         no Authorization."""
-        return self.config.token is None and self.config.app is None
+        return self.transport.anonymous
 
     @property
     def raw_base(self) -> str | None:
@@ -92,11 +89,11 @@ class GitHubClient(SessionClient):
             if (
                 account is not None
                 and account is not self
-                and account.config.token == self.config.token
-                and account.config.app == self.config.app
+                and self.transport.same_credentials(account.transport)
             ):
-                self.share(account)
-                self.app_tokens = account.app_tokens
+                if self.pool is not account.pool:
+                    self.pool = account.pool.share()
+                self.transport = account.transport
                 return
 
     def reaches(self, peer: BackendClient) -> bool:

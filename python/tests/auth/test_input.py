@@ -16,7 +16,16 @@ import json
 
 import pytest
 
-from mirage import MCPVFS, VFS, Auth, GitHubVFS, Workspace, build_vfs
+from mirage import (
+    MCPVFS,
+    VFS,
+    Auth,
+    DiscordVFS,
+    GitHubVFS,
+    SlackVFS,
+    Workspace,
+    build_vfs,
+)
 from mirage.auth.input import tool_input, vfs_input
 from mirage.config import WorkspaceConfig, resolve_secrets
 from mirage.core.github.config import GitHubConfig
@@ -75,6 +84,20 @@ def test_github_constructor_refuses_ambiguous_or_unresolved_auth():
                 "private_key": ref,
             },
         )
+
+
+@pytest.mark.parametrize("backend", [SlackVFS, DiscordVFS])
+def test_chat_mounts_require_one_resolved_token(backend):
+    mount = backend(auth=AUTH)
+    assert mount.config.token.get_secret_value() == TOKEN
+    assert TOKEN not in json.dumps(mount.get_state())
+    with pytest.raises(ValueError, match="cannot be combined"):
+        backend(mount.config, auth=AUTH)
+    with pytest.raises(ValueError, match="auth type"):
+        backend(auth={"type": "api_key", "api_key": TOKEN})
+    ref = {"from": "env", "key": "TOKEN"}
+    with pytest.raises(ValueError, match="invalid connection token"):
+        backend(auth={"type": "token", "token": ref})
 
 
 def test_vfs_accepts_auth_and_preserves_raw_inputs():
@@ -300,6 +323,13 @@ async def test_live_graphql_with_oauth_uses_public_query(monkeypatch):
             "auth": {"type": "header", "name": "Host", "token": TOKEN},
         },
         {
+            "source": {"graphql": "query List { items }"},
+            "config": {
+                "base_url": URL,
+                "auth": {"type": "header", "name": "Host", "token": TOKEN},
+            },
+        },
+        {
             "source": {"openapi": URL},
             "auth": {
                 "type": "oauth2",
@@ -333,6 +363,52 @@ async def test_incompatible_bindings_fail_before_installation(block):
             await ws.add_tools({"first": GH, "second": block})
         assert TOKEN not in str(exc.value)
         assert not ws.clis()
+
+
+@pytest.mark.asyncio
+async def test_secret_references_cannot_become_public_http_settings():
+    ref = {"from": "env", "key": "AUTH_TEST_UNREAD"}
+    settings = [
+        {"auth": {"type": "basic", "username": ref, "token": TOKEN}},
+        {"auth": {"type": "header", "name": ref, "token": TOKEN}},
+        {"auth": {"type": ref, "token": TOKEN}},
+        {"oauth": {"client_id": ref, "refresh_token": TOKEN}},
+        {
+            "oauth": {
+                "client_id": "id",
+                "token_url": ref,
+                "client_secret": TOKEN,
+            }
+        },
+        {"oauth": {"client_id": "id", "scope": ref, "client_secret": TOKEN}},
+    ]
+    for fields in [*settings, {"url": ref}]:
+        mount = {"vfs": "mcp", "config": {"url": URL, **fields}}
+        cfg = WorkspaceConfig.model_validate({"mounts": {"/wiki": mount}})
+        with pytest.raises(ValueError, match="must be public"):
+            await resolve_secrets(cfg)
+
+    with Workspace({}) as ws:
+        for source in (
+            {"mcp": URL},
+            {"openapi": URL},
+            {"graphql": "query Q { items }"},
+        ):
+            for fields in settings:
+                with pytest.raises(ValueError, match="must be public"):
+                    await ws.add_tools(
+                        {"api": {"source": source, "config": fields}}
+                    )
+        assert not ws.clis()
+
+
+def test_oauth_requires_a_client_id_in_native_and_sdk_settings():
+    oauth = {"client_id": "  ", "refresh_token": TOKEN}
+    with pytest.raises(ValueError, match="client_id must not be blank") as err:
+        MCPConfig.model_validate({"url": URL, "oauth": oauth})
+    assert TOKEN not in str(err.value)
+    with pytest.raises(ValueError, match="invalid OAuth 2 credentials"):
+        vfs_input("mcp", {"url": URL, "auth": {"type": "oauth2", **oauth}})
 
 
 def test_mount_refuses_a_second_credential():

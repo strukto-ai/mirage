@@ -200,7 +200,7 @@ async def test_list_follows_each_connections_cursor(
             page([], incoming=True),
         ]
     )
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     result = await rendered(
         await relation.list_relations(client, [], ["ENG-1"], Context())
     )
@@ -210,7 +210,7 @@ async def test_list_follows_each_connections_cursor(
         "Incoming:\n  ENG-1 duplicate ENG-2: Second\n"
     )
     assert [
-        call.args[2].get("after") for call in request.await_args_list[1:]
+        call.args[1].get("after") for call in request.await_args_list[1:]
     ] == [None, "out", None, "in"]
 
 
@@ -225,7 +225,7 @@ async def test_delete_finds_its_relation_on_a_later_page(monkeypatch, client):
             {"issueRelationDelete": {"success": True}},
         ]
     )
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     result = await rendered(
         await relation.delete_relation(
             client,
@@ -235,8 +235,8 @@ async def test_delete_finds_its_relation_on_a_later_page(monkeypatch, client):
         )
     )
     assert result == "✓ Deleted relation ENG-2 blocked-by ENG-1\n"
-    assert request.await_args.args[2] == {"id": "r1"}
-    assert request.await_args_list[2].args[2]["issueId"] == "iss_a"
+    assert request.await_args.args[1] == {"id": "r1"}
+    assert request.await_args_list[2].args[1]["issueId"] == "iss_a"
 
 
 @pytest.mark.asyncio
@@ -287,7 +287,7 @@ async def test_delete_lookup_precedes_noninteractive_confirmation(
 )
 async def test_relation_request_exit_codes(monkeypatch, client, failure, code):
     request = AsyncMock(side_effect=[{"issue": A}, failure])
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     with pytest.raises(UsageError) as exc:
         await relation.add(client, [], ["ENG-1", "blocks", "ENG-2"], Context())
     assert exc.value.exit_code == code
@@ -313,8 +313,7 @@ async def test_relation_scope_failures_stop_before_dispatch(
     answers = [{"issue": {"team": {"id": "TEAM1"}}}, {"issue": A}]
     failure = LinearAPIError("scope lookup failed", status=status)
     request = AsyncMock(side_effect=[*answers[:prior], failure])
-    monkeypatch.setattr(transport, "graphql_request", request)
-    monkeypatch.setattr("mirage.core.linear.paginate.graphql_request", request)
+    monkeypatch.setattr(scoped.transport, "graphql", request)
     with pytest.raises(UsageError, match="scope lookup failed") as exc:
         await handler(scoped, [], texts, Context())
     assert exc.value.exit_code == code
@@ -326,12 +325,12 @@ async def test_relation_scope_failures_stop_before_dispatch(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cursor", [None, "", "same"])
 async def test_relation_pagination_refuses_nonadvancing_cursors(
-    monkeypatch, cursor
+    monkeypatch, client, cursor
 ):
     request = AsyncMock(return_value=page([], True, cursor))
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     with pytest.raises(LinearAPIError, match="pagination"):
-        await transport.list_issue_relations(None, "iss_a")
+        await transport.list_issue_relations(client, "iss_a")
     assert request.await_count == (2 if cursor == "same" else 1)
 
 
@@ -341,7 +340,7 @@ async def test_relation_pagination_refuses_nonadvancing_cursors(
 )
 @pytest.mark.parametrize("operation", ["create", "delete"])
 async def test_failed_mutations_are_not_retried(
-    monkeypatch, payload, operation
+    monkeypatch, client, payload, operation
 ):
     request = AsyncMock(
         return_value={
@@ -350,12 +349,12 @@ async def test_failed_mutations_are_not_retried(
             else "issueRelationDelete": payload
         }
     )
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     with pytest.raises(LinearAPIError):
         if operation == "create":
-            await transport.issue_relation_create(None, {})
+            await transport.issue_relation_create(client, {})
         else:
-            await transport.issue_relation_delete(None, "r1")
+            await transport.issue_relation_delete(client, "r1")
     assert request.await_count == 1
 
 
@@ -382,7 +381,7 @@ async def test_null_issue_is_a_shape_error(
     monkeypatch, client, responses, shape
 ):
     request = AsyncMock(side_effect=[*responses, {"issue": None}])
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     with pytest.raises(UsageError, match=f"expected struct {shape}") as exc:
         await relation.list_relations(client, [], ["ENG-1"], Context())
     assert exc.value.exit_code == 1
@@ -394,7 +393,7 @@ async def test_null_delete_page_never_mutates(monkeypatch, client):
     request = AsyncMock(
         side_effect=[{"issue": B}, {"issue": A}, {"issue": None}]
     )
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     with pytest.raises(UsageError, match="expected struct FindIssue") as exc:
         await relation.delete_relation(
             client,
@@ -410,7 +409,7 @@ async def test_null_delete_page_never_mutates(monkeypatch, client):
 async def test_unrelated_missing_file_propagates(monkeypatch, client):
     failure = FileNotFoundError("unrelated")
     monkeypatch.setattr(
-        transport, "graphql_request", AsyncMock(side_effect=failure)
+        client.transport, "graphql", AsyncMock(side_effect=failure)
     )
     with pytest.raises(FileNotFoundError) as exc:
         await relation.list_relations(client, [], ["ENG-1"], Context())
@@ -423,7 +422,7 @@ async def test_unrelated_missing_file_propagates(monkeypatch, client):
 @pytest.mark.parametrize("issue", [{"id": ""}, {"id": "x"}])
 async def test_bad_issue_resolution_never_mutates(monkeypatch, issue, client):
     request = AsyncMock(return_value={"issue": issue})
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     with pytest.raises((FileNotFoundError, LinearAPIError)):
         await relation.add(client, [], ["ENG-1", "blocks", "ENG-2"], Context())
     assert request.await_count == 1
@@ -440,17 +439,17 @@ def test_relation_handlers_preserve_policy_write_classification():
     "created", [None, {**ROW, "type": "related"}, {**ROW, "issue": B}]
 )
 async def test_unconfirmed_created_relation_reports_unknown_outcome_once(
-    monkeypatch, created
+    monkeypatch, client, created
 ):
     request = AsyncMock(
         return_value={
             "issueRelationCreate": {"success": True, "issueRelation": created}
         }
     )
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     with pytest.raises(LinearAPIError, match="outcome is unknown"):
         await transport.issue_relation_create(
-            None,
+            client,
             {"issueId": A["id"], "relatedIssueId": B["id"], "type": "blocks"},
         )
     assert request.await_count == 1
@@ -489,15 +488,15 @@ async def test_actual_shell_policy_refuses_relation_write_before_requests(
     ],
 )
 async def test_uncertain_request_failure_preserves_cause_without_retry(
-    monkeypatch, operation, failure
+    monkeypatch, client, operation, failure
 ):
     request = AsyncMock(side_effect=failure)
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     with pytest.raises(LinearAPIError, match="outcome is unknown") as caught:
         if operation == "create":
-            await transport.issue_relation_create(None, {})
+            await transport.issue_relation_create(client, {})
         else:
-            await transport.issue_relation_delete(None, "r1")
+            await transport.issue_relation_delete(client, "r1")
     assert caught.value.__cause__ is failure
     assert request.await_count == 1
 
@@ -514,15 +513,15 @@ async def test_uncertain_request_failure_preserves_cause_without_retry(
     ],
 )
 async def test_confirmed_service_refusal_is_preserved(
-    monkeypatch, operation, failure
+    monkeypatch, client, operation, failure
 ):
     request = AsyncMock(side_effect=failure)
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     with pytest.raises(LinearAPIError) as caught:
         if operation == "create":
-            await transport.issue_relation_create(None, {})
+            await transport.issue_relation_create(client, {})
         else:
-            await transport.issue_relation_delete(None, "r1")
+            await transport.issue_relation_delete(client, "r1")
     assert caught.value is failure
     assert request.await_count == 1
 
@@ -533,15 +532,15 @@ async def test_confirmed_service_refusal_is_preserved(
     "failure", [asyncio.CancelledError(), CommandTimeoutError("linear", 1)]
 )
 async def test_caller_cancellation_and_budget_timeout_propagate(
-    monkeypatch, operation, failure
+    monkeypatch, client, operation, failure
 ):
     request = AsyncMock(side_effect=failure)
-    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr(client.transport, "graphql", request)
     with pytest.raises(type(failure)) as caught:
         if operation == "create":
-            await transport.issue_relation_create(None, {})
+            await transport.issue_relation_create(client, {})
         else:
-            await transport.issue_relation_delete(None, "r1")
+            await transport.issue_relation_delete(client, "r1")
     assert caught.value is failure
     assert request.await_count == 1
 

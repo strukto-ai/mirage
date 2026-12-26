@@ -75,14 +75,17 @@ describe('resolveSSHConfig', () => {
     expect(cfg.hostKeyFile).toBe(join(homedir(), 'k'))
   })
 
-  it.each(['ssh', '22.5', '0', '65536', '-1'])('refuses port %s by name', (raw) => {
-    expect(() => resolveSSHConfig({ env: { MIRAGE_SSH_PORT: raw }, table: {}, home })).toThrow(
-      SSHConfigError,
-    )
-    expect(() => resolveSSHConfig({ env: { MIRAGE_SSH_PORT: raw }, table: {}, home })).toThrow(
-      /ssh_port/,
-    )
-  })
+  it.each(['ssh', '22.5', '0', '65536', '-1', '2_222', '２２'])(
+    'refuses port %s by name',
+    (raw) => {
+      expect(() => resolveSSHConfig({ env: { MIRAGE_SSH_PORT: raw }, table: {}, home })).toThrow(
+        SSHConfigError,
+      )
+      expect(() => resolveSSHConfig({ env: { MIRAGE_SSH_PORT: raw }, table: {}, home })).toThrow(
+        /ssh_port/,
+      )
+    },
+  )
 
   it('reads no config file when env is explicit', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mirage-ssh-home-'))

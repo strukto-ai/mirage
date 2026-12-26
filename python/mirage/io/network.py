@@ -49,9 +49,6 @@ _ENDPOINT = re.compile(r"(?:\[([^\]]+)\]|([^:\s/\[\]]+)):(\d+)")
 # The audit events a connection raises, its address their second argument.
 _CONNECTING = frozenset({"socket.connect", "socket.sendto"})
 
-# How many addresses a rule's lookups let are kept for its connects.
-_RESOLVED_SIZE = 4096
-
 
 def _endpoint(text: str) -> tuple[str, int]:
     """A route's end, ``host:port`` (an IPv6 address bracketed), as the
@@ -90,6 +87,8 @@ class NetworkRule:
         ValueError: an entry is not an address, a range or a host name,
             or a route is not ``host:port`` or goes to a routed end.
     """
+
+    _RESOLVED_SIZE = 4096
 
     def __init__(
         self,
@@ -181,7 +180,7 @@ class NetworkRule:
         with self._lock:
             self._resolved.pop((address, port), None)
             self._resolved[(address, port)] = host
-            while len(self._resolved) > _RESOLVED_SIZE:
+            while len(self._resolved) > self._RESOLVED_SIZE:
                 self._resolved.popitem(last=False)
         return True
 
@@ -387,98 +386,197 @@ def network_bound() -> NetworkRule | None:
     return _rule.get()
 
 
-_resolve = socket.getaddrinfo
-_loop_resolve = asyncio.base_events.BaseEventLoop.getaddrinfo
 _watching = False
 _watch_lock = threading.Lock()
-# The lookups the running call made, newest last: each name, the port it
-# was looked up for (None when it named none) and the addresses it
-# answered, which a connect, naming only its address, reports its host
-# and its other addresses by. Kept per call, so no other workspace's
-# lookup lends a connection its name.
-_lookups: ContextVar[tuple[tuple[str, int | None, tuple[str, ...]], ...]] = (
-    ContextVar("mirage_lookups", default=())
-)
-# How many of a call's lookups are kept.
-_LOOKUPS_KEPT = 16
-# The running call's routed lookups not yet connected, newest last: the
-# rule that routed each, the addresses it answered, the port the program
-# asked for and the port its route names. The first connect to each of its
-# addresses on the port asked is sent on to the route's port, and that
-# address leaves the lookup, as a client falling back tries each once.
-_hops: ContextVar[
-    tuple[tuple[NetworkRule, tuple[str, ...], int, int], ...]
-] = ContextVar("mirage_hops", default=())
 _connect = socket.socket.connect
 _connect_ex = socket.socket.connect_ex
-# The listeners the gateway relays from, which a connect may always reach:
-# the gateway judges what is behind them.
 _relays: set[tuple[str, int]] = set()
 
-
-def named(address: str, port: int | None = None) -> str:
-    """The name the running call's lookup was asked for when it answered
-    ``address``, for this port or for none; empty when none did.
-
-    Args:
-        address (str): the address a connection reaches.
-        port (int | None): the port it reaches.
-    """
-    for host, wanted, addresses in reversed(_lookups.get()):
-        if address in addresses and wanted in (port, None):
-            return host
-    return ""
+Found: TypeAlias = list[
+    tuple[
+        socket.AddressFamily,
+        socket.SocketKind,
+        int,
+        str,
+        tuple[str, int] | tuple[str, int, int, int] | tuple[int, bytes],
+    ]
+]
 
 
-def answers(host: str, port: int | None = None) -> tuple[str, ...]:
-    """The addresses the running call's last lookup of ``host`` answered,
-    for this port or for none, in the order it gave them.
-
-    Args:
-        host (str): the name looked up.
-        port (int | None): the port it was looked up for.
-    """
-    for name, wanted, addresses in reversed(_lookups.get()):
-        if name == host and wanted in (port, None):
-            return addresses
-    return ()
+def _refusal() -> PermissionError:
+    return PermissionError(errno.EACCES, os.strerror(errno.EACCES))
 
 
-def routed(sock: socket.socket, address: Any) -> Any:
-    """Where ``sock`` connects instead of ``address``: on to the port a
-    route names when a routed lookup of the running call, under the bound
-    rule and not yet connected, answered the address for the port asked,
-    else where a route of the bound rule
-    sends the address and port, its end looked up for the socket's
-    family; ``address`` itself when none does.
+def _judged(
+    rule: NetworkRule, name: str, port: int | None, found: Found
+) -> Found:
+    allowed = [
+        info for info in found if rule.resolved(name, str(info[4][0]), port)
+    ]
+    if found and not allowed:
+        raise _refusal()
+    return allowed
+
+
+class Lookup:
+    """Resolve one destination under the rule captured before the lookup.
+
+    The thread and event loop hooks use the same routing and filtering.
+    A later connect can name just an address, so retain a bounded history
+    in the caller's context. A routed address can be used once per lookup.
 
     Args:
-        sock (socket.socket): the connecting socket.
-        address (Any): where the program connects it.
+        host (bytes | str | None): the requested host.
+        port (bytes | str | int | None): the port or service name.
     """
-    rule = _rule.get()
-    if (
-        rule is None
-        or not isinstance(address, tuple)
-        or len(address) < 2
-        or not isinstance(address[0], str)
-        or not isinstance(address[1], int)
-    ):
-        return address
-    host, port = address[0], address[1]
-    hops = _hops.get()
-    for at in range(len(hops) - 1, -1, -1):
-        owner, answered, asked, to = hops[at]
-        if owner is rule and host in answered and asked == port:
-            left = tuple(other for other in answered if other != host)
-            rest = ((owner, left, asked, to),) if left else ()
-            _hops.set(hops[:at] + rest + hops[at + 1 :])
+
+    __slots__ = ("asked", "host", "port", "rule", "wanted")
+
+    _resolve = staticmethod(socket.getaddrinfo)
+    _loop_resolve = staticmethod(asyncio.base_events.BaseEventLoop.getaddrinfo)
+    _KEPT = 16
+    _lookups: ContextVar[
+        tuple[tuple[str, int | None, tuple[str, ...]], ...]
+    ] = ContextVar("mirage_lookups", default=())
+    _hops: ContextVar[
+        tuple[tuple[NetworkRule, tuple[str, ...], int, int], ...]
+    ] = ContextVar("mirage_hops", default=())
+
+    def __init__(
+        self, host: bytes | str | None, port: bytes | str | int | None
+    ) -> None:
+        self.rule = _rule.get()
+        self.host = host
+        self.port = port
+        text = port.decode() if isinstance(port, bytes) else port
+        self.wanted: int | None = (
+            int(text)
+            if isinstance(text, int) or (text is not None and text.isdigit())
+            else None
+        )
+        self.asked: int | None = None
+        if self.rule is not None and host and self.wanted is not None:
+            target = self.rule.route(self.name, self.wanted)
+            if target is not None:
+                self.asked = self.wanted
+                self.host, self.port = target
+                self.wanted = target[1]
+
+    @property
+    def name(self) -> str:
+        return (
+            self.host.decode()
+            if isinstance(self.host, bytes)
+            else self.host or ""
+        )
+
+    def finish(self, found: Found) -> Found:
+        name = self.name
+        if not name:
+            return found
+        if self.rule is not None:
+            found = _judged(self.rule, name, self.wanted, found)
+        addresses = tuple(dict.fromkeys(str(info[4][0]) for info in found))
+        kept = self._lookups.get()[1 - self._KEPT :]
+        self._lookups.set((*kept, (name, self.wanted, addresses)))
+        if (
+            addresses
+            and self.rule is not None
+            and self.asked is not None
+            and self.wanted is not None
+        ):
+            hops = self._hops.get()[1 - self._KEPT :]
+            self._hops.set(
+                (*hops, (self.rule, addresses, self.asked, self.wanted))
+            )
+        return found
+
+    @staticmethod
+    def getaddrinfo(
+        host: bytes | str | None,
+        port: bytes | str | int | None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Found:
+        request = Lookup(host, port)
+        return request.finish(
+            Lookup._resolve(request.host, request.port, *args, **kwargs)
+        )
+
+    @staticmethod
+    async def loop_getaddrinfo(
+        loop: asyncio.BaseEventLoop,
+        host: bytes | str | None,
+        port: bytes | str | int | None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Found:
+        request = Lookup(host, port)
+        found = await Lookup._loop_resolve(
+            loop, request.host, request.port, *args, **kwargs
+        )
+        return request.finish(found)
+
+    @classmethod
+    def named(cls, address: str, port: int) -> str:
+        for host, wanted, addresses in reversed(cls._lookups.get()):
+            if address in addresses and wanted in (port, None):
+                return host
+        return ""
+
+    @classmethod
+    def answers(cls, host: str, port: int) -> tuple[str, ...]:
+        for name, wanted, addresses in reversed(cls._lookups.get()):
+            if name == host and wanted in (port, None):
+                return addresses
+        return ()
+
+    @classmethod
+    def _take_route(
+        cls, rule: NetworkRule, host: str, port: int
+    ) -> int | None:
+        hops = cls._hops.get()
+        for at in range(len(hops) - 1, -1, -1):
+            owner, answered, asked, to = hops[at]
+            if owner is rule and host in answered and asked == port:
+                left = tuple(other for other in answered if other != host)
+                rest = ((owner, left, asked, to),) if left else ()
+                cls._hops.set(hops[:at] + rest + hops[at + 1 :])
+                return to
+        return None
+
+    @classmethod
+    def routed(cls, sock: socket.socket, address: Any) -> Any:
+        """Where ``sock`` connects instead of ``address``: on to the port a
+        route names when a routed lookup of the running call, under the bound
+        rule and not yet connected, answered the address for the port asked,
+        else where a route of the bound rule
+        sends the address and port, its end looked up for the socket's
+        family; ``address`` itself when none does.
+
+        Args:
+            sock (socket.socket): the connecting socket.
+            address (Any): where the program connects it.
+        """
+        rule = _rule.get()
+        if (
+            rule is None
+            or not isinstance(address, tuple)
+            or len(address) < 2
+            or not isinstance(address[0], str)
+            or not isinstance(address[1], int)
+        ):
+            return address
+        host, port = address[0], address[1]
+        if (to := cls._take_route(rule, host, port)) is not None:
             return (host, to, *address[2:])
-    target = rule.route(host, port)
-    if target is None:
-        return address
-    found = socket.getaddrinfo(target[0], target[1], sock.family, sock.type)
-    return found[0][4] if found else address
+        target = rule.route(host, port)
+        if target is None:
+            return address
+        found = socket.getaddrinfo(
+            target[0], target[1], sock.family, sock.type
+        )
+        return found[0][4] if found else address
 
 
 def relay_at(host: str, port: int) -> None:
@@ -490,123 +588,6 @@ def relay_at(host: str, port: int) -> None:
         port (int): its port.
     """
     _relays.add((host, port))
-
-
-def _remember(
-    host: bytes | str | None, port: int | None, found: list[Any]
-) -> None:
-    if not host:
-        return
-    name = host.decode() if isinstance(host, bytes) else host
-    addresses = tuple(dict.fromkeys(str(info[4][0]) for info in found))
-    kept = _lookups.get()[1 - _LOOKUPS_KEPT :]
-    _lookups.set((*kept, (name, port, addresses)))
-
-
-def _port_of(port: bytes | str | int | None) -> int | None:
-    text = port.decode() if isinstance(port, bytes) else port
-    if isinstance(text, int):
-        return text
-    return int(text) if text is not None and text.isdigit() else None
-
-
-def _judged(
-    rule: NetworkRule,
-    host: bytes | str | None,
-    port: bytes | str | int | None,
-    found: list[Any],
-) -> list[Any]:
-    """The answers of a lookup a rule lets, each judged by the name it
-    was asked for; refused when it lets none.
-
-    Args:
-        rule (NetworkRule): the rule bound to the lookup.
-        host (bytes | str | None): the name looked up.
-        port (bytes | str | int | None): the port it was looked up for.
-        found (list[Any]): what ``getaddrinfo`` answered.
-
-    Raises:
-        PermissionError: EACCES, the rule lets none of them.
-    """
-    if not host:
-        return found
-    name = host.decode() if isinstance(host, bytes) else host
-    # A service name or none at all leaves the port to the connect.
-    wanted = _port_of(port)
-    let = [
-        info for info in found if rule.resolved(name, str(info[4][0]), wanted)
-    ]
-    if found and not let:
-        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
-    return let
-
-
-def _routed(
-    rule: NetworkRule | None,
-    host: bytes | str | None,
-    port: bytes | str | int | None,
-) -> tuple[bytes | str | None, bytes | str | int | None, int | None]:
-    """The name and the port a lookup asks for: where the rule routes
-    ``host`` on ``port``, else the two as given; and the port asked when
-    routed, None when not.
-
-    Args:
-        rule (NetworkRule | None): the rule bound to the lookup.
-        host (bytes | str | None): the name looked up.
-        port (bytes | str | int | None): the port it was looked up for.
-    """
-    wanted = _port_of(port)
-    if rule is None or not host or wanted is None:
-        return host, port, None
-    name = host.decode() if isinstance(host, bytes) else host
-    target = rule.route(name, wanted)
-    if target is None:
-        return host, port, None
-    return target[0], target[1], wanted
-
-
-def _hop(
-    rule: NetworkRule | None,
-    asked: int | None,
-    to: bytes | str | int | None,
-    found: list[Any],
-) -> None:
-    if rule is None or asked is None or not isinstance(to, int) or not found:
-        return
-    answered = tuple(dict.fromkeys(str(info[4][0]) for info in found))
-    kept = _hops.get()[1 - _LOOKUPS_KEPT :]
-    _hops.set((*kept, (rule, answered, asked, to)))
-
-
-def _getaddrinfo(
-    host: bytes | str | None,
-    port: bytes | str | int | None,
-    *args: Any,
-    **kwargs: Any,
-) -> list[Any]:
-    rule = _rule.get()
-    host, port, asked = _routed(rule, host, port)
-    found = _resolve(host, port, *args, **kwargs)
-    let = found if rule is None else _judged(rule, host, port, found)
-    _remember(host, _port_of(port), let)
-    _hop(rule, asked, port, let)
-    return let
-
-
-async def _loop_getaddrinfo(
-    loop: asyncio.BaseEventLoop,
-    host: bytes | str | None,
-    port: bytes | str | int | None,
-    *args: Any,
-    **kwargs: Any,
-) -> list[Any]:
-    rule = _rule.get()
-    host, port, asked = _routed(rule, host, port)
-    found = await _loop_resolve(loop, host, port, *args, **kwargs)
-    let = found if rule is None else _judged(rule, host, port, found)
-    _remember(host, _port_of(port), let)
-    _hop(rule, asked, port, let)
-    return let
 
 
 def _connecting(event: str, args: tuple[Any, ...]) -> None:
@@ -624,15 +605,15 @@ def _connecting(event: str, args: tuple[Any, ...]) -> None:
     if port is not None and (target[0], port) in _relays:
         return
     if not rule.connects(target[0], port):
-        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        raise _refusal()
 
 
 def _connecting_to(sock: socket.socket, address: Any) -> None:
-    _connect(sock, routed(sock, address))
+    _connect(sock, Lookup.routed(sock, address))
 
 
 def _connecting_to_ex(sock: socket.socket, address: Any) -> int:
-    return _connect_ex(sock, routed(sock, address))
+    return _connect_ex(sock, Lookup.routed(sock, address))
 
 
 def watch_network() -> None:
@@ -648,9 +629,11 @@ def watch_network() -> None:
         if _watching:
             return
         _watching = True
-        socket.getaddrinfo = _getaddrinfo
+        socket.getaddrinfo = Lookup.getaddrinfo
         setattr(
-            asyncio.base_events.BaseEventLoop, "getaddrinfo", _loop_getaddrinfo
+            asyncio.base_events.BaseEventLoop,
+            "getaddrinfo",
+            Lookup.loop_getaddrinfo,
         )
         sys.addaudithook(_connecting)
         setattr(socket.socket, "connect", _connecting_to)

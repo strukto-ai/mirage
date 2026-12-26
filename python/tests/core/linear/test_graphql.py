@@ -21,7 +21,6 @@ from mirage.cache.index.scope import command_scope
 from mirage.core.linear.client import LinearClient
 from mirage.core.linear.config import LinearConfig
 from mirage.core.linear.errors import LinearAPIError
-from mirage.core.linear.graphql import graphql_request
 from mirage.types import DEFAULT_READ_SPEC
 
 
@@ -39,7 +38,7 @@ async def test_invalid_graphql_response_is_a_service_error(body):
             AsyncMock(return_value=body),
         ):
             with pytest.raises(LinearAPIError, match="no data object"):
-                await graphql_request(client, "query { viewer { id } }")
+                await client.transport.graphql("query { viewer { id } }")
 
 
 @pytest.mark.asyncio
@@ -55,13 +54,13 @@ async def test_a_command_keeps_no_failure_and_asks_again_after_a_mutation():
             m.post(url, payload={"data": {"project": "new"}})
             async with command_scope():
                 with pytest.raises(LinearAPIError, match="try again"):
-                    await graphql_request(client, "query { project }")
+                    await client.transport.graphql("query { project }")
                 for _ in range(2):
-                    assert await graphql_request(
-                        client, "query { project }"
+                    assert await client.transport.graphql(
+                        "query { project }"
                     ) == {"project": "old"}
-                await graphql_request(client, "mutation { move }")
-                assert await graphql_request(client, "query { project }") == {
+                await client.transport.graphql("mutation { move }")
+                assert await client.transport.graphql("query { project }") == {
                     "project": "new"
                 }
 
@@ -83,7 +82,7 @@ async def test_an_http_failure_says_linear_s_message_else_its_status(
         with aioresponses() as m:
             m.post(client.config.base_url, status=400, body=body)
             with pytest.raises(LinearAPIError) as refused:
-                await graphql_request(client, "query { viewer { id } }")
+                await client.transport.graphql("query { viewer { id } }")
     assert (str(refused.value), refused.value.status) == (message, 400)
 
 
@@ -105,9 +104,31 @@ async def test_decoded_error_details_mask_the_key(query, status):
         with aioresponses() as m:
             m.post(client.config.base_url, status=status, body=body)
             with pytest.raises(LinearAPIError) as refused:
-                await graphql_request(client, query)
+                await client.transport.graphql(query)
     assert str(refused.value) == "Rejected ***"
     assert refused.value.errors == [
         {"message": "Rejected ***", "extensions": {"detail": ["***", 42]}},
         {"message": "***"},
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [200, 400])
+async def test_linear_masks_an_echoed_key_in_the_message_and_details(status):
+    error = {
+        "message": "rejected lin-secret",
+        "extensions": {"context": ["lin-secret"]},
+    }
+    async with LinearClient(LinearConfig(api_key="lin-secret")) as client:
+        with aioresponses() as http:
+            http.post(
+                client.config.base_url,
+                status=status,
+                payload={"errors": [error]},
+            )
+            with pytest.raises(LinearAPIError) as refused:
+                await client.transport.graphql("query { viewer { id } }")
+    assert str(refused.value) == "rejected ***"
+    assert refused.value.errors == [
+        {"message": "rejected ***", "extensions": {"context": ["***"]}}
     ]

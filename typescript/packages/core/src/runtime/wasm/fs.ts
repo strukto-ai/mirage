@@ -18,6 +18,7 @@ import { FileTable } from '../handles/file_table.ts'
 import type { OpenMode } from '../handles/mode.ts'
 import { type PosixStat, posixStat } from '../stat.ts'
 import type { VFSStat } from '../types.ts'
+import { stampIso } from '../../utils/dates.ts'
 import { posixNormpath } from '../../utils/path.ts'
 import { CHAR_MODE } from '../../utils/stat_view.ts'
 import {
@@ -112,8 +113,8 @@ function stamp(
   value: bigint,
   now: number,
 ): string | null {
-  if ((fstFlags & nowBit) !== 0) return new Date(now).toISOString()
-  if ((fstFlags & setBit) !== 0) return new Date(Number(value / 1_000_000n)).toISOString()
+  if ((fstFlags & nowBit) !== 0) return stampIso(BigInt(Math.round(now * 1e6)))
+  if ((fstFlags & setBit) !== 0) return stampIso(value)
   return null
 }
 

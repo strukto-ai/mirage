@@ -33,7 +33,6 @@ from mirage.commands.spec.types import CommandSpec, FlagValue
 from mirage.core.api.base import ConfigClient
 from mirage.core.github.client import GitHubClient
 from mirage.core.github.repo import login
-from mirage.core.github.transport import github_token
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
@@ -152,7 +151,7 @@ async def token_header(client: GitHubClient) -> dict[str, str]:
     Args:
         client (GitHubClient): the install's account.
     """
-    secret = f"x-access-token:{await github_token(client) or ''}"
+    secret = f"x-access-token:{await client.transport.token() or ''}"
     return {
         "Authorization": f"Basic {base64.b64encode(secret.encode()).decode()}"
     }

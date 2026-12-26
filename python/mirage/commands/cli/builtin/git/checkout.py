@@ -109,6 +109,7 @@ from mirage.commands.cli.builtin.git.repo import (
     Repo,
     config_bool,
     open_repo,
+    read_blob_bytes,
     short_id,
 )
 from mirage.commands.cli.builtin.git.reset import restored
@@ -121,7 +122,6 @@ from mirage.commands.cli.builtin.git.revparse import (
 from mirage.commands.cli.builtin.git.session import index_locked, opened
 from mirage.commands.cli.builtin.git.tree import (
     Tree,
-    blob_bytes,
     commit_entries,
     valid_path,
 )
@@ -456,7 +456,7 @@ async def switch_to(
         # Read before anything standing in the entry's way is removed, so
         # a blob that cannot be read takes nothing of the working tree
         # with it.
-        blob = await asyncio.to_thread(blob_bytes, repo, sha)
+        blob = await asyncio.to_thread(read_blob_bytes, repo, sha)
         # Whatever the removals above did not take, a component above
         # the entry may still not be a directory: an ignored file or
         # link is in neither tree and in no collision list, so it

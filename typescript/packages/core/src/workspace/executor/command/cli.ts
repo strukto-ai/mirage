@@ -25,7 +25,7 @@ import {
 } from '../../../commands/cli/refusal.ts'
 import { missCondition, pathStat } from '../../mount/namespace/probe.ts'
 import { FileType, wordText, PathSpec, type Producer } from '../../../types.ts'
-import { flagOccurrences } from '../../../commands/spec/flag_view.ts'
+import { flagBag } from '../../../commands/spec/flag_view.ts'
 import type { SessionProcesses } from '../../../execution/process/session.ts'
 import { COBRA_EXIT, cobraRefusal, leafMessage } from '../../../commands/cli/cobra.ts'
 import { CLAP_EXIT, CLICK_EXIT, CLI_CONFIG_ENV } from '../../../commands/cli/constants.ts'
@@ -461,12 +461,11 @@ export async function walkLeaf(
   // Group flags merge into the one bag: ancestor/descendant collisions
   // are a build-time CLI error, so a group flag can never shadow a
   // leaf flag.
-  const flags: Record<string, FlagValue> = {}
+  const groupFlags: Record<string, FlagValue> = {}
   for (const [spelling, value] of Object.entries(result.groupFlags)) {
-    flags[flagKwargName(spelling)] = value
+    groupFlags[flagKwargName(spelling)] = value
   }
-  Object.assign(flags, flagKwargs)
-  flagOccurrences(flags).push(...flagOccurrences(flagKwargs))
+  const flags = flagBag(flagKwargs, groupFlags)
   // Only the injected flag is dropped; a leaf that declared --help
   // itself is handed the value it asked for.
   if (mirageHelp) delete flags.help

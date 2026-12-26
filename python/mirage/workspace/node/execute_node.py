@@ -192,6 +192,8 @@ from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
 
+Recurse = Callable[..., Awaitable[RedirectResult]]
+
 STREAMING_KINDS = frozenset(
     {
         NodeKind.PROGRAM,
@@ -212,7 +214,7 @@ STREAMING_KINDS = frozenset(
 
 async def _recurse_reassociated(
     deps: ExecuteNodeDeps,
-    recurse: Callable[..., Awaitable[RedirectResult]],
+    recurse: Recurse,
     redirects: list[Redirect],
     processes: ProcessTable | None,
     right: TSNodeLike,
@@ -232,7 +234,7 @@ async def _recurse_reassociated(
 
     Args:
         deps (ExecuteNodeDeps): what the redirected operand runs against.
-        recurse (Callable): the plain execute_node recursion.
+        recurse (Recurse): the plain execute_node recursion.
         redirects (list): parsed redirects hoisted off the list.
         processes (ProcessTable | None): where the stages run as
             managed processes.
@@ -277,7 +279,7 @@ async def _no_command(
 
 async def _recurse_lifted(
     deps: ExecuteNodeDeps,
-    recurse: Callable[..., Awaitable[RedirectResult]],
+    recurse: Recurse,
     stages: PipelineStages,
     processes: ProcessTable | None,
     right: TSNodeLike,
@@ -293,7 +295,7 @@ async def _recurse_lifted(
 
     Args:
         deps (ExecuteNodeDeps): what the pipeline runs against.
-        recurse (Callable): the plain execute_node recursion.
+        recurse (Recurse): the plain execute_node recursion.
         stages (PipelineStages): the pipeline, its lead already taken.
         processes (ProcessTable | None): where the stages run as
             managed processes.
@@ -321,7 +323,7 @@ async def _recurse_lifted(
 
 async def _recurse_stage(
     deps: ExecuteNodeDeps,
-    recurse: Callable[..., Awaitable[RedirectResult]],
+    recurse: Recurse,
     stages: PipelineStages,
     targets: list[Any],
     processes: ProcessTable | None,
@@ -341,7 +343,7 @@ async def _recurse_stage(
 
     Args:
         deps (ExecuteNodeDeps): what the stage runs against.
-        recurse (Callable): the plain execute_node recursion.
+        recurse (Recurse): the plain execute_node recursion.
         stages (PipelineStages): the pipeline being run.
         targets (list[Any]): the stages a ``|&`` follows.
         processes (ProcessTable | None): where the stages run as
@@ -385,7 +387,7 @@ async def _recurse_stage(
 
 async def _run_pipeline(
     deps: ExecuteNodeDeps,
-    recurse: Callable[..., Awaitable[RedirectResult]],
+    recurse: Recurse,
     stages: PipelineStages,
     context: EvaluationContext,
     stdin: ByteSource | None,
@@ -402,7 +404,7 @@ async def _run_pipeline(
     Args:
         deps (ExecuteNodeDeps): what the pipeline runs against; its
             sink is where the output goes as it arrives.
-        recurse (Callable): the plain execute_node recursion.
+        recurse (Recurse): the plain execute_node recursion.
         stages (PipelineStages): the pipeline's stages.
         context (EvaluationContext): the evaluation's session and frame.
         stdin (Any): input stream.
@@ -475,7 +477,7 @@ async def _run_pipeline(
 
 async def _recurse_pipe_stderr(
     deps: ExecuteNodeDeps,
-    recurse: Callable[..., Awaitable[RedirectResult]],
+    recurse: Recurse,
     targets: list[Any],
     node: TSNodeLike,
     context: EvaluationContext,
@@ -541,7 +543,7 @@ async def _negated(
 
 async def _run_redirected(
     deps: ExecuteNodeDeps,
-    recurse: Callable[..., Awaitable[RedirectResult]],
+    recurse: Recurse,
     command: TSNodeLike | None,
     redirects: list[Redirect],
     processes: ProcessTable | None,
@@ -561,7 +563,7 @@ async def _run_redirected(
         deps (ExecuteNodeDeps): what the statement runs against; its
             sink is where the redirect writes what it routes as it goes,
             None to return it.
-        recurse (Callable): the plain execute_node recursion.
+        recurse (Recurse): the plain execute_node recursion.
         command (Any): the redirected command node, None for a bare
             redirect.
         redirects (list[Redirect]): the statement's parsed redirects.
@@ -993,7 +995,7 @@ def _names_process_sub(word: TSNodeLike) -> bool:
 
 
 async def _run_timed(
-    stream: Callable[..., Awaitable[RedirectResult]],
+    stream: Recurse,
     node: TSNodeLike,
     context: EvaluationContext,
     stdin: ByteSource | None,
@@ -1006,7 +1008,7 @@ async def _run_timed(
     follows what it wrote before the next statement runs.
 
     Args:
-        stream (Callable[..., Awaitable[RedirectResult]]): runs the timed pipeline.
+        stream (Recurse): runs the timed pipeline.
         node (TSNodeLike): the timed node.
         context (EvaluationContext): the evaluation's session and frame.
         stdin (ByteSource | None): input stream.
@@ -1053,7 +1055,7 @@ async def _run_timed(
 
 
 async def _assign_then_open(
-    recurse: Callable[..., Awaitable[RedirectResult]],
+    recurse: Recurse,
     redirected: Callable[..., Awaitable[RedirectResult]],
     node: TSNodeLike,
     context: EvaluationContext,
@@ -1063,7 +1065,7 @@ async def _assign_then_open(
     """Run a command of assignments and redirects with no command name.
 
     Args:
-        recurse (Callable[..., Awaitable[RedirectResult]]): runs an assignment.
+        recurse (Recurse): runs an assignment.
         redirected (Callable): opens the redirects with no command.
         node (TSNodeLike): the command node.
         context (EvaluationContext): the evaluation's session and frame.
@@ -1439,7 +1441,7 @@ def _define_function(
 
 
 async def _assign_all(
-    recurse: Callable[..., Awaitable[RedirectResult]],
+    recurse: Recurse,
     node: TSNodeLike,
     context: EvaluationContext,
     stdin: ByteSource | None,
@@ -1448,7 +1450,7 @@ async def _assign_all(
     """Run an assignment statement's assignments in order.
 
     Args:
-        recurse (Callable[..., Awaitable[RedirectResult]]): runs an assignment.
+        recurse (Recurse): runs an assignment.
         node (TSNodeLike): the statement.
         context (EvaluationContext): the evaluation's session and frame.
         stdin (ByteSource | None): input stream.

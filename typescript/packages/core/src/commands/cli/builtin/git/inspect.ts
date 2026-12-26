@@ -72,6 +72,7 @@ import {
   escaped,
   fatal,
   MARKER,
+  multivar,
   loneHelp,
   optionOperand,
   offending,
@@ -171,6 +172,12 @@ const GET_URL = new CommandSpec({
   ],
 })
 
+/** Remote commands read the common config file of a linked worktree. */
+async function repoConfig(repo: Repo): Promise<readonly ConfigLine[]> {
+  const data = await readFile(repo.vfs, repo.location.commondir.join('config'))
+  return configLines(decodeText(data))
+}
+
 export async function remote(
   _client: ConfigClient,
   paths: PathSpec[],
@@ -186,9 +193,7 @@ export async function remote(
   const rows = (await git.listRemotes(repoArgs(repo))).sort((a, b) =>
     compareCodePoints(a.remote, b.remote),
   )
-  const cfg = await configLines(
-    decodeText(await readFile(repo.vfs, repo.location.commondir.join('config'))),
-  )
+  const cfg = await repoConfig(repo)
   const lines: string[] = []
   for (const row of rows) {
     if (!fl.asBool('verbose')) lines.push(row.remote)
@@ -228,12 +233,8 @@ export function urlRules(cfg: readonly ConfigLine[]): [[string, string][], [stri
 
 /** Fetch and push URLs, with Git's longest-prefix config rewrites. */
 export function remoteUrls(cfg: readonly ConfigLine[], name: string): [string[], string[]] {
-  let urls = cfg
-    .filter((line) => line.path === `remote.${name}.url`)
-    .map((line) => line.value ?? '')
-  let push = cfg
-    .filter((line) => line.path === `remote.${name}.pushurl`)
-    .map((line) => line.value ?? '')
+  let urls = multivar(cfg, `remote.${name}.url`)
+  let push = multivar(cfg, `remote.${name}.pushurl`)
   if (!urls.length && push.length) urls = [name]
   const [rules, pushRules] = urlRules(cfg)
   const fetch = urls.map((url) => rewriteUrl(url, rules))
@@ -276,9 +277,7 @@ export async function remoteGetUrl(texts: string[], ctx: Context): Promise<Comma
     throw new UsageError('', gitUsage('remote get-url', GET_URL))
   const fl = new FlagView(parseToKwargs(parsed), GET_URL)
   const repo = await opened(ctx, new FlagView(ctx.flags))
-  const cfg = await configLines(
-    decodeText(await readFile(repo.vfs, repo.location.commondir.join('config'))),
-  )
+  const cfg = await repoConfig(repo)
   const [urls, push] = remoteUrls(cfg, name)
   if (!urls.length)
     return [

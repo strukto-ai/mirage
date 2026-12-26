@@ -24,7 +24,7 @@ import { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { AmbiguousArgumentError, GitError, UsageError } from './errors.ts'
-import type { CommitFacts, LogFormat } from './format.ts'
+import type { CommitFacts, Decorations, LogFormat } from './format.ts'
 import { decorations, displayed, prettyFormat } from './history.ts'
 import { compared } from './diff.ts'
 import {
@@ -169,6 +169,64 @@ async function commits(
   return found
 }
 
+/** Render resolved objects with the comparisons visible to this session. */
+async function render(
+  repo: Repo,
+  objects: readonly [string, GitObject][],
+  parsed: ShowFlags,
+  sides: ReadonlyMap<string, readonly Side[]>,
+  decor: Decorations | null,
+): Promise<Uint8Array> {
+  const terminated = TERMINATED_KINDS.includes(parsed.pretty.kind)
+  const parts: Uint8Array[] = []
+  const shownCommits = new Set<string>()
+  const ids = new Abbreviator(repo)
+  let shownOne = false
+  for (const [name, obj] of objects) {
+    let target = obj
+    const tagged = target.type === 'tag'
+    while (target.type === 'tag') {
+      const [block, next] = await tagBlock(repo, target.oid, parsed)
+      parts.push(encodeText(`${shownOne ? '\n' : ''}${block}`))
+      shownOne = true
+      target = next
+    }
+    // A tag can point past every commit at a tree or a blob, which is
+    // shown only where the session sees it.
+    if (tagged && (await located(repo, target)) === null) continue
+    if (target.type === 'blob') {
+      parts.push((await git.readBlob({ ...repoArgs(repo), oid: target.oid })).blob)
+      continue
+    }
+    if (target.type === 'tree') {
+      const base = await placeNamed(repo, name, target.oid)
+      const body = (await shownItems(repo, target.oid, base))
+        .map((entry) => entry.path + (entry.type === 'tree' ? '/' : '') + '\n')
+        .join('')
+      parts.push(encodeText(`${shownOne ? '\n' : ''}tree ${name}\n\n${body}`))
+      shownOne = true
+      continue
+    }
+    if (shownCommits.has(target.oid)) continue
+    shownCommits.add(target.oid)
+    const facts = await commitFacts(repo, target.oid)
+    if (parsed.diff.diffFilter && !(await shows(repo, facts, parsed.diff))) continue
+    const entry = await commitEntry(
+      repo,
+      ids,
+      facts,
+      parsed,
+      parsed.diff,
+      sides.get(facts.oid) ?? [],
+      decor,
+      parsed.diff.summary && !parsed.diff.noPatch && parsed.pretty.kind !== 'oneline',
+    )
+    parts.push(encodeText(`${shownOne && !terminated ? parsed.diff.terminator : ''}${entry}`))
+    shownOne = true
+  }
+  return concat(parts)
+}
+
 /**
  * Show each object a line names, in order: a commit as its log entry and its
  * diff against its parent, an annotated tag as its own block ahead of what it
@@ -213,59 +271,10 @@ export async function show(
     diff: { ...base.diff, pathspecs },
   }
   const decor = await decorations(repo, parsed.decorate)
-  const terminated = TERMINATED_KINDS.includes(parsed.pretty.kind)
   const [rows, spans] = await commitDeltas(repo, await commits(repo, objects, parsed), parsed.diff)
-  const render = async (shown: Delta[]): Promise<ByteSource> => {
-    const sides = commitShown(shown, spans)
-    const parts: Uint8Array[] = []
-    const shownCommits = new Set<string>()
-    const ids = new Abbreviator(repo)
-    let shownOne = false
-    for (const [name, obj] of objects) {
-      let target = obj
-      const tagged = target.type === 'tag'
-      while (target.type === 'tag') {
-        const [block, next] = await tagBlock(repo, target.oid, parsed)
-        parts.push(encodeText(`${shownOne ? '\n' : ''}${block}`))
-        shownOne = true
-        target = next
-      }
-      // A tag can point past every commit at a tree or a blob, which is
-      // shown only where the session sees it.
-      if (tagged && (await located(repo, target)) === null) continue
-      if (target.type === 'blob') {
-        parts.push((await git.readBlob({ ...repoArgs(repo), oid: target.oid })).blob)
-        continue
-      }
-      if (target.type === 'tree') {
-        const base = await placeNamed(repo, name, target.oid)
-        const body = (await shownItems(repo, target.oid, base))
-          .map((entry) => entry.path + (entry.type === 'tree' ? '/' : '') + '\n')
-          .join('')
-        parts.push(encodeText(`${shownOne ? '\n' : ''}tree ${name}\n\n${body}`))
-        shownOne = true
-        continue
-      }
-      if (shownCommits.has(target.oid)) continue
-      shownCommits.add(target.oid)
-      const facts = await commitFacts(repo, target.oid)
-      if (parsed.diff.diffFilter && !(await shows(repo, facts, parsed.diff))) continue
-      const entry = await commitEntry(
-        repo,
-        ids,
-        facts,
-        parsed,
-        parsed.diff,
-        sides.get(facts.oid) ?? [],
-        decor,
-        parsed.diff.summary && !parsed.diff.noPatch && parsed.pretty.kind !== 'oneline',
-      )
-      parts.push(encodeText(`${shownOne && !terminated ? parsed.diff.terminator : ''}${entry}`))
-      shownOne = true
-    }
-    return concat(parts)
-  }
-  return [null, new IOResult({ rows: { items: rows, render } })]
+  const draw = (shown: Delta[]): Promise<ByteSource> =>
+    render(repo, objects, parsed, commitShown(shown, spans), decor)
+  return [null, new IOResult({ rows: { items: rows, render: draw } })]
 }
 
 async function twoTrees(

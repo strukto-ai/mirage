@@ -47,7 +47,7 @@ import {
 } from './errors.ts'
 import { GITLINK_MODE, HEAD } from './constants.ts'
 import { subject } from './format.ts'
-import { readIndex, refuseUnresolved, updateIndex, withFingerprint } from './index_file.ts'
+import { readIndex, refuseUnresolved, writeIndex, withFingerprint } from './index_file.ts'
 import {
   blockingAncestor,
   dropGitlink,
@@ -79,7 +79,7 @@ import { indexLocked, opened } from './session.ts'
 import { noteAmbiguity, refsNamed, resolveCommit } from './revparse.ts'
 import { restorePaths, sourceTree } from './restore.ts'
 import { restored } from './reset.ts'
-import { commitEntries, validPath, type TreeEntry } from './tree.ts'
+import { commitEntries, validPath, type Tree, type TreeEntry } from './tree.ts'
 import type { HeadRef, IndexEntry, ReadOnlyRefusal, StagedEntry, Track } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, splitMarked, startPoint as lineStart, requireVfs } from './util.ts'
@@ -152,7 +152,7 @@ function conflicts(
 function written(
   before: ReadonlyMap<string, TreeEntry>,
   after: ReadonlyMap<string, TreeEntry>,
-): Map<string, TreeEntry> {
+): Tree {
   const out = new Map<string, TreeEntry>()
   for (const [path, entry] of after) {
     const old = before.get(path)
@@ -426,7 +426,7 @@ export async function switchTo(
   // unstaged changes a later commit would silently omit.
   const removed = [...before.keys()].filter((path) => !after.has(path))
   for (const path of removed) staged.delete(path)
-  await updateIndex(repo, staged, removed)
+  await writeIndex(repo, staged, removed)
   return notes
 }
 
@@ -753,7 +753,7 @@ async function checkoutPaths(
   counted: boolean,
 ): Promise<CommandFnResult> {
   let tree = ''
-  let source: Map<string, TreeEntry> | null = null
+  let source: Tree | null = null
   if (treeish !== null) {
     try {
       ;[tree, source] = await sourceTree(repo, treeish)

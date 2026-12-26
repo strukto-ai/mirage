@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { validateResolvedAuth, vfsInput } from '../../auth/input.ts'
+import { resolvedVfsInput } from '../../auth/input.ts'
 import type { Auth } from '../../auth/types.ts'
 import { MCPClient } from '../../core/mcp/client.ts'
 import { MCPMountConfig } from '../../core/mcp/config.ts'
@@ -38,8 +38,7 @@ export class MCPVFS extends CoreMCPVFS {
     },
   ) {
     super()
-    const fields = vfsInput('mcp', input)
-    if (input.auth != null) validateResolvedAuth('mcp', fields)
+    const fields = resolvedVfsInput('mcp', input)
     const parsed = MCPMountConfig.safeParse(fields)
     if (!parsed.success) throw new VFSConfigError(`mcp: ${errorSummary(parsed.error)}`)
     this.config = parsed.data as MCPMountConfig

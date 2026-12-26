@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -28,6 +28,16 @@ afterEach(() => {
 })
 
 describe('mirage CLI program', () => {
+  it.each(['--version', '-V'])('prints only the installed version for %s', async (flag) => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      version: string
+    }
+    const result = await runCli([flag])
+    expect(result.code).toBe(0)
+    expect(result.stdout).toBe(pkg.version + '\n')
+    expect(result.stderr).toBe('')
+  })
+
   it('registers expected subcommands', () => {
     const program = buildProgram()
     const names = program.commands.map((c) => c.name())

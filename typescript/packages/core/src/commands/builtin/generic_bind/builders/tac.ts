@@ -64,6 +64,19 @@ export class Unread extends Error {
   }
 }
 
+/** A whole input the engine reads and emits one range at a time. */
+class Spooled implements RequestHost {
+  readonly spool = new ByteSpool()
+
+  constructor(readonly errors: ByteSpool) {}
+
+  async serve(request: Readonly<Record<string, unknown>>): Promise<Served> {
+    const [offset, size] = [Number(request.offset), Number(request.size)]
+    if (request.op === 'emit') return { reply: {}, output: this.spool.stream(offset, size) }
+    return { reply: {}, data: await this.spool.read(offset, size) }
+  }
+}
+
 /** A file read where the engine asks, from its end back, as GNU's tac reads
  * a regular file: each read is answered from a window of the file that ends
  * where the read does, read in one request, of the sizes `windowSizes` gives
@@ -142,15 +155,6 @@ async function* reversed(
   signal?: AbortSignal,
 ): AsyncIterable<Uint8Array> {
   const errors = new ByteSpool()
-  let spool = new ByteSpool()
-  const host: RequestHost = {
-    errors,
-    async serve(request) {
-      const [offset, size] = [Number(request.offset), Number(request.size)]
-      if (request.op === 'emit') return { reply: {}, output: spool.stream(offset, size) }
-      return { reply: {}, data: await spool.read(offset, size) }
-    },
-  }
   try {
     for (const given of inputs) {
       if (Array.isArray(given)) {
@@ -163,13 +167,13 @@ async function* reversed(
           await reportFsError(io, 'tac', path, err.error)
         }
       } else {
-        spool = new ByteSpool()
+        const spooled = new Spooled(errors)
         try {
-          await spool.fill(given)
-          engine.begin({ size: spool.size })
-          yield* serveRequests(engine, host, signal)
+          await spooled.spool.fill(given)
+          engine.begin({ size: spooled.spool.size })
+          yield* serveRequests(engine, spooled, signal)
         } finally {
-          await spool.close()
+          await spooled.spool.close()
         }
       }
       if (engine.status() !== 0) break

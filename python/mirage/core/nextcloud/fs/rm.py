@@ -4,7 +4,6 @@ from datetime import datetime
 from email.utils import format_datetime, parsedate_to_datetime
 from http import HTTPStatus
 from urllib.parse import unquote, urlsplit
-from xml.etree import ElementTree
 
 import httpx
 
@@ -12,7 +11,7 @@ from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.constants import ATTEMPTS, FENCE, MTIME_PROPFIND
 from mirage.core.nextcloud.dav import answered, dav_request, dav_url
 from mirage.core.nextcloud.fs.set_attrs import mtime_patch
-from mirage.core.nextcloud.search.xml import dav
+from mirage.core.nextcloud.search.xml import dav, parse_xml
 from mirage.errors.fs import eacces, ebusy, enoent, enotempty, fs_error
 from mirage.errors.types import FsCondition
 from mirage.types import PathSpec
@@ -61,9 +60,7 @@ async def survey(
     own = unquote(urlsplit(url).path).rstrip("/")
     child = False
     modified = None
-    for entry in ElementTree.fromstring(response.content).iter(
-        dav("response")
-    ):
+    for entry in parse_xml(response.content).iter(dav("response")):
         if unquote(entry.findtext(dav("href"), "")).rstrip("/") != own:
             child = True
         else:
@@ -124,8 +121,7 @@ async def settle(
     response = await retime(client, path, modified, now - FENCE)
     return (
         response.status_code == HTTPStatus.MULTI_STATUS
-        and answered(ElementTree.fromstring(response.content), "lastmodified")
-        is not None
+        and answered(parse_xml(response.content), "lastmodified") is not None
     )
 
 

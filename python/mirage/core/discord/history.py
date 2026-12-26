@@ -17,7 +17,6 @@ from typing import cast
 
 from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.paginate import after_id_pages
-from mirage.core.discord.transport import discord_request
 from mirage.core.discord.types import DiscordMessage
 from mirage.core.render.json import jsonl_bytes
 from mirage.core.time_range import TimeRange
@@ -149,8 +148,8 @@ async def fetch_recent_messages(
     Returns:
         list[dict]: messages sorted oldest-first.
     """
-    page = await discord_request(
-        client, "GET", f"/channels/{channel_id}/messages", {"limit": limit}
+    page = await client.transport.call(
+        "GET", f"/channels/{channel_id}/messages", {"limit": limit}
     )
     items: list[DiscordMessage] = (
         [cast(DiscordMessage, m) for m in page if isinstance(m, dict)]

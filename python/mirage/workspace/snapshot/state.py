@@ -100,6 +100,7 @@ from mirage.shell.variable import ShellVar
 from mirage.types import (
     DEFAULT_READ_SPEC,
     JsonObject,
+    JsonValue,
     Limit,
     MountMode,
     VFSName,
@@ -821,6 +822,29 @@ async def resolve_tool_overrides(
     return resolved
 
 
+def _saved_write_policy(
+    value: JsonValue, prefix: str | None = None
+) -> WritePolicy:
+    """Require an explicit policy before the mount coercer applies defaults.
+
+    Args:
+        value (JsonValue): the policy from the snapshot.
+        prefix (str | None): the saved mount, or None for the workspace.
+    """
+    if value is None or value == "":
+        missing = (
+            "the snapshot is missing its workspace write policy"
+            if prefix is None
+            else f"mount {prefix!r} is missing its write policy"
+        )
+        raise WritePolicyError(
+            f"Workspace.load: {missing}; regenerate the snapshot"
+        )
+    if not isinstance(value, str) and type(value) not in (int, float):
+        raise WritePolicyError("unknown write policy; expected a policy name")
+    return coerce_write_policy(str(value))
+
+
 def build_mount_args(
     state: dict[str, Any],
     mounts: dict[str, Any] | None = None,
@@ -847,12 +871,16 @@ def build_mount_args(
 
     overrides = {norm_dir(k): v for k, v in (mounts or {}).items()}
 
-    missing = [
-        m[MountKey.PREFIX]
-        for m in state[StateKey.MOUNTS]
-        if requires_vfs_override(m)
-        and norm_dir(m[MountKey.PREFIX]) not in overrides
-    ]
+    builds: dict[int, tuple[type, VFSEntry | None]] = {}
+    missing: list[str] = []
+    for position, m in enumerate(state[StateKey.MOUNTS]):
+        if overrides.get(norm_dir(m[MountKey.PREFIX])) is not None:
+            continue
+        build = _saved_vfs_build(m)
+        if build is None:
+            missing.append(m[MountKey.PREFIX])
+        else:
+            builds[position] = build
     if missing:
         raise ValueError(
             "Workspace.load: mounts= must include overrides for: "
@@ -879,7 +907,7 @@ def build_mount_args(
 
     mount_args: dict[str, Mount] = {}
     anchored = False
-    for m in state[StateKey.MOUNTS]:
+    for position, m in enumerate(state[StateKey.MOUNTS]):
         prefix = norm_dir(m[MountKey.PREFIX])
         override = overrides.get(prefix)
         # The saved scratch root is restored like any prefix, then marked.
@@ -890,7 +918,8 @@ def build_mount_args(
         if override is not None:
             prov, ref = _placed_vfs(override, m)
         else:
-            prov, ref = _construct_vfs(m), m[MountKey.VFS_REF]
+            prov = _construct_vfs(m, *builds[position])
+            ref = m[MountKey.VFS_REF]
         # Named, never `.get(default)` and never a bare subscript: a
         # default would silently change a mount that was saved
         # otherwise, and `KeyError: 'read'` names neither the mount nor
@@ -918,13 +947,7 @@ def build_mount_args(
                 else DEFAULT_READ_SPEC
             )
         # The saved policy survives an override, as `mode` does.
-        saved_write = m.get(MountKey.WRITE)
-        if saved_write is None or saved_write == "":
-            raise WritePolicyError(
-                f"Workspace.load: mount {m[MountKey.PREFIX]!r} is missing "
-                "its write policy; regenerate the snapshot"
-            )
-        write = coerce_write_policy(str(saved_write))
+        write = _saved_write_policy(m.get(MountKey.WRITE), m[MountKey.PREFIX])
         asked = (
             coerce_write_policy(override.write)
             if isinstance(override, Mount) and override.write is not None
@@ -1016,17 +1039,11 @@ def build_mount_args(
         )
 
     saved_cache = state[StateKey.CACHE]
-    saved_default = state.get(StateKey.WRITE)
-    if saved_default is None or saved_default == "":
-        raise WritePolicyError(
-            "Workspace.load: the snapshot is missing its workspace write "
-            "policy; regenerate the snapshot"
-        )
     return MountArgs(
         mount_args=mount_args,
         default_session_id=state[StateKey.DEFAULT_SESSION_ID],
         tools=cli_args or None,
-        write_default=coerce_write_policy(str(saved_default)),
+        write_default=_saved_write_policy(state.get(StateKey.WRITE)),
         anchored=anchored,
         io=IOConfig.model_validate(state[StateKey.IO]),
         command_limits={
@@ -1520,19 +1537,16 @@ def _job_from_dict(d: dict[str, Any]) -> JobHandle:
     )
 
 
-def _construct_vfs(mount_state: dict[str, Any]) -> VFS:
-    """Rebuild a saved mount's VFS the way ``build_vfs`` would.
+def _construct_vfs(
+    mount_state: dict[str, Any], cls: type, entry: VFSEntry | None
+) -> VFS:
+    """Rebuild the VFS from its class and registry entry resolved during preflight.
 
     Args:
-        mount_state (dict[str, Any]): one captured ``mounts`` entry that
-            ``requires_vfs_override`` answered False for.
+        mount_state (dict[str, Any]): one captured ``mounts`` entry.
+        cls (type): the saved VFS class.
+        entry (VFSEntry | None): the matching registry entry, if any.
     """
-    cls, entry = _saved_class(mount_state)
-    if cls is None:
-        raise ValueError(
-            f"cannot rebuild the mount at {mount_state[MountKey.PREFIX]}: "
-            f"{mount_state[MountKey.VFS_CLASS]} is not importable"
-        )
     vfs_state = mount_state[MountKey.VFS_STATE]
     ptype = vfs_state.get(VFSStateKey.TYPE, "")
 
@@ -1594,11 +1608,7 @@ def requires_vfs_override(mount_state: dict[str, Any]) -> bool:
     Args:
         mount_state (dict[str, Any]): one captured ``mounts`` entry.
     """
-    vfs_state = mount_state[MountKey.VFS_STATE]
-    if MountKey.SYNC in mount_state or vfs_state_requires_override(vfs_state):
-        return True
-    cls, _entry = _saved_class(mount_state)
-    return cls is None
+    return _saved_vfs_build(mount_state) is None
 
 
 def reusable_tools(ws: WorkspaceLike) -> ToolOverrides:
@@ -1660,9 +1670,9 @@ def reusable_mounts(
     }
 
 
-def _saved_class(
+def _saved_vfs_build(
     mount_state: dict[str, Any],
-) -> tuple[type | None, VFSEntry | None]:
+) -> tuple[type, VFSEntry | None] | None:
     """The class a saved mount is rebuilt from, with its registry entry.
 
     The entry is the one the ``vfs_ref`` the registry built the mount from
@@ -1683,14 +1693,15 @@ def _saved_class(
     to that guess; with no entry, the class the snapshot names is
     imported as the last resort.
 
-    ``(None, None)`` when this process cannot reach the class: it ran
-    from a script file with no reference recorded, or its package is not
-    installed. The caller decides what that means (an override is
-    required); nothing here guesses.
+    A synced mount, redacted state or unreachable class needs a live
+    override. Check the state before importing the saved class.
 
     Args:
         mount_state (dict[str, Any]): one captured ``mounts`` entry.
     """
+    vfs_state = mount_state[MountKey.VFS_STATE]
+    if MountKey.SYNC in mount_state or vfs_state_requires_override(vfs_state):
+        return None
     cls_path = mount_state[MountKey.VFS_CLASS]
     mod_name, separator, cls_name = cls_path.rpartition(".")
     scripted = not separator or mod_name == SCRIPT_MODULE_NAME
@@ -1709,15 +1720,16 @@ def _saved_class(
                 cls = resolve_class(path)
                 if f"{cls.__module__}.{cls.__name__}" == cls_path:
                     return cls, candidate
-        ptype = mount_state[MountKey.VFS_STATE].get(VFSStateKey.TYPE, "")
+        ptype = vfs_state.get(VFSStateKey.TYPE, "")
         entry = resolve_entry(ptype) if ptype else None
     if entry is not None:
         return resolve_class(entry.vfs_path), entry
     if scripted:
-        return None, None
+        return None
     try:
         module = importlib.import_module(mod_name)
     except ImportError as exc:
         logger.debug("saved VFS class %s is not importable: %s", cls_path, exc)
-        return None, None
-    return getattr(module, cls_name, None), None
+        return None
+    resolved = getattr(module, cls_name, None)
+    return None if resolved is None else (resolved, None)

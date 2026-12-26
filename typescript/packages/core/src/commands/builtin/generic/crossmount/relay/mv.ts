@@ -12,16 +12,19 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { fileStreamOp } from '../utils.ts'
-
-import { transferLinksOf } from '../utils.ts'
 import type { ByteSource } from '../../../../../io/types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { refuseReveal } from '../../../generic_bind/files.ts'
 import { mvGeneric, parseFlags } from '../../mv.ts'
 import type { CrossResult } from '../types.ts'
 import type { DispatchFn } from '../../../../../runtime/types.ts'
-import { flatScopes, parentFollowed, readdirOp, relayCopy, relayWrite, statOp } from '../utils.ts'
+import {
+  flatScopes,
+  parentFollowed,
+  statOp,
+  transferLinksOf,
+  transferPrimitives,
+} from '../utils.ts'
 import type { FlagValue } from '../../../../spec/types.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { specOf } from '../../../../spec/builtins.ts'
@@ -72,11 +75,6 @@ export async function runMv(
 ): Promise<CrossResult> {
   const flat = flatScopes(scopes)
   const stat = statOp(dispatch)
-  const readdir = readdirOp(dispatch)
-  const write = (p: PathSpec, data: ByteSource): Promise<void> => relayWrite(dispatch, p, data)
-  const mkdir = async (p: PathSpec): Promise<void> => {
-    await dispatch('mkdir', p)
-  }
   const unlink = async (p: PathSpec): Promise<void> => {
     await dispatch('unlink', p)
   }
@@ -89,13 +87,9 @@ export async function runMv(
     flat,
     stat,
     {
-      read: fileStreamOp(dispatch),
-      write,
-      mkdir,
-      readdir,
+      ...transferPrimitives(dispatch),
       unlink,
       rmdir,
-      copy: (src: PathSpec, dst: PathSpec) => relayCopy(dispatch, src, dst),
       ...(checkUnlink !== undefined ? { checkUnlink } : {}),
     },
     parseFlags(new FlagView(flagKwargs, specOf('mv'))),

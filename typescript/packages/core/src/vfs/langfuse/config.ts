@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { TimeoutConfig } from '../../core/api/config.ts'
+import { DEFAULT_HOST, DEFAULT_TRACE_LIMIT } from '../../core/langfuse/constants.ts'
 import type { ConfigOf } from '../secrets.ts'
 import * as z from 'zod'
 import { secretStr } from '../secrets.ts'
@@ -28,12 +29,12 @@ export const LangfuseConfig = z.object({
     .describe('Langfuse project secret key.'),
   host: z.string().optional().meta({
     description: 'Langfuse API host; override for a self-hosted or regional instance.',
-    default: 'https://cloud.langfuse.com',
+    default: DEFAULT_HOST,
   }),
-  defaultTraceLimit: z.number().optional().meta({
+  defaultTraceLimit: z.number().int().optional().meta({
     description:
       "The most traces one trace listing (`traces/` or a session's traces) shows. An older trace is still readable by its id.",
-    default: 100,
+    default: DEFAULT_TRACE_LIMIT,
   }),
   defaultFromTimestamp: z
     .string()

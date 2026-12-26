@@ -43,6 +43,8 @@ async def comment(
         error_message="comment text is required",
     )
     await require_card(client, card_id)
-    created = await comment_create(client, card_id=card_id, text=text)
+    created = await comment_create(
+        client.transport, card_id=card_id, text=text
+    )
     payload = normalize_comment(created, card_id=card_id)
     return compact_json_bytes(payload), IOResult()

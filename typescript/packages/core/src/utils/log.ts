@@ -80,29 +80,43 @@ const CONSOLE_SINK: LogSink = {
   },
 }
 
-let settings: Required<LoggingOptions> = { level: 'warn', levels: {}, sink: CONSOLE_SINK }
-let generation = 0
-const loggers = new Map<string, NamedLogger>()
-
-function floorFor(name: string): number {
-  let match = ''
-  for (const prefix of Object.keys(settings.levels)) {
-    if ((name === prefix || name.startsWith(`${prefix}.`)) && prefix.length > match.length)
-      match = prefix
-  }
-  return LEVELS[match === '' ? settings.level : (settings.levels[match] ?? settings.level)]
-}
-
 class NamedLogger implements Logger {
-  private seen = -1
+  private static settings: Required<LoggingOptions> = {
+    level: 'warn',
+    levels: {},
+    sink: CONSOLE_SINK,
+  }
+  private static readonly loggers = new Map<string, NamedLogger>()
+
+  static readonly get = (name: string): Logger => {
+    let logger = NamedLogger.loggers.get(name)
+    if (logger === undefined) {
+      logger = new NamedLogger(name)
+      NamedLogger.loggers.set(name, logger)
+    }
+    return logger
+  }
+
+  static readonly configure = (options: LoggingOptions): Required<LoggingOptions> => {
+    const previous = NamedLogger.settings
+    NamedLogger.settings = {
+      level: options.level ?? previous.level,
+      levels: options.levels ?? previous.levels,
+      sink: options.sink ?? previous.sink,
+    }
+    for (const logger of NamedLogger.loggers.values()) logger.refresh()
+    return previous
+  }
+
   private floor = LEVELS.warn
   private readonly emit: Readonly<Record<LogLevel, LogFn>>
 
-  constructor(readonly name: string) {
+  private constructor(readonly name: string) {
+    this.refresh()
     const send =
       (level: LogLevel): LogFn =>
       (message, error) => {
-        settings.sink[level](
+        NamedLogger.settings.sink[level](
           message,
           error === undefined ? { logger: name } : { logger: name, error },
         )
@@ -131,24 +145,26 @@ class NamedLogger implements Logger {
     return this.at('error')
   }
 
-  private at(level: LogLevel): LogFn | undefined {
-    if (this.seen !== generation) {
-      this.floor = floorFor(this.name)
-      this.seen = generation
+  private refresh(): void {
+    const { levels, level } = NamedLogger.settings
+    let match = ''
+    for (const prefix of Object.keys(levels)) {
+      if (
+        (this.name === prefix || this.name.startsWith(`${prefix}.`)) &&
+        prefix.length > match.length
+      )
+        match = prefix
     }
+    this.floor = LEVELS[match === '' ? level : (levels[match] ?? level)]
+  }
+
+  private at(level: LogLevel): LogFn | undefined {
     return LEVELS[level] < this.floor ? undefined : this.emit[level]
   }
 }
 
 /** The logger named `name`, one per name, like Python's `logging.getLogger`. */
-export function getLogger(name: string): Logger {
-  let logger = loggers.get(name)
-  if (logger === undefined) {
-    logger = new NamedLogger(name)
-    loggers.set(name, logger)
-  }
-  return logger
-}
+export const getLogger = NamedLogger.get
 
 /**
  * Set how Mirage logs, and hand back the settings it replaced. Fields left
@@ -156,13 +172,4 @@ export function getLogger(name: string): Logger {
  * warnings and errors go to `console`, as Python's `logging` does with no
  * handler set.
  */
-export function configureLogging(options: LoggingOptions): Required<LoggingOptions> {
-  const previous = settings
-  settings = {
-    level: options.level ?? previous.level,
-    levels: options.levels ?? previous.levels,
-    sink: options.sink ?? previous.sink,
-  }
-  generation += 1
-  return previous
-}
+export const configureLogging = NamedLogger.configure

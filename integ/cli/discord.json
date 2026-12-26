@@ -312,6 +312,19 @@
         "stdout": "  discord read --channel CHANNEL_ID --limit 5\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "dc_missing_guild",
+      "seq": 565021,
+      "targets": [
+        "cli-discord"
+      ],
+      "command": "discord server-info --guild 999999999999999999",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "discord server-info: Discord API error (/guilds/999999999999999999): Unknown Channel\n"
+      }
     }
   ]
 }

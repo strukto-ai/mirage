@@ -391,7 +391,7 @@ const CACHED_WORDS = ['default', 'never', 'always']
 export async function statGeneric(
   paths: PathSpec[],
   ctx: Context,
-  stat: (p: PathSpec) => Promise<FileStat>,
+  backendStat: (p: PathSpec) => Promise<FileStat>,
   readMany?: (paths: readonly PathSpec[], options?: { firstLines?: number }) => Promise<void>,
 ): Promise<CommandOutput> {
   const cached = new FlagView(ctx.flags, specOf('stat')).asStr('cached')
@@ -403,20 +403,30 @@ export async function statGeneric(
   const parsed = parseFlags(ctx.flags)
   if (paths.length === 0) throw missingOperandError('stat', null)
   if (!parsed.fileSystem && paths.length > 1) await readMany?.(paths, { firstLines: 0 })
+  return stat(paths, parsed, backendStat, ctx)
+}
+
+/** Report either filesystem capacity or the individual file operands. */
+async function stat(
+  paths: PathSpec[],
+  parsed: StatFlags,
+  backendStat: (p: PathSpec) => Promise<FileStat>,
+  ctx: Context,
+): Promise<CommandOutput> {
   const fmt = parsed.format ?? (parsed.terse ? (parsed.fileSystem ? TERSE_FS : TERSE) : null)
   const statPath = vfsStatPath(ctx.vfs)
+  // A failed operand stops later requests, including their namespace stats.
+  const probe = (p: PathSpec, stop: AbortSignal): Promise<FileStat> =>
+    operandStat(
+      p,
+      guarded(stop, backendStat),
+      statPath === undefined ? undefined : guarded(stop, statPath),
+      mountsOf(ctx),
+      linksOf(ctx),
+      !parsed.fileSystem && parsed.deref,
+    )
   if (parsed.fileSystem) {
     const dispatch = dispatchOf(ctx)
-    // Once another operand has failed, this one asks for nothing more, its
-    // namespace stat included.
-    const probe = (p: PathSpec, stop: AbortSignal): Promise<FileStat> =>
-      operandStat(
-        p,
-        guarded(stop, stat),
-        statPath === undefined ? undefined : guarded(stop, statPath),
-        mountsOf(ctx),
-        linksOf(ctx),
-      )
     const statfs: StatfsFn | null =
       dispatch !== undefined ? (p) => dispatchedStatfs(dispatch, p) : null
     return fileSystems(paths, fmt ?? FS_LAYOUT, probe, statfs, parsed.printf)
@@ -441,18 +451,7 @@ export async function statGeneric(
         ? null
         : (stdinLink(p, ctx.stdin ?? null) ?? links?.statAt(p.virtual) ?? null)
       if (linked !== null) return { stat: linked }
-      return {
-        // Once another operand has failed, this one asks for nothing more,
-        // its namespace stat included.
-        stat: await operandStat(
-          p,
-          guarded(stop, stat),
-          statPath === undefined ? undefined : guarded(stop, statPath),
-          mountsOf(ctx),
-          linksOf(ctx),
-          parsed.deref,
-        ),
-      }
+      return { stat: await probe(p, stop) }
     } catch (e) {
       if (!isFsError(e)) throw e
       return { error: e }

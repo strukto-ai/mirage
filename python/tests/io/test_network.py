@@ -150,12 +150,31 @@ def test_routes_over_others_replace_each_spelling_of_their_end():
 
 
 @pytest.mark.asyncio
-async def test_a_routed_lookup_reroutes_one_connect_under_its_own_rule():
+@pytest.mark.parametrize("use_loop", [False, True])
+async def test_an_invalid_numeric_address_keeps_the_resolver_error(use_loop):
+    network.watch_network()
+    with pytest.raises(socket.gaierror):
+        if use_loop:
+            await asyncio.get_running_loop().getaddrinfo(
+                b"\xff", 80, flags=socket.AI_NUMERICHOST
+            )
+        else:
+            socket.getaddrinfo(b"\xff", 80, flags=socket.AI_NUMERICHOST)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_loop", [False, True])
+async def test_a_routed_lookup_reroutes_one_connect_under_its_own_rule(
+    use_loop,
+):
+    network.watch_network()
     routes = {"localhost:5003": "127.0.0.1:61001"}
     rule = NetworkRule([], routes=routes)
     other = NetworkRule([], routes=routes)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        assert await run_with_network(rule, _connects(rule, other, sock)) == [
+        assert await run_with_network(
+            rule, _connects(use_loop, other, sock)
+        ) == [
             ("127.0.0.1", 61001),
             ("127.0.0.1", 5003),
         ]
@@ -166,12 +185,25 @@ async def _route_of_5003() -> tuple[str, int] | None:
 
 
 async def _connects(
-    rule: NetworkRule, other: NetworkRule, sock: socket.socket
+    use_loop: bool, other: NetworkRule, sock: socket.socket
 ) -> list[tuple[str, int]]:
-    network._getaddrinfo("localhost", 5003, socket.AF_INET, socket.SOCK_STREAM)
-    first = network.routed(sock, ("127.0.0.1", 5003))
-    again = network.routed(sock, ("127.0.0.1", 5003))
-    network._getaddrinfo("localhost", 5003, socket.AF_INET, socket.SOCK_STREAM)
+    async def lookup() -> None:
+        if use_loop:
+            await asyncio.get_running_loop().getaddrinfo(
+                "localhost",
+                5003,
+                family=socket.AF_INET,
+                type=socket.SOCK_STREAM,
+            )
+        else:
+            socket.getaddrinfo(
+                "localhost", 5003, socket.AF_INET, socket.SOCK_STREAM
+            )
+
+    await lookup()
+    first = network.Lookup.routed(sock, ("127.0.0.1", 5003))
+    again = network.Lookup.routed(sock, ("127.0.0.1", 5003))
+    await lookup()
     assert await run_with_network(other, _routed_to(sock)) == (
         "127.0.0.1",
         5003,
@@ -180,7 +212,7 @@ async def _connects(
 
 
 async def _routed_to(sock: socket.socket) -> tuple[str, int]:
-    return network.routed(sock, ("127.0.0.1", 5003))
+    return network.Lookup.routed(sock, ("127.0.0.1", 5003))
 
 
 @pytest.mark.asyncio
@@ -364,14 +396,14 @@ def test_names_sharing_an_address_keep_their_own_ports():
 
 @pytest.mark.asyncio
 async def test_a_name_lends_its_address_to_no_other_name(port, monkeypatch):
-    resolve = network._resolve
+    resolve = network.Lookup._resolve
 
     def local(host, *args, **kwargs):
         name = host.decode() if isinstance(host, bytes) else host
         named = name in ("allowed.test", "other.test")
         return resolve("127.0.0.1" if named else host, *args, **kwargs)
 
-    monkeypatch.setattr(network, "_resolve", local)
+    monkeypatch.setattr(network.Lookup, "_resolve", local)
     held = Workspace(
         {"/data": RAMVFS()}, network={"allowed_domains": ["allowed.test"]}
     )

@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
+
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
@@ -53,6 +55,16 @@ def _result(
 def _out_of_range(value: str) -> Result:
     err = f"{shell_voice()}history: {value}: history position out of range\n"
     return _result(None, 1, encode_text(err))
+
+
+def _parse_int_strict(value: str) -> int | None:
+    value = value.strip()
+    if re.fullmatch(r"[+-]?[0-9]+", value) is None:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
 
 
 def _parse_args(
@@ -169,9 +181,8 @@ async def handle_history(
     if c:
         await observer.log_clear(session=sid)
     if d is not None:
-        try:
-            offset = int(d)
-        except ValueError:
+        offset = _parse_int_strict(d)
+        if offset is None:
             return _out_of_range(d)
         visible = await observer.session_command_events(sid)
         idx = offset - 1 if offset > 0 else len(visible) + offset
@@ -196,9 +207,8 @@ async def handle_history(
         return _result(None)
     count = None
     if texts:
-        try:
-            count = int(texts[0])
-        except ValueError:
+        count = _parse_int_strict(texts[0])
+        if count is None:
             err = f"{shell_voice()}history: {texts[0]}: numeric argument required\n"
             return _result(None, 1, encode_text(err))
     events = await observer.session_command_events(sid)

@@ -14,6 +14,7 @@
 
 import importlib.metadata
 import logging
+from functools import cache
 
 from mirage.commands.cli.constants import SOURCE_CLIS
 from mirage.commands.cli.graphql.constants import NAME as GRAPHQL_CLI
@@ -53,18 +54,6 @@ BUILTIN_CLI_SPECS: dict[str, str] = {
     "tvly": "mirage.commands.cli.builtin.tvly:TVLY",
 }
 
-# Any package can ship a CLI by declaring, in its own pyproject.toml::
-#
-#     [project.entry-points."mirage.clis"]
-#     jira = "mypackage.clis:JIRA"
-#
-# The entry point must resolve to a CLI tree. Builtin, explicitly
-# registered and reserved source names win over entry points,
-# mirroring the ``mirage.vfs`` group.
-ENTRY_POINT_GROUP = "mirage.clis"
-_ENTRY_POINT_SPECS: dict[str, str] = {}
-_entry_points_loaded = False
-
 
 def _load_ref(ref: str) -> CLI:
     spec = load_attr(ref)
@@ -73,20 +62,23 @@ def _load_ref(ref: str) -> CLI:
     return spec
 
 
-def _load_entry_point_clis() -> None:
-    global _entry_points_loaded
-    if _entry_points_loaded:
-        return
-    _entry_points_loaded = True
-    for ep in importlib.metadata.entry_points(group=ENTRY_POINT_GROUP):
-        if (
-            ep.name in CLI_SPECS
-            or ep.name in BUILTIN_CLI_SPECS
-            or ep.name in SOURCE_CLIS
-        ):
+# Any package can ship a CLI by declaring, in its own pyproject.toml::
+#
+#     [project.entry-points."mirage.clis"]
+#     jira = "mypackage.clis:JIRA"
+#
+# The entry point must resolve to a CLI tree. Builtin, explicitly
+# registered and reserved source names win over entry points,
+# mirroring the ``mirage.vfs`` group.
+@cache
+def _load_entry_point_clis() -> dict[str, str]:
+    installed: dict[str, str] = {}
+    for ep in importlib.metadata.entry_points(group="mirage.clis"):
+        if ep.name in BUILTIN_CLI_SPECS or ep.name in SOURCE_CLIS:
             logger.debug("entry point %r shadowed by existing CLI", ep.name)
             continue
-        _ENTRY_POINT_SPECS[ep.name] = ep.value
+        installed[ep.name] = ep.value
+    return installed
 
 
 def register_cli_spec(spec: CLI) -> None:
@@ -126,8 +118,7 @@ def unregister_cli_spec(name: str) -> None:
 def known_cli_names() -> list[str]:
     """Every name ``cli_spec_for`` resolves without a reference:
     registered, builtin and installed. Generated CLIs need their source."""
-    _load_entry_point_clis()
-    return sorted({*CLI_SPECS, *BUILTIN_CLI_SPECS, *_ENTRY_POINT_SPECS})
+    return sorted({*CLI_SPECS, *BUILTIN_CLI_SPECS, *_load_entry_point_clis()})
 
 
 def cli_spec_for(name: str) -> CLI:
@@ -163,12 +154,9 @@ def cli_spec_for(name: str) -> CLI:
         return _load_ref(BUILTIN_CLI_SPECS[name])
     if ":" in name:
         return _load_ref(name)
-    _load_entry_point_clis()
-    if name in _ENTRY_POINT_SPECS:
-        return _load_ref(_ENTRY_POINT_SPECS[name])
-    known = ", ".join(
-        sorted({*CLI_SPECS, *BUILTIN_CLI_SPECS, *_ENTRY_POINT_SPECS})
-    )
+    if (ref := _load_entry_point_clis().get(name)) is not None:
+        return _load_ref(ref)
+    known = ", ".join(known_cli_names())
     raise ValueError(
         f"unknown cli {name!r} (known: {known or 'none registered'})"
     )

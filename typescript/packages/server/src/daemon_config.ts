@@ -124,7 +124,7 @@ function unescapeBasicString(body: string): string {
 export function parseDaemonTable(text: string): Record<string, string> {
   const out: Record<string, string> = {}
   let inDaemon = false
-  for (const line of text.split('\n')) {
+  for (const [index, line] of text.split('\n').entries()) {
     const trimmed = line.trim()
     if (trimmed === '' || trimmed.startsWith('#')) continue
     if (trimmed === '[daemon]') {
@@ -133,19 +133,31 @@ export function parseDaemonTable(text: string): Record<string, string> {
     }
     if (trimmed.startsWith('[')) {
       if (!trimmed.endsWith(']')) {
-        throw new DaemonConfigError(`malformed config.toml section line: ${trimmed}`)
+        throw new DaemonConfigError(`malformed config.toml section on line ${String(index + 1)}`)
       }
       inDaemon = false
       continue
     }
     if (!inDaemon) continue
     const eq = trimmed.indexOf('=')
-    if (eq < 0) {
-      throw new DaemonConfigError(`malformed config.toml [daemon] line: ${trimmed}`)
+    if (eq <= 0) {
+      throw new DaemonConfigError(
+        `malformed config.toml [daemon] entry on line ${String(index + 1)}`,
+      )
     }
     const raw = trimmed.slice(eq + 1).trim()
-    out[trimmed.slice(0, eq).trim()] =
-      raw.startsWith('"') && raw.endsWith('"') ? unescapeBasicString(raw.slice(1, -1)) : raw
+    const key = trimmed.slice(0, eq).trim()
+    const value = (/^"((?:[^"\\]|\\.)*)"\s*(?:#.*)?$/.exec(raw) ??
+      /^'([^']*)'\s*(?:#.*)?$/.exec(raw))?.[1]
+    if (value !== undefined) {
+      out[key] = raw.startsWith('"') ? unescapeBasicString(value) : value
+    } else if (raw === '' || /^["'#]/.test(raw)) {
+      throw new DaemonConfigError(
+        `malformed config.toml [daemon] value on line ${String(index + 1)}`,
+      )
+    } else {
+      out[key] = raw
+    }
   }
   return out
 }

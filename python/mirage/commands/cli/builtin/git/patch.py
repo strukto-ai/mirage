@@ -33,6 +33,7 @@ from mirage.commands.cli.builtin.git.render import quote_path
 from mirage.commands.cli.builtin.git.repo import Abbreviator
 from mirage.commands.cli.builtin.git.seen import readable
 from mirage.commands.cli.builtin.git.summary import BINARY_SNIFF, gitlink_line
+from mirage.commands.cli.builtin.git.tree import TreeEntry
 from mirage.shell.bytes import encode_text
 
 OID_HEX = 40
@@ -42,12 +43,12 @@ FUNCNAME_BYTES = 80
 HUNK_HEADER_BYTES = 128
 
 
-def blob_data(repo: BaseRepo, entry: tuple[int, bytes] | None) -> bytes:
+def blob_data(repo: BaseRepo, entry: TreeEntry | None) -> bytes:
     """An entry's bytes: a blob's contents, a submodule's commit line.
 
     Args:
         repo (BaseRepo): repository to read blobs from.
-        entry (tuple[int, bytes] | None): the (mode, id) pair, None for
+        entry (TreeEntry | None): the (mode, id) pair, None for
             a missing side, which reads as empty.
     """
     if entry is None:
@@ -60,21 +61,21 @@ def blob_data(repo: BaseRepo, entry: tuple[int, bytes] | None) -> bytes:
     return obj.data
 
 
-def entry_id(entry: tuple[int, bytes] | None) -> bytes:
+def entry_id(entry: TreeEntry | None) -> bytes:
     """The object id an entry's side names: zeros for a missing side, and
     a gitlink's commit without the ``-dirty`` its work tree adds.
 
     Args:
-        entry (tuple[int, bytes] | None): the (mode, id) pair or None.
+        entry (TreeEntry | None): the (mode, id) pair or None.
     """
     return entry[1].removesuffix(b"-dirty") if entry else b"0" * OID_HEX
 
 
-def short_oid(entry: tuple[int, bytes] | None, width: int, cut: Cut) -> str:
+def short_oid(entry: TreeEntry | None, width: int, cut: Cut) -> str:
     """An entry's object id (``entry_id``) cut to ``width``.
 
     Args:
-        entry (tuple[int, bytes] | None): the (mode, id) pair or None.
+        entry (TreeEntry | None): the (mode, id) pair or None.
         width (int): how many hex digits to keep.
     """
     return cut(entry_id(entry), width)
@@ -85,8 +86,8 @@ def file_patch(
     ids: Abbreviator,
     name: str,
     origin: str,
-    old: tuple[int, bytes] | None,
-    new: tuple[int, bytes] | None,
+    old: TreeEntry | None,
+    new: TreeEntry | None,
     score: int | None,
     width: int,
     fully: bool = True,
@@ -109,9 +110,9 @@ def file_patch(
             everything it prints.
         name (str): the destination path, surrogate-escaped.
         origin (str): the source path, surrogate-escaped.
-        old (tuple[int, bytes] | None): the source (mode, id), None
+        old (TreeEntry | None): the source (mode, id), None
             for a created path.
-        new (tuple[int, bytes] | None): the destination (mode, id),
+        new (TreeEntry | None): the destination (mode, id),
             None for a deleted path.
         score (int | None): a rename's similarity, None when the path
             was not renamed.

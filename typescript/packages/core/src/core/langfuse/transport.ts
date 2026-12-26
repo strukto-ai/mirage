@@ -19,7 +19,7 @@ import type { LangfuseConfig } from '../../vfs/langfuse/config.ts'
 import { apiRequest, buildUrl } from '../api/client.ts'
 import { ApiError } from '../api/errors.ts'
 import { cursorPages } from '../api/paginate.ts'
-import { PAGE_SIZE } from './constants.ts'
+import { DEFAULT_HOST, PAGE_SIZE } from './constants.ts'
 
 export class LangfuseApiError extends ApiError {
   constructor(
@@ -78,7 +78,7 @@ export class HttpLangfuseTransport implements LangfuseTransport {
   private readonly timeout: number | undefined
 
   constructor(opts: Pick<LangfuseConfig, 'publicKey' | 'secretKey' | 'host' | 'timeout'>) {
-    this.host = opts.host ?? 'https://cloud.langfuse.com'
+    this.host = opts.host ?? DEFAULT_HOST
     this.auth = btoa(`${opts.publicKey}:${opts.secretKey}`)
     this.timeout = opts.timeout
   }

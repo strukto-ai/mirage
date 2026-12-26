@@ -44,7 +44,7 @@ import {
 import type { CommandFnResult, Context } from '../../config.ts'
 import { SearchIndexError, StoreError, WalkLimitError } from '../../../errors/types.ts'
 import { specOf } from '../../spec/builtins.ts'
-import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
+import { FlagView, flagBag } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { byteView, decodeText, encodeText, lossyText, textView } from '../../../shell/bytes.ts'
 import { scanned } from '../../../rs/scan.ts'
@@ -1699,8 +1699,7 @@ async function* searchAll(
 
 // The flags with -H added, unless -I is the line's last word on it.
 export function labelFlags(bag: Readonly<Record<string, FlagValue>>): Record<string, FlagValue> {
-  const flags = { ...bag }
-  flagOccurrences(flags).push(...flagOccurrences(bag))
+  const flags = flagBag(bag)
   if (filenameFlag(new FlagView(bag, specOf('rg'))) !== 'no_filename') flags.with_filename = true
   return flags
 }

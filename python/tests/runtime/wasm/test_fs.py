@@ -111,8 +111,8 @@ def test_stamp_omits_a_field_no_flag_selected():
 
 def test_stamp_reads_the_argument_as_nanoseconds():
     assert (
-        _stamp(FST_MTIM, FST_MTIM, FST_MTIM_NOW, 200_000_000_000, 1.0)
-        == "1970-01-01T00:03:20+00:00"
+        _stamp(FST_MTIM, FST_MTIM, FST_MTIM_NOW, 200_123_456_789, 1.0)
+        == "1970-01-01T00:03:20.123456789Z"
     )
 
 
@@ -121,7 +121,7 @@ def test_stamp_now_wins_over_the_argument():
     both = FST_ATIM | FST_ATIM_NOW
     assert (
         _stamp(both, FST_ATIM, FST_ATIM_NOW, 200_000_000_000, 100.0)
-        == "1970-01-01T00:01:40+00:00"
+        == "1970-01-01T00:01:40.000000000Z"
     )
 
 

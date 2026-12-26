@@ -890,6 +890,39 @@
           { "method": "POST", "path": "/v1/data_sources/d5000000-2222-3333-4444-555566667777/query" }
         ]
       }
+    },
+    {
+      "id": "notion_incomplete_block_listing",
+      "seq": 660069,
+      "targets": [
+        "notion"
+      ],
+      "clear_cache": true,
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/v1/blocks/:id/children",
+          "status": 200,
+          "body": {
+            "results": [
+              {
+                "id": "partial"
+              }
+            ],
+            "has_more": false,
+            "request_status": {
+              "type": "incomplete",
+              "incomplete_reason": "query_result_limit_reached"
+            }
+          }
+        }
+      ],
+      "command": "cat /notion/pages/Project_Roadmap__aaaa1111-2222-3333-4444-555566667777/page.json",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: Notion query incomplete: query_result_limit_reached\n"
+      }
     }
   ]
 }

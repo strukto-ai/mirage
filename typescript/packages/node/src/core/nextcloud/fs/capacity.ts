@@ -3,7 +3,7 @@ import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import type { NextcloudClient } from '../client.ts'
 import { QUOTA_PROPFIND, SPACE_UNLIMITED } from '../constants.ts'
 import { answered, davRequest } from '../dav.ts'
-import { parseXml } from '../search/response.ts'
+import { parseXml } from '../search/xml.ts'
 import type { XmlElement } from '../search/types.ts'
 
 /**
@@ -32,7 +32,7 @@ export async function capacity(client: NextcloudClient): Promise<CapacityResult>
     if (!response.ok) throw new Error(`Nextcloud PROPFIND returned HTTP ${String(response.status)}`)
     return { state: CapacityState.UNKNOWN }
   }
-  const tree = (await parseXml(await response.text())) as XmlElement
+  const tree = await parseXml(await response.text())
   const available = quotaValue(tree, 'quota-available-bytes')
   const used = quotaValue(tree, 'quota-used-bytes')
   if (available === SPACE_UNLIMITED) return { state: CapacityState.ELASTIC }

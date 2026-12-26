@@ -72,7 +72,7 @@ async def board_show(
 ) -> tuple[ByteSource | None, IOResult]:
     board_id = _read_id(texts, "board id")
     await require_board(client, board_id)
-    board = await get_board(client, board_id)
+    board = await get_board(client.transport, board_id)
     return json_bytes(normalize_board(board)), IOResult()
 
 
@@ -84,7 +84,7 @@ async def board_members(
 ) -> tuple[ByteSource | None, IOResult]:
     board_id = _read_id(texts, "board id")
     await require_board(client, board_id)
-    members = await list_board_members(client, board_id)
+    members = await list_board_members(client.transport, board_id)
     return json_bytes(
         [normalize_member(member) for member in members]
     ), IOResult()
@@ -98,7 +98,7 @@ async def list_list(
 ) -> tuple[ByteSource | None, IOResult]:
     board_id = _read_id(texts, "board id")
     await require_board(client, board_id)
-    lists = await list_board_lists(client, board_id)
+    lists = await list_board_lists(client.transport, board_id)
     return json_bytes([normalize_list(lst) for lst in lists]), IOResult()
 
 
@@ -110,7 +110,7 @@ async def label_list(
 ) -> tuple[ByteSource | None, IOResult]:
     board_id = _read_id(texts, "board id")
     await require_board(client, board_id)
-    labels = await list_board_labels(client, board_id)
+    labels = await list_board_labels(client.transport, board_id)
     return json_bytes([normalize_label(label) for label in labels]), IOResult()
 
 
@@ -122,7 +122,7 @@ async def card_list(
 ) -> tuple[ByteSource | None, IOResult]:
     list_id = _read_id(texts, "list id")
     await require_list(client, list_id)
-    cards = await list_list_cards(client, list_id)
+    cards = await list_list_cards(client.transport, list_id)
     return json_bytes([normalize_card(card) for card in cards]), IOResult()
 
 
@@ -134,7 +134,7 @@ async def card_show(
 ) -> tuple[ByteSource | None, IOResult]:
     card_id = _read_id(texts, "card id")
     await require_card(client, card_id)
-    card = await get_card(client, card_id)
+    card = await get_card(client.transport, card_id)
     return json_bytes(normalize_card(card)), IOResult()
 
 
@@ -146,7 +146,7 @@ async def card_comments(
 ) -> tuple[ByteSource | None, IOResult]:
     card_id = _read_id(texts, "card id")
     await require_card(client, card_id)
-    comments = await list_card_comments(client, card_id)
+    comments = await list_card_comments(client.transport, card_id)
     return json_bytes(
         [normalize_comment(comment, card_id=card_id) for comment in comments]
     ), IOResult()

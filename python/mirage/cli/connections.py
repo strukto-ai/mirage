@@ -37,6 +37,7 @@ from mirage.cli.output import (
     handle_response,
     show,
 )
+from mirage.server.resources.types import Field, TypeTable
 from mirage.utils.yaml import parse_yaml
 
 
@@ -62,6 +63,7 @@ NO_ARGV_SECRET = (
     "read stdin, or --secret {key}=@FILE"
 )
 SecretSource = str | dict[str, str] | None
+Spec = list[Field]
 
 
 @dataclass
@@ -243,15 +245,13 @@ def is_pointer(value: Any) -> bool:
     return isinstance(value, dict) and set(value) <= {"from", "ref", "key"}
 
 
-def prepare_fields(
-    kind: Kind, draft: Draft, spec: list[dict[str, Any]]
-) -> None:
+def prepare_fields(kind: Kind, draft: Draft, spec: Spec) -> None:
     """Check secret flags before reading any value and type connection fields.
 
     Args:
         kind (Kind): the entry kind.
         draft (Draft): the entry.
-        spec (list[dict[str, Any]]): the type's fields.
+        spec (Spec): the type's fields.
     """
     secret = {f["name"] for f in spec if f.get("secret")}
     for key in sorted(draft.plain & secret):
@@ -270,12 +270,12 @@ def prepare_fields(
                 draft.fields[key] = typed_answer(field_spec, value)
 
 
-def missing_required(spec: list[dict[str, Any]], given: set[str]) -> list[str]:
+def missing_required(spec: Spec, given: set[str]) -> list[str]:
     """The required fields not given, a block's only when the block is
     used, as the server checks them.
 
     Args:
-        spec (list[dict[str, Any]]): the type's fields.
+        spec (Spec): the type's fields.
         given (set[str]): the fields given a value.
     """
     out = []
@@ -289,14 +289,12 @@ def missing_required(spec: list[dict[str, Any]], given: set[str]) -> list[str]:
     return out
 
 
-def type_fields(
-    client: DaemonClient, kind: Kind, type: str
-) -> list[dict[str, Any]]:
+def type_fields(client: DaemonClient, kind: Kind, type: str) -> Spec:
     types = handle_response(client.request("GET", f"{kind.route}/types"))
     if not isinstance(types, dict) or type not in types:
         known = ", ".join(types) if isinstance(types, dict) else ""
         fail(f"type must be a {kind.name}: {known}", exit_code=2)
-    spec: list[dict[str, Any]] = types[type]
+    spec: Spec = types[type]
     return spec
 
 
@@ -332,11 +330,11 @@ def credential_given(credential: str, given: set[str]) -> bool:
     )
 
 
-def typed_answer(field: dict[str, Any] | None, answer: str) -> Any:
+def typed_answer(field: Field | None, answer: str) -> Any:
     """Convert text for a numeric field, leaving IDs typed as strings intact.
 
     Args:
-        field (dict[str, Any] | None): the field's spec.
+        field (Field | None): the field's spec.
         answer (str): what was typed.
     """
     if field is None or field.get("type") != "number":
@@ -353,7 +351,7 @@ def typed_answer(field: dict[str, Any] | None, answer: str) -> Any:
 def fill(
     draft: Draft,
     name: str,
-    spec: list[dict[str, Any]],
+    spec: Spec,
     interactive: bool,
     credentials: tuple[str, ...] = (),
     optional: bool = False,
@@ -367,7 +365,7 @@ def fill(
     Args:
         draft (Draft): the entry.
         name (str): its name, for the prompts.
-        spec (list[dict[str, Any]]): the type's fields.
+        spec (Spec): the type's fields.
         interactive (bool): whether the user allows prompts.
         credentials (tuple[str, ...]): the credentials it takes one of,
             if any.
@@ -456,7 +454,7 @@ def format_entries(listing: Listing, kind: str) -> str:
     return format_table(headers, rows)
 
 
-def format_fields(spec: list[dict[str, Any]]) -> str:
+def format_fields(spec: Spec) -> str:
     rows = [
         [
             f["name"],
@@ -474,7 +472,7 @@ def format_fields(spec: list[dict[str, Any]]) -> str:
     )
 
 
-def format_types(types: dict[str, Any], kind: str) -> str:
+def format_types(types: TypeTable, kind: str) -> str:
     rows = [
         [
             name,

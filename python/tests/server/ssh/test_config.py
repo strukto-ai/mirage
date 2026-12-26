@@ -87,7 +87,9 @@ def test_key_paths_expand_the_home_directory(tmp_path):
     assert cfg.host_key_file == Path("~/k").expanduser()
 
 
-@pytest.mark.parametrize("raw", ["ssh", "22.5", "0", "65536", "-1"])
+@pytest.mark.parametrize(
+    "raw", ["ssh", "22.5", "0", "65536", "-1", "2_222", "２２"]
+)
 def test_unusable_port_is_refused_by_name(tmp_path, raw):
     with pytest.raises(SSHConfigError, match="ssh_port"):
         resolve_ssh_config(

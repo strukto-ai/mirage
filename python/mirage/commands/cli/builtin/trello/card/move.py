@@ -35,5 +35,5 @@ async def move(
     list_id = required_flag(fl, "list_id")
     await require_card(client, card_id)
     await require_list(client, list_id)
-    card = await card_move(client, card_id=card_id, list_id=list_id)
+    card = await card_move(client.transport, card_id=card_id, list_id=list_id)
     return compact_json_bytes(normalize_card(card)), IOResult()

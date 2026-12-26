@@ -20,7 +20,6 @@ from typing import cast
 from mirage.core.render.json import jsonl_bytes
 from mirage.core.slack.client import SlackClient
 from mirage.core.slack.paginate import cursor_pages
-from mirage.core.slack.transport import slack_get
 from mirage.core.slack.types import SlackMessage
 from mirage.core.time_range import TimeRange
 
@@ -225,8 +224,7 @@ async def fetch_recent_messages(
     Returns:
         list[dict]: messages sorted by ts ascending.
     """
-    data = await slack_get(
-        client,
+    data = await client.transport.call(
         "conversations.history",
         {"channel": channel_id, "limit": limit, **_bounds(after, before)},
     )

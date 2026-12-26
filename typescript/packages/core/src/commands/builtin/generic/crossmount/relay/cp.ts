@@ -12,14 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { fileStreamOp } from '../utils.ts'
-
 import type { ByteSource } from '../../../../../io/types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { cpGeneric, parseFlags } from '../../cp.ts'
 import type { CrossResult } from '../types.ts'
 import type { DispatchFn } from '../../../../../runtime/types.ts'
-import { flatScopes, parentFollowed, readdirOp, relayCopy, relayWrite, statOp } from '../utils.ts'
+import { flatScopes, parentFollowed, statOp, transferPrimitives } from '../utils.ts'
 import type { FlagValue } from '../../../../spec/types.ts'
 import type { LinkView, MountView } from '../../../../../view/types.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
@@ -104,20 +102,16 @@ export async function runCp(
   const view = mountView(vfs)
   const mounts = fl.asBool('one_file_system') ? view : undefined
   const starts = new Set(scopes.map((s) => s.virtual))
-  const relayed = readdirOp(dispatch)
-  const readdir: typeof relayed =
-    mounts === undefined ? relayed : (p) => ownFilesystem(relayed, mounts, starts, p)
+  const strategy = transferPrimitives(dispatch)
+  if (mounts !== undefined) {
+    const { readdir } = strategy
+    strategy.readdir = (p) => ownFilesystem(readdir, mounts, starts, p)
+  }
   const nsLinks = linkView(vfs)
   const links: LinkView | undefined =
     mounts === undefined || nsLinks === undefined
       ? nsLinks
       : { ...nsLinks, subtree: (d) => ownLinks(nsLinks, mounts, starts, d) }
-  const write = (p: PathSpec, data: ByteSource): Promise<void> => relayWrite(dispatch, p, data)
-  const mkdir = async (p: PathSpec): Promise<void> => {
-    await dispatch('mkdir', p)
-  }
-  const copy = (src: PathSpec, dst: PathSpec): Promise<void> => relayCopy(dispatch, src, dst)
-  const strategy = { read: fileStreamOp(dispatch), write, mkdir, readdir, copy }
   return cpGeneric(
     flat,
     stat,

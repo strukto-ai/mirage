@@ -18,12 +18,13 @@ import type { Template } from '@struktoai/mirage-core/resources/types'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { type ErrorCode, HttpError, loaderError, validationError } from '../errors.ts'
 import type { WorkspaceRegistry } from '../registry.ts'
-import type { RouteApp } from '../routes.ts'
-import { checkConfig, CreateTemplateRequest, type TemplateResponse } from '../schemas.ts'
-
-interface RefParams {
-  ref: string
-}
+import type { RouteApp, RouteReply, RouteRequest } from '../routes.ts'
+import {
+  checkConfig,
+  CreateTemplateRequest,
+  type TemplateList,
+  type TemplateResponse,
+} from '../schemas.ts'
 
 /**
  * Every workspace made from a template would claim one id, which a worker
@@ -57,9 +58,18 @@ export function requireOneAccount(registry: WorkspaceRegistry): void {
   }
 }
 
+export interface RouterDeps {
+  resources: ResourceStore
+  registry: WorkspaceRegistry
+}
+
 /** Run a store call; a refusal answers by its code, anything else propagates. */
-export async function stored<T>(registry: WorkspaceRegistry, run: () => Promise<T>): Promise<T> {
-  requireOneAccount(registry)
+export async function stored<T>(
+  registry: WorkspaceRegistry,
+  run: () => Promise<T>,
+  admit = requireOneAccount,
+): Promise<T> {
+  admit(registry)
   try {
     return await run()
   } catch (e) {
@@ -68,25 +78,21 @@ export async function stored<T>(registry: WorkspaceRegistry, run: () => Promise<
   }
 }
 
-export function router(
-  app: RouteApp,
-  deps: {
-    resources: ResourceStore
-    registry: WorkspaceRegistry
-  },
-): void {
-  const { resources, registry } = deps
-  app.get('/v1/templates', () =>
-    stored(registry, async () => ({
-      items: (await resources.listTemplates()).map(present),
-    })),
-  )
+function listTemplates({ registry, resources }: RouterDeps): Promise<TemplateList> {
+  return stored(registry, async () => ({
+    items: (await resources.listTemplates()).map(present),
+  }))
+}
 
-  // A whole workspace config, checked as a create checks one, and kept as
-  // written. A name already saved is a 409. The declared fields are
-  // checked before an unknown key, the config's own fields among them.
-  app.post('/v1/templates', async (req, reply) => {
-    requireOneAccount(registry)
+// A whole workspace config, checked as a create checks one, and kept as
+// written. A name already saved is a 409. The declared fields are
+// checked before an unknown key, the config's own fields among them.
+function createTemplate(
+  { registry, resources }: RouterDeps,
+  req: RouteRequest,
+  reply: RouteReply,
+): Promise<RouteReply> {
+  return stored(registry, async () => {
     const body = req.body
     const parsed = CreateTemplateRequest.safeParse(body)
     if (!parsed.success && parsed.error.issues.some((i) => i.code !== 'unrecognized_keys')) {
@@ -104,24 +110,37 @@ export function router(
       throw new HttpError('invalid_request', NO_WORKSPACE_ID)
     }
     const { name, description } = parsed.data
-    return stored(registry, async () => {
-      const saved = await resources.createTemplate({
-        name,
-        description: description ?? null,
-        config,
-      })
-      return reply.status(201).send(present(saved))
+
+    const saved = await resources.createTemplate({
+      name,
+      description: description ?? null,
+      config,
     })
+    return reply.status(201).send(present(saved))
   })
+}
 
-  app.get<{ Params: RefParams }>('/v1/templates/:ref', (req) =>
-    stored(registry, async () => present(await resources.getTemplate(req.params.ref))),
-  )
+function getTemplate(
+  { registry, resources }: RouterDeps,
+  req: RouteRequest<{ Params: { ref: string } }>,
+): Promise<TemplateResponse> {
+  return stored(registry, async () => present(await resources.getTemplate(req.params.ref)))
+}
 
-  app.delete<{ Params: RefParams }>('/v1/templates/:ref', (req, reply) =>
-    stored(registry, async () => {
-      await resources.deleteTemplate(req.params.ref)
-      return reply.status(204).send()
-    }),
-  )
+function deleteTemplate(
+  { registry, resources }: RouterDeps,
+  req: RouteRequest<{ Params: { ref: string } }>,
+  reply: RouteReply,
+): Promise<RouteReply> {
+  return stored(registry, async () => {
+    await resources.deleteTemplate(req.params.ref)
+    return reply.status(204).send()
+  })
+}
+
+export function router(app: RouteApp, deps: RouterDeps): void {
+  app.get('/v1/templates', listTemplates.bind(undefined, deps))
+  app.post('/v1/templates', createTemplate.bind(undefined, deps))
+  app.get('/v1/templates/:ref', getTemplate.bind(undefined, deps))
+  app.delete('/v1/templates/:ref', deleteTemplate.bind(undefined, deps))
 }

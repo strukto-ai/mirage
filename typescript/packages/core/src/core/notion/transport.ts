@@ -14,11 +14,12 @@
 
 import type { Client, OAuthClientProvider } from '@modelcontextprotocol/client'
 import type { JsonObject } from '../../types.ts'
+import { maskValues } from '../../secrets/summary.ts'
 import { getLogger } from '../../utils/log.ts'
 import { asObject, isRecord, pickString, stringOf } from '../../utils/records.ts'
 import { CommandAnswers } from '../api/responses.ts'
-import { apiRequest, type RetryPolicy } from '../api/client.ts'
-import { ApiError, errorBody } from '../api/errors.ts'
+import { apiRequest, mergeHeaders, type RetryPolicy } from '../api/client.ts'
+import { ApiError, errorBody, headerSecrets } from '../api/errors.ts'
 import type { NotionConfig } from './config.ts'
 import { API_VERSION, DEFAULT_API_BASE_URL } from './constants.ts'
 
@@ -146,11 +147,15 @@ export class NotionAPIError extends ApiError {
   }
 }
 
-function errorOf(response: Response, body: string): NotionAPIError {
+function errorOf(response: Response, body: string, secrets: string[]): NotionAPIError {
   const payload = errorBody(body)
-  const message =
-    stringOf(payload, 'message') || `Notion API error: HTTP ${String(response.status)}`
-  return new NotionAPIError(message, response.status, pickString(payload, 'code'))
+  const message = stringOf(payload, 'message')
+  const code = pickString(payload, 'code')
+  return new NotionAPIError(
+    message ? maskValues(message, secrets) : `Notion API error: HTTP ${String(response.status)}`,
+    response.status,
+    code === null ? null : maskValues(code, secrets),
+  )
 }
 
 /** Refuse a list response Notion marked incomplete. */
@@ -269,12 +274,14 @@ export class HttpNotionTransport implements NotionTransport {
       apiRequest(call.method, `${this.baseUrl}${call.path}`, {
         fetchFn: this.fetch,
         timeout: this.timeout,
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          'Notion-Version': this.apiVersion,
-          ...(call.form === undefined ? { 'Content-Type': 'application/json' } : {}),
-          ...(call.headers ?? {}),
-        },
+        headers: mergeHeaders(
+          {
+            Authorization: `Bearer ${this.apiKey}`,
+            'Notion-Version': this.apiVersion,
+            ...(call.form === undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          call.headers,
+        ),
         params,
         ...(call.form !== undefined
           ? { body: call.form }
@@ -282,16 +289,23 @@ export class HttpNotionTransport implements NotionTransport {
             ? { json: call.body ?? {} }
             : {}),
         read,
-        errorOf: errorOf,
+        errorOf: (response, text) =>
+          errorOf(response, text, [this.apiKey, ...headerSecrets(call.headers ?? {})]),
         retry: RATE_LIMIT_RETRY,
       })
     // A search and a data source's query are reads sent as a POST.
     const asks =
       call.method === 'GET' ||
       (call.method === 'POST' && (call.path === '/search' || call.path.endsWith('/query')))
-    const data = asks
-      ? await this.answers.ask([call.method, call.path, params, call.body], send)
-      : await this.answers.change(() => send('json'))
+    // Overrides can select another account or version. Keep credentials
+    // out of the cache key and leave the default answer intact.
+    let data: unknown
+    if (!asks) data = await this.answers.change(() => send('json'))
+    else if (call.form !== undefined || (call.headers && Object.keys(call.headers).length > 0)) {
+      data = await send('json')
+    } else {
+      data = await this.answers.ask([call.method, call.path, params, call.body], send)
+    }
     return (data ?? {}) as Record<string, unknown>
   }
 

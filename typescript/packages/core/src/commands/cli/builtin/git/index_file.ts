@@ -161,7 +161,7 @@ export async function readIndex(repo: Repo, vfs: Files): Promise<IndexState> {
  * @param staged the paths to set, mapped to what should be recorded for them
  * @param removed the paths to drop from the index entirely
  */
-export async function updateIndex(
+export async function writeIndex(
   repo: Repo,
   staged: ReadonlyMap<string, StagedEntry>,
   removed: Iterable<string> = [],

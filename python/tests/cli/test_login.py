@@ -70,6 +70,7 @@ class FakeClerk:
         token_endpoint (str | None): the token endpoint the issuer
             names; None names its own.
         refuse_code (bool): whether the issuer refuses every code.
+        empty_token (bool): answer a code exchange with an empty token.
     """
 
     def __init__(
@@ -81,6 +82,7 @@ class FakeClerk:
         meta_status: int = 200,
         token_endpoint: str | None = None,
         refuse_code: bool = False,
+        empty_token: bool = False,
     ) -> None:
         self.publishes = publishes
         self.deny = deny
@@ -89,6 +91,7 @@ class FakeClerk:
         self.meta_status = meta_status
         self.token_endpoint = token_endpoint
         self.refuse_code = refuse_code
+        self.empty_token = empty_token
         self.codes: dict[str, dict[str, str]] = {}
         self.url = ""
 
@@ -180,7 +183,9 @@ class FakeClerk:
                 self.reply(
                     200,
                     {
-                        "access_token": _jwt({"sub": "user_alice"}),
+                        "access_token": ""
+                        if clerk.empty_token
+                        else _jwt({"sub": "user_alice"}),
                         "refresh_token": "r1",
                         "expires_in": 86400,
                         "token_type": "Bearer",
@@ -234,20 +239,29 @@ def test_browser_login_signs_in_with_pkce_and_keeps_the_tokens(clerk, browser):
     assert sent["redirect_uri"][0].startswith("http://127.0.0.1:")
 
 
-def test_a_callback_with_another_state_is_turned_away(clerk, monkeypatch):
+def test_an_ambiguous_or_mismatched_callback_is_turned_away(
+    clerk, monkeypatch
+):
     forged: list[int] = []
 
     def visit(url: str) -> bool:
-        redirect = parse_qs(urlsplit(url).query)["redirect_uri"][0]
-        forged.append(
-            httpx.get(f"{redirect}?code=forged&state=other").status_code
-        )
+        params = parse_qs(urlsplit(url).query)
+        redirect = params["redirect_uri"][0]
+        state = params["state"][0]
+        for query in (
+            "code=forged&state=other",
+            f"code=forged&state=other&state={state}",
+            f"code=forged&state={state}&state=other",
+            f"code=a&code=b&state={state}",
+            f"code=a&error=denied&state={state}",
+        ):
+            forged.append(httpx.get(f"{redirect}?{query}").status_code)
         httpx.get(url, follow_redirects=True, timeout=10)
         return True
 
     monkeypatch.setattr(login_module.webbrowser, "open", visit)
     login = browser_login(clerk.url)
-    assert forged == [404]
+    assert forged == [404] * 5
     assert login is not None
     assert login.refresh_token == "r1"
 
@@ -294,6 +308,10 @@ def test_each_failure_on_the_way_to_a_login_is_named(browser, closed_url):
             "could not reach the issuer",
         ),
         ({"refuse_code": True}, "the issuer refused the code: invalid_grant"),
+        (
+            {"empty_token": True},
+            "the issuer did not return a valid access token",
+        ),
     ]
     for opts, message in cases:
         with FakeClerk(**opts).serving() as fake:

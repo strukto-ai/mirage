@@ -58,6 +58,7 @@ from mirage.server.clone import (
     override_tools,
 )
 from mirage.server.constants import MAX_SNAPSHOT_BYTES, SERVER_FULL_FIX
+from mirage.server.e2b import constants as e2b
 from mirage.server.errors import (
     INTERNAL_MESSAGE,
     ErrorCode,
@@ -98,6 +99,7 @@ from mirage.server.routers.templates import (
     NO_WORKSPACE_ID,
     require_one_account,
     store_refusal,
+    stored,
 )
 from mirage.server.routers.vfs import require_entry
 from mirage.server.schemas import (
@@ -288,6 +290,18 @@ async def is_stopped(request: Request, workspace_id: str) -> bool:
     return await registry.saved_config(workspace_id, account) is not None
 
 
+def _require_build_room(registry: WorkspaceRegistry) -> None:
+    if registry.draining:
+        raise _shutting_down()
+    if not registry.has_room():
+        refused("max_workspaces")
+        raise HttpError(
+            ErrorCode.SERVER_FULL,
+            f"server is at max_workspaces ({registry.max_workspaces})",
+            fix=SERVER_FULL_FIX,
+        )
+
+
 @asynccontextmanager
 async def _claimed(
     request: Request, workspace_id: str, *, ephemeral: bool = False
@@ -308,15 +322,7 @@ async def _claimed(
         ephemeral (bool): reserve only a fresh id without keeping a claim.
     """
     registry = request.app.state.registry
-    if registry.draining:
-        raise _shutting_down()
-    if not registry.has_room():
-        refused("max_workspaces")
-        raise HttpError(
-            ErrorCode.SERVER_FULL,
-            f"server is at max_workspaces ({registry.max_workspaces})",
-            fix=SERVER_FULL_FIX,
-        )
+    _require_build_room(registry)
     account = request.state.account
     if ephemeral:
         if await registry.has_saved_workspace(
@@ -701,10 +707,8 @@ async def template_config(
         request (Request): the HTTP request, for the app's store.
         ref (str): the saved template name.
     """
-    try:
-        template = await request.app.state.resources.get_template(ref)
-    except ResourceError as e:
-        raise store_refusal(e) from e
+    with stored(request) as store:
+        template = await store.get_template(ref)
     try:
         config = check_config(template.config)
     except ValueError as e:
@@ -712,6 +716,35 @@ async def template_config(
     if config.workspace_id is not None:
         raise HttpError(ErrorCode.INVALID_REQUEST, NO_WORKSPACE_ID)
     return config, template.config
+
+
+async def create_sandbox_workspace(
+    request: Request, response: Response
+) -> WorkspaceEntry:
+    saved = None
+    if not request.app.state.registry.accounts_required:
+        try:
+            saved = await template_config(request, e2b.BASE_TEMPLATE)
+        except HttpError as exc:
+            if exc.code != ErrorCode.NOT_FOUND:
+                raise
+            logger.debug("using the built-in E2B base because %s", exc.message)
+    if saved is None:
+        written = {
+            "mode": "read",
+            "mounts": {e2b.HOME: {"vfs": "ram", "mode": "write"}},
+            "env": {"HOME": e2b.HOME},
+        }
+        config = check_config(written)
+    else:
+        config, written = saved
+    entry = await open_workspace(
+        request, response, new_workspace_id(), config, written, ephemeral=True
+    )
+    if request.app.state.registry.draining:
+        await request.app.state.registry.remove(entry.id)
+        raise HttpError(ErrorCode.SHUTTING_DOWN, "server is shutting down")
+    return entry
 
 
 async def _with_saved(
@@ -737,8 +770,7 @@ async def _with_saved(
             take.
     """
     refs = secret_refs(written)
-    store = request.app.state.resources
-    try:
+    with stored(request) as store:
         named = (
             written
             if request.app.state.registry.accounts_required
@@ -752,8 +784,6 @@ async def _with_saved(
         elif named is not written:
             config = check_config(named)
         return config, await open_connections(store, bindings, targets)
-    except ResourceError as e:
-        raise store_refusal(e) from e
 
 
 async def open_workspace(

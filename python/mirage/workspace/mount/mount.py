@@ -237,6 +237,8 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 CmdKey = tuple[str, str | None]
+OpCall = Callable[..., Any]
+ReadFn = Callable[..., Awaitable[ByteSource] | AsyncIterator[bytes]]
 
 
 def _wrap_mount_streams(
@@ -300,11 +302,11 @@ def _wrap_stream(result: Any, mount_id: str, activity: Activity) -> Any:
 
 
 @functools.cache
-def _parameters(fn: Callable[..., Any]) -> tuple[frozenset[str], bool]:
+def _parameters(fn: OpCall) -> tuple[frozenset[str], bool]:
     """The keywords ``fn`` declares and whether it takes arbitrary ones.
 
     Args:
-        fn (Callable[..., Any]): an unbound function.
+        fn (OpCall): an unbound function.
     """
     params = inspect.signature(fn).parameters.values()
     names = frozenset(
@@ -319,9 +321,7 @@ def _parameters(fn: Callable[..., Any]) -> tuple[frozenset[str], bool]:
     return names, any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
 
 
-def _taken(
-    name: str, fn: Callable[..., Any], kwargs: dict[str, Any]
-) -> dict[str, Any]:
+def _taken(name: str, fn: OpCall, kwargs: dict[str, Any]) -> dict[str, Any]:
     """The keywords of ``kwargs`` that ``fn`` takes.
 
     The mount hands every function its ``index``. A readdir must name
@@ -331,7 +331,7 @@ def _taken(
 
     Args:
         name (str): the function the caller named, which the error names.
-        fn (Callable[..., Any]): the function about to run.
+        fn (OpCall): the function about to run.
         kwargs (dict[str, Any]): the call's keywords.
     """
     bound = fn.func if isinstance(fn, functools.partial) else fn
@@ -358,31 +358,31 @@ def _taken(
     return {k: v for k, v in kwargs.items() if k in names}
 
 
-def _wants(fn: Callable[..., Any]) -> frozenset[str]:
+def _wants(fn: OpCall) -> frozenset[str]:
     """The stats ``fn`` declares it is handed (``HANDED``).
 
     Args:
-        fn (Callable[..., Any]): a backend function.
+        fn (OpCall): a backend function.
     """
     target = fn.func if isinstance(fn, functools.partial) else fn
     names, variadic = _parameters(getattr(target, "__func__", target))
     return frozenset() if variadic else names & HANDED
 
 
-def _takes_index(fn: Callable[..., Any]) -> bool:
+def _takes_index(fn: OpCall) -> bool:
     """Whether a backend function takes the mount's index, to answer a
     fresh check itself.
 
     Args:
-        fn (Callable[..., Any]): the backend function.
+        fn (OpCall): the backend function.
     """
     target = fn.func if isinstance(fn, functools.partial) else fn
     names, variadic = _parameters(getattr(target, "__func__", target))
     return variadic or "index" in names
 
 
-def _handed_on(
-    fn: Callable[..., Any],
+def _handed_of(
+    fn: OpCall,
     index: IndexCacheStore,
     consume_all: bool = False,
     check_remaining: Callable[[int], None] | None = None,
@@ -394,7 +394,7 @@ def _handed_on(
     was found, as it does a ranged read's ``version``.
 
     Args:
-        fn (Callable[..., Any]): the backend function.
+        fn (OpCall): the backend function.
         index (IndexCacheStore): the mount's index.
         consume_all (bool): a streamed reader intends to consume every byte.
         check_remaining (Callable | None): check the bytes left in a copy.
@@ -642,7 +642,7 @@ async def _recorded(
 
 
 async def _read_window(
-    read: Callable[..., Awaitable[ByteSource] | AsyncIterator[bytes]],
+    read: ReadFn,
     ranges: bool,
     counted: bool,
     path: PathSpec,
@@ -664,7 +664,7 @@ async def _read_window(
     even where an HTTP store refuses with 416.
 
     Args:
-        read (Callable[..., Awaitable[ByteSource] | AsyncIterator[bytes]]):
+        read (ReadFn):
             the VFS's read, or the renderer for the path's filetype.
         ranges (bool): whether the reader accepts a byte window.
         counted (bool): whether the RAM store already accounts for the bytes.
@@ -684,7 +684,7 @@ async def _read_window(
         return b""
     window = window_for(offset, size)
     if ranges and window is not None:
-        pinned = _handed_on(
+        pinned = _handed_of(
             read, index, entry=entry, parent=parent, version=version
         )
         try:
@@ -700,7 +700,7 @@ async def _read_window(
             if not is_unsatisfiable_range(exc):
                 raise
             return b""
-    handed = _handed_on(read, index, entry=entry, parent=parent)
+    handed = _handed_of(read, index, entry=entry, parent=parent)
     return await _collected(
         read(path, **handed), path, window, index.clock, counted
     )
@@ -2075,9 +2075,7 @@ class MountEntry:
         """
         return bool(self._callers(name, get_extension(path)))
 
-    def _callers(
-        self, name: str, filetype: str | None
-    ) -> list[Callable[..., Any]]:
+    def _callers(self, name: str, filetype: str | None) -> list[OpCall]:
         """What answers ``op_name`` on this mount, in the order to try.
 
         A rendered filetype's renderer answers a read before ``read``
@@ -2094,7 +2092,7 @@ class MountEntry:
         """
         vfs = self.vfs
         if name == "read":
-            levels: list[Callable[..., Any]] = []
+            levels: list[OpCall] = []
             renderer = (
                 vfs.renderers.get(filetype) if filetype is not None else None
             )
@@ -2170,7 +2168,7 @@ class MountEntry:
                 path,
                 data,
                 **staged,
-                **_handed_on(write, index, entry=entry, parent=parent),
+                **_handed_of(write, index, entry=entry, parent=parent),
             )
         finally:
             await close_quietly(data)
@@ -2200,7 +2198,7 @@ class MountEntry:
             return await append(
                 path,
                 data,
-                **_handed_on(append, index, entry=entry, parent=parent),
+                **_handed_of(append, index, entry=entry, parent=parent),
             )
         finally:
             await close_quietly(data)
@@ -2224,7 +2222,7 @@ class MountEntry:
             replace: Callable[..., Awaitable[WriteResult]] = self.vfs._replace
             handed = await self._handed(replace, request.path, {}, index)
             return await replace(
-                request, **_handed_on(replace, NULL_INDEX, **handed)
+                request, **_handed_of(replace, NULL_INDEX, **handed)
             )
         finally:
             await close_quietly(request.body)
@@ -2333,7 +2331,7 @@ class MountEntry:
         handed = await self._handed(read, path, {}, index)
         return read(
             path,
-            **_handed_on(read, index, consume_all, check_remaining, **handed),
+            **_handed_of(read, index, consume_all, check_remaining, **handed),
         )
 
     async def _write(
@@ -2350,7 +2348,7 @@ class MountEntry:
         write: Callable[..., Awaitable[WriteResult]] = self.vfs.write
         handed = await self._handed(write, path, {}, index)
         return await write(
-            path, data, **_handed_on(write, NULL_INDEX, **handed)
+            path, data, **_handed_of(write, NULL_INDEX, **handed)
         )
 
     async def _pwrite(
@@ -2374,7 +2372,7 @@ class MountEntry:
         """
         at = expect_offset(offset, path)
         pwrite: Callable[..., Awaitable[WriteResult]] = self.vfs.pwrite
-        handed = _handed_on(pwrite, index, entry=entry)
+        handed = _handed_of(pwrite, index, entry=entry)
         if isinstance(data, bytes):
             return await pwrite(path, data, at, **handed)
         result = None
@@ -2519,15 +2517,15 @@ class MountEntry:
             self._asks_by_path or self.vfs.supports("write")
         ) and await unproven_miss(index, key)
 
-    def _backend_fn(self, fn: Callable[..., Any]) -> Callable[..., Any]:
+    def _backend_fn(self, fn: OpCall) -> OpCall:
         """The VFS function a mount wrapper calls, whose parameters say
         which stats it is handed.
 
         Args:
-            fn (Callable[..., Any]): what ``_callers`` answered.
+            fn (OpCall): what ``_callers`` answered.
         """
         if isinstance(fn, functools.partial) and fn.func is _read_window:
-            return cast(Callable[..., Any], fn.args[0])
+            return cast(OpCall, fn.args[0])
         if fn == self._mkdir:
             return self.vfs.mkdir
         if fn == self._pwrite:
@@ -2690,7 +2688,7 @@ class MountEntry:
             else self.cache_manager.generation
         )
         try:
-            row = await stat(scope, **_handed_on(stat, index, **handed))
+            row = await stat(scope, **_handed_of(stat, index, **handed))
             if not _wants(stat):
                 await self._observe(index, [scope])
             self._note_live(scope, index, stat, row, generation)
@@ -2732,7 +2730,7 @@ class MountEntry:
         manager = self.cache_manager
         generation = None if manager is None else manager.generation
         listed = await self._invoke(
-            "readdir", readdir, path, (), _handed_on(readdir, index, **handed)
+            "readdir", readdir, path, (), _handed_of(readdir, index, **handed)
         )
         return await keep_listing(
             index,
@@ -2862,16 +2860,16 @@ class MountEntry:
         """
         stat: Callable[..., Awaitable[FileStat]] = self.vfs.stat
         if not self._lists:
-            return await stat(path, **_handed_on(stat, index))
+            return await stat(path, **_handed_of(stat, index))
         stored = await self._stored("stat", path, index)
         if stored is not None:
             return stored
         handed = await self._handed(stat, path, {}, index)
-        return await stat(path, **_handed_on(stat, index, **handed))
+        return await stat(path, **_handed_of(stat, index, **handed))
 
     async def _handed(
         self,
-        fn: Callable[..., Any],
+        fn: OpCall,
         scope: PathSpec,
         kwargs: dict[str, Any],
         index: IndexCacheStore,
@@ -2879,7 +2877,7 @@ class MountEntry:
         """The stats ``fn`` declares, each found in the stored listings.
 
         Args:
-            fn (Callable[..., Any]): the function about to run.
+            fn (OpCall): the function about to run.
             scope (PathSpec): its path, keyed below the mount.
             kwargs (dict[str, Any]): its keywords; a rename's or a copy's
                 ``dst`` is the destination.
@@ -2949,7 +2947,7 @@ class MountEntry:
         self,
         scope: PathSpec,
         index: IndexCacheStore,
-        fn: Callable[..., Any],
+        fn: OpCall,
         result: Any,
         generation: int | None,
     ) -> None:
@@ -2963,7 +2961,7 @@ class MountEntry:
             scope (PathSpec): the stat's path, keyed below the mount.
             index (IndexCacheStore): the index the stat ran under; a
                 probe's own store records through the probe.
-            fn (Callable[..., Any]): the function that answered.
+            fn (OpCall): the function that answered.
             result (Any): what the backend answered.
             generation (int | None): cache generation before the backend call.
         """
@@ -3049,7 +3047,7 @@ class MountEntry:
     async def _run(
         self,
         name: str,
-        fn: Callable[..., Any],
+        fn: OpCall,
         scope: PathSpec,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
@@ -3065,7 +3063,7 @@ class MountEntry:
 
         Args:
             name (str): the op name.
-            fn (Callable[..., Any]): the function.
+            fn (OpCall): the function.
             scope (PathSpec): its path, keyed below the mount.
             args (tuple[Any, ...]): its positionals after the path.
             kwargs (dict[str, Any]): its keywords, ``index`` among them.
@@ -3100,7 +3098,7 @@ class MountEntry:
     async def _invoke(
         self,
         name: str,
-        fn: Callable[..., Any],
+        fn: OpCall,
         scope: PathSpec,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
@@ -3109,7 +3107,7 @@ class MountEntry:
 
         Args:
             name (str): the op name.
-            fn (Callable[..., Any]): the function.
+            fn (OpCall): the function.
             scope (PathSpec): its path, keyed below the mount.
             args (tuple[Any, ...]): its positionals after the path.
             kwargs (dict[str, Any]): the keywords on offer.
@@ -4154,7 +4152,7 @@ class MountEntry:
             else _as_stream(
                 read(
                     scope,
-                    **_handed_on(
+                    **_handed_of(
                         read, self.index, consume_all, check_remaining
                     ),
                 )

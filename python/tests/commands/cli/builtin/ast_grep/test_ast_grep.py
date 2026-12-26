@@ -25,13 +25,13 @@ from mirage.commands.cli.builtin.ast_grep import (
     _os_error,
 )
 from mirage.commands.cli.builtin.ast_grep.config import AstGrepConfig
-from mirage.commands.cli.builtin.ast_grep.engine import Reply, process
+from mirage.commands.cli.builtin.ast_grep.engine import Reply, Request, process
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import ConfigClient
 from mirage.io.types import materialize
-from mirage.types import FileStat, JsonValue, MountMode, PathSpec
+from mirage.types import FileStat, MountMode, PathSpec
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
@@ -1216,7 +1216,7 @@ async def test_an_outline_counts_what_it_reports_against_memory(
     real = process
 
     def recorded(
-        options: dict[str, JsonValue], data: bytes, room: int, max_memory: int
+        options: Request, data: bytes, room: int, max_memory: int
     ) -> Reply:
         if options["verb"] == "outline":
             rooms.append(room)

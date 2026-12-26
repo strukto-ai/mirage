@@ -33,6 +33,7 @@ import type { CommitFacts } from './format.ts'
 import { MINIMUM_ABBREV } from './ref_fields.ts'
 import { BRANCH_PREFIX, loadRefs, mapped, parseRefspec, SYMREF_PREFIX, TAG_PREFIX } from './refs.ts'
 import {
+  configValues,
   commitFacts,
   expandedId,
   readCommit,
@@ -44,7 +45,6 @@ import {
 } from './repo.ts'
 import { decoded, guarded, located, placeOf, placed, rooted } from './seen.ts'
 import type { AncestryStep, GitObject, RefUpstream, RevOp } from './types.ts'
-import { configValues } from './fs.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
 
 const ANCESTOR = '~'
@@ -133,11 +133,10 @@ function splitOperators(revision: string): [string, RevOp[]] {
   return [base === '' ? HEAD : base, ops]
 }
 
-/** Load one commit's parents by object id, or report the revision as unknown. */
-async function parentsOf(repo: Repo, oid: string, revision: string): Promise<string[]> {
+/** Load a commit by object id, attributing a missing or mistyped object to its revision. */
+async function commitAt(repo: Repo, oid: string, revision: string): ReturnType<typeof readCommit> {
   try {
-    const commit = await readCommit(repo, oid)
-    return commit.parent
+    return await readCommit(repo, oid)
   } catch (err) {
     if (err instanceof Errors.NotFoundError || err instanceof Errors.ObjectTypeError)
       throw new AmbiguousArgumentError(revision)
@@ -161,7 +160,7 @@ async function applyStep(
   let current = oid
   if (step.firstParent) {
     for (let i = 0; i < step.count; i++) {
-      const parents = await parentsOf(repo, current, revision)
+      const { parent: parents } = await commitAt(repo, current, revision)
       const first = parents[0]
       if (first === undefined) throw new AmbiguousArgumentError(revision)
       current = first
@@ -169,7 +168,7 @@ async function applyStep(
     return current
   }
   if (step.count === 0) return current
-  const parents = await parentsOf(repo, current, revision)
+  const { parent: parents } = await commitAt(repo, current, revision)
   const picked = parents[step.count - 1]
   if (picked === undefined) throw new AmbiguousArgumentError(revision)
   return picked
@@ -251,17 +250,23 @@ async function namedObject(repo: Repo, spelled: string, revision: string): Promi
     oid = await refOid(repo, base)
   } catch (err) {
     if (!(err instanceof Errors.NotFoundError)) throw err
-    if (base.length < MINIMUM_ABBREV) throw new AmbiguousArgumentError(revision)
-    try {
-      return await expandedId(repo, base)
-    } catch (missed) {
-      if (missed instanceof Errors.NotFoundError || missed instanceof Errors.AmbiguousError)
-        throw new AmbiguousArgumentError(revision)
-      throw missed
-    }
+    const found = await objectAt(repo, base)
+    if (found === null) throw new AmbiguousArgumentError(revision)
+    return found
   }
   await noteAmbiguity(repo, base)
   return oid
+}
+
+/** Resolve only an object id. The caller decides how a missing or ambiguous id is reported. */
+async function objectAt(repo: Repo, revision: string): Promise<string | null> {
+  if (revision.length < MINIMUM_ABBREV) return null
+  try {
+    return await expandedId(repo, revision)
+  } catch (err) {
+    if (err instanceof Errors.NotFoundError || err instanceof Errors.AmbiguousError) return null
+    throw err
+  }
 }
 
 /**
@@ -753,14 +758,9 @@ export async function tagObject(repo: Repo, stem: string): Promise<GitObject | n
     oid = await refOid(repo, `${TAG_PREFIX}${stem}`)
   } catch (err) {
     if (!(err instanceof Errors.NotFoundError)) throw err
-    if (stem.length < MINIMUM_ABBREV) return null
-    try {
-      oid = await expandedId(repo, stem)
-    } catch (missed) {
-      if (missed instanceof Errors.NotFoundError || missed instanceof Errors.AmbiguousError)
-        return null
-      throw missed
-    }
+    const expanded = await objectAt(repo, stem)
+    if (expanded === null) return null
+    oid = expanded
   }
   let found: GitObject
   try {

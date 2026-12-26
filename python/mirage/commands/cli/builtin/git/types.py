@@ -398,7 +398,7 @@ class RefSortKey:
     version: bool = False
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class RefObject:
     """An object as ref fields read it: its id, type and content.
 

@@ -113,8 +113,10 @@ export function settled(changedNs: bigint, nowNs: bigint, window = RACY_WINDOW_N
  * @param ns nanoseconds since the epoch, as `stampAfter` gives
  */
 export function stampIso(ns: bigint): string {
-  const seconds = ns / 1_000_000_000n
-  const fraction = (ns % 1_000_000_000n).toString().padStart(9, '0')
+  const remainder = ns % 1_000_000_000n
+  const nanos = remainder < 0n ? remainder + 1_000_000_000n : remainder
+  const seconds = (ns - nanos) / 1_000_000_000n
+  const fraction = nanos.toString().padStart(9, '0')
   const whole = new Date(Number(seconds) * 1000).toISOString().slice(0, 19)
   return `${whole}.${fraction}Z`
 }
@@ -218,7 +220,13 @@ export function isoTimestamp(value: string | null | undefined): number | null {
   if (value === undefined || value === null || value === '') return null
   const asIs = /^\d{4}-\d\d-\d\d$|(Z|[+-]\d\d:?\d\d)$/.test(value)
   const ms = Date.parse(asIs ? value : `${value}Z`)
-  return Number.isNaN(ms) ? null : ms / 1000
+  if (Number.isNaN(ms)) return null
+  // Date.parse drops digits after milliseconds. Retain the next three
+  // that datetime.fromisoformat reads, including just before the epoch.
+  const dot = value.indexOf('.')
+  if (dot < 0) return ms / 1000
+  const fraction = /^\d{3}(\d{1,3})/.exec(value.slice(dot + 1))?.[1]
+  return fraction === undefined ? ms / 1000 : (ms * 1000 + Number(fraction.padEnd(3, '0'))) / 1e6
 }
 
 // Whether an epoch-seconds timestamp sits inside an inclusive mtime window.

@@ -532,6 +532,23 @@ async function storedTime(
   return [Math.floor(placed.getTime() / 1000), null]
 }
 
+// What tar needs from the mount it runs on. `stat` and `walk` are what
+// make a directory operand archivable at all; `isDir` answers on two
+// channels so a prefix-store directory (no object of its own) is not
+// mistaken for an absent one.
+interface TarDeps {
+  stream: (p: PathSpec, offset?: number, size?: number | null) => AsyncIterable<Uint8Array>
+  stat: StatFn
+  walk: WalkFn
+  isDir: DirProbe
+  // The archive's length where `stream` reads it a range at a time, so
+  // -t, -x and -d open it past a member's data they pass over, as GNU's
+  // tar seeks; left off, it is read through.
+  sized?: (p: PathSpec) => Promise<number | null>
+  // Told the files the archive takes, in order, before the first is read.
+  reads?: (files: readonly PathSpec[]) => void
+}
+
 /**
  * Plan what the host decides and run mirage-rs's tar over it: -c walks its
  * operands and checks every -C here, then the engine encodes; -t and -x
@@ -544,22 +561,7 @@ export async function tarGeneric(
   paths: PathSpec[],
   texts: readonly string[],
   ctx: Context,
-  // What tar needs from the mount it runs on. `stat` and `walk` are what
-  // make a directory operand archivable at all; `isDir` answers on two
-  // channels so a prefix-store directory (no object of its own) is not
-  // mistaken for an absent one.
-  deps: {
-    stream: (p: PathSpec, offset?: number, size?: number | null) => AsyncIterable<Uint8Array>
-    stat: StatFn
-    walk: WalkFn
-    isDir: DirProbe
-    // The archive's length where `stream` reads it a range at a time, so
-    // -t, -x and -d open it past a member's data they pass over, as GNU's
-    // tar seeks; left off, it is read through.
-    sized?: (p: PathSpec) => Promise<number | null>
-    // Told the files the archive takes, in order, before the first is read.
-    reads?: (files: readonly PathSpec[]) => void
-  },
+  deps: TarDeps,
   relay = false,
 ): Promise<CommandFnResult> {
   const prefix = relay ? '' : mountRoot(ctx)
@@ -576,6 +578,19 @@ export async function tarGeneric(
           rawPath: '-',
         })
   const directories = flags.directories.map((dir) => makePathSpec(dir.virtual, prefix, dir))
+  return tar({ ...flags, archive, directories }, paths, texts, ctx, deps, prefix)
+}
+
+/** Plan the archive operation once its operands have been bound to the mount. */
+async function tar(
+  flags: TarFlags & { archive: PathSpec },
+  paths: PathSpec[],
+  texts: readonly string[],
+  ctx: Context,
+  deps: TarDeps,
+  prefix: string,
+): Promise<CommandFnResult> {
+  const { archive, directories } = flags
   const stdin = ctx.stdin ?? null
   const listed = await listedNames(flags, deps.stream, stdin, directories, ctx.cwd)
   const sources = flags.create || flags.append || flags.update

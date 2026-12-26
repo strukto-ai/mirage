@@ -14,6 +14,7 @@
 
 import asyncio
 import json
+import logging
 import threading
 import time
 from collections.abc import Iterator
@@ -339,6 +340,30 @@ async def test_jwt_mode_rejects_a_token_without_sub(rsa_keys, tmp_path):
     async with _client(app, _bearer(rsa_keys, {})) as c:
         r = await c.get("/v1/workspaces")
         assert r.status_code == 401
+
+
+@pytest.mark.no_auth_override
+@pytest.mark.asyncio
+async def test_unauthorized_does_not_echo_claims(rsa_keys, tmp_path, caplog):
+    app = _jwt_app(rsa_keys, tmp_path)
+    headers = _bearer(rsa_keys, {"sub": "agent", "aud": "private-marker"})
+    with caplog.at_level(
+        logging.WARNING, logger="mirage.server.auth.middleware"
+    ):
+        async with _client(app, headers) as client:
+            response = await client.get("/v1/workspaces")
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert response.json() == {
+        "error": {"code": "unauthorized", "message": "unauthorized"}
+    }
+    assert any(
+        record.name == "mirage.server.auth.middleware"
+        and record.levelno == logging.WARNING
+        for record in caplog.records
+    )
+    assert "private-marker" not in caplog.text
+    assert headers["Authorization"].removeprefix("Bearer ") not in caplog.text
 
 
 @pytest.mark.no_auth_override

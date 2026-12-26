@@ -34,6 +34,15 @@ describe('parseTime', () => {
 })
 
 describe('TimeRange', () => {
+  it.each(['2026-06-01T00:00:00Z', '2026-06-01T00:00:00+01:00'])(
+    'refuses an equal or earlier end instant %s',
+    (end) => {
+      expect(() => new TimeRange('2026-06-01T00:00:00Z', end)).toThrow(
+        'start_time must be earlier than end_time',
+      )
+    },
+  )
+
   it('is bounded by either end', () => {
     expect(new TimeRange().bounded).toBe(false)
     expect(new TimeRange('2026-06-01T00:00:00Z', null).bounded).toBe(true)

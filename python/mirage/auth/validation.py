@@ -16,10 +16,9 @@
 import re
 from collections.abc import Mapping
 
-from pydantic import AnyHttpUrl
-
 from mirage.auth.constants import CONNECTION_PROVIDERS
 from mirage.auth.errors import InvalidConnection
+from mirage.auth.oauth.config import carries_credentials
 from mirage.auth.types import ConnectionProvider
 from mirage.core.api.constants import HEADER_NAME, HEADER_VALUE
 from mirage.secrets.sources import is_config_pointer
@@ -92,14 +91,9 @@ def _auth_fields(
 
 
 def _endpoint(value: str) -> bool:
-    if not value.isprintable():
+    if not re.fullmatch(r"https://[^/\\?#@%]+(?:/[^\\?#]*)?", value):
         return False
-    if not re.fullmatch(r"https://[^/\\?#@%\s]+(?:/[^\\?#\s]*)?", value):
-        return False
-    try:
-        return AnyHttpUrl(value).port != 0
-    except ValueError:
-        return False
+    return carries_credentials(value)
 
 
 def _positive_id(value: JsonValue) -> bool:

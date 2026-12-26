@@ -13,16 +13,8 @@ import {
 import * as constants from './constants.ts'
 import { isProcessStart } from './process.ts'
 import { SandboxNotRunning } from './errors.ts'
-import {
-  type AccessHeaders,
-  isLive,
-  type LifecycleBackend,
-  nowMs,
-  Sandbox,
-  type SandboxRecord,
-  sandboxIdOf,
-  verifyAccess,
-} from './sandbox.ts'
+import { type AccessHeaders, requireSandbox, sandboxIdOf } from './routing.ts'
+import { isLive, type LifecycleBackend, nowMs, Sandbox, type SandboxRecord } from './sandbox.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.server.e2b.node')
@@ -34,17 +26,17 @@ export function sandboxOwner(account: string | null): string {
 
 export function sandboxAccount(
   sandboxes: MemoryLifecycleBackend | null,
-  headers: Parameters<MemoryLifecycleBackend['requireAccess']>[0],
+  headers: AccessHeaders,
 ): string | null {
   return sandboxAccess(sandboxes, headers)?.workspaceEntry.owner ?? null
 }
 
 function sandboxAccess(
   sandboxes: MemoryLifecycleBackend | null,
-  headers: Parameters<MemoryLifecycleBackend['requireAccess']>[0],
+  headers: AccessHeaders,
 ): SandboxEntry | null {
   try {
-    return sandboxes?.requireAccess(headers) ?? null
+    return sandboxes === null ? null : requireSandbox(headers, (id) => sandboxes.active(id))
   } catch (error) {
     if (!(error instanceof HttpError)) throw error
     logger.debug?.(`sandbox access could not be verified: ${error.message}`)
@@ -56,7 +48,7 @@ export function sandboxWorkspace(
   sandboxes: MemoryLifecycleBackend | null,
   path: string,
   request: Pick<RouteRequest, 'method' | 'params' | 'account'> & {
-    headers: Parameters<MemoryLifecycleBackend['requireAccess']>[0]
+    headers: AccessHeaders
   },
 ): string | null {
   if (sandboxes === null) return null
@@ -147,14 +139,6 @@ export class MemoryLifecycleBackend implements LifecycleBackend {
     }
     const entry = this.entryOf(workspaceId)
     if (entry !== null) await this.removeEntry(entry)
-  }
-
-  requireAccess(headers: AccessHeaders): SandboxEntry {
-    const id = sandboxIdOf(headers)
-    const held = id === null ? null : this.active(id)
-    verifyAccess(headers, held?.record ?? null)
-    if (held === null) throw new SandboxNotRunning()
-    return held
   }
 
   async close(): Promise<void> {

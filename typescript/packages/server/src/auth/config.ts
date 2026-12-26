@@ -45,7 +45,7 @@ export const AUTHORIZATION_SERVER_PATH = '/.well-known/oauth-authorization-serve
  * How the server checks a JWT: the one accepted algorithm; the issuer's
  * public key (PEM), or the URL where it publishes its keys; the required
  * `iss`; the audiences a token with `aud` must name one of; the parties a
- * token without `aud` must carry as its `azp`; the leeway on `exp`; and
+ * token without `aud` must carry as its `azp`; the leeway on `exp`, `nbf` and `iat`; and
  * the issuer's OAuth client that `mirage login` signs in through,
  * published at `/.well-known/oauth-protected-resource` (absent publishes
  * no login).

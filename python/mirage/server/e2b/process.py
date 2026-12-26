@@ -5,7 +5,7 @@ import json
 import logging
 import re
 
-from fastapi import Request, Response
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
 from mirage.io.errors import PipeClosed
@@ -19,7 +19,7 @@ from mirage.server.e2b.errors import (
 )
 from mirage.server.e2b.routing import require_sandbox
 from mirage.server.e2b.sandbox import Sandbox
-from mirage.server.e2b.stream import ProcessResponse
+from mirage.server.e2b.stream import ProcessResponse, remaining_seconds
 from mirage.server.errors import ErrorCode, HttpError
 from mirage.server.multipart import MAX_REQUEST_PART
 from mirage.types import JsonValue
@@ -53,7 +53,7 @@ async def _read_body(request: Request, limit: int) -> bytes:
     return bytes(body)
 
 
-def _error(status: int, code: str, message: str) -> Response:
+def _failure(status: int, code: str, message: str) -> Response:
     return JSONResponse({"code": code, "message": message}, status_code=status)
 
 
@@ -62,14 +62,13 @@ async def start_process(request: Request) -> Response:
         lease = require_sandbox(request)
         media = request.headers.get("content-type", "").partition(";")[0]
         if media.strip().lower() != constants.CONNECT_STREAM:
-            return _error(415, "invalid_argument", "expected Connect JSON")
+            return _failure(415, "invalid_argument", "expected Connect JSON")
         deadline = _request_deadline(request)
-        loop = asyncio.get_running_loop()
         async with asyncio.timeout_at(deadline):
             command = decode_start(
                 await lease.read_body(_read_body, request, MAX_REQUEST_PART)
             )
-            if deadline is not None and deadline <= loop.time():
+            if remaining_seconds(deadline) == 0:
                 raise TimeoutError
             lease = require_sandbox(request)
             if request.app.state.registry.draining:
@@ -78,17 +77,19 @@ async def start_process(request: Request) -> Response:
                 )
     except InvalidConnectRequest:
         logger.debug("invalid Connect start request", exc_info=True)
-        return _error(400, "invalid_argument", "invalid Connect start request")
+        return _failure(
+            400, "invalid_argument", "invalid Connect start request"
+        )
     except UnsupportedProcessOption as exc:
-        return _error(501, "unimplemented", exc.message)
+        return _failure(501, "unimplemented", exc.message)
     except HttpError as exc:
         if exc.code == ErrorCode.UNAUTHORIZED:
-            return _error(exc.status, "unauthenticated", exc.message)
+            return _failure(exc.status, "unauthenticated", exc.message)
         if exc.code == ErrorCode.TOO_LARGE:
-            return _error(exc.status, "resource_exhausted", exc.message)
+            return _failure(exc.status, "resource_exhausted", exc.message)
         if exc.code == ErrorCode.SHUTTING_DOWN:
-            return _error(exc.status, "unavailable", exc.message)
-        return _error(exc.status, "invalid_argument", exc.message)
+            return _failure(exc.status, "unavailable", exc.message)
+        return _failure(exc.status, "invalid_argument", exc.message)
     except TimeoutError:
         return Response(
             end_stream("deadline_exceeded", constants.DEADLINE_MESSAGE),
@@ -134,7 +135,7 @@ async def _control(
 ) -> Response:
     now = asyncio.get_running_loop().time()
     if deadline is not None and deadline <= now:
-        return _error(504, "deadline_exceeded", constants.DEADLINE_MESSAGE)
+        return _failure(504, "deadline_exceeded", constants.DEADLINE_MESSAGE)
     if not lease.entry.accepting_jobs or lease.expires_at <= now:
         raise SandboxNotRunning()
     if method == "List":
@@ -158,17 +159,17 @@ async def _control(
         raise InvalidConnectRequest("expected a command PID")
     process = lease.processes.get(pid)
     if process is None or process.killed:
-        return _error(404, "not_found", "command not found")
+        return _failure(404, "not_found", "command not found")
     if method == "SendSignal":
         if request.get("signal") not in (9, "SIGNAL_SIGKILL"):
-            return _error(501, "unimplemented", "only SIGKILL is supported")
+            return _failure(501, "unimplemented", "only SIGKILL is supported")
         process.killed = True
         process.execution.cancel()
         process.stop_input()
         return JSONResponse({})
     stdin = process.stdin
     if stdin is None or stdin.closed_reader:
-        return _error(400, "failed_precondition", "command stdin is closed")
+        return _failure(400, "failed_precondition", "command stdin is closed")
     if method == "CloseStdin":
         stdin.end()
         # The reader still owns the buffered bytes and can read to EOF.
@@ -176,13 +177,13 @@ async def _control(
     else:
         data = _input_bytes(request)
         if len(data) + stdin.buffered_bytes > CAPACITY:
-            return _error(
+            return _failure(
                 429, "resource_exhausted", "command stdin buffer is full"
             )
         try:
             await stdin.write(data)
         except PipeClosed:
-            return _error(
+            return _failure(
                 400, "failed_precondition", "command stdin is closed"
             )
     return JSONResponse({})
@@ -193,15 +194,12 @@ async def control_process(request: Request) -> Response:
         lease = require_sandbox(request)
         media = request.headers.get("content-type", "").partition(";")[0]
         if media.strip().lower() != "application/json":
-            return _error(415, "invalid_argument", "expected Connect JSON")
+            return _failure(415, "invalid_argument", "expected Connect JSON")
         deadline = _request_deadline(request)
         timeout = asyncio.timeout_at(deadline)
         try:
             async with timeout:
-                if (
-                    deadline is not None
-                    and deadline <= asyncio.get_running_loop().time()
-                ):
+                if remaining_seconds(deadline) == 0:
                     raise TimeoutError
                 body = json.loads(
                     (
@@ -218,12 +216,9 @@ async def control_process(request: Request) -> Response:
                     _control(lease, method, body, deadline)
                 )
         except TimeoutError:
-            if not timeout.expired() and (
-                deadline is None
-                or deadline > asyncio.get_running_loop().time()
-            ):
+            if not timeout.expired() and remaining_seconds(deadline) != 0:
                 raise
-            response = _error(
+            response = _failure(
                 504, "deadline_exceeded", constants.DEADLINE_MESSAGE
             )
             response.headers["Connection"] = "close"
@@ -233,9 +228,19 @@ async def control_process(request: Request) -> Response:
             ErrorCode.UNAUTHORIZED: "unauthenticated",
             ErrorCode.TOO_LARGE: "resource_exhausted",
         }.get(exc.code, "invalid_argument")
-        return _error(exc.status, code, exc.message)
+        return _failure(exc.status, code, exc.message)
     except (ValueError, RecursionError):
         logger.debug("invalid Connect command request", exc_info=True)
-        return _error(
+        return _failure(
             400, "invalid_argument", "invalid Connect command request"
+        )
+
+
+def register_process_routes(router: APIRouter) -> None:
+    router.add_api_route(constants.START, start_process, methods=["POST"])
+    for method in constants.CONTROL_METHODS:
+        router.add_api_route(
+            f"{constants.PROCESS_PREFIX}{method}",
+            control_process,
+            methods=["POST"],
         )

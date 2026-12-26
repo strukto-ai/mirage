@@ -13,7 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { Namespace } from './namespace.ts'
 import { RAMIndex, RAW, Stored, type Terms } from './ram_index.ts'
+import { instance } from './shell.ts'
 
 interface Row {
   readonly name: string
@@ -47,6 +49,20 @@ describe('RAMIndex', () => {
     expect(index.storedStat('/m/f', RAW, [], 1)).toEqual([Stored.ROW, rows.f])
     expect(index.storedStat('/m/zz', RAW, [], 1)).toEqual([Stored.ABSENT, null])
     expect(index.storedStat('/m/f', RAW, [], 61)).toEqual([Stored.PASS, null])
+  })
+
+  it('refreshes the views of each handle after the engine grows memory', () => {
+    const [first, a] = store()
+    const [second, b] = store()
+    const table = new Namespace()
+    const target = '/target/\udcff-😀'
+    table.symlink('/link', target, 1.5)
+    expect(table.metaFor('/link')?.target).toBe(target)
+    instance().memory.grow(1)
+    expect(first.storedStat('/m/f', RAW, [], 1)).toEqual([Stored.ROW, a.f])
+    expect(table.metaFor('/link')).toMatchObject({ target, mtime: 1.5 })
+    expect(second.getMany(['/m/f'], null, true, []).get('/m/f')).toBe(b.f)
+    expect(first.get('/m/f')).toBe(a.f)
   })
 
   it('drops live and free slots on clear and starts the next listing from scratch', () => {

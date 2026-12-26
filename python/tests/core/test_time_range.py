@@ -40,6 +40,16 @@ def test_parse_time_refuses_what_rfc3339_with_a_zone_does_not_spell(value):
         parse_time(value)
 
 
+@pytest.mark.parametrize(
+    "end", ["2026-06-01T00:00:00Z", "2026-06-01T00:00:00+01:00"]
+)
+def test_bounds_are_ordered_as_instants(end):
+    with pytest.raises(
+        ValueError, match="start_time must be earlier than end_time"
+    ):
+        TimeRange.from_strings("2026-06-01T00:00:00Z", end)
+
+
 def test_bounded_is_either_bound():
     assert not TimeRange().bounded
     assert TimeRange.from_strings("2026-06-01T00:00:00Z", None).bounded

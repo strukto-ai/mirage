@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { resolveAuthConfig } from '@struktoai/mirage-server/auth/config'
-import { readDaemonTable } from '@struktoai/mirage-server/daemon_config'
+import { DaemonConfigError, readDaemonTable } from '@struktoai/mirage-server/daemon_config'
 import { loginPath } from './credentials.ts'
 import { writeContext, writeCurrent, writeLogin, type Login } from './credentials.ts'
 import {
@@ -173,6 +173,18 @@ describe('loadDaemonSettings', () => {
     ['not a url', false],
   ])('isLocalUrl(%s) is %s', (url, local) => {
     expect(isLocalUrl(url)).toBe(local)
+  })
+
+  it('reports a daemon config error for malformed explicit files', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-cli-settings-'))
+    try {
+      const configPath = join(dir, 'custom.toml')
+      writeFileSync(configPath, '[daemon]\nnot toml\n')
+      expect(() => loadDaemonSettings({ env: {}, configPath })).toThrow(DaemonConfigError)
+      expect(() => listConfig(configPath)).toThrow(DaemonConfigError)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('reads the exact configPath even when the basename is not config.toml', () => {

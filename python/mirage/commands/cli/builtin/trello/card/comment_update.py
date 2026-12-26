@@ -45,7 +45,7 @@ async def comment_update(
     )
     await require_card(client, card_id)
     updated = await update_comment(
-        client, card_id=card_id, comment_id=comment_id, text=text
+        client.transport, card_id=card_id, comment_id=comment_id, text=text
     )
     payload = normalize_comment(updated, card_id=card_id)
     return compact_json_bytes(payload), IOResult()

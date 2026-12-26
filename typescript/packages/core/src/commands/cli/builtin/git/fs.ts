@@ -54,11 +54,23 @@ export const SHA_BYTES = 20
 export const IDX_MAGIC = [0xff, 0x74, 0x4f, 0x63]
 export const FANOUT_SIZE = 256 * 4
 export const V2_HEADER = 8
-const V1_ENTRY = 4 + SHA_BYTES
 export const LARGE = 0x80000000
 const STORED_BLOCK = 0xffff
 const ADLER_MOD = 65521
 const ADLER_RUN = 5552
+
+/** In a v1 pack index each id follows its offset. A v2 index has a
+ * header before the fanout and keeps offsets separate from the names. */
+export function packLayout(v2: boolean): {
+  fanoutAt: number
+  namesAt: number
+  stride: number
+  lead: number
+} {
+  const fanoutAt = v2 ? V2_HEADER : 0
+  const lead = v2 ? 0 : 4
+  return { fanoutAt, namesAt: fanoutAt + FANOUT_SIZE, stride: lead + SHA_BYTES, lead }
+}
 
 /** One object a packed read hands back: its type and its content. */
 export interface Packed {
@@ -300,7 +312,8 @@ async function packFiles(packs: Packs): Promise<PackFile[]> {
     const idx = packs.dir.join(name)
     const head = await readRange(packs.vfs, idx, 0, V2_HEADER + FANOUT_SIZE)
     const v2 = IDX_MAGIC.every((value, i) => head[i] === value)
-    const table = head.subarray(v2 ? V2_HEADER : 0, (v2 ? V2_HEADER : 0) + FANOUT_SIZE)
+    const { fanoutAt, namesAt } = packLayout(v2)
+    const table = head.subarray(fanoutAt, namesAt)
     if (table.byteLength < FANOUT_SIZE) continue
     const fanout = new DataView(table.buffer, table.byteOffset, FANOUT_SIZE)
     files.push({
@@ -330,12 +343,10 @@ async function locate(
     const start = first === 0 ? 0 : file.fanout.getUint32((first - 1) * 4, false)
     const end = file.fanout.getUint32(first * 4, false)
     if (end <= start) continue
-    const stride = file.v2 ? SHA_BYTES : V1_ENTRY
-    const lead = file.v2 ? 0 : 4
+    const { namesAt, stride, lead } = packLayout(file.v2)
     let names = file.buckets.get(first)
     if (names === undefined) {
-      const base = (file.v2 ? V2_HEADER : 0) + FANOUT_SIZE
-      names = await readRange(packs.vfs, file.idx, base + start * stride, (end - start) * stride)
+      names = await readRange(packs.vfs, file.idx, namesAt + start * stride, (end - start) * stride)
       file.buckets.set(first, names)
     }
     let low = 0
@@ -389,9 +400,10 @@ async function offsetTable(packs: Packs, file: PackFile): Promise<number[]> {
       })
     }
   } else {
-    const table = await readRange(packs.vfs, file.idx, FANOUT_SIZE, file.count * V1_ENTRY)
+    const { namesAt, stride } = packLayout(false)
+    const table = await readRange(packs.vfs, file.idx, namesAt, file.count * stride)
     const view = new DataView(table.buffer, table.byteOffset, table.byteLength)
-    for (let i = 0; i < file.count; i++) offsets.push(view.getUint32(i * V1_ENTRY, false))
+    for (let i = 0; i < file.count; i++) offsets.push(view.getUint32(i * stride, false))
   }
   const size =
     (await statOf(packs.vfs, file.pack))?.size ??
@@ -738,37 +750,18 @@ export function gitFs(
   }
 }
 
-/**
- * Every value a variable takes in the repository's config, as written.
- *
- * Read below `git.getConfig`, which casts `core.bare` and a few other keys
- * itself, and only when they are spelled in lowercase and hold a word:
- * `[Core] Bare = true` came back a string and `bare = 1` threw. A linked
- * worktree's config is its repository's.
- *
- * @param vfs the session's files
- * @param location the discovered repository
- * @param path the variable, e.g. `core.bare`; its section and name in any case
- */
-export async function configValues(
+/** Repository variables in file order followed by command-line overrides. */
+export async function repositoryLines(
   vfs: Files,
   location: RepoLocation,
-  path: string,
-): Promise<string[]> {
+): Promise<readonly ConfigLine[]> {
   const config = await GitConfigManager.get({
     fs: new FileSystem(gitFs(vfs, location)) as never,
     gitdir: location.commondir.virtual,
   })
-  // Section and name fold case; a subsection between them does not.
-  const first = path.indexOf('.')
-  const last = path.lastIndexOf('.')
-  const key =
-    path.slice(0, first).toLowerCase() + path.slice(first, last) + path.slice(last).toLowerCase()
-  const inFile = variables(config.parsedConfig as readonly ParsedLine[])
-    .filter((line) => line.path === key)
-    .map((line) => line.value ?? '')
-  const typed = (location.overrides ?? [])
-    .filter(([name]) => name === key)
-    .map(([, value]) => value ?? 'true')
-  return [...inFile, ...typed]
+  const lines = variables(config.parsedConfig as readonly ParsedLine[])
+  for (const [path, value] of location.overrides ?? []) {
+    lines.push({ path, name: path.slice(path.lastIndexOf('.') + 1), value: value ?? 'true' })
+  }
+  return lines
 }

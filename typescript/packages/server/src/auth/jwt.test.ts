@@ -91,6 +91,29 @@ describe('verifyJwt', () => {
     ).rejects.toBeInstanceOf(JWTVerificationError)
   })
 
+  it.each([
+    { exp: [] },
+    { exp: '4070908800' },
+    { nbf: false },
+    { iat: Math.floor(Date.now() / 1000) + 3600, exp: Math.floor(Date.now() / 1000) + 7200 },
+    { jti: ['private-marker'] },
+    { aud: null },
+    { aud: 7 },
+    { aud: ['cli', 7] },
+    { aud: 'private-marker' },
+  ])('rejects malformed claims without echoing values %j', async (claims) => {
+    const config = cfg(keys, { audiences: ['cli'], authorizedParties: ['web'] })
+    const token = await sign(keys, {
+      sub: 'x',
+      exp: Math.floor(Date.now() / 1000) + 60,
+      azp: 'web',
+      ...claims,
+    })
+    const rejected = verifyJwt(token, config)
+    await expect(rejected).rejects.toBeInstanceOf(JWTVerificationError)
+    await expect(rejected).rejects.not.toThrow('private-marker')
+  })
+
   it('rejects wrong audience', async () => {
     const token = await sign(keys, {
       sub: 'x',
@@ -179,6 +202,13 @@ describe('verifyJwt', () => {
     await expect(verifyJwt(token, cfg(keys, { algorithm: 'ES256' }))).rejects.toBeInstanceOf(
       JWTVerificationError,
     )
+  })
+
+  it('accepts an issue time within the configured clock skew', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const token = await sign(keys, { sub: 'x', exp: now + 60, iat: now + 5, jti: 'id' })
+    const claims = await verifyJwt(token, cfg(keys, { clockSkewSeconds: 30 }))
+    expect(claims.jti).toBe('id')
   })
 
   it('accepts within clock skew', async () => {

@@ -64,6 +64,14 @@ const VALUE_ESCAPES: Readonly<Record<string, string>> = {
 const QUOTED_HEADER = /^\s*\[([A-Za-z0-9.-]+)\s+"((?:[^"\\\n]|\\.)*)"\s*\]/
 const DOTTED_HEADER = /^\s*\[([A-Za-z0-9-]+)\.([^\]\s]*)\]/
 
+/** Every value of a normalized config key, preserving file order and duplicates. */
+export function multivar(
+  lines: readonly { readonly path: string; readonly value: string | null }[],
+  key: string,
+): string[] {
+  return lines.filter((line) => line.path === key).map((line) => line.value ?? '')
+}
+
 /**
  * Where repository discovery begins for this invocation.
  *

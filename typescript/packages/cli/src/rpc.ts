@@ -19,6 +19,25 @@ import { fail } from './output.ts'
 
 export const RPC_ENV_NAMES = ['MIRAGE_RPC_CONFIG', 'MIRAGE_CONFIG']
 
+async function rpcCmd(
+  config: string | undefined,
+  options: { workspace?: string; session?: string },
+): Promise<void> {
+  if (options.workspace !== undefined && config !== undefined) {
+    fail('pass a config or --workspace, not both', 2)
+  }
+  let path: string | undefined
+  if (options.workspace === undefined) {
+    try {
+      path = resolveWorkspaceConfig(config, { envNames: RPC_ENV_NAMES })
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error), 2)
+    }
+  }
+  const { relayStdio } = await import('@struktoai/mirage-server/rpc')
+  await relayWorkspace(path, options.workspace, options.session, 'rpc', relayStdio)
+}
+
 /**
  * Serve a workspace session's API over JSON-RPC on stdio: line-delimited
  * JSON-RPC 2.0 on stdin and stdout, relayed to the workspace's
@@ -32,21 +51,5 @@ export function registerRpcCommand(program: Command): void {
     .option('-w, --workspace <id>', 'Serve this daemon workspace instead of loading a config')
     .option('-s, --session <id>', "Session the methods act as; the workspace's default when absent")
     .description("Serve a workspace session's API over JSON-RPC on stdio.")
-    .action(
-      async (config: string | undefined, options: { workspace?: string; session?: string }) => {
-        if (options.workspace !== undefined && config !== undefined) {
-          fail('pass a config or --workspace, not both', 2)
-        }
-        let path: string | undefined
-        if (options.workspace === undefined) {
-          try {
-            path = resolveWorkspaceConfig(config, { envNames: RPC_ENV_NAMES })
-          } catch (error) {
-            fail(error instanceof Error ? error.message : String(error), 2)
-          }
-        }
-        const { relayStdio } = await import('@struktoai/mirage-server/rpc')
-        await relayWorkspace(path, options.workspace, options.session, 'rpc', relayStdio)
-      },
-    )
+    .action(rpcCmd)
 }

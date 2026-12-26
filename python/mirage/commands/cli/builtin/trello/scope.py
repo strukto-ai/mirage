@@ -46,7 +46,7 @@ async def require_list(client: TrelloClient, list_id: str) -> None:
     """
     if not scope_is_narrowed(client):
         return
-    lst = await get_list(client, list_id)
+    lst = await get_list(client.transport, list_id)
     if not await board_in_scope(client, str(lst.get("idBoard") or "")):
         raise _outside("list", list_id)
 
@@ -60,6 +60,6 @@ async def require_card(client: TrelloClient, card_id: str) -> None:
     """
     if not scope_is_narrowed(client):
         return
-    card = await get_card(client, card_id)
+    card = await get_card(client.transport, card_id)
     if not await board_in_scope(client, str(card.get("idBoard") or "")):
         raise _outside("card", card_id)

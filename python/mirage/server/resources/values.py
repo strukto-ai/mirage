@@ -15,7 +15,7 @@
 
 import json
 from dataclasses import dataclass
-from typing import TypeGuard
+from typing import NotRequired, TypedDict, TypeGuard, cast
 from urllib.parse import urlparse
 
 from mirage.resources.constants import STRUKTO
@@ -26,7 +26,10 @@ from mirage.types import JsonValue
 
 MAX_BYTES = 16 * 1024
 
-POINTER_KEYS = frozenset({"from", "ref", "key"})
+StorePointer = TypedDict(
+    "StorePointer", {"from": str, "ref": NotRequired[str | None], "key": str}
+)
+POINTER_KEYS = StorePointer.__required_keys__ | StorePointer.__optional_keys__
 
 TYPEOF: dict[str, tuple[type, ...]] = {
     "string": (str,),
@@ -48,7 +51,7 @@ def invalid(message: str) -> ResourceError:
     return ResourceError("invalid", message)
 
 
-def is_pointer(value: JsonValue) -> TypeGuard[dict[str, JsonValue]]:
+def is_pointer(value: JsonValue) -> TypeGuard[StorePointer]:
     """Whether a value is a ``{from, ref, key}`` pointer to a store's
     secret: a mapping of exactly those keys, so an ordinary field that
     holds a ``from`` is left alone.
@@ -77,7 +80,7 @@ def stores_of(config: Fields) -> list[str]:
     found: list[str] = []
     for value in config.values():
         if is_pointer(value) and value["from"] not in found:
-            found.append(str(value["from"]))
+            found.append(value["from"])
     return found
 
 
@@ -101,7 +104,7 @@ def text_of(value: JsonValue) -> str:
     return str(value)
 
 
-def pointer_of(field: Field, raw: dict[str, JsonValue], at: str) -> Fields:
+def pointer_of(field: Field, raw: StorePointer, at: str) -> Fields:
     if raw["from"] == STRUKTO:
         raise invalid(f"{at} must be a value or a secret store")
     if "options" in field:
@@ -110,7 +113,7 @@ def pointer_of(field: Field, raw: dict[str, JsonValue], at: str) -> Fields:
     ref = ref.strip() if isinstance(ref, str) else ""
     if ref == "":
         raise invalid(f"{at} must be a pointer with a ref")
-    key = str(raw["key"]).strip()
+    key = raw["key"].strip()
     if key == "":
         raise invalid(f"{at} must be a pointer with a key")
     return {"from": raw["from"], "ref": ref, "key": key}
@@ -132,7 +135,7 @@ def value_of(
     """
     if is_pointer(raw) and field["type"] == "string":
         if kind == "connection" and field["secret"]:
-            return raw
+            return cast(Fields, raw)
         if kind not in ("store", "connection"):
             return pointer_of(field, raw, at)
     if field["type"] == "list":

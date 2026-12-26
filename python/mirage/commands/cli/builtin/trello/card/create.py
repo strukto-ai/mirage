@@ -38,5 +38,7 @@ async def create(
     name = required_flag(fl, "name")
     desc = await optional_text_input(ctx, fl, value="desc", file="desc_file")
     await require_list(client, list_id)
-    card = await card_create(client, list_id=list_id, name=name, desc=desc)
+    card = await card_create(
+        client.transport, list_id=list_id, name=name, desc=desc
+    )
     return compact_json_bytes(normalize_card(card)), IOResult()

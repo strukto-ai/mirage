@@ -16,8 +16,8 @@ import io
 import json
 import os
 from collections import Counter
-from collections.abc import Callable
-from contextlib import ExitStack
+from collections.abc import Callable, Iterable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import IO, Any, BinaryIO, NoReturn, Protocol, cast
 
@@ -80,61 +80,76 @@ def write_tar(
         manifest, indent=2, default=_json_default
     ).encode("utf-8")
     entries = [(_MANIFEST_NAME, manifest_bytes), *blobs.items()]
-    taken = Counter(_member_name(name) for name, _ in entries)
+    taken = _counts(name for name, _ in entries)
     for name, _ in entries:
         if taken[_member_name(name)] > 1:
             raise ValueError(f"Blob paths name one member: {name!r}")
-    members: list[JsonValue] = [
-        {
-            "name": byte_view(name),
-            "path": byte_view(name),
-            "operand": operand,
-            "size": _size(data),
-        }
-        for operand, (name, data) in enumerate(entries, start=2)
-    ]
-    inputs: dict[int, IO[bytes]] = {}
-    with ExitStack() as stack:
-        sink = cast(
-            Writable,
-            target
-            if hasattr(target, "write")
-            else stack.enter_context(open(target, "wb")),
+    members: list[JsonValue] = []
+    for operand, (name, data) in enumerate(entries, start=2):
+        if isinstance(data, bytes):
+            size = len(data)
+        else:
+            with open_regular(data) as source:
+                size = os.fstat(source.fileno()).st_size
+        encoded = byte_view(name)
+        members.append(
+            {
+                "name": encoded,
+                "path": encoded,
+                "operand": operand,
+                "size": size,
+            }
         )
-        stack.callback(lambda: [f.close() for f in inputs.values()])
+    with (
+        nullcontext(target) if hasattr(target, "write") else open(target, "wb")
+    ) as sink:
+        _pack(sink, entries, members, _CODECS[compress])
 
-        def serve(
-            request: dict[str, JsonValue], data: bytes
-        ) -> tuple[dict[str, JsonValue], bytes]:
-            if request["op"] == "write":
-                sink.write(data)
-            if request["op"] == "members":
-                return {"end": True}, json.dumps(members).encode()
-            if request["op"] != "read":
-                return {}, b""
-            fd = cast(int, request["fd"])
-            if "operand" in request:
-                blob = entries[cast(int, request["operand"]) - 2][1]
-                inputs[fd] = (
-                    open_regular(blob)
-                    if isinstance(blob, Path)
-                    else io.BytesIO(blob)
-                )
-            chunk = inputs[fd].read(_CHUNK)
-            if len(chunk) == _CHUNK:
-                return {}, chunk
-            inputs.pop(fd).close()
-            return {"end": True}, chunk
 
+def _pack(
+    sink: Writable,
+    entries: list[tuple[str, bytes | Path]],
+    members: list[JsonValue],
+    codec: str | None,
+) -> None:
+    inputs: dict[int, IO[bytes]] = {}
+
+    def serve(
+        request: dict[str, JsonValue], data: bytes
+    ) -> tuple[dict[str, JsonValue], bytes]:
+        if request["op"] == "write":
+            sink.write(data)
+        if request["op"] == "members":
+            return {"end": True}, json.dumps(members).encode()
+        if request["op"] != "read":
+            return {}, b""
+        fd = cast(int, request["fd"])
+        if "operand" in request:
+            blob = entries[cast(int, request["operand"]) - 2][1]
+            inputs[fd] = (
+                open_regular(blob)
+                if isinstance(blob, Path)
+                else io.BytesIO(blob)
+            )
+        chunk = inputs[fd].read(_CHUNK)
+        if len(chunk) == _CHUNK:
+            return {}, chunk
+        inputs.pop(fd).close()
+        return {"end": True}, chunk
+
+    try:
         _run(
             {
                 "mode": "create",
                 "archive": _ARCHIVE,
                 "output": _ARCHIVE,
-                "codec": _CODECS[compress],
+                "codec": codec,
             },
             serve,
         )
+    finally:
+        for source in inputs.values():
+            source.close()
 
 
 def read_tar(
@@ -162,6 +177,17 @@ def read_tar(
     """
     if max_bytes is not None and max_bytes < 0:
         raise ValueError("max_bytes must be non-negative")
+    with (
+        nullcontext(cast(BinaryIO, source))
+        if hasattr(source, "read")
+        else open(source, "rb")
+    ) as src:
+        return _unpack(src, staging, max_bytes)
+
+
+def _unpack(
+    src: BinaryIO, staging: Path | None, max_bytes: int | None
+) -> dict[str, Any]:
     total = 0
     held: dict[str, bytearray] = {}
     staged: dict[str, Path] = {}
@@ -169,71 +195,61 @@ def read_tar(
     manifest: dict[str, Any] | None = None
     named: Counter[str] = Counter()
     disk: Counter[str] = Counter()
-    with ExitStack() as stack:
-        src = cast(
-            BinaryIO,
-            source
-            if hasattr(source, "read")
-            else stack.enter_context(open(source, "rb")),
-        )
-        stack.callback(lambda: [f.close() for f in files.values()])
 
-        def begin(name: str) -> None:
-            nonlocal manifest, named, disk
-            if name in held or name in staged:
-                raise ValueError(f"Blob stored twice: {name!r}")
-            if name == _MANIFEST_NAME:
-                held[name] = bytearray()
-                return
-            if manifest is None:
-                manifest = _manifest_of(held)
-                named = Counter(map(_member_name, _blob_paths(manifest)))
-                disk = Counter(
-                    _member_name(blob)
-                    for _, _, blob in _disk_file_refs(manifest)
-                )
-            if name not in named:
-                return
-            if staging is not None and name in disk:
-                target = (staging / name).resolve()
-                if not target.is_relative_to(staging.resolve()):
-                    raise ValueError(f"Unsafe blob path: {name!r}")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                files[name] = target.open("wb")
-                staged[name] = target
-            if name not in staged or named[name] > disk[name]:
-                held[name] = bytearray()
+    def begin(name: str) -> None:
+        nonlocal manifest, named, disk
+        if name in held or name in staged:
+            raise ValueError(f"Blob stored twice: {name!r}")
+        if name == _MANIFEST_NAME:
+            held[name] = bytearray()
+            return
+        if manifest is None:
+            manifest = _manifest_of(held)
+            named = _counts(_blob_paths(manifest))
+            disk = _counts(blob for _, _, blob in _disk_file_refs(manifest))
+        if name not in named:
+            return
+        if staging is not None and name in disk:
+            target = (staging / name).resolve()
+            if not target.is_relative_to(staging.resolve()):
+                raise ValueError(f"Unsafe blob path: {name!r}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            files[name] = target.open("wb")
+            staged[name] = target
+        if name not in staged or named[name] > disk[name]:
+            held[name] = bytearray()
 
-        def serve(
-            request: dict[str, JsonValue], data: bytes
-        ) -> tuple[dict[str, JsonValue], bytes]:
-            nonlocal total
-            op = request["op"]
-            if op == "read":
-                chunk = src.read(_CHUNK)
-                return ({} if chunk else {"end": True}), chunk
-            if op == "stat":
-                return {"kind": "dir"}, b""
-            path = request.get("path")
-            if op not in ("write", "flush") or not isinstance(path, str):
-                return {}, b""
-            name = text_view(path).lstrip("/")
-            if request.get("create") or request.get("whole"):
-                begin(name)
-            if max_bytes is not None:
-                copies = 1 if name == _MANIFEST_NAME else max(1, named[name])
-                amount = len(data) * copies
-                if amount > max_bytes - total:
-                    raise ValueError("snapshot exceeds expanded size limit")
-                total += amount
-            if name in files:
-                files[name].write(data)
-                if op == "flush" or request.get("whole"):
-                    files.pop(name).close()
-            if name in held:
-                held[name] += data
+    def serve(
+        request: dict[str, JsonValue], data: bytes
+    ) -> tuple[dict[str, JsonValue], bytes]:
+        nonlocal total
+        op = request["op"]
+        if op == "read":
+            chunk = src.read(_CHUNK)
+            return ({} if chunk else {"end": True}), chunk
+        if op == "stat":
+            return {"kind": "dir"}, b""
+        path = request.get("path")
+        if op not in ("write", "flush") or not isinstance(path, str):
             return {}, b""
+        name = text_view(path).lstrip("/")
+        if request.get("create") or request.get("whole"):
+            begin(name)
+        if max_bytes is not None:
+            copies = 1 if name == _MANIFEST_NAME else max(1, named[name])
+            amount = len(data) * copies
+            if amount > max_bytes - total:
+                raise ValueError("snapshot exceeds expanded size limit")
+            total += amount
+        if name in files:
+            files[name].write(data)
+            if op == "flush" or request.get("whole"):
+                files.pop(name).close()
+        if name in held:
+            held[name] += data
+        return {}, b""
 
+    try:
         _run(
             {
                 "mode": "extract",
@@ -243,20 +259,24 @@ def read_tar(
             },
             serve,
         )
+    finally:
+        for output in files.values():
+            output.close()
     if manifest is None:
         manifest = _manifest_of(held)
     for files_map, rel, blob_path in _disk_file_refs(manifest):
-        if _member_name(blob_path) in staged:
-            files_map[rel] = staged[_member_name(blob_path)]
+        if (target := staged.get(_member_name(blob_path))) is not None:
+            files_map[rel] = target
 
     def reader(blob_path: str) -> bytes:
-        if _member_name(blob_path) == _MANIFEST_NAME:
+        name = _member_name(blob_path)
+        if name == _MANIFEST_NAME:
             raise ValueError("Manifest cannot reference itself as a blob")
-        if _member_name(blob_path) not in held:
+        if name not in held:
             raise ValueError(
                 f"Manifest references missing blob: {blob_path!r}"
             )
-        return bytes(held[_member_name(blob_path)])
+        return bytes(held[name])
 
     return resolve_manifest(manifest, reader)
 
@@ -313,6 +333,10 @@ def _member_name(path: str) -> str:
     return "/".join(part for part in path.split("/") if part not in ("", "."))
 
 
+def _counts(paths: Iterable[str]) -> Counter[str]:
+    return Counter(map(_member_name, paths))
+
+
 def _blob_paths(manifest: dict[str, Any]) -> list[str]:
     """The blob path of every reference in the manifest, each checked
     safe.
@@ -349,18 +373,6 @@ def _disk_file_refs(
             if isinstance(ref, dict) and set(ref) == {BLOB_REF_KEY}:
                 refs.append((files, rel, ref[BLOB_REF_KEY]))
     return refs
-
-
-def _size(data: bytes | Path) -> int:
-    """A blob's size; a host file is refused when no longer regular.
-
-    Args:
-        data (bytes | Path): the blob or the host file holding it.
-    """
-    if isinstance(data, bytes):
-        return len(data)
-    with open_regular(data) as f:
-        return os.fstat(f.fileno()).st_size
 
 
 def _json_default(obj: Any) -> NoReturn:

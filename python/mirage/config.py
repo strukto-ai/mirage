@@ -42,7 +42,11 @@ from mirage.auth.config import (
     check_connections,
     resolve_connections,
 )
-from mirage.auth.input import validate_resolved_auth, vfs_input
+from mirage.auth.input import (
+    validate_http_auth_input,
+    validate_resolved_auth,
+    vfs_input,
+)
 from mirage.auth.types import Connection
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index.config import IndexConfig, RedisIndexConfig
@@ -341,6 +345,12 @@ def tool_settings(block: ToolBlock) -> dict[str, Any]:
         raise ValueError(
             "tool source must be public. Put credentials in config.auth"
         )
+    if (
+        "mcp" in block.source
+        or "openapi" in block.source
+        or "graphql" in block.source
+    ):
+        validate_http_auth_input(block.config)
     stdio = stdio_command(block.source)
     if stdio is not None:
         return {**block.config, **stdio, "machine": block.machine}

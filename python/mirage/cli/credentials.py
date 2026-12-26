@@ -380,6 +380,16 @@ def json_body(reply: httpx.Response) -> dict[str, JsonValue]:
     return body if isinstance(body, dict) else {}
 
 
+def issued_tokens(body: dict[str, JsonValue]) -> tuple[str, str | None]:
+    access = body.get("access_token")
+    if not isinstance(access, str) or not access.strip():
+        raise LoginError("the issuer did not return a valid access token")
+    refresh = body.get("refresh_token")
+    return access, refresh if isinstance(
+        refresh, str
+    ) and refresh.strip() else None
+
+
 def ends_at(body: dict[str, JsonValue], now: float) -> float | None:
     """When a token endpoint's access token ends.
 
@@ -439,13 +449,15 @@ def fresh_token(login: Login, path: Path | None = None) -> str:
     except httpx.RequestError as e:
         raise LoginError(f"could not reach the issuer: {e}") from e
     body = json_body(reply)
-    if reply.status_code != 200 or "access_token" not in body:
+    if reply.status_code != 200:
         raise LoginError(
             f"the issuer refused to refresh the login "
             f"({body.get('error', reply.status_code)}); {again}"
         )
-    login.access_token = str(body["access_token"])
-    login.refresh_token = str(body.get("refresh_token") or login.refresh_token)
+    access, refresh = issued_tokens(body)
+    login.access_token = access
+    if refresh is not None:
+        login.refresh_token = refresh
     login.expires_at = ends_at(body, now)
     write_login(login, use)
     return login.access_token

@@ -19,7 +19,9 @@ import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/works
 import type { RouteApp, RouteRequest, RouteReply } from '../routes.ts'
 import { refused } from '../metrics.ts'
 import type { WorkspaceRegistry } from '../registry.ts'
-import { HttpError, loaderError, validationError, WorkspaceMissing } from '../errors.ts'
+import { HttpError, loaderError, validationError } from '../errors.ts'
+import { requireEntry, sessionOf } from './vfs.ts'
+import type { CancelLinesResponse, KillJobsResponse } from '../schemas.ts'
 import { SESSION_LIMIT_FIX } from '../constants.ts'
 
 interface WsSessionParams {
@@ -57,7 +59,7 @@ const UpdateSessionRequest = z
   .object({ profile: z.union([z.string(), z.null(), z.record(z.string(), z.unknown())]) })
   .strict()
 
-interface SessionsRoutesDeps {
+interface RouterDeps {
   registry: WorkspaceRegistry
   /**
    * A profile with its path-form policy programs read in: the host's to
@@ -67,22 +69,19 @@ interface SessionsRoutesDeps {
 }
 
 async function createSession(
-  deps: SessionsRoutesDeps,
+  deps: RouterDeps,
   req: RouteRequest<{ Params: { wsId: string }; Body: JsonValue }>,
   reply: RouteReply,
 ) {
   const { wsId } = req.params
   const parsed = CreateSessionRequest.safeParse(req.body)
   if (!parsed.success) throw validationError(parsed.error, req.body)
-  if (deps.registry.visible(wsId, req.account) === null) {
-    throw new WorkspaceMissing(wsId)
-  }
+  const ws = requireEntry(deps.registry, wsId, req.account).runner.ws
   const named = parsed.data.session_id ?? ''
   const sid =
     named !== ''
       ? named
       : `sess_${Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => byte.toString(16).padStart(2, '0')).join('')}`
-  const ws = deps.registry.get(wsId).runner.ws
   await ws.ensureSessionsLoaded()
   const held = ws.listSessions()
   if (held.some((s) => s.sessionId === sid)) {
@@ -111,14 +110,11 @@ async function createSession(
 }
 
 async function listSessions(
-  deps: SessionsRoutesDeps,
+  deps: RouterDeps,
   req: RouteRequest<{ Params: { wsId: string } }>,
 ): Promise<SessionList> {
   const { wsId } = req.params
-  if (deps.registry.visible(wsId, req.account) === null) {
-    throw new WorkspaceMissing(wsId)
-  }
-  const ws = deps.registry.get(wsId).runner.ws
+  const ws = requireEntry(deps.registry, wsId, req.account).runner.ws
   await ws.ensureSessionsLoaded()
   return { items: ws.listSessions().map((s) => ({ session_id: s.sessionId, cwd: s.cwd })) }
 }
@@ -127,17 +123,14 @@ interface DeleteSessionResponse {
   session_id: string
 }
 
-async function deleteSession(
-  deps: SessionsRoutesDeps,
-  req: RouteRequest<{ Params: WsSessionParams }>,
-) {
+async function deleteSession(deps: RouterDeps, req: RouteRequest<{ Params: WsSessionParams }>) {
   const ws = await sessionWorkspace(deps.registry, req.params, req.account)
   await ws.closeSession(req.params.sessionId)
   return { session_id: req.params.sessionId } satisfies DeleteSessionResponse
 }
 
 async function updateSession(
-  deps: SessionsRoutesDeps,
+  deps: RouterDeps,
   req: RouteRequest<{ Params: WsSessionParams; Body: JsonValue }>,
 ) {
   const parsed = UpdateSessionRequest.safeParse(req.body)
@@ -155,22 +148,22 @@ async function updateSession(
 }
 
 async function cancelSessionLines(
-  deps: SessionsRoutesDeps,
+  deps: RouterDeps,
   req: RouteRequest<{ Params: WsSessionParams }>,
-) {
+): Promise<CancelLinesResponse> {
   const ws = await sessionWorkspace(deps.registry, req.params, req.account)
   return { canceled: await ws.cancel(req.params.sessionId) }
 }
 
 async function killSessionJobs(
-  deps: SessionsRoutesDeps,
+  deps: RouterDeps,
   req: RouteRequest<{ Params: WsSessionParams }>,
-) {
+): Promise<KillJobsResponse> {
   const ws = await sessionWorkspace(deps.registry, req.params, req.account)
   return { killed: await ws.kill(req.params.sessionId) }
 }
 
-export function router(app: RouteApp, deps: SessionsRoutesDeps): void {
+export function router(app: RouteApp, deps: RouterDeps): void {
   app.post('/v1/workspaces/:wsId/sessions', createSession.bind(undefined, deps))
 
   app.get('/v1/workspaces/:wsId/sessions', listSessions.bind(undefined, deps))
@@ -199,12 +192,7 @@ async function sessionWorkspace(
   params: WsSessionParams,
   account: string | null,
 ): Promise<Workspace> {
-  const entry = registry.visible(params.wsId, account)
-  if (entry === null) throw new WorkspaceMissing(params.wsId)
-  const ws = entry.runner.ws
-  await ws.ensureSessionsLoaded()
-  if (!ws.listSessions().some((s) => s.sessionId === params.sessionId)) {
-    throw new HttpError('not_found', 'session not found')
-  }
+  const ws = requireEntry(registry, params.wsId, account).runner.ws
+  await sessionOf(ws, params.sessionId)
   return ws
 }

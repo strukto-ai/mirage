@@ -2,8 +2,7 @@ import { enoent } from '@struktoai/mirage-core/errors/fs'
 import type { PathSpec, SetAttrFields } from '@struktoai/mirage-core/types'
 import type { NextcloudClient } from '../client.ts'
 import { answered, davRequest, davUrl } from '../dav.ts'
-import { parseXml } from '../search/response.ts'
-import type { XmlElement } from '../search/types.ts'
+import { parseXml } from '../search/xml.ts'
 
 /** The PROPPATCH body that sets a node's modified time, in whole seconds since the epoch. */
 export function mtimePatch(seconds: number): string {
@@ -44,7 +43,7 @@ export async function setAttrs(
   if (response.status === 404) throw enoent(path)
   if (
     response.status !== 207 ||
-    answered((await parseXml(await response.text())) as XmlElement, 'lastmodified') === null
+    answered(await parseXml(await response.text()), 'lastmodified') === null
   ) {
     residual.mtime = fields.mtime
   }

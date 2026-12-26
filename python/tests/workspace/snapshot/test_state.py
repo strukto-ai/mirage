@@ -921,7 +921,17 @@ async def test_a_colon_reference_subclassing_a_builtin_keeps_the_subclass(
     finally:
         await ws.close()
     assert state[StateKey.MOUNTS][0][MountKey.VFS_STATE]["type"] == "ram"
+    loads = tmp_path / "loads"
+    module.write_text(
+        SEEDED_MODULE
+        + f"\nwith open({str(loads)!r}, 'a') as log:\n    log.write('loaded\\n')\n"
+    )
+    live = RAMVFS()
+    placed = build_mount_args(state, mounts={"/s": live})
+    assert placed.mount_args["/s/"].vfs is live
+    assert not loads.exists()
     rebuilt = build_mount_args(state).mount_args["/s/"].vfs
+    assert loads.read_text() == "loaded\n"
     assert type(rebuilt).__name__ == "SeededRAM"
     assert type(rebuilt) is not RAMVFS
 
@@ -1871,9 +1881,11 @@ async def test_a_load_override_keeps_the_saved_write_policy(override, message):
     [
         ("mount", None, "missing its write policy"),
         ("mount", 1, "unknown write policy '1'"),
+        ("mount", [], "unknown write policy"),
         ("mount", "conditional", "ram does not"),
         ("workspace", None, "missing its workspace write policy"),
         ("workspace", 1, "unknown write policy '1'"),
+        ("workspace", ["unconditional"], "unknown write policy"),
     ],
 )
 async def test_a_saved_write_policy_is_judged_at_load(level, value, message):
@@ -2184,6 +2196,20 @@ async def test_a_ram_capacity_round_trips_through_state_copy_and_load():
                 await other.close()
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_restoring_a_ram_capacity_uses_the_mount_size_parser(track):
+    state = await _saved_state({"/": RAMVFS()})
+    mount = state[StateKey.MOUNTS][0]
+    mount[MountKey.VFS_STATE][VFSStateKey.CONFIG] = {"capacity": "1K"}
+    restored = track(await Workspace.from_state(state))
+    await restored.vfs.write("/full", b"x" * 1024)
+    with pytest.raises(QuotaExceededError):
+        await restored.vfs.write("/extra", b"x")
+    mount[MountKey.VFS_STATE][VFSStateKey.CONFIG] = {"capacity": "bad"}
+    with pytest.raises(VFSConfigError, match="capacity must be a size"):
+        await Workspace.from_state(state)
 
 
 @pytest.mark.asyncio

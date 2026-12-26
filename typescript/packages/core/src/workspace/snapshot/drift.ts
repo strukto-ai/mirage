@@ -57,8 +57,7 @@ export class ContentDriftError extends Error {
   }
 }
 
-interface RegistryLike {
-  tryMountFor(path: string): MountEntry | null
+interface RegistryLike extends MountLookup {
   allMounts(): readonly MountEntry[]
 }
 

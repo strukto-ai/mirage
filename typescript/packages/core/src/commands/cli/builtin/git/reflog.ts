@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ConfigClient } from '../../../../core/api/base.ts'
-import { Abbreviator } from './repo.ts'
+import { configValues, Abbreviator } from './repo.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
@@ -25,7 +25,6 @@ import { readOptional, writeFile } from './io.ts'
 
 import { HEAD, LOGS_DIR } from './constants.ts'
 import { isBare } from './discover.ts'
-import { configValues } from './fs.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'

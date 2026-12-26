@@ -15,11 +15,10 @@
 import { isFsError } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
-import { GraphError, graphList } from './client.ts'
+import { GraphError, graphList, idSegment } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { type DriveLoc, iterTree } from './drive.ts'
 import { getLogger } from '../../utils/log.ts'
-import { lossyText } from '../../shell/bytes.ts'
 
 const logger = getLogger('mirage.core.msgraph.search')
 
@@ -39,7 +38,7 @@ export async function filesContaining(
   scopes: readonly (readonly [PathSpec, DriveLoc])[],
   text: string,
 ): Promise<PathSpec[] | null> {
-  const quoted = encodeURIComponent(lossyText(text).replaceAll("'", "''"))
+  const quoted = idSegment(text.replaceAll("'", "''"))
   const found: PathSpec[] = []
   try {
     for (const [directory, loc] of scopes) {

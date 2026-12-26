@@ -171,7 +171,7 @@ def model_fields(model: type[BaseModel]) -> list[Field]:
     return out
 
 
-def dataclass_fields(config: type) -> list[Field]:
+def config_fields(config: type) -> list[Field]:
     """A config dataclass's fields, its credentials secret.
 
     Args:
@@ -328,7 +328,7 @@ def machine_types() -> TypeTable:
         except ImportError as e:
             logger.debug("runtime %s is not installed: %s", name, e)
             continue
-        for field in dataclass_fields(config):
+        for field in config_fields(config):
             if config is MontyConfig and field["name"] in _REMOTE_KEYS:
                 continue
             field["required"] = False
@@ -336,7 +336,7 @@ def machine_types() -> TypeTable:
     base = {f.name for f in dataclasses.fields(MachineConfig)}
     sandbox = [
         field
-        for field in dataclass_fields(SandlockRuntime.config_cls)
+        for field in config_fields(SandlockRuntime.config_cls)
         if field["name"] not in base
     ]
     for field in sandbox:
@@ -355,7 +355,7 @@ def machine_types() -> TypeTable:
             *engine.values(),
             captures,
         ],
-        HOST: [*dataclass_fields(LocalRuntime.config_cls), *sandbox, captures],
+        HOST: [*config_fields(LocalRuntime.config_cls), *sandbox, captures],
         REMOTE: [
             described(
                 "runtime",
@@ -365,7 +365,7 @@ def machine_types() -> TypeTable:
                 None,
                 None,
             ),
-            *dataclass_fields(MontyConfig),
+            *config_fields(MontyConfig),
             captures,
         ],
     }
@@ -375,7 +375,7 @@ def machine_types() -> TypeTable:
         except ImportError as e:
             logger.debug("machine %s is not installed: %s", provider, e)
             continue
-        out[provider] = dataclass_fields(cls.config_cls)
+        out[provider] = config_fields(cls.config_cls)
     return dict(sorted(out.items()))
 
 

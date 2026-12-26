@@ -194,7 +194,7 @@ def zone_text(offset: int) -> str:
     return f"{sign}{hours:02d}{minutes:02d}"
 
 
-def _offset_of(moment: datetime) -> int:
+def _offset_at(moment: datetime) -> int:
     """Seconds east of UTC a moment is shown at.
 
     Args:
@@ -365,7 +365,7 @@ def _shown(timestamp: int, offset: int, mode: DateMode) -> tuple[Wall, int]:
         mode (DateMode): carries ``local`` and the session's zone.
     """
     if mode.local:
-        offset = _offset_of(
+        offset = _offset_at(
             datetime.fromtimestamp(_in_range(timestamp), mode.zone)
         )
     return _fixed_wall(timestamp, offset), offset
@@ -401,7 +401,7 @@ def _human(timestamp: int, offset: int, mode: DateMode) -> str:
     if wall.month == today.month and 0 < today.day - wall.day < 5:
         zone = (
             ""
-            if mode.local or offset == _offset_of(today)
+            if mode.local or offset == _offset_at(today)
             else f" {zone_text(offset)}"
         )
         return f"{DAYS[wall.weekday]} {clock}{zone}"
@@ -430,7 +430,7 @@ def _formatted(timestamp: int, offset: int, mode: DateMode) -> str:
     years = (timestamp - held) // (146097 * 86400) * 400
     if mode.local:
         moment = datetime.fromtimestamp(held, mode.zone)
-        offset = _offset_of(moment)
+        offset = _offset_at(moment)
     else:
         moment = datetime.fromtimestamp(held + offset, GMT)
     out: list[str] = []
@@ -453,7 +453,7 @@ def _formatted(timestamp: int, offset: int, mode: DateMode) -> str:
         elif conversion not in LIBC_CONVERSIONS:
             out.append(found.group(0))
         elif conversion == "z":
-            out.append(_libc_zone(_offset_of(moment), flags, int(width or 0)))
+            out.append(_libc_zone(_offset_at(moment), flags, int(width or 0)))
         else:
             text = (
                 str(
@@ -534,7 +534,7 @@ def _zone_reading(instant: int, mode: DateMode) -> tuple[int, bool]:
     """
     zone = mode.zone
     moment = datetime.fromtimestamp(instant, zone)
-    offset = _offset_of(moment)
+    offset = _offset_at(moment)
     name = zone.key if isinstance(zone, ZoneInfo) else ""
     for start, end, standard in NEGATIVE_DST.get(name, ()):
         if start <= instant and (end is None or instant < end):

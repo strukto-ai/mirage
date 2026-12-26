@@ -98,9 +98,11 @@ tools:
     interfaces: {cli: true, mcp: true, code_mode: true}
 `,
     )
+    const { loadWorkspaceConfigFile } = await import('@struktoai/mirage-node')
+    const config = loadWorkspaceConfigFile(path)
     for (const token of ['first-host', 'second-host']) {
       const connections = { work: { type: 'github', fields: { token } } }
-      const ws = await buildWorkspaceFromConfig(path, { connections })
+      const ws = await buildWorkspaceFromConfig(config, { connections })
       try {
         const mount = ws.mount('/repo').vfs
         const tool = ws.clis().get('gh')?.config
@@ -112,7 +114,7 @@ tools:
         await ws.close()
       }
     }
-    await expect(buildWorkspaceFromConfig(path)).rejects.toThrow(/unknown connection/)
+    await expect(buildWorkspaceFromConfig(config)).rejects.toThrow(/unknown connection/)
   }, 30_000)
 
   it.each(['${MIRAGE_TEST_TOKEN}', '{from: env, key: MIRAGE_TEST_TOKEN}'])(

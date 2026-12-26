@@ -17,13 +17,13 @@ import git, { Errors, type CommitObject } from 'isomorphic-git'
 import { abbrevLength, FULL_SHA, type CommitFacts } from './format.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
 import {
-  configValues,
   FANOUT_SIZE,
   gitFs,
   IDX_MAGIC,
   packedObject,
+  packLayout,
+  repositoryLines,
   SHA_BYTES,
-  V2_HEADER,
   type Packed,
   type Packs,
 } from './fs.ts'
@@ -32,7 +32,7 @@ import { entryName } from '../../../../utils/remnants.ts'
 
 import { toHex } from '../../../../utils/hex.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import { gitBool } from './util.ts'
+import { gitBool, multivar } from './util.ts'
 import {
   FANOUT_LEN,
   GITLINK_MODE,
@@ -49,13 +49,7 @@ import { getLogger } from '../../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.repo')
 
-// A v2 pack index is a 8-byte header then 256 fanout entries; the last one is
-// the object count, so the total is four bytes at a fixed offset. A v1 index
-// has no header and starts with the fanout, its entries an offset and a name
-// each rather than names alone.
-const FANOUT_END = V2_HEADER + FANOUT_SIZE
 const DEC = new TextDecoder()
-const V1_OFFSET_BYTES = 4
 // The id no object has, which a missing side of a change prints.
 const NULL_OID = '0'.repeat(FULL_SHA)
 
@@ -149,21 +143,15 @@ export async function idsUnder(repo: Repo, fanout: string): Promise<string[]> {
     const path = root.join(name)
     const head = await readRange(repo.vfs, path, 0, IDX_MAGIC.length)
     const v2 = IDX_MAGIC.every((value, i) => head[i] === value)
-    const fanoutAt = v2 ? FANOUT_END - FANOUT_SIZE : 0
+    const { fanoutAt, namesAt, stride, lead } = packLayout(v2)
     const bytes = await readRange(repo.vfs, path, fanoutAt, FANOUT_SIZE)
     if (bytes.byteLength < FANOUT_SIZE) continue
     const table = new DataView(bytes.buffer, bytes.byteOffset, FANOUT_SIZE)
     const start = byte === 0 ? 0 : table.getUint32((byte - 1) * 4, false)
     const end = table.getUint32(byte * 4, false)
     if (end <= start) continue
-    const stride = v2 ? SHA_BYTES : SHA_BYTES + V1_OFFSET_BYTES
-    const names = await readRange(
-      repo.vfs,
-      path,
-      fanoutAt + FANOUT_SIZE + start * stride,
-      (end - start) * stride,
-    )
-    for (let at = v2 ? 0 : V1_OFFSET_BYTES; at + SHA_BYTES <= names.byteLength; at += stride)
+    const names = await readRange(repo.vfs, path, namesAt + start * stride, (end - start) * stride)
+    for (let at = lead; at + SHA_BYTES <= names.byteLength; at += stride)
       found.add(toHex(names.subarray(at, at + SHA_BYTES)))
   }
   const loose = repo.location.commondir.join(`${OBJECTS_DIR}/${fanout}`)
@@ -397,11 +385,12 @@ export async function openRepo(
   ambiguous: string[] | null = null,
 ): Promise<Repo> {
   const root = location.commondir.join(PACK_DIR)
+  const { namesAt } = packLayout(true)
   let packed = 0
   for (const entry of await readNames(vfs, root)) {
     const name = entryName(entry)
     if (!name.endsWith(IDX_SUFFIX)) continue
-    const head = await readRange(vfs, root.join(name), FANOUT_END - 4, 4)
+    const head = await readRange(vfs, root.join(name), namesAt - 4, 4)
     if (head.byteLength < 4) continue
     packed += new DataView(head.buffer, head.byteOffset, 4).getUint32(0, false)
   }
@@ -538,6 +527,45 @@ export async function commitFacts(repo: Repo, oid: string): Promise<CommitFacts>
       headers.filter((line) => line.startsWith('parent ')).map((line) => line.slice(7)),
     ),
   }
+}
+
+/** Index all values once when a command consults several repository settings. */
+export async function readConfig(
+  vfs: Files,
+  location: RepoLocation,
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  const config = new Map<string, string[]>()
+  for (const { path, value } of await repositoryLines(vfs, location)) {
+    const values = config.get(path)
+    if (values === undefined) config.set(path, [value ?? ''])
+    else values.push(value ?? '')
+  }
+  return config
+}
+
+/**
+ * Every value a variable takes in the repository's config, as written.
+ *
+ * Read below `git.getConfig`, which casts `core.bare` and a few other keys
+ * itself, and only when they are spelled in lowercase and hold a word:
+ * `[Core] Bare = true` came back a string and `bare = 1` threw. A linked
+ * worktree's config is its repository's.
+ *
+ * @param vfs the session's files
+ * @param location the discovered repository
+ * @param path the variable, e.g. `core.bare`; its section and name in any case
+ */
+export async function configValues(
+  vfs: Files,
+  location: RepoLocation,
+  path: string,
+): Promise<string[]> {
+  // Section and name fold case; a subsection between them does not.
+  const first = path.indexOf('.')
+  const last = path.lastIndexOf('.')
+  const key =
+    path.slice(0, first).toLowerCase() + path.slice(first, last) + path.slice(last).toLowerCase()
+  return multivar(await repositoryLines(vfs, location), key)
 }
 
 /**

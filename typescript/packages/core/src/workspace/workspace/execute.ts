@@ -42,9 +42,9 @@ import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { concat } from '../../utils/bytes.ts'
-import { activeRecords, lostPaths, recordingScope } from '../../observe/context.ts'
+import { activeLost, activeRecords, freshRecorder } from '../../observe/context.ts'
 import type { Observer } from '../../observe/observer.ts'
-import type { OpLog, OpRecord, Recorder } from '../../observe/record.ts'
+import type { OpLog, Recorder } from '../../observe/record.ts'
 import { Channel } from '../../shell/console/types.ts'
 import type { JobConsole } from '../../shell/console/job_console.ts'
 import { Capture, JobOutput, type Outside, Terminal } from '../../shell/console/index.ts'
@@ -1524,12 +1524,7 @@ async function runOnLineRuntime(
   // The runtime's file calls are the line's, recorded as a tree's are,
   // and handed over however the run ends: a call it finished before it
   // failed or was aborted still happened.
-  const recording: Recorder = {
-    records: [],
-    mountId: null,
-    opLog: env.records,
-    clock: env.registry.recordClock,
-  }
+  const recording = freshRecorder(env.records, env.registry.recordClock)
   const lineRecords = recording.records
   // Joined like the tree's record: a stalled store releases the caller,
   // a fast one records before history is read.
@@ -1673,7 +1668,8 @@ async function runParsedLine(
   const statusBefore = snapshotStatus(targetSession)
   let held = false
   let warnings = ''
-  let execResult: [[ByteSource | null, IOResult, ExecutionNode], OpRecord[]]
+  let recording: Recorder | null = null
+  let execResult: [ByteSource | null, IOResult, ExecutionNode]
   let executionFailure: { error: unknown } | undefined
   try {
     if (lineRuntime?.runLine !== undefined) {
@@ -1876,10 +1872,9 @@ async function runParsedLine(
       }
     }
     try {
-      execResult = await inLine(async () =>
-        isLine
-          ? recordingScope(runBody, env.records, env.registry.recordClock)
-          : [await runBody(), []],
+      recording = isLine ? freshRecorder(env.records, env.registry.recordClock) : null
+      execResult = await inLine(() =>
+        recording === null ? runBody() : bindCaller({ ...currentCaller(), recording }, runBody),
       )
       // A record a nested line earned is the line's to report when its
       // own tree earned none (see NestedDecision). A question a gate left
@@ -1888,7 +1883,7 @@ async function runParsedLine(
       // other commands standing, or it asks for them again, and the
       // answer to this one would be taken by the first spelling the pass
       // reads.
-      const treeIo = execResult[0][1]
+      const treeIo = execResult[1]
       treeIo.decision ??= nested.latest
       held = isPending(treeIo.decision)
     } catch (err) {
@@ -1912,7 +1907,8 @@ async function runParsedLine(
   } finally {
     await settleGrants(env, effectiveSession.sessionId, handed, held, killed)
   }
-  const [[materialized, io], opRecords] = execResult
+  const [materialized, io] = execResult
+  const opRecords = recording?.records ?? []
   const callerError =
     executionFailure !== undefined &&
     (isControlFlowError(executionFailure.error) || killed?.aborted === true)
@@ -1925,7 +1921,7 @@ async function runParsedLine(
   try {
     if (executionFailure === undefined) {
       const applied = isLine ? opRecords : activeRecords()?.slice(nestedStart)
-      const lost = lostPaths(isLine ? opRecords : activeRecords())
+      const lost = recording?.lost ?? activeLost()
       // The line's own end keeps the versions its nested lines saw.
       if (applied !== undefined) {
         await abortable(env.dispatcher.keepVersions(applied, cacheFacts, lost, !isLine), killed)

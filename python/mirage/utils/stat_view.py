@@ -112,6 +112,14 @@ def ident(text: str) -> int:
     return value >> 16
 
 
+def _nanoseconds(value: str | None) -> int | None:
+    seconds = iso_timestamp(value)
+    if seconds is None:
+        return None
+    # Recover datetime's microseconds before scaling beyond float precision.
+    return round(seconds * 1_000_000) * 1000
+
+
 def mtime_ns(st: FileStat) -> int | None:
     """A FileStat's mtime as epoch nanoseconds, None when unknown.
 
@@ -126,10 +134,7 @@ def mtime_ns(st: FileStat) -> int | None:
     Args:
         st (FileStat): the stat whose ``modified`` field to read.
     """
-    seconds = iso_timestamp(st.modified)
-    if seconds is None:
-        return None
-    return int(seconds * 1_000_000_000)
+    return _nanoseconds(st.modified)
 
 
 def atime_ns(st: FileStat) -> int | None:
@@ -140,10 +145,7 @@ def atime_ns(st: FileStat) -> int | None:
     Args:
         st (FileStat): the stat whose ``atime`` field to read.
     """
-    seconds = iso_timestamp(st.atime)
-    if seconds is None:
-        return None
-    return int(seconds * 1_000_000_000)
+    return _nanoseconds(st.atime)
 
 
 def posix_mode(st: FileStat) -> int:

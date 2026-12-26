@@ -56,7 +56,8 @@ function setting(
   return (table[key] ?? '').trim()
 }
 
-function expandHome(path: string): string {
+function expandHome(path: string, fallback: string): string {
+  if (path === '') return fallback
   if (path === '~') return homedir()
   if (path.startsWith('~/')) return join(homedir(), path.slice(2))
   return path
@@ -97,8 +98,7 @@ export function resolveSSHConfig(opts?: {
   return {
     port: rawPort === '' ? null : parsePort(rawPort),
     host: host !== '' ? host : DEFAULT_SSH_HOST,
-    hostKeyFile: hostKey !== '' ? expandHome(hostKey) : join(dir, HOST_KEY_NAME),
-    authorizedKeysFile:
-      authorized !== '' ? expandHome(authorized) : join(dir, AUTHORIZED_KEYS_NAME),
+    hostKeyFile: expandHome(hostKey, join(dir, HOST_KEY_NAME)),
+    authorizedKeysFile: expandHome(authorized, join(dir, AUTHORIZED_KEYS_NAME)),
   }
 }

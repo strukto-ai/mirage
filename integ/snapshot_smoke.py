@@ -33,6 +33,9 @@ from mirage import Mount, MountMode, Workspace, build_vfs, register_vfs
 from mirage.agents.openai_agents import MirageSandboxClient
 from mirage.cache.index import IndexConfig
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.mount.errors import WritePolicyError
+from mirage.workspace.snapshot.manifest import split_manifest_and_blobs
+from mirage.workspace.snapshot.tar_io import read_tar, write_tar
 
 
 class PortableRAM(RAMVFS):
@@ -91,6 +94,32 @@ async def write(path: Path) -> None:
         await ws.snapshot(path)
     finally:
         await ws.close()
+
+
+async def saved_settings(path: Path) -> None:
+    """Both loaders see the same hand-edited RAM size and malformed policy."""
+    manifest, blobs = split_manifest_and_blobs(read_tar(path))
+    direct = next(m for m in manifest["mounts"] if m["prefix"] == "/direct/")
+    direct["vfs_state"]["config"] = {"capacity": "1K"}
+    sized = path.with_name("sized.tar")
+    write_tar(sized, manifest, blobs)
+    ws = await Workspace.load(sized)
+    try:
+        mount = next(m for m in ws.mounts() if m.prefix == "/direct/")
+        assert (await mount.vfs.capacity()).total == 1024
+    finally:
+        await ws.close()
+
+    manifest["write"] = ["unconditional"]
+    invalid = path.with_name("invalid.tar")
+    write_tar(invalid, manifest, blobs)
+    try:
+        ws = await Workspace.load(invalid)
+    except WritePolicyError as error:
+        assert "unknown write policy" in str(error)
+    else:
+        await ws.close()
+        raise AssertionError("accepted a write policy array")
 
 
 async def read(path: Path) -> None:
@@ -160,6 +189,7 @@ async def main() -> None:
     with TemporaryDirectory(prefix="mirage-snapshot-smoke-") as folder:
         path = Path(folder) / "state.tar"
         await write(path)
+        await saved_settings(path)
         subprocess.run(
             [*command, "read", str(path)],
             cwd=here.parent / "typescript",

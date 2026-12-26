@@ -17,10 +17,9 @@ import pytest_asyncio
 from aioresponses import aioresponses
 from yarl import URL
 
-from mirage.core.api.errors import ApiError
 from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.config import DiscordConfig
-from mirage.core.discord.transport import discord_request
+from mirage.core.discord.transport import DiscordApiError
 
 BASE = "https://discord.com/api/v10"
 
@@ -36,7 +35,7 @@ async def test_a_get_success(client):
     url = f"{BASE}/guilds/123/channels"
     with aioresponses() as m:
         m.get(url, payload=[{"id": "123", "name": "general"}])
-        result = await discord_request(client, "GET", "/guilds/123/channels")
+        result = await client.transport.call("GET", "/guilds/123/channels")
         sent = m.requests[("GET", URL(url))]
     assert result == [{"id": "123", "name": "general"}]
     assert len(sent) == 1
@@ -49,9 +48,12 @@ async def test_a_get_rate_limited(client):
     with aioresponses() as m:
         for _ in range(3):
             m.get(url, status=429, payload={"retry_after": 0.001})
-        with pytest.raises(ApiError, match="Rate limited after 3") as raised:
-            await discord_request(client, "GET", "/users/@me/guilds")
+        with pytest.raises(
+            DiscordApiError, match="Rate limited after 3"
+        ) as raised:
+            await client.transport.call("GET", "/users/@me/guilds")
         assert raised.value.status == 429
+        assert raised.value.discord_error == "rate_limited"
         # two waits, three requests, then the error surfaces
         assert len(m.requests[("GET", URL(url))]) == 3
 
@@ -61,11 +63,8 @@ async def test_a_post_success(client):
     url = f"{BASE}/channels/C001/messages"
     with aioresponses() as m:
         m.post(url, payload={"id": "msg1", "content": "hello"})
-        result = await discord_request(
-            client,
-            "POST",
-            "/channels/C001/messages",
-            body={"content": "hello"},
+        result = await client.transport.call(
+            "POST", "/channels/C001/messages", body={"content": "hello"}
         )
         sent = m.requests[("POST", URL(url))]
     assert result["id"] == "msg1"
@@ -77,11 +76,14 @@ async def test_a_post_rate_limited_raises_without_retrying(client):
     url = f"{BASE}/channels/C001/messages"
     with aioresponses() as m:
         m.post(url, status=429, payload={"retry_after": 2.5})
-        with pytest.raises(ApiError, match="retry after 2.5s") as raised:
-            await discord_request(
-                client, "POST", "/channels/C001/messages", body={}
+        with pytest.raises(
+            DiscordApiError, match="retry after 2.5s"
+        ) as raised:
+            await client.transport.call(
+                "POST", "/channels/C001/messages", body={}
             )
         assert raised.value.status == 429
+        assert raised.value.discord_error == "rate_limited"
         assert len(m.requests[("POST", URL(url))]) == 1
 
 
@@ -91,8 +93,8 @@ async def test_a_get_error_carries_the_status(client):
     url = f"{BASE}/guilds/999"
     with aioresponses() as m:
         m.get(url, status=404, payload={"message": "Unknown Guild"})
-        with pytest.raises(ApiError) as exc:
-            await discord_request(client, "GET", "/guilds/999")
+        with pytest.raises(DiscordApiError) as exc:
+            await client.transport.call("GET", "/guilds/999")
     assert exc.value.status == 404
 
 
@@ -104,16 +106,33 @@ async def test_a_put_and_a_delete_return_nothing(client):
         m.put(put_url, status=204)
         m.delete(delete_url, status=200, payload={"id": "m1"})
         assert (
-            await discord_request(
-                client,
-                "PUT",
-                "/channels/C001/messages/m1/reactions/%F0%9F%91%8D/@me",
+            await client.transport.call(
+                "PUT", "/channels/C001/messages/m1/reactions/%F0%9F%91%8D/@me"
             )
             is None
         )
         assert (
-            await discord_request(
-                client, "DELETE", "/channels/C001/messages/m1"
-            )
+            await client.transport.call("DELETE", "/channels/C001/messages/m1")
             is None
         )
+
+
+@pytest.mark.asyncio
+async def test_discord_error_preserves_endpoint_and_masks_the_token(client):
+    path = "/channels/c/messages"
+    with aioresponses() as http:
+        http.post(
+            f"{BASE}{path}",
+            status=403,
+            payload={
+                "message": "Denied test-bot-token",
+                "details": ["test-bot-token"],
+            },
+        )
+        with pytest.raises(DiscordApiError) as refused:
+            await client.transport.call("POST", path, body={"content": "test"})
+    failure = refused.value
+    assert str(failure) == f"Discord API error ({path}): Denied ***"
+    assert failure.endpoint == path
+    assert failure.status == 403
+    assert failure.payload == {"message": "Denied ***", "details": ["***"]}

@@ -29,7 +29,7 @@ from mirage.server.resources.fields import types_of
 from mirage.server.resources.values import check_values, stores_of
 from mirage.server.routers.templates import (
     require_one_account,
-    store_refusal,
+    stored,
 )
 from mirage.server.routers.vfs import json_body
 from mirage.types import JsonValue
@@ -206,11 +206,8 @@ def entry_router(kind: EntryKind) -> APIRouter:
     async def list_entries(
         request: Request, type: str | None = None, q: str | None = None
     ) -> Response | dict[str, Any]:
-        store: ResourceStore = request.app.state.resources
-        try:
+        with stored(request) as store:
             entries = await store.list_entries(kind)
-        except ResourceError as e:
-            raise store_refusal(e) from e
         text = (q or "").strip().lower()
         used = await usage(request) if entries else {}
         return {
@@ -228,8 +225,7 @@ def entry_router(kind: EntryKind) -> APIRouter:
 
     @router.post("", status_code=201, response_model=None)
     async def create_entry(request: Request) -> Response | dict[str, Any]:
-        store: ResourceStore = request.app.state.resources
-        try:
+        with stored(request) as store:
             body = await json_body(request)
             type = required_string(body, "type")
             checked = check_values(
@@ -247,27 +243,21 @@ def entry_router(kind: EntryKind) -> APIRouter:
                     sealed=dict(checked.sealed),
                 ),
             )
-        except ResourceError as e:
-            raise store_refusal(e) from e
         return present(kind, saved, used)
 
     @router.get("/{ref}", response_model=None)
     async def get_entry(
         ref: str, request: Request
     ) -> Response | dict[str, Any]:
-        store: ResourceStore = request.app.state.resources
-        try:
+        with stored(request) as store:
             entry = await entry_named(store, kind, ref)
-        except ResourceError as e:
-            raise store_refusal(e) from e
         return present(kind, entry, await usage(request), detail=True)
 
     @router.put("/{ref}", response_model=None)
     async def update_entry(
         ref: str, request: Request
     ) -> Response | dict[str, Any]:
-        store: ResourceStore = request.app.state.resources
-        try:
+        with stored(request) as store:
             body = await json_body(request)
             current = await entry_named(store, kind, ref)
             if (
@@ -297,16 +287,13 @@ def entry_router(kind: EntryKind) -> APIRouter:
                     else None,
                 ),
             )
-        except ResourceError as e:
-            raise store_refusal(e) from e
         return present(kind, saved, used)
 
     @router.delete("/{ref}", status_code=204, response_model=None)
     async def delete_entry(
         ref: str, request: Request, force: bool = False
     ) -> Response:
-        store: ResourceStore = request.app.state.resources
-        try:
+        with stored(request) as store:
             # A failed delete can leave a connection without its sealed
             # credential. A forced retry must not need to open it.
             expected_revision = None
@@ -333,8 +320,6 @@ def entry_router(kind: EntryKind) -> APIRouter:
                 await store.delete_entry(
                     kind, name, expected_revision=expected_revision
                 )
-        except ResourceError as e:
-            raise store_refusal(e) from e
         return Response(status_code=204)
 
     return router

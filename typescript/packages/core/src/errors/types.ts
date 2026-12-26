@@ -66,17 +66,24 @@ export interface PosixErrno {
   phrase: string
 }
 
-export interface FsError extends Error {
-  code: string
+export interface FsError<Code extends string = string> extends Error {
+  code: Code
   // The virtual path the user typed (PathSpec.virtual) — the ONLY path that
   // may ever reach a user-facing error message. Backends pass the PathSpec and
   // the helper reads .virtual, so a stripped path or real fs path can never
   // be stamped here by accident.
   virtualPath: string
+}
+
+export type FileTooLargeError = FsError<'EFBIG'>
+export type QuotaExceededError = FsError<'EDQUOT'>
+export type ReadOnlyError = FsError<'EROFS'>
+
+export interface BadDescriptorError extends FsError<'EBADF'> {
   // EBADF only: no descriptor was open at all (`<&-`), so the fstat a
   // command takes of it before reading failed first. Mirrors Python's
   // BadDescriptorError.unopened.
-  unopened?: boolean
+  unopened: boolean
 }
 
 /**
@@ -92,7 +99,17 @@ export interface FsError extends Error {
  * neither is the empty name or a link loop. Every catch site keyed on the
  * code still sees its own. Mirrors Python's DotWalkError.
  */
-export interface DotWalkError extends FsError {
+export type DotWalkError = DotWalkMissing | DotWalkNotDir | DotWalkLoop
+
+export interface DotWalkMissing extends FsError<'ENOENT'> {
+  readonly dotWalk: true
+}
+
+export interface DotWalkNotDir extends FsError<'ENOTDIR'> {
+  readonly dotWalk: true
+}
+
+export interface DotWalkLoop extends FsError<'ELOOP'> {
   readonly dotWalk: true
 }
 
