@@ -209,8 +209,9 @@ export async function guestBound(
  * An installed CLI reads a managed name through `Argument.env` with no
  * `$NAME` in the line's text, so the fill set has to be told. A head
  * word counts only when dispatch would actually run the CLI (`lookup`):
- * a function, builtin or namespace command shadowing the name wins
- * routing, and a head the session's profile hides never runs at all.
+ * a function (unless the line's commands run `asProgram`), builtin or
+ * namespace command shadowing the name wins routing, and a head the
+ * session's profile hides never runs at all.
  * The invocation's literal words then prune the tree
  * (`invokedEnvNames`), so `ntn api get` contributes the api and get
  * chain rather than every sibling verb's options, minus the options
@@ -224,6 +225,7 @@ export async function cliEnvNames(
   nodes: TSNodeLike[],
   session: SessionState,
   registry: MountRegistry,
+  asProgram: boolean,
   budget: YieldBudget,
 ): Promise<ReadonlySet<string>> {
   const out = new Set<string>()
@@ -233,7 +235,7 @@ export async function cliEnvNames(
       if (head === null) continue
       const install = registry.tools.get(head)
       if (install === null) continue
-      if (lookup(head, session, registry) !== Consumer.CLI) continue
+      if (lookup(head, session, registry, undefined, asProgram) !== Consumer.CLI) continue
       if (args.includes(null)) {
         for (const name of invokedEnvNames(install.cli.spec, null)) out.add(name)
         continue

@@ -2813,6 +2813,70 @@ def test_a_plans_session_keeps_what_the_lines_session_held():
     assert held.shopts["expand_aliases"] is True
 
 
+@pytest.mark.asyncio
+async def test_an_approval_names_the_definition_as_it_is_when_asked():
+    # The line is judged first, then planned, each asking about both
+    # commands. The host drops the function and puts the same text back
+    # during the plan's first question, so the definition the body was
+    # planned under is gone. The plan asks about `printenv` where its gate
+    # will look, and the gate spends that answer.
+    calls, fetch = counting_source({"TOKEN": "t0"})
+    register_secrets("fake", FakeConfig, fetch)
+    session: SessionState | None = None
+
+    async def approve(record: Decision) -> Decision:
+        calls.append(record.command)
+        if len(calls) == 3:
+            assert session is not None
+            source = session.functions["f"]
+            session.remove_function("f")
+            session.functions["f"] = source
+        return dataclasses.replace(record, outcome=Outcome.ALLOW)
+
+    ask = {"decision": "ask", "reason": "asked"}
+    ws = _ws(
+        {"TOKEN": {"from": "fake", "ref": "r"}},
+        profiles={"p": {"commands": {"true": ask, "printenv": ask}}},
+        profile="p",
+        on_ask=approve,
+    )
+    try:
+        await ws.shell("f() { true; printenv TOKEN; }")
+        session = ws.get_session(ws.default_session_id)
+        io = await ws.shell("f")
+        assert (await io.stdout_str()) == "t0\n"
+        assert calls == ["true", "printenv", "true", "printenv", "r", "true"]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_cli_a_fetch_uncovers_reads_nothing_the_pass_did_not_admit():
+    calls, source = counting_source({"A": "1", "CLI_ROOT": "r0"})
+    session: SessionState | None = None
+
+    async def fetch(config: Any, ref: str) -> ResolvedSecret:
+        assert session is not None
+        session.remove_function("probe")
+        return await source(config, ref)
+
+    register_secrets("fake", FakeConfig, fetch)
+    ws = _ws(
+        {
+            "A": {"from": "fake", "ref": "a", "key": "A"},
+            "CLI_ROOT": {"from": "fake", "ref": "root"},
+        }
+    )
+    try:
+        ws.register_cli("probe", _probe_cli())
+        await ws.shell("probe() { :; }")
+        session = ws.get_session(ws.default_session_id)
+        await ws.shell('echo "$A"; probe')
+        assert calls == ["a"]
+    finally:
+        await ws.close()
+
+
 class _Body:
     """A stored body that counts the reads of its statements."""
 

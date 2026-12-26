@@ -2802,34 +2802,110 @@ it.each([
   }
 })
 
-it.each<[string, { name: string; cause?: Error }]>([
-  ['its caller', { name: 'AbortError', cause: new Error('the caller left') }],
-  ['its session', { name: 'AbortError' }],
-])('a line stopped by %s says so when its end is not recorded', async (by, stopped) => {
-  registerSecrets('fake-unrecorded', FakeConfig, countingSource({ TOKEN: 't0' }).fetch)
-  const ws = makeWs({ TOKEN: { from: 'fake-unrecorded', ref: 'r' } })
-  await ws.shell(`big() {\n${'x=1\n'.repeat(20)}}`)
-  const controller = new AbortController()
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const run = YieldBudget.prototype.run
-  let asked = 0
-  const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (
-    this: YieldBudget,
-  ) {
-    asked += 1
-    if (asked === 10) {
-      if (by === 'its caller') controller.abort(stopped.cause)
-      else void ws.cancel()
+// The store refuses the end of the line's history entry. The line is still
+// recorded as stopped, not as one the store's error failed.
+it.each(['its caller', 'its session', 'a signal'])(
+  'a line stopped by %s says so when its end is not recorded',
+  async (by) => {
+    registerSecrets('fake-unrecorded', FakeConfig, countingSource({ TOKEN: 't0' }).fetch)
+    const ws = makeWs({ TOKEN: { from: 'fake-unrecorded', ref: 'r' } })
+    await ws.shell(`big() {\n${'x=1\n'.repeat(20)}}`)
+    const controller = new AbortController()
+    const reason = new Error('the caller left')
+    const stop = (): void => {
+      if (by === 'its caller') controller.abort(reason)
+      else if (by === 'its session') void ws.cancel()
+      else for (const process of ws.processTable.live()) process.terminate(9)
     }
-    return run.call(this)
-  })
-  const failed = vi.spyOn(ws.observer, 'logResult').mockRejectedValueOnce(new Error('no room'))
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const run = YieldBudget.prototype.run
+    let asked = 0
+    const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (
+      this: YieldBudget,
+    ) {
+      asked += 1
+      if (asked === 10) stop()
+      return run.call(this)
+    })
+    const failed = vi.spyOn(ws.observer, 'logResult').mockRejectedValueOnce(new Error('no room'))
+    const logs = captureLogs()
+    try {
+      const line = ws.shell('big', { signal: controller.signal })
+      if (by === 'a signal') expect((await line).exitCode).toBe(137)
+      else {
+        const cause = by === 'its caller' ? { cause: reason } : {}
+        await expect(line).rejects.toMatchObject({ name: 'AbortError', ...cause })
+      }
+      expect(failed).toHaveBeenCalledOnce()
+      expect(ws.processTable.records().at(-1)).toMatchObject({ exit: 137, signal: 9, error: null })
+      const exit = by === 'a signal' ? 137 : 128 + LINE_STOP_SIGNAL
+      expect(ws.lineTable.lines().at(-1)).toMatchObject({ exit, error: null })
+      expect(logs.records.map(({ name, level }) => [name, level])).toEqual([
+        ['mirage.workspace.workspace.execute', 'debug'],
+      ])
+    } finally {
+      logs.restore()
+      failed.mockRestore()
+      spy.mockRestore()
+      await ws.close()
+    }
+  },
+)
+
+// The line is judged first, then planned, each asking about both commands. The
+// host drops the function and puts the same text back during the plan's first
+// question, so the definition the body was planned under is gone. The plan asks
+// about `printenv` where its gate will look, and the gate spends that answer.
+it('an approval names the definition as it is once the question before it was answered', async () => {
+  const { calls, fetch } = countingSource({ TOKEN: 't0' })
+  registerSecrets('fake-replaced', FakeConfig, fetch)
+  const held: { session?: SessionState } = {}
+  const ws = makeWs(
+    { TOKEN: { from: 'fake-replaced', ref: 'r' } },
+    SessionProfile({
+      commands: {
+        true: { decision: 'ask', reason: 'asked' },
+        printenv: { decision: 'ask', reason: 'asked' },
+      },
+    }),
+    (record) => {
+      calls.push(record.command)
+      const source = held.session?.functions.f
+      if (calls.length === 3 && source !== undefined) {
+        held.session?.removeFunction('f')
+        if (held.session !== undefined) held.session.functions.f = source
+      }
+      return Promise.resolve({ ...record, outcome: Outcome.ALLOW })
+    },
+  )
   try {
-    await expect(ws.shell('big', { signal: controller.signal })).rejects.toMatchObject(stopped)
-    expect(failed).toHaveBeenCalledOnce()
+    await ws.shell('f() { true; printenv TOKEN; }')
+    held.session = ws.getSession(ws.defaultSessionId)
+    expect(stdoutStr(await ws.shell('f'))).toBe('t0\n')
+    expect(calls).toEqual(['true', 'printenv', 'true', 'printenv', 'r', 'true'])
   } finally {
-    failed.mockRestore()
-    spy.mockRestore()
+    await ws.close()
+  }
+})
+
+it('a CLI that a fetch uncovers reads nothing the policy pass did not admit', async () => {
+  const { calls, fetch } = countingSource({ A: '1', CLI_ROOT: 'r0' })
+  const held: { session?: SessionState } = {}
+  registerSecrets('fake-uncovered', FakeConfig, (config, ref) => {
+    held.session?.removeFunction('probe')
+    return fetch(config, ref)
+  })
+  const ws = makeWs({
+    A: { from: 'fake-uncovered', ref: 'a', key: 'A' },
+    CLI_ROOT: { from: 'fake-uncovered', ref: 'root' },
+  })
+  try {
+    ws.registerCli('probe', probeCli())
+    await ws.shell('probe() { :; }')
+    held.session = ws.getSession(ws.defaultSessionId)
+    await ws.shell('echo "$A"; probe')
+    expect(calls).toEqual(['a'])
+  } finally {
     await ws.close()
   }
 })

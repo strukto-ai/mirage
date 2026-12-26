@@ -18,7 +18,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any
+from typing import Any, NamedTuple
 
 from mirage.commands.builtin.utils.limit import run_with_timeout
 from mirage.context import (
@@ -29,7 +29,6 @@ from mirage.context import (
     is_program_invocation,
     reset_caller,
     set_current_evaluation,
-    set_program_invocation,
     syntax_head,
     voice_name,
 )
@@ -994,6 +993,21 @@ async def _unreadable_line(
     return unreadable
 
 
+class _Readers(NamedTuple):
+    """What reads variables on a line. The policy pass admits these, so a
+    plan made after a fetch reads for the same ones.
+
+    Attributes:
+        nodes: the walked nodes.
+        guest: whether a guest runtime reads for one of them.
+        cli_names: the env names their CLIs read.
+    """
+
+    nodes: Sequence[TSNodeLike]
+    guest: bool
+    cli_names: frozenset[str]
+
+
 async def _fill_managed(
     ws: ExecuteEnv,
     ast: TSNodeLike,
@@ -1026,40 +1040,36 @@ async def _fill_managed(
         cancel (asyncio.Event | None): the caller's event.
     """
     budget = YieldBudget()
+    as_program = is_program_invocation(effective_session)
 
-    async def plan(
-        admitted: Sequence[TSNodeLike] | None = None,
-    ) -> tuple[Sequence[TSNodeLike], frozenset[str]]:
-        session = planning_session(effective_session)
-        # The copy looks commands up as the session it stands for does.
-        token = (
-            set_program_invocation(session)
-            if is_program_invocation(effective_session)
-            else None
+    async def readers_of(
+        session: SessionState, nodes: Sequence[TSNodeLike]
+    ) -> _Readers:
+        return _Readers(
+            nodes,
+            await guest_bound(nodes, decision, budget),
+            await cli_env_names(
+                nodes, session, ws.registry, as_program, budget
+            ),
         )
-        try:
-            walked = (
-                await line_nodes(ast, session, budget)
-                if admitted is None
-                else admitted
-            )
-            return walked, await fill_names(
-                session,
-                walked,
-                budget,
-                whole=await guest_bound(walked, decision, budget),
-                cli_env_names=await cli_env_names(
-                    walked, session, ws.registry, budget
-                ),
-            )
-        finally:
-            if token is not None:
-                reset_caller(token)
 
-    nodes, names = await plan()
+    async def names_of(
+        session: SessionState, readers: _Readers
+    ) -> frozenset[str]:
+        return await fill_names(
+            session,
+            readers.nodes,
+            budget,
+            whole=readers.guest,
+            cli_env_names=readers.cli_names,
+        )
+
+    session = planning_session(effective_session)
+    readers = await readers_of(session, await line_nodes(ast, session, budget))
+    names = await names_of(session, readers)
     if names:
         served = await unrefused_nodes(
-            nodes,
+            readers.nodes,
             effective_session,
             ws.registry,
             ws.namespace,
@@ -1067,14 +1077,16 @@ async def _fill_managed(
             budget,
             cancel,
         )
-        if len(served) != len(nodes):
-            nodes, names = (
-                await plan(served) if served else (served, frozenset())
-            )
+        if not served:
+            return
+        if len(served) != len(readers.nodes):
+            session = planning_session(effective_session)
+            readers = await readers_of(session, served)
+            names = await names_of(session, readers)
         # A fetched value can name another managed variable
         # (the arithmetic chase recurses through values), and
         # what a value spells is unknowable before its fetch,
-        # so the plan reruns over the same admitted nodes until
+        # so the plan reruns for the same admitted readers until
         # it reaches nothing new. fill_names returns pending
         # names only, so every pass fetches names the last one
         # could not see and the loop settles.
@@ -1094,7 +1106,8 @@ async def _fill_managed(
                 ws.registry.network,
                 fill_env(effective_session, names, sources),
             )
-            nodes, names = await plan(nodes)
+            session = planning_session(effective_session)
+            names = await names_of(session, readers)
 
 
 async def _run_on_line_runtime(

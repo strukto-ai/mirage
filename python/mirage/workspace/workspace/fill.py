@@ -225,6 +225,7 @@ async def cli_env_names(
     nodes: Sequence[TSNodeLike],
     session: SessionState,
     registry: MountRegistry,
+    as_program: bool,
     budget: YieldBudget,
 ) -> frozenset[str]:
     """Env names the line's installed CLIs are about to read.
@@ -248,6 +249,8 @@ async def cli_env_names(
             (``line_nodes``).
         session (SessionState): the session the line runs in.
         registry (MountRegistry): the registry holding the installs.
+        as_program (bool): whether the line's commands are invoked as
+            programs, past a function of the name.
         budget (YieldBudget): the plan's turns.
     """
     out: set[str] = set()
@@ -259,7 +262,8 @@ async def cli_env_names(
             install = registry.tools.get(head)
             if install is None:
                 continue
-            if lookup(head, session, registry) is not Consumer.CLI:
+            consumer = lookup(head, session, registry, as_program=as_program)
+            if consumer is not Consumer.CLI:
                 continue
             literal = [arg for arg in args if arg is not None]
             if len(literal) != len(args):

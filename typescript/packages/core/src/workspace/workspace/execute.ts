@@ -60,7 +60,6 @@ import {
   getCurrentEvaluation,
   isProgramInvocation,
   setCurrentEvaluation,
-  setProgramInvocation,
   syntaxHead,
   voiceName,
 } from '../../context/session_context.ts'
@@ -135,6 +134,7 @@ import { ownOutput } from '../executor/builtins/exec/index.ts'
 import type { ResolvedSource } from '../../secrets/types.ts'
 import { cliEnvNames, fillEnv, fillNames, guestBound, lineNodes, planningSession } from './fill.ts'
 import { isPending } from '../../policy/decisions.ts'
+import { getLogger } from '../../utils/log.ts'
 import { claimantFor, evaluatedFrom } from '../node/occurrence.ts'
 import { runWholeLine } from './line.ts'
 import type { WorkspaceMeta } from './meta.ts'
@@ -146,6 +146,8 @@ import { encodeText, utf8Locale } from '../../shell/bytes.ts'
 import { runWithSystemClock } from '../../utils/clock.ts'
 import { envExhausted, runWithEnvLimit } from '../session/budget.ts'
 import { deciding, envIsReadonly, seedParent, seedShell, visibleEnv } from '../session/state.ts'
+
+const logger = getLogger('mirage.workspace.workspace.execute')
 
 /**
  * Everything `executeLine` needs from the workspace, passed explicitly
@@ -1291,8 +1293,11 @@ async function runPreparedLine(
               env.sessions,
             )
           } catch (err) {
-            if (hasAborted(lineSignal)) {
-              await end(new IOResult(failureResult(makeAbortError(lineSignal), command)))
+            if (recorded && hasAborted(lineSignal)) {
+              const stopped = new IOResult(failureResult(makeAbortError(lineSignal), command))
+              await end(stopped).catch((failed: unknown) => {
+                logger.debug?.('the end of a stopped line was not recorded', failed)
+              })
             }
             throw err
           }
@@ -1346,6 +1351,18 @@ async function preflight(env: ExecuteEnv): Promise<void> {
 }
 
 /**
+ * What reads variables on a line: the walked nodes, whether a guest runtime
+ * reads for one of them, and the env names their CLIs read. The policy pass
+ * admits these, so a plan made after a fetch reads for the same ones. Mirrors
+ * Python's `_Readers`.
+ */
+interface Readers {
+  readonly nodes: TSNodeLike[]
+  readonly guest: boolean
+  readonly cliNames: ReadonlySet<string>
+}
+
+/**
  * Filled only after the applicable line-tier admission (a refused
  * line must never reach a secret store) and before expansion or the
  * runtime's env snapshot reads the vars. The prejudge pass leaves
@@ -1371,37 +1388,38 @@ async function fillManaged(
   wholeLine: boolean,
 ): Promise<ExecuteResult | null> {
   const budget = new YieldBudget(killed)
-  // What a plan walked, and the managed names it found the line reads.
-  type Planned = [TSNodeLike[], ReadonlySet<string>]
-  const plan = async (admitted: TSNodeLike[] | null = null): Promise<Planned> => {
+  const asProgram = isProgramInvocation(effectiveSession)
+  const readersOf = async (session: SessionState, nodes: TSNodeLike[]): Promise<Readers> => ({
+    nodes,
+    guest: await guestBound(nodes, decision, budget),
+    cliNames: await cliEnvNames(nodes, session, env.registry, asProgram, budget),
+  })
+  // The readers `find` answers and the managed names they read, both found in
+  // one state of the session.
+  const plan = async (
+    find: (session: SessionState) => Readers | Promise<Readers>,
+  ): Promise<[Readers, ReadonlySet<string>]> => {
     const session = planningSession(effectiveSession)
-    const planned = async (): Promise<Planned> => {
-      // A whole-line program may read any name, so the walk is not consulted.
-      if (wholeLine) {
-        const nodes = [rootNode]
-        return [nodes, await fillNames(session, nodes, true, new Set(), budget)]
-      }
-      // The walked set carries stored function bodies and alias expansions
-      // too, so a body invoked by bare name still fills what it reads.
-      const nodes = admitted ?? (await lineNodes(rootNode, session, budget))
-      const guest = await guestBound(nodes, decision, budget)
-      const cliNames = await cliEnvNames(nodes, session, env.registry, budget)
-      return [nodes, await fillNames(session, nodes, guest, cliNames, budget)]
-    }
     try {
-      // The copy looks its commands up as the session it stands for does.
-      return await (isProgramInvocation(effectiveSession)
-        ? setProgramInvocation(session, planned)
-        : planned())
+      const readers = await find(session)
+      const { nodes, guest, cliNames } = readers
+      return [readers, await fillNames(session, nodes, guest, cliNames, budget)]
     } finally {
       session.vars.shell.close()
     }
   }
   try {
-    let [nodes, names] = await plan()
+    // A whole-line program may read any name, so the walk is not consulted. It
+    // carries stored function bodies and alias expansions too, so a body
+    // invoked by bare name still fills what it reads.
+    let [readers, names] = await plan(async (session) =>
+      wholeLine
+        ? { nodes: [rootNode], guest: true, cliNames: new Set() }
+        : readersOf(session, await lineNodes(rootNode, session, budget)),
+    )
     if (names.size > 0 && !wholeLine) {
       const served = await unrefusedNodes(
-        nodes,
+        readers.nodes,
         effectiveSession,
         env.registry,
         env.namespace,
@@ -1410,16 +1428,18 @@ async function fillManaged(
         budget,
         killed,
       )
-      if (served.length !== nodes.length) {
-        ;[nodes, names] = served.length === 0 ? [served, new Set<string>()] : await plan(served)
+      if (served.length === 0) return null
+      if (served.length !== readers.nodes.length) {
+        ;[readers, names] = await plan((session) => readersOf(session, served))
       }
     }
     // A fetched value can name another managed variable (the
     // arithmetic chase recurses through values), and what a value
     // spells is unknowable before its fetch, so the plan reruns
-    // over the same admitted nodes until it reaches nothing new.
+    // for the same admitted readers until it reaches nothing new.
     // fillNames returns pending names only, so every pass fetches
     // names the last one could not see and the loop settles.
+    const admitted = readers
     while (names.size > 0) {
       // Built here, not above the plan: the declarations are read
       // only once an admitted node actually wants a value, so a line
@@ -1431,7 +1451,7 @@ async function fillManaged(
       // the loop's later passes cost one await.
       const sources = await abortable(env.secretSources(), killed)
       await fillEnv(effectiveSession, names, sources, killed)
-      ;[nodes, names] = await plan(nodes)
+      ;[, names] = await plan(() => admitted)
     }
     return null
   } catch (err) {

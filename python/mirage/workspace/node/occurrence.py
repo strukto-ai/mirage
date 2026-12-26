@@ -184,8 +184,9 @@ def gate_frame(
 ) -> Frame:
     """The frame a node's gate will read it in, for a pass that reads it
     ahead of the gate: its own tree's, and for a node in a function body
-    under the place the call runs the body under. What encloses a node
-    decides its frame, so the children of one parent share it.
+    under the place the call runs the body under. The children of one
+    parent share its text. The place is looked up for each: the host may
+    define the function again while an approval is asked.
 
     Args:
         node (Any): a node of the line's tree or of a stored body, no
@@ -193,21 +194,20 @@ def gate_frame(
         line (Any): the root of the line's own tree.
         session (SessionState): the session running the line.
         handed (HandOff): the line's hand-off.
-        frames (dict[int, Frame]): the frames this pass has read, by the
-            parent whose children share each, extended in place.
+        frames (dict[int, Frame]): the trees' frames this pass has read,
+            by the parent whose children share each, extended in place.
     """
     parent = node.parent
-    if parent is not None and parent.id in frames:
-        return frames[parent.id]
-    frame = root_frame(node, handed.origin)
+    frame = None if parent is None else frames.get(parent.id)
+    if frame is None:
+        frame = root_frame(node, handed.origin)
+        if parent is not None:
+            frames[parent.id] = frame
     definition = _enclosing_definition(node)
-    if definition is not None:
-        origin = _definition_origin(definition, line, session, handed)
-        if origin is not None:
-            frame = Frame(frame.text, frame.base, origin)
-    if parent is not None:
-        frames[parent.id] = frame
-    return frame
+    if definition is None:
+        return frame
+    origin = _definition_origin(definition, line, session, handed)
+    return frame if origin is None else Frame(frame.text, frame.base, origin)
 
 
 def line_frame(text: str, parent: Occurrence) -> Frame:
