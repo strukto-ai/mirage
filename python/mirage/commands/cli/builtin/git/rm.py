@@ -47,13 +47,12 @@ from mirage.commands.cli.builtin.git.pathspec import (
     repo_relative,
     visible_entries,
 )
-from mirage.commands.cli.builtin.git.session import opened
+from mirage.commands.cli.builtin.git.session import opened, path_base
 from mirage.commands.cli.builtin.git.tree import Tree
 from mirage.commands.cli.builtin.git.types import RepoLocation, WorkTree
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     require_vfs,
-    start_point,
 )
 from mirage.commands.cli.builtin.git.worktree import UNTRACKED_NO, scan
 from mirage.commands.config import Context
@@ -308,7 +307,7 @@ async def rm(
         set(visible_entries(location, state.entries))
         | set(visible_entries(location, state.conflicts))
     )
-    start = start_point(fl).virtual
+    start = await path_base(vfs, fl, location)
     selected = select(location, start, texts, tracked, flags)
     if not flags.force:
         checkable = [

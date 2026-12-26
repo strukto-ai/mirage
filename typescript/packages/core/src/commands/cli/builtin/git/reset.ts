@@ -19,7 +19,7 @@ import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { headEntries, workChanges } from './changes.ts'
-import { isBare, requireWorkTree } from './discover.ts'
+import { isBare, requireDirectory } from './discover.ts'
 import {
   AmbiguousArgumentError,
   BareResetError,
@@ -91,9 +91,9 @@ export async function reset(
   const vfs = requireVfs(ctx)
   checkSwitches(ctx, texts)
   const repo = await opened(ctx, fl)
-  const named = fl.asPath('work_tree') !== undefined
-  if (!named && (await isBare(vfs, repo.location))) throw new BareResetError()
-  await requireWorkTree(vfs, repo.location, named)
+  if (fl.asPath('work_tree') === undefined && (await isBare(vfs, repo.location)))
+    throw new BareResetError()
+  await requireDirectory(vfs, repo.location)
   const state = await readIndex(repo, vfs)
   const tree = (await headEntries(repo)) ?? new Map<string, TreeEntry>()
   const start = startPoint(fl).virtual

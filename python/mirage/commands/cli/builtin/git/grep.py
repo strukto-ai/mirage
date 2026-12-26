@@ -12,7 +12,6 @@ from mirage.commands.builtin.grep_pushdown import search_terms
 from mirage.commands.builtin.types import RegexSyntax, SearchTerms
 from mirage.commands.builtin.utils.links import mounts_of
 from mirage.commands.cli.builtin.git.constants import EXECUTABLE, REGULAR
-from mirage.commands.cli.builtin.git.discover import require_work_tree
 from mirage.commands.cli.builtin.git.errors import (
     FATAL_EXIT,
     AmbiguousArgumentError,
@@ -43,7 +42,11 @@ from mirage.commands.cli.builtin.git.render import quote_path, relative_path
 from mirage.commands.cli.builtin.git.repo import config_bool
 from mirage.commands.cli.builtin.git.revparse import resolve_object, unwrapped
 from mirage.commands.cli.builtin.git.seen import place_named, shown_entries
-from mirage.commands.cli.builtin.git.session import opened
+from mirage.commands.cli.builtin.git.session import (
+    opened,
+    path_base,
+    require_work_tree,
+)
 from mirage.commands.cli.builtin.git.summary import BINARY_SNIFF
 from mirage.commands.cli.builtin.git.tree import (
     Tree,
@@ -482,7 +485,8 @@ async def grep(
     repo, location = await opened(ctx, fl)
     assert ctx.vfs is not None
     start = start_point(fl).virtual
-    prefix = repo_relative(location, start, ".")
+    base = await path_base(ctx.vfs, fl, location)
+    prefix = repo_relative(location, base, ".")
     cached = fl.as_bool("cached")
     untracked = fl.as_bool("untracked")
     if untracked and cached:
@@ -529,12 +533,8 @@ async def grep(
     if sources and cached:
         raise GitError("both --cached and trees are given")
     if not sources and not cached:
-        await require_work_tree(
-            ctx.vfs,
-            location,
-            fl.as_path("work_tree") is not None,
-        )
-    specs = pathspec_patterns(location, start, tuple(pathspecs)) or (prefix,)
+        await require_work_tree(ctx.vfs, fl, location)
+    specs = pathspec_patterns(location, base, tuple(pathspecs)) or (prefix,)
     fully = await config_bool(ctx.vfs, location, b"core", b"quotepath", True)
     if not sources:
         state = await read_index(ctx.vfs, location.gitdir)

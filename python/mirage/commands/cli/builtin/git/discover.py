@@ -206,10 +206,10 @@ async def discover(
             # directory is there.
             await _enter(vfs, start)
             first = False
-        # A directory that is itself a bare repository, as ``git init
-        # --bare`` and ``git clone --bare`` leave one, is taken after the
-        # ``.git`` git looks for first. One whose core.bare is unset or
-        # false is a checkout's ``.git``, found from the checkout above.
+        # A directory that is itself a git directory is taken after the
+        # ``.git`` git looks for first: a bare repository, or where a
+        # linked worktree or a submodule keeps its HEAD. A checkout's own
+        # ``.git`` is found from the checkout above, which holds its files.
         head = await stat_of(vfs, current.join("HEAD"))
         if head is not None and head.type is FileType.FILE:
             common = await _validated(vfs, current)
@@ -217,7 +217,8 @@ async def discover(
                 found = await _location(
                     vfs, current, common, current, worktree, root
                 )
-                if await is_bare(vfs, found):
+                in_checkout = current.virtual.endswith(f"/{GIT_DIR}")
+                if not in_checkout or await is_bare(vfs, found):
                     return found
         if current.virtual == root.virtual or current.virtual == "/":
             raise NotARepositoryError()
@@ -261,12 +262,9 @@ async def _location(
     bare = await config_bool(vfs, located, b"core", b"bare", False)
     if worktree is not None:
         return replace(located, worktree=worktree)
-    if gitdir.virtual != common.virtual or bare:
+    spelled = None if bare else await configured_work_tree(vfs, located)
+    if spelled is None:
         return located
-    configured = await config_values(vfs, located, b"core", b"worktree")
-    if not configured:
-        return located
-    spelled = decode_text(configured[-1])
     selected = PathSpec.from_str_path(spelled, cwd=gitdir)
     if not spelled.startswith("/"):
         info = await stat_of(vfs, selected)
@@ -277,21 +275,39 @@ async def _location(
     return replace(located, worktree=selected)
 
 
-async def is_bare(vfs: Files, location: RepoLocation) -> bool:
-    """Whether core.bare leaves the repository without a work tree.
-
-    git reads core.bare, like core.worktree, only from a repository's own
-    config, and a linked worktree's config is its repository's, so a
-    linked worktree is never bare. A named work tree overrides it.
+async def configured_work_tree(
+    vfs: Files, location: RepoLocation
+) -> str | None:
+    """The work tree a repository's own config names, as a submodule's
+    does, None without one. A linked worktree takes none from there.
 
     Args:
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
     """
-    return (
-        location.gitdir.virtual == location.commondir.virtual
-        and await config_bool(vfs, location, b"core", b"bare", False)
-    )
+    if location.gitdir.virtual != location.commondir.virtual:
+        return None
+    own = replace(location, overrides=())
+    values = await config_values(vfs, own, b"core", b"worktree")
+    return decode_text(values[-1]) if values else None
+
+
+async def is_bare(vfs: Files, location: RepoLocation) -> bool:
+    """Whether core.bare leaves the repository without a work tree.
+
+    git reads core.bare, like core.worktree, only from a repository's own
+    config, whatever ``-c`` says, and a linked worktree's config is its
+    repository's, so a linked worktree is never bare. A named work tree
+    overrides it.
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
+    """
+    if location.gitdir.virtual != location.commondir.virtual:
+        return False
+    own = replace(location, overrides=())
+    return await config_bool(vfs, own, b"core", b"bare", False)
 
 
 def in_git_dir(start: str, location: RepoLocation) -> bool:
@@ -306,28 +322,19 @@ def in_git_dir(start: str, location: RepoLocation) -> bool:
     )
 
 
-async def require_work_tree(
-    vfs: Files,
-    location: RepoLocation,
-    named: bool,
-) -> None:
-    """Refuse, in git's words, when there is no work tree to enter.
+async def require_directory(vfs: Files, location: RepoLocation) -> None:
+    """Refuse, in git's words, a work tree that is not a directory.
 
-    Asked by every verb that reads or writes working files, so a bare
-    repository or a mistyped ``--work-tree`` is refused rather than read
-    as a tree with every file deleted.
+    A mistyped ``--work-tree`` would otherwise read as a tree with every
+    file deleted.
 
     Args:
         vfs (Files): the session's files.
         location (RepoLocation): the discovered repository.
-        named (bool): ``--work-tree`` or ``GIT_WORK_TREE`` chose the tree.
 
     Raises:
-        NotAWorkTreeError: the repository is bare or the tree is not a
-            directory.
+        NotAWorkTreeError: the work tree is not a directory.
     """
-    if not named and await is_bare(vfs, location):
-        raise NotAWorkTreeError()
     info = await stat_of(vfs, location.worktree)
     if info is None or info.type is not FileType.DIRECTORY:
         raise NotAWorkTreeError()

@@ -555,9 +555,129 @@
       }
     },
     {
-      "id": "git_log_marks_cleanup",
+      "id": "git_log_left_right_marks_each_commit",
       "seq": 17600155,
+      "command": "(cd /repo/sides && for line in '--oneline left...main' '--oneline --boundary left...main' '--oneline --decorate -1 left...main' '--pretty=short -1 main~1...left~2' '--pretty=raw --boundary left~2...left~1' '--format=%s left...main' '--oneline -1 main'; do echo \"$line:\"; git log --left-right $line; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "--oneline left...main:\n> 5c49e25 r2\n> acdffc7 r1\n< aedb783 l2\n< 43fa757 l1\n--oneline --boundary left...main:\n> 5c49e25 r2\n> acdffc7 r1\n< aedb783 l2\n< 43fa757 l1\n- 320510e c2\n--oneline --decorate -1 left...main:\n> 5c49e25 (HEAD -> main) r2\n--pretty=short -1 main~1...left~2:\ncommit < acdffc7ff718b2241943d471bd543a6387c8cf0d\nAuthor: A <a@example.com>\n\n    r1\n--pretty=raw --boundary left~2...left~1:\ncommit > 43fa757863c86711deebddce76f1402b52b86461\ntree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nparent 320510e3afddb750042dd31a13f09ffff353658e\nauthor A <a@example.com> 3 +0000\ncommitter A <a@example.com> 3 +0000\n\n    l1\n\ncommit - 320510e3afddb750042dd31a13f09ffff353658e\ntree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nparent 5df6d76c45333cc25250395f3d75c9919db40d28\nauthor A <a@example.com> 2 +0000\ncommitter A <a@example.com> 2 +0000\n\n    c2\n--format=%s left...main:\nr2\nr1\nl2\nl1\n--oneline -1 main:\n> 5c49e25 r2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_left_right_draws_the_marks",
+      "seq": 17600156,
+      "command": "git -C /repo/sides log --left-right --graph --boundary --oneline left...main",
+      "expect": {
+        "exit": 0,
+        "stdout": "> 5c49e25 r2\n> acdffc7 r1\n| < aedb783 l2\n| < 43fa757 l1\n|/  \no 320510e c2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_rev_list_left_right_marks_and_counts",
+      "seq": 17600157,
+      "command": "(cd /repo/sides && for line in '--abbrev-commit --boundary left...main' '--abbrev-commit --parents -1 main' '--abbrev-commit --format=%s -1 main' '--count left...main' '--count left..main' '--count main' '--count --boundary left...main' '--count --boundary left..main' '--count -3 left...main' '--count --quiet left...main' '--count left...main main...left' '--count --left-only left...main'; do echo \"$line:\" $(git rev-list --left-right $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "--abbrev-commit --boundary left...main: >5c49e25 >acdffc7 <aedb783 <43fa757 -320510e\n--abbrev-commit --parents -1 main: >5c49e25 acdffc7ff718b2241943d471bd543a6387c8cf0d\n--abbrev-commit --format=%s -1 main: commit >5c49e25 r2\n--count left...main: 2 2\n--count left..main: 0 2\n--count main: 0 4\n--count --boundary left...main: 3 2\n--count --boundary left..main: 0 3\n--count -3 left...main: 1 2\n--count --quiet left...main: 0 0\n--count left...main main...left: 4 0\n--count --left-only left...main: 2 0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_one_side_leaves_out_the_other",
+      "seq": 17600158,
+      "command": "(cd /repo/sides && for line in 'log --left-only --format=%s left...main' 'log --right-only --format=%s left...main' 'log --left-only --format=%s main' 'log --right-only --format=%s main' 'log --left-only -1 --format=%s left...main' 'log --right-only --reverse --format=%s left...main' 'log --left-only --graph --format=%s left...main' 'log --left-only --format=%m%s other~1 other...main' 'log --right-only --boundary --format=%m%s left...main --all' 'rev-list --left-only --boundary --count left...main' 'shortlog --left-only left...main'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log --left-only --format=%s left...main: l2 l1\nlog --right-only --format=%s left...main: r2 r1\nlog --left-only --format=%s main:\nlog --right-only --format=%s main: r2 r1 c2 c1\nlog --left-only -1 --format=%s left...main: l2\nlog --right-only --reverse --format=%s left...main: r1 r2\nlog --left-only --graph --format=%s left...main: * l2 * l1\nlog --left-only --format=%m%s other~1 other...main: <a1 <a2\nlog --right-only --boundary --format=%m%s left...main --all: >r2 >r1 >a2 >a1 -c2\nrev-list --left-only --boundary --count left...main: 3\nshortlog --left-only left...main: A (2): l1 l2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_one_side_refuses_the_other",
+      "seq": 17600159,
+      "command": "(cd /repo/sides && for line in 'log --left-only --right-only main' 'log --right-only --left-only main' 'rev-list --left-only --right-only --left-only main' 'log --left-rig main'; do git $line; echo $?; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "128\n128\n128\n128\n",
+        "stderr": "fatal: options '--right-only' and '--left-only' cannot be used together\nfatal: options '--left-only' and '--right-only/--cherry' cannot be used together\nfatal: options '--right-only' and '--left-only' cannot be used together\nfatal: unrecognized argument: --left-rig\n"
+      }
+    },
+    {
+      "id": "git_log_marks_cleanup",
+      "seq": 17600160,
       "command": "rm -rf /repo/sides",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_no_work_tree_setup",
+      "seq": 17600161,
+      "command": "(export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com && git init -q -b main /repo/w && cd /repo/w && echo 1 > f && git add f && git commit -qm c1 && mkdir d && echo 2 > f && echo x > HEAD && echo x > d/HEAD && git add . && git commit -qm c2 && cp -r .git ../b.git && rm ../b.git/index && sed 's/bare = false/bare = true/' .git/config > ../b.git/config && cp -r .git ../meta && mkdir .git/modules && cp -r ../meta .git/modules/sub && printf '\\tworktree = ../../../d\\n' >> .git/modules/sub/config && rm .git/modules/sub/index && mkdir -p .git/worktrees/side/logs && git rev-parse HEAD~1 | tee .git/modules/sub/HEAD > .git/worktrees/side/HEAD && echo ../.. > .git/worktrees/side/commondir)",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_no_work_tree_reads_words_and_paths_from_the_top",
+      "seq": 17600162,
+      "command": "for at in b.git b.git/refs w/.git w/.git/refs; do (cd /repo/$at && for line in 'log --format=%s HEAD' 'log --format=%s HEAD -- f' 'log --format=%s HEAD -- d' 'rev-list --count HEAD' 'shortlog -s HEAD' 'diff --name-only HEAD~1 HEAD' 'diff-tree --name-only HEAD~1 HEAD -- f' 'show --format=%s --name-only HEAD -- f' 'ls-tree --name-only HEAD' 'ls-tree --name-only HEAD f' 'grep -n 2 HEAD'; do echo \"$at $line:\" $(git $line); done); done",
+      "expect": {
+        "exit": 0,
+        "stdout": "b.git log --format=%s HEAD: c2 c1\nb.git log --format=%s HEAD -- f: c2 c1\nb.git log --format=%s HEAD -- d: c2\nb.git rev-list --count HEAD: 2\nb.git shortlog -s HEAD: 2 A\nb.git diff --name-only HEAD~1 HEAD: HEAD d/HEAD f\nb.git diff-tree --name-only HEAD~1 HEAD -- f: f\nb.git show --format=%s --name-only HEAD -- f: c2 f\nb.git ls-tree --name-only HEAD: HEAD d f\nb.git ls-tree --name-only HEAD f: f\nb.git grep -n 2 HEAD: HEAD:f:1:2\nb.git/refs log --format=%s HEAD: c2 c1\nb.git/refs log --format=%s HEAD -- f: c2 c1\nb.git/refs log --format=%s HEAD -- d: c2\nb.git/refs rev-list --count HEAD: 2\nb.git/refs shortlog -s HEAD: 2 A\nb.git/refs diff --name-only HEAD~1 HEAD: HEAD d/HEAD f\nb.git/refs diff-tree --name-only HEAD~1 HEAD -- f: f\nb.git/refs show --format=%s --name-only HEAD -- f: c2 f\nb.git/refs ls-tree --name-only HEAD: HEAD d f\nb.git/refs ls-tree --name-only HEAD f: f\nb.git/refs grep -n 2 HEAD: HEAD:f:1:2\nw/.git log --format=%s HEAD: c2 c1\nw/.git log --format=%s HEAD -- f: c2 c1\nw/.git log --format=%s HEAD -- d: c2\nw/.git rev-list --count HEAD: 2\nw/.git shortlog -s HEAD: 2 A\nw/.git diff --name-only HEAD~1 HEAD: HEAD d/HEAD f\nw/.git diff-tree --name-only HEAD~1 HEAD -- f: f\nw/.git show --format=%s --name-only HEAD -- f: c2 f\nw/.git ls-tree --name-only HEAD: HEAD d f\nw/.git ls-tree --name-only HEAD f: f\nw/.git grep -n 2 HEAD: HEAD:f:1:2\nw/.git/refs log --format=%s HEAD: c2 c1\nw/.git/refs log --format=%s HEAD -- f: c2 c1\nw/.git/refs log --format=%s HEAD -- d: c2\nw/.git/refs rev-list --count HEAD: 2\nw/.git/refs shortlog -s HEAD: 2 A\nw/.git/refs diff --name-only HEAD~1 HEAD: HEAD d/HEAD f\nw/.git/refs diff-tree --name-only HEAD~1 HEAD -- f: f\nw/.git/refs show --format=%s --name-only HEAD -- f: c2 f\nw/.git/refs ls-tree --name-only HEAD: HEAD d f\nw/.git/refs ls-tree --name-only HEAD f: f\nw/.git/refs grep -n 2 HEAD: HEAD:f:1:2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_no_work_tree_is_refused_where_a_line_needs_one",
+      "seq": 17600163,
+      "command": "for at in b.git b.git/refs w/.git w/.git/refs; do for line in diff 'diff HEAD' 'grep 2' 'ls-files -o' 'stash list'; do (cd /repo/$at && git $line 2>&1); echo \"$at $line: $?\"; done; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "fatal: this operation must be run in a work tree\nb.git diff: 128\nfatal: this operation must be run in a work tree\nb.git diff HEAD: 128\nfatal: this operation must be run in a work tree\nb.git grep 2: 128\nfatal: this operation must be run in a work tree\nb.git ls-files -o: 128\nfatal: this operation must be run in a work tree\nb.git stash list: 128\nfatal: this operation must be run in a work tree\nb.git/refs diff: 128\nfatal: this operation must be run in a work tree\nb.git/refs diff HEAD: 128\nfatal: this operation must be run in a work tree\nb.git/refs grep 2: 128\nfatal: this operation must be run in a work tree\nb.git/refs ls-files -o: 128\nfatal: this operation must be run in a work tree\nb.git/refs stash list: 128\nfatal: this operation must be run in a work tree\nw/.git diff: 128\nfatal: this operation must be run in a work tree\nw/.git diff HEAD: 128\nfatal: this operation must be run in a work tree\nw/.git grep 2: 128\nfatal: this operation must be run in a work tree\nw/.git ls-files -o: 128\nfatal: this operation must be run in a work tree\nw/.git stash list: 128\nfatal: this operation must be run in a work tree\nw/.git/refs diff: 128\nfatal: this operation must be run in a work tree\nw/.git/refs diff HEAD: 128\nfatal: this operation must be run in a work tree\nw/.git/refs grep 2: 128\nfatal: this operation must be run in a work tree\nw/.git/refs ls-files -o: 128\nfatal: this operation must be run in a work tree\nw/.git/refs stash list: 128\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_work_tree_holds_a_file_named_as_a_revision",
+      "seq": 17600164,
+      "command": "(cd /repo/w && git log HEAD; echo $?; git log --format=%s HEAD --; git --git-dir=../b.git log --format=%s HEAD~1; cd .git && git --git-dir=. log HEAD 2> /dev/null; echo $?)",
+      "expect": {
+        "exit": 0,
+        "stdout": "128\nc2\nc1\nc1\n128\n",
+        "stderr": "fatal: ambiguous argument 'HEAD': both revision and filename\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n"
+      }
+    },
+    {
+      "id": "git_line_takes_the_git_directory_it_stands_in",
+      "seq": 17600165,
+      "command": "for at in w/.git/worktrees/side w/.git/worktrees/side/logs w/.git/modules/sub w/.git/modules/sub/refs meta meta/refs; do (cd /repo/$at && for line in 'log --format=%s HEAD' 'log --format=%s HEAD -- f' 'ls-tree --name-only HEAD' 'rev-parse --git-dir --git-common-dir' 'rev-parse --show-toplevel --show-cdup' 'status --short'; do echo \"$at $line:\" $(git $line 2>&1); done); done",
+      "expect": {
+        "exit": 0,
+        "stdout": "w/.git/worktrees/side log --format=%s HEAD: c1\nw/.git/worktrees/side log --format=%s HEAD -- f: c1\nw/.git/worktrees/side ls-tree --name-only HEAD: f\nw/.git/worktrees/side rev-parse --git-dir --git-common-dir: . /repo/w/.git\nw/.git/worktrees/side rev-parse --show-toplevel --show-cdup: fatal: this operation must be run in a work tree\nw/.git/worktrees/side status --short: fatal: this operation must be run in a work tree\nw/.git/worktrees/side/logs log --format=%s HEAD: c1\nw/.git/worktrees/side/logs log --format=%s HEAD -- f: c1\nw/.git/worktrees/side/logs ls-tree --name-only HEAD: f\nw/.git/worktrees/side/logs rev-parse --git-dir --git-common-dir: /repo/w/.git/worktrees/side /repo/w/.git\nw/.git/worktrees/side/logs rev-parse --show-toplevel --show-cdup: fatal: this operation must be run in a work tree\nw/.git/worktrees/side/logs status --short: fatal: this operation must be run in a work tree\nw/.git/modules/sub log --format=%s HEAD: c1\nw/.git/modules/sub log --format=%s HEAD -- f: c1\nw/.git/modules/sub ls-tree --name-only HEAD: f\nw/.git/modules/sub rev-parse --git-dir --git-common-dir: . .\nw/.git/modules/sub rev-parse --show-toplevel --show-cdup: /repo/w/d /repo/w/d\nw/.git/modules/sub status --short: D f ?? HEAD\nw/.git/modules/sub/refs log --format=%s HEAD: c1\nw/.git/modules/sub/refs log --format=%s HEAD -- f: c1\nw/.git/modules/sub/refs ls-tree --name-only HEAD: f\nw/.git/modules/sub/refs rev-parse --git-dir --git-common-dir: /repo/w/.git/modules/sub /repo/w/.git/modules/sub\nw/.git/modules/sub/refs rev-parse --show-toplevel --show-cdup: /repo/w/d /repo/w/d\nw/.git/modules/sub/refs status --short: D f ?? HEAD\nmeta log --format=%s HEAD: c2 c1\nmeta log --format=%s HEAD -- f: c2 c1\nmeta ls-tree --name-only HEAD: HEAD d f\nmeta rev-parse --git-dir --git-common-dir: . .\nmeta rev-parse --show-toplevel --show-cdup: fatal: this operation must be run in a work tree\nmeta status --short: fatal: this operation must be run in a work tree\nmeta/refs log --format=%s HEAD: c2 c1\nmeta/refs log --format=%s HEAD -- f: c2 c1\nmeta/refs ls-tree --name-only HEAD: HEAD d f\nmeta/refs rev-parse --git-dir --git-common-dir: /repo/meta /repo/meta\nmeta/refs rev-parse --show-toplevel --show-cdup: fatal: this operation must be run in a work tree\nmeta/refs status --short: fatal: this operation must be run in a work tree\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_rev_parse_tells_where_a_line_stands",
+      "seq": 17600166,
+      "command": "for row in w: w/d: 'w:-c core.bare=true' w/.git: 'w/.git:-c core.bare=true' w/.git:--git-dir=. w/.git:--work-tree=.. b.git: 'b.git:-c core.bare=false' b.git:--git-dir=. b.git:--work-tree=. b.git:--work-tree=../w w:--git-dir=../b.git; do echo \"$row\" $(cd /repo/${row%%:*} && git ${row#*:} rev-parse --is-inside-git-dir --is-bare-repository --is-inside-work-tree --show-cdup); done",
+      "expect": {
+        "exit": 0,
+        "stdout": "w: false false true\nw/d: false false true ../\nw:-c core.bare=true false false true\nw/.git: true false false\nw/.git:-c core.bare=true true true false\nw/.git:--git-dir=. false false true\nw/.git:--work-tree=.. false false true ../\nb.git: true true false\nb.git:-c core.bare=false true false false\nb.git:--git-dir=. false true false\nb.git:--work-tree=. false false true\nb.git:--work-tree=../w false false false /repo/w\nw:--git-dir=../b.git false true false\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_no_work_tree_cleanup",
+      "seq": 17600167,
+      "command": "rm -rf /repo/w /repo/b.git /repo/meta",
       "expect": {
         "exit": 0,
         "stdout": "",

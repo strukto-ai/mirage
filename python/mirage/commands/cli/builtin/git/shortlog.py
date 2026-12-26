@@ -60,9 +60,11 @@ async def shortlog(
     def grouped() -> bytes:
         # The selected commits grouped by author, walked on a worker
         # thread.
-        starts, hidden, _ = walk_ends(repo, revisions or ("HEAD",), dashed)
+        starts, hidden, left = walk_ends(repo, revisions or ("HEAD",), dashed)
         groups: dict[str, list[str]] = {}
-        for commit in reversed(select(repo, starts, flags, tuple(hidden))):
+        for commit in reversed(
+            select(repo, starts, flags, tuple(hidden), left=left)
+        ):
             identity = mapped_identity(decode_text(commit.author), mailmap)
             if not email:
                 identity = identity.rsplit(" <", 1)[0]

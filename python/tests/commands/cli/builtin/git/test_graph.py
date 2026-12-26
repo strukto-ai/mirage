@@ -390,12 +390,26 @@ def test_a_skip_row_is_as_wide_as_the_merge_it_stands_before():
 def test_draws_a_boundary_commit_with_an_o():
     walked = _walk("M: A B\nB: A\nA:")
     ids = {commit.id for commit in walked}
-    graph = CommitGraph(ids.__contains__, False, walked, frozenset({b"A"}))
+    graph = CommitGraph(ids.__contains__, False, walked, {b"A": "-"})
     out = ""
     for commit in walked:
         graph.walk(commit)
         out += graph.lead_in() + graph.around(f"{commit.id.decode()}\n")
     assert out.split("\n")[:-1] == ["*   M", "|\\  ", "| * B", "|/  ", "o A"]
+
+
+def test_left_right_draws_each_commit_with_its_mark():
+    walked = _walk("M: A B\nB: A\nA:")
+    ids = {commit.id for commit in walked}
+    marks = {b"B": "<", b"A": "-"}
+    graph = CommitGraph(
+        ids.__contains__, False, walked, marks, left_right=True
+    )
+    out = ""
+    for commit in walked:
+        graph.walk(commit)
+        out += graph.lead_in() + graph.around(f"{commit.id.decode()}\n")
+    assert out.split("\n")[:-1] == [">   M", "|\\  ", "| < B", "|/  ", "o A"]
 
 
 def test_draws_the_parents_a_path_limited_walk_hands_over():

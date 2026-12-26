@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Iterable
 from dataclasses import replace
 
 import pytest
@@ -27,11 +28,57 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.disk import DiskVFS
+from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.mount import Mount
 from tests.commands.cli.builtin.git.conftest import repo_context
 
 from .conftest import REPO
+
+# A checkout whose second commit adds files named HEAD, a bare copy, a git
+# directory of another name, a submodule's and a linked worktree's, the
+# last two at the first commit.
+PLACES = r"""
+git init -q -b main /repo/w && cd /repo/w &&
+export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com &&
+echo 1 > f && git add f && git commit -qm c1 &&
+mkdir d && echo 2 > f && echo x > HEAD && echo x > d/HEAD &&
+git add . && git commit -qm c2 &&
+cp -r .git ../b.git && rm ../b.git/index &&
+sed 's/bare = false/bare = true/' .git/config > ../b.git/config &&
+cp -r .git ../meta && mkdir .git/modules && cp -r ../meta .git/modules/sub &&
+echo '	worktree = ../../../d' >> .git/modules/sub/config &&
+rm .git/modules/sub/index && mkdir -p .git/worktrees/side/logs &&
+git rev-parse HEAD~1 | tee .git/modules/sub/HEAD > .git/worktrees/side/HEAD &&
+echo ../.. > .git/worktrees/side/commondir
+"""
+NO_WORK_TREE = ("b.git", "b.git/refs", "w/.git", "w/.git/refs")
+
+
+async def _answers(
+    asked: Iterable[tuple[str, str]],
+) -> dict[tuple[str, str], tuple[int, str, str]]:
+    """The exit code, the words printed and the error of git lines, each
+    run in one folder of PLACES.
+
+    Args:
+        asked (Iterable[tuple[str, str]]): the folder, then the line less
+            its leading ``git``.
+    """
+    answers = {}
+    with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        made = await ws.shell(PLACES)
+        assert made.exit_code == 0, await made.stderr_str()
+        for where, line in asked:
+            done = await ws.shell(f"cd /repo/{where} && git {line}")
+            words = (await done.stdout_str()).split()
+            answers[where, line] = (
+                done.exit_code,
+                " ".join(words),
+                await done.stderr_str(),
+            )
+    return answers
 
 
 @pytest.mark.asyncio
@@ -102,3 +149,143 @@ async def test_a_read_only_work_tree_keeps_its_own_error(repo_path, tmp_path):
     assert result.exit_code == 1, await result.stderr_str()
     assert b"/tree/" in result.stderr
     assert b"index.lock" not in result.stderr
+
+
+@pytest.mark.asyncio
+async def test_a_line_with_no_work_tree_reads_words_and_paths_from_the_top():
+    # Such a folder holds a file named HEAD, and git looks for none there
+    # (git 2.50.1).
+    lines = {
+        "log --format=%s HEAD": "c2 c1",
+        "log --format=%s HEAD -- f": "c2 c1",
+        "log --format=%s HEAD -- d": "c2",
+        "rev-list --count HEAD": "2",
+        "shortlog -s HEAD": "2 A",
+        "diff --name-only HEAD~1 HEAD": "HEAD d/HEAD f",
+        "diff-tree --name-only HEAD~1 HEAD -- f": "f",
+        "show --format=%s --name-only HEAD -- f": "c2 f",
+        "ls-tree --name-only HEAD": "HEAD d f",
+        "ls-tree --name-only HEAD f": "f",
+        "grep -n 2 HEAD": "HEAD:f:1:2",
+    }
+    asked = {
+        (where, line): (0, words, "")
+        for where in NO_WORK_TREE
+        for line, words in lines.items()
+    }
+    # The file has to be there for a word that is no revision.
+    asked["b.git", "log HEAD config"] = (0, "", "")
+    asked["w/.git", "ls-files"] = (0, "HEAD d/HEAD f", "")
+    assert await _answers(asked) == asked
+
+
+@pytest.mark.asyncio
+async def test_a_line_with_no_work_tree_is_refused_where_it_needs_one():
+    refused = (128, "", "fatal: this operation must be run in a work tree\n")
+    lines = ("diff", "diff HEAD", "grep 2", "ls-files -o", "stash list")
+    asked = {
+        (where, line): refused for where in NO_WORK_TREE for line in lines
+    }
+    asked["w", "--work-tree=/repo/none diff"] = refused
+    assert await _answers(asked) == asked
+
+
+@pytest.mark.asyncio
+async def test_a_line_takes_the_git_directory_it_stands_in():
+    # Not the checkout's around it, whose HEAD is another commit (git
+    # 2.50.1).
+    side, sub = "w/.git/worktrees/side", "w/.git/modules/sub"
+    printed = {
+        (side, "log --format=%s HEAD"): "c1",
+        (f"{side}/logs", "log --format=%s HEAD -- f"): "c1",
+        (side, "rev-parse --git-dir --git-common-dir"): ". /repo/w/.git",
+        (sub, "log --format=%s HEAD"): "c1",
+        (f"{sub}/refs", "ls-tree --name-only HEAD"): "f",
+        ("meta", "log --format=%s HEAD"): "c2 c1",
+        ("meta/refs", "rev-parse --git-dir"): "/repo/meta",
+        # The config names a work tree, so the line has one.
+        (sub, "rev-parse --show-toplevel --show-cdup"): "/repo/w/d /repo/w/d",
+        (f"{sub}/refs", "status --short"): "D f ?? HEAD",
+    }
+    asked = {line: (0, words, "") for line, words in printed.items()}
+    for where in (side, "meta"):
+        asked[where, "status"] = (
+            128,
+            "",
+            "fatal: this operation must be run in a work tree\n",
+        )
+    assert await _answers(asked) == asked
+
+
+@pytest.mark.asyncio
+async def test_a_core_bare_git_cannot_read_ends_every_verb():
+    refused = (
+        128,
+        "",
+        "fatal: bad boolean config value 'maybe' for 'core.bare'\n",
+    )
+    verbs = ("log", "status", "branch", "rev-parse HEAD", "ls-files")
+    asked = {("w", f"-c core.bare=maybe {verb}"): refused for verb in verbs}
+    asked["b.git", "-c core.bare=maybe log"] = refused
+    assert await _answers(asked) == asked
+
+
+@pytest.mark.asyncio
+async def test_a_file_named_as_a_revision_is_refused_in_the_work_tree():
+    refused = (
+        128,
+        "",
+        "fatal: ambiguous argument 'HEAD': both revision and filename\n"
+        "Use '--' to separate paths from revisions, like this:\n"
+        "'git <command> [<revision>...] -- [<file>...]'\n",
+    )
+    # A line that names the git directory has the folder it runs in for
+    # its work tree.
+    asked = {
+        ("w", "log HEAD"): refused,
+        ("w/d", "rev-list HEAD"): refused,
+        ("w/.git", "--git-dir=. log HEAD"): refused,
+        ("w/.git", "--work-tree=.. log HEAD"): refused,
+        ("w", "--git-dir=../b.git log --format=%s HEAD"): (0, "c2 c1", ""),
+    }
+    assert await _answers(asked) == asked
+
+
+@pytest.mark.asyncio
+async def test_rev_parse_tells_where_a_line_stands():
+    # In the git directory, bare, in the work tree (git 2.50.1).
+    states = {
+        ("w", ""): "false false true",
+        ("w/d", ""): "false false true",
+        ("w", "-c core.bare=true"): "false false true",
+        ("w/.git", ""): "true false false",
+        ("w/.git", "-c core.bare=true"): "true true false",
+        ("w/.git", "--git-dir=."): "false false true",
+        ("w/.git", "--work-tree=.."): "false false true",
+        ("b.git", ""): "true true false",
+        ("b.git", "-c core.bare=false"): "true false false",
+        ("b.git", "--git-dir=."): "false true false",
+        ("b.git", "--work-tree=."): "false false true",
+        ("b.git", "--work-tree=../w"): "false false false",
+        ("w", "--git-dir=../b.git"): "false true false",
+    }
+    line = (
+        "rev-parse --is-inside-git-dir --is-bare-repository "
+        "--is-inside-work-tree"
+    )
+    asked = {
+        (where, f"{options} {line}".strip()): (0, told, "")
+        for (where, options), told in states.items()
+    }
+    asked["w/.git", "--work-tree=.. rev-parse --show-cdup"] = (0, "../", "")
+    asked["b.git", "--work-tree=../w rev-parse --show-cdup"] = (
+        0,
+        "/repo/w",
+        "",
+    )
+    asked["w/.git", "--work-tree=.. rev-parse --show-toplevel"] = (
+        0,
+        "/repo/w",
+        "",
+    )
+    assert await _answers(asked) == asked

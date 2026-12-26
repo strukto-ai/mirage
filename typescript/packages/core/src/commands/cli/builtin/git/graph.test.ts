@@ -336,13 +336,29 @@ it('pads a skip row to the merge it stands before', () => {
 it('draws a boundary commit with an o', () => {
   const walked = walk('M: A B\nB: A\nA:')
   const ids = new Set(walked.map((each) => each.oid))
-  const graph = new CommitGraph((oid) => ids.has(oid), false, walked, new Set(['A']))
+  const graph = new CommitGraph((oid) => ids.has(oid), false, walked, new Map([['A', '-']]))
   let out = ''
   for (const each of walked) {
     graph.walk(each)
     out += graph.leadIn() + graph.around(`${each.oid}\n`)
   }
   expect(out.split('\n').slice(0, -1)).toEqual(['*   M', '|\\  ', '| * B', '|/  ', 'o A'])
+})
+
+it('draws each commit with its mark under --left-right', () => {
+  const walked = walk('M: A B\nB: A\nA:')
+  const ids = new Set(walked.map((each) => each.oid))
+  const marks = new Map([
+    ['B', '<'],
+    ['A', '-'],
+  ])
+  const graph = new CommitGraph((oid) => ids.has(oid), false, walked, marks, null, true)
+  let out = ''
+  for (const each of walked) {
+    graph.walk(each)
+    out += graph.leadIn() + graph.around(`${each.oid}\n`)
+  }
+  expect(out.split('\n').slice(0, -1)).toEqual(['>   M', '|\\  ', '| < B', '|/  ', 'o A'])
 })
 
 it('draws the parents a path-limited walk hands over', () => {
@@ -352,7 +368,7 @@ it('draws the parents a path-limited walk hands over', () => {
     (oid) => ids.has(oid),
     false,
     walked,
-    new Set(),
+    new Map(),
     new Map([['X', ['A']]]),
   )
   let out = ''

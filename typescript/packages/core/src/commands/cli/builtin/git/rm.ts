@@ -30,11 +30,11 @@ import { readIndex, writeIndex } from './index_file.ts'
 import { blockingAncestor, isLink, removeEmptyParents, removeFile, statOf } from './io.ts'
 
 import type { Repo } from './repo.ts'
-import { opened } from './session.ts'
+import { opened, pathBase } from './session.ts'
 import type { TreeEntry } from './tree.ts'
 import type { IndexEntry, RepoLocation, WorkTree } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
-import { checkSwitches, startPoint, requireVfs } from './util.ts'
+import { checkSwitches, requireVfs } from './util.ts'
 import { scan, UNTRACKED_NO } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
@@ -247,7 +247,7 @@ export async function rm(
     ...visibleEntries(repo.location, state.entries).keys(),
     ...visibleEntries(repo.location, state.conflicts).keys(),
   ])
-  const start = startPoint(fl).virtual
+  const start = await pathBase(vfs, fl, repo.location)
   const selected = select(repo.location, start, texts, tracked, flags)
   if (!flags.force) {
     const checkable = selected.filter((path) => state.entries.has(path))

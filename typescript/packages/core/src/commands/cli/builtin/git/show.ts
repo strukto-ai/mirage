@@ -52,7 +52,7 @@ import {
   storedItems,
   type Repo,
 } from './repo.ts'
-import { opened } from './session.ts'
+import { opened, pathBase } from './session.ts'
 import { resolveCommit, resolveObject, treeId } from './revparse.ts'
 import { deltas, shownSides, type Delta, type Side } from './rows.ts'
 import { decoded, located, placeNamed, shownItems } from './seen.ts'
@@ -88,6 +88,8 @@ interface ShowFlags {
    * and `decorationFor` settles it once the repository's config can be read.
    */
   readonly decorate: Decoration
+  /** `log`'s `--left-right`, off here. */
+  readonly leftRight: boolean
 }
 
 /** Read the raw show flag kwargs into a frozen struct. */
@@ -102,6 +104,7 @@ function parseShowFlags(
     mailmap: [],
     useMailmap: true,
     decorate: Decoration.NONE,
+    leftRight: false,
     abbrevCommit: fl.asBool('oneline'),
     date: parseDateMode(fl.asStr('date', 'default'), dateClock(env)),
     diff: parseDiffFlags(fl, true, 'dense-combined', true, defaultRenames, quotePathFully),
@@ -262,7 +265,8 @@ export async function show(
   const names = revisions.length > 0 ? revisions : [HEAD]
   const objects: [string, GitObject][] = []
   for (const name of names) objects.push([name, await resolveObject(repo, name)])
-  const pathspecs = pathspecPatterns(repo.location, startPoint(fl).virtual, paths)
+  const folder = await pathBase(repo.vfs, fl, repo.location)
+  const pathspecs = pathspecPatterns(repo.location, folder, paths)
   const parsed = {
     ...base,
     mailmap,
@@ -338,7 +342,8 @@ export async function diffTree(
     await configBool(repo, 'core.quotepath', true),
   )
   const [second, spare] = await secondTree(fl, repo, revisions.slice(1))
-  const pathspecs = pathspecPatterns(repo.location, startPoint(fl).virtual, [...spare, ...paths])
+  const folder = await pathBase(repo.vfs, fl, repo.location)
+  const pathspecs = pathspecPatterns(repo.location, folder, [...spare, ...paths])
   const recursive = fl.asBool('r') || parsed.patch
   if (second !== null) {
     const pair = await twoTrees(repo, first, second, recursive, pathspecs)

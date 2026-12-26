@@ -17,8 +17,14 @@ from dataclasses import dataclass
 
 from dulwich.objects import Commit
 
+from mirage.commands.cli.builtin.git.constants import (
+    BOUNDARY_MARK,
+    RIGHT_MARK,
+)
+
 SKIPPED = "..."
-# The cell a ``--boundary`` commit is drawn with, in place of ``*``.
+# The cell a commit is drawn with, and a ``--boundary`` one.
+STAR = "*"
 BOUNDARY = "o"
 # The roots a run climbs through before it starts again in its own column.
 CLIMB = 4
@@ -114,8 +120,9 @@ class CommitGraph:
     line stands in, and slide under a run of standing columns with
     ``_``; a printed commit owes the rows its lines need to settle.
 
-    A ``--boundary`` commit is drawn with ``o``; a line leads on from it
-    only to a parent the graph draws too.
+    A ``--boundary`` commit is drawn with ``o``, and under
+    ``--left-right`` any other with its mark; a line leads on from a
+    boundary commit only to a parent the graph draws too.
 
     A root, a commit none of whose parents is in the walk and that no
     merge drew as a later parent, stands a column right of its own when
@@ -134,10 +141,12 @@ class CommitGraph:
         order (Sequence[Commit]): every commit the graph is walked
             through, in order, for the commits walked after the one
             being drawn.
-        boundary (frozenset[bytes]): the ``--boundary`` commits.
+        marks (Mapping[bytes, str] | None): each commit's mark, the
+            right side's for one it does not hold.
         parents (Mapping[bytes, tuple[bytes, ...]] | None): the parents
             a path-limited walk drew its history with, each commit's own
             when None.
+        left_right (bool): ``--left-right``.
     """
 
     def __init__(
@@ -145,14 +154,16 @@ class CommitGraph:
         interesting: Callable[[bytes], bool],
         first_parent: bool,
         order: Sequence[Commit],
-        boundary: frozenset[bytes] = frozenset(),
+        marks: Mapping[bytes, str] | None = None,
         parents: Mapping[bytes, tuple[bytes, ...]] | None = None,
+        left_right: bool = False,
     ) -> None:
         self._interesting = interesting
         self._first_parent = first_parent
         self._order = order
-        self._boundary = boundary
+        self._marks = marks or {}
         self._parents = parents
+        self._left_right = left_right
         self._lines: list[_Line] = []
         self._pending: Commit | None = None
         self._walked = 0
@@ -191,11 +202,10 @@ class CommitGraph:
         self._pending = None
         out = self._skip_row(commit) + "\n" if self._skipped else ""
         rows, self._ahead = self._ahead or list(self._place(commit)), []
-        star = next(
-            i for i, row in enumerate(rows) if "*" in row or BOUNDARY in row
-        )
-        self._owed = rows[star + 1 :]
-        return out + "".join(row + "\n" for row in rows[:star]) + rows[star]
+        cell = self._cell(commit)
+        own = next(i for i, row in enumerate(rows) if cell in row)
+        self._owed = rows[own + 1 :]
+        return out + "".join(row + "\n" for row in rows[:own]) + rows[own]
 
     def next_row(self) -> str:
         """The cells in front of the commit's next line of text."""
@@ -248,6 +258,12 @@ class CommitGraph:
         if text.endswith("\n"):
             return out + "".join(row + "\n" for row in owed)
         return out + "".join("\n" + row for row in owed)
+
+    def _cell(self, commit: Commit) -> str:
+        mark = self._marks.get(commit.id, RIGHT_MARK)
+        if mark == BOUNDARY_MARK:
+            return BOUNDARY
+        return mark if self._left_right else STAR
 
     def _skip_row(self, commit: Commit) -> str:
         width = self._shape(commit).width
@@ -396,8 +412,7 @@ class CommitGraph:
         row = self._commit_row(
             others, right, base, here, width, lift, spread, goal_of, extra
         )
-        if commit.id in self._boundary:
-            row = row[:here] + BOUNDARY + row[here + 1 :]
+        row = row[:here] + self._cell(commit) + row[here + 1 :]
         yield row[:here] + " " * shape.shift + row[here:]
         born = [_Line(sha, here, goal_of[sha]) for sha in parents.opened]
         led = (
@@ -496,7 +511,7 @@ class CommitGraph:
                 glyph = "|"
                 line.heading = 0
             cells[line.at] = glyph
-        cells[here] = "*"
+        cells[here] = STAR
         if extra:
             for i in range(2 * extra - 1):
                 cells[here + 1 + i] = "-"

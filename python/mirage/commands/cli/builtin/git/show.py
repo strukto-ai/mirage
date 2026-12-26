@@ -81,7 +81,7 @@ from mirage.commands.cli.builtin.git.seen import (
     place_named,
     shown_items,
 )
-from mirage.commands.cli.builtin.git.session import opened
+from mirage.commands.cli.builtin.git.session import opened, path_base
 from mirage.commands.cli.builtin.git.types import (
     DateMode,
     Decoration,
@@ -120,6 +120,7 @@ class ShowFlags:
         decorate (Decoration): how the commit is labelled with its refs;
             parse_show_flags leaves it off, and ``decoration_for``
             settles it once the repository's config can be read.
+        left_right (bool): ``log``'s ``--left-right``, off here.
     """
 
     diff: DiffFlags
@@ -129,6 +130,7 @@ class ShowFlags:
     mailmap: tuple[MailmapEntry, ...] = ()
     use_mailmap: bool = True
     decorate: Decoration = Decoration.NONE
+    left_right: bool = False
 
 
 def parse_show_flags(
@@ -380,13 +382,12 @@ async def show(
         (name, await asyncio.to_thread(resolve_object, repo, name))
         for name in revisions or (HEAD,)
     ]
+    base = await path_base(vfs, fl, location)
     parsed = replace(
         parsed,
         diff=replace(
             parsed.diff,
-            pathspecs=pathspec_patterns(
-                location, start_point(fl).virtual, pathspecs
-            ),
+            pathspecs=pathspec_patterns(location, base, pathspecs),
         ),
     )
     commits = await asyncio.to_thread(_commits, repo, objects, parsed)
@@ -484,9 +485,8 @@ async def diff_tree(
     )
     first = revisions[0]
     second, spare = await _second_tree(ctx, fl, repo, revisions[1:])
-    patterns = pathspec_patterns(
-        location, start_point(fl).virtual, (*spare, *pathspecs)
-    )
+    base = await path_base(vfs, fl, location)
+    patterns = pathspec_patterns(location, base, (*spare, *pathspecs))
     recursive = fl.as_bool("r") or parsed.patch
     if second is not None:
         pair = await asyncio.to_thread(

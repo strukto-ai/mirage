@@ -18,7 +18,7 @@ import { materialize } from '../../../../io/types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import type { CLIVerbFn } from '../../types.ts'
-import { discover, inGitDir, requireWorkTree } from './discover.ts'
+import { configuredWorkTree, discover, inGitDir, isBare, requireDirectory } from './discover.ts'
 import { GitError, IndexLockError, NotARepositoryError, NotAWorkTreeError } from './errors.ts'
 import { configValues, openRepo, type Repo } from './repo.ts'
 import type { ReadOnlyRefusal, RepoLocation } from './types.ts'
@@ -27,6 +27,7 @@ import { checkColor, commandLineConfig, fatal, gitBool, startPoint, requireVfs }
 import { isErofs } from '../../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import type { Files } from '../../../../workspace/files.ts'
 
 // The ambiguity warnings each invocation collects, keyed by the argv array
 // `verb` handed it, which is its own and which a context derived from it
@@ -137,6 +138,78 @@ export async function opened(ctx: Context, fl: FlagView, workTree = false): Prom
   return openRepo(vfs, location, ambiguous)
 }
 
+/**
+ * Whether the line has a work tree.
+ *
+ * One it names always is. Otherwise a bare repository has none. Nor has a line
+ * run in the git directory, unless the config names a work tree, or the line
+ * names that directory: where it runs is then the work tree (git 2.50.1).
+ *
+ * @param vfs the session's files
+ * @param fl repository-selection flags
+ * @param location the discovered repository
+ */
+export async function hasWorkTree(
+  vfs: Files,
+  fl: FlagView,
+  location: RepoLocation,
+): Promise<boolean> {
+  if (fl.asPath('work_tree') !== undefined) return true
+  if (await isBare(vfs, location)) return false
+  if (fl.asPath('git_dir') !== undefined || !inGitDir(startPoint(fl).virtual, location)) return true
+  return (await configuredWorkTree(vfs, location)) !== null
+}
+
+/**
+ * Refuse, in git's words, a line with no work tree to enter, or one that names a
+ * work tree that is not a directory. Asked by every verb that reads or writes
+ * working files.
+ *
+ * @param vfs the session's files
+ * @param fl repository-selection flags
+ * @param location the discovered repository
+ */
+export async function requireWorkTree(
+  vfs: Files,
+  fl: FlagView,
+  location: RepoLocation,
+): Promise<void> {
+  if (!(await hasWorkTree(vfs, fl, location))) throw new NotAWorkTreeError()
+  await requireDirectory(vfs, location)
+}
+
+/**
+ * Whether the line runs in its work tree, as `rev-parse --is-inside-work-tree`
+ * answers.
+ *
+ * @param vfs the session's files
+ * @param fl repository-selection flags
+ * @param location the discovered repository
+ */
+export async function inWorkTree(
+  vfs: Files,
+  fl: FlagView,
+  location: RepoLocation,
+): Promise<boolean> {
+  const top = rstripSlash(location.worktree.virtual)
+  if (!`${startPoint(fl).virtual}/`.startsWith(`${top}/`)) return false
+  return hasWorkTree(vfs, fl, location)
+}
+
+/**
+ * The folder a path on the line is read from: the one it runs in, or the top of
+ * the repository outside the work tree (git 2.50.1).
+ *
+ * @param vfs the session's files
+ * @param fl repository-selection flags
+ * @param location the discovered repository
+ */
+export async function pathBase(vfs: Files, fl: FlagView, location: RepoLocation): Promise<string> {
+  const start = startPoint(fl).virtual
+  const top = location.worktree.virtual
+  return start === top || (await inWorkTree(vfs, fl, location)) ? start : top
+}
+
 /** Check the invocation before reading any objects or refs. */
 async function prepared(ctx: Context, fl: FlagView, workTree: boolean) {
   // The mount root is the session's files' `mountOf`, the same answer a
@@ -144,11 +217,15 @@ async function prepared(ctx: Context, fl: FlagView, workTree: boolean) {
   const vfs = requireVfs(ctx)
   const location = await located(ctx, fl)
   if (ctx.argv !== undefined) LOCATIONS.set(ctx.argv, location)
-  if (workTree) {
-    const named = fl.asPath('work_tree') !== undefined
-    await requireWorkTree(vfs, location, named)
-    if (!named && inGitDir(startPoint(fl).virtual, location)) throw new NotAWorkTreeError()
-  }
+  if (workTree) await requireWorkTree(vfs, fl, location)
+  // Discovery read the config file's core.bare. git reads what -c says of it
+  // too, whatever the verb, and dies at a value it cannot read.
+  const typed = (location.overrides ?? []).filter(([name]) => name === 'core.bare')
+  gitBool(
+    typed.map(([, value]) => value ?? 'true'),
+    'core.bare',
+    false,
+  )
   const warn = gitBool(
     await configValues(vfs, location, 'core.warnAmbiguousRefs'),
     'core.warnambiguousrefs',

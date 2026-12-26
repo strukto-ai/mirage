@@ -20,6 +20,7 @@ from typing import Protocol, cast
 from dulwich.objects import Commit
 
 from mirage.commands.cli.builtin.git.constants import (
+    BOUNDARY_MARK,
     RIGHT_MARK,
     TEMPLATE_KINDS,
 )
@@ -98,6 +99,7 @@ class CommitDisplay(Protocol):
         mailmap (tuple[MailmapEntry, ...]): the worktree ``.mailmap``.
         use_mailmap (bool): map the header identities.
         decorate (Decoration): how the commit is labelled with its refs.
+        left_right (bool): print each commit's mark before its id.
     """
 
     @property
@@ -117,6 +119,9 @@ class CommitDisplay(Protocol):
 
     @property
     def decorate(self) -> Decoration: ...
+
+    @property
+    def left_right(self) -> bool: ...
 
 
 def parse_pretty(value: str, dated: bool = False) -> LogFormat:
@@ -633,7 +638,9 @@ def commit_header(
     nothing, which is how ``--format=`` stays silent. Bytes go out
     through ``encode_text`` because ``%xHH`` names a raw byte. Pinned
     against git 2.37 and 2.54. A decorated preset labels the commit
-    after its id.
+    after its id. The mark goes before the id of a boundary commit, and
+    of any under ``--left-right``, in every format but a template (git
+    2.50.1).
 
     Args:
         commit (Commit): the commit to render.
@@ -649,6 +656,8 @@ def commit_header(
     """
     fmt = display.pretty
     decorated = display.decorate is not Decoration.NONE
+    marked = display.left_right or mark == BOUNDARY_MARK
+    lead = f"{mark} " if marked else ""
 
     def abbreviate(oid: bytes) -> str:
         return cut(oid, width)
@@ -664,7 +673,7 @@ def commit_header(
             if decorated
             else oneline(commit, shown)
         )
-        return encode_text(line + terminator)
+        return encode_text(lead + line + terminator)
     if fmt.kind in TEMPLATE_KINDS:
         rendered = render_template(
             fmt.template or "",
@@ -679,7 +688,7 @@ def commit_header(
         if fmt.kind == "tformat":
             return encode_text(rendered + terminator) if fmt.template else b""
         return encode_text(rendered)
-    block = preset_block(
+    head, *rest = preset_block(
         commit,
         fmt.kind,
         abbreviate,
@@ -687,6 +696,7 @@ def commit_header(
         display.mailmap if display.use_mailmap else (),
         parents,
     )
-    if decorated and block and block[0].startswith("commit "):
-        block[0] += render_template("%d", commit, abbreviate, decor)
-    return encode_text("\n".join(block) + "\n")
+    head = head.replace("commit ", f"commit {lead}", 1)
+    if decorated:
+        head += render_template("%d", commit, abbreviate, decor)
+    return encode_text("\n".join((head, *rest)) + "\n")

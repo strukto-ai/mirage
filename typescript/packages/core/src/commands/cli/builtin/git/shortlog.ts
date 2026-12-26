@@ -26,9 +26,11 @@ export async function shortlog(
   const mailmap = await loadMailmap(repo.vfs, repo.location)
   const [revisions, pathspecs, dashed] = await walkOperands(ctx, fl, repo, texts)
   const flags = { ...parseFlags(fl, null, ctx.signal), pathspecs }
-  const [starts, hidden] = await walkEnds(repo, revisions.length ? revisions : ['HEAD'], dashed)
+  const ends = await walkEnds(repo, revisions.length ? revisions : ['HEAD'], dashed)
+  const [starts, hidden, left] = ends
   const groups = new Map<string, string[]>()
-  for (const commit of (await select(repo, starts, flags, hidden)).reverse()) {
+  const selected = await select(repo, starts, flags, hidden, undefined, left)
+  for (const commit of selected.reverse()) {
     const identity = mappedIdentity(`${commit.authorName} <${commit.authorEmail}>`, mailmap)
     const name = fl.asBool('email') ? identity : identity.slice(0, identity.lastIndexOf(' <'))
     const messages = groups.get(name) ?? []

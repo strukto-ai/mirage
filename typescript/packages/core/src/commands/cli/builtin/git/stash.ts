@@ -90,7 +90,7 @@ export async function stashList(
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
-  const repo = await opened(ctx, new FlagView(ctx.flags))
+  const repo = await opened(ctx, new FlagView(ctx.flags), true)
   stashWords(ctx, texts)
   const data = await readOptional(repo.vfs, repo.location.commondir.join('logs/refs/stash'))
   const stash = listing('stash', data)
@@ -139,7 +139,7 @@ export async function stashShow(
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
-  const repo = await opened(ctx, new FlagView(ctx.flags))
+  const repo = await opened(ctx, new FlagView(ctx.flags), true)
   const [leading, marked] = stashWords(ctx, texts)
   const revisions = texts.filter((word) => !word.startsWith('-'))
   if (revisions.length > 1) {

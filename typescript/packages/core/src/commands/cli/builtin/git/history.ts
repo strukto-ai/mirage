@@ -24,7 +24,15 @@ import {
   PatternCompileError,
   RevisionAndFilenameError,
 } from './errors.ts'
-import { BOUNDARY_MARK, GRAFTED, HEAD, LEFT_MARK, TEMPLATE_KINDS, WILDCARDS } from './constants.ts'
+import {
+  BOUNDARY_MARK,
+  GRAFTED,
+  HEAD,
+  LEFT_MARK,
+  RIGHT_MARK,
+  TEMPLATE_KINDS,
+  WILDCARDS,
+} from './constants.ts'
 
 import { OPERAND } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
@@ -66,6 +74,7 @@ import { MARKER, maybeBool, splitMarked, startPoint } from './util.ts'
 import { absoluteOperand, pathspecPatterns } from './pathspec.ts'
 import { exists } from './io.ts'
 import { splitRevisions } from './revparse.ts'
+import { inWorkTree, pathBase } from './session.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { Context } from '../../../config.ts'
 import { Decoration, type DateMode, type MailmapEntry } from './types.ts'
@@ -172,6 +181,10 @@ export interface LogFlags {
   readonly order: 'default' | 'topo' | 'date'
   /** `--boundary`, print the commits the walk stops at after the ones it shows. */
   readonly boundary: boolean
+  /** `--left-right`, print each commit's mark. */
+  readonly leftRight: boolean
+  /** The mark of the one side `--left-only` or `--right-only` shows, null for both. */
+  readonly side: string | null
   /** The repository-relative patterns the history is limited to, none for the whole tree. */
   readonly pathspecs: readonly string[]
   /** The line's abort, which a long `--grep`, `--author` or `--committer` search stops at. */
@@ -211,6 +224,11 @@ export interface Walk {
    * boundary one; every other commit is on the right.
    */
   readonly marks: ReadonlyMap<string, string>
+  /**
+   * The commits on the left side, boundary ones too, which `--count` tells from
+   * the rest.
+   */
+  readonly left: ReadonlySet<string>
 }
 
 /**
@@ -345,6 +363,14 @@ export function parseFlags(
 ): LogFlags {
   const oneline = fl.asBool('oneline')
   const pretty = prettyFormat(fl)
+  const leftOnly = fl.asBool('left_only')
+  const rightOnly = fl.asBool('right_only')
+  if (leftOnly && rightOnly) {
+    // git stops at the second of the two and names it first.
+    throw fl.occurrences('left_only', 'right_only')[0]?.[0] === 'left_only'
+      ? new IncompatibleLogOptionsError('--right-only', '--left-only')
+      : new IncompatibleLogOptionsError('--left-only', '--right-only/--cherry')
+  }
   const graph = fl.asBool('graph')
   if (graph && fl.asBool('reverse')) throw new IncompatibleLogOptionsError('--graph', '--reverse')
   let order: LogFlags['order'] = graph ? 'topo' : 'default'
@@ -419,6 +445,8 @@ export function parseFlags(
     graph,
     order,
     boundary: fl.asBool('boundary'),
+    leftRight: fl.asBool('left_right'),
+    side: leftOnly ? LEFT_MARK : rightOnly ? RIGHT_MARK : null,
     mergeDiffs: fl.asBool('m') || PARENT_DIFFS.has(fl.asStr('diff_merges', 'off')),
     pathspecs: [],
     ...(signal === undefined ? {} : { signal }),
@@ -450,12 +478,14 @@ export async function walkOperands(
   const [leading, marked] = splitMarked(texts, argv)
   const dashed = argv.includes(MARKER)
   const present = dashed ? new Set<string>() : await presentOperands(repo, start, leading)
-  const [revisions, paths] = await operands(repo, leading, dashed, present)
+  const inside = present.size > 0 && (await inWorkTree(repo.vfs, fl, repo.location))
+  const [revisions, paths] = await operands(repo, leading, dashed, present, inside)
   if (fl.asBool('all')) {
     const typed = fl.occurrences(OPERAND, 'all').map(([name]) => name)
     revisions.splice(typed.indexOf('all'), 0, ALL_REFS)
   }
-  return [revisions, pathspecPatterns(repo.location, start, [...paths, ...marked]), dashed]
+  const base = await pathBase(repo.vfs, fl, repo.location)
+  return [revisions, pathspecPatterns(repo.location, base, [...paths, ...marked]), dashed]
 }
 
 /**
@@ -523,15 +553,18 @@ function wildcard(text: string): boolean {
  *
  * With `--` on the line they are all revisions. Without it each is a revision
  * while it resolves as one, and one that also names a file is refused as
- * ambiguous; the first that does not resolve starts the paths, which then have
- * to name something in the working tree, as every later operand does, unless it
- * is a wildcard pattern (git 2.47.3).
+ * ambiguous, though only in the work tree; the first that does not resolve
+ * starts the paths, which then have to name something in the working tree, as
+ * every later operand does, unless it is a wildcard pattern (git 2.47.3).
+ *
+ * @param inside whether the line runs in the work tree
  */
 async function operands(
   repo: Repo,
   leading: readonly string[],
   dashed: boolean,
   present: ReadonlySet<string>,
+  inside: boolean,
 ): Promise<[string[], string[]]> {
   if (dashed) return [[...leading], []]
   for (const [index, text] of leading.entries()) {
@@ -542,7 +575,7 @@ async function operands(
       }
       return [leading.slice(0, index), leading.slice(index)]
     }
-    if (present.has(text)) throw new RevisionAndFilenameError(text)
+    if (inside && present.has(text)) throw new RevisionAndFilenameError(text)
   }
   return [[...leading], []]
 }
@@ -1250,6 +1283,8 @@ async function filtersPass(commit: CommitFacts, flags: LogFlags): Promise<boolea
  *
  * @param repo repository holding the commits
  * @param steps the walked commits
+ * @param dropped the commits of the side the line leaves out, which bound
+ *   nothing
  * @param trace the walk's queue order and hidden set
  * @param byDate `--date-order`
  * @param stopped whether `-n` cut the walk short
@@ -1259,6 +1294,7 @@ async function filtersPass(commit: CommitFacts, flags: LogFlags): Promise<boolea
 async function boundaryOf(
   repo: Repo,
   steps: readonly WalkStep[],
+  dropped: ReadonlySet<string>,
   trace: Trace,
   byDate: boolean,
   stopped: boolean,
@@ -1268,7 +1304,7 @@ async function boundaryOf(
   const found = new Map<string, CommitFacts>()
   for (const step of steps) {
     for (const parent of parents.get(step.commit.oid) ?? step.commit.parents) {
-      if (!walkedIds.has(parent) && !found.has(parent))
+      if (!walkedIds.has(parent) && !dropped.has(parent) && !found.has(parent))
         found.set(parent, await commitFacts(repo, parent))
     }
   }
@@ -1335,7 +1371,8 @@ export async function walked(
   // only `--boundary` ever prints, that one parent.
   const parents = new Map<string, readonly string[]>()
   const marks = new Map<string, string>()
-  if (flags.maxCount === 0) return { steps, interesting, boundary: [], parents, marks }
+  if (flags.maxCount === 0)
+    return { steps, interesting, boundary: [], parents, marks, left: new Set() }
   const searched: DiffFlags = { ...diff, pickaxe: flags.pickaxe }
   const trace: Trace | null = flags.boundary ? { popped: [], hidden: new Set() } : null
   const simplify = flags.pathspecs.length
@@ -1359,6 +1396,15 @@ export async function walked(
     trace,
     simplify,
   )
+  const dropped = new Set<string>()
+  if (flags.side !== null) {
+    // git ends the walk, and so its marks, before it leaves one out.
+    const whole: CommitFacts[] = []
+    for await (const commit of source) if (inWindow(commit, flags)) whole.push(commit)
+    const keepLeft = flags.side === LEFT_MARK
+    for (const { oid } of whole) if (lefts.has(oid) !== keepLeft) dropped.add(oid)
+    source = whole.filter((commit) => !dropped.has(commit.oid))
+  }
   if (flags.order !== 'default') {
     // The commits the paths leave out still take their place in the order,
     // merges leading only to the parent they follow; they drop out after,
@@ -1385,20 +1431,22 @@ export async function walked(
   // ended on.
   if (flags.reverse) for (const oid of lefts) marks.set(oid, LEFT_MARK)
   const stopped = flags.maxCount !== null && printed >= flags.maxCount
-  if (trace === null) return { steps, interesting, boundary: [], parents, marks }
+  const onLeft = new Set(marks.keys())
+  if (trace === null) return { steps, interesting, boundary: [], parents, marks, left: onLeft }
   const boundary: CommitFacts[] = []
   const date = flags.order === 'date'
-  for (const commit of await boundaryOf(repo, steps, trace, date, stopped, parents)) {
+  for (const commit of await boundaryOf(repo, steps, dropped, trace, date, stopped, parents)) {
     if (await shows(repo, commit, searched)) boundary.push(commit)
   }
   for (const commit of boundary) {
     interesting.add(commit.oid)
     marks.set(commit.oid, BOUNDARY_MARK)
+    if (lefts.has(commit.oid)) onLeft.add(commit.oid)
     const followed = simplify?.followed.get(commit.oid)
     if (simplify?.shown.get(commit.oid) === false && followed !== undefined)
       parents.set(commit.oid, followed)
   }
-  return { steps, interesting, boundary, parents, marks }
+  return { steps, interesting, boundary, parents, marks, left: onLeft }
 }
 
 /**
@@ -1413,6 +1461,7 @@ export async function walked(
  * @param flags the parsed invocation
  * @param hidden commits whose whole history is left out, the `A` of `A..B`
  * @param diff the diff the pickaxe searches
+ * @param left the `A` of each `A...B`
  */
 export async function select(
   repo: Repo,
@@ -1420,8 +1469,9 @@ export async function select(
   flags: LogFlags,
   hidden: readonly CommitFacts[] = [],
   diff: DiffFlags = PLUMBING_DIFF,
+  left: readonly CommitFacts[] = [],
 ): Promise<CommitFacts[]> {
-  return inPrintOrder(await walked(repo, starts, flags, hidden, diff), flags)
+  return inPrintOrder(await walked(repo, starts, flags, hidden, diff, left), flags)
 }
 
 /**

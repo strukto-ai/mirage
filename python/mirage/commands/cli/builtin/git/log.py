@@ -20,7 +20,6 @@ from dulwich.objects import Commit
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.constants import (
-    BOUNDARY_MARK,
     HEAD,
     RIGHT_MARK,
     TEMPLATE_KINDS,
@@ -76,28 +75,6 @@ from mirage.io.types import ByteSource, IOResult, Rows
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 
-# How ``--boundary`` marks a commit outside ``--graph``, and the word a
-# block preset's header starts with.
-BOUNDARY_PREFIX = b"- "
-COMMIT_WORD = b"commit "
-
-
-def _marked(entry: bytes, kind: str) -> bytes:
-    """A ``--boundary`` commit's entry outside ``--graph``: a oneline row
-    starts ``- ``, and a block preset's header reads ``commit - <id>``;
-    a user format and email print it as they print any commit (git
-    2.47.3).
-
-    Args:
-        entry (bytes): the entry as any commit's would read.
-        kind (str): the pretty format's kind.
-    """
-    if kind == "oneline":
-        return BOUNDARY_PREFIX + entry
-    if kind in TEMPLATE_KINDS or not entry.startswith(COMMIT_WORD):
-        return entry
-    return COMMIT_WORD + BOUNDARY_PREFIX + entry[len(COMMIT_WORD) :]
-
 
 def _rendered(
     commits: list[Commit],
@@ -129,27 +106,18 @@ def _rendered(
         terminator (str): separator or terminator between commits.
     """
     terminated = flags.pretty.kind in TERMINATED_KINDS
-    entries = (
-        (
+    return (b"" if terminated else terminator.encode()).join(
+        commit_header(
             commit,
-            commit_header(
-                commit,
-                flags,
-                width,
-                cut,
-                decor,
-                walk.parents.get(commit.id),
-                terminator,
-                walk.marks.get(commit.id, RIGHT_MARK),
-            ),
+            flags,
+            width,
+            cut,
+            decor,
+            walk.parents.get(commit.id),
+            terminator,
+            walk.marks.get(commit.id, RIGHT_MARK),
         )
         for commit in commits
-    )
-    return (b"" if terminated else terminator.encode()).join(
-        _marked(entry, flags.pretty.kind)
-        if walk.marks.get(commit.id) == BOUNDARY_MARK
-        else entry
-        for commit, entry in entries
     )
 
 
@@ -245,8 +213,9 @@ def _graphed(
         walk.interesting.__contains__,
         flags.first_parent,
         [step.commit for step in steps],
-        frozenset(commit.id for commit in walk.boundary),
+        walk.marks,
         walk.parents or None,
+        flags.left_right,
     )
     mailmap = flags.mailmap if flags.use_mailmap else ()
     fmt = flags.pretty
@@ -511,8 +480,6 @@ async def log(
                     walk.parents.get(commit.id),
                     walk.marks.get(commit.id, RIGHT_MARK),
                 )
-                if walk.marks.get(commit.id) == BOUNDARY_MARK:
-                    entry = _marked(entry, parsed.pretty.kind)
                 blocks.append(entry)
             out = (
                 b""

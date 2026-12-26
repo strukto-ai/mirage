@@ -66,3 +66,147 @@ it('keeps the error of a read-only work tree', async () => {
   expect(err).toContain('/tree/')
   expect(err).not.toContain('index.lock')
 })
+
+// A checkout whose second commit adds files named HEAD, a bare copy, a git
+// directory of another name, a submodule's and a linked worktree's, the last
+// two at the first commit.
+const PLACES = String.raw`
+git init -q -b main /repo/w && cd /repo/w &&
+export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com &&
+echo 1 > f && git add f && git commit -qm c1 &&
+mkdir d && echo 2 > f && echo x > HEAD && echo x > d/HEAD &&
+git add . && git commit -qm c2 &&
+cp -r .git ../b.git && rm ../b.git/index &&
+sed 's/bare = false/bare = true/' .git/config > ../b.git/config &&
+cp -r .git ../meta && mkdir .git/modules && cp -r ../meta .git/modules/sub &&
+echo '	worktree = ../../../d' >> .git/modules/sub/config &&
+rm .git/modules/sub/index && mkdir -p .git/worktrees/side/logs &&
+git rev-parse HEAD~1 | tee .git/modules/sub/HEAD > .git/worktrees/side/HEAD &&
+echo ../.. > .git/worktrees/side/commondir
+`
+const NO_WORK_TREE = ['b.git', 'b.git/refs', 'w/.git', 'w/.git/refs']
+
+type Asked = readonly [where: string, line: string, exit: number, words: string, error: string]
+
+/** Run git lines, each in one folder of PLACES, and compare their answers. */
+async function told(asked: readonly Asked[]): Promise<void> {
+  const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
+  ws.registerCli('git', GIT)
+  const made = await ws.shell(PLACES)
+  expect([made.exitCode, DEC.decode(made.stderr)]).toEqual([0, ''])
+  const got: Asked[] = []
+  for (const [where, line] of asked) {
+    const done = await ws.shell(`cd /repo/${where} && git ${line}`)
+    const words = DEC.decode(done.stdout).split(/\s+/).filter(Boolean)
+    got.push([where, line, done.exitCode, words.join(' '), DEC.decode(done.stderr)])
+  }
+  await ws.close()
+  expect(got).toEqual(asked)
+}
+
+// Such a folder holds a file named HEAD, and git looks for none there (git
+// 2.50.1).
+it('reads words and paths from the top where there is no work tree', async () => {
+  const lines = {
+    'log --format=%s HEAD': 'c2 c1',
+    'log --format=%s HEAD -- f': 'c2 c1',
+    'log --format=%s HEAD -- d': 'c2',
+    'rev-list --count HEAD': '2',
+    'shortlog -s HEAD': '2 A',
+    'diff --name-only HEAD~1 HEAD': 'HEAD d/HEAD f',
+    'diff-tree --name-only HEAD~1 HEAD -- f': 'f',
+    'show --format=%s --name-only HEAD -- f': 'c2 f',
+    'ls-tree --name-only HEAD': 'HEAD d f',
+    'ls-tree --name-only HEAD f': 'f',
+    'grep -n 2 HEAD': 'HEAD:f:1:2',
+  }
+  await told([
+    ...NO_WORK_TREE.flatMap((where) =>
+      Object.entries(lines).map(([line, words]): Asked => [where, line, 0, words, '']),
+    ),
+    // The file has to be there for a word that is no revision.
+    ['b.git', 'log HEAD config', 0, '', ''],
+    ['w/.git', 'ls-files', 0, 'HEAD d/HEAD f', ''],
+  ])
+})
+
+it('refuses a line that needs a work tree and has none', async () => {
+  const lines = ['diff', 'diff HEAD', 'grep 2', 'ls-files -o', 'stash list']
+  const error = 'fatal: this operation must be run in a work tree\n'
+  await told([
+    ...NO_WORK_TREE.flatMap((where) => lines.map((line): Asked => [where, line, 128, '', error])),
+    ['w', '--work-tree=/repo/none diff', 128, '', error],
+  ])
+})
+
+// Not the checkout's around it, whose HEAD is another commit (git 2.50.1).
+it('takes the git directory a line stands in', async () => {
+  const side = 'w/.git/worktrees/side'
+  const sub = 'w/.git/modules/sub'
+  const error = 'fatal: this operation must be run in a work tree\n'
+  await told([
+    [side, 'log --format=%s HEAD', 0, 'c1', ''],
+    [`${side}/logs`, 'log --format=%s HEAD -- f', 0, 'c1', ''],
+    [side, 'rev-parse --git-dir --git-common-dir', 0, '. /repo/w/.git', ''],
+    [sub, 'log --format=%s HEAD', 0, 'c1', ''],
+    [`${sub}/refs`, 'ls-tree --name-only HEAD', 0, 'f', ''],
+    ['meta', 'log --format=%s HEAD', 0, 'c2 c1', ''],
+    ['meta/refs', 'rev-parse --git-dir', 0, '/repo/meta', ''],
+    // The config names a work tree, so the line has one.
+    [sub, 'rev-parse --show-toplevel --show-cdup', 0, '/repo/w/d /repo/w/d', ''],
+    [`${sub}/refs`, 'status --short', 0, 'D f ?? HEAD', ''],
+    [side, 'status', 128, '', error],
+    ['meta', 'status', 128, '', error],
+  ])
+})
+
+it('ends every verb at a core.bare git cannot read', async () => {
+  const error = "fatal: bad boolean config value 'maybe' for 'core.bare'\n"
+  const verbs = ['log', 'status', 'branch', 'rev-parse HEAD', 'ls-files']
+  await told([
+    ...verbs.map((verb): Asked => ['w', `-c core.bare=maybe ${verb}`, 128, '', error]),
+    ['b.git', '-c core.bare=maybe log', 128, '', error],
+  ])
+})
+
+it('refuses a revision that names a file in the work tree', async () => {
+  const error =
+    "fatal: ambiguous argument 'HEAD': both revision and filename\n" +
+    "Use '--' to separate paths from revisions, like this:\n" +
+    "'git <command> [<revision>...] -- [<file>...]'\n"
+  // A line that names the git directory has the folder it runs in for its work
+  // tree.
+  await told([
+    ['w', 'log HEAD', 128, '', error],
+    ['w/d', 'rev-list HEAD', 128, '', error],
+    ['w/.git', '--git-dir=. log HEAD', 128, '', error],
+    ['w/.git', '--work-tree=.. log HEAD', 128, '', error],
+    ['w', '--git-dir=../b.git log --format=%s HEAD', 0, 'c2 c1', ''],
+  ])
+})
+
+// In the git directory, bare, in the work tree (git 2.50.1).
+it('tells where a line stands with rev-parse', async () => {
+  const line = 'rev-parse --is-inside-git-dir --is-bare-repository --is-inside-work-tree'
+  const states: [string, string, string][] = [
+    ['w', '', 'false false true'],
+    ['w/d', '', 'false false true'],
+    ['w', '-c core.bare=true ', 'false false true'],
+    ['w/.git', '', 'true false false'],
+    ['w/.git', '-c core.bare=true ', 'true true false'],
+    ['w/.git', '--git-dir=. ', 'false false true'],
+    ['w/.git', '--work-tree=.. ', 'false false true'],
+    ['b.git', '', 'true true false'],
+    ['b.git', '-c core.bare=false ', 'true false false'],
+    ['b.git', '--git-dir=. ', 'false true false'],
+    ['b.git', '--work-tree=. ', 'false false true'],
+    ['b.git', '--work-tree=../w ', 'false false false'],
+    ['w', '--git-dir=../b.git ', 'false true false'],
+  ]
+  await told([
+    ...states.map(([where, options, words]): Asked => [where, options + line, 0, words, '']),
+    ['w/.git', '--work-tree=.. rev-parse --show-cdup', 0, '../', ''],
+    ['b.git', '--work-tree=../w rev-parse --show-cdup', 0, '/repo/w', ''],
+    ['w/.git', '--work-tree=.. rev-parse --show-toplevel', 0, '/repo/w', ''],
+  ])
+})

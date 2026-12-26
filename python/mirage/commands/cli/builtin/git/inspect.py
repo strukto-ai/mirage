@@ -1,6 +1,6 @@
 import asyncio
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from io import BytesIO
 
@@ -10,12 +10,13 @@ from dulwich.refs import DictRefsContainer
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.constants import (
+    BOUNDARY_MARK,
     GIT_DIR,
     HEAD,
     RIGHT_MARK,
     SHALLOW_FILE,
 )
-from mirage.commands.cli.builtin.git.discover import in_git_dir, is_bare
+from mirage.commands.cli.builtin.git.discover import in_git_dir
 from mirage.commands.cli.builtin.git.errors import (
     AbbrevModeError,
     AmbiguousArgumentError,
@@ -41,6 +42,7 @@ from mirage.commands.cli.builtin.git.format import (
 from mirage.commands.cli.builtin.git.graph import CommitGraph
 from mirage.commands.cli.builtin.git.history import (
     LogFlags,
+    Walk,
     decorations,
     in_print_order,
     parse_flags,
@@ -82,7 +84,7 @@ from mirage.commands.cli.builtin.git.revparse import (
     resolve_commit,
     resolve_object,
 )
-from mirage.commands.cli.builtin.git.session import opened
+from mirage.commands.cli.builtin.git.session import has_work_tree, opened
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     MARKER,
@@ -222,8 +224,9 @@ class _RevParsePlace:
         location (RepoLocation): where the repository was found.
         start (str): the directory the line runs in.
         top (str): the work tree's path, ending in a slash.
-        bare (bool): whether the repository has no work tree.
+        bare (bool): whether the repository is bare.
         in_git_dir (bool): whether the line runs in the git directory.
+        work_tree (bool): whether the line has a work tree.
         in_work_tree (bool): whether the line runs in the work tree.
         prefix (str): the way from the work tree's top down to the line.
     """
@@ -233,6 +236,7 @@ class _RevParsePlace:
     top: str
     bare: bool
     in_git_dir: bool
+    work_tree: bool
     in_work_tree: bool
     prefix: str
 
@@ -748,6 +752,21 @@ async def show_ref(
     return encode_text("".join(lines)), IOResult(exit_code=0 if names else 1)
 
 
+def _counted(walk: Walk, commits: Sequence[Commit], left_right: bool) -> bytes:
+    """The line ``--count`` ends with: how many commits, or how many on
+    the left and how many on the right.
+
+    Args:
+        walk (Walk): the walk they come from.
+        commits (Sequence[Commit]): the commits printed.
+        left_right (bool): ``--left-right``.
+    """
+    if not left_right:
+        return encode_text(f"{len(commits)}\n")
+    left = sum(commit.id in walk.left for commit in commits)
+    return encode_text(f"{left}\t{len(commits) - left}\n")
+
+
 def _listed(
     repo: BaseRepo,
     flags: LogFlags,
@@ -760,17 +779,17 @@ def _listed(
     commits = in_print_order(walk, flags)
     count = fl.as_bool("count")
     if fl.as_bool("quiet"):
-        return b"0\n" if count else b""
+        return _counted(walk, (), flags.left_right) if count else b""
     if count and not flags.graph:
-        return encode_text(f"{len(commits)}\n")
-    boundary = frozenset(c.id for c in walk.boundary)
+        return _counted(walk, commits, flags.left_right)
     graph = (
         CommitGraph(
             walk.interesting.__contains__,
             flags.first_parent,
             commits,
-            boundary,
+            walk.marks,
             walk.parents or None,
+            flags.left_right,
         )
         if flags.graph
         else None
@@ -824,8 +843,9 @@ def _listed(
             else []
         )
         oid = abbreviate(commit.id) if short else commit.id.decode()
-        if not graph and commit.id in boundary:
-            oid = "-" + oid
+        mark = walk.marks.get(commit.id, RIGHT_MARK)
+        if not graph and (flags.left_right or mark == BOUNDARY_MARK):
+            oid = mark + oid
         suffix = (
             "".join(
                 " " + p.decode()
@@ -848,7 +868,7 @@ def _listed(
                 flags.mailmap,
                 parents=kept,
                 notes="%N",
-                mark=walk.marks.get(commit.id, RIGHT_MARK),
+                mark=mark,
             )
             text = f"commit {oid}{suffix}\n" if header else suffix
             if body:
@@ -861,7 +881,7 @@ def _listed(
             text = "\n".join(block) + "\n\n"
         out.extend(encode_text(graph.around(text) if graph else text))
     if count:
-        out.extend(encode_text(f"{len(commits)}\n"))
+        out.extend(_counted(walk, commits, flags.left_right))
     return bytes(out)
 
 
@@ -1009,39 +1029,41 @@ def _git_path_base(location: RepoLocation, path: str) -> PathSpec:
 
 
 async def _place_of(
-    vfs: Files, location: RepoLocation, start: str
+    vfs: Files, fl: FlagView, location: RepoLocation
 ) -> _RevParsePlace:
     """Where a rev-parse line runs.
 
     Args:
         vfs (Files): the session's files.
+        fl (FlagView): repository-selection flags.
         location (RepoLocation): where the repository was found.
-        start (str): the directory the line runs in.
     """
-    in_git = in_git_dir(start, location)
-    bare = await is_bare(vfs, location)
+    start = start_point(fl).virtual
+    named = (
+        fl.as_path("git_dir") is not None
+        or fl.as_path("work_tree") is not None
+    )
+    work_tree = await has_work_tree(vfs, fl, location)
     top = (
         "/"
         if location.worktree.virtual == "/"
         else location.worktree.virtual + "/"
     )
-    in_work_tree = (
-        not in_git
-        and not bare
-        and (start == location.worktree.virtual or start.startswith(top))
-    )
+    inside = work_tree and f"{start}/".startswith(top)
     prefix = (
         start[len(top) :] + "/"
-        if in_work_tree and start != location.worktree.virtual
+        if inside and start != location.worktree.virtual
         else ""
     )
     return _RevParsePlace(
         location=location,
         start=start,
         top=top,
-        bare=bare,
-        in_git_dir=in_git,
-        in_work_tree=in_work_tree,
+        bare=not work_tree
+        and await config_bool(vfs, location, b"core", b"bare", False),
+        in_git_dir=not named and in_git_dir(start, location),
+        work_tree=work_tree,
+        in_work_tree=inside,
         prefix=prefix,
     )
 
@@ -1118,7 +1140,7 @@ async def _place_answer(
         case "--show-prefix":
             return encode_text(f"{place.prefix}\n")
         case "--show-cdup":
-            if place.in_git_dir or place.bare:
+            if not place.work_tree:
                 return b""
             if not place.in_work_tree:
                 return encode_text(f"{location.worktree.virtual}\n")
@@ -1522,10 +1544,10 @@ async def rev_parse(
         if isinstance(mode, str):
             _abbrev_strict(mode, True)
         toplevel = SHOW_TOPLEVEL in line[:end]
-        repo, location = await opened(ctx, fl, work_tree=toplevel)
+        repo, location = await opened(ctx, fl)
         assert ctx.vfs is not None
-        start = start_point(fl).virtual
-        if toplevel and in_git_dir(start, location):
+        place = await _place_of(ctx.vfs, fl, location)
+        if toplevel and not place.work_tree:
             raise NotAWorkTreeError()
         warn = await config_bool(
             ctx.vfs, location, b"core", b"warnambiguousrefs", True
@@ -1534,7 +1556,7 @@ async def rev_parse(
             vfs=ctx.vfs,
             repo=repo,
             location=location,
-            place=await _place_of(ctx.vfs, location, start),
+            place=place,
             table=await load_refs(
                 ctx.vfs, location.gitdir, location.commondir
             ),

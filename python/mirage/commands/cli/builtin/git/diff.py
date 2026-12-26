@@ -75,7 +75,11 @@ from mirage.commands.cli.builtin.git.rows import (
     shown_sides,
 )
 from mirage.commands.cli.builtin.git.seen import shown_entries
-from mirage.commands.cli.builtin.git.session import opened
+from mirage.commands.cli.builtin.git.session import (
+    opened,
+    path_base,
+    require_work_tree,
+)
 from mirage.commands.cli.builtin.git.tree import tree_entries
 from mirage.commands.cli.builtin.git.types import IndexState, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
@@ -240,6 +244,7 @@ async def diff(
     else:
         old, new, warning = await asyncio.to_thread(_sides, repo, revisions)
         if new is None:
+            await require_work_tree(vfs, fl, location)
             state = await read_index(vfs, location.gitdir)
             after = await work_entries(
                 vfs, repo, location, state, pattern_roots(patterns)
@@ -526,9 +531,8 @@ async def diff_index(
     tree = await asyncio.to_thread(tree_id, repo, words[0])
     await _path_operands(ctx, fl, repo, words[1:])
     parsed = await _plumbing_flags(fl, vfs, location)
-    patterns = pathspec_patterns(
-        location, start_point(fl).virtual, (*words[1:], *marked)
-    )
+    base = await path_base(vfs, fl, location)
+    patterns = pathspec_patterns(location, base, (*words[1:], *marked))
     before = await asyncio.to_thread(
         lambda: shown_entries(repo, tree_entries(repo, tree))
     )

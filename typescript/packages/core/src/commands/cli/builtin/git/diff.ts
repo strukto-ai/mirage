@@ -48,7 +48,7 @@ import {
 import { configValues, Abbreviator, configBool, readCommit, type Repo } from './repo.ts'
 import { deltas, shownSides, type Delta } from './rows.ts'
 import { shownEntries } from './seen.ts'
-import { opened } from './session.ts'
+import { opened, pathBase, requireWorkTree } from './session.ts'
 import { mergeBases, rangeCommits, resolveCommit, resolveObject, treeId } from './revparse.ts'
 import {
   loneHelp,
@@ -166,6 +166,7 @@ export async function diff(
     const [old, fresh, note] = await sides(repo, revisions)
     warning = note
     if (fresh === null) {
+      await requireWorkTree(vfs, fl, repo.location)
       const state = await readIndex(repo, repo.vfs)
       after = await workEntries(repo, vfs, state, patternRoots(pathspecs))
       indexSide = shownEntries(repo, stagedEntries(state))
@@ -350,10 +351,8 @@ export async function diffIndex(
   const tree = await treeId(repo, first)
   await pathOperands(ctx, fl, repo, words.slice(1))
   const parsed = await plumbingFlags(fl, repo)
-  const pathspecs = pathspecPatterns(repo.location, startPoint(fl).virtual, [
-    ...words.slice(1),
-    ...marked,
-  ])
+  const base = await pathBase(vfs, fl, repo.location)
+  const pathspecs = pathspecPatterns(repo.location, base, [...words.slice(1), ...marked])
   const before = shownEntries(repo, await treeEntries(repo, tree))
   const state = await readIndex(repo, repo.vfs)
   const staged = shownEntries(repo, stagedEntries(state))
