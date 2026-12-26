@@ -383,10 +383,10 @@ pub(crate) async fn autolink_view_cmd(
     flags: &Flags,
     texts: &[String],
 ) -> Result<Out> {
+    let fields = json_fields(flags, &AUTOLINK_FIELDS)?;
     let [id] = texts else {
         return wrong_count(1, texts);
     };
-    let fields = json_fields(flags, &AUTOLINK_FIELDS)?;
     let repo = repo_for(account, flags)?;
     let link = match github_request(
         account,

@@ -162,6 +162,53 @@ async def test_click_help_uses_the_installed_name_at_each_level():
 
 
 @pytest.mark.asyncio
+async def test_format_conflicts_precede_click_help_and_argument_checks():
+    ws = Workspace({})
+    ws.register_cli("hub", HF, {})
+    try:
+        for line, message in (
+            (
+                "download --quiet -q",
+                "'--quiet' and '-q' are mutually exclusive.",
+            ),
+            (
+                "auth whoami -q --quiet --help",
+                "'-q' and '--quiet' are mutually exclusive.",
+            ),
+            (
+                "auth whoami --json --json",
+                "'--json' and '--json' are mutually exclusive.",
+            ),
+            (
+                "auth whoami --format json --format=agent",
+                "'--format' and '--format' are mutually exclusive.",
+            ),
+            (
+                "auth whoami --json --format=bad",
+                "'--json' and '--format' are mutually exclusive.",
+            ),
+            ("auth whoami --format", "Option '--format' requires a value."),
+            (
+                "auth whoami --format=bad -q",
+                "Invalid value for '--format': 'bad'. "
+                "Valid values: agent, auto, human, json, quiet.",
+            ),
+        ):
+            result = await ws.shell(f"hub {line}")
+            assert result.exit_code == 2
+            assert await result.stdout_str() == ""
+            assert await result.stderr_str() == f"Error: {message}\n"
+        bundled = await ws.shell("hub auth whoami -qq")
+        assert bundled.exit_code == 2
+        assert "Error: No such option '-q'." in await bundled.stderr_str()
+        literal = await ws.shell("hub download --help -- --quiet -q")
+        assert literal.exit_code == 0
+        assert (await literal.stdout_str()).startswith("Usage: hub download")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_click_errors_use_the_installed_name_and_supported_tree():
     ws = Workspace({})
     ws.register_cli("hub", HF, {})

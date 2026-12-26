@@ -23,7 +23,7 @@ from mirage.commands.cli.builtin.ntn.util import (
     rust_debug,
 )
 from mirage.commands.cli.constants import CLAP_EXIT
-from mirage.commands.cli.refusal import clap_option, clap_usage
+from mirage.commands.cli.refusal import clap_usage
 from mirage.commands.cli.walk import node_help
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
@@ -319,22 +319,16 @@ def api_usage(ctx: Context, fl: FlagView, has_path: bool) -> str | None:
     if spec is None:
         return None
     prog = f"{ctx.cli_name or 'ntn'} api"
-    used: list[str] = []
-    for name, _ in fl.occurrences("method", "data", "help", "notion_version"):
-        dest = "--" + name.replace("_", "-")
-        if dest in used:
-            arg = next(opt for opt in spec.arguments if dest in opt.names)
-            error = f"the argument '{clap_option(arg)}' cannot be used multiple times"
-            usage = clap_usage(prog, spec)
-            break
-        used.append(dest)
-    else:
-        if has_path or used == ["--help"]:
-            return None
-        if not used:
-            return node_help(prog, spec, spec.usage_style)
-        error = "the following required arguments were not provided:\n  <PATH>"
-        usage = clap_usage(prog, spec, used, operands=1)
+    used = [
+        "--" + name.replace("_", "-")
+        for name in fl.typed_order("method", "data", "help", "notion_version")
+    ]
+    if has_path or used == ["--help"]:
+        return None
+    if not used:
+        return node_help(prog, spec, spec.usage_style)
+    error = "the following required arguments were not provided:\n  <PATH>"
+    usage = clap_usage(prog, spec, used, operands=1)
     return f"error: {error}\n\n{usage}\n\nFor more information, try 'help'.\n"
 
 

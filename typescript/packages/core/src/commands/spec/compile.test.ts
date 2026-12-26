@@ -218,6 +218,11 @@ it.each([
   [[new Argument('--value', { nargs: 1.5 })], /nargs must be a positive integer/],
   [[new Argument('--pair', { valueTypes: ['str', 'str'] })], /valueTypes supports named/],
   [[new Argument('--value', { nargs: '*' })], /option nargs must be a fixed count/],
+  [[new Argument('-x', { action: 'extend', nargs: '+' })], /variadic options require long text/],
+  [
+    [new Argument('--paths', { action: 'extend', nargs: '+', type: 'path' })],
+    /variadic options require long text/,
+  ],
   [[new Argument('--rest', { nargs: 'REMAINDER' })], /option nargs must be a fixed count/],
   [[new Argument('--color', { attachedOnly: true })], /attachedOnly requires nargs \?/],
   [[new Argument('--from', { providedBy: ['-x'] })], /require a positional argument/],

@@ -69,6 +69,15 @@ QUIET = Argument(
     action="store_true",
     help="Print only the path to the downloaded files",
 )
+OUTPUT_OPTIONS = (
+    Argument(
+        "--format",
+        choices=("auto", "human", "agent", "json", "quiet"),
+        help="Output format (default auto)",
+    ),
+    Argument("--json", action="store_true", help="JSON output"),
+    Argument("-q", "--quiet", action="store_true", help="Quiet output"),
+)
 PRIVATE = Argument(
     "--private",
     action="store_true",
@@ -85,6 +94,7 @@ def _auth() -> CommandSpec:
         subcommands=(
             CommandSpec(
                 name="whoami",
+                arguments=OUTPUT_OPTIONS,
                 description="Find out which huggingface.co account you are "
                 "logged in as.",
             ),
@@ -255,7 +265,12 @@ HF = CLI(
                         help="Maximum number of workers to use for "
                         "downloading files. Default is 8.",
                     ),
-                    QUIET,
+                    Argument(
+                        "--dry-run",
+                        action="store_true",
+                        help="Show the files and sizes without downloading",
+                    ),
+                    *OUTPUT_OPTIONS,
                 ),
             ),
             CommandSpec(

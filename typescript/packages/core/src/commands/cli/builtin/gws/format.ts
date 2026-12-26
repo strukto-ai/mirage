@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type CommandOutput, IOResult } from '../../../../io/types.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 import { isRecord } from '../../../../utils/records.ts'
 import { FormattedCommandRoot } from '../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import { encodeText } from '../../../../shell/bytes.ts'
 
 function compact(value: unknown, pretty = false): string {
   return JSON.stringify(
@@ -114,6 +114,14 @@ function rows(value: unknown, table: boolean, header: boolean): string {
       widths.map((n) => '─'.repeat(n)),
     )
   return cells.map((row) => row.map((s, i) => s.padEnd(widths[i] ?? 0)).join('  ') + '\n').join('')
+}
+
+export function outputFormat(name: string): [string, IOResult] {
+  let fmt = name.toLowerCase()
+  if (fmt === 'yml') fmt = 'yaml'
+  if (['json', 'table', 'yaml', 'csv'].includes(fmt)) return [fmt, new IOResult()]
+  const warning = `warning: unknown output format '${fmt}'; falling back to json (valid options: json, table, yaml, csv)\n`
+  return ['json', new IOResult({ stderr: encodeText(warning) })]
 }
 
 /** Format a raw API reply or a download receipt. */

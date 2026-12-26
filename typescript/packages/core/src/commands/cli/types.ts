@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { ParsedCommand } from '../../workspace/executor/command/types.ts'
 import type { CommandOutput } from '../../io/types.ts'
 import type { ZodObject, ZodRawShape } from 'zod'
 import { type BackendClient, ConfigClient } from '../../core/api/base.ts'
@@ -59,6 +60,9 @@ export const configClient = (config: unknown): BackendClient => new ConfigClient
 
 /** A CLI that wraps parser errors in its service's response format. */
 export abstract class FormattedCommandRoot extends CommandSpec {
+  argumentError(_name: string, _spec: CommandSpec, _parsed: ParsedCommand): CommandOutput | null {
+    return null
+  }
   abstract formatError(name: string, argv: readonly string[], message: string): CommandOutput
   constructor(init: CommandSpecInit = {}) {
     super(init)
@@ -67,7 +71,9 @@ export abstract class FormattedCommandRoot extends CommandSpec {
 }
 
 /** A CLI where leading help flags dispatch to the help command with its topics. */
-export abstract class HelpCommandRoot extends FormattedCommandRoot {}
+export abstract class HelpCommandRoot extends FormattedCommandRoot {
+  abstract formatHelp(name: string, spec: CommandSpec): string
+}
 
 /**
  * A CLI whose first subcommand handles options supplied at the root.

@@ -110,6 +110,30 @@ async def test_fetch_repo_tree_forced_bare_never_expands(mock_get, client):
 
 @pytest.mark.asyncio
 @patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_accepts_an_empty_list(mock_get, client):
+    mock_get.return_value = page([])
+    assert await fetch_repo_tree(client) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("continuation", [False, True])
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_refuses_a_non_list_page(
+    mock_get, client, continuation
+):
+    client.config = client.config.model_copy(update={"expand_commits": True})
+    pages = [page({"error": "unexpected"})]
+    if continuation:
+        pages.insert(0, page([file_row("a.txt")], next_url="https://h/p2"))
+    mock_get.side_effect = pages
+    with pytest.raises(HfHubError) as raised:
+        await fetch_repo_tree(client)
+    assert raised.value.status == 0
+    assert raised.value.error_code == "InvalidResponse"
+
+
+@pytest.mark.asyncio
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
 async def test_fetch_repo_tree_reads_a_missing_subtree_as_empty(
     mock_get, client
 ):

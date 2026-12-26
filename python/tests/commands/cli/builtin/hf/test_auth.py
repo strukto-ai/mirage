@@ -30,21 +30,40 @@ async def _text(result) -> str:
 
 @pytest.mark.asyncio
 @patch("mirage.commands.cli.builtin.hf.auth.whoami")
-async def test_whoami_labels_the_orgs_the_way_upstream_does(mock_whoami):
-    """An unlabelled org is indistinguishable from the account itself.
+async def test_whoami_can_print_machine_readable_identity(mock_whoami):
+    mock_whoami.return_value = {"name": "zoe", "orgs": [{"name": "acme"}]}
+    assert (
+        await _text(await whoami_cmd(*leaf_args(flags={"quiet": True})))
+        == "zoe\n"
+    )
+    assert (
+        await _text(await whoami_cmd(*leaf_args(flags={"json": True})))
+        == '{"user": "zoe", "orgs": "acme"}\n'
+    )
+    assert (
+        await _text(await whoami_cmd(*leaf_args(flags={"format": "agent"})))
+        == "user=zoe orgs=acme\n"
+    )
 
-    Upstream prints the label and the joined names as two print arguments,
-    which puts a second space after the colon. Measured: printed bare, an
-    agent asked to create a repo under its own account read the org off the
-    second line and created it there instead.
-    """
+
+@pytest.mark.asyncio
+@patch("mirage.commands.cli.builtin.hf.auth.whoami")
+async def test_conflicting_output_modes_fail_before_auth(mock_whoami):
+    with pytest.raises(UsageError, match="mutually exclusive"):
+        await whoami_cmd(*leaf_args(flags={"format": "auto", "json": True}))
+    mock_whoami.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@patch("mirage.commands.cli.builtin.hf.auth.whoami")
+async def test_whoami_labels_the_orgs_the_way_upstream_does(mock_whoami):
     mock_whoami.return_value = {
         "name": "zoe",
         "orgs": [{"name": "acme"}, {"name": "widgets"}],
     }
     assert (
         await _text(await whoami_cmd(*leaf_args()))
-        == "zoe\norgs:  acme,widgets\n"
+        == "✓ Logged in\n  user: zoe\n  orgs: acme,widgets\n"
     )
 
 
@@ -52,7 +71,10 @@ async def test_whoami_labels_the_orgs_the_way_upstream_does(mock_whoami):
 @patch("mirage.commands.cli.builtin.hf.auth.whoami")
 async def test_whoami_says_nothing_of_orgs_when_there_are_none(mock_whoami):
     mock_whoami.return_value = {"name": "zoe", "orgs": []}
-    assert await _text(await whoami_cmd(*leaf_args())) == "zoe\n"
+    assert (
+        await _text(await whoami_cmd(*leaf_args()))
+        == "✓ Logged in\n  user: zoe\n"
+    )
 
 
 @pytest.mark.asyncio
@@ -64,7 +86,7 @@ async def test_whoami_names_a_private_endpoint(mock_whoami):
     config = HfConfig(token="hf_test", endpoint="http://127.0.0.1:5199")
     text = await _text(await whoami_cmd(*leaf_args(config=config)))
     assert text == (
-        "zoe\nAuthenticated through private endpoint: http://127.0.0.1:5199\n"
+        "✓ Logged in\n  user: zoe\n  endpoint: http://127.0.0.1:5199\n"
     )
 
 
@@ -101,7 +123,10 @@ async def test_whoami_prints_an_unnamed_account_and_only_named_orgs(
     mock_whoami,
 ):
     mock_whoami.return_value = {"orgs": ["acme", {}, {"name": "widgets"}]}
-    assert await _text(await whoami_cmd(*leaf_args())) == "\norgs:  widgets\n"
+    assert (
+        await _text(await whoami_cmd(*leaf_args()))
+        == "✓ Logged in\n  user: \n  orgs: widgets\n"
+    )
 
 
 @pytest.mark.asyncio

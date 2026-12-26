@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
+
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.hf_hub.client import HfAccountClient
@@ -20,6 +22,41 @@ from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text
 
 DEFAULT_REPO_TYPE = "model"
+
+
+def output_format(fl: FlagView) -> str:
+    """Read the one output option allowed by hf 1.16.4.
+
+    hf rejects even identical repeats before Click handles help.
+    Direct handler calls still need the same check on the parsed flags.
+
+    Args:
+        fl (FlagView): the invocation's flags.
+    """
+    options = fl.texts("format", "json", "quiet")
+    if len(options) > 1:
+        raise UsageError(
+            f"Error: '--{options[0][0]}' and '--{options[1][0]}'"
+            " are mutually exclusive."
+        )
+    if not options:
+        return "auto"
+    name, value = options[0]
+    return value if name == "format" else name
+
+
+def json_row(fields: dict[str, str]) -> str:
+    return json.dumps(fields)
+
+
+def result_text(mode: str, label: str, fields: dict[str, str]) -> str:
+    if mode == "quiet":
+        return next(iter(fields.values())) + "\n"
+    if mode == "json":
+        return json_row(fields) + "\n"
+    if mode == "agent":
+        return " ".join(f"{k}={v}" for k, v in fields.items()) + "\n"
+    return f"✓ {label}\n" + "".join(f"  {k}: {v}\n" for k, v in fields.items())
 
 
 def repo_type_of(fl: FlagView) -> str:

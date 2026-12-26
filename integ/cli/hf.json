@@ -6,10 +6,10 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "hf auth whoami | sed -n 2p",
+      "command": "hf auth whoami | sed -n 3p",
       "expect": {
         "exit": 0,
-        "stdout": "orgs:  integ-org\n",
+        "stdout": "  orgs: integ-org\n",
         "stderr": ""
       }
     },
@@ -74,7 +74,7 @@
       "command": "hf download integ/repo-cli one_byte.txt --revision v1 --local-dir /scratch/rev --quiet && cat /scratch/rev/one_byte.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/scratch/rev\nx",
+        "stdout": "/scratch/rev/one_byte.txt\nx",
         "stderr": ""
       }
     },
@@ -87,7 +87,7 @@
       "command": "hf download integ/repo-cli one_byte.txt --local-dir /scratch/f1 --quiet && hf download integ/repo-cli one_byte.txt --local-dir /scratch/f1 --force-download --quiet && cat /scratch/f1/one_byte.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/scratch/f1\n/scratch/f1\nx",
+        "stdout": "/scratch/f1/one_byte.txt\n/scratch/f1/one_byte.txt\nx",
         "stderr": ""
       }
     },
@@ -100,7 +100,7 @@
       "command": "echo -n hi > /scratch/u.txt && hf upload integ/repo-cli /scratch/u.txt w/u.txt --commit-message m --quiet && hf download integ/repo-cli w/u.txt --local-dir /scratch/back --quiet && cat /scratch/back/w/u.txt",
       "expect": {
         "exit": 0,
-        "stdout": "http://127.0.0.1:5086/integ/repo-cli/tree/main/w/u.txt\n/scratch/back\nhi",
+        "stdout": "http://127.0.0.1:5086/integ/repo-cli/tree/main/w/u.txt\n/scratch/back/w/u.txt\nhi",
         "stderr": ""
       }
     },
@@ -110,11 +110,11 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "hf repos delete-files integ/repo-cli 'sub/*' --commit-message 'drop sub' | sed 's,/commit/[0-9a-f]*,/commit/SHA,' && hf download integ/repo-cli --include 'sub/*' --local-dir /scratch/gone",
+      "command": "hf repos delete-files integ/repo-cli 'sub/*' --commit-message 'drop sub' | sed 's,/commit/[0-9a-f]*,/commit/SHA,' && hf download integ/repo-cli --include 'sub/*' --local-dir /scratch/gone && test ! -e /scratch/gone/sub",
       "expect": {
-        "exit": 1,
-        "stdout": "Files correctly deleted from repo. Commit: http://127.0.0.1:5086/integ/repo-cli/commit/SHA.\n",
-        "stderr": "hf download: No files in integ/repo-cli matched the line\n"
+        "exit": 0,
+        "stdout": "Files correctly deleted from repo. Commit: http://127.0.0.1:5086/integ/repo-cli/commit/SHA.\n✓ Downloaded\n  path: /scratch/gone\n",
+        "stderr": ""
       }
     },
     {
@@ -295,7 +295,7 @@
       "command": "hf auth whoami | tail -1",
       "expect": {
         "exit": 0,
-        "stdout": "Authenticated through private endpoint: http://127.0.0.1:5086\n",
+        "stdout": "  endpoint: http://127.0.0.1:5086\n",
         "stderr": ""
       }
     },
@@ -308,7 +308,7 @@
       "command": "(cd /scratch && printf pathspec > hf-pathspec.txt && hf upload integ/repo-cli hf-pathspec.txt pathspec.txt --quiet && hf download integ/repo-cli pathspec.txt --local-dir hf-pathspec-back --quiet && cat hf-pathspec-back/pathspec.txt)",
       "expect": {
         "exit": 0,
-        "stdout": "http://127.0.0.1:5086/integ/repo-cli/tree/main/pathspec.txt\n/scratch/hf-pathspec-back\npathspec",
+        "stdout": "http://127.0.0.1:5086/integ/repo-cli/tree/main/pathspec.txt\nhf-pathspec-back/pathspec.txt\npathspec",
         "stderr": ""
       }
     },
@@ -331,11 +331,11 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "mkdir -p /scratch/up/repo-cli/.git /scratch/up/repo-cli/up && echo -n g > /scratch/up/repo-cli/.git/HEAD && echo -n u > /scratch/up/repo-cli/up/u.txt && (cd /scratch/up && hf upload integ/repo-cli --commit-message m && hf upload integ/repo-cli repo-cli/up/u.txt up/one.txt --include '*.txt' --delete 'x*' --commit-message m && hf download integ/repo-cli --include 'up/*' --local-dir out); hf download integ/repo-cli --include '.git/*' --local-dir /scratch/up/git; ln -s /scratch/up/repo-cli/up /scratch/up/link && hf upload integ/repo-cli /scratch/up/link vialink --commit-message m > /dev/null && hf download integ/repo-cli --include 'vialink/*' --local-dir /scratch/up/lk; (cd /scratch && hf upload integ/repo-cli; hf upload integ/repo-cli ./nosuch)",
+      "command": "mkdir -p /scratch/up/repo-cli/.git /scratch/up/repo-cli/up && echo -n g > /scratch/up/repo-cli/.git/HEAD && echo -n u > /scratch/up/repo-cli/up/u.txt && (cd /scratch/up && hf upload integ/repo-cli --commit-message m && hf upload integ/repo-cli repo-cli/up/u.txt up/one.txt --include '*.txt' --delete 'x*' --commit-message m && hf download integ/repo-cli --include 'up/*' --local-dir out && ls out/up) && hf download integ/repo-cli --include '.git/*' --local-dir /scratch/up/git && test ! -e /scratch/up/git/.git && ln -s /scratch/up/repo-cli/up /scratch/up/link && hf upload integ/repo-cli /scratch/up/link vialink --commit-message m > /dev/null && hf download integ/repo-cli --include 'vialink/*' --local-dir /scratch/up/lk && cat /scratch/up/lk/vialink/u.txt && echo && (cd /scratch && hf upload integ/repo-cli; hf upload integ/repo-cli ./nosuch)",
       "expect": {
         "exit": 2,
-        "stdout": "http://127.0.0.1:5086/integ/repo-cli/tree/main\nhttp://127.0.0.1:5086/integ/repo-cli/tree/main/up/one.txt\n/scratch/up/out/up/one.txt\n/scratch/up/out/up/u.txt\n/scratch/up/out\n/scratch/up/lk/vialink/u.txt\n/scratch/up/lk\n",
-        "stderr": "Ignoring --include since a single file is uploaded.\nIgnoring --delete since a single file is uploaded.\nhf download: No files in integ/repo-cli matched the line\n'repo-cli' is not a local file or folder. Please set local_path explicitly.\n./nosuch: No such file or directory\n"
+        "stdout": "http://127.0.0.1:5086/integ/repo-cli/tree/main\nhttp://127.0.0.1:5086/integ/repo-cli/tree/main/up/one.txt\n✓ Downloaded\n  path: /scratch/up/out\none.txt\nu.txt\n✓ Downloaded\n  path: /scratch/up/git\n✓ Downloaded\n  path: /scratch/up/lk\nu\n",
+        "stderr": "Ignoring --include since a single file is uploaded.\nIgnoring --delete since a single file is uploaded.\n'repo-cli' is not a local file or folder. Please set local_path explicitly.\n./nosuch: No such file or directory\n"
       }
     },
     {
@@ -344,11 +344,11 @@
       "targets": [
         "cli-hf"
       ],
-      "command": "mkdir -p /scratch/dl/v1 /scratch/dl/v2 && echo -n a > /scratch/dl/v1/a.txt && echo -n o > /scratch/dl/v1/old.txt && echo -n x > /scratch/dl/v1/x.bin && echo -n A > /scratch/dl/v2/a.txt && hf upload integ/repo-cli /scratch/dl/v1 dl --commit-message v1 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --delete '*.txt' --commit-message v2 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --delete '*.txt' --commit-message unchanged > /dev/null && hf upload integ/repo-cli /scratch/dl/v2/a.txt dl/a.txt --commit-message unchanged > /dev/null && hf download integ/repo-cli --include 'dl/*' --local-dir /scratch/dl/out && cat /scratch/dl/out/dl/a.txt && echo && hf repos delete-files integ/repo-cli 'dl/[^a]*' --commit-message v3 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --include 'none*' --delete 'x*' --commit-message v4 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --include 'none*' --commit-message v5 && hf download integ/repo-cli --include 'dl/*' --local-dir /scratch/dl/gone",
+      "command": "mkdir -p /scratch/dl/v1 /scratch/dl/v2 && echo -n a > /scratch/dl/v1/a.txt && echo -n o > /scratch/dl/v1/old.txt && echo -n x > /scratch/dl/v1/x.bin && echo -n A > /scratch/dl/v2/a.txt && hf upload integ/repo-cli /scratch/dl/v1 dl --commit-message v1 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --delete '*.txt' --commit-message v2 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --delete '*.txt' --commit-message unchanged > /dev/null && hf upload integ/repo-cli /scratch/dl/v2/a.txt dl/a.txt --commit-message unchanged > /dev/null && hf download integ/repo-cli --include 'dl/*' --local-dir /scratch/dl/out && ls /scratch/dl/out/dl && cat /scratch/dl/out/dl/a.txt && echo && hf repos delete-files integ/repo-cli 'dl/[^a]*' --commit-message v3 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --include 'none*' --delete 'x*' --commit-message v4 > /dev/null && hf upload integ/repo-cli /scratch/dl/v2 dl --include 'none*' --commit-message v5 && hf download integ/repo-cli --include 'dl/*' --local-dir /scratch/dl/gone && test ! -e /scratch/dl/gone/dl",
       "expect": {
-        "exit": 1,
-        "stdout": "/scratch/dl/out/dl/a.txt\n/scratch/dl/out/dl/x.bin\n/scratch/dl/out\nA\nhttp://127.0.0.1:5086/integ/repo-cli/tree/main/dl\n",
-        "stderr": "No files have been modified since last commit. Skipping to prevent empty commit.\nNo files have been modified since last commit. Skipping to prevent empty commit.\nNo files have been modified since last commit. Skipping to prevent empty commit.\nhf download: No files in integ/repo-cli matched the line\n"
+        "exit": 0,
+        "stdout": "✓ Downloaded\n  path: /scratch/dl/out\na.txt\nx.bin\nA\nhttp://127.0.0.1:5086/integ/repo-cli/tree/main/dl\n✓ Downloaded\n  path: /scratch/dl/gone\n",
+        "stderr": "No files have been modified since last commit. Skipping to prevent empty commit.\nNo files have been modified since last commit. Skipping to prevent empty commit.\nNo files have been modified since last commit. Skipping to prevent empty commit.\n"
       }
     },
     {
@@ -400,7 +400,7 @@
       "command": "hf download integ/repo-cli --include '*.txt' --max-workers 0 --local-dir /scratch/w0; echo rc=$?; hf download integ/repo-cli one_byte.txt --max-workers 0 --local-dir /scratch/w1 -q && cat /scratch/w1/one_byte.txt",
       "expect": {
         "exit": 0,
-        "stdout": "rc=1\n/scratch/w1\nxy",
+        "stdout": "rc=1\n/scratch/w1/one_byte.txt\nxy",
         "stderr": "Invalid value. max_workers must be greater than 0\n"
       }
     },
@@ -453,7 +453,7 @@
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "Usage: hf download [OPTIONS] REPO_ID [FILENAMES]...\nTry 'hf download --help' for help.\n\nError: No such option '--zz-mirage-invalid'.\n\nAvailable options for 'hf download':\n  --repo-type, --type [model|dataset|space] Repository type (model, dataset or space)  [default: model]\n  --revision TEXT                A branch name, a tag, or a commit hash\n  --include TEXT                 Glob patterns to match files\n  --exclude TEXT                 Glob patterns to exclude files\n  --cache-dir TEXT               Workspace directory to hold the cache; defaults to HF_HUB_CACHE or HF_HOME/hub from the session\n  --force-download               Download even when the cache already holds the file\n  --local-dir TEXT               Download straight into this directory, with no cache in between\n  --max-workers INTEGER          Maximum number of workers to use for downloading files. Default is 8.\n  -q, --quiet                    Print only the path to the downloaded files\n  -h, --help                     Show this message and exit.\n\nRun 'hf download --help' for full details.\n"
+        "stderr": "Usage: hf download [OPTIONS] REPO_ID [FILENAMES]...\nTry 'hf download --help' for help.\n\nError: No such option '--zz-mirage-invalid'.\n\nAvailable options for 'hf download':\n  --repo-type, --type [model|dataset|space] Repository type (model, dataset or space)  [default: model]\n  --revision TEXT                A branch name, a tag, or a commit hash\n  --include TEXT                 Glob patterns to match files\n  --exclude TEXT                 Glob patterns to exclude files\n  --cache-dir TEXT               Workspace directory to hold the cache; defaults to HF_HUB_CACHE or HF_HOME/hub from the session\n  --force-download               Download even when the cache already holds the file\n  --local-dir TEXT               Download straight into this directory, with no cache in between\n  --max-workers INTEGER          Maximum number of workers to use for downloading files. Default is 8.\n  --dry-run                      Show the files and sizes without downloading\n  --format [auto|human|agent|json|quiet] Output format (default auto)\n  --json                         JSON output\n  -q, --quiet                    Quiet output\n  -h, --help                     Show this message and exit.\n\nRun 'hf download --help' for full details.\n"
       }
     },
     {
@@ -544,7 +544,249 @@
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "Usage: hf auth whoami [OPTIONS]\nTry 'hf auth whoami --help' for help.\n\nError: No such option '--zz-mirage-invalid'.\n\nAvailable options for 'hf auth whoami':\n  -h, --help                     Show this message and exit.\n\nRun 'hf auth whoami --help' for full details.\n"
+        "stderr": "Usage: hf auth whoami [OPTIONS]\nTry 'hf auth whoami --help' for help.\n\nError: No such option '--zz-mirage-invalid'.\n\nAvailable options for 'hf auth whoami':\n  --format [auto|human|agent|json|quiet] Output format (default auto)\n  --json                         JSON output\n  -q, --quiet                    Quiet output\n  -h, --help                     Show this message and exit.\n\nRun 'hf auth whoami --help' for full details.\n"
+      }
+    },
+    {
+      "id": "hf_auth_whoami_json_and_quiet",
+      "seq": 19128358,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf auth whoami --json | jq -r '.orgs, .endpoint' && test -n \"$(hf auth whoami -q)\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "integ-org\nhttp://127.0.0.1:5086\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_download_dry_run_only_reads_metadata",
+      "seq": 19128359,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/repo-cli one_byte.txt --revision c3d4e5f60718293a4b5c6d7e8f90213243546576 --dry-run --json && hf download integ/repo-cli one_byte.txt --revision c3d4e5f60718293a4b5c6d7e8f90213243546576 --dry-run --format agent --local-dir /scratch/dry && test ! -e /scratch/dry",
+      "expect": {
+        "exit": 0,
+        "stdout": "[{\"file\": \"one_byte.txt\", \"size\": \"1.0\"}]\n[dry-run] Will download 1 files (out of 1) totalling 1.0.\nfile\tsize\none_byte.txt\t1.0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_download_single_file_json",
+      "seq": 19128360,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/repo-cli one_byte.txt --revision c3d4e5f60718293a4b5c6d7e8f90213243546576 --local-dir /scratch/single --json && cat /scratch/single/one_byte.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"path\": \"/scratch/single/one_byte.txt\"}\nx",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_download_directory_snapshot",
+      "seq": 19128361,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/repo-cli dst/ --local-dir /scratch/snap --format agent && cat /scratch/snap/dst/a.txt /scratch/snap/dst/sub/b.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "path=/scratch/snap\nab",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_download_dry_run_empty_filter",
+      "seq": 19128362,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/repo-cli --include 'not-present-*' --dry-run --format json",
+      "expect": {
+        "exit": 0,
+        "stdout": "[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_download_unmatched_names_select_an_empty_snapshot",
+      "seq": 19128363,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/repo-cli missing1 missing2 --local-dir /scratch/empty-snapshot && test ! -e /scratch/empty-snapshot && hf download integ/repo-cli missing1 missing2 --dry-run --json",
+      "expect": {
+        "exit": 0,
+        "stdout": "✓ Downloaded\n  path: /scratch/empty-snapshot\n[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_download_multiple_names_fetches_only_matching_files",
+      "seq": 19128364,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/repo-cli missing1 one_byte.txt --revision c3d4e5f60718293a4b5c6d7e8f90213243546576 --local-dir /scratch/partial-snapshot --quiet && test ! -e /scratch/partial-snapshot/missing1 && cat /scratch/partial-snapshot/one_byte.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/scratch/partial-snapshot\nx",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_download_empty_snapshot_preserves_the_cache_ref",
+      "seq": 19128365,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "mkdir -p /scratch/filtered/models--integ--repo-cli/refs && printf previous > /scratch/filtered/models--integ--repo-cli/refs/main && hf download integ/repo-cli --include 'not-present-*' --cache-dir /scratch/filtered --quiet > /dev/null && cat /scratch/filtered/models--integ--repo-cli/refs/main",
+      "expect": {
+        "exit": 0,
+        "stdout": "previous",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_download_keeps_the_snapshot_when_the_branch_disappears",
+      "seq": 19128366,
+      "targets": [
+        "cli-hf"
+      ],
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/api/:kind/:ns/:name/revision/:rev",
+          "path": "/api/models/integ/repo-cli/revision/main",
+          "status": 200,
+          "body": {
+            "sha": "c3d4e5f60718293a4b5c6d7e8f90213243546576"
+          }
+        },
+        {
+          "method": "GET",
+          "route": "/api/:kind/:ns/:name/revision/:rev",
+          "path": "/api/models/integ/repo-cli/revision/main",
+          "status": 404,
+          "headers": {
+            "X-Error-Code": "RevisionNotFound"
+          },
+          "body": {
+            "error": "Invalid rev id: main"
+          }
+        }
+      ],
+      "command": "hf download integ/repo-cli one_byte.txt --cache-dir /scratch/vanished --quiet && test ! -e /scratch/vanished/models--integ--repo-cli/refs/main && cat /scratch/vanished/models--integ--repo-cli/snapshots/c3d4e5f60718293a4b5c6d7e8f90213243546576/one_byte.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/scratch/vanished/models--integ--repo-cli/snapshots/c3d4e5f60718293a4b5c6d7e8f90213243546576/one_byte.txt\nx",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_download_rejects_a_malformed_listing_in_json_preview",
+      "seq": 19128367,
+      "targets": [
+        "cli-hf"
+      ],
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/api/:kind/:ns/:name/tree/:rev",
+          "path": "/api/models/integ/repo-cli/tree/main",
+          "status": 200,
+          "body": {
+            "error": "unexpected"
+          }
+        }
+      ],
+      "command": "hf download integ/repo-cli --dry-run --json",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hf download: tree endpoint did not return a list\n"
+      }
+    },
+    {
+      "id": "hf_download_publishes_the_ref_and_releases_the_lock",
+      "seq": 19128368,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "path=$(hf download integ/repo-cli one_byte.txt --cache-dir /scratch/publish --quiet) && cd /scratch/publish/models--integ--repo-cli && test ! -e refs/main.lock && test -s refs/main && test -s \"$path\" && test \"$path\" = \"$PWD/snapshots/$(cat refs/main)/one_byte.txt\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hf_download_refuses_a_folder_with_exclude",
+      "seq": 19128369,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/repo-cli dst/ --exclude '*.txt' --local-dir /scratch/excluded",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Error: Cannot combine subfolder argument ('dst/') with `--exclude`. Please use `--include \"dst/*\"` with `--exclude` instead.\n"
+      }
+    },
+    {
+      "id": "hf_download_refuses_a_folder_with_include_before_preview",
+      "seq": 19128370,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/repo-cli one_byte.txt dst/ --include '*.txt' --dry-run --json",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Error: Cannot combine subfolder argument ('dst/') with `--include`. Please use `--include \"dst/*\"` instead.\n"
+      }
+    },
+    {
+      "id": "hf_download_rejects_repeated_quiet_with_original_spelling",
+      "seq": 19128371,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf download integ/repo-cli one_byte.txt --local-dir /scratch/repeated --quiet -q",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "Error: '--quiet' and '-q' are mutually exclusive.\n"
+      }
+    },
+    {
+      "id": "hf_whoami_rejects_repeated_json_before_help",
+      "seq": 19128372,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf auth whoami --json --json --help",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "Error: '--json' and '--json' are mutually exclusive.\n"
+      }
+    },
+    {
+      "id": "hf_whoami_rejects_repeated_format_before_second_value",
+      "seq": 19128373,
+      "targets": [
+        "cli-hf"
+      ],
+      "command": "hf auth whoami --format human --format=invalid",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "Error: '--format' and '--format' are mutually exclusive.\n"
       }
     }
   ]

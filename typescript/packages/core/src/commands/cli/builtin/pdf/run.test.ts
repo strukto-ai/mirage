@@ -140,6 +140,7 @@ describe('pdftotext', () => {
     ['pdftotext -h', 0],
     ['pdfinfo', 99],
     ['pdfinfo -h', 0],
+    ['pdfinfo -q /w/plan.pdf', 99],
     ['pdfinfo -f x /w/plan.pdf', 99],
   ])('answers %j with help on stderr', async (line, status) => {
     const [code, out, err] = await shell(line)
@@ -159,6 +160,16 @@ describe.each(['pdfinfo', 'pdftotext'])('%s operands', (name) => {
 })
 
 describe('pdfinfo', () => {
+  it('leaves the quiet option to pdftotext', async () => {
+    expect(await shell('pdfinfo -q')).toEqual([
+      1,
+      '',
+      "I/O Error: Couldn't open file '-q': No such file or directory.\n",
+    ])
+    expect(await shell('pdftotext -q /w/missing.pdf -')).toEqual([1, '', ''])
+    expect((await shell('pdfinfo -h'))[2]).not.toContain('-q ')
+  })
+
   it('prints the field block', async () => {
     const [code, out, err] = await shell('pdfinfo -l 2 /w/plan.pdf')
     expect([code, err]).toEqual([0, ''])

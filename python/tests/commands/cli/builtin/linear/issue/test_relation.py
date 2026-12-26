@@ -9,6 +9,7 @@ from mirage import Workspace
 from mirage.commands.cli.builtin.linear import LINEAR
 from mirage.commands.cli.builtin.linear.issue import relation
 from mirage.commands.config import Context
+from mirage.commands.errors import UsageError
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.linear import transport
 from mirage.core.linear.errors import LinearAPIError
@@ -35,7 +36,7 @@ def page(rows, more=False, cursor=None, incoming=False):
 
 
 async def rendered(result):
-    return json.loads(await materialize(result[0]))
+    return (await materialize(result[0])).decode()
 
 
 async def _relate(linear: LinearAccount, source: str, kind: str, target: str):
@@ -49,16 +50,16 @@ async def _relate(linear: LinearAccount, source: str, kind: str, target: str):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "kind,source,target,direction",
+    "kind,source,target",
     [
-        ("BLOCKS", "ISSUE1", "ISSUE2", "outgoing"),
-        ("blocked-by", "ISSUE2", "ISSUE1", "incoming"),
-        ("related", "ISSUE1", "ISSUE2", "outgoing"),
-        ("duplicate", "ISSUE1", "ISSUE2", "outgoing"),
+        ("BLOCKS", "ISSUE1", "ISSUE2"),
+        ("blocked-by", "ISSUE2", "ISSUE1"),
+        ("related", "ISSUE1", "ISSUE2"),
+        ("duplicate", "ISSUE1", "ISSUE2"),
     ],
 )
 async def test_add_resolves_both_operands_and_preserves_direction(
-    linear_account, client, kind, source, target, direction
+    linear_account, client, kind, source, target
 ):
     stored = "blocks" if kind.lower() == "blocked-by" else kind.lower()
     result = await rendered(
@@ -69,9 +70,7 @@ async def test_add_resolves_both_operands_and_preserves_direction(
             Context(),
         )
     )
-    assert result["issue_key"] == "ENG-1"
-    assert result["related_issue_key"] == "ENG-2"
-    assert result["direction"] == direction
+    assert result == f"✓ Created relation ENG-1 {kind.lower()} ENG-2\n"
     assert await linear_account.asked() == [
         ("GetIssueId", {"issueId": "ENG-1"}),
         ("GetIssueId", {"issueId": "ENG-2"}),
@@ -142,10 +141,11 @@ async def test_list_reads_both_connections_and_marks_incoming_duplicates(
     result = await rendered(
         await relation.list_relations(client, [], ["ENG-1"], Context())
     )
-    assert [
-        (row["type"], row["direction"], row["related_issue_key"])
-        for row in result
-    ] == [("blocks", "outgoing", "ENG-2"), ("duplicate", "incoming", "ENG-2")]
+    assert result == (
+        "Relations for ENG-1: Fix the naïve cache ✨\n\n"
+        "Outgoing:\n  ENG-1 blocks ENG-2: Second issue\n\n"
+        "Incoming:\n  ENG-1 duplicate ENG-2: Second issue\n"
+    )
 
 
 @pytest.mark.asyncio
@@ -160,15 +160,20 @@ async def test_list_hides_incoming_and_outgoing_relations_outside_scope(
         result = await rendered(
             await relation.list_relations(scoped, [], ["ENG-1"], Context())
         )
-        assert [row["related_issue_key"] for row in result] == ["ENG-2"]
+        assert result == (
+            "Relations for ENG-1: Fix the naïve cache ✨\n\n"
+            "Outgoing:\n  ENG-1 blocks ENG-2: Second issue\n"
+        )
     finally:
         await scoped.close()
 
 
 @pytest.mark.asyncio
-async def test_list_requires_one_issue(linear_account, client):
-    with pytest.raises(ValueError, match="expected ISSUE"):
-        await relation.list_relations(client, [], [], Context())
+@pytest.mark.parametrize("texts", [[], ["bad"], ["ENG-1", "extra"]])
+async def test_list_requires_one_issue(linear_account, client, texts):
+    with pytest.raises(UsageError) as exc:
+        await relation.list_relations(client, [], texts, Context())
+    assert exc.value.exit_code == 2
     assert await linear_account.asked() == []
 
 
@@ -199,10 +204,11 @@ async def test_list_follows_each_connections_cursor(
     result = await rendered(
         await relation.list_relations(client, [], ["ENG-1"], Context())
     )
-    assert [
-        (row["type"], row["direction"], row["related_issue_key"])
-        for row in result
-    ] == [("blocks", "outgoing", "ENG-2"), ("duplicate", "incoming", "ENG-2")]
+    assert result == (
+        "Relations for ENG-1: First\n\n"
+        "Outgoing:\n  ENG-1 blocks ENG-2: Second\n\n"
+        "Incoming:\n  ENG-1 duplicate ENG-2: Second\n"
+    )
     assert [
         call.args[2].get("after") for call in request.await_args_list[1:]
     ] == [None, "out", None, "in"]
@@ -228,8 +234,7 @@ async def test_delete_finds_its_relation_on_a_later_page(monkeypatch, client):
             Context(flags={"yes": True}),
         )
     )
-    assert result["type"] == "blocked-by"
-    assert result["direction"] == "incoming"
+    assert result == "✓ Deleted relation ENG-2 blocked-by ENG-1\n"
     assert request.await_args.args[2] == {"id": "r1"}
     assert request.await_args_list[2].args[2]["issueId"] == "iss_a"
 
@@ -246,8 +251,7 @@ async def test_delete_finds_the_exact_direction(linear_account, client):
             Context(flags={"yes": True}),
         )
     )
-    assert result["type"] == "blocked-by"
-    assert result["direction"] == "incoming"
+    assert result == "✓ Deleted relation ENG-2 blocked-by ENG-1\n"
     asked = await linear_account.asked()
     assert asked[-1] == ("DeleteIssueRelation", {"id": made["id"]})
     assert asked[2][1]["issueId"] == "ISSUE1"
@@ -262,13 +266,59 @@ async def test_delete_lookup_precedes_noninteractive_confirmation(
         await _relate(linear_account, "ISSUE1", "blocks", "ISSUE2")
         await linear_account.run.record_requests()
     with pytest.raises(
-        ValueError if exists else FileNotFoundError,
-        match="--yes" if exists else "relation",
-    ):
+        UsageError, match="--yes" if exists else "Relation not found"
+    ) as exc:
         await relation.delete_relation(
             client, [], ["ENG-1", "blocks", "ENG-2"], Context()
         )
+    assert exc.value.exit_code == (2 if exists else 3)
     assert len(await linear_account.asked()) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure,code",
+    [
+        (LinearAPIError("Entity not found: Issue"), 3),
+        (LinearAPIError("Unauthorized", status=401), 4),
+        (LinearAPIError("Denied", status=403), 4),
+        (LinearAPIError("Unavailable", status=503), 5),
+    ],
+)
+async def test_relation_request_exit_codes(monkeypatch, client, failure, code):
+    request = AsyncMock(side_effect=[{"issue": A}, failure])
+    monkeypatch.setattr(transport, "graphql_request", request)
+    with pytest.raises(UsageError) as exc:
+        await relation.add(client, [], ["ENG-1", "blocks", "ENG-2"], Context())
+    assert exc.value.exit_code == code
+    if code == 3:
+        assert "Issue not found: ENG-2" in str(exc.value)
+    assert request.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "handler,texts,prior,status,code",
+    [
+        (relation.add, ["ENG-1", "blocks", "ENG-2"], 0, 401, 4),
+        (relation.delete_relation, ["ENG-1", "blocks", "ENG-2"], 1, 503, 5),
+        (relation.list_relations, ["ENG-1"], 0, 403, 4),
+        (relation.list_relations, ["ENG-1"], 2, 503, 5),
+    ],
+)
+async def test_relation_scope_failures_stop_before_dispatch(
+    monkeypatch, linear_account, handler, texts, prior, status, code
+):
+    scoped = linear_account.client(team_ids=["TEAM1"])
+    answers = [{"issue": {"team": {"id": "TEAM1"}}}, {"issue": A}]
+    failure = LinearAPIError("scope lookup failed", status=status)
+    request = AsyncMock(side_effect=[*answers[:prior], failure])
+    monkeypatch.setattr(transport, "graphql_request", request)
+    monkeypatch.setattr("mirage.core.linear.paginate.graphql_request", request)
+    with pytest.raises(UsageError, match="scope lookup failed") as exc:
+        await handler(scoped, [], texts, Context())
+    assert exc.value.exit_code == code
+    assert request.await_count == prior + 1
 
 
 # How the client reads a reply a faithful Linear never sends, or a reply
@@ -311,11 +361,60 @@ async def test_failed_mutations_are_not_retried(
 
 @pytest.mark.asyncio
 async def test_an_unknown_issue_never_mutates(linear_account, client):
-    with pytest.raises((FileNotFoundError, LinearAPIError)):
+    with pytest.raises(UsageError, match="expected struct IssueId") as exc:
         await relation.add(
             client, [], ["ENG-404", "blocks", "ENG-2"], Context()
         )
+    assert exc.value.exit_code == 1
     assert [name for name, _ in await linear_account.asked()] == ["GetIssueId"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "responses,shape",
+    [
+        ([], "ListedIssue"),
+        ([{"issue": A}, page([], True, "later")], "OutgoingRelationsPage"),
+        ([{"issue": A}, page([])], "IncomingRelationsPage"),
+    ],
+)
+async def test_null_issue_is_a_shape_error(
+    monkeypatch, client, responses, shape
+):
+    request = AsyncMock(side_effect=[*responses, {"issue": None}])
+    monkeypatch.setattr(transport, "graphql_request", request)
+    with pytest.raises(UsageError, match=f"expected struct {shape}") as exc:
+        await relation.list_relations(client, [], ["ENG-1"], Context())
+    assert exc.value.exit_code == 1
+    assert request.await_count == len(responses) + 1
+
+
+@pytest.mark.asyncio
+async def test_null_delete_page_never_mutates(monkeypatch, client):
+    request = AsyncMock(
+        side_effect=[{"issue": B}, {"issue": A}, {"issue": None}]
+    )
+    monkeypatch.setattr(transport, "graphql_request", request)
+    with pytest.raises(UsageError, match="expected struct FindIssue") as exc:
+        await relation.delete_relation(
+            client,
+            [],
+            ["ENG-2", "blocked-by", "ENG-1"],
+            Context(flags={"yes": True}),
+        )
+    assert exc.value.exit_code == 1
+    assert request.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_unrelated_missing_file_propagates(monkeypatch, client):
+    failure = FileNotFoundError("unrelated")
+    monkeypatch.setattr(
+        transport, "graphql_request", AsyncMock(side_effect=failure)
+    )
+    with pytest.raises(FileNotFoundError) as exc:
+        await relation.list_relations(client, [], ["ENG-1"], Context())
+    assert exc.value is failure
 
 
 # Linear always answers a found issue with its id; these hand the client

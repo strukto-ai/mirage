@@ -16,15 +16,29 @@ import { CLAP_VERSION_OPTION } from '../../constants.ts'
 import { LinearClient } from '../../../../core/linear/client.ts'
 import { HttpLinearTransport } from '../../../../core/linear/graphql.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
-import { Argument, CommandSpec, NegativeNumberArgument, UsageStyle } from '../../../spec/types.ts'
+import {
+  Argument,
+  CommandSpec,
+  type CommandSpecInit,
+  NegativeNumberArgument,
+  UsageStyle,
+} from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
 const TEAM_OPTION = new Argument('--team', { required: true, help: 'Team key, name, or ID' })
-const TEAM = new Argument('team', { help: 'Team key, name, or ID' })
+const TEAM = new Argument('team', { metavar: 'TEAM', help: 'Team key, name, or ID' })
 const ISSUE = new Argument('issue', {
   metavar: 'ISSUE',
   help: 'Issue key like ENG-123, or a Linear issue URL',
 })
+const RELATION_ARGUMENTS = [
+  new Argument('issue', { metavar: 'ISSUE', help: 'Issue ID like ENG-123, or a URL' }),
+  new Argument('relation', {
+    metavar: 'RELATION',
+    help: 'How ISSUE relates to RELATED [possible values: blocks, blocked-by, related, duplicate]',
+  }),
+  new Argument('related', { metavar: 'RELATED', help: 'The other issue' }),
+]
 const JSON = new Argument(['-j', '--json'], { action: 'store_true', help: 'Print JSON' })
 const NO_PAGER = new Argument('--no-pager', {
   action: 'store_true',
@@ -35,19 +49,22 @@ const YES = new Argument(['-y', '--yes'], {
   help: 'Do not ask for confirmation',
 })
 const BODY_FILE = new Argument('--body-file', {
+  metavar: 'FILE',
   type: 'path',
   help: 'Read Markdown from a file (- for stdin)',
 })
 const BODY = new Argument(['-b', '--body'], {
+  metavar: 'TEXT',
   help: 'Comment text in Markdown (or pipe via stdin)',
 })
 const FIELDS = [
   new Argument('--description-file', {
+    metavar: 'FILE',
     type: 'path',
     help: 'Read Markdown from a file (- for stdin)',
   }),
   new Argument(['-d', '--description'], { help: 'Markdown description (or pipe via stdin)' }),
-  new Argument(['-a', '--assignee'], { help: 'Assignee name, email, ID or @me' }),
+  new Argument(['-a', '--assignee'], { metavar: 'USER', help: 'Assignee name, email, ID or @me' }),
   new Argument(['-s', '--state'], { help: 'Workflow state name or type' }),
   new Argument(['-p', '--priority'], {
     help: 'Priority by name or number: 0 none, 1 urgent, 2 high, 3 medium, 4 low',
@@ -56,12 +73,26 @@ const FIELDS = [
     action: 'append',
     help: 'Set labels, replacing the current ones; repeatable',
   }),
-  new Argument('--due-date', { help: 'Due date (YYYY-MM-DD)' }),
-  new Argument('--parent', { help: 'Parent issue key' }),
+  new Argument('--due-date', { metavar: 'DATE', help: 'Due date (YYYY-MM-DD)' }),
+  new Argument('--parent', { metavar: 'ISSUE', help: 'Parent issue key' }),
   new Argument('--project', { help: 'Project ID or name' }),
 ]
-export const LINEAR = new CLI({
-  spec: new CommandSpec({
+const NO_INPUT = new Argument('--no-input', {
+  action: 'store_true',
+  help: 'Never prompt; fail instead when a required value is missing',
+})
+
+function withNoInput(node: CommandSpec): CommandSpec {
+  const init: CommandSpecInit = node
+  return new CommandSpec({
+    ...init,
+    arguments: [...node.arguments, NO_INPUT],
+    subcommands: node.subcommands.map(withNoInput),
+  })
+}
+
+function spec(): CommandSpec {
+  return new CommandSpec({
     name: 'linear',
     arguments: [CLAP_VERSION_OPTION],
     description: 'Work with Linear from the command line',
@@ -190,10 +221,12 @@ export const LINEAR = new CLI({
               ...FIELDS,
               new Argument('--unassign', { action: 'store_true', help: 'Remove the assignee' }),
               new Argument('--add-label', {
+                metavar: 'LABEL',
                 action: 'append',
                 help: 'Add a label, keeping the others; repeatable',
               }),
               new Argument('--remove-label', {
+                metavar: 'LABEL',
                 action: 'append',
                 help: 'Remove a label, keeping the others; repeatable',
               }),
@@ -225,7 +258,12 @@ export const LINEAR = new CLI({
               new CommandSpec({
                 name: 'update',
                 description: 'Edit a comment',
-                arguments: [new Argument('comment', { help: 'Comment ID' }), BODY, BODY_FILE, YES],
+                arguments: [
+                  new Argument('comment', { metavar: 'COMMENT', help: 'Comment ID' }),
+                  BODY,
+                  BODY_FILE,
+                  YES,
+                ],
               }),
             ],
           }),
@@ -235,28 +273,28 @@ export const LINEAR = new CLI({
             subcommands: [
               new CommandSpec({
                 name: 'add',
-                description: 'Create an issue relation',
-                arguments: [
-                  new Argument('issue'),
-                  new Argument('relation'),
-                  new Argument('related'),
-                ],
+                description: 'Relate two issues',
+                arguments: RELATION_ARGUMENTS,
               }),
               new CommandSpec({
                 name: 'list',
-                description: 'List incoming and outgoing relations',
-                arguments: [new Argument('issue')],
+                description: "List an issue's relations",
+                arguments: [
+                  new Argument('issue', {
+                    metavar: 'ISSUE',
+                    nargs: '?',
+                    help: 'Issue ID like ENG-123, or a URL',
+                  }),
+                ],
               }),
               new CommandSpec({
                 name: 'delete',
-                description: 'Delete an issue relation',
+                description: 'Remove a relation between two issues',
                 arguments: [
-                  new Argument('issue'),
-                  new Argument('relation'),
-                  new Argument('related'),
-                  new Argument(['--yes', '-y', '-f', '--force', '--confirm'], {
+                  ...RELATION_ARGUMENTS,
+                  new Argument(['-y', '--yes', '-f', '--force', '--confirm'], {
                     action: 'store_true',
-                    help: 'Confirm relation deletion',
+                    help: 'Do not ask for confirmation',
                   }),
                 ],
               }),
@@ -276,7 +314,11 @@ export const LINEAR = new CLI({
           new CommandSpec({
             name: 'view',
             description: 'Show a project',
-            arguments: [new Argument('project', { help: 'Project ID or name' }), JSON, NO_PAGER],
+            arguments: [
+              new Argument('project', { metavar: 'PROJECT', help: 'Project ID or name' }),
+              JSON,
+              NO_PAGER,
+            ],
           }),
         ],
       }),
@@ -293,7 +335,7 @@ export const LINEAR = new CLI({
             name: 'view',
             description: 'Show a cycle',
             arguments: [
-              new Argument('cycle', { help: 'Cycle name, number or active' }),
+              new Argument('cycle', { metavar: 'CYCLE', help: 'Cycle name, number or active' }),
               TEAM_OPTION,
               JSON,
               NO_PAGER,
@@ -313,7 +355,11 @@ export const LINEAR = new CLI({
           new CommandSpec({
             name: 'view',
             description: 'Show a document',
-            arguments: [new Argument('document', { help: 'Document ID' }), JSON, NO_PAGER],
+            arguments: [
+              new Argument('document', { metavar: 'DOCUMENT', help: 'Document ID' }),
+              JSON,
+              NO_PAGER,
+            ],
           }),
         ],
       }),
@@ -353,7 +399,11 @@ export const LINEAR = new CLI({
         ],
       }),
     ],
-  }),
+  })
+}
+
+export const LINEAR = new CLI({
+  spec: withNoInput(spec()),
   handlers: {
     'issue list': new CLIHandler({
       fn: lazyVerb(async () => (await import('./reads.ts')).issueList),

@@ -57,8 +57,8 @@ export function tableText(rows: Row[]): string {
 }
 
 /** Rows as `--format` asks: JSONL, one JSON document, or a table. */
-export function shown(fl: FlagView, rows: Row[], after?: string): Uint8Array {
-  const form = fl.asStr('format', 'jsonl')
+export function shown(fl: FlagView | undefined, rows: Row[], after?: string): Uint8Array {
+  const form = fl?.asStr('format', 'jsonl')
   let text = rows.map((row) => compactJsonText(row)).join('\n')
   if (form === 'json') text = jsonText({ data: rows, meta: { next: after ?? null } })
   else if (form === 'table') text = rows.length > 0 ? tableText(rows) : ''

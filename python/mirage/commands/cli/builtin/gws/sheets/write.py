@@ -15,23 +15,36 @@
 import json
 from typing import cast
 
+from mirage.commands.cli.builtin.gws.api import json_flag_error
 from mirage.commands.spec.flag_view import FlagView
+from mirage.io.types import IOResult
 from mirage.types import JsonValue
 
 
-def values_from_flags(fl: FlagView) -> JsonValue:
+def values_from_flags(fl: FlagView, io: IOResult) -> JsonValue:
     """Read the 2D values payload: --json-values wins over --values.
 
     Args:
         fl (FlagView): the leaf's flag view.
+        io (IOResult): receives the warning for invalid rows.
     """
     json_values = fl.as_str("json_values")
-    if json_values:
-        try:
-            return cast(JsonValue, json.loads(json_values))
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Invalid JSON: {exc}") from exc
-    values_csv = fl.as_str("values")
-    if values_csv:
-        return cast(JsonValue, [values_csv.split(",")])
-    raise ValueError("--values or --json-values is required")
+    if json_values is None:
+        csv = fl.as_str("values")
+        return [] if csv is None else cast(JsonValue, [csv.split(",")])
+    if not json_flag_error(json_values):
+        rows: JsonValue = json.loads(json_values)
+        if isinstance(rows, list):
+            if all(
+                isinstance(row, list)
+                and all(isinstance(cell, str) for cell in row)
+                for row in rows
+            ):
+                return rows
+            if all(isinstance(cell, str) for cell in rows):
+                return [rows]
+    io.add_stderr(
+        b"Warning: --json-values is not valid JSON; "
+        b"expected an array or array-of-arrays\n"
+    )
+    return []

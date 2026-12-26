@@ -13,22 +13,29 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { FlagView } from '../../../../spec/flag_view.ts'
+import type { IOResult } from '../../../../../io/types.ts'
 import type { JsonValue } from '../../../../../types.ts'
+import { jsonFlagError } from '../api.ts'
 
 // Read the 2D values payload: --json-values wins over --values.
-export function valuesFromFlags(fl: FlagView): JsonValue {
+export function valuesFromFlags(fl: FlagView, io: IOResult): JsonValue {
   const jsonValues = fl.asStr('json_values')
-  if (jsonValues !== undefined && jsonValues !== '') {
-    try {
-      return JSON.parse(jsonValues) as JsonValue
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      throw new Error(`Invalid JSON: ${msg}`)
+  if (jsonValues === undefined) {
+    const csv = fl.asStr('values')
+    return csv === undefined ? [] : [csv.split(',')]
+  }
+  if (!jsonFlagError(jsonValues)) {
+    const rows = JSON.parse(jsonValues) as JsonValue
+    if (Array.isArray(rows)) {
+      if (rows.every((row) => Array.isArray(row) && row.every((cell) => typeof cell === 'string')))
+        return rows
+      if (rows.every((cell) => typeof cell === 'string')) return [rows]
     }
   }
-  const valuesCsv = fl.asStr('values')
-  if (valuesCsv !== undefined && valuesCsv !== '') {
-    return [valuesCsv.split(',')]
-  }
-  throw new Error('--values or --json-values is required')
+  io.addStderr(
+    new TextEncoder().encode(
+      'Warning: --json-values is not valid JSON; expected an array or array-of-arrays\n',
+    ),
+  )
+  return []
 }

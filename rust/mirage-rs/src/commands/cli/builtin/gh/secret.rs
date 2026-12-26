@@ -95,9 +95,9 @@ pub(super) fn collection(target: &Entity<'_>, app: &str) -> String {
 }
 
 pub(crate) async fn list_cmd(account: &Account, flags: &Flags) -> Result<Out> {
+    let fields = json_fields(flags, &SECRET_FIELDS)?;
     let target = entity(account, flags)?;
     let app = application(flags, &target)?;
-    let fields = json_fields(flags, &SECRET_FIELDS)?;
     let raw = github_pages(
         account,
         &collection(&target, app),

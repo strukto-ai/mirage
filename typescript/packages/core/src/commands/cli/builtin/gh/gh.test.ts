@@ -19,6 +19,7 @@ import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { GitHubClient } from '../../../../core/github/client.ts'
 import type { GhConfig } from '../../../../core/github/config.ts'
 import { GH } from './index.ts'
+import { findNode } from '../../walk.ts'
 import { tokenHeader } from './repo.ts'
 
 const DEC = new TextDecoder()
@@ -62,6 +63,36 @@ async function line(text: string): Promise<[number, string, string]> {
   const io = await ws.shell(text)
   return [io.exitCode, DEC.decode(io.stdout), DEC.decode(io.stderr)]
 }
+
+it('lists JSON fields before checking positionals or reaching GitHub', async () => {
+  let checked = 0
+  for (const leaf of Object.keys(GH.handlers)) {
+    const found = findNode(GH.spec, leaf.split(' '))
+    if (found === null) throw new Error(leaf)
+    if (!found.node.arguments.some((arg) => arg.names.includes('--json') && !arg.attachedOnly))
+      continue
+    const [code, out, err] = await line('gh ' + leaf + ' --json')
+    expect([code, out], leaf).toEqual([1, ''])
+    const [heading, ...fields] = err.trimEnd().split('\n')
+    expect(heading, leaf).toBe('Specify one or more comma-separated fields for `--json`:')
+    expect(fields.length, leaf).toBeGreaterThan(0)
+    expect(fields, leaf).toEqual([...fields].sort())
+    checked++
+  }
+  expect(checked).toBe(29)
+  expect(sent).toEqual([])
+})
+
+it('projects the response for empty and repeated JSON fields', async () => {
+  const data = { repository: { pullRequest: { number: 5, title: 't' } } }
+  vi.mocked(globalThis.fetch).mockImplementation(() => Promise.resolve(Response.json({ data })))
+  expect(await line('gh pr view 5 --json=')).toEqual([0, '{}\n', ''])
+  expect(await line('gh pr view 5 --json title --json number')).toEqual([
+    0,
+    '{"number":5,"title":"t"}\n',
+    '',
+  ])
+})
 
 it('reads the pipe for a file option of a dash', async () => {
   const [code] = await line("printf 'piped body' | gh api -X PATCH repos/o/r/issues/5 -F body=@-")

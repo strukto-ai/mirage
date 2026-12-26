@@ -17,8 +17,10 @@ import {
   ARGPARSE_EXIT,
   directoryRefusal,
   clapMissingOperands,
+  clapArgumentRefusal,
   clapStrayOperand,
   clickError,
+  hfFormatRefusal,
   leafRefusal,
 } from '../../../commands/cli/refusal.ts'
 import { missCondition, pathStat } from '../../mount/namespace/probe.ts'
@@ -333,7 +335,7 @@ export async function walkLeaf(
   const result = walk(name, cli.spec, argv, session.cwd, envSnapshot(session))
   if (result.leaf === null) {
     if (result.exitCode && cli.spec instanceof FormattedCommandRoot)
-      return formattedRefusal(cli.spec, name, argv, cmdStr, result.output)
+      return formattedRefusal(cmdStr, cli.spec.formatError(name, argv, decodeText(result.output)))
     const stderr = result.stream === 'stderr' ? result.output : new Uint8Array(0)
     const stdout = result.stream === 'stdout' ? result.output : null
     const io = new IOResult({ exitCode: result.exitCode, stderr })
@@ -366,6 +368,15 @@ export async function walkLeaf(
   // The dialect is the root's, not the leaf's: a program answers in one voice
   // at every level.
   const style = cli.spec.usageStyle
+  if (style === UsageStyle.CLICK && cli.spec.name === 'hf') {
+    const error = hfFormatRefusal(prog, leaf, result.argv)
+    if (error !== null) {
+      return formattedRefusal(cmdStr, [
+        null,
+        new IOResult({ exitCode: CLICK_EXIT, stderr: encodeText(error) }),
+      ])
+    }
+  }
   // The environment goes into the parse, not on top of it: an option
   // declaring one is coerced, choice-checked, path-resolved and credited
   // against required exactly as a typed value is.
@@ -379,14 +390,23 @@ export async function walkLeaf(
     grammar.abbreviations,
   )
   const { paths, texts, flagKwargs } = parsed
-  if (mirageHelp && flagKwargs.help === true) {
+  const argumentError =
+    style === UsageStyle.CLAP
+      ? clapArgumentRefusal(prog, parseSpec, parsed, result.argv, mirageHelp)
+      : null
+  if (argumentError === null && mirageHelp && flagKwargs.help === true) {
     const helpText = encodeText(nodeHelp(prog, parseSpec, style))
     return [helpText, new IOResult(), new ExecutionNode({ command: cmdStr, exitCode: 0 })]
   }
 
+  if (cli.spec instanceof FormattedCommandRoot) {
+    const diagnostic = cli.spec.argumentError(name, leaf, parsed)
+    if (diagnostic !== null) return formattedRefusal(cmdStr, diagnostic)
+  }
   const typed = parsed.texts.map(String)
   const stray =
-    style === UsageStyle.CLAP ? clapStrayOperand(prog, parseSpec, typed, result.argv) : null
+    argumentError ??
+    (style === UsageStyle.CLAP ? clapStrayOperand(prog, parseSpec, typed, result.argv) : null)
   const refusal = stray !== null ? ([stray, CLAP_EXIT] as const) : optionError(prog, parsed)
   let msg: Uint8Array | null = null
   let shown: Uint8Array | null = null
@@ -430,7 +450,7 @@ export async function walkLeaf(
   }
   if (msg !== null) {
     if (cli.spec instanceof FormattedCommandRoot)
-      return formattedRefusal(cli.spec, name, argv, cmdStr, msg)
+      return formattedRefusal(cmdStr, cli.spec.formatError(name, argv, decodeText(msg)))
     return [
       shown,
       new IOResult({ exitCode: code, stderr: msg.length > 0 ? msg : null }),
@@ -674,13 +694,9 @@ export async function runWalked(
 }
 
 async function formattedRefusal(
-  spec: FormattedCommandRoot,
-  name: string,
-  argv: readonly string[],
   cmdStr: string,
-  message: Uint8Array,
+  [stdout, io]: CommandOutput,
 ): Promise<[ByteSource | null, IOResult, ExecutionNode]> {
-  const [stdout, io] = spec.formatError(name, argv, decodeText(message))
   const stderr = await materialize(io.stderr)
   return [stdout, io, new ExecutionNode({ command: cmdStr, exitCode: io.exitCode, stderr })]
 }

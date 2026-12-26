@@ -5,7 +5,7 @@ use super::accessor::{
     tsv, typed_out, web_host,
 };
 use super::constants::{EditKind, REPO_EDIT_FIELDS};
-use super::fields::{names, spec, user};
+use super::fields::{graphql_selection, names, spec, user};
 use super::shape::{Shape, exported, list_of, pointer, strukt};
 use crate::core::github::client::{Account, Failure, Result, usage, value};
 use crate::core::github::json::{Json, Obj};
@@ -290,12 +290,11 @@ fn repo_field_table() -> RepoTable {
 
 fn selection(table: &RepoTable, fields: &[String]) -> String {
     let mut seen = std::collections::HashSet::new();
-    fields
+    let selected = fields
         .iter()
         .filter(|name| seen.insert(name.as_str()))
-        .map(|name| spec(table, name).select.as_str())
-        .collect::<Vec<_>>()
-        .join(",")
+        .map(|name| spec(table, name).select.as_str());
+    graphql_selection(selected)
 }
 
 fn exported_repo(table: &RepoTable, node: &Json, fields: &[String]) -> Json {
@@ -327,6 +326,9 @@ fn exported_repo(table: &RepoTable, node: &Json, fields: &[String]) -> Json {
 }
 
 pub(crate) async fn view(account: &Account, flags: &Flags, texts: &[String]) -> Result<Out> {
+    let table = repo_field_table();
+    let allowed = names(&table);
+    let exported_fields = json_fields(flags, &allowed)?;
     let target = match texts.first() {
         None => gh_repo(account, flags.as_str("repo"))?,
         Some(word) => {
@@ -340,9 +342,7 @@ pub(crate) async fn view(account: &Account, flags: &Flags, texts: &[String]) -> 
             gh_repo(account, Some(&named))?
         }
     };
-    let table = repo_field_table();
-    let allowed = names(&table);
-    if let Some(fields) = json_fields(flags, &allowed)? {
+    if let Some(fields) = exported_fields {
         let node = repository_fields(account, &target, &selection(&table, &fields)).await?;
         let row = exported_repo(&table, &Json::Obj(node), &fields);
         return typed_out(account, &row, flags, String::new(), &allowed).await;
@@ -384,6 +384,9 @@ fn repo_info(node: &Json) -> String {
 }
 
 pub(crate) async fn list_cmd(account: &Account, flags: &Flags, texts: &[String]) -> Result<Out> {
+    let table = repo_field_table();
+    let allowed = names(&table);
+    let fields = json_fields(flags, &allowed)?;
     let owner_name = texts.first().map(String::as_str);
     let limit = limit_or_refuse(flags, 30)?;
     let fork = match (flags.gh_bool("fork"), flags.gh_bool("source")) {
@@ -403,9 +406,6 @@ pub(crate) async fn list_cmd(account: &Account, flags: &Flags, texts: &[String])
         language: flags.as_nonempty("language"),
         topics: csv_values(&flags.as_list("topic")),
     };
-    let table = repo_field_table();
-    let allowed = names(&table);
-    let fields = json_fields(flags, &allowed)?;
     let selected = match &fields {
         Some(names) => selection(&table, names),
         None => REPO_LIST_FIELDS.to_owned(),
@@ -660,4 +660,18 @@ pub(crate) async fn delete_cmd(account: &Account, flags: &Flags, texts: &[String
     } else {
         Out::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_repository_projections_keep_the_query_field_private() {
+        let table = repo_field_table();
+        assert_eq!(selection(&table, &[]), "__typename");
+        let node = Json::parse(br#"{"__typename":"Repository"}"#).unwrap();
+        assert_eq!(exported_repo(&table, &node, &[]), Json::Obj(Obj::new()));
+        assert_eq!(selection(&table, &["name".to_owned()]), "name");
+    }
 }

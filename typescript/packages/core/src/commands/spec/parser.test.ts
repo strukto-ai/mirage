@@ -16,7 +16,7 @@ import { helpSpec, registeredSpec, specOf } from './builtins.ts'
 import { PARSE_KEPT_CHARS, PARSES_KEPT } from './constants.ts'
 import { flagOccurrences } from './flag_view.ts'
 import { ParsedArgs, parseCommand, parseToKwargs, wordPaths } from './parser.ts'
-import { CommandSpec, Argument } from './types.ts'
+import { CommandSpec, Argument, UsageStyle } from './types.ts'
 
 /** The spec the registry parses for a builtin, --help/--version and all. */
 function registered(name: string): CommandSpec {
@@ -438,6 +438,39 @@ describe('parseCommand — unknown dash tokens warn and drop', () => {
     expect(p.texts()).toEqual(['pat'])
     expect(p.paths()).toEqual(['/a.txt'])
     expect(p.invalidOptions).toEqual(['--bogus'])
+  })
+
+  it('extends text values up to the next option', () => {
+    const spec = new CommandSpec({
+      arguments: [
+        new Argument('--prop', { action: 'extend', nargs: '+' }),
+        new Argument('--json', { action: 'store_true' }),
+        new Argument('-q', { action: 'store_true' }),
+      ],
+    })
+    const parsed = parseCommand(
+      spec,
+      ['--prop=x=1', 'y=2', '--json', '--prop', 'x=3', '--', 'z=4'],
+      '/',
+    )
+    expect(parsed.flags).toEqual({ '--prop': ['x=1', 'y=2', 'x=3'], '--json': true })
+    expect(parsed.texts()).toEqual(['z=4'])
+    expect(parseCommand(spec, ['--prop', '--json', '-q'], '/').flags).toEqual({
+      '--prop': ['--json'],
+      '-q': true,
+    })
+    expect(parseCommand(spec, ['--prop', '--'], '/').needsValueOptions).toEqual(['--prop'])
+  })
+
+  it('lists Cobra JSON fields only at the end of the line', () => {
+    const spec = new CommandSpec({
+      usageStyle: UsageStyle.COBRA,
+      arguments: [new Argument('--json', { nargs: '?' }), new Argument('--body')],
+    })
+    expect(parseCommand(spec, ['--json'], '/').flags).toEqual({ '--json': true })
+    expect(parseCommand(spec, ['--json='], '/').flags).toEqual({ '--json': '' })
+    expect(parseCommand(spec, ['--json', '--help'], '/').flags).toEqual({ '--json': '--help' })
+    expect(parseCommand(spec, ['--body'], '/').needsValueOptions).toEqual(['--body'])
   })
 
   it('reports missing values for declared flags', () => {

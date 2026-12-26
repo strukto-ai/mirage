@@ -13,13 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { CommandFnResult, Context } from '../../../config.ts'
-import type { PathRecord } from '../../../../io/types.ts'
+import { OpReport, type PathRecord } from '../../../../io/types.ts'
 import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/index.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { boundedMap } from '../../../../concurrency/limiter.ts'
+import { runLanding } from '../../../../context/session_context.ts'
 import { PathSpec } from '../../../../types.ts'
-import { isMissingPath } from '../../../../errors/fs.ts'
+import { isEexist, isEnoent, isMissingPath } from '../../../../errors/fs.ts'
 import { type HfAccountClient, type HfHubClient, hubFor } from '../../../../core/hf_hub/client.ts'
 import {
   blobPath,
@@ -35,20 +36,36 @@ import { HfHubError, hubBytes, resolveUrl } from '../../../../core/hf_hub/transp
 import { Absence, classifyAbsence, headCommit, revisionUrl } from '../../../../core/hf_hub/repo.ts'
 import { ABSENT_STATUSES, MAX_DOWNLOAD_WORKERS } from '../../../../core/hf_hub/constants.ts'
 import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
+import { boundSystemClock, SystemClock } from '../../../../utils/clock.ts'
+import { getLogger } from '../../../../utils/log.ts'
 import { fetchRepoTree } from '../../../../core/hf_hub/tree.ts'
 import { filterRepoPaths, repoFiles } from './selection.ts'
 import type { TreeEntry } from '../../../../core/hf_hub/tree_entry.ts'
-import { repoTypeOf, requireOperands, textOut } from './client.ts'
+import {
+  jsonRow,
+  outputFormat,
+  repoTypeOf,
+  requireOperands,
+  resultText,
+  textOut,
+} from './client.ts'
 import { ensureDir } from '../../operand.ts'
+
+const logger = getLogger('mirage.commands.cli.builtin.hf.download')
 
 // huggingface_hub 1.16.4's answer to a download pool under one worker.
 const MAX_WORKERS_REFUSAL = 'Invalid value. max_workers must be greater than 0'
+const REF_LOCK_RETRIES = 6
+
+function singleFile(names: readonly string[]): boolean {
+  return names.length === 1 && !names[0]?.endsWith('/')
+}
 
 /**
  * Which repo paths a download line asks for.
  *
- * Named files win outright: upstream downloads exactly those and does not then
- * filter them, so --include only ever narrows a whole-repo download.
+ * Explicit filenames override both filters. The caller has already
+ * rejected a folder operand combined with a filter.
  */
 export function selected(
   tree: Map<string, TreeEntry>,
@@ -57,11 +74,70 @@ export function selected(
   exclude: readonly string[],
 ): string[] {
   const files = repoFiles(tree)
-  if (names.length > 0) {
-    const wanted = new Set(names)
-    return files.filter((path) => wanted.has(path))
-  }
+  if (singleFile(names)) return files.filter((path) => path === names[0])
+  if (names.length > 0) return filterRepoPaths(files, names)
   return filterRepoPaths(files, include, exclude)
+}
+
+function sizeText(size: number): string {
+  let scale = 1
+  for (const unit of ['', 'K', 'M', 'G', 'T', 'P', 'E']) {
+    if (size < scale * 1000) {
+      const value = size / scale
+      const tenths = Math.floor(value * 10)
+      // Python rounds exact halfway values to the even digit.
+      const rounded = (value * 4) % 2 === 1 && tenths % 2 === 0 ? tenths / 10 : value
+      return rounded.toFixed(1) + unit
+    }
+    scale *= 1000
+  }
+  return (size / scale).toFixed(1) + 'Z'
+}
+
+async function dryRun(
+  vfs: Files,
+  hub: HfHubClient,
+  entries: TreeEntry[],
+  cacheDir: PathSpec | undefined,
+  mode: string,
+): Promise<string> {
+  if (mode === 'quiet') return entries.map(({ path }) => path + '\n').join('')
+  const folder = repoFolderName(hub.repoId, hub.repoType)
+  const rows: { file: string; size: string }[] = []
+  let count = 0
+  let total = 0
+  for (const entry of entries) {
+    let size = '-'
+    if (!cacheDir || !(await vfs.exists(blobPath(cacheDir, folder, etagOf(entry))))) {
+      count++
+      total += entry.size ?? 0
+      size = sizeText(entry.size ?? 0)
+    }
+    rows.push({ file: entry.path, size })
+  }
+  if (mode === 'json') return '[' + rows.map(jsonRow).join(', ') + ']\n'
+  const header = `[dry-run] Will download ${String(count)} files (out of ${String(rows.length)}) totalling ${sizeText(total)}.\n`
+  if (!rows.length) return header + 'No results found.\n'
+  if (mode === 'agent') {
+    return header + 'file\tsize\n' + rows.map(({ file, size }) => `${file}\t${size}\n`).join('')
+  }
+  let width = 4
+  let digits = 4
+  for (const { file, size } of rows) {
+    width = Math.max(width, Array.from(file).length)
+    digits = Math.max(digits, size.length)
+  }
+  return (
+    header +
+    `${'FILE'.padEnd(width)} ${'SIZE'.padEnd(digits)}\n` +
+    `${'-'.repeat(width)} ${'-'.repeat(digits)}\n` +
+    rows
+      .map(
+        ({ file, size }) =>
+          `${file}${' '.repeat(width - Array.from(file).length)} ${size.padEnd(digits)}\n`,
+      )
+      .join('')
+  )
 }
 
 /** Fetch one file and store it under the workspace directory. */
@@ -100,13 +176,7 @@ async function cacheFile(
   const etag = etagOf(entry)
   const blob = blobPath(cacheDir, folder, etag)
   if (force || !(await vfs.exists(blob))) {
-    const url = resolveUrl(
-      client.endpoint,
-      client.repoType,
-      client.repoId,
-      client.revision,
-      entry.path,
-    )
+    const url = resolveUrl(client.endpoint, client.repoType, client.repoId, sha, entry.path)
     const data = await hubBytes(client.account, url)
     await ensureDir(vfs, blob.parent)
     await vfs.write(blob, data)
@@ -124,29 +194,88 @@ async function cacheFile(
   return link
 }
 
+/** Only releasing an owned lock can start after a line stops. */
+async function lockOp(
+  vfs: Files,
+  op: 'mkdir' | 'rmdir',
+  lock: PathSpec,
+  report?: OpReport,
+): Promise<void> {
+  if (op === 'mkdir') await vfs.dispatch('mkdir', lock, [], {}, report)
+  else await runLanding(() => vfs.rmdir(lock))
+}
+
+/** A non-recursive mkdir also excludes other processes sharing a disk. */
+async function acquireRefLock(vfs: Files, lock: PathSpec, report: OpReport): Promise<boolean> {
+  for (let attempt = 0; attempt <= REF_LOCK_RETRIES; attempt++) {
+    try {
+      await lockOp(vfs, 'mkdir', lock, report)
+      return true
+    } catch (err) {
+      if (report.completed || !isEexist(err)) throw err
+      if (attempt === REF_LOCK_RETRIES) break
+      await (boundSystemClock() ?? new SystemClock()).sleep(0.025 * 2 ** attempt)
+    }
+  }
+  logger.debug?.('hf download: cache ref is busy, skipping update')
+  return false
+}
+
+/** Serialize the final Hub check and write on the cache mount. */
+async function publishRef(
+  vfs: Files,
+  client: HfHubClient,
+  sha: string,
+  cacheDir: PathSpec,
+  folder: string,
+): Promise<void> {
+  const ref = refPath(cacheDir, folder, client.revision)
+  const lock = refPath(cacheDir, folder, `${client.revision}.lock`)
+  await ensureDir(vfs, ref.parent)
+  const report = new OpReport()
+  let acquired = false
+  try {
+    acquired = await acquireRefLock(vfs, lock, report)
+    if (!acquired) return
+    let current: string
+    try {
+      current = await headCommit(client)
+    } catch (err) {
+      if (
+        !(err instanceof HfHubError) ||
+        err.status !== 404 ||
+        err.errorCode !== 'RevisionNotFound'
+      ) {
+        throw err
+      }
+      logger.debug?.('hf download: revision disappeared before cache ref update')
+      return
+    }
+    if (current === sha) await vfs.write(ref, new TextEncoder().encode(sha))
+  } finally {
+    // The dispatcher records success before a post-VFS policy can refuse.
+    if (acquired || report.completed) {
+      await lockOp(vfs, 'rmdir', lock).catch((err: unknown) => {
+        if (!isEnoent(err)) throw err
+        // Markerless stores cannot retain an empty directory.
+        logger.debug?.('hf download: cache lock directory was absent')
+      })
+    }
+  }
+}
+
 /** Populate the cache for one revision, bounded the same way. */
 async function fetchIntoCache(
   vfs: Files,
   client: HfHubClient,
+  sha: string,
   tree: Map<string, TreeEntry>,
   paths: readonly string[],
   cacheDir: PathSpec,
   force: boolean,
   workers: number,
 ): Promise<[string, PathSpec[]]> {
-  const sha = (await headCommit(client)) || client.revision
   const folder = repoFolderName(client.repoId, client.repoType)
-  // Only a SYMBOLIC revision earns a ref. Upstream's
-  // `_cache_commit_hash_for_specific_revision` is explicit that it "does
-  // nothing if `revision` is already a proper `commit_hash`", so a sha-pinned
-  // download writes no ref at all; writing one produced a self-referential
-  // `refs/<sha>` holding its own name, which the real binary never leaves
-  // behind.
-  if (client.revision !== sha) {
-    const ref = refPath(cacheDir, folder, client.revision)
-    await ensureDir(vfs, ref.parent)
-    await vfs.write(ref, new TextEncoder().encode(sha))
-  }
   const written = await boundedMap(
     paths,
     async (path) => {
@@ -156,6 +285,9 @@ async function fetchIntoCache(
     },
     workers,
   )
+  if (written.length > 0 && client.revision !== sha) {
+    await publishRef(vfs, client, sha, cacheDir, folder)
+  }
   return [snapshotDir(cacheDir, folder, sha).virtual, written]
 }
 
@@ -205,32 +337,8 @@ async function fetchAll(
   return boundedMap(paths, (path) => writeFile(vfs, client, path, localDir), workers)
 }
 
-/**
- * The repo's listing, or an empty one when the Hub refused to show it.
- *
- * A refused walk names the same three absences an empty one does, and
- * `refuseAbsent` asks the Hub which it was, in upstream's own words. Anything
- * else is a real failure and propagates.
- */
-async function listedOrEmpty(client: HfHubClient): Promise<Map<string, TreeEntry>> {
-  try {
-    return await fetchRepoTree(client)
-  } catch (err) {
-    if (err instanceof HfHubError && ABSENT_STATUSES.has(err.status)) return new Map()
-    throw err
-  }
-}
-
-/**
- * Report why nothing was selected, in the Hub's own terms.
- *
- * `downloadCmd` folds a tree walk the Hub refused (401/403/404) into an empty
- * listing itself, and an empty listing says nothing about why: three different
- * failures (no such repository, no such revision, no such file) would all read
- * as "no files matched". So the Hub is asked which one it was, and the wording
- * follows huggingface_hub's own errors.
- */
-async function refuseAbsent(client: HfHubClient, names: readonly string[]): Promise<never> {
+/** Check the revision and report the Hub's reason for an absence. */
+async function refuseAbsent(client: HfHubClient, names: readonly string[]): Promise<void> {
   const absence = await classifyAbsence(client)
   const url = revisionUrl(client)
   if (absence === Absence.REPO) {
@@ -260,18 +368,13 @@ async function refuseAbsent(client: HfHubClient, names: readonly string[]): Prom
     )
     throw new HfHubError(`Entry Not Found for url: ${missing}.`, 404, 'EntryNotFound')
   }
-  throw new HfHubError(`No files in ${client.repoId} matched the line`, 404)
 }
 
 /**
  * Download files from a repository into the workspace.
  *
- * Upstream defaults to `~/.cache/huggingface`, which a workspace has no
- * equivalent of, so `--local-dir` is required rather than silently resolving
- * to a directory outside the agent's world. Downloading is also the one verb
- * the mount does better -- `cp /m/config.json .` reads the same bytes without
- * a second copy -- so this exists for the repository a workspace has not
- * mounted.
+ * Only a dry run needs no destination. A workspace has no home
+ * directory to supply the default Hugging Face cache.
  */
 export async function downloadCmd(
   client: HfAccountClient,
@@ -281,12 +384,27 @@ export async function downloadCmd(
 ): Promise<CommandFnResult> {
   requireOperands(texts, ['repo_id'])
   const fl = new FlagView(ctx.flags, ctx.spec)
+  const mode = outputFormat(fl)
+  const [repoId, ...names] = texts
+  const include = fl.asList('include')
+  const exclude = fl.asList('exclude')
+  const folder = names.find((name) => name.endsWith('/'))
+  if (folder !== undefined && (include.length > 0 || exclude.length > 0)) {
+    const flag = include.length > 0 ? '--include' : '--exclude'
+    const extra = include.length > 0 ? '' : ' with `--exclude`'
+    throw new UsageError(
+      `Error: Cannot combine subfolder argument ('${folder}') with \`${flag}\`. ` +
+        `Please use \`--include "${folder}*"\`${extra} instead.`,
+      1,
+    )
+  }
+  const dry = fl.asBool('dry_run')
   const localDir = fl.asPath('local_dir')
   const cacheWord = cacheRoot(ctx.env ?? {})
   const cacheDir =
     fl.asPath('cache_dir') ??
     (cacheWord ? PathSpec.fromStrPath(cacheWord, undefined, ctx.cwd) : undefined)
-  if (localDir === undefined && cacheDir === undefined) {
+  if (!dry && localDir === undefined && cacheDir === undefined) {
     throw new UsageError(
       'nothing to download into: pass --local-dir, or --cache-dir (or set ' +
         'HF_HUB_CACHE / HF_HOME), since a workspace has no home directory to ' +
@@ -297,23 +415,40 @@ export async function downloadCmd(
   if (vfs === undefined) {
     throw new UsageError('hf download needs a workspace to write into')
   }
-  const [repoId, ...names] = texts
-  const include = fl.asList('include')
-  const exclude = fl.asList('exclude')
   if (include.length > 0) refuseVariadic(names, '--include', include)
   if (exclude.length > 0) refuseVariadic(names, '--exclude', exclude)
   const hub = hubFor(client, repoId ?? '', repoTypeOf(fl), fl.asStr('revision'))
-  const tree = await listedOrEmpty(hub)
+  let tree: Map<string, TreeEntry>
+  let sha = hub.revision
+  try {
+    // Pin the cache listing and blob reads to the same commit.
+    if (!dry && localDir === undefined) sha = (await headCommit(hub)) || hub.revision
+    tree = await fetchRepoTree(hub, sha)
+  } catch (err) {
+    if (err instanceof HfHubError && ABSENT_STATUSES.has(err.status)) await refuseAbsent(hub, [])
+    throw err
+  }
   const paths = selected(tree, names, include, exclude)
-  if (paths.length === 0) await refuseAbsent(hub, names)
+  const single = singleFile(names)
+  if (paths.length === 0 && (single || tree.size === 0))
+    await refuseAbsent(hub, single ? names : [])
   let workers = fl.asInt('max_workers', MAX_DOWNLOAD_WORKERS)
   if (workers < 1) {
     // Upstream fetches one named file without a pool and hands any other
     // download to a thread pool, which refuses a size under 1.
-    if (names.length !== 1 || (names[0] ?? '').endsWith('/')) {
+    if (!single) {
       throw new UsageError(MAX_WORKERS_REFUSAL, 1)
     }
     workers = 1
+  }
+  const force = fl.asBool('force_download')
+  if (dry) {
+    const entries = paths.map((path) => {
+      const entry = tree.get(path)
+      if (entry === undefined) throw new Error(`missing tree entry: ${path}`)
+      return entry
+    })
+    return textOut(await dryRun(vfs, hub, entries, localDir || force ? undefined : cacheDir, mode))
   }
   let base: string
   let written: PathSpec[]
@@ -327,18 +462,21 @@ export async function downloadCmd(
     ;[base, written] = await fetchIntoCache(
       vfs,
       hub,
+      sha,
       tree,
       paths,
       cacheDir ?? PathSpec.fromStrPath('/'),
-      fl.asBool('force_download'),
+      force,
       workers,
     )
   }
-  // What the line wrote is handed back as records with their paths, and the
-  // listing is rendered from them.
-  const records = written.map((path): PathRecord => ({ path, run: 0 }))
-  const body = records.map((r) => `${r.path.virtual}\n`).join('')
-  const [out, io] = textOut(fl.asBool('quiet') ? `${base}\n` : `${body}${base}\n`)
-  io.records = records
+  let path = single ? (written[0]?.virtual ?? base) : base
+  const root = localDir ?? cacheDir
+  if (root && (single || !localDir) && !root.rawPath.startsWith('/')) {
+    const suffix = path.slice(root.virtual.length).replace(/^\/+/, '')
+    path = [...root.rawPath.split('/'), suffix].filter((part) => part && part !== '.').join('/')
+  }
+  const [out, io] = textOut(resultText(mode, 'Downloaded', { path }))
+  io.records = written.map((path): PathRecord => ({ path, run: 0 }))
   return [out, io]
 }

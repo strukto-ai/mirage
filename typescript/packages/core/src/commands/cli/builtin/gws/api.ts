@@ -36,7 +36,7 @@ import type { FlagFact } from '../../../../policy/types.ts'
 import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { Argument } from '../../../spec/types.ts'
-import { render, validationError } from './format.ts'
+import { outputFormat, render, validationError } from './format.ts'
 import { download, outputPath } from './download.ts'
 import type { GwsMethod } from './methods.ts'
 import { GWS_METHODS, SERVICE_BASES, gwsMethodDescription } from './methods.ts'
@@ -73,19 +73,23 @@ function takesBody(method: GwsMethod): boolean {
   return !['GET', 'DELETE'].includes(method.http) && !['trash', 'untrash'].includes(method.method)
 }
 
-function parseJsonFlag(value: unknown, flag: string): Record<string, unknown> {
-  if (value === undefined || value === null) return {}
-  if (typeof value !== 'string') throw new UsageError(`${flag} must be a JSON string`)
+export function jsonFlagError(value: string): string {
   const stream = openStreamSync('json_validate', {})
   try {
     stream.feed(ENC.encode(value))
-    const message = DEC.decode(stream.finish())
-    if (message) {
-      const label = flag === '--params' ? '--params JSON' : '--json body'
-      throw new UsageError(`Invalid ${label}: ${message}`)
-    }
+    return DEC.decode(stream.finish())
   } finally {
     stream.close()
+  }
+}
+
+function parseJsonFlag(value: unknown, flag: string): Record<string, unknown> {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'string') throw new UsageError(`${flag} must be a JSON string`)
+  const message = jsonFlagError(value)
+  if (message) {
+    const label = flag === '--params' ? '--params JSON' : '--json body'
+    throw new UsageError(`Invalid ${label}: ${message}`)
   }
   const parsed: unknown = JSON.parse(value)
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -257,24 +261,31 @@ export async function runGwsMethod(
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
+  const fl = new FlagView(ctx.flags, ctx.spec)
+  const [fmt, diagnostics] = outputFormat(fl.asStr('format', 'json'))
+  let result: CommandFnResult
   try {
-    return await executeMethod(method, client, ctx)
+    result = await executeMethod(method, client, ctx, fl, fmt)
   } catch (err) {
     if (!(err instanceof GoogleApiError)) throw err
     const error = { code: err.status, message: err.message, reason: err.reason }
-    return [
+    result = [
       render({ error }),
       new IOResult({ exitCode: 1, stderr: encodeText(`error[api]: ${err.message}\n`) }),
     ]
   }
+  if (diagnostics.stderr !== null && result !== null)
+    return [result[0], await diagnostics.merge(result[1])]
+  return result
 }
 
 async function executeMethod(
   method: GwsMethod,
   client: GoogleApiClient,
   ctx: Context,
+  fl: FlagView,
+  fmt: string,
 ): Promise<CommandFnResult> {
-  const fl = new FlagView(ctx.flags, ctx.spec)
   const jsonArg = takesBody(method) ? fl.asStr('json') : undefined
   let params: Record<string, unknown>
   let body: Record<string, unknown>
@@ -292,7 +303,6 @@ async function executeMethod(
   ;[body, params] = scopeRequest(method, client.tokenManager.config, body, params)
   const tm = client.tokenManager
   const transfer = method.rawBytes === true || (method.http === 'GET' && params.alt === 'media')
-  const fmt = fl.asStr('format', 'json')
   let path: string
   let output: ReturnType<typeof outputPath>
   let query: Record<string, unknown>

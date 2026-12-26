@@ -16,9 +16,12 @@ import { FileType, MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import type { FlagValue } from '@struktoai/mirage-core/commands/spec/types'
 import { describe, expect, it, vi } from 'vitest'
 import { Files } from '@struktoai/mirage-core/workspace/files'
+import { guardDispatch } from '@struktoai/mirage-core/workspace/abort'
+import { PolicyDenied } from '@struktoai/mirage-core/policy/errors'
 import { materialize } from '@struktoai/mirage-core/io/types'
+import { ManualClock, runWithSystemClock } from '@struktoai/mirage-core/utils/clock'
 import { HfAccountClient } from '@struktoai/mirage-core/core/hf_hub/client'
-import type * as ClientModule from '@struktoai/mirage-core/core/hf_hub/transport'
+import * as ClientModule from '@struktoai/mirage-core/core/hf_hub/transport'
 import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
 import type * as TreeModule from '@struktoai/mirage-core/core/hf_hub/tree'
 import type * as RepoModule from '@struktoai/mirage-core/core/hf_hub/repo'
@@ -88,7 +91,9 @@ describe('downloadCmd', () => {
     )) ?? [null, null]
     expect([...written.keys()]).toEqual(['/work/out/a.txt'])
     expect(io?.records?.map((r) => r.path.virtual)).toEqual(['/work/out/a.txt'])
-    expect(new TextDecoder().decode(await materialize(out))).toBe('/work/out/a.txt\n/work/out\n')
+    expect(new TextDecoder().decode(await materialize(out))).toBe(
+      '✓ Downloaded\n  path: /work/out/a.txt\n',
+    )
   })
 })
 
@@ -120,8 +125,12 @@ describe('a download to the cache', () => {
     }
     try {
       const snapshot = `/work/cache/models--acme--widget/snapshots/${sha}`
-      expect(await run({})).toBe(`${snapshot}/a.txt\n${snapshot}\n`)
-      expect(await run({})).toBe(`${snapshot}/a.txt\n${snapshot}\n`)
+      expect(await run({})).toBe(`✓ Downloaded\n  path: ${snapshot}/a.txt\n`)
+      expect(await run({})).toBe(`✓ Downloaded\n  path: ${snapshot}/a.txt\n`)
+      expect(await run({ dry_run: true, json: true })).toBe('[{"file": "a.txt", "size": "-"}]\n')
+      expect(await run({ dry_run: true, force_download: true, json: true })).toBe(
+        '[{"file": "a.txt", "size": "7.0"}]\n',
+      )
       await run({ force_download: true })
       // The second line found the blob and the link and fetched nothing; the
       // forced one fetched again.
@@ -147,6 +156,9 @@ describe('what a download refuses and prints', () => {
     new Map([
       ['a.txt', parseEntry({ type: 'file', oid: 'oid-a', size: 1, path: 'a.txt' })],
       ['b.txt', parseEntry({ type: 'file', oid: 'oid-b', size: 1, path: 'b.txt' })],
+      ['sub/b.json', parseEntry({ type: 'file', oid: 'oid-c', size: 1250, path: 'sub/b.json' })],
+      ['café.txt', parseEntry({ path: 'café.txt' })],
+      ['other.txt', parseEntry({ type: 'file', oid: 'oid-d', size: 1750, path: 'other.txt' })],
     ])
 
   async function download(
@@ -180,6 +192,272 @@ describe('what a download refuses and prints', () => {
 
   const OUT = { local_dir: PathSpec.fromStrPath('/work/out') }
 
+  function cacheDownload(ws: { vfs: Files }, names: string[], revision = 'main') {
+    const argv = ['acme/widget', ...names]
+    return downloadCmd(
+      new HfAccountClient({ token: 'hf_test', endpoint: 'https://huggingface.co' }),
+      [],
+      argv,
+      {
+        argv,
+        flags: {
+          cache_dir: PathSpec.fromStrPath('/work/cache'),
+          max_workers: 1,
+          quiet: true,
+          revision,
+        },
+        stdin: null,
+        cwd: PathSpec.fromStrPath('/'),
+        env: {},
+        vfs: ws.vfs,
+      },
+    )
+  }
+
+  it('keeps the new ref when an older download finishes last', async () => {
+    const newer = 'e'.repeat(40)
+    headCommitMock.mockResolvedValue(sha)
+    fetchTreeMock
+      .mockReset()
+      .mockResolvedValueOnce(tree())
+      .mockResolvedValueOnce(
+        new Map([['a.txt', parseEntry({ type: 'file', path: 'a.txt', oid: 'changed' })]]),
+      )
+    const ws = new Workspace({ '/work': new RAMVFS() }, { mode: MountMode.WRITE })
+    hubBytesMock.mockReset().mockImplementation(async (_account, url: string) => {
+      if (url.endsWith(`/resolve/${sha}/a.txt`)) {
+        headCommitMock.mockResolvedValue(newer)
+        await cacheDownload(ws, ['a.txt'])
+        return new TextEncoder().encode('old')
+      }
+      expect(url.endsWith(`/resolve/${newer}/a.txt`)).toBe(true)
+      return new TextEncoder().encode('new')
+    })
+    try {
+      await cacheDownload(ws, ['a.txt'])
+      expect(fetchTreeMock).toHaveBeenNthCalledWith(1, expect.anything(), sha)
+      expect(fetchTreeMock).toHaveBeenNthCalledWith(2, expect.anything(), newer)
+      const layout = await ws.shell(
+        'cd /work/cache/models--acme--widget && ' +
+          `cat refs/main snapshots/${sha}/a.txt snapshots/${newer}/a.txt`,
+      )
+      expect(layout.stdoutText).toBe(`${newer}oldnew`)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each([true, false])('waits for the other ref writer (released: %s)', async (release) => {
+    fetchTreeMock.mockResolvedValue(tree())
+    hubBytesMock.mockReset().mockResolvedValue(new TextEncoder().encode('content'))
+    const ws = new Workspace({ '/work': new RAMVFS() }, { mode: MountMode.WRITE })
+    const ref = '/work/cache/models--acme--widget/refs/main'
+    const lock = PathSpec.fromStrPath(`${ref}.lock`)
+    const clock = new ManualClock()
+    vi.spyOn(clock, 'sleep').mockImplementation(async (seconds) => {
+      clock.advance(seconds)
+      expect(headCommitMock).toHaveBeenCalledTimes(1)
+      if (release) await ws.vfs.rmdir(lock)
+    })
+    headCommitMock
+      .mockReset()
+      .mockResolvedValueOnce(sha)
+      .mockImplementationOnce(async () => {
+        expect(clock.monotonic()).toBeGreaterThan(0)
+        expect(await ws.vfs.isDir(lock)).toBe(true)
+        return sha
+      })
+    try {
+      await ws.shell(`mkdir -p ${lock.virtual} && printf old > ${ref}`)
+      const write = ws.vfs.write.bind(ws.vfs)
+      vi.spyOn(ws.vfs, 'write').mockImplementation(async (path, data) => {
+        if (PathSpec.fromStrPath(path).virtual === ref) expect(await ws.vfs.isDir(lock)).toBe(true)
+        await write(path, data)
+      })
+      await runWithSystemClock(clock, () => cacheDownload(ws, ['a.txt']))
+      expect(clock.monotonic()).toBeGreaterThan(0)
+      expect(headCommitMock).toHaveBeenCalledTimes(release ? 2 : 1)
+      expect(await ws.vfs.isDir(lock)).toBe(!release)
+      expect((await ws.shell(`cat ${ref}`)).stdoutText).toBe(release ? sha : 'old')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('releases the created ref lock when postVfs denies mkdir', async () => {
+    fetchTreeMock.mockResolvedValue(tree())
+    hubBytesMock.mockReset().mockResolvedValue(new TextEncoder().encode('content'))
+    headCommitMock.mockReset().mockResolvedValue(sha)
+    const ws = new Workspace({ '/work': new RAMVFS() }, { mode: MountMode.WRITE })
+    const ref = '/work/cache/models--acme--widget/refs/main'
+    const lock = PathSpec.fromStrPath(`${ref}.lock`)
+    const writes: string[] = []
+    ws.policies.add({
+      postVfs(ctx) {
+        if (ctx.write && ctx.path.virtual === lock.virtual) {
+          writes.push(ctx.call.name)
+          if (ctx.call.name === 'mkdir') return { kind: 'deny', reason: 'lock creation refused' }
+        }
+        return null
+      },
+    })
+    try {
+      await expect(cacheDownload(ws, ['a.txt'])).rejects.toThrow(PolicyDenied)
+      expect(writes).toEqual(['mkdir', 'rmdir'])
+      expect(headCommitMock).toHaveBeenCalledTimes(1)
+      expect(await ws.vfs.exists(lock)).toBe(false)
+      expect(await ws.vfs.exists(PathSpec.fromStrPath(ref))).toBe(false)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('releases the lock after an abort during the final check', async () => {
+    const stopped = new AbortController()
+    fetchTreeMock.mockResolvedValue(tree())
+    hubBytesMock.mockReset().mockResolvedValue(new TextEncoder().encode('content'))
+    headCommitMock
+      .mockReset()
+      .mockResolvedValueOnce(sha)
+      .mockImplementationOnce(() => {
+        stopped.abort()
+        throw stopped.signal.reason
+      })
+    const ws = new Workspace({ '/work': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const vfs = ws.vfs.over(guardDispatch(ws.vfs.dispatch, stopped.signal))
+      await expect(cacheDownload({ vfs }, ['a.txt'])).rejects.toMatchObject({ name: 'AbortError' })
+      expect(stopped.signal.aborted).toBe(true)
+      const refs = PathSpec.fromStrPath('/work/cache/models--acme--widget/refs')
+      expect(await ws.vfs.readdir(refs)).toEqual([])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  const gone = new ClientModule.HfHubError('gone', 404, 'RevisionNotFound')
+  it.each([
+    { revision: sha, heads: [sha], previous: false },
+    { revision: 'main', heads: [''], previous: false },
+    { revision: 'v1', heads: [sha, ''], previous: false },
+    { revision: 'v1', heads: [sha, gone], previous: false },
+    { revision: 'v1', heads: [sha, gone], previous: true },
+  ] as const)(
+    'keeps the cached file and leaves $revision unchanged with $heads (existing: $previous)',
+    async ({ revision, heads, previous }) => {
+      fetchTreeMock.mockResolvedValue(tree())
+      hubBytesMock.mockReset().mockResolvedValue(new TextEncoder().encode('content'))
+      headCommitMock.mockReset()
+      for (const head of heads) {
+        if (head instanceof Error) headCommitMock.mockRejectedValueOnce(head)
+        else headCommitMock.mockResolvedValueOnce(head)
+      }
+      const ws = new Workspace({ '/work': new RAMVFS() }, { mode: MountMode.WRITE })
+      const root = '/work/cache/models--acme--widget'
+      const ref = `${root}/refs/${revision}`
+      try {
+        if (previous) await ws.shell(`mkdir -p ${root}/refs && printf old > ${ref}`)
+        const [out, io] = (await cacheDownload(ws, ['a.txt'], revision)) ?? [null, null]
+        const snapshot = heads[0] === '' ? revision : heads[0]
+        const path = `${root}/snapshots/${snapshot}/a.txt`
+        expect(new TextDecoder().decode(await materialize(out))).toBe(`${path}\n`)
+        expect(io?.records?.map((r) => r.path.virtual)).toEqual([path])
+        expect(headCommitMock).toHaveBeenCalledTimes(heads.length)
+        expect(fetchTreeMock).toHaveBeenLastCalledWith(expect.anything(), snapshot)
+        expect(hubBytesMock).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.stringContaining(`/resolve/${snapshot}/a.txt`),
+        )
+        expect(await ws.vfs.exists(PathSpec.fromStrPath(`${ref}.lock`))).toBe(false)
+        if (previous) expect((await ws.shell(`cat ${ref}`)).stdoutText).toBe('old')
+        else expect(await ws.vfs.exists(PathSpec.fromStrPath(ref))).toBe(false)
+        expect((await ws.shell(`cat ${path}`)).stdoutText).toBe('content')
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
+  it.each([
+    new ClientModule.HfHubError('denied', 403, 'RevisionNotFound'),
+    new ClientModule.HfHubError('missing', 404),
+    new ClientModule.HfHubError('unavailable', 503),
+    new Error('timeout'),
+  ])('propagates other errors during the ref recheck (%s)', async (error) => {
+    fetchTreeMock.mockResolvedValue(tree())
+    hubBytesMock.mockReset().mockResolvedValue(new TextEncoder().encode('content'))
+    headCommitMock.mockReset().mockResolvedValueOnce(sha).mockRejectedValueOnce(error)
+    const ws = new Workspace({ '/work': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await expect(cacheDownload(ws, ['a.txt'])).rejects.toBe(error)
+      const ref = '/work/cache/models--acme--widget/refs/main'
+      expect(await ws.vfs.exists(PathSpec.fromStrPath(ref))).toBe(false)
+      expect(await ws.vfs.exists(PathSpec.fromStrPath(`${ref}.lock`))).toBe(false)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('keeps the previous ref for empty and failed snapshots', async () => {
+    fetchTreeMock.mockResolvedValue(tree())
+    headCommitMock.mockResolvedValue(sha)
+    hubBytesMock.mockReset()
+    hubBytesMock.mockResolvedValueOnce(new TextEncoder().encode('first'))
+    hubBytesMock.mockRejectedValueOnce(new Error('second failed'))
+    const ws = new Workspace({ '/work': new RAMVFS() }, { mode: MountMode.WRITE })
+    const root = '/work/cache/models--acme--widget'
+    try {
+      await ws.shell(`mkdir -p ${root}/refs && printf old > ${root}/refs/main`)
+      const [out] = (await cacheDownload(ws, ['missing1', 'missing2'])) ?? [null, null]
+      expect(new TextDecoder().decode(await materialize(out))).toBe(`${root}/snapshots/${sha}\n`)
+      expect(hubBytesMock).not.toHaveBeenCalled()
+      expect((await ws.shell(`cat ${root}/refs/main`)).stdoutText).toBe('old')
+      await expect(cacheDownload(ws, [])).rejects.toThrow('second failed')
+      expect(hubBytesMock).toHaveBeenCalledTimes(2)
+      expect((await ws.shell(`cat ${root}/refs/main`)).stdoutText).toBe('old')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('succeeds even if a snapshot filter selects nothing', async () => {
+    expect(await download(['acme/widget'], { ...OUT, include: ['zzz*'] })).toBe(
+      '✓ Downloaded\n  path: /work/out\n',
+    )
+    expect(hubBytesMock).not.toHaveBeenCalled()
+  })
+
+  it('previews a folder without transferring files', async () => {
+    const names = ['acme/widget', 'sub/']
+    expect(await download(names, { dry_run: true, json: true })).toBe(
+      '[{"file": "sub/b.json", "size": "1.2K"}]\n',
+    )
+    expect(await download(names, { dry_run: true, quiet: true })).toBe('sub/b.json\n')
+    expect(await download(names, { dry_run: true, format: 'agent' })).toBe(
+      '[dry-run] Will download 1 files (out of 1) totalling 1.2K.\nfile\tsize\nsub/b.json\t1.2K\n',
+    )
+    expect(await download(names, { dry_run: true })).toBe(
+      '[dry-run] Will download 1 files (out of 1) totalling 1.2K.\nFILE       SIZE\n---------- ----\nsub/b.json 1.2K\n',
+    )
+    expect(hubBytesMock).not.toHaveBeenCalled()
+  })
+
+  it('previews empty and unknown size selections', async () => {
+    expect(await download(['acme/widget'], { dry_run: true, include: ['zzz*'] })).toBe(
+      '[dry-run] Will download 0 files (out of 0) totalling 0.0.\nNo results found.\n',
+    )
+    expect(
+      await download(['acme/widget', 'café.txt', 'other.txt'], { dry_run: true, json: true }),
+    ).toBe('[{"file": "caf\\u00e9.txt", "size": "0.0"}, {"file": "other.txt", "size": "1.8K"}]\n')
+    expect(hubBytesMock).not.toHaveBeenCalled()
+  })
+
+  it('prints the file or snapshot path for a relative destination', async () => {
+    const flags = { local_dir: PathSpec.fromStrPath('./out', undefined, '/work'), quiet: true }
+    expect(await download(['acme/widget', 'sub/b.json'], flags)).toBe('out/sub/b.json\n')
+    expect(await download(['acme/widget', 'sub/'], flags)).toBe('/work/out\n')
+  })
+
   it('needs somewhere to download into, having no home to default a cache under', async () => {
     await expect(download(['acme/widget'], {})).rejects.toThrow('--local-dir')
   })
@@ -188,8 +466,10 @@ describe('what a download refuses and prints', () => {
     await expect(download(['acme/widget'], OUT, { files: false })).rejects.toThrow('workspace')
   })
 
-  it('prints only the directory under --quiet', async () => {
-    expect(await download(['acme/widget', 'a.txt'], { ...OUT, quiet: true })).toBe('/work/out\n')
+  it('prints the single file path under --quiet', async () => {
+    expect(await download(['acme/widget', 'a.txt'], { ...OUT, quiet: true })).toBe(
+      '/work/out/a.txt\n',
+    )
   })
 
   it('refuses the upstream variadic line', async () => {
@@ -198,15 +478,25 @@ describe('what a download refuses and prints', () => {
     ).rejects.toThrow('--include')
   })
 
-  it('fetches a named file whatever --exclude says', async () => {
+  it.each(['include', 'exclude'])('refuses a folder with --%s before listing', async (flag) => {
+    fetchTreeMock.mockClear()
+    const result = download(['acme/widget', 'a.txt', 'sub/'], { [flag]: ['*.json'], dry_run: true })
+    await expect(result).rejects.toThrow('with `--' + flag + '`')
+    await expect(result).rejects.toMatchObject({ exitCode: 1 })
+    expect(fetchTreeMock).not.toHaveBeenCalled()
+  })
+
+  it('fetches named files whatever --exclude says', async () => {
     expect(await download(['acme/widget', 'a.txt'], { ...OUT, exclude: ['*.txt'] })).toBe(
-      '/work/out/a.txt\n/work/out\n',
+      '✓ Downloaded\n  path: /work/out/a.txt\n',
     )
+    await download(['acme/widget', 'a.txt', 'b.txt'], { ...OUT, exclude: ['*.txt'] })
+    expect(hubBytesMock).toHaveBeenCalledTimes(2)
   })
 
   it('fetches one named file without a pool, and refuses a pool under one for more', async () => {
     expect(await download(['acme/widget', 'a.txt'], { ...OUT, max_workers: 0 })).toBe(
-      '/work/out/a.txt\n/work/out\n',
+      '✓ Downloaded\n  path: /work/out/a.txt\n',
     )
     await expect(
       download(['acme/widget', 'a.txt', 'b.txt'], { ...OUT, max_workers: 0 }),
@@ -218,7 +508,7 @@ describe('what a download refuses and prints', () => {
     const snapshot = `/work/hc/models--acme--widget/snapshots/${sha}`
     expect(
       await download(['acme/widget', 'a.txt'], {}, { env: { HF_HUB_CACHE: '/work/hc' } }),
-    ).toBe(`${snapshot}/a.txt\n${snapshot}\n`)
+    ).toBe(`✓ Downloaded\n  path: ${snapshot}/a.txt\n`)
   })
 
   it('names the snapshot by the revision when the Hub names no head commit', async () => {
@@ -226,6 +516,6 @@ describe('what a download refuses and prints', () => {
     const snapshot = '/work/cache/models--acme--widget/snapshots/main'
     expect(
       await download(['acme/widget', 'a.txt'], { cache_dir: PathSpec.fromStrPath('/work/cache') }),
-    ).toBe(`${snapshot}/a.txt\n${snapshot}\n`)
+    ).toBe(`✓ Downloaded\n  path: ${snapshot}/a.txt\n`)
   })
 })

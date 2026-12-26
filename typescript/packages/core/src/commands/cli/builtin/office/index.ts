@@ -18,8 +18,11 @@ import { CLI, CLIHandler, HelpCommandRoot, lazyVerb } from '../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { type CommandOutput, IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
-import { argumentDest } from '../../../spec/compile.ts'
+import { argumentDest, compileSpec } from '../../../spec/compile.ts'
+import { INT_VALUE, flagKwargName } from '../../../spec/constants.ts'
+import type { ParsedCommand } from '../../../../workspace/executor/command/types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 import { findChild } from '../../walk.ts'
 
 // Descriptions and argument help as OfficeCLI 1.0.161 (iOfficeAI,
@@ -36,10 +39,101 @@ export const JSON_FLAG = new Argument('--json', {
   help: 'Output as JSON (AI-friendly)',
 })
 
+function invalidProperty(flags: FlagView): CommandOutput | null {
+  for (const prop of flags.asList('prop')) {
+    const sep = prop.indexOf('=')
+    if (sep >= 0 && prop.slice(0, sep).trim()) continue
+    if (sep < 0 && prop.startsWith('--')) {
+      const message = `Error: Unrecognized option '${prop}'.\n`
+      return [null, new IOResult({ exitCode: 1, stderr: encodeText(message) })]
+    }
+    const problem =
+      `Invalid --prop '${prop}': ` +
+      (sep < 0 ? 'expected key=value.' : 'key is empty. Use key=value (e.g. --prop name=Title).')
+    if (flags.asBool('json')) {
+      const error =
+        sep < 0
+          ? {
+              error: problem,
+              code: 'invalid_argument',
+              suggestion: `Write --prop ${prop}=<value>, or quote a value that contains spaces (--prop text="a b").`,
+            }
+          : { error: problem, code: 'invalid_value' }
+      return [
+        encodeText(JSON.stringify({ success: false, error }, null, 2) + '\n'),
+        new IOResult({ exitCode: 1 }),
+      ]
+    }
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(`Error: ${problem}\n`) })]
+  }
+  return null
+}
+
 class OfficeCommandRoot extends HelpCommandRoot {
+  override formatHelp(name: string, spec: CommandSpec): string {
+    return commandHelp(name, spec)
+  }
+
+  override argumentError(
+    name: string,
+    spec: CommandSpec,
+    parsed: ParsedCommand,
+  ): CommandOutput | null {
+    let error = this.optionError(spec, parsed)
+    let prefix = ''
+    if (error === null && parsed.optionErrorKinds.length === 0) {
+      const count = parsed.paths.length + parsed.texts.length - compileSpec(spec).positional.length
+      if (count > 0 && spec.name !== 'set' && spec.name !== 'add') {
+        prefix = '\n'
+        const words = parsed.texts.length ? parsed.texts : parsed.paths.map((path) => path.rawPath)
+        error = words
+          .slice(-count)
+          .map((word) => `Unrecognized command or argument '${word}'.`)
+          .join('\n')
+      }
+    }
+    if (error === null) {
+      if (
+        ['set', 'add', 'move'].includes(spec.name) &&
+        !parsed.optionErrorKinds.length &&
+        !parsed.missingRequiredOperands.length
+      )
+        return invalidProperty(new FlagView(parsed.flagKwargs, spec))
+      return null
+    }
+    return [
+      encodeText(prefix + commandHelp(name, spec)),
+      new IOResult({ exitCode: 1, stderr: encodeText(`${error}\n\n`) }),
+    ]
+  }
+
+  private optionError(spec: CommandSpec, parsed: ParsedCommand): string | null {
+    const first = parsed.optionErrorKinds[0]
+    if (first === 'needs_value')
+      return `Required argument missing for option: '${parsed.needsValueOptions[0] ?? ''}'.`
+    if (first !== undefined && first !== 'int') return null
+    const flags = new FlagView(parsed.flagKwargs, spec)
+    for (const opt of compileSpec(spec).options) {
+      if (opt.action !== 'store') continue
+      const dest = argumentDest(opt)
+      const key = flagKwargName(dest)
+      const count = flags.places(key).length
+      if (count > 1)
+        return `Option '${dest}' expects a single argument but ${String(count)} were provided.`
+      if (opt.type === 'int' && count > 0) {
+        const raw = flags.asStr(key)
+        if (raw === undefined) continue
+        if (!INT_VALUE.test(raw) || Number(raw) < -(2 ** 31) || Number(raw) >= 2 ** 31) {
+          const expected = dest === '--depth' ? 'System.Int32' : 'System.Nullable`1[System.Int32]'
+          return `Cannot parse argument '${raw}' for option '${dest}' as expected type '${expected}'.`
+        }
+      }
+    }
+    return null
+  }
+
   override formatError(name: string, argv: readonly string[], message: string): CommandOutput {
     const child = argv[0] === undefined ? undefined : findChild(this, argv[0])
-    const enc = new TextEncoder()
     let lines: string[]
     let page: string
     if (!child) {
@@ -68,7 +162,7 @@ class OfficeCommandRoot extends HelpCommandRoot {
         const word = option?.replace(/'$/, '') ?? argv.at(-1) ?? ''
         if (['add', 'set'].includes(child.name) || argv.length === 2) {
           const error = `Error: Unrecognized option '${word}'.\n`
-          return [null, new IOResult({ exitCode: 1, stderr: enc.encode(error) })]
+          return [null, new IOResult({ exitCode: 1, stderr: encodeText(error) })]
         }
         lines = [`Unrecognized command or argument '${word}'.`]
         page = '\n' + page
@@ -78,8 +172,8 @@ class OfficeCommandRoot extends HelpCommandRoot {
       }
     }
     return [
-      enc.encode(page),
-      new IOResult({ exitCode: 1, stderr: enc.encode(lines.join('\n') + '\n\n') }),
+      encodeText(page),
+      new IOResult({ exitCode: 1, stderr: encodeText(lines.join('\n') + '\n\n') }),
     ]
   }
 }
@@ -193,7 +287,8 @@ export const OFFICECLI = new CLI({
           FILE,
           new Argument('PATH', { metavar: 'path', help: 'DOM path to the element' }),
           new Argument('--prop', {
-            action: 'append',
+            action: 'extend',
+            nargs: '+',
             metavar: 'prop',
             help: 'Property to set (key=value)',
           }),
@@ -232,7 +327,8 @@ export const OFFICECLI = new CLI({
             help: 'Insert before the element at this path',
           }),
           new Argument('--prop', {
-            action: 'append',
+            action: 'extend',
+            nargs: '+',
             metavar: 'prop',
             help: 'Property to set (key=value, e.g. --prop src=image.png --prop width=6in)',
           }),
@@ -278,7 +374,8 @@ export const OFFICECLI = new CLI({
             help: 'Move before the element at this path',
           }),
           new Argument('--prop', {
-            action: 'append',
+            action: 'extend',
+            nargs: '+',
             metavar: 'prop',
             help: 'Property to set on the move (e.g. --prop trackChange.author=Alice for tracked moves)',
           }),
@@ -431,7 +528,7 @@ async function runHelp(
   const name = ctx.cliName ?? root.name
   if (texts.length === 0 && !(json && jsonl)) {
     const usage = commandHelp(name, root)
-    return [new TextEncoder().encode(usage), new IOResult()]
+    return [encodeText(usage), new IOResult()]
   }
   const commands: Record<string, string> = {}
   for (const word of texts.slice(0, 2)) {

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -26,6 +26,7 @@ from mirage.commands.errors import UsageError
 from mirage.core.hf_hub.commit import Addition
 from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.types import PathSpec
+from mirage.workspace.files import Files
 from tests.commands.cli.builtin.hf.conftest import ANON, leaf_args
 from tests.core.hf_hub.conftest import file_row
 
@@ -59,11 +60,11 @@ async def test_upload_commits_every_walked_file_at_once(
     mock_commit, mock_create, view
 ):
     record, _, _, _ = view
-    await upload_cmd(
+    _, io = await upload_cmd(
         *leaf_args(
             texts=("acme/widget",),
             paths=("/work",),
-            flags={"create_pr": True},
+            flags={"create_pr": True, "commit_message": "Publish docs"},
             vfs=record,
         )
     )
@@ -71,6 +72,8 @@ async def test_upload_commits_every_walked_file_at_once(
     assert sorted(a.path for a in additions) == ["a.txt", "sub/b.txt"]
     assert mock_commit.await_count == 1
     assert mock_commit.await_args.kwargs["create_pr"] is True
+    assert mock_commit.await_args.kwargs["message"] == "Publish docs"
+    assert not io.stderr
 
 
 @pytest.mark.asyncio
@@ -188,6 +191,23 @@ async def test_a_source_that_is_not_there_is_refused_as_upstream_words_it(
             *leaf_args(texts=("acme/model",), paths=paths, vfs=record)
         )
     assert str(caught.value) == message
+
+
+@pytest.mark.asyncio
+@patch("mirage.commands.cli.builtin.hf.upload.create_repo")
+async def test_upload_preserves_a_denied_source_before_creating_the_repo(
+    mock_create,
+):
+    refusal = PermissionError("source denied")
+    files = Files(AsyncMock(side_effect=refusal))
+    with pytest.raises(PermissionError) as caught:
+        await upload_cmd(
+            *leaf_args(
+                texts=("acme/widget",), paths=("/work/a.txt",), vfs=files
+            )
+        )
+    assert caught.value is refusal
+    mock_create.assert_not_awaited()
 
 
 @pytest.mark.asyncio

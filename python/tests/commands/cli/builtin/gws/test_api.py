@@ -20,7 +20,7 @@ import pytest
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.cli.builtin.gws import GWS, google_api_client
 from mirage.commands.cli.builtin.gws.api import fill_path, run_gws_method
-from mirage.commands.cli.builtin.gws.format import render
+from mirage.commands.cli.builtin.gws.format import output_format, render
 from mirage.commands.cli.builtin.gws.methods import GWS_METHODS
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
@@ -381,6 +381,56 @@ async def test_list_formats_match_gws(fmt, expected):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "fmt"), [("YML", "yaml"), ("Csv", "csv")])
+async def test_format_aliases_apply_to_previews(name, fmt):
+    out, io = await run_gws_method(
+        METHODS[("drive", "files", "list")],
+        GOOGLE,
+        [],
+        [],
+        Context(flags={"format": name, "dry_run": True}),
+    )
+    assert not await io.stderr_str()
+    assert await materialize(out) == render(
+        {
+            "dry_run": True,
+            "body": None,
+            "method": "GET",
+            "is_multipart_upload": False,
+            "query_params": [],
+            "url": "https://www.googleapis.com/drive/v3/files",
+        },
+        fmt,
+    )
+
+
+def test_format_warning_preserves_raw_bytes():
+    fmt, io = output_format("\udcff")
+    assert fmt == "json"
+    assert io.stderr == (
+        b"warning: unknown output format '\xff'; falling back to json "
+        b"(valid options: json, table, yaml, csv)\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_format_warning_precedes_validation_error():
+    _, io = await run_gws_method(
+        METHODS[("drive", "files", "list")],
+        GOOGLE,
+        [],
+        [],
+        Context(flags={"format": "BAD", "params": "notjson"}),
+    )
+    assert io.exit_code == 3
+    assert await io.stderr_str() == (
+        "warning: unknown output format 'bad'; falling back to json "
+        "(valid options: json, table, yaml, csv)\n"
+        "error[validation]: Invalid --params JSON: expected ident at line 1 column 2\n"
+    )
+
+
+@pytest.mark.asyncio
 async def test_files_delete_outputs_nothing():
     method = METHODS[("drive", "files", "delete")]
     with patch(
@@ -705,6 +755,14 @@ EXPORT = (
         ("gmail +read --bad", "Usage: office +read [OPTIONS] --id <ID>"),
         ("gmail +read --id m --format bad", "possible values: text, json"),
         (
+            "sheets +append --spreadsheet s --dry-run --values x --values y",
+            "the argument '--values <VALUES>' cannot be used multiple times",
+        ),
+        (
+            "docs +write --document d --text text stray --dry-run",
+            "unexpected argument 'stray' found",
+        ),
+        (
             "drive files list --params '[]'",
             "Invalid --params JSON: expected a map",
         ),
@@ -720,6 +778,36 @@ async def test_validation_reports_the_same_error_on_both_streams(args, detail):
         assert error["code"] == 400
         assert error["reason"] == "validationError"
         assert detail in error["message"]
+        assert (
+            await result.stderr_str()
+            == f"error[validation]: {error['message']}\n"
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args",
+    [
+        """delete --params '{"fileId":"a"}' stray""",
+        """delete --params '{"fileId":"a"}' --params '{"fileId":"b"}'""",
+        """create --json '{}' --json '{}'""",
+    ],
+)
+async def test_invalid_write_arguments_stop_before_dispatch(args):
+    ws = Workspace({})
+    ws.register_cli("gws", GWS, config={"access_token": "fixture"})
+    try:
+        with patch(
+            "mirage.commands.cli.builtin.gws.api.google_request"
+        ) as request:
+            result = await ws.shell(f"gws drive files {args}")
+        request.assert_not_called()
+        assert result.exit_code == 3
+        error = json.loads(await result.stdout_str())["error"]
+        assert error["reason"] == "validationError"
+        assert "Usage: gws files " in error["message"]
         assert (
             await result.stderr_str()
             == f"error[validation]: {error['message']}\n"

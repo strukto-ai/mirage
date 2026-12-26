@@ -197,7 +197,6 @@ async def run_pdfinfo(
         "first": first,
         "last": last,
         "zone": (ctx.env or {}).get("TZ"),
-        "quiet": flags.as_bool("q"),
         **passwords(flags),
     }
     io = IOResult()

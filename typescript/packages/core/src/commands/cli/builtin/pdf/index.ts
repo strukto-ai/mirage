@@ -102,7 +102,6 @@ export const PDFINFO = new CLI({
       new Argument('-l', { metavar: 'int', help: 'Last page whose size to list' }),
       OWNER,
       USER,
-      QUIET,
       new Argument('-v', { action: 'store_true', help: 'Print version' }),
       HELP,
       new Argument('FILE', {

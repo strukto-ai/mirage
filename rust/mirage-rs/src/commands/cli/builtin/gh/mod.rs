@@ -188,9 +188,12 @@ async fn run(config: Config, host: Host) -> i32 {
         Json::Obj(flags) => flags,
         _ => Obj::new(),
     });
+    // A missing --json value asks the leaf for its fields before Cobra
+    // validates positionals. Only workflow run uses --json as a switch.
+    let listing = flags.as_bool("json") && config.leaf != "workflow run";
     let outcome = match check_args(&config.leaf, &config.texts, config.value_flag) {
-        Ok(()) => dispatch(&config.leaf, &account, &flags, &config.texts).await,
-        Err(failure) => Err(failure),
+        Err(failure) if !listing => Err(failure),
+        _ => dispatch(&config.leaf, &account, &flags, &config.texts).await,
     };
     match outcome {
         Ok(out) => {

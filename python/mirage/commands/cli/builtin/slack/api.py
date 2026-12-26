@@ -37,11 +37,11 @@ def parameters(
             "if any flags in the group [json data] are set none of the "
             "others can be; [data json] were all set"
         )
-    if data is not None:
+    if data:
         return dict(parse_qsl(data, keep_blank_values=True)), False
-    if raw is None and len(texts) == 1 and texts[0].startswith(("{", "[")):
+    if not raw and len(texts) == 1 and texts[0].startswith(("{", "[")):
         raw = texts[0]
-    if raw is not None:
+    if raw:
         try:
             return json_object([raw]), True
         except ValueError as exc:

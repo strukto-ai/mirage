@@ -18,6 +18,7 @@ import { Run, serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import type { HubSpotClient } from '../../../../core/hubspot/client.ts'
 import type { Row } from '../../../../core/hubspot/transport.ts'
 import type { IOResult } from '../../../../io/types.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { HUBSPOT } from './index.ts'
 import { tableText } from './render.ts'
@@ -95,6 +96,39 @@ async function run(
 }
 
 const contacts = { type: 'contacts' }
+
+it('refuses invalid arguments before reaching the account', async () => {
+  const [, fake] = await faulted()
+  const ws = new Workspace({})
+  try {
+    ws.registerCli('crm', HUBSPOT, { token: 'pat-integ', baseUrl: fake.url })
+    await fake.recordRequests()
+    for (const line of [
+      'objects create --type contacts --property name=Test stray',
+      'associations create --from contacts:1 --to deals:2 stray',
+      'objects update --type contacts 101 102 --property firstname=Test',
+      'objects list --type contacts stray',
+      'objects create --type notes --type contacts --property firstname=X',
+    ]) {
+      const result = await ws.shell(`crm ${line}`)
+      expect(result.exitCode).toBe(2)
+      expect(result.stdoutText).toBe('')
+      expect(result.stderrText).toContain('Usage: crm ')
+    }
+    expect(await fake.requests()).toEqual([])
+    const result = await ws.shell(
+      'crm objects create --type contacts --property firstname=Pat --property lastname=Jones',
+    )
+    expect(result.exitCode).toBe(0)
+    expect(JSON.parse(result.stdoutText)).toMatchObject({
+      data: { properties: { firstname: 'Pat', lastname: 'Jones' } },
+    })
+    expect(await fake.requests()).not.toEqual([])
+  } finally {
+    await ws.close()
+    await fake.close()
+  }
+})
 
 it('searches, counts and reads records', async () => {
   const asked = { ...contacts, filter: ['lastname~valdez AND phone'], properties: 'phone' }
@@ -197,15 +231,18 @@ it('previews more than a batch as bulk data', async () => {
   expect([plan.mutation_kind, plan.impact]).toMatchObject(['BulkData', { records_affected: 101 }])
 })
 
-it('lets a failure that is not an answer of HubSpot through', async () => {
-  const down = HUBSPOT.client({
-    token: 'pat-integ',
-    baseUrl: 'http://127.0.0.1:59999',
-  }) as HubSpotClient
-  const note = { type: 'notes', property: ['hs_note_body=a'] }
-  await expect(run('objects create', note, [], undefined, down)).rejects.not.toThrow('HubSpot')
-  const link = { from: 'contacts:101', to: 'deals:301' }
-  await expect(run('associations create', link, [], undefined, down)).rejects.not.toThrow('HubSpot')
+it('propagates a dropped connection on the first record or link', async () => {
+  const [on, fake] = await faulted()
+  try {
+    await fake.answerNext('POST', BATCH, null)
+    const note = { type: 'notes', property: ['hs_note_body=a'] }
+    await expect(run('objects create', note, [], undefined, on)).rejects.not.toThrow('HubSpot')
+    await fake.answerNext('PUT', LINK, null)
+    const link = { from: 'contacts:101', to: 'deals:301' }
+    await expect(run('associations create', link, [], undefined, on)).rejects.not.toThrow('HubSpot')
+  } finally {
+    await fake.close()
+  }
 })
 
 it('keeps a digest no longer than its preview says', async () => {

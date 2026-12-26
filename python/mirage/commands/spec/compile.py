@@ -103,7 +103,14 @@ def argument_shapes(
                 argument.nargs is not None or argument.type != "str"
             ):
                 raise ValueError("zero-token actions cannot declare nargs")
-            if argument.nargs in ("*", "+", "REMAINDER"):
+            if argument.nargs == "+" and argument.action == "extend":
+                if argument.type != "str" or any(
+                    not name.startswith("--") for name in argument.names
+                ):
+                    raise ValueError(
+                        "variadic options require long text options"
+                    )
+            elif argument.nargs in ("*", "+", "REMAINDER"):
                 raise ValueError(
                     "variadic nargs belongs to positional arguments"
                 )
@@ -265,6 +272,7 @@ class CompiledSpec:
         default_factory=dict
     )
     detached_optional_spellings: frozenset[str] = frozenset()
+    variadic_spellings: frozenset[str] = frozenset()
     remainder: bool = False
     flag_names: frozenset[str] = frozenset()
 
@@ -595,6 +603,12 @@ def compile_spec(spec: CommandSpec) -> CompiledSpec:
             for opt in options
             if opt.value_types
         },
+        variadic_spellings=frozenset(
+            spelling
+            for opt in options
+            if opt.nargs == "+"
+            for spelling in opt.names
+        ),
         detached_optional_spellings=frozenset(
             name
             for opt in options

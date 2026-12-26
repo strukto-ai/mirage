@@ -202,6 +202,27 @@ async def test_request_formats(workspace, slack_workspace, arg):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("flag", ["--data", "--json"])
+async def test_empty_body_flag_uses_positional_fields(
+    workspace, slack_workspace, flag
+):
+    result = await workspace.shell(
+        f"slack api {flag} '' api.test -X GET text=hello"
+    )
+    assert result.exit_code == 0
+    assert await slack_workspace.run.params("GET", "/api/api.test") == [
+        {"text": "hello"}
+    ]
+    result = await workspace.shell(
+        f"""slack api api.test {flag}= '{{"n":3}}'"""
+    )
+    assert result.exit_code == 0
+    assert await slack_workspace.run.bodies("POST", "/api/api.test") == [
+        {"n": 3}
+    ]
+
+
+@pytest.mark.asyncio
 async def test_typed_body_and_search_token(workspace, slack_workspace):
     data = '{"channel":"C1","text":"ok","blocks":[],"unfurl_links":false}'
     r = await workspace.shell(f"slack api chat.postMessage --json '{data}'")
@@ -228,6 +249,9 @@ async def test_typed_body_and_search_token(workspace, slack_workspace):
         ("""--json '{"n":NaN}'""", "expected a JSON object"),
         ("'[]'", "expected a JSON object"),
         ("--json '{}' --data a=b", "none of the others"),
+        ("--json= --data=", "none of the others"),
+        ("--data= token=other", "token is managed"),
+        ("--json '' token=other", "token is managed"),
         ("token=other", "token is managed"),
         ("--data %74oken=other", "token is managed"),
         ("""--json '{"token":"other"}'""", "token is managed"),

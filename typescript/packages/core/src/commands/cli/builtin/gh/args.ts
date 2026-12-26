@@ -19,6 +19,8 @@ export const REPO = new Argument(['-R', '--repo'], {
   help: 'Select another repository using the [HOST/]OWNER/REPO format',
 })
 export const JSON = new Argument('--json', {
+  action: 'append',
+  nargs: '?',
   metavar: 'fields',
   help: 'Output JSON with the specified fields',
 })

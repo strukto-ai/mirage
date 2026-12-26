@@ -937,6 +937,44 @@ CLAP_FOOTER = "\n\nFor more information, try '--help'.\n"
 CLAP_VALUE = "error: unexpected value 'x' for '--help' found; no more were "
 
 
+def test_clap_counts_flag_occurrences_per_group():
+    spec = HIMALAYA.spec
+    result = walk(
+        "mail", spec, ["--json", "message", "--json", "compose", "--json"]
+    )
+    assert result.path == ("message", "compose")
+    assert result.group_flags["--json"] is True
+    assert result.argv == ("--json",)
+    assert walk("mail", spec, ["--json", "--help", "--json"]).exit_code == 0
+
+
+def test_clap_group_allows_count_and_append_but_rejects_duplicate_aliases():
+    spec = CommandSpec(
+        name="tool",
+        usage_style=UsageStyle.CLAP,
+        arguments=(
+            Argument("-j", "--json", action="store_true"),
+            Argument("-o", "--out", metavar="PATH"),
+            Argument("-v", action="count"),
+            Argument("-t", "--tag", action="append"),
+        ),
+        subcommands=(CommandSpec(name="run"),),
+    )
+    for words, option in (
+        (["-jj"], "--json"),
+        (["--json", "-j"], "--json"),
+        (["--out=a", "-ob"], "--out <PATH>"),
+    ):
+        result = walk("tool", spec, [*words, "run"])
+        assert result.exit_code == 2
+        assert result.output.startswith(
+            f"error: the argument '{option}' cannot be used multiple times\n".encode()
+        )
+    result = walk("tool", spec, ["-vv", "-ta", "--tag", "b", "run"])
+    assert result.path == ("run",)
+    assert result.group_flags == {"-v": 2, "--tag": ["a", "b"]}
+
+
 # Each line and what the real program answers it with, as integ's
 # hm_unknown_verb, hm_unknown_group_verb, hm_help_takes_no_value_at_the_root,
 # hm_flag_value_names_the_root_group, ast_grep_unknown_verb,
@@ -950,6 +988,20 @@ CLAP_VALUE = "error: unexpected value 'x' for '--help' found; no more were "
 @pytest.mark.parametrize(
     ("cli", "words", "code", "message"),
     [
+        (
+            "himalaya",
+            ["--json", "--json", "message", "compose"],
+            2,
+            "error: the argument '--json' cannot be used multiple times\n\n"
+            "Usage: himalaya [OPTIONS] [COMMAND]" + CLAP_FOOTER,
+        ),
+        (
+            "himalaya",
+            ["message", "--json", "--json", "compose", "--help"],
+            2,
+            "error: the argument '--json' cannot be used multiple times\n\n"
+            "Usage: himalaya message [OPTIONS] <COMMAND>" + CLAP_FOOTER,
+        ),
         (
             "himalaya",
             ["bogus"],
@@ -1363,6 +1415,26 @@ def test_clap_preserves_declared_dashed_operands(line, operands):
     assert [word for word, _ in parsed.args] == operands
 
 
+@pytest.mark.parametrize("flag", ["-?", "-h", "--help"])
+def test_office_help_skips_only_the_consumed_option_value(flag):
+    args = ["query", "/w/book.xlsx", "cell", "--find"]
+    spec = OFFICECLI.spec
+    result = walk("officecli", spec, [*args, "--find", flag])
+    assert result.leaf is None
+    assert result.exit_code == 0
+    assert b"Usage:\n  officecli query <file> <selector>" in result.output
+    assert walk("officecli", spec, [*args, flag]).leaf is not None
+    assert (
+        walk("officecli", spec, [*args, "--find", "--", flag]).leaf is not None
+    )
+    edit = ["set", "/w/a.xlsx", "/Sheet1/A1", "--prop"]
+    result = walk("officecli", spec, [*edit, "--prop", flag])
+    assert result.leaf is None
+    assert result.exit_code == 0
+    assert b"Usage:\n  officecli set <file> <path>" in result.output
+    assert walk("officecli", spec, [*edit, flag]).leaf is not None
+
+
 @pytest.mark.parametrize(
     "cli",
     [AST_GREP, GWS, HIMALAYA, HUBSPOT, LINEAR, NTN, OFFICECLI, SLACK, TVLY],
@@ -1375,6 +1447,19 @@ def test_version_uses_the_install_name_without_running_a_handler(cli):
     assert version.output.endswith(b" (Mirage)\n")
     if cli.spec.name in {"ast-grep", "linear", "ntn", "himalaya", "hubspot"}:
         assert walk("tool", cli.spec, ["-V"]).output == version.output
+
+
+def test_repo_flag_refusal_keeps_the_spelling_before_the_verb():
+    for word in ("-Ro/r", "-R=o/r", "--repo=o/r"):
+        result = walk("gh", GH.spec, [word, "repo", "view"])
+        assert result.exit_code == 1
+        message = (
+            "unknown flag: --repo"
+            if word.startswith("--")
+            else f"unknown shorthand flag: 'R' in {word}"
+        )
+        assert result.output.splitlines()[0] == message.encode()
+        assert walk("gh", GH.spec, [word, "issue", "list"]).leaf is not None
 
 
 def test_native_help_shapes_and_exact_clap_switches():

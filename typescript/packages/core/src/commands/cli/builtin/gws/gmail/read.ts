@@ -25,11 +25,9 @@ import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { jsonText } from '../../../../../core/render/json.ts'
+import { outputFormat } from '../format.ts'
 
 const ENC = new TextEncoder()
-const TEXT_WARNING = ENC.encode(
-  "warning: unknown output format 'text'; falling back to json (valid options: json, table, yaml, csv)\n",
-)
 
 function previewMessage(messageId: string) {
   return {
@@ -83,5 +81,6 @@ export async function read(
     lines.push('---')
   }
   lines.push(body)
-  return [ENC.encode(lines.join('\n') + '\n'), new IOResult({ stderr: TEXT_WARNING })]
+  const [, io] = outputFormat('text')
+  return [ENC.encode(lines.join('\n') + '\n'), io]
 }

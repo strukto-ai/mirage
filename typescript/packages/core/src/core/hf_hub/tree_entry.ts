@@ -64,9 +64,13 @@ export function parseEntry(item: Record<string, unknown>): TreeEntry {
 }
 
 /** Fold one page of tree rows into the mount's listing. */
-export function collect(rows: unknown, prefix: string, into: Map<string, TreeEntry>): void {
+export function collect(
+  rows: readonly unknown[],
+  prefix: string,
+  into: Map<string, TreeEntry>,
+): void {
   const stem = rstripSlash(prefix)
-  for (const item of Array.isArray(rows) ? rows : []) {
+  for (const item of rows) {
     if (typeof item !== 'object' || item === null) continue
     const entry = parseEntry(item as Record<string, unknown>)
     if (entry.path === '') continue

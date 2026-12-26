@@ -27,7 +27,7 @@ function parameters(
   texts: string[],
   fl: FlagView,
 ): [Record<string, string>, false] | [Record<string, JsonValue>, true] {
-  const json = fl.asStr('json')
+  let json = fl.asStr('json')
   const data = fl.asStr('data')
   if (json !== undefined && data !== undefined) {
     throw new UsageError(
@@ -35,14 +35,12 @@ function parameters(
       1,
     )
   }
-  if (data !== undefined) return [Object.fromEntries(new URLSearchParams(`?${data}`)), false]
+  if (data) return [Object.fromEntries(new URLSearchParams(`?${data}`)), false]
   const first = texts[0] ?? ''
-  if (
-    json !== undefined ||
-    (texts.length === 1 && (first.startsWith('{') || first.startsWith('[')))
-  ) {
+  if (!json && texts.length === 1 && (first.startsWith('{') || first.startsWith('['))) json = first
+  if (json) {
     try {
-      return [jsonObject([json ?? first]), true]
+      return [jsonObject([json]), true]
     } catch {
       throw new UsageError('expected a JSON object', 1)
     }

@@ -12,15 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// `hf auth whoami` prints as huggingface_hub 0.35.3 does (Apache-2.0;
-// see licenses/third_party/huggingface_hub.txt).
-
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { HfAccountClient } from '../../../../core/hf_hub/client.ts'
 import { whoami } from '../../../../core/hf_hub/account.ts'
 import { API_BASE } from '../../../../core/hf_hub/constants.ts'
-import { requireToken, textOut } from './client.ts'
+import { FlagView } from '../../../spec/index.ts'
+import { outputFormat, requireToken, resultText, textOut } from './client.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 
 /** Print the account the configured token belongs to. */
@@ -28,11 +26,14 @@ export async function whoamiCmd(
   client: HfAccountClient,
   _paths: PathSpec[],
   _texts: string[],
-  _ctx: Context,
+  ctx: Context,
 ): Promise<CommandFnResult> {
+  const mode = outputFormat(new FlagView(ctx.flags, ctx.spec))
   requireToken(client, 'auth whoami')
   const account = await whoami(client)
-  const lines = [typeof account.name === 'string' ? account.name : '']
+  const fields: Record<string, string> = {
+    user: typeof account.name === 'string' ? account.name : '',
+  }
   const orgs = account.orgs
   const members: string[] = []
   for (const org of Array.isArray(orgs) ? orgs : []) {
@@ -41,31 +42,10 @@ export async function whoamiCmd(
       if (typeof name === 'string') members.push(name)
     }
   }
-  // `orgs: ` and not a bare line each, which is upstream's shape --
-  // `print(ANSI.bold("orgs: "), ",".join(orgs))` in commands/user.py, whose
-  // two arguments put a second space after the colon. Unlabelled, the account
-  // and the organizations it belongs to are indistinguishable, and a reader
-  // taking the last line pushes to the org instead of the user. Measured: an
-  // agent asked to create a repo under its own account read the org off the
-  // second line and created it there, which the Hub accepts and a grader
-  // looking under the account does not find.
-  //
-  // The escape codes upstream wraps the label in are NOT reproduced. They are
-  // a terminal's, not the command's, and NO_COLOR strips them there too; what
-  // has to match is the word.
-  if (members.length > 0) lines.push(`orgs:  ${members.join(',')}`)
-  // Upstream prints this whenever the endpoint is not huggingface.co, which
-  // for every mirage install is always: the endpoint is the deployment's.
-  //
-  // Read off the account and not the raw config, because that is what the
-  // REQUEST used: an empty endpoint means the public Hub there, and comparing
-  // the raw value would announce a private endpoint with no origin after it
-  // for a request that went to huggingface.co.
+  if (members.length > 0) fields.orgs = members.join(',')
   const endpoint = rstripSlash(client.endpoint)
-  if (endpoint !== API_BASE) {
-    lines.push(`Authenticated through private endpoint: ${endpoint}`)
-  }
-  return textOut(`${lines.join('\n')}\n`)
+  if (endpoint !== API_BASE) fields.endpoint = endpoint
+  return textOut(resultText(mode, 'Logged in', fields))
 }
 
 /**

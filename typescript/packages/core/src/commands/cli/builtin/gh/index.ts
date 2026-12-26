@@ -773,10 +773,6 @@ function repo(): CommandSpec {
           new Argument(['-u', '--upstream-remote-name'], {
             help: 'Upstream remote name when cloning a fork (default "upstream")',
           }),
-          flag({
-            long: '--no-upstream',
-            description: 'Do not add an upstream remote when cloning a fork',
-          }),
           new Argument('REPOSITORY', { nargs: '?', metavar: '<repository>' }),
           new Argument('DIRECTORY', { nargs: '?', metavar: '[<directory>]' }),
           new Argument('GITFLAGS', { nargs: '*', metavar: '[-- <gitflags>...]' }),
@@ -786,7 +782,6 @@ function repo(): CommandSpec {
         name: 'view',
         description: 'View a repository',
         arguments: [
-          REPO,
           new Argument(['-b', '--branch'], { help: 'View a specific branch of the repository' }),
           JSON_FIELDS,
           JQ,

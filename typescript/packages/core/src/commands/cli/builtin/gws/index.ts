@@ -43,6 +43,10 @@ const MORE_TO = new Argument('--to', {
   help: 'More To addresses, comma-separated',
 })
 
+const HELPER_FORMAT = new Argument('--format', {
+  help: 'Accept a gws output format. This helper always prints JSON.',
+})
+
 export const GWS = new CLI({
   spec: new GwsCommandRoot({
     name: 'gws',
@@ -66,6 +70,7 @@ export const GWS = new CLI({
             description: 'Read a cell range',
             arguments: [
               DRY_RUN,
+              HELPER_FORMAT,
               new Argument('--spreadsheet', { metavar: 'ID', required: true }),
               new Argument('--range', { required: true }),
             ],
@@ -76,11 +81,12 @@ export const GWS = new CLI({
             description: 'Append rows to a spreadsheet',
             arguments: [
               DRY_RUN,
+              HELPER_FORMAT,
               new Argument('--spreadsheet', { metavar: 'ID', required: true }),
               new Argument('--values', { help: 'Append a comma-separated row' }),
               new Argument('--json-values', {
                 metavar: 'JSON',
-                help: 'Append rows as a JSON array',
+                help: 'Append a JSON array of strings or rows of strings',
               }),
             ],
           }),
@@ -97,6 +103,7 @@ export const GWS = new CLI({
             description: 'Append text to a document',
             arguments: [
               DRY_RUN,
+              HELPER_FORMAT,
               new Argument('--document', { metavar: 'ID', required: true }),
               new Argument('--text', { required: true }),
             ],

@@ -76,9 +76,17 @@ describe('gh flags', () => {
   it('gives the shared options a value', () => {
     expect(parse('-R', 'o/r', '--json', 'a,b', '-q', '.x', '-t', '{{.}}').flags).toEqual({
       '--repo': 'o/r',
-      '--json': 'a,b',
+      '--json': ['a,b'],
       '--jq': '.x',
       '--template': '{{.}}',
+    })
+  })
+
+  it('distinguishes JSON field discovery from explicit lists', () => {
+    expect(parse('--json').flags).toEqual({ '--json': true })
+    expect(parse('--json=').flags).toEqual({ '--json': [''] })
+    expect(parse('--json', 'title', '--json', 'number').flags).toEqual({
+      '--json': ['title', 'number'],
     })
   })
 

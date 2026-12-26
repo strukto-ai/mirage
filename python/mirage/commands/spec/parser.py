@@ -827,13 +827,18 @@ def parse_command(
         raw_args.append(word)
         raw_indices.append(scan_origins[i])
         raw_bases.append(base)
-        if in_order_operands or own_loop or taped_operands:
+        if (
+            in_order_operands
+            or own_loop
+            or taped_operands
+            or (clap and cs.rest is None)
+        ):
             flags.occurrences.append((constants.OPERAND, word))
 
     def record_values(
         spelling: str, arity: int, attached: str | None = None
     ) -> int:
-        """Store a complete fixed-width value and classify its detached words."""
+        """Store a group of option values and classify its detached words."""
         detached = arity - (attached is not None)
         values = ([attached] if attached is not None else []) + scan_argv[
             i + 1 : i + detached + 1
@@ -1004,12 +1009,36 @@ def parse_command(
                     continue
             etok = spelling if eq == -1 else spelling + tok[eq:]
             arity = cs.nargs_by_dest.get(cs.dest_of(spelling))
-            if etok in cs.long_bool_spellings:
+            if spelling in cs.variadic_spellings:
+                stop = i + 1
+                if (
+                    eq == -1
+                    and stop < len(scan_argv)
+                    and scan_argv[stop] != "--"
+                ):
+                    stop += 1
+                while (
+                    stop < len(scan_argv)
+                    and not scan_argv[stop].startswith("--")
+                    and scan_argv[stop] not in cs.dest
+                ):
+                    stop += 1
+                detached = stop - i - 1
+                if eq != -1:
+                    i += record_values(spelling, detached + 1, tok[eq + 1 :])
+                elif detached:
+                    i += record_values(spelling, detached)
+                else:
+                    needs_value_options.append(spelling)
+                    refusals.refuse("needs_value")
+                    i += 1
+            elif etok in cs.long_bool_spellings:
                 if (
                     etok in cs.detached_optional_spellings
                     and i + 1 < len(scan_argv)
                     and (
-                        not scan_argv[i + 1].startswith("-")
+                        spec.usage_style is UsageStyle.COBRA
+                        or not scan_argv[i + 1].startswith("-")
                         or scan_argv[i + 1] == "-"
                         or constants.NEGATIVE_NUMBER.match(scan_argv[i + 1])
                     )

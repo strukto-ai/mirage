@@ -18,7 +18,7 @@
       "command": "hubspot objects search --help",
       "expect": {
         "exit": 0,
-        "stdout": "Find records by their properties\n\nUsage: hubspot objects search [OPTIONS] --type <TYPE>\n\nOptions:\n      --type <TYPE>              Object type, such as contacts or deals\n      --filter <FILTER>          Conditions joined by AND, such as amount>1000; repeat for OR\n      --properties <PROPERTIES>  Properties to read, separated by commas\n      --sort <SORT>              Property to sort by\n      --sort-dir <SORT_DIR>      Sort direction (default desc) [possible values: asc, desc]\n      --limit <LIMIT>            Most rows to read, up to 100\n      --after <AFTER>            Cursor of the page to read\n      --format <FORMAT>          How to print the result (default jsonl) [possible values: jsonl, json, table]\n  -h, --help                     Show this help and exit\n",
+        "stdout": "Find records by their properties\n\nUsage: hubspot objects search [OPTIONS] --type <OBJECT_TYPE>\n\nOptions:\n      --type <OBJECT_TYPE>       Object type, such as contacts or deals\n      --filter <FILTER>          Conditions joined by AND, such as amount>1000; repeat for OR\n      --properties <PROPERTIES>  Properties to read, separated by commas\n      --sort <SORT>              Property to sort by\n      --sort-dir <SORT_DIR>      Sort direction (default desc) [possible values: asc, desc]\n      --limit <LIMIT>            Most rows to read, up to 100\n      --after <AFTER>            Cursor of the page to read\n      --format <FORMAT>          How to print the result (default jsonl) [possible values: jsonl, json, table]\n  -h, --help                     Show this help and exit\n",
         "stderr": ""
       }
     },
@@ -547,7 +547,7 @@
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "error: the following required arguments were not provided:\n  --type <TYPE>\n\nUsage: hubspot objects list --type <TYPE>\n\nFor more information, try '--help'.\n"
+        "stderr": "error: the following required arguments were not provided:\n  --type <OBJECT_TYPE>\n\nUsage: hubspot objects list --type <OBJECT_TYPE>\n\nFor more information, try '--help'.\n"
       }
     },
     {
@@ -842,6 +842,138 @@
         "exit": 0,
         "stdout": "72\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_rejects_table",
+      "seq": 110000471,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type contacts --format table --dry-run",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: invalid value 'table' for '--format <FORMAT>'\n  [possible values: jsonl, json]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_update_rejects_table",
+      "seq": 110000472,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects update --type contacts --format table --dry-run",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: invalid value 'table' for '--format <FORMAT>'\n  [possible values: jsonl, json]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_property_requires_name",
+      "seq": 110000473,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot properties get --type contacts",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the following required arguments were not provided:\n  <NAME>\n\nUsage: hubspot properties get --type <OBJECT_TYPE> <NAME>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_options_require_name",
+      "seq": 110000474,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot properties options-list --type contacts",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the following required arguments were not provided:\n  <NAME>\n\nUsage: hubspot properties options-list --type <OBJECT_TYPE> <NAME>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_pipeline_requires_id",
+      "seq": 110000475,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot pipelines get --type deals",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the following required arguments were not provided:\n  <PIPELINE_ID>\n\nUsage: hubspot pipelines get --type <OBJECT_TYPE> <PIPELINE_ID>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_associations_create_has_no_format",
+      "seq": 110000476,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot associations create --format json",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '--format' found\n\nUsage: hubspot associations create [OPTIONS]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_create_stray_argument",
+      "seq": 110000477,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type contacts --property name=Test stray",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument 'stray' found\n\nUsage: hubspot objects create [OPTIONS] --type <OBJECT_TYPE>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_link_stray_argument",
+      "seq": 110000478,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot associations create --from contacts:1 --to deals:2 stray",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument 'stray' found\n\nUsage: hubspot associations create [OPTIONS]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_update_extra_id",
+      "seq": 110000479,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects update --type contacts 1 2 --property name=Test",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '2' found\n\nUsage: hubspot objects update [OPTIONS] --type <OBJECT_TYPE> [ID]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_list_stray_argument",
+      "seq": 110000480,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects list --type contacts stray",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument 'stray' found\n\nUsage: hubspot objects list [OPTIONS] --type <OBJECT_TYPE>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_create_repeated_type",
+      "seq": 110000481,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type contacts --type deals --property name=Test",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--type <OBJECT_TYPE>' cannot be used multiple times\n\nUsage: hubspot objects create [OPTIONS] --type <OBJECT_TYPE>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hs_create_repeated_dry_run",
+      "seq": 110000482,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type contacts --property name=Test --dry-run --dry-run",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--dry-run' cannot be used multiple times\n\nUsage: hubspot objects create [OPTIONS] --type <OBJECT_TYPE>\n\nFor more information, try '--help'.\n"
       }
     }
   ]

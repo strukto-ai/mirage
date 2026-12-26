@@ -74,8 +74,11 @@ slack api pins.list --data 'channel=C04KEPWF6V7'
 
 The default request is a POST. Supply `key=value` arguments or `--data` for a
 form-encoded body. For structured fields such as `blocks`, pass a single JSON
-object or use `--json`. Use `-X GET` or `--method GET` to send form fields as
-query parameters. Mirage supports GET and POST and requires POST for JSON.
+object or use `--json`. A nonempty `--data` or `--json` value takes precedence
+over positional fields. An empty value lets the CLI use those fields.
+Supplying both flags fails even when their values are empty.
+Use `-X GET` or `--method GET` to send form fields as query parameters.
+Mirage supports GET and POST and requires POST for JSON.
 
 ### Share a file
 

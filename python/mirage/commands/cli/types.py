@@ -38,6 +38,7 @@ from mirage.policy.types import FlagFact
 from mirage.runtime.constants import HOST, IN_PROCESS, SCRIPT_MACHINES
 from mirage.runtime.types import ScriptSource
 from mirage.types import JsonValue, Limit, PathSpec
+from mirage.workspace.executor.command.types import ParsedCommand
 
 # The group-level flag bag the walk accumulates, keyed by canonical
 # dashed spelling like ParsedArgs.flags.
@@ -49,6 +50,12 @@ StructuredSource = MCPSource | GraphQLSource | OpenAPISource
 class FormattedCommandRoot(CommandSpec, ABC):
     """A CLI that wraps parser errors in its service's response format."""
 
+    def argument_error(
+        self, name: str, spec: CommandSpec, parsed: ParsedCommand
+    ) -> CommandOutput | None:
+        """Check arguments that need the program's own validation before dispatch."""
+        return None
+
     @abstractmethod
     def format_error(
         self, name: str, argv: list[str], message: str
@@ -58,6 +65,10 @@ class FormattedCommandRoot(CommandSpec, ABC):
 
 class HelpCommandRoot(FormattedCommandRoot):
     """A CLI where leading help flags dispatch to the help command with its topics."""
+
+    @abstractmethod
+    def format_help(self, name: str, spec: CommandSpec) -> str:
+        """Render a command's help when a flag follows its arguments."""
 
 
 @dataclass(frozen=True)

@@ -71,7 +71,7 @@ async def test_helper_previews_describe_ranges_and_insertions(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_read_hands_back_the_values_as_the_api_answered(monkeypatch):
+async def test_read_prints_json_even_with_a_table_format(monkeypatch):
     client = google_api_client(CONFIG)
 
     async def fake_read(self, spreadsheet, cell_range):
@@ -82,9 +82,11 @@ async def test_read_hands_back_the_values_as_the_api_answered(monkeypatch):
         client,
         [],
         [],
-        Context(flags={"spreadsheet": "s1", "range": "A1:B2"}),
+        Context(
+            flags={"spreadsheet": "s1", "range": "A1:B2", "format": "table"}
+        ),
     )
-    assert await materialize(out) == b'{"range":"s1!A1:B2"}'
+    assert await materialize(out) == b'{\n  "range": "s1!A1:B2"\n}\n'
 
 
 @pytest.mark.asyncio
@@ -92,13 +94,25 @@ async def test_read_hands_back_the_values_as_the_api_answered(monkeypatch):
     "flags,values",
     [
         ({"values": "a,b,c"}, [["a", "b", "c"]]),
+        ({"values": ""}, [[""]]),
+        ({}, []),
+        ({"json_values": "[]"}, []),
+        ({"json_values": '["a","b"]'}, [["a", "b"]]),
         ({"json_values": '[["x"],["y"]]'}, [["x"], ["y"]]),
         (
-            {"values": "ignored", "json_values": "[[1,true,null]]"},
-            [[1, True, None]],
+            {"values": "ignored", "json_values": '[["1","true",""]]'},
+            [["1", "true", ""]],
         ),
     ],
-    ids=["csv", "json", "json-first"],
+    ids=[
+        "csv",
+        "empty-cell",
+        "absent",
+        "empty-list",
+        "row",
+        "rows",
+        "json-first",
+    ],
 )
 async def test_append_takes_csv_or_json_values(monkeypatch, flags, values):
     calls = []
@@ -109,33 +123,30 @@ async def test_append_takes_csv_or_json_values(monkeypatch, flags, values):
 
     monkeypatch.setitem(append.__globals__, "append_values", fake)
     client = google_api_client(CONFIG)
-    out, _ = await append(
+    out, io = await append(
         client, [], [], Context(flags={"spreadsheet": "s1", **flags})
     )
-    assert json.loads(await materialize(out)) == {"updated": 1}
+    assert await materialize(out) == b'{\n  "updated": 1\n}\n'
+    assert not await io.stderr_str()
     assert calls == [("s1", "A1", values)]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("bad_json", ["not json", "{oops"])
-async def test_invalid_json_fails_before_the_request(monkeypatch, bad_json):
-    send = AsyncMock()
+@pytest.mark.parametrize(
+    "bad_json", ["not json", "", "{}", "[[1,true,null]]", '["a",["b"]]']
+)
+async def test_invalid_rows_warn_and_send_an_empty_list(monkeypatch, bad_json):
+    send = AsyncMock(return_value={})
     monkeypatch.setitem(append.__globals__, "append_values", send)
     flags = {"spreadsheet": "s1", "values": "ignored", "json_values": bad_json}
-    with pytest.raises(ValueError, match="^Invalid JSON: "):
-        await append(google_api_client(CONFIG), [], [], Context(flags=flags))
-    send.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_append_needs_its_values():
-    with pytest.raises(ValueError, match="--values or --json-values"):
-        await append(
-            google_api_client(CONFIG),
-            [],
-            [],
-            Context(flags={"spreadsheet": "s1"}),
-        )
+    client = google_api_client(CONFIG)
+    _, io = await append(client, [], [], Context(flags=flags))
+    assert io.exit_code == 0
+    assert await io.stderr_str() == (
+        "Warning: --json-values is not valid JSON; "
+        "expected an array or array-of-arrays\n"
+    )
+    send.assert_awaited_once_with(client.token_manager, "s1", "A1", [])
 
 
 @pytest.mark.asyncio
@@ -151,7 +162,7 @@ async def test_docs_write_appends_to_the_first_tab(monkeypatch):
         google_api_client(CONFIG),
         [],
         [],
-        Context(flags={"document": "d1", "text": "more"}),
+        Context(flags={"document": "d1", "text": "more", "format": "csv"}),
     )
-    assert json.loads(await materialize(out)) == {"documentId": "d1"}
+    assert await materialize(out) == b'{\n  "documentId": "d1"\n}\n'
     assert calls == [("d1", "more", None)]

@@ -139,30 +139,81 @@ beforeEach(() => {
   fetchTreeMock.mockReset()
 })
 
+it('checks format conflicts before Click help and argument checks', async () => {
+  const ws = new Workspace({})
+  ws.registerCli('hub', HF, {})
+  try {
+    for (const [line, message] of [
+      ['download --quiet -q', "'--quiet' and '-q' are mutually exclusive."],
+      ['auth whoami -q --quiet --help', "'-q' and '--quiet' are mutually exclusive."],
+      ['auth whoami --json --json', "'--json' and '--json' are mutually exclusive."],
+      [
+        'auth whoami --format json --format=agent',
+        "'--format' and '--format' are mutually exclusive.",
+      ],
+      ['auth whoami --json --format=bad', "'--json' and '--format' are mutually exclusive."],
+      ['auth whoami --format', "Option '--format' requires a value."],
+      [
+        'auth whoami --format=bad -q',
+        "Invalid value for '--format': 'bad'. Valid values: agent, auto, human, json, quiet.",
+      ],
+    ] as const) {
+      const result = await ws.shell('hub ' + line)
+      expect(result.exitCode).toBe(2)
+      expect(result.stdoutText).toBe('')
+      expect(result.stderrText).toBe(`Error: ${message}\n`)
+    }
+    const bundled = await ws.shell('hub auth whoami -qq')
+    expect(bundled.exitCode).toBe(2)
+    expect(bundled.stderrText).toContain("Error: No such option '-q'.")
+    const literal = await ws.shell('hub download --help -- --quiet -q')
+    expect(literal.exitCode).toBe(0)
+    expect(literal.stdoutText.startsWith('Usage: hub download')).toBe(true)
+  } finally {
+    await ws.close()
+  }
+})
+
 describe('hf auth whoami', () => {
+  it('can print machine-readable identity', async () => {
+    whoamiMock.mockResolvedValue({ name: 'zoe', orgs: [{ name: 'acme' }] })
+    expect(await text(await whoamiCmd(...args([], { quiet: true })))).toBe('zoe\n')
+    expect(await text(await whoamiCmd(...args([], { json: true })))).toBe(
+      '{"user": "zoe", "orgs": "acme"}\n',
+    )
+    expect(await text(await whoamiCmd(...args([], { format: 'agent' })))).toBe(
+      'user=zoe orgs=acme\n',
+    )
+  })
+
+  it('rejects conflicting output modes before auth', async () => {
+    whoamiMock.mockClear()
+    await expect(whoamiCmd(...args([], { format: 'auto', json: true }))).rejects.toThrow(
+      'mutually exclusive',
+    )
+    expect(whoamiMock).not.toHaveBeenCalled()
+  })
+
   it('labels the orgs the way upstream does', async () => {
-    // An unlabelled org is indistinguishable from the account itself.
-    // Upstream prints the label and the joined names as two print arguments,
-    // which puts a second space after the colon. Measured: printed bare, an
-    // agent asked to create a repo under its own account read the org off the
-    // second line and created it there instead.
     whoamiMock.mockResolvedValue({
       name: 'zoe',
       orgs: [{ name: 'acme' }, { name: 'widgets' }],
     })
-    expect(await text(await whoamiCmd(...args()))).toBe('zoe\norgs:  acme,widgets\n')
+    expect(await text(await whoamiCmd(...args()))).toBe(
+      '✓ Logged in\n  user: zoe\n  orgs: acme,widgets\n',
+    )
   })
 
   it('says nothing of orgs when there are none', async () => {
     whoamiMock.mockResolvedValue({ name: 'zoe', orgs: [] })
-    expect(await text(await whoamiCmd(...args()))).toBe('zoe\n')
+    expect(await text(await whoamiCmd(...args()))).toBe('✓ Logged in\n  user: zoe\n')
   })
 
   it('names a private endpoint, which every mirage install has', async () => {
     whoamiMock.mockResolvedValue({ name: 'zoe' })
     const config: HfConfig = { token: 'hf_test', endpoint: 'http://127.0.0.1:5199' }
     expect(await text(await whoamiCmd(...args([], {}, config)))).toBe(
-      'zoe\nAuthenticated through private endpoint: http://127.0.0.1:5199\n',
+      '✓ Logged in\n  user: zoe\n  endpoint: http://127.0.0.1:5199\n',
     )
   })
 
@@ -173,12 +224,12 @@ describe('hf auth whoami', () => {
     // went to huggingface.co.
     whoamiMock.mockResolvedValue({ name: 'zoe' })
     const config: HfConfig = { token: 'hf_test', endpoint: '' }
-    expect(await text(await whoamiCmd(...args([], {}, config)))).toBe('zoe\n')
+    expect(await text(await whoamiCmd(...args([], {}, config)))).toBe('✓ Logged in\n  user: zoe\n')
   })
 
   it('prints an account without a name, and only the orgs that carry one', async () => {
     whoamiMock.mockResolvedValue({ orgs: ['acme', {}, { name: 'widgets' }] })
-    expect(await text(await whoamiCmd(...args()))).toBe('\norgs:  widgets\n')
+    expect(await text(await whoamiCmd(...args()))).toBe('✓ Logged in\n  user: \n  orgs: widgets\n')
   })
 })
 
@@ -386,16 +437,12 @@ describe('path_in_repo', () => {
 })
 
 describe('why nothing was selected', () => {
-  // download folds a refused tree walk (401/403/404) into an empty listing
-  // itself. Three different failures would then all read as "no files
-  // matched", so the CLI asks the Hub which one it was.
   const vfs = new Files(vi.fn())
 
   it.each([
     [Absence.REPO, [] as string[], 'Repository Not Found'],
     [Absence.REVISION, [] as string[], 'Invalid rev id'],
     [Absence.PRESENT, ['nope.txt'], 'Entry Not Found'],
-    [Absence.PRESENT, [] as string[], 'matched the line'],
   ])('reports %s as %s', async (absence, names, expected) => {
     fetchTreeMock.mockResolvedValue(new Map())
     classifyAbsenceMock.mockResolvedValue(absence)
@@ -413,8 +460,6 @@ describe('why nothing was selected', () => {
 })
 
 describe('a tree the Hub refuses', () => {
-  // The tree walk raises for a repo it cannot see; download reads that as
-  // nothing listed, so the message upstream prints is unchanged.
   const vfs = new Files(vi.fn())
 
   it.each([
@@ -430,6 +475,25 @@ describe('a tree the Hub refuses', () => {
         ...args(['acme/widget'], { local_dir: PathSpec.fromStrPath('/work/out') }, CONFIG, vfs),
       ),
     ).rejects.toThrow('Repository Not Found')
+  })
+
+  it('preserves the listing error even when the revision is visible', async () => {
+    const refusal = new HfHubError('tree forbidden', 403)
+    const dispatch = vi.fn()
+    fetchTreeMock.mockRejectedValue(refusal)
+    classifyAbsenceMock.mockResolvedValue(Absence.PRESENT)
+    await expect(
+      downloadCmd(
+        ...args(
+          ['acme/widget'],
+          { local_dir: PathSpec.fromStrPath('/work/out') },
+          CONFIG,
+          new Files(dispatch),
+        ),
+      ),
+    ).rejects.toBe(refusal)
+    expect(classifyAbsenceMock).toHaveBeenCalledTimes(1)
+    expect(dispatch).not.toHaveBeenCalled()
   })
 
   it('lets a server failure through', async () => {
@@ -523,6 +587,31 @@ describe('where an upload lands', () => {
   }
 
   beforeEach(() => commitMock.mockReset())
+
+  it('keeps a custom commit message and reports a successful upload without warnings', async () => {
+    commitMock.mockResolvedValue({ commitOid: 'a'.repeat(40) })
+    const [account, , texts, ctx] = args(
+      ['acme/widget'],
+      { commit_message: 'Publish docs', create_pr: true },
+      CONFIG,
+      vfs,
+    )
+    const result = await uploadCmd(account, [PathSpec.fromStrPath('/work')], texts, ctx)
+    expect(commitMock).toHaveBeenCalledTimes(1)
+    expect(commitMock.mock.calls[0]?.[1]).toMatchObject({ message: 'Publish docs', createPr: true })
+    expect(await materialize(result?.[1].stderr ?? null)).toHaveLength(0)
+  })
+
+  it('preserves a denied source before creating the repository', async () => {
+    const refusal = Object.assign(new Error('source denied'), { code: 'EACCES' })
+    const files = new Files(vi.fn().mockRejectedValue(refusal))
+    const [account, , texts, ctx] = args(['acme/widget'], {}, CONFIG, files)
+    await expect(
+      uploadCmd(account, [PathSpec.fromStrPath('/work/a.txt')], texts, ctx),
+    ).rejects.toBe(refusal)
+    expect(createRepoMock).not.toHaveBeenCalled()
+    expect(commitMock).not.toHaveBeenCalled()
+  })
 
   it('puts a file AT path_in_repo', async () => {
     expect(await additions('/work/a.txt', 'docs')).toEqual(['docs'])

@@ -14,6 +14,7 @@
 
 from typing import Any
 
+from mirage.commands.cli.builtin.gws.format import output_format
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gmail.messages import (
@@ -26,11 +27,6 @@ from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.render.json import json_text
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
-
-_TEXT_WARNING = (
-    b"warning: unknown output format 'text'; falling back to json "
-    b"(valid options: json, table, yaml, csv)\n"
-)
 
 
 def _preview_message(message_id: str) -> dict[str, Any]:
@@ -85,4 +81,5 @@ async def read(
             lines.append(f"{name}: {_extract_header(headers, name)}")
         lines.append("---")
     lines.append(body)
-    return ("\n".join(lines) + "\n").encode(), IOResult(stderr=_TEXT_WARNING)
+    _, io = output_format("text")
+    return ("\n".join(lines) + "\n").encode(), io

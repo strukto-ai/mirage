@@ -117,6 +117,19 @@ def _rows(value: Any, table: bool, header: bool) -> str:
     )
 
 
+def output_format(name: str) -> tuple[str, IOResult]:
+    fmt = name.lower()
+    if fmt == "yml":
+        fmt = "yaml"
+    if fmt in ("json", "table", "yaml", "csv"):
+        return fmt, IOResult()
+    warning = (
+        f"warning: unknown output format '{fmt}'; falling back to json "
+        "(valid options: json, table, yaml, csv)\n"
+    )
+    return "json", IOResult(stderr=encode_text(warning))
+
+
 def render(
     value: Any, fmt: str = "json", *, paged: bool = False, first: bool = True
 ) -> bytes:

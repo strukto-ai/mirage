@@ -45,8 +45,16 @@ FORMAT = Argument(
     choices=("jsonl", "json", "table"),
     help="How to print the result (default jsonl)",
 )
+WRITE_FORMAT = Argument(
+    "--format",
+    choices=("jsonl", "json"),
+    help="How to print the result (default jsonl)",
+)
 TYPE = Argument(
-    "--type", required=True, help="Object type, such as contacts or deals"
+    "--type",
+    required=True,
+    metavar="OBJECT_TYPE",
+    help="Object type, such as contacts or deals",
 )
 PROPERTIES = Argument(
     "--properties", help="Properties to read, separated by commas"
@@ -96,7 +104,7 @@ HUBSPOT = CLI(
                         name="get",
                         description="Read records by ID",
                         arguments=(
-                            Argument("id", nargs="*", metavar="id"),
+                            Argument("id", nargs="*", metavar="IDS"),
                             TYPE,
                             PROPERTIES,
                             FORMAT,
@@ -127,13 +135,13 @@ HUBSPOT = CLI(
                     CommandSpec(
                         name="create",
                         description="Create records",
-                        arguments=(TYPE, PROPERTY, DRY_RUN, FORMAT),
+                        arguments=(TYPE, PROPERTY, DRY_RUN, WRITE_FORMAT),
                     ),
                     CommandSpec(
                         name="update",
                         description="Change records, after a --dry-run",
                         arguments=(
-                            Argument("id", nargs="*", metavar="id"),
+                            Argument("id", nargs="?", metavar="ID"),
                             TYPE,
                             PROPERTY,
                             DRY_RUN,
@@ -144,7 +152,7 @@ HUBSPOT = CLI(
                                 "--confirm",
                                 help="Record ID, or the number of records",
                             ),
-                            FORMAT,
+                            WRITE_FORMAT,
                         ),
                     ),
                 ),
@@ -162,7 +170,7 @@ HUBSPOT = CLI(
                         name="get",
                         description="Read a property",
                         arguments=(
-                            Argument("name", nargs="*", metavar="name"),
+                            Argument("name", metavar="NAME"),
                             TYPE,
                             FORMAT,
                         ),
@@ -171,7 +179,7 @@ HUBSPOT = CLI(
                         name="options-list",
                         description="List the values a property allows",
                         arguments=(
-                            Argument("name", nargs="*", metavar="name"),
+                            Argument("name", metavar="NAME"),
                             TYPE,
                             FORMAT,
                         ),
@@ -191,7 +199,7 @@ HUBSPOT = CLI(
                         name="get",
                         description="Read a pipeline",
                         arguments=(
-                            Argument("id", nargs="*", metavar="id"),
+                            Argument("id", metavar="PIPELINE_ID"),
                             TYPE,
                             FORMAT,
                         ),
@@ -239,7 +247,6 @@ HUBSPOT = CLI(
                                 "--from", help="Record, such as contacts:123"
                             ),
                             Argument("--to", help="Record, such as deals:456"),
-                            FORMAT,
                         ),
                     ),
                 ),

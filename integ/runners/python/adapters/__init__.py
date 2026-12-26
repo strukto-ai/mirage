@@ -3422,6 +3422,8 @@ def fault_base(service: "Service | None", target: dict) -> str | None:
         return service.base
     if isinstance(service, NotionService):
         return f"{service.base}?_tenant={service.token}"
+    if isinstance(service, HfHubService):
+        return f"{service.endpoint}?_tenant={service.token}"
     if isinstance(service, SlackService):
         return f"{service.url}?_tenant={service.workspace}"
     if isinstance(service, (BoxService, OneDriveService, SharePointService)):

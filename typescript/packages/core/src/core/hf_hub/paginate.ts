@@ -94,6 +94,9 @@ export async function walkPages(
       }
       throw err
     }
+    if (!Array.isArray(response.data)) {
+      throw new HfHubError('tree endpoint did not return a list', 0, 'InvalidResponse')
+    }
     collect(response.data, client.keyPrefix, into)
     target = nextCursor(response.headers)
     if (target === '') return ''

@@ -87,8 +87,8 @@ fn pick(row: &Obj, fields: &[String]) -> Json {
 }
 
 pub(crate) async fn list_cmd(account: &Account, flags: &Flags) -> Result<Out> {
-    let target = entity(account, flags)?;
     let fields = json_fields(flags, &VARIABLE_FIELDS)?;
+    let target = entity(account, flags)?;
     let raw = github_pages(
         account,
         &collection(&target),
@@ -139,11 +139,11 @@ pub(crate) async fn list_cmd(account: &Account, flags: &Flags) -> Result<Out> {
 }
 
 pub(crate) async fn get_cmd(account: &Account, flags: &Flags, texts: &[String]) -> Result<Out> {
+    let fields = json_fields(flags, &VARIABLE_FIELDS)?;
     let [name] = texts else {
         return wrong_count(1, texts);
     };
     let target = entity(account, flags)?;
-    let fields = json_fields(flags, &VARIABLE_FIELDS)?;
     let path = format!("{}/{}", collection(&target), quote(name));
     let raw = match github_request(account, "GET", &path, None).await {
         Ok(raw) => raw,

@@ -1171,6 +1171,191 @@
         "stdout": "Description:\n  Swap two elements in the document\n\nUsage:\n  officecli swap <file> <path1> <path2> [options]\n",
         "stderr": "Required argument missing for command: 'swap'.\nRequired argument missing for command: 'swap'.\n\n"
       }
+    },
+    {
+      "id": "office_get_duplicate_depth",
+      "seq": 19128830,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli get /scratch/example.docx --depth 1 --depth 2 > /dev/null",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Option '--depth' expects a single argument but 2 were provided.\n\n"
+      }
+    },
+    {
+      "id": "office_batch_missing_input_value",
+      "seq": 19128831,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli batch /scratch/example.xlsx --input > /dev/null",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Required argument missing for option: '--input'.\n\n"
+      }
+    },
+    {
+      "id": "office_raw_end_outside_int32",
+      "seq": 19128832,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli raw /scratch/example.xlsx --end 999999999999999 > /dev/null",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Cannot parse argument '999999999999999' for option '--end' as expected type 'System.Nullable`1[System.Int32]'.\n\n"
+      }
+    },
+    {
+      "id": "office_get_depth_invalid_value",
+      "seq": 19128833,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli get /scratch/example.docx --depth anumber > /dev/null",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Cannot parse argument 'anumber' for option '--depth' as expected type 'System.Int32'.\n\n"
+      }
+    },
+    {
+      "id": "office_create_extra_operand_no_overwrite",
+      "seq": 19128834,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/preflight.xlsx stray --force > /dev/null",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Unrecognized command or argument 'stray'.\n\n"
+      }
+    },
+    {
+      "id": "office_batch_extra_operand_before_input",
+      "seq": 19128835,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli batch /scratch/preflight.xlsx stray --commands '[]' > /dev/null",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Unrecognized command or argument 'stray'.\n\n"
+      }
+    },
+    {
+      "id": "office_remove_extra_operand_before_open",
+      "seq": 19128836,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli remove /scratch/preflight.xlsx /Sheet1 stray > /dev/null",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Unrecognized command or argument 'stray'.\n\n"
+      }
+    },
+    {
+      "id": "office_property_groups_reject_partial_writes",
+      "seq": 19128837,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/props.xlsx >/dev/null && officecli set /scratch/props.xlsx /Sheet1/A1 --prop value=42 type=string >/dev/null && officecli set /scratch/props.xlsx /Sheet1/A1 --prop value=bad stray; officecli get /scratch/props.xlsx /Sheet1/A1",
+      "expect": {
+        "exit": 0,
+        "stdout": "/Sheet1/A1 (cell) \"42\" type=String\n",
+        "stderr": "Error: Invalid --prop 'stray': expected key=value.\n"
+      }
+    },
+    {
+      "id": "office_property_then_help",
+      "seq": 19128838,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli set --help > /scratch/set-help && officecli set /scratch/absent.xlsx /Sheet1/A1 --prop value=42 -h > /scratch/set-trailing-help && cmp /scratch/set-help /scratch/set-trailing-help",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_property_diagnostic_preserves_byte",
+      "seq": 19128839,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli set /scratch/absent.xlsx /Sheet1/A1 --prop value=42 $'\\xff' 2>/scratch/prop.err; echo \"exit $?\"; od -An -tx1 /scratch/prop.err | tr -d ' \\n'; echo",
+      "conformance_skip": "OfficeCLI replaces invalid UTF-8 in argv with U+FFFD. Mirage preserves the raw shell byte and escapes it in JSON.",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit 1\n4572726f723a20496e76616c6964202d2d70726f702027ff273a206578706563746564206b65793d76616c75652e0a\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_property_byte_in_option",
+      "seq": 19128840,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli set /scratch/absent.xlsx /Sheet1/A1 --prop $'--\\xff' 2>/scratch/unknown.err; echo \"exit $?\"; od -An -tx1 /scratch/unknown.err | tr -d ' \\n'; echo",
+      "conformance_skip": "OfficeCLI replaces invalid UTF-8 in argv with U+FFFD. Mirage preserves the raw shell byte and escapes it in JSON.",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit 1\n4572726f723a20556e7265636f676e697a6564206f7074696f6e20272d2dff272e0a\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_property_diagnostic_escapes_byte_in_json",
+      "seq": 19128841,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli set /scratch/absent.xlsx /Sheet1/A1 --prop value=42 $'\\xff' --json",
+      "conformance_skip": "OfficeCLI replaces invalid UTF-8 in argv with U+FFFD. Mirage preserves the raw shell byte and escapes it in JSON.",
+      "expect": {
+        "exit": 1,
+        "stdout": "{\n  \"success\": false,\n  \"error\": {\n    \"error\": \"Invalid --prop '\\udcff': expected key=value.\",\n    \"code\": \"invalid_argument\",\n    \"suggestion\": \"Write --prop \\udcff=<value>, or quote a value that contains spaces (--prop text=\\\"a b\\\").\"\n  }\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_help_after_an_option_shaped_find_value",
+      "seq": 19128842,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli query --help > /scratch/query-usage && officecli query /scratch/absent.xlsx cell --find --find -? > /scratch/query-trailing-help && cmp /scratch/query-usage /scratch/query-trailing-help",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_help_after_an_option_shaped_property_value",
+      "seq": 19128843,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli set --help > /scratch/set-usage && officecli set /scratch/absent.xlsx /Sheet1/A1 --prop --prop -? > /scratch/set-prop-help && cmp /scratch/set-usage /scratch/set-prop-help && officecli set /scratch/absent.xlsx /Sheet1/A1 --prop -?",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Error: Invalid --prop '-?': expected key=value.\n"
+      }
     }
   ]
 }

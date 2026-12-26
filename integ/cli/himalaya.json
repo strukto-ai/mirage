@@ -1867,6 +1867,110 @@
         "stdout": "",
         "stderr": "error: unexpected argument '--jso' found\n\n  tip: a similar argument exists: '--json'\n\nUsage: himalaya message delete --json [MESSAGE-IDS]...\n\nFor more information, try '--help'.\n"
       }
+    },
+    {
+      "id": "hm_mailbox_duplicate_width_alias",
+      "seq": 19128806,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya mailbox list -w 10 --max-width 20",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--max-width <COLUMNS>' cannot be used multiple times\n\nUsage: himalaya mailbox list [OPTIONS]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_read_duplicate_attached_mailbox",
+      "seq": 19128807,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya message read --mailbox=a --mailbox=b 1",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--mailbox <NAME>' cannot be used multiple times\n\nUsage: himalaya message read [OPTIONS] <ID>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_send_duplicate_save",
+      "seq": 19128808,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya message send --save A --save B",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--save <MAILBOX>' cannot be used multiple times\n\nUsage: himalaya message send [OPTIONS] [-- <MESSAGE>...]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_add_duplicate_mailbox",
+      "seq": 19128809,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya message add -m inbox --mailbox foo",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--mailbox <NAME>' cannot be used multiple times\n\nUsage: himalaya message add [OPTIONS] --mailbox <NAME> [-- <MESSAGE>...]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_mailbox_list_extra_operand",
+      "seq": 19128810,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya mailbox list extra",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument 'extra' found\n\nUsage: himalaya mailbox list [OPTIONS]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_duplicate_json_at_root",
+      "seq": 19128815,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya --json --json message compose --subject Duplicate --body ignored",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--json' cannot be used multiple times\n\nUsage: himalaya [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_duplicate_json_on_message",
+      "seq": 19128816,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya message --json --json compose --subject Duplicate --body ignored",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--json' cannot be used multiple times\n\nUsage: himalaya message [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_json_once_per_level",
+      "seq": 19128817,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya --json message --json compose --json --to test@example.org --subject Valid --body draft | jq -r .subject",
+      "expect": {
+        "exit": 0,
+        "stdout": "Valid\n",
+        "stderr": ""
+      }
     }
   ]
 }

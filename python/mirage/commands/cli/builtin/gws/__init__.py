@@ -64,6 +64,11 @@ MORE_TO = Argument(
     "--to", metavar="EMAILS", help="More To addresses, comma-separated"
 )
 
+HELPER_FORMAT = Argument(
+    "--format",
+    help="Accept a gws output format. This helper always prints JSON.",
+)
+
 GWS = CLI(
     spec=GwsCommandRoot(
         name="gws",
@@ -87,6 +92,7 @@ GWS = CLI(
                         description="Read a cell range",
                         arguments=(
                             DRY_RUN,
+                            HELPER_FORMAT,
                             Argument(
                                 "--spreadsheet", metavar="ID", required=True
                             ),
@@ -99,6 +105,7 @@ GWS = CLI(
                         description="Append rows to a spreadsheet",
                         arguments=(
                             DRY_RUN,
+                            HELPER_FORMAT,
                             Argument(
                                 "--spreadsheet", metavar="ID", required=True
                             ),
@@ -108,7 +115,9 @@ GWS = CLI(
                             Argument(
                                 "--json-values",
                                 metavar="JSON",
-                                help="Append rows as a JSON array",
+                                help=(
+                                    "Append a JSON array of strings or rows of strings"
+                                ),
                             ),
                         ),
                     ),
@@ -125,6 +134,7 @@ GWS = CLI(
                         description="Append text to a document",
                         arguments=(
                             DRY_RUN,
+                            HELPER_FORMAT,
                             Argument(
                                 "--document", metavar="ID", required=True
                             ),

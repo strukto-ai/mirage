@@ -62,6 +62,7 @@ import {
   USAGE_EXIT,
 } from './constants.ts'
 import {
+  clapOption,
   clapValueRefusal,
   clickParts,
   clickUnknown,
@@ -857,12 +858,13 @@ function matchShort(
   style: UsageStyle,
   taken: Taken[],
   at: number,
+  seen: Set<string> | null,
 ): [number, WalkResult | null] | null {
   const nextToken = following[0]
   for (const vf of cs.attachSpellings) {
     if (token.startsWith(vf) && token.length > vf.length) {
       recordValue(flags, cs, vf, token.slice(vf.length), taken, at)
-      return [1, null]
+      return [1, clapRepeat(name, node, cs, seen, vf)]
     }
   }
   for (const vf of cs.valueSpellings) {
@@ -882,17 +884,41 @@ function matchShort(
     ]
     if (arity !== undefined) recordValues(flags, cs, vf, values, taken, where)
     else recordValue(flags, cs, vf, values[0] ?? '', taken, where[0] ?? at)
-    return [remaining + 1, null]
+    return [remaining + 1, clapRepeat(name, node, cs, seen, vf)]
   }
   if (cs.detachedOptionalSpellings.has(token) && optionalValue(nextToken)) {
     recordValue(flags, cs, token, nextToken, taken, at + 1)
-    return [2, null]
+    return [2, clapRepeat(name, node, cs, seen, token)]
   }
   if (cs.boolSpellings.has(token)) {
     recordBool(flags, cs, token)
-    return [1, null]
+    return [1, clapRepeat(name, node, cs, seen, token)]
   }
   return null
+}
+
+function clapRepeat(
+  name: string,
+  node: CommandSpec,
+  cs: CompiledSpec,
+  seen: Set<string> | null,
+  spelling: string,
+): WalkResult | null {
+  if (seen === null) return null
+  const dest = cs.destOf(spelling)
+  if (cs.multipleDests.has(dest) || cs.countDests.has(dest)) return null
+  if (!seen.has(dest)) {
+    seen.add(dest)
+    return null
+  }
+  const opt = cs.options.find((option) => option.names.includes(spelling))
+  const label = opt === undefined ? dest : clapOption(opt)
+  return usageError(
+    name,
+    node,
+    `error: the argument '${label}' cannot be used multiple times`,
+    UsageStyle.CLAP,
+  )
 }
 
 /**
@@ -1155,6 +1181,24 @@ export function walk(
     if (helpFlags.includes(argv[0])) argv = ['help', ...argv.slice(1)]
     else if (argv[1] !== undefined && helpFlags.includes(argv[1]))
       argv = ['help', argv[0], ...argv.slice(2)]
+    else {
+      const child = findChild(spec, argv[0])
+      if (child !== null && child.name !== 'help') {
+        const valueOptions = compileSpec(child).longValueSpellings
+        let expectingValue = false
+        for (const word of argv.slice(1)) {
+          if (word === '--') break
+          if (expectingValue) {
+            expectingValue = false
+            continue
+          }
+          if (helpFlags.includes(word)) {
+            return new WalkResult({ output: encodeText(spec.formatHelp(head, child)) })
+          }
+          expectingValue = valueOptions.has(word)
+        }
+      }
+    }
   }
   if (
     spec instanceof DefaultCommandRoot &&
@@ -1171,12 +1215,15 @@ export function walk(
     // then passes to the program verbatim.
     if (node.subcommands.length === 0) {
       if (gh && '--repo' in flags && !compileSpec(node).dest.has('--repo')) {
+        const repoFlag = argv
+          .slice(0, i)
+          .find((word) => word.startsWith('-R') || word.startsWith('--repo'))
         return usageError(
           [head, ...path].join(' '),
           node,
           'unknown option: --repo',
           style,
-          '--repo',
+          repoFlag ?? '--repo',
         )
       }
       const tape = flagOccurrences(flags)
@@ -1194,6 +1241,8 @@ export function walk(
     }
     const name = [head, ...path].join(' ')
     const cs = compileSpec(gh && node.arguments.length === 0 ? GH_GROUP : node)
+    // A global flag may occur once at each level of a clap command.
+    const seen = style === UsageStyle.CLAP ? new Set<string>() : null
     const start = i
     let descended = false
     let optionsEnded = false
@@ -1381,6 +1430,8 @@ export function walk(
             style === UsageStyle.GIT ? token : spelling,
           )
         }
+        const repeated = clapRepeat(name, node, cs, seen, spelling)
+        if (repeated !== null) return repeated
         i += 1
         continue
       }
@@ -1388,7 +1439,18 @@ export function walk(
         // Declared multi-char shorts (find-style -name) match the whole
         // token before any cluster splitting, longest first, the same
         // precedence the flat parser uses.
-        const whole = matchShort(name, node, cs, flags, token, argv.slice(i + 1), style, taken, i)
+        const whole = matchShort(
+          name,
+          node,
+          cs,
+          flags,
+          token,
+          argv.slice(i + 1),
+          style,
+          taken,
+          i,
+          seen,
+        )
         if (whole !== null) {
           const [consumed, refused] = whole
           if (refused !== null) return refused
@@ -1415,6 +1477,7 @@ export function walk(
               style,
               taken,
               i,
+              seen,
             )
             if (matched !== null) {
               const [consumed, refused] = matched
@@ -1426,6 +1489,8 @@ export function walk(
             unknown = spelling
             break
           } else if (cs.boolSpellings.has(spelling)) {
+            const repeated = clapRepeat(name, node, cs, seen, spelling)
+            if (repeated !== null) return repeated
             recordBool(flags, cs, spelling)
             j += 1
           } else {

@@ -14,9 +14,9 @@ This list is generated from Mirage's registered command tree.
 | `linear issue comment list` | List an issue's comments |
 | `linear issue comment add` | Comment on an issue |
 | `linear issue comment update` | Edit a comment |
-| `linear issue relation add` | Create an issue relation |
-| `linear issue relation list` | List incoming and outgoing relations |
-| `linear issue relation delete` | Delete an issue relation |
+| `linear issue relation add` | Relate two issues |
+| `linear issue relation list` | List an issue's relations |
+| `linear issue relation delete` | Remove a relation between two issues |
 | `linear project list` | List a team's projects |
 | `linear project view` | Show a project |
 | `linear cycle list` | List a team's cycles |
@@ -124,27 +124,27 @@ relation lets Linear restore the previous status. See
 [Linear issue properties](https://linear.app/docs/issue-property) and the
 [June 18, 2026 changelog](https://linear.app/changelog/2026-06-18-agent-assisted-project-updates).
 
-Add and delete return one normalized JSON relation. List returns an array,
-outgoing relations first, followed by incoming relations, with all pages read.
-Each row contains `relation_id`, `type`, `direction`, `issue_id`, `issue_key`,
-`related_issue_id`, `related_issue_key` and `related_issue_title`. `issue_id`
-always identifies the queried or first operand issue. Incoming `blocks` rows
-have type `blocked-by`. Incoming `duplicate` rows keep type `duplicate` and
-`direction: "incoming"`. The other issue is the duplicate in that case.
-This JSON contract deliberately differs from upstream's text output.
+Add and delete print confirmations such as
+`✓ Created relation ENG-42 blocks ENG-43`. List reads every page and groups
+relations under **Outgoing** and **Incoming**, omitting empty sections.
+Incoming blocks appear as `blocked-by`. An incoming `duplicate` means the
+other issue is the duplicate. An issue with no visible relations shows
+`No relations` below its title.
 
 Deletion requires `--yes`, also spelled `-y`, `-f`, `--force` or `--confirm`.
-The virtual CLI cannot prompt. The relation is looked up before confirmation,
+The virtual CLI always runs without prompts. You can pass `--no-input` at
+any level of the command, but it does not grant confirmation.
+The relation is looked up before confirmation,
 so a missing relation still reports that failure first. Service errors and
 false mutation success flags fail the command. Mutations are not retried
 automatically, including when a response cannot confirm the outcome.
 
-Failure output follows the virtual CLI's conventions. Missing required operands
-and unknown options exit 2. Extra operands, relation validation, missing issues
-or relations, missing confirmation and service failures exit 1. Upstream instead classifies invalid
-relation names and missing confirmation as usage errors with exit 2, and missing
-entities with exit 3. Its authentication and availability failures use exits 4
-and 5. Error wording also follows the virtual CLI rather than upstream text.
+Usage errors, including missing confirmation and invalid relation names,
+exit 2. A missing relation or an explicit `Entity not found: Issue` GraphQL
+error exits 3. If the server returns `data.issue: null` without a GraphQL
+error, the CLI reports an invalid response and exits 1.
+HTTP 401 and 403 exit 4, and HTTP 5xx errors exit 5. Other failures, including
+unconfirmed mutations with malformed replies, exit 1.
 
 ## Behavior
 
@@ -154,6 +154,6 @@ you pipe in a file from a different mount.
 
 Mirage checks command names, positional arguments and flags against
 the pinned CLI. It also compares issue views, JSON comment lists and
-issue and comment write confirmations. List columns and JSON fields can
-differ from upstream. Relation commands use the JSON format described above.
+issue and comment write confirmations, along with relation output and
+exit codes. List columns and JSON fields can differ from upstream.
 Run `linear issue update --help` for the flags this workspace supports.

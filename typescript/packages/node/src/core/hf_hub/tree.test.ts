@@ -130,6 +130,24 @@ describe('fetchRepoTree', () => {
     spy.mockRestore()
   })
 
+  it('accepts an empty list', async () => {
+    const spy = vi.spyOn(client, 'hubGetResponse').mockResolvedValue(page([]))
+    expect((await fetchRepoTree(handle())).size).toBe(0)
+    spy.mockRestore()
+  })
+
+  it.each([false, true])('refuses a non-list page (continuation: %s)', async (continuation) => {
+    const spy = vi.spyOn(client, 'hubGetResponse')
+    if (continuation) spy.mockResolvedValueOnce(page([fileRow('a.txt')], 'https://h/p2'))
+    spy.mockResolvedValueOnce({ ...page([]), data: { error: 'unexpected' } })
+    await expect(fetchRepoTree(handle({ expandCommits: true }))).rejects.toMatchObject({
+      name: 'HfHubError',
+      status: 0,
+      errorCode: 'InvalidResponse',
+    })
+    spy.mockRestore()
+  })
+
   it('reads a missing subtree as empty', async () => {
     // A key_prefix that names no folder: the Hub answers 404 EntryNotFound,
     // and there really is nothing under it (measured against huggingface.co,
