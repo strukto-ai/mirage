@@ -32,7 +32,7 @@ use core::email::mime;
 use io::{network, sync_archive};
 use policy::document;
 use utils::{compress, glob, quote, regex, sanitize, width};
-use workspace::executor::builtins::printf;
+use workspace::executor::builtins::{printf, xargs};
 
 use constants::FLUSH;
 use request::{StandardInput, standard_input};
@@ -179,6 +179,7 @@ pub fn open(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         "policy_compose" => policy::composition::open(config),
         "document" => document::open(config),
         "printf" => printf::open(config),
+        "xargs" => xargs::open(config),
         "regex" => regex::stream::open(config),
         "rev" => rev::open(config),
         "rg" => rg::open(config),

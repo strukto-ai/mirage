@@ -15,6 +15,7 @@
 import asyncio
 import logging
 import re
+import struct
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
@@ -58,8 +59,10 @@ from mirage.io.types import (
     OutputState,
 )
 from mirage.io.yield_budget import run_first
+from mirage.rs.errors import StreamRefusal
+from mirage.rs.stream import open_stream
 from mirage.runtime.types import DispatchFn
-from mirage.shell.bytes import decode_text, encode_text
+from mirage.shell.bytes import byte_view, decode_text, encode_text
 from mirage.shell.console.job_console import JobConsole
 from mirage.shell.console.pipe import PipeConsole
 from mirage.shell.console.types import Channel, OwnedStream
@@ -71,7 +74,7 @@ from mirage.shell.constants import (
 )
 from mirage.shell.join import shell_join
 from mirage.shell.variable import ShellVar, VarAttr
-from mirage.types import FileStat, PathSpec
+from mirage.types import FileStat, JsonValue, PathSpec
 from mirage.utils.quote import shell_quote
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
@@ -105,19 +108,6 @@ _POSIX_FLOOR = 4096
 _MOST_JOBS = 2147483647
 
 _INTEGER = re.compile(r"[ \t\n\v\f\r]*[+-]?[0-9]+")
-# Runs of bytes the quoting reader copies as they are: outside quotes,
-# inside a whole -I line once it has begun, and inside each quote.
-_WORD_RUN = re.compile(rb"[^ \t\n'\"\\\x00]+")
-_LINE_RUN = re.compile(rb"[^\n'\"\\\x00]+")
-_QUOTED_RUN = {
-    0x27: re.compile(rb"[^'\n\x00]+"),
-    0x22: re.compile(rb'[^"\n\x00]+'),
-}
-_QUOTE_WORDS = {0x27: "single", 0x22: "double"}
-# Vertical tab, form feed and carriage return are skipped before a word
-# but kept inside one (GNU 4.10: `\ra \vb\r` gives `a` and `b\r`), and
-# skipping one leaves a line's last blank as it was for -L.
-_SKIPPED_BEFORE_WORD = b"\x0b\x0c\x0d"
 _LETTER_ESCAPES = {
     0x61: 0x07,
     0x62: 0x08,
@@ -131,20 +121,17 @@ _LETTER_ESCAPES = {
 _HEX_DIGITS = b"0123456789abcdefABCDEF"
 _OCTAL_DIGITS = b"01234567"
 
-_NUL_IN_INPUT = (
-    "xargs: WARNING: a NUL character occurred in the input.  It cannot be "
-    "passed through in the argument list.  Did you mean to use the --null "
-    "option?\n"
-)
+_FLAG_MORE = 0x01
+_FLAG_DONE = 0x02
+_TAG_BATCH = 0x01
+_TAG_WARNING = 0x02
+_TAG_FAILURE = 0x03
+_MAX_COUNT = (1 << 53) - 1
+_EMPTY_CHUNK = b""
+
 _NO_TTY = (
     "xargs: failed to open /dev/tty for reading: No such device or address\n"
 )
-_LINE_TOO_LONG = "xargs: argument line too long\n"
-_LIST_TOO_LONG = "xargs: argument list too long\n"
-_NO_ROOM = (
-    "xargs: cannot fit single argument within argument list size limit\n"
-)
-_TEMPLATE_TOO_LONG = "xargs: command too long\n"
 _CANNOT_FORK = "xargs: cannot fork: Resource temporarily unavailable\n"
 _SIGNALED_STATUS = 125
 _CROWDED = "xargs: environment is too large for exec\n"
@@ -303,20 +290,6 @@ def _tty_abort(name: bytes) -> str:
     )
 
 
-def _unclosed(mark: int) -> str:
-    return (
-        f"xargs: unmatched {_QUOTE_WORDS[mark]} quote; by default quotes "
-        "are special to xargs unless you use the -0 option\n"
-    )
-
-
-def _before_nul(word: bytes) -> bytes:
-    # An argument is a C string: a NUL ends it, though every byte read
-    # still counts against -s (GNU 4.10: `a\0bbbbbbbbbbbb` needs 15).
-    cut = word.find(b"\0")
-    return word if cut < 0 else word[:cut]
-
-
 @dataclass
 class _Plan:
     """What the options asked for, in the order they were given.
@@ -432,496 +405,98 @@ class _Plan:
         self.slot_var = value
 
 
-class _Collector:
-    """Where the reader's words go: commands to run and messages to print,
-    in order, and the error that ended the run.
-
-    Args:
-        base (list[bytes]): the command name and its initial arguments.
-        width (int): the -s limit in bytes, a NUL counted per word.
-        flags (set[str]): -p asks first and -o reopens the terminal; there
-            is no terminal, so the first command fails each way.
-    """
-
-    def __init__(self, base: list[bytes], width: int, flags: set[str]) -> None:
-        self.base = base
-        self.width = width
-        self.ask = "p" in flags
-        self.reopen = "o" in flags
-        self.traced = "t" in flags
-        self.out: list[str | list[bytes]] = []
-        self.failure: tuple[str, int] | None = None
-        self.ended = False
-        self.waiting = False
-
-    def halted(self) -> bool:
-        return self.ended
-
-    def holding(self) -> bool:
-        # A built command waits to be run: the reader pauses until it has
-        # been handed on, so one is held at a time.
-        return self.waiting
-
-    def drain(self) -> list[str | list[bytes]]:
-        ready, self.out = self.out, []
-        self.waiting = False
-        return ready
-
-    def note(self, text: str) -> None:
-        self.out.append(text)
-
-    def stop(self, text: str, code: int = 1) -> None:
-        if self.failure is None:
-            self.failure = (text, code)
-        self.ended = True
-
-    def ship(self, line: list[bytes]) -> None:
-        if self.ask:
-            # GNU shows the line it would prompt for, then cannot read
-            # the answer.
-            self.stop(_trace(line)[:-1] + _NO_TTY)
-        elif self.reopen:
-            shown = _trace(line) if self.traced else ""
-            self.stop(shown + _tty_abort(line[0]), 125)
-        else:
-            self.out.append(line)
-            self.waiting = True
-
-    def begin(self) -> None:
-        # Most collectors check nothing before the input.
-        pass
-
-    def word_room(self) -> int:
-        """The most bytes one word may hold; a longer one is ``argument
-        line too long``, which GNU 4.10 reports at the first byte past it,
-        reading no further (with `echo` it stops 131067 bytes into a
-        longer word)."""
-        raise NotImplementedError
-
-    def word(self, word: bytes) -> None:
-        raise NotImplementedError
-
-    def line_done(self) -> None:
-        # Only -L counts lines.
-        pass
-
-    def fail(self, text: str) -> None:
-        self.stop(text)
-
-    def close(self) -> None:
-        self.ended = True
-
-
-class _Packer(_Collector):
-    """Packs words after the initial arguments, as many as -s, -n and -L
-    allow.
-
-    With -x, or -L, a command may not be cut short: a word that does not
-    fit is ``argument list too long`` (with -x only when -n asks for a
-    count), and an error drops the words gathered so far, which otherwise
-    run before xargs stops. A word too long for any command line is
-    ``argument line too long``. Without -r, input with no words still runs
-    the command once.
-
-    Args:
-        base (list[bytes]): the command name and its initial arguments.
-        width (int): the -s limit.
-        flags (set[str]): the toggles given.
-        group (int): -n, words per command; 0 has no count.
-        lines (int): -L, input lines per command; 0 has no count.
-        most_words (int): the most words one command line holds.
-    """
-
-    def __init__(
-        self,
-        base: list[bytes],
-        width: int,
-        flags: set[str],
-        *,
-        group: int,
-        lines: int,
-        most_words: int,
-    ) -> None:
-        super().__init__(base, width, flags)
-        self.group = group
-        self.lines = lines
-        self.most_words = most_words
-        self.strict = "x" in flags
-        self.whole = self.strict or lines > 0
-        self.run_empty = "r" not in flags
-        self.fixed = sum(len(word) + 1 for word in base)
-        self.held: list[bytes] = []
-        self.held_bytes = 0
-        self.lines_held = 0
-        self.shipped = False
-
-    def begin(self) -> None:
-        if self.fixed > self.width:
-            self.stop(_NO_ROOM)
-
-    def flush(self) -> None:
-        line = self.base + [_before_nul(word) for word in self.held]
-        self.held, self.held_bytes, self.lines_held = [], 0, 0
-        self.shipped = True
-        self.ship(line)
-
-    def word_room(self) -> int:
-        return self.width - self.fixed - 1
-
-    def word(self, word: bytes) -> None:
-        size = len(word) + 1
-        if len(word) > self.word_room():
-            # A word with bytes is stopped while it is read; only an empty
-            # one gets here, when -s leaves no room after the command.
-            self.fail(_LINE_TOO_LONG if word else _NO_ROOM)
-            return
-        if self.held and (
-            self.fixed + self.held_bytes + size > self.width
-            or len(self.base) + len(self.held) >= self.most_words
-        ):
-            if self.lines or (self.strict and self.group):
-                self.stop(_LIST_TOO_LONG)
-                return
-            self.flush()
-            if self.halted():
-                return
-        self.held.append(word)
-        self.held_bytes += size
-        if self.group and len(self.held) == self.group:
-            self.flush()
-
-    def line_done(self) -> None:
-        if self.lines and self.held:
-            self.lines_held += 1
-            if self.lines_held == self.lines:
-                self.flush()
-
-    def fail(self, text: str) -> None:
-        if self.held and not self.whole:
-            self.flush()
-        self.stop(text)
-
-    def close(self) -> None:
-        if self.held or (self.run_empty and not self.shipped):
-            self.flush()
-        self.ended = True
-
-
-class _Filler(_Collector):
-    """Runs the command once per -I line, the line put in place of every
-    occurrence of the string in each initial argument (not the name).
-
-    Measured on GNU 4.10: the first line must fit -s on its own and every
-    later one beside the command name, else ``argument line too long``;
-    the name must fit (``cannot fit single argument``); an argument whose
-    filled-in text, with two bytes more, exceeds -s is ``command too
-    long``, as is any initial argument when the string is empty; and the
-    whole line must fit, else ``argument list too long``.
-
-    Args:
-        base (list[bytes]): the command name and its initial arguments.
-        width (int): the -s limit.
-        flags (set[str]): the toggles given.
-        template (bytes): the string -I replaces.
-    """
-
-    def __init__(
-        self, base: list[bytes], width: int, flags: set[str], template: bytes
-    ) -> None:
-        super().__init__(base, width, flags)
-        self.template = template
-        self.later = False
-
-    def word_room(self) -> int:
-        taken = len(self.base[0]) + 1 if self.later else 0
-        return self.width - taken - 1
-
-    def word(self, word: bytes) -> None:
-        name = self.base[0]
-        # The limit is met while bytes arrive, so an empty line passes
-        # (GNU 4.10 runs `-I{} -s 5 echo` on a later empty line).
-        if word and len(word) > self.word_room():
-            self.stop(_LINE_TOO_LONG)
-            return
-        self.later = True
-        if len(name) + 1 > self.width:
-            self.stop(_NO_ROOM)
-            return
-        used = len(name) + 1
-        line = [name]
-        for part in self.base[1:]:
-            if not self.template:
-                self.stop(_TEMPLATE_TOO_LONG)
-                return
-            # The filled-in size is counted before the text is built, so
-            # a long line in a long template costs no more than -s.
-            found = part.count(self.template)
-            size = len(part) + found * (len(word) - len(self.template))
-            if size + 2 > self.width:
-                self.stop(_TEMPLATE_TOO_LONG)
-                return
-            used += size + 1
-            if used > self.width:
-                self.stop(_LIST_TOO_LONG)
-                return
-            line.append(_before_nul(self.fill(part, word)))
-        self.ship(line)
-
-    def fill(self, part: bytes, word: bytes) -> bytes:
-        # Each occurrence, left to right, never overlapping: GNU 4.10
-        # turns `aaa` into `Za` for `-I aa`.
-        return part.replace(self.template, word)
-
-
-class _QuotedReader:
-    """Splits input into words the way xargs does without -0 or -d.
-
-    Blanks and newlines separate words; '...' and "..." keep blanks and
-    take no escapes; a backslash outside them takes the next byte as it
-    is, a newline included. A newline inside quotes is an unmatched quote;
-    so is the end of input inside them, but only once the word holds a
-    byte: GNU 4.10 runs nothing and exits 0 on a lone `'`. A word cut off
-    by the end of input is dropped when it holds no byte.
-
-    A line that ends in a blank goes on into the next one, which -L counts
-    with it, and so does a line with no word on it (GNU 4.10 runs `a b`
-    once for `a <newline><newline>b` with -L1). The -E word ends the input
-    wherever a blank or newline closes it, but cut off by the end of input
-    only as the first word of its line (GNU 4.10 stops at `a<newline>STOP`
-    and passes `a STOP` on). With -I a whole line is one word: blanks
-    inside it stay, leading ones go.
-
-    Args:
-        sink (_Collector): where words go.
-        end_word (bytes | None): the -E string.
-        whole_lines (bool): -I.
-    """
-
-    def __init__(
-        self, sink: _Collector, end_word: bytes | None, whole_lines: bool
-    ) -> None:
-        self.sink = sink
-        self.end_word = end_word
-        self.whole_lines = whole_lines
-        self.word = bytearray()
-        self.begun = False
-        self.quote: int | None = None
-        self.escaped = False
-        self.previous = -1
-        self.line_open = False
-        self.word_on_line = False
-        self.warned = False
-
-    def keep(self, byte: int) -> None:
-        if byte == 0 and not self.warned:
-            self.warned = True
-            self.sink.note(_NUL_IN_INPUT)
-        self.word.append(byte)
-        self.begun = True
-        self.check_room()
-
-    def check_room(self) -> None:
-        if len(self.word) > self.sink.word_room():
-            self.sink.fail(_LINE_TOO_LONG)
-
-    def feed(self, data: bytes, at: int = 0) -> int:
-        """Reads from `at` until the data runs out, xargs stops, or a
-        command is built; returns where it stopped.
-
-        Args:
-            data (bytes): one chunk of input.
-            at (int): where to resume in it.
-        """
-        size = len(data)
-        sink = self.sink
-        while at < size and not sink.halted() and not sink.holding():
-            if self.escaped:
-                self.escaped = False
-                self.previous = data[at]
-                self.keep(data[at])
-                at += 1
-                continue
-            if self.quote is not None:
-                after = self.copy_run(data, at, _QUOTED_RUN[self.quote])
-                if after > at:
-                    at = after
-                    continue
-                byte = data[at]
-                at += 1
-                self.previous = byte
-                if byte == self.quote:
-                    self.quote = None
-                elif byte == 0x0A:
-                    sink.fail(_unclosed(self.quote))
-                else:
-                    self.keep(byte)
-                continue
-            if not self.begun and data[at] in _SKIPPED_BEFORE_WORD:
-                at += 1
-                continue
-            run = _LINE_RUN if self.whole_lines and self.begun else _WORD_RUN
-            after = self.copy_run(data, at, run)
-            if after > at:
-                self.begun = True
-                at = after
-                continue
-            byte = data[at]
-            at += 1
-            if byte == 0x5C:
-                self.escaped = True
-            elif byte in (0x27, 0x22):
-                self.quote = byte
-                self.begun = True
-            elif byte == 0x0A:
-                carried = not self.whole_lines and self.previous in (
-                    0x20,
-                    0x09,
-                )
-                if self.begun:
-                    self.finish_word(cut_off=False)
-                ends = not carried and self.word_on_line
-                self.word_on_line = False
-                if ends and not sink.halted():
-                    self.line_open = False
-                    sink.line_done()
-            elif byte in (0x20, 0x09):
-                if self.begun and not self.whole_lines:
-                    self.finish_word(cut_off=False)
-            else:
-                self.keep(byte)
-            self.previous = byte
-        return at
-
-    def copy_run(self, data: bytes, at: int, run: re.Pattern[bytes]) -> int:
-        # Copies the bytes from `at` that need no decision, but no more
-        # than one past what the word may hold; returns where the next
-        # one starts.
-        most = max(1, self.sink.word_room() - len(self.word) + 1)
-        found = run.match(data, at, at + most)
-        if found is None:
-            return at
-        self.word += found.group()
-        self.previous = data[found.end() - 1]
-        self.check_room()
-        return found.end()
-
-    def finish_word(self, cut_off: bool) -> None:
-        word = bytes(self.word)
-        self.word.clear()
-        self.begun = False
-        if self.end_word is not None and not (cut_off and self.line_open):
-            if _before_nul(word) == self.end_word:
-                self.sink.close()
-                return
-        self.line_open = self.word_on_line = True
-        self.sink.word(word)
-
-    def end(self) -> bool:
-        """Finishes the input; False when it paused with a command built
-        from the last word, to be called again once that has been run."""
-        sink = self.sink
-        if sink.halted():
-            return True
-        if self.word:
-            if self.quote is not None:
-                sink.fail(_unclosed(self.quote))
-                return True
-            self.finish_word(cut_off=True)
-            if sink.holding() and not sink.halted():
-                return False
-        if not sink.halted():
-            sink.close()
-        return True
-
-
-class _SplitReader:
-    """Splits input at one byte (-0, -d): every piece is a word as it
-    stands, an empty one included, and counts as a line for -L; a last
-    piece with no separator after it is a word too when it holds a byte.
-
-    Args:
-        sink (_Collector): where words go.
-        separator (int): the byte.
-    """
-
-    def __init__(self, sink: _Collector, separator: int) -> None:
-        self.sink = sink
-        self.separator = bytes([separator])
-        self.piece = bytearray()
-
-    def feed(self, data: bytes, at: int = 0) -> int:
-        """Reads from `at` until the data runs out, xargs stops, or a
-        command is built; returns where it stopped.
-
-        Args:
-            data (bytes): one chunk of input.
-            at (int): where to resume in it.
-        """
-        while not self.sink.halted() and not self.sink.holding():
-            cut = data.find(self.separator, at)
-            if not self.take(data, at, len(data) if cut < 0 else cut):
-                return len(data)
-            if cut < 0:
-                return len(data)
-            at = cut + 1
-            self.hand_over()
-        return at
-
-    def take(self, data: bytes, start: int, stop: int) -> bool:
-        # Copies no more than one byte past what the word may hold, so an
-        # item that never ends stops at the limit.
-        room = self.sink.word_room()
-        most = max(1, room - len(self.piece) + 1)
-        self.piece += data[start : min(stop, start + most)]
-        if self.piece and len(self.piece) > room:
-            self.sink.fail(_LINE_TOO_LONG)
-            return False
-        return True
-
-    def hand_over(self) -> None:
-        word = bytes(self.piece)
-        self.piece.clear()
-        self.sink.word(word)
-        if not self.sink.halted():
-            self.sink.line_done()
-
-    def end(self) -> bool:
-        """Finishes the input; False when it paused with a command built
-        from the last piece, to be called again once that has been run."""
-        if self.piece and not self.sink.halted():
-            self.hand_over()
-            if self.sink.holding() and not self.sink.halted():
-                return False
-        if not self.sink.halted():
-            self.sink.close()
-        return True
-
-
-def _assemble(
+def _stream_config(
     plan: _Plan, base: list[bytes], room: int
-) -> tuple[_Collector, _QuotedReader | _SplitReader]:
-    if plan.template is not None:
-        sink: _Collector = _Filler(
-            base, plan.width, plan.flags, encode_text(plan.template)
-        )
-    else:
-        sink = _Packer(
-            base,
-            plan.width,
-            plan.flags,
-            group=plan.group,
-            lines=plan.lines,
-            # GNU 4.10 tries at most room / 8 - 2 words in one line (with
-            # -s 2095097 and 300000 empty -0 items it tries 261885, then
-            # halves what exec refuses; that retry is not modelled).
-            most_words=room // 8 - 2,
-        )
-    if plan.separator is not None:
-        return sink, _SplitReader(sink, plan.separator)
-    end_word = (
-        encode_text(plan.end_word) if plan.end_word is not None else None
-    )
-    return sink, _QuotedReader(sink, end_word, plan.template is not None)
+) -> dict[str, JsonValue]:
+    """Normalize host options into the ``mirage-rs`` ``xargs`` stream config.
+
+    Args:
+        plan (_Plan): parsed xargs options.
+        base (list[bytes]): command name and initial arguments as raw bytes.
+        room (int): POSIX argument space left after the environment.
+    """
+    return {
+        "base": [byte_view(word) for word in base],
+        "width": plan.width,
+        "group": min(plan.group, _MAX_COUNT),
+        "lines": min(plan.lines, _MAX_COUNT),
+        "strict": "x" in plan.flags,
+        "no_run_if_empty": "r" in plan.flags,
+        # GNU 4.10 tries at most room / 8 - 2 words in one line (with
+        # -s 2095097 and 300000 empty -0 items it tries 261885, then
+        # halves what exec refuses; that retry is not modelled).
+        "most_words": max(0, room // 8 - 2),
+        "template": (
+            byte_view(plan.template) if plan.template is not None else None
+        ),
+        "separator": plan.separator,
+        "end_word": (
+            byte_view(plan.end_word)
+            if plan.separator is None and plan.end_word is not None
+            else None
+        ),
+    }
+
+
+def _decode_frame(
+    raw: bytes, prefix: list[bytes]
+) -> tuple[int, list[str | list[bytes] | tuple[str, int]]]:
+    """Decode one binary frame emitted by the ``mirage-rs`` ``xargs`` stream.
+
+    Args:
+        raw (bytes): frame returned by ``feed`` or ``finish``.
+        prefix (list[bytes]): initial argv prefix prepended to each batch.
+    """
+    if not raw:
+        return 0, []
+    flags = raw[0]
+    at = 1
+    size = len(raw)
+    events: list[str | list[bytes] | tuple[str, int]] = []
+    while at < size:
+        tag = raw[at]
+        at += 1
+        if tag == _TAG_BATCH:
+            (argc,) = struct.unpack_from("<I", raw, at)
+            at += 4
+            words = list(prefix)
+            for _ in range(argc):
+                (length,) = struct.unpack_from("<I", raw, at)
+                at += 4
+                words.append(raw[at : at + length])
+                at += length
+            events.append(words)
+        elif tag == _TAG_WARNING:
+            (length,) = struct.unpack_from("<I", raw, at)
+            at += 4
+            events.append(raw[at : at + length].decode())
+            at += length
+        elif tag == _TAG_FAILURE:
+            status = raw[at]
+            at += 1
+            (length,) = struct.unpack_from("<I", raw, at)
+            at += 4
+            events.append((raw[at : at + length].decode(), status))
+            at += length
+        else:
+            raise RuntimeError(f"xargs: unexpected stream tag {tag}")
+    return flags, events
+
+
+def _prompt_failure(plan: _Plan, line: list[bytes]) -> tuple[str, int] | None:
+    """Host-side refusal for -p and -o, which need a controlling terminal.
+
+    Args:
+        plan (_Plan): parsed xargs options.
+        line (list[bytes]): ready argv line about to run.
+    """
+    if "p" in plan.flags:
+        # GNU shows the line it would prompt for, then cannot read the answer.
+        return _trace(line)[:-1] + _NO_TTY, 1
+    if "o" in plan.flags:
+        shown = _trace(line) if "t" in plan.flags else ""
+        return shown + _tty_abort(line[0]), _SIGNALED_STATUS
+    return None
 
 
 def _trace(line: list[bytes]) -> str:
@@ -1494,18 +1069,26 @@ async def handle_xargs(
         plan.notes += _limits_report(environment, room, plan.width)
 
     base = [encode_text(word) for word in parse.operands or ["echo"]]
-    sink, reader = _assemble(plan, base, room)
+    prefix = [base[0]] if plan.template is not None else base
+    stream_failure: tuple[str, int] | None = None
     unclosed: list[OSError] = []
 
     async def events() -> AsyncGenerator[str | list[bytes], None]:
+        nonlocal stream_failure
         # With a statement to write to, its notes are said there first,
         # as xargs says them before it reads.
         if plan.notes and statement is not None:
             yield plan.notes
-        source = chunks(data)
         try:
-            sink.begin()
-            while not sink.halted():
+            stream = open_stream("xargs", _stream_config(plan, base, room))
+        except StreamRefusal as refused:
+            stream_failure = (f"{refused.message}\n", refused.status)
+            yield stream_failure[0]
+            return
+        source = chunks(data)
+        halted = False
+        try:
+            while not halted:
                 try:
                     chunk = await anext(source, None)
                 except READ_FAILURES as exc:
@@ -1517,25 +1100,49 @@ async def handle_xargs(
                 # Each command goes to the runner as soon as it is built,
                 # before the rest of the chunk is read.
                 if chunk is None:
-                    finished = False
-                    while not finished:
-                        finished = reader.end()
-                        for event in sink.drain():
-                            yield event
-                    break
-                at = 0
+                    finishing = True
+                    raw = stream.finish()
+                else:
+                    if not chunk:
+                        continue
+                    finishing = False
+                    raw = stream.feed(chunk)
                 while True:
-                    at = reader.feed(chunk, at)
-                    for event in sink.drain():
-                        yield event
-                    if at >= len(chunk) or sink.halted():
+                    flags, items = _decode_frame(raw, prefix)
+                    for item in items:
+                        if isinstance(item, list):
+                            prompted = _prompt_failure(plan, item)
+                            if prompted is not None:
+                                stream_failure = prompted
+                                halted = True
+                                break
+                            yield item
+                        elif isinstance(item, str):
+                            yield item
+                        else:
+                            if stream_failure is None:
+                                stream_failure = item
+                            halted = True
+                    if flags & _FLAG_DONE:
+                        halted = True
+                    if halted or not (flags & _FLAG_MORE):
                         break
+                    raw = (
+                        stream.finish()
+                        if finishing
+                        else stream.feed(_EMPTY_CHUNK)
+                    )
+                if finishing:
+                    break
         finally:
-            await source.aclose()
+            try:
+                stream.close()
+            finally:
+                await source.aclose()
         # The error that ended the input is said as the reader meets it,
         # while the commands built before it may still run.
-        if sink.failure is not None:
-            yield sink.failure[0]
+        if stream_failure is not None:
+            yield stream_failure[0]
 
     notes = encode_text(plan.notes)
     # xargs itself writes nothing to its stdout: once its reader leaves,
@@ -1617,10 +1224,10 @@ async def handle_xargs(
                 await asyncio.gather(driving, return_exceptions=True)
         if stop is not None:
             merged.exit_code = stop
-        elif sink.failure is not None:
+        elif stream_failure is not None:
             # A command that failed outranks xargs's own error: GNU 4.10
             # exits 123 on `X1 'c` when X1 fails.
-            merged.exit_code = 123 if failed else sink.failure[1]
+            merged.exit_code = 123 if failed else stream_failure[1]
         else:
             merged.exit_code = 123 if failed else 0
         # A standard input that failed to read fails its close as GNU
