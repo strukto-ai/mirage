@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,9 @@ from mirage.commands.cli.builtin.git.index_file import (
     read_index,
     unchanged,
     with_fingerprint,
+    write_index,
 )
+from mirage.commands.cli.builtin.git.types import IndexState
 from mirage.types import FileStat, FileType
 from tests.commands.cli.builtin.git.conftest import odd_names
 
@@ -121,6 +124,20 @@ async def test_a_broken_index_is_refused_in_git_words():
             b"",
             b"fatal: .git/index: index file smaller than expected\n",
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entries", [{b"a.txt": ENTRY}, {}])
+async def test_a_written_index_ends_with_the_checksum_of_what_is_before_it(
+    git_rw, repo_path: Path, entries: dict[bytes, IndexEntry]
+):
+    state = IndexState(entries=entries, conflicts={}, merging=False)
+    await write_index(git_rw.vfs, GITDIR, state)
+    data = (repo_path / ".git" / "index").read_bytes()
+    assert data[-20:] == hashlib.sha1(data[:-20]).digest()
+    assert list((await read_index(git_rw.vfs, GITDIR)).entries) == list(
+        entries
+    )
 
 
 def _stat(fingerprint: str | None) -> FileStat:

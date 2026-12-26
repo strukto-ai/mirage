@@ -15,6 +15,8 @@
 import { describe, expect, it } from 'vitest'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { FileStat, FileType, MountMode } from '../../../../types.ts'
+import { Digest } from '../../../../utils/hash.ts'
+import { toHex } from '../../../../utils/hex.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { GIT } from './index.ts'
 import { unchanged, withFingerprint } from './index_file.ts'
@@ -215,6 +217,19 @@ describe('the index file', () => {
       const short = 'fatal: .git/index: index file smaller than expected\n'
       expect(await broken(whole.slice(0, 20))).toEqual([128, '', short])
       expect(await broken(whole.slice(0, 80))).toEqual([128, '', short])
+    })
+  })
+
+  it('ends with the checksum of what is before it, with rows and with none', async () => {
+    await withOddNames(async (shell, ws) => {
+      for (const line of ['git add .', 'git rm -rq --cached .']) {
+        expect(await shell(`cd /r/a; ${line}`)).toEqual([0, '', ''])
+        const data = await ws.vfs.read(INDEX)
+        const digest = new Digest('sha1')
+        digest.update(data.subarray(0, -20))
+        expect(toHex(data.subarray(-20))).toBe(digest.digest())
+      }
+      expect((await ws.vfs.read(INDEX)).length).toBe(32)
     })
   })
 

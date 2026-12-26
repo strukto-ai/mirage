@@ -187,12 +187,13 @@ async def write_index(vfs: Files, gitdir: PathSpec, state: IndexState) -> None:
     """Write ``.git/index`` back through the dispatcher.
 
     Written whole, because that is what the format is: a header, every
-    entry in path order, then a checksum over all of it. git writes a
-    temporary file and renames it so a reader never sees half an index;
-    that cannot be reproduced here, since a mount offers no atomic
-    rename across every backend, and a torn write would leave the
-    repository unreadable. What bounds the risk instead is that the
-    index is small and written in one call.
+    entry in path order, then a checksum over all of it, which dulwich
+    leaves to its own ``Index.write``. git writes a temporary file and
+    renames it so a reader never sees half an index; that cannot be
+    reproduced here, since a mount offers no atomic rename across every
+    backend, and a torn write would leave the repository unreadable. What
+    bounds the risk instead is that the index is small and written in one
+    call.
 
     Args:
         vfs (Files): the session's files.
@@ -205,7 +206,10 @@ async def write_index(vfs: Files, gitdir: PathSpec, state: IndexState) -> None:
     merged.update(state.conflicts)
     buffer = BytesIO()
     write_index_dict(cast(IO[bytes], buffer), merged)
-    await write_file(vfs, gitdir.join("index"), buffer.getvalue())
+    data = buffer.getvalue()
+    await write_file(
+        vfs, gitdir.join("index"), data + hashlib.sha1(data).digest()
+    )
 
 
 def refuse_unresolved(state: IndexState) -> None:
