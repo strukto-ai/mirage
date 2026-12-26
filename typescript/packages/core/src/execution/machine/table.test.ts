@@ -28,6 +28,7 @@ import type { ByteSource } from '../../io/types.ts'
 import type { OutputFn, RunAnswer, RunResult } from '../../runtime/types.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
+import type { ExecuteResult } from '../../workspace/workspace/types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { MachineName, type MachinePid } from '../types.ts'
 import { ProcessTable } from '../process/table.ts'
@@ -374,6 +375,20 @@ async function started(box: Sleeper): Promise<void> {
   const deadline = Date.now() + 5000
   while (box.rows.length === 0 && Date.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 10))
+}
+
+// `line`'s answer, its limit of 0.1 s falling once its program has started,
+// however slow the machine.
+async function pastLimit(box: Sleeper, ws: Workspace, line: string): Promise<ExecuteResult> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const run = ws.shell(line)
+  try {
+    while (box.rows.length === 0) await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(100)
+  } finally {
+    vi.useRealTimers()
+  }
+  return run
 }
 
 // Each box captures `train`, so the first listed takes it and a line can
@@ -907,7 +922,7 @@ describe('MachineTable scans', () => {
     const box = new Handler('a', 10)
     const ws = sleepers({ a: box })
     try {
-      const said = await ws.shell('timeout --foreground -s USR1 0.1 train 1')
+      const said = await pastLimit(box, ws, 'timeout --foreground -s USR1 0.1 train 1')
       expect(said.exitCode).toBe(124)
       expect(box.sent.map(([, signum]) => signum)).toEqual([10])
     } finally {
@@ -938,7 +953,9 @@ describe('MachineTable scans', () => {
     const box = new Handler('a', 15)
     const ws = sleepers({ a: box })
     try {
-      const said = await ws.shell(
+      const said = await pastLimit(
+        box,
+        ws,
         'timeout --preserve-status 0.1 sh -c \'trap "exit 3" TERM; train 1\'',
       )
       expect(said.exitCode).toBe(3)
@@ -996,7 +1013,7 @@ describe('MachineTable scans', () => {
     const box = new Handler('a', 10)
     const ws = sleepers({ a: box })
     try {
-      const said = await ws.shell('timeout -p --foreground -s USR1 0.1 train 1')
+      const said = await pastLimit(box, ws, 'timeout -p --foreground -s USR1 0.1 train 1')
       expect(said.exitCode).toBe(143)
     } finally {
       box.finish()
@@ -1008,7 +1025,7 @@ describe('MachineTable scans', () => {
     const box = new Handler('a', 28)
     const ws = sleepers({ a: box })
     try {
-      const said = await ws.shell(`timeout ${how}-s WINCH 0.1 train 1`)
+      const said = await pastLimit(box, ws, `timeout ${how}-s WINCH 0.1 train 1`)
       expect(said.exitCode).toBe(124)
       expect(new Set(box.sent.map(([, signum]) => signum))).toEqual(
         new Set(how === '' ? [28, 18] : [28]),

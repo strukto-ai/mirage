@@ -450,6 +450,29 @@ async def test_a_chunk_read_that_waited_keeps_what_a_line_read_left():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("read", "answer"),
+    [(AsyncLineIterator.peek, True), (AsyncLineIterator.read_chunk, b"c")],
+    ids=["peek", "read_chunk"],
+)
+async def test_a_pull_that_gave_a_turn_reads_what_landed_meanwhile(
+    monkeypatch, read, answer
+):
+    gate, waiting = asyncio.Event(), asyncio.Event()
+    reader = AsyncLineIterator(_gated(gate, waiting, [b"bc", b"d"]))
+    assert await reader.readline() == b"a"
+    first = asyncio.create_task(reader.read1(1))
+    await waiting.wait()
+    with monkeypatch.context() as patch:
+        patch.setattr("mirage.io.yield_budget.YIELD_CALLS", 0)
+        second = asyncio.create_task(read(reader))
+        await asyncio.sleep(0)
+    gate.set()
+    assert await asyncio.gather(first, second) == [b"b", answer]
+    assert reader.loaded == len(b"a\nbc")
+
+
+@pytest.mark.asyncio
 async def test_a_discard_during_a_pull_closes_once_the_pull_settles():
     gate, waiting, closed = asyncio.Event(), asyncio.Event(), []
     reader = AsyncLineIterator(_gated(gate, waiting, [b"b\n"], closed))

@@ -27,6 +27,7 @@ from mirage.execution.machine.types import (
 )
 from mirage.execution.process.table import ProcessTable
 from mirage.execution.types import MachineName, MachinePid
+from mirage.io.types import IOResult
 from mirage.machine.constants import (
     CGROUP_LINE,
     CHECK_LINE,
@@ -232,6 +233,20 @@ async def _started(box: _Sleeper) -> None:
     async with asyncio.timeout(5):
         while not box.rows:
             await asyncio.sleep(0.01)
+
+
+async def _past_limit(
+    monkeypatch: pytest.MonkeyPatch, box: _Sleeper, ws: Workspace, line: str
+) -> IOResult:
+    """``line``'s answer, its limit of a minute falling once its program
+    has started, however slow the machine.
+    """
+    run = asyncio.ensure_future(ws.shell(line))
+    await _started(box)
+    loop = asyncio.get_running_loop()
+    now = loop.time
+    monkeypatch.setattr(loop, "time", lambda: now() + 60)
+    return await asyncio.wait_for(run, 5)
 
 
 def _capturing(
@@ -905,11 +920,13 @@ class _Handler(_Sleeper):
 
 
 @pytest.mark.asyncio
-async def test_a_foreground_timeout_sends_to_the_program_it_runs():
+async def test_a_foreground_timeout_sends_to_the_program_it_runs(monkeypatch):
     box = _Handler("a", 10)
     ws = _sleepers(a=box)
     try:
-        said = await ws.shell("timeout --foreground -s USR1 0.1 train 1")
+        said = await _past_limit(
+            monkeypatch, box, ws, "timeout --foreground -s USR1 60 train 1"
+        )
         assert said.exit_code == 124
         assert [signum for _, signum in box.sent] == [10]
     finally:
@@ -940,16 +957,18 @@ async def test_a_foreground_timeout_ends_the_shell_it_runs():
 # the program answers the group's signal as sent and the shell's action
 # still runs once it ends.
 @pytest.mark.asyncio
-async def test_a_trapping_shell_runs_its_action_after_its_last_program():
+async def test_a_trapping_shell_runs_its_action_after_its_last_program(
+    monkeypatch,
+):
     box = _Handler("a", 15)
     ws = _sleepers(a=box)
     try:
-        said = await asyncio.wait_for(
-            ws.shell(
-                "timeout --preserve-status 0.1 "
-                "sh -c 'trap \"exit 3\" TERM; train 1'"
-            ),
-            5,
+        said = await _past_limit(
+            monkeypatch,
+            box,
+            ws,
+            "timeout --preserve-status 60 "
+            "sh -c 'trap \"exit 3\" TERM; train 1'",
         )
         assert said.exit_code == 3
         assert {signum for _, signum in box.sent} == {15}
@@ -978,15 +997,19 @@ async def test_a_foreground_timeout_leaves_a_shell_s_background_program():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("how", ["", "--foreground "])
-async def test_a_program_that_handles_quit_outlives_a_timeout(how):
+async def test_a_program_that_handles_quit_outlives_a_timeout(
+    monkeypatch, how
+):
     box = _Handler("a", 0)
     ws = _sleepers(a=box)
     try:
         run = asyncio.ensure_future(
-            ws.shell(f"timeout {how}-s QUIT 0.1 train 1")
+            _past_limit(
+                monkeypatch, box, ws, f"timeout {how}-s QUIT 60 train 1"
+            )
         )
         want = {3, 18} if how == "" else {3}
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(70):
             while not want <= {signum for _, signum in box.sent}:
                 await box.heard.wait()
                 box.heard.clear()
@@ -1002,11 +1025,15 @@ async def test_a_program_that_handles_quit_outlives_a_timeout(how):
 
 
 @pytest.mark.asyncio
-async def test_a_timeout_keeps_the_status_of_a_program_that_handled_it():
+async def test_a_timeout_keeps_the_status_of_a_program_that_handled_it(
+    monkeypatch,
+):
     box = _Handler("a", 10)
     ws = _sleepers(a=box)
     try:
-        said = await ws.shell("timeout -p --foreground -s USR1 0.1 train 1")
+        said = await _past_limit(
+            monkeypatch, box, ws, "timeout -p --foreground -s USR1 60 train 1"
+        )
         assert said.exit_code == 143
     finally:
         box.ended.set()
@@ -1015,11 +1042,15 @@ async def test_a_timeout_keeps_the_status_of_a_program_that_handled_it():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("how", ["", "--foreground "])
-async def test_a_timeout_forwards_a_kept_signal_to_the_program(how):
+async def test_a_timeout_forwards_a_kept_signal_to_the_program(
+    monkeypatch, how
+):
     box = _Handler("a", 28)
     ws = _sleepers(a=box)
     try:
-        said = await ws.shell(f"timeout {how}-s WINCH 0.1 train 1")
+        said = await _past_limit(
+            monkeypatch, box, ws, f"timeout {how}-s WINCH 60 train 1"
+        )
         assert said.exit_code == 124
         assert {signum for _, signum in box.sent} == (
             {28, 18} if how == "" else {28}
