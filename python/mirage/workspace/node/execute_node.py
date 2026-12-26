@@ -40,6 +40,7 @@ from mirage.context.session_context import (
     runs_in_place,
 )
 from mirage.execution.context import new_line_id
+from mirage.execution.job import JobTable
 from mirage.execution.line.handle import LineHandle
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.table import ProcessTable
@@ -331,6 +332,7 @@ async def _recurse_stage(
     call_stack: CallStack | None = None,
     *,
     sink: JobConsole | None = None,
+    job_table: JobTable | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Recurse wrapper for one pipeline stage.
 
@@ -351,8 +353,14 @@ async def _recurse_stage(
         stdin (Any): input stream.
         call_stack (CallStack | None): shell call stack.
         sink (JobConsole | None): the stage's pipe console.
+        job_table (JobTable | None): the stage's own jobs, None for one
+            the shell runs itself.
     """
-    deps = with_opts(deps, {"sink": sink})
+    opts: ExecuteNodeOpts = {"sink": sink}
+    if job_table is not None:
+        opts["job_table"] = job_table
+        recurse = partial(recurse, job_table=job_table)
+    deps = with_opts(deps, opts)
     for command, hoisted in zip(stages.commands, stages.redirects):
         if command is not node or not hoisted:
             continue
@@ -457,7 +465,7 @@ async def _run_pipeline(
             deps.dispatch,
             stdin,
             call_stack,
-            processes,
+            deps.job_table,
             execute_fn,
             deps.registry.io.buffer_bytes,
             deps.sink,

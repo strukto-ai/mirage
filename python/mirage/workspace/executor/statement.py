@@ -312,6 +312,27 @@ def _invoked(
     return None if head is None else (head[0], functions)
 
 
+def drops_jobs(
+    command: TSNodeLike, session: SessionState, words: Sequence[str]
+) -> bool:
+    """Whether a pipeline stage that is one command lets go of its shell's
+    job list as it runs, as bash's does for a function and for a builtin
+    other than ``jobs``. Its words have expanded by then, so a
+    ``$(jobs)`` among them listed those jobs.
+
+    Args:
+        command (TSNodeLike): the command.
+        session (SessionState): whose functions a name may call.
+        words (Sequence[str]): what its words expanded to, its name first.
+    """
+    invoked = _invoked(command, words)
+    return (
+        invoked is not None
+        and invoked[0] != "jobs"
+        and not forks(command, session, words)
+    )
+
+
 def nested_shell(node: TSNodeLike, session: SessionState) -> bool:
     """Whether a statement runs a nested shell (``sh -c``), which bash
     execs in place of a shell that forked to run it alone, so a signal

@@ -104,6 +104,41 @@
         "stdout": "once\ndone\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "job_a_stage_knows_only_its_own_jobs",
+      "seq": 513031,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(sleep 5 & s=$!; { sleep 0.1 & wait; jobs; echo group; } | cat; f() { wait; echo function; }; f | cat; { wait -n; echo $?; wait %1; echo $?; wait $s; echo $?; disown; kill %1; } 2>&1 | sed 's/pid [0-9]*/pid N/'; jobs | grep -c sleep; echo \"$(jobs)\" | grep -c sleep; shopt -s lastpipe; kill $s; echo | { wait $s; echo $?; }) 2>/dev/null",
+      "expect": {
+        "exit": 0,
+        "stdout": "group\nfunction\n127\nbash: line 1: wait: %1: no such job\n127\nbash: line 1: wait: pid N is not a child of this shell\n127\nbash: line 1: disown: current: no such job\nbash: line 1: kill: %1: no such job\n1\n1\n143\n",
+        "stderr": ""
+      }
     }
   ]
 }

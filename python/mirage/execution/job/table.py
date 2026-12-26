@@ -224,8 +224,9 @@ class JobTable:
                 in memory, private to this table.
             processes (ProcessTable | None): where the jobs run.
             parent (JobTable | None): the table of the shell a ``$( )``
-                is part of, whose jobs ``jobs`` still lists there, as
-                bash's does; its ``wait`` and ``kill`` reach none of them.
+                or a pipeline stage was forked from, whose jobs ``jobs``
+                still lists there, as bash's does; its ``wait`` and
+                ``kill`` reach none of them.
             clock (Clock | None): the workspace clock a job's
                 ``created_at`` is read on; None is the system clock.
             daemon (str | None): the id of the daemon this table runs
@@ -306,16 +307,16 @@ class JobTable:
 
     def child(self, parent: "JobTable | None" = None) -> "JobTable":
         """A table for a child shell (``bash -c``, a script, ``( )``,
-        ``$( )``): a job list of its own on the same processes, kept in
-        memory, since a child shell's jobs end with it on this workspace
-        and no other one lists them.
+        ``$( )``, a pipeline stage): a job list of its own on the same
+        processes, kept in memory, since a child shell's jobs end with it
+        on this workspace and no other one lists them.
 
         It lists and stops other workspaces' processes through this
         table, on the workspace's store.
 
         Args:
-            parent (JobTable | None): the table a ``$( )`` still lists
-                in ``jobs``.
+            parent (JobTable | None): the table whose jobs ``jobs``
+                still lists there.
         """
         table = JobTable(None, self.processes, parent, self.clock, self.daemon)
         table._plane = self._plane

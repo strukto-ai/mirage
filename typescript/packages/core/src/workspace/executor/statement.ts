@@ -247,6 +247,25 @@ function invoked(
 }
 
 /**
+ * Whether a pipeline stage that is one command lets go of its shell's job list
+ * as it runs, as bash's does for a function and for a builtin other than
+ * `jobs`. Its words have expanded by then, so a `$(jobs)` among them listed
+ * those jobs. Mirrors Python's drops_jobs.
+ *
+ * @param command the command.
+ * @param session whose functions a name may call.
+ * @param words what its words expanded to, its name first.
+ */
+export function dropsJobs(
+  command: TSNodeLike,
+  session: SessionState,
+  words: readonly string[],
+): boolean {
+  const found = invoked(command, words)
+  return found !== null && found[0] !== 'jobs' && !forks(command, session, words)
+}
+
+/**
  * Whether a statement runs a nested shell (`sh -c`), which bash execs in
  * place of a shell that forked to run it alone, so a signal to that shell
  * ends it. Mirrors Python's nested_shell.

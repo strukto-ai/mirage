@@ -229,9 +229,10 @@ export class JobTable {
   constructor(
     store: ExecutionStore | null = null,
     readonly processes = new ProcessTable(),
-    // The table of the shell a `$( )` is part of, whose jobs `jobs` still
-    // lists there, as bash's does; its `wait` and `kill` reach none of them.
-    readonly parent: JobTable | null = null,
+    // The table of the shell a `$( )` or a pipeline stage was forked from,
+    // whose jobs `jobs` still lists there, as bash's does; its `wait` and
+    // `kill` reach none of them.
+    public parent: JobTable | null = null,
     // The workspace clock a job's `createdAt` is read on.
     readonly clock: Clock = new SystemClock(),
     // The daemon this table runs on; omitted is a fresh one, a daemon no
@@ -243,12 +244,12 @@ export class JobTable {
   }
 
   /**
-   * A table for a child shell (`bash -c`, a script, `( )`, `$( )`): a job
-   * list of its own on the same processes, kept in memory, since a child
-   * shell's jobs end with it on this workspace and no other one lists
-   * them. `parent` is the table a `$( )` still lists in `jobs`. It lists
-   * and stops other workspaces' processes through this table, on the
-   * workspace's store.
+   * A table for a child shell (`bash -c`, a script, `( )`, `$( )`, a
+   * pipeline stage): a job list of its own on the same processes, kept in
+   * memory, since a child shell's jobs end with it on this workspace and no
+   * other one lists them. `parent` is the table whose jobs `jobs` still
+   * lists there. It lists and stops other workspaces' processes through this
+   * table, on the workspace's store.
    */
   child(parent: JobTable | null = null): JobTable {
     const table = new JobTable(null, this.processes, parent, this.clock, this.daemon)
