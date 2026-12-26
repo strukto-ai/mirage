@@ -1303,23 +1303,36 @@ class MountEntry:
             subtree=mark.subtree,
         )
 
-    def spells(self, virtual: str) -> bool:
-        """Whether this VFS can hold a name written as ``virtual`` is
-        (``byte_names``).
+    def unspelled(self, virtual: str) -> str | None:
+        """The first name down ``virtual`` that this VFS cannot hold
+        (``byte_names``), as the path that ends there; None when it can
+        hold them all.
 
         Args:
-            virtual (str): the name's virtual path on this mount.
+            virtual (str): a virtual path on this mount.
         """
-        return (
-            self.vfs.byte_names
-            or is_utf8(virtual)
-            or is_utf8(self._scope(virtual).vfs_path)
-        )
+        if self.vfs.byte_names or is_utf8(virtual):
+            return None
+        base = self.prefix.rstrip("/")
+        names = virtual[len(base) :].strip("/").split("/")
+        for at, name in enumerate(names, 1):
+            if not is_utf8(name):
+                return "/".join([base, *names[:at]])
+        return None
+
+    def spells(self, virtual: str) -> bool:
+        """Whether this VFS can hold every name down ``virtual``.
+
+        Args:
+            virtual (str): a virtual path on this mount.
+        """
+        return self.unspelled(virtual) is None
 
     def require_spelled(
         self, name: str, path: PathSpec, kwargs: Mapping[str, Any]
     ) -> None:
-        """Refuse a name this VFS cannot hold (``_unspelled``).
+        """Refuse a name this VFS cannot hold: nothing is there (ENOENT),
+        and the name itself cannot be made (EINVAL).
 
         Args:
             name (str): the function name.
@@ -1327,37 +1340,31 @@ class MountEntry:
             kwargs (Mapping[str, Any]): its keywords, a rename's or a
                 copy's ``dst`` among them.
         """
-        if not self.spells(path.virtual):
+        first = self.unspelled(path.virtual)
+        if first is not None:
             mark = declared(type(self.vfs), name)
-            makes = mark is not None and (
-                mark.creates or mark.effect is Effect.CREATE
+            makes = (
+                mark is not None
+                and (mark.creates or mark.effect is Effect.CREATE)
+                and not kwargs.get("no_create")
             )
-            raise self._unspelled(
-                path,
-                makes and not kwargs.get("no_create"),
-                parents=bool(kwargs.get("parents")),
+            if makes and first == path.virtual.rstrip("/"):
+                raise invalid_name(path)
+            raise (
+                invalid_name(first)
+                if makes and kwargs.get("parents")
+                else enoent(path)
             )
         dst = kwargs.get("dst")
-        if isinstance(dst, PathSpec) and not self.spells(dst.virtual):
-            raise self._unspelled(dst, True)
-
-    def _unspelled(
-        self, path: PathSpec, makes: bool, parents: bool = False
-    ) -> OSError:
-        """What a call meets at a path this VFS cannot hold: nothing is
-        there (ENOENT), and the name itself cannot be made (EINVAL).
-
-        Args:
-            path (PathSpec): the path.
-            makes (bool): whether the call makes a name there.
-            parents (bool): whether it makes the folders above it too.
-        """
-        names = path.virtual.rstrip("/").split("/")
-        levels = ["/".join(names[: n + 1]) for n in range(len(names))]
-        first = next(level for level in levels if not self.spells(level))
-        if makes and first == levels[-1]:
-            return invalid_name(path)
-        return invalid_name(first) if makes and parents else enoent(path)
+        if not isinstance(dst, PathSpec):
+            return
+        first = self.unspelled(dst.virtual)
+        if first is not None:
+            raise (
+                invalid_name(dst)
+                if first == dst.virtual.rstrip("/")
+                else enoent(dst)
+            )
 
     def refuse_keywords(self, name: str, kwargs: dict[str, Any]) -> None:
         """Refuse a keyword ``name`` does not take, as a cold call would.

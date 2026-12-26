@@ -83,7 +83,6 @@ import {
   isWalkError,
   MissingPathError,
 } from '../../errors/fs.ts'
-import type { FsError } from '../../errors/types.ts'
 import { type Egress, withEgress } from '../../io/gateway.ts'
 import { checkMemory, memoryRoom } from '../../io/memory.ts'
 import type { ByteSpool } from '../../io/spool.ts'
@@ -138,7 +137,7 @@ import {
   sliceWindow,
   windowFor,
 } from '../../utils/ranges.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import { declared, declaredCalls, methodName } from '../../vfs/call.ts'
@@ -957,12 +956,28 @@ export class MountEntry {
     )
   }
 
-  /** Whether this VFS can hold a name written as `virtual` is (`byteNames`). Mirrors Python's `spells`. */
-  spells(virtual: string): boolean {
-    return this.vfs.byteNames || isUtf8(virtual) || isUtf8(this.scope(virtual).vfsPath)
+  /**
+   * The first name down `virtual` that this VFS cannot hold (`byteNames`), as
+   * the path that ends there; null when it can hold them all. Mirrors Python's
+   * `unspelled`.
+   */
+  unspelled(virtual: string): string | null {
+    if (this.vfs.byteNames || isUtf8(virtual)) return null
+    const base = rstripSlash(this.prefix)
+    const names = stripSlash(virtual.slice(base.length)).split('/')
+    const at = names.findIndex((name) => !isUtf8(name))
+    return at < 0 ? null : [base, ...names.slice(0, at + 1)].join('/')
   }
 
-  /** Refuse a name this VFS cannot hold (`unspelled`). Mirrors Python's `require_spelled`. */
+  /** Whether this VFS can hold every name down `virtual`. Mirrors Python's `spells`. */
+  spells(virtual: string): boolean {
+    return this.unspelled(virtual) === null
+  }
+
+  /**
+   * Refuse a name this VFS cannot hold: nothing is there (ENOENT), and the name
+   * itself cannot be made (EINVAL). Mirrors Python's `require_spelled`.
+   */
   requireSpelled(
     name: string,
     path: PathSpec,
@@ -970,28 +985,19 @@ export class MountEntry {
     kwargs: OpKwargs = {},
   ): void {
     const mark = declared(this.vfs.constructor, name)
-    if (!this.spells(path.virtual)) {
-      const makes = mark?.creates === true || mark?.effect === Effect.CREATE
-      throw this.unspelled(path, makes && kwargs.no_create !== true, kwargs.parents === true)
+    const first = this.unspelled(path.virtual)
+    if (first !== null) {
+      const makes =
+        (mark?.creates === true || mark?.effect === Effect.CREATE) && kwargs.no_create !== true
+      if (makes && first === rstripSlash(path.virtual)) throw invalidName(path)
+      throw makes && kwargs.parents === true ? invalidName(first) : enoent(path)
     }
     if (mark?.effect !== Effect.RENAME && mark?.effect !== Effect.COPY) return
     const dst = args[0]
-    if (dst instanceof PathSpec && !this.spells(dst.virtual)) throw this.unspelled(dst, true)
-  }
-
-  /**
-   * What a call meets at a path this VFS cannot hold: nothing is there
-   * (ENOENT), and the name itself cannot be made (EINVAL). `makes` says the
-   * call makes a name there, `parents` that it makes the folders above it too.
-   * Mirrors Python's `_unspelled`.
-   */
-  private unspelled(path: PathSpec, makes: boolean, parents = false): FsError {
-    const names = rstripSlash(path.virtual).split('/')
-    const levels = names.map((_, n) => names.slice(0, n + 1).join('/'))
-    const first = levels.find((level) => !this.spells(level))
-    if (!makes || first === undefined) return enoent(path)
-    if (first === levels.at(-1)) return invalidName(path)
-    return parents ? invalidName(first) : enoent(path)
+    if (!(dst instanceof PathSpec)) return
+    const landing = this.unspelled(dst.virtual)
+    if (landing !== null)
+      throw landing === rstripSlash(dst.virtual) ? invalidName(dst) : enoent(dst)
   }
 
   /** Refuse a keyword `name` does not take, as a cold call would. Mirrors Python's `refuse_keywords`. */

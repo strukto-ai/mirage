@@ -1362,6 +1362,39 @@ class _TextNames(RAMVFS):
         ),
         ("truncate -c -s 3 {n}", 0, ""),
         ("sort -o {n} p", 2, "sort: open failed: {n}: Invalid argument"),
+        (
+            "touch none/{n}",
+            1,
+            "touch: cannot touch 'none/{n}': No such file or directory",
+        ),
+        (
+            "echo x > none/{n}",
+            1,
+            "bash: line 1: none/{n}: No such file or directory",
+        ),
+        (
+            "mkdir none/{n}",
+            1,
+            "mkdir: cannot create directory 'none/{n}': "
+            "No such file or directory",
+        ),
+        (
+            "mv p none/{n}",
+            1,
+            "mv: cannot move 'p' to 'none/{n}': No such file or directory",
+        ),
+        ("cat p/{n}", 1, "cat: p/{n}: Not a directory"),
+        ("touch p/{n}", 1, "touch: cannot touch 'p/{n}': Not a directory"),
+        (
+            "mkdir -p p/{n}/x",
+            1,
+            "mkdir: cannot create directory 'p': Not a directory",
+        ),
+        (
+            "mkdir -p p/q/{n}",
+            1,
+            "mkdir: cannot create directory 'p': Not a directory",
+        ),
     ],
 )
 async def test_a_name_a_store_cannot_hold_is_missing_and_cannot_be_made(
@@ -1380,6 +1413,36 @@ async def test_a_name_a_store_cannot_hold_is_missing_and_cannot_be_made(
         assert await left.materialize_stdout() == b".:\nd\np\n\nd:\n"
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_mkdir_p_makes_the_folders_above_a_name_a_store_cannot_hold():
+    ws = Workspace({"/t": _TextNames()}, mode=MountMode.EXEC)
+    try:
+        await ws.shell("cd /t; ls")
+        io = await ws.shell("mkdir -pv a/b/$'n\\xff'/c d/$'n\\xff'; find .")
+        assert await io.materialize_stdout() == (
+            b"mkdir: created directory 'a'\n"
+            b"mkdir: created directory 'a/b'\n"
+            b"mkdir: created directory 'd'\n"
+            b".\n./a\n./a/b\n./d\n"
+        )
+        assert await io.materialize_stderr() == (
+            b"mkdir: cannot create directory 'a/b/n\xff': Invalid argument\n"
+            b"mkdir: cannot create directory 'd/n\xff': Invalid argument\n"
+        )
+    finally:
+        await ws.close()
+
+
+def test_a_mount_says_the_first_name_its_store_cannot_hold():
+    mount = MountEntry("/m\udcff/", _TextNames())
+    assert mount.unspelled("/m\udcff/a/b") is None
+    assert mount.unspelled("/m\udcff/a/n\udcff/b\udcfe") == (
+        "/m\udcff/a/n\udcff"
+    )
+    assert not mount.spells("/m\udcff/n\udcff")
+    assert MountEntry("/r/", RAMVFS()).spells("/r/n\udcff")
 
 
 @pytest.mark.asyncio

@@ -2180,6 +2180,14 @@ describe('a name a store cannot hold', () => {
     ['truncate -s 3 {n}', 1, "truncate: cannot open '{n}' for writing: Invalid argument"],
     ['truncate -c -s 3 {n}', 0, ''],
     ['sort -o {n} p', 2, 'sort: open failed: {n}: Invalid argument'],
+    ['touch none/{n}', 1, "touch: cannot touch 'none/{n}': No such file or directory"],
+    ['echo x > none/{n}', 1, 'bash: line 1: none/{n}: No such file or directory'],
+    ['mkdir none/{n}', 1, "mkdir: cannot create directory 'none/{n}': No such file or directory"],
+    ['mv p none/{n}', 1, "mv: cannot move 'p' to 'none/{n}': No such file or directory"],
+    ['cat p/{n}', 1, 'cat: p/{n}: Not a directory'],
+    ['touch p/{n}', 1, "touch: cannot touch 'p/{n}': Not a directory"],
+    ['mkdir -p p/{n}/x', 1, "mkdir: cannot create directory 'p': Not a directory"],
+    ['mkdir -p p/q/{n}', 1, "mkdir: cannot create directory 'p': Not a directory"],
   ])('answers %s', async (line, code, told) => {
     const ws = new Workspace({ '/t': new TextNames() }, { mode: MountMode.EXEC })
     try {
@@ -2191,6 +2199,34 @@ describe('a name a store cannot hold', () => {
     } finally {
       await ws.close()
     }
+  })
+
+  it('lets mkdir -p make the folders above it', async () => {
+    const ws = new Workspace({ '/t': new TextNames() }, { mode: MountMode.EXEC })
+    try {
+      await ws.shell('cd /t; ls')
+      const io = await ws.shell("mkdir -pv a/b/$'n\\xff'/c d/$'n\\xff'; find .")
+      expect(io.stdoutText).toBe(
+        "mkdir: created directory 'a'\n" +
+          "mkdir: created directory 'a/b'\n" +
+          "mkdir: created directory 'd'\n" +
+          '.\n./a\n./a/b\n./d\n',
+      )
+      expect(Buffer.from(io.stderr).toString('latin1')).toBe(
+        "mkdir: cannot create directory 'a/b/n\xff': Invalid argument\n" +
+          "mkdir: cannot create directory 'd/n\xff': Invalid argument\n",
+      )
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('is the first one down a path that its mount says', () => {
+    const mount = new MountEntry({ prefix: '/m\udcff/', vfs: new TextNames() })
+    expect(mount.unspelled('/m\udcff/a/b')).toBeNull()
+    expect(mount.unspelled('/m\udcff/a/n\udcff/b\udcfe')).toBe('/m\udcff/a/n\udcff')
+    expect(mount.spells('/m\udcff/n\udcff')).toBe(false)
+    expect(new MountEntry({ prefix: '/r/', vfs: new RAMVFS() }).spells('/r/n\udcff')).toBe(true)
   })
 
   it('is held by a store of bytes', async () => {

@@ -271,6 +271,12 @@ const mkdir: CommandFn = async (_accessor, paths, _texts, ctx) => {
     const failed = await makeDirectory(files.mkdir, p, parents, mountRoot(ctx), links, probe)
     if (failed !== null) {
       errors.push(failed)
+      if (names.length > 0) {
+        // -p stops at the name it cannot make, so -v reports the ones it made
+        // on the way there.
+        const left = await createdNames(p, parents, links, probe)
+        lines.push(...createdLines(names.filter((name) => !left.includes(name))))
+      }
       continue
     }
     // -m applies to the named directory only, and only when this mkdir made

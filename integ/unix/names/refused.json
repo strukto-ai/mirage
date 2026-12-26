@@ -61,6 +61,37 @@
         "stdout": "touch 1\nmkdir 1\nmkdir -p 1\ncp p 1\nmv p 1\ntruncate -s 1 1\ntee 1\np\n1\n1\n0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "a_refused_name_answers_after_the_folders_above_it",
+      "seq": 28160081,
+      "targets": [
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/nn && cd /data/nn && echo a > p && { mkdir -pv new/x/$'n\\xff'/y; mkdir -p p/$'n\\xff'; mkdir none/$'n\\xff'; echo x > none/$'n\\xff'; touch p/$'n\\xff'; cat p/$'n\\xff'; mv p none/$'n\\xff'; mv p $'n\\xff'; } 2> err; cat -v err; rm err; find . | sort; cd /; rm -r /data/nn",
+      "expect": {
+        "exit": 0,
+        "stdout": "mkdir: created directory 'new'\nmkdir: created directory 'new/x'\nmkdir: cannot create directory 'new/x/nM-^?': Invalid argument\nmkdir: cannot create directory 'p': Not a directory\nmkdir: cannot create directory 'none/nM-^?': No such file or directory\nbash: line 1: none/nM-^?: No such file or directory\ntouch: cannot touch 'p/nM-^?': Not a directory\ncat: p/nM-^?: Not a directory\nmv: cannot move 'p' to 'none/nM-^?': No such file or directory\nmv: cannot move 'p' to a subdirectory of itself, 'nM-^?'\n.\n./new\n./new/x\n./p\n",
+        "stderr": ""
+      }
     }
   ]
 }
