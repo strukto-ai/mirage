@@ -23,13 +23,13 @@ import { linkLocation, linkView, mountView } from '../../../builtin/utils/links.
 import { isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
 import { GIT_DIR } from './constants.ts'
 import { WorkTreeLimitError } from './errors.ts'
-import { under } from './pathspec.ts'
+import { leftOut, covers, leftWhole, mayHold, rootOf, stemOf, under } from './pathspec.ts'
 import { GITIGNORE, type IgnoreStack, loadIgnores } from './ignore.ts'
 import { embeddedLocation } from './embedded.ts'
 import { readNames, readOptional, statOf } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
-import type { RepoLocation, WorkTree } from './types.ts'
+import type { PathPattern, RepoLocation, WorkTree } from './types.ts'
 import type { MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
@@ -64,13 +64,21 @@ function trackedDirectories(tracked: ReadonlySet<string>): Set<string> {
 
 /** One walk of the working tree, carrying what the walk needs. */
 class Scanner {
-  readonly found: WorkTree = { files: new Map(), untracked: [], ignored: [], repos: [] }
+  readonly found: WorkTree = {
+    files: new Map(),
+    untracked: [],
+    ignored: [],
+    caught: [],
+    repos: [],
+  }
   private readonly directories: Set<string>
   private readonly mounts: MountView | undefined
   private readonly counted = new Map<string, number>()
   private readonly readTree: ReadTree
   private readonly treeReaddir: WalkCall<string[]>
   private readonly treeLstat: WalkCall<FileStat>
+  private readonly named: ReadonlySet<string>
+  private readonly holes: readonly string[]
 
   constructor(
     private readonly vfs: Files,
@@ -78,13 +86,17 @@ class Scanner {
     private readonly tracked: ReadonlySet<string>,
     private readonly mode: string,
     private readonly showIgnored = false,
-    private readonly roots: readonly string[] | null = null,
+    private readonly patterns: readonly PathPattern[] = [],
     private readonly perDirectory: string | null = GITIGNORE,
     private readonly keepEmpty = false,
     private readonly gitlinks: ReadonlySet<string> = new Set(),
     private readonly throughRepos = false,
   ) {
     this.directories = trackedDirectories(tracked)
+    this.named = new Set(
+      patterns.filter((item) => item.exclude !== true).map((item) => stemOf(item.path)),
+    )
+    this.holes = patterns.filter((item) => item.exclude === true).map(rootOf)
     this.mounts = mountView(vfs, true)
     const links = linkView(vfs)
     this.readTree = dispatchedReadTree(
@@ -103,23 +115,12 @@ class Scanner {
   }
 
   /**
-   * Whether the walk goes to a path: one a root names or holds, or a
-   * directory above a root.
-   */
-  private reaches(relative: string): boolean {
-    return (
-      this.roots === null ||
-      this.roots.some((root) => relative === root || under(relative, root) || under(root, relative))
-    )
-  }
-
-  /**
    * Count one file against the mount serving it; past that mount's
-   * `walkLimit` the scan fails with `WorkTreeLimitError`. A file a root
-   * names costs nothing, as a file handed to grep does.
+   * `walkLimit` the scan fails with `WorkTreeLimitError`. A file a pathspec
+   * spells costs nothing, as a file handed to grep does.
    */
   private count(relative: string): void {
-    if (this.roots?.includes(relative) === true) return
+    if (this.named.has(relative)) return
     if (this.mounts?.walkLimit === undefined) return
     const virtual = this.absolute(relative).virtual
     const limit = this.mounts.walkLimit(virtual)
@@ -155,14 +156,29 @@ class Scanner {
   /**
    * Whether the walk reads a directory's whole subtree, which a mount's
    * `readTree` may then answer in one call: any below the work tree's root,
-   * whose own subtree holds the git directory the walk skips, at or under a
-   * root.
+   * whose own subtree holds the git directory the walk skips, that a pathspec
+   * names and that holds nothing an exclusion spells.
    */
   private whole(relative: string): boolean {
     return (
-      relative !== '' &&
-      (this.roots === null || this.roots.some((root) => relative === root || under(relative, root)))
+      relative !== '' && this.takes(relative) && !this.holes.some((hole) => under(hole, relative))
     )
+  }
+
+  /**
+   * Whether an exclusion leaves out a directory: all it may hold, or for one with
+   * nothing tracked in it, the directory as git lists it (git 2.50.1).
+   */
+  private skips(relative: string): boolean {
+    return (
+      leftWhole(relative, this.patterns) ||
+      (!this.directories.has(relative) && leftOut(`${relative}/`, this.patterns))
+    )
+  }
+
+  /** Whether the pathspecs name everything in a directory. */
+  private takes(relative: string): boolean {
+    return this.patterns.length === 0 || covers(relative, this.patterns)
   }
 
   /** A directory's entries, empty when it does not exist. */
@@ -328,22 +344,22 @@ class Scanner {
       compareCodePoints,
     )
     const rules = await this.descend(relative, ignores, entries)
+    const every = this.takes(relative)
     for (const entry of entries) {
       const name = entryName(entry)
       if (name === '' || name === GIT_DIR) continue
       const child = relative === '' ? name : `${relative}/${name}`
-      if (!this.reaches(child)) continue
+      if (!every && !mayHold(child, this.patterns)) continue
       const info = await this.entryStat(child)
       if (info === null) continue
       if (info.type === FileType.DIRECTORY) {
+        if (this.skips(child)) continue
         const skipped = ignored || rules.isIgnored(child, true)
+        if (skipped && !ignored) this.stopped(child)
         // An ignored directory the walk passes over is not probed: nothing
         // about it would be reported either way.
         const needed =
-          !skipped ||
-          this.showIgnored ||
-          this.tracked.has(child) ||
-          this.roots?.includes(child) === true
+          !skipped || this.showIgnored || this.tracked.has(child) || this.named.has(child)
         if (!this.directories.has(child) && needed && (await this.embedded(child))) {
           this.found.repos.push(child)
           if (this.tracked.has(child) || this.mode === UNTRACKED_NO) continue
@@ -367,8 +383,21 @@ class Scanner {
       this.count(child)
       this.found.files.set(child, info)
       if (this.tracked.has(child) || this.mode === UNTRACKED_NO) continue
-      if (!ignored && !rules.isIgnored(child, false)) this.found.untracked.push(child)
-      else if (this.showIgnored) this.found.ignored.push(child)
+      if (!ignored && !rules.isIgnored(child, false)) {
+        this.found.untracked.push(child)
+        continue
+      }
+      if (this.showIgnored) this.found.ignored.push(child)
+      if (!ignored) this.stopped(child)
+    }
+  }
+
+  /** Note a path an ignore rule covers when a pathspec spells it, or something below it. */
+  private stopped(relative: string): void {
+    for (const name of this.named) {
+      if (name !== relative && !under(name, relative)) continue
+      this.found.caught.push(relative)
+      return
     }
   }
 }
@@ -386,9 +415,9 @@ class Scanner {
  * @param tracked repository-relative paths the index holds
  * @param mode which untracked files to report
  * @param showIgnored whether to report ignored files too
- * @param roots narrow the walk to these repository-relative paths and what
- *   lies under them, for a verb whose pathspecs say what it reads; null walks
- *   it all
+ * @param patterns the pathspecs that say what the verb reads: the walk goes
+ *   only where one may name something, and never into a directory an exclusion
+ *   leaves out whole; none of them walks it all
  * @param throughRepos walk an untracked embedded repository as a plain
  *   directory, its `.git` one untracked entry, as a switch checks what it
  *   would write over
@@ -399,7 +428,7 @@ export async function scan(
   tracked: ReadonlySet<string>,
   mode: string,
   showIgnored = false,
-  roots: readonly string[] | null = null,
+  patterns: readonly PathPattern[] = [],
   ignores: IgnoreStack | null = null,
   perDirectory: string | null = GITIGNORE,
   keepEmpty = false,
@@ -413,7 +442,7 @@ export async function scan(
     tracked,
     mode,
     showIgnored,
-    roots,
+    patterns,
     perDirectory,
     keepEmpty,
     gitlinks,

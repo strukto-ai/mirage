@@ -21,6 +21,7 @@ from mirage.commands.cli.builtin.git.errors import (
     NotRecursiveError,
     PathspecError,
 )
+from mirage.commands.cli.builtin.git.pathspec import pathspec_patterns
 from mirage.commands.cli.builtin.git.rm import (
     RmFlags,
     parse_flags,
@@ -52,6 +53,17 @@ def flags(**given: bool) -> RmFlags:
     )
 
 
+def selected(*operands: str, **given: bool) -> list[str]:
+    """What ``git rm`` selects among the tracked paths.
+
+    Args:
+        operands (str): the pathspecs, typed at the top.
+        given (bool): flags to switch on, by field name.
+    """
+    patterns = pathspec_patterns(LOCATION, "/repo", operands)
+    return select(patterns, TRACKED, flags(**given))
+
+
 def test_flags_read_their_long_and_short_spellings():
     parsed = parse_flags(
         FlagView(
@@ -74,33 +86,33 @@ def test_flags_read_their_long_and_short_spellings():
 
 
 def test_a_file_operand_selects_itself():
-    assert select(LOCATION, "/repo", ("a.txt",), TRACKED, flags()) == ["a.txt"]
+    assert selected("a.txt") == ["a.txt"]
 
 
 def test_a_directory_needs_r():
     with pytest.raises(NotRecursiveError):
-        select(LOCATION, "/repo", ("docs",), TRACKED, flags())
+        selected("docs")
 
 
 def test_r_expands_a_directory_in_index_order():
-    assert select(
-        LOCATION, "/repo", ("docs",), TRACKED, flags(recursive=True)
-    ) == ["docs/one.md", "docs/two.md"]
+    assert selected("docs", recursive=True) == ["docs/one.md", "docs/two.md"]
+
+
+def test_a_wildcard_needs_no_r():
+    assert selected("docs/*") == ["docs/one.md", "docs/two.md"]
+
+
+def test_an_exclusion_is_left_in_place():
+    assert selected("*", ":!docs/one.md") == ["a.txt", "docs/two.md"]
 
 
 def test_an_unknown_operand_is_fatal_before_anything_is_selected():
     with pytest.raises(PathspecError):
-        select(LOCATION, "/repo", ("a.txt", "nosuch"), TRACKED, flags())
+        selected("a.txt", "nosuch")
 
 
 def test_ignore_unmatch_skips_an_unknown_operand():
-    assert select(
-        LOCATION,
-        "/repo",
-        ("nosuch", "a.txt"),
-        TRACKED,
-        flags(ignore_unmatch=True),
-    ) == ["a.txt"]
+    assert selected("nosuch", "a.txt", ignore_unmatch=True) == ["a.txt"]
 
 
 @pytest.mark.asyncio
@@ -391,11 +403,11 @@ async def test_cached_keeps_the_file_a_link_hides(git_rw):
 
 
 @pytest.mark.asyncio
-async def test_a_rooted_path_after_the_top_magic_colon_is_refused(
+async def test_a_rooted_path_after_the_top_magic_names_nothing(
     git_rw, repo_path: Path
 ):
     code, out, err = await run(git_rw, "rm -r -- ':/:/'")
     assert (code, out) == (128, b"")
-    assert err.startswith(b"fatal: :/:/: ':/:/' is outside repository at ")
+    assert err == b"fatal: pathspec ':/:/' did not match any files\n"
     assert (repo_path / "a.txt").exists()
     assert (await run(git_rw, "ls-files"))[1] == b"a.txt\nb.txt\n"

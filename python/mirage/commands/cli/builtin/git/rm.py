@@ -42,15 +42,21 @@ from mirage.commands.cli.builtin.git.io import (
 )
 from mirage.commands.cli.builtin.git.pathspec import (
     decoded,
+    goes_into,
+    left_out,
     matched,
     path_base,
-    pattern_roots,
+    pathspec_patterns,
     repo_relative,
     visible_entries,
 )
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.tree import Tree
-from mirage.commands.cli.builtin.git.types import RepoLocation, WorkTree
+from mirage.commands.cli.builtin.git.types import (
+    PathPattern,
+    RepoLocation,
+    WorkTree,
+)
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     require_vfs,
@@ -101,43 +107,35 @@ def parse_flags(fl: FlagView) -> RmFlags:
 
 
 def select(
-    location: RepoLocation,
-    start: str,
-    operands: Sequence[str],
-    tracked: set[str],
-    flags: RmFlags,
+    patterns: Sequence[PathPattern], tracked: set[str], flags: RmFlags
 ) -> list[str]:
-    """Which tracked paths the operands remove, in index order.
+    """Which tracked paths the pathspecs remove, in index order.
 
-    Every operand is checked before anything is removed, which is git's
-    order too: a line with one bad operand removes nothing. A directory
-    is refused without ``-r`` rather than expanded, and an operand that
-    names nothing tracked is a fatal unless ``--ignore-unmatch`` says
-    otherwise. An untracked file is "nothing tracked": git has nothing
-    to remove it from.
+    Every pathspec is checked before anything is removed, which is git's
+    order too: a line with one bad pathspec removes nothing. A directory
+    is refused without ``-r`` rather than expanded, a wildcard that
+    crosses one is not, and a pathspec that names nothing tracked is a
+    fatal unless ``--ignore-unmatch`` says otherwise. An untracked file
+    is "nothing tracked": git has nothing to remove it from.
 
     Args:
-        location (RepoLocation): the discovered repository.
-        start (str): absolute virtual path git is running in.
-        operands (Sequence[str]): the pathspecs as typed.
+        patterns (Sequence[PathPattern]): the pathspecs.
         tracked (set[str]): repository-relative paths the index holds.
         flags (RmFlags): the parsed flags.
     """
     selected: set[str] = set()
-    for operand in operands:
-        target = repo_relative(location, start, operand)
-        if target in tracked:
-            selected.add(target)
+    for pattern in patterns:
+        if pattern.exclude:
             continue
-        hits = matched(tracked, target)
-        if not hits:
-            if flags.ignore_unmatch:
-                continue
-            raise PathspecError(operand)
-        if not flags.recursive:
-            raise NotRecursiveError(operand)
+        hits = matched(tracked, pattern)
+        if not hits and not flags.ignore_unmatch:
+            raise PathspecError(pattern.typed)
+        if not flags.recursive and any(
+            goes_into(path, pattern) for path in hits
+        ):
+            raise NotRecursiveError(pattern.typed)
         selected |= hits
-    return sorted(selected)
+    return sorted(path for path in selected if not left_out(path, patterns))
 
 
 async def shadowed(
@@ -309,7 +307,9 @@ async def rm(
         | set(visible_entries(location, state.conflicts))
     )
     start = path_base(location)
-    selected = select(location, start, texts, tracked, flags)
+    here = repo_relative(location, start, ".")
+    patterns = pathspec_patterns(location, start, texts, here)
+    selected = select(patterns, tracked, flags)
     if not flags.force:
         checkable = [
             path for path in selected if encode_text(path) in state.entries
@@ -319,10 +319,7 @@ async def rm(
             location,
             tracked,
             UNTRACKED_NO,
-            roots=pattern_roots(
-                (repo_relative(location, start, text) for text in texts),
-                literal=True,
-            ),
+            patterns=patterns,
         )
         tree = await asyncio.to_thread(head_entries, repo) or {}
         await refuse_lost_work(

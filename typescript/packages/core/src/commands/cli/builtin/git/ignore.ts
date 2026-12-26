@@ -27,8 +27,6 @@ export const INFO_EXCLUDE = 'info/exclude'
 export interface Rule {
   /** Matches the named path itself. */
   readonly self: RegExp
-  /** Matches anything below the named path, whatever type it is. */
-  readonly under: RegExp
   /** True for a `!` line, which un-ignores what the lines above caught. */
   readonly negated: boolean
   /** True for a trailing `/`, which can only match a directory itself. */
@@ -134,13 +132,8 @@ export function parseRules(text: string): Rule[] {
     const leading = line.startsWith('/')
     if (leading) line = line.slice(1)
     const anchored = leading || line.includes('/')
-    const body = translate(line, anchored)
-    // Two patterns rather than one: a `build/` rule matches the directory
-    // itself only when it IS a directory, but covers everything under it
-    // whatever type that is, which is what makes it hide the whole subtree.
     rules.push({
-      self: new RegExp(`${body}$`),
-      under: new RegExp(`${body}/`),
+      self: new RegExp(`${translate(line, anchored)}$`),
       negated,
       dirOnly,
       line: index + 1,
@@ -148,21 +141,6 @@ export function parseRules(text: string): Rule[] {
     })
   }
   return rules
-}
-
-/**
- * One `.gitignore` file's verdict on a path: true, false, or null when no
- * pattern in it had anything to say. The last matching pattern wins, which is
- * how a `!` line un-ignores something the lines above it caught.
- */
-function verdict(rules: readonly Rule[], path: string, isDir: boolean): boolean | null {
-  let answer: boolean | null = null
-  for (const rule of rules) {
-    const own = rule.self.test(path) && (!rule.dirOnly || isDir)
-    if (!own && !rule.under.test(path)) continue
-    answer = !rule.negated
-  }
-  return answer
 }
 
 /**
@@ -179,6 +157,28 @@ function relative(prefix: string, path: string): string {
 }
 
 /**
+ * The last rule of one file that matches an entry, undefined for none.
+ *
+ * The entry's own path decides, not the directories above it: git stops at the
+ * first one a rule covers, so `u/*` says nothing of `u` itself (git 2.50.1).
+ *
+ * @param rules the file's rules, in file order
+ * @param prefix the file's directory, repository-relative
+ * @param path repository-relative path
+ * @param isDir whether the path names a directory, which decides whether a
+ *   `build/` pattern can match it
+ */
+function deciding(
+  rules: readonly Rule[],
+  prefix: string,
+  path: string,
+  isDir: boolean,
+): Rule | undefined {
+  const own = relative(prefix, path)
+  return [...rules].reverse().find((rule) => rule.self.test(own) && (!rule.dirOnly || isDir))
+}
+
+/**
  * The rule that decides a path: the deepest file's last matching line.
  *
  * @param files the files governing the path's directory, innermost last
@@ -191,10 +191,8 @@ export function lastMatch(
   isDir: boolean,
 ): [IgnoreFile, Rule] | null {
   for (const found of [...files].reverse()) {
-    const own = relative(found.prefix, path)
-    for (const rule of [...found.rules].reverse()) {
-      if (rule.self.test(own) && (!rule.dirOnly || isDir)) return [found, rule]
-    }
+    const rule = deciding(found.rules, found.prefix, path, isDir)
+    if (rule !== undefined) return [found, rule]
   }
   return null
 }
@@ -211,9 +209,9 @@ export function lastMatch(
 export class IgnoreStack {
   private readonly filters: readonly [string, Rule[]][]
 
-  private readonly commandLine: Rule[] | null
+  private readonly commandLine: Rule[]
 
-  constructor(filters: readonly [string, Rule[]][] = [], commandLine: Rule[] | null = null) {
+  constructor(filters: readonly [string, Rule[]][] = [], commandLine: Rule[] = []) {
     this.filters = filters
     this.commandLine = commandLine
   }
@@ -241,24 +239,17 @@ export class IgnoreStack {
   }
 
   /**
-   * Whether git would leave a path out of an untracked listing.
+   * Whether an ignore rule covers one entry, whose directories the caller has
+   * already asked about on the way down.
    *
    * @param path repository-relative path
-   * @param isDir whether the path names a directory, which decides whether a
-   *   `build/` pattern can match it
+   * @param isDir whether the path names a directory
    */
   isIgnored(path: string, isDir = false): boolean {
-    if (this.commandLine !== null) {
-      const typed = verdict(this.commandLine, path, isDir)
-      if (typed !== null) return typed
-    }
-    for (let i = this.filters.length - 1; i >= 0; i--) {
-      const held = this.filters[i]
-      if (held === undefined) continue
-      const [prefix, rules] = held
-      if (prefix !== '' && !path.startsWith(`${prefix}/`)) continue
-      const answer = verdict(rules, relative(prefix, path), isDir)
-      if (answer !== null) return answer
+    const filters: readonly [string, Rule[]][] = [...this.filters, ['', this.commandLine]]
+    for (const [prefix, rules] of [...filters].reverse()) {
+      const rule = deciding(rules, prefix, path, isDir)
+      if (rule !== undefined) return !rule.negated
     }
     return false
   }

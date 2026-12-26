@@ -272,3 +272,59 @@ async def test_an_uncapped_walk_hands_a_subtree_read_what_it_keeps_at_once():
         found = await walk(ws, set(), UNTRACKED_ALL)
     assert found.untracked == ["a.txt", "new/b.txt"]
     assert vfs.trees == [("/repo/new", WALK_ROWS)]
+
+
+class ListedRAM(RAMVFS):
+    """A RAM work tree noting each folder a line lists or reads whole."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.walked: set[str] = set()
+
+    async def readdir(self, path):
+        self.walked.add(path.virtual)
+        return await super().readdir(path)
+
+    async def read_tree(self, path, limit=None):
+        self.walked.add(path.virtual)
+        return await super().read_tree(path, limit)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, read",
+    [
+        ("status -- ':!big'", ["", "app"]),
+        (
+            "status -- ':!big/*' ':!app/deep/'",
+            ["", "app", "app/[id]", "app/i"],
+        ),
+        ("diff -- ':!big'", ["", "app"]),
+        ("add -- ':!big' ':!app/i'", ["", "app", "app/[id]", "app/deep"]),
+        ("add 'app/[id]/page.tsx'", ["", "app", "app/[id]", "app/i"]),
+        ("add 'app/[id]/page.tsx' ':!app/i'", ["", "app", "app/[id]"]),
+        (
+            "rm -q --cached 'app/*/page.tsx'",
+            ["", "app", "app/[id]", "app/deep", "app/deep/er", "app/i"],
+        ),
+        ("ls-files -m -- app/i ':!app/i/no'", ["", "app", "app/i"]),
+    ],
+)
+async def test_a_walk_reads_only_the_folders_a_pathspec_may_name(
+    line: str, read: list[str]
+):
+    vfs = ListedRAM()
+    with Workspace({MOUNT: vfs}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        made = await ws.shell(
+            "cd /repo && git init -q && "
+            "mkdir -p 'app/[id]' app/i app/deep/er big/b && "
+            "for at in 'app/[id]/page.tsx' app/i/page.tsx app/deep/er/x "
+            'big/b/x; do echo x > "$at"; done && git add -A'
+        )
+        assert (made.exit_code, made.stderr) == (0, None)
+        vfs.walked.clear()
+        done = await ws.shell(f"cd /repo && git {line} > /dev/null")
+        assert (done.exit_code, done.stderr) == (0, None)
+    walked = {at.removeprefix("/repo").lstrip("/") for at in vfs.walked}
+    assert sorted(at for at in walked if not at.startswith(".git")) == read

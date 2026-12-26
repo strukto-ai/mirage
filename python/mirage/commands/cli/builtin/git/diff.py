@@ -50,11 +50,10 @@ from mirage.commands.cli.builtin.git.index_file import (
 )
 from mirage.commands.cli.builtin.git.io import exists
 from mirage.commands.cli.builtin.git.pathspec import (
-    absolute_operand,
+    named_file,
     path_base,
     pathspec_patterns,
     pathspec_selects,
-    pattern_roots,
     visible_path,
     wildcard,
 )
@@ -78,7 +77,11 @@ from mirage.commands.cli.builtin.git.rows import (
 from mirage.commands.cli.builtin.git.seen import shown_entries
 from mirage.commands.cli.builtin.git.session import opened, require_work_tree
 from mirage.commands.cli.builtin.git.tree import tree_entries
-from mirage.commands.cli.builtin.git.types import IndexState, RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    IndexState,
+    PathPattern,
+    RepoLocation,
+)
 from mirage.commands.cli.builtin.git.util import (
     STDERR,
     lone_help,
@@ -241,9 +244,7 @@ async def diff(
         if new is None:
             await require_work_tree(vfs, location)
             state = await read_index(vfs, location.gitdir)
-            after = await work_entries(
-                vfs, repo, location, state, pattern_roots(patterns)
-            )
+            after = await work_entries(vfs, repo, location, state, patterns)
             state_side = shown_entries(repo, staged_entries(state))
             before = state_side if old is None else old
             if old is None and state.conflicts:
@@ -340,7 +341,11 @@ def compared(
 
 
 async def _path_operands(
-    ctx: Context, fl: FlagView, repo: BaseRepo, words: tuple[str, ...]
+    ctx: Context,
+    fl: FlagView,
+    repo: BaseRepo,
+    location: RepoLocation,
+    words: tuple[str, ...],
 ) -> None:
     """Refuse a bare word a plumbing diff cannot read as a path.
 
@@ -351,6 +356,7 @@ async def _path_operands(
         ctx (Context): the line's context.
         fl (FlagView): parsed flags.
         repo (BaseRepo): the opened repository.
+        location (RepoLocation): the discovered repository.
         words (tuple[str, ...]): the operands before any ``--``.
 
     Raises:
@@ -362,9 +368,7 @@ async def _path_operands(
     for word in words:
         if wildcard(word):
             continue
-        if await exists(
-            vfs, PathSpec.from_str_path(absolute_operand(start, word))
-        ):
+        if await exists(vfs, named_file(location, start, word)):
             continue
         await asyncio.to_thread(resolve_object, repo, word)
         raise UsageError("", verb_usage(ctx))
@@ -389,7 +393,7 @@ def _unmerged_sides(
     repo: BaseRepo,
     location: RepoLocation,
     state: IndexState,
-    patterns: Sequence[str],
+    patterns: Sequence[PathPattern],
     before: Tree,
     after: Tree,
 ) -> dict[
@@ -410,7 +414,8 @@ def _unmerged_sides(
         repo (BaseRepo): the opened repository.
         location (RepoLocation): the discovered repository.
         state (IndexState): the parsed index.
-        patterns (Sequence[str]): the pathspecs, empty for everything.
+        patterns (Sequence[PathPattern]): the pathspecs, empty for
+            everything.
         before (Tree): the index side, filled in here.
         after (Tree): the working tree side, emptied of a path with no
             stage 2.
@@ -477,15 +482,13 @@ async def diff_files(
         raise UsageError("", verb_usage(ctx))
     words, marked = split_marked(tuple(texts), ctx.argv)
     repo, location = await opened(ctx, fl, work_tree=True)
-    await _path_operands(ctx, fl, repo, words)
+    await _path_operands(ctx, fl, repo, location, words)
     parsed = await _plumbing_flags(fl, vfs, location)
     patterns = pathspec_patterns(
         location, start_point(fl).virtual, (*words, *marked)
     )
     state = await read_index(vfs, location.gitdir)
-    after = await work_entries(
-        vfs, repo, location, state, pattern_roots(patterns)
-    )
+    after = await work_entries(vfs, repo, location, state, patterns)
     before = shown_entries(repo, staged_entries(state))
     unmerged = _unmerged_sides(repo, location, state, patterns, before, after)
     return compared(
@@ -524,7 +527,7 @@ async def diff_index(
     cached = fl.as_bool("cached")
     repo, location = await opened(ctx, fl, work_tree=not cached)
     tree = await asyncio.to_thread(tree_id, repo, words[0])
-    await _path_operands(ctx, fl, repo, words[1:])
+    await _path_operands(ctx, fl, repo, location, words[1:])
     parsed = await _plumbing_flags(fl, vfs, location)
     patterns = pathspec_patterns(
         location, path_base(location), (*words[1:], *marked)
@@ -542,9 +545,7 @@ async def diff_index(
             (before, staged),
             fl,
         )
-    after = await work_entries(
-        vfs, repo, location, state, pattern_roots(patterns)
-    )
+    after = await work_entries(vfs, repo, location, state, patterns)
     if fl.as_bool("m"):
         after = {**staged, **after}
     return compared(

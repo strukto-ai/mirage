@@ -79,7 +79,8 @@ from mirage.commands.cli.builtin.git.mailmap import (
     use_mailmap,
 )
 from mirage.commands.cli.builtin.git.pathspec import (
-    absolute_operand,
+    named_file,
+    opens_magic,
     path_base,
     pathspec_patterns,
     wildcard,
@@ -108,6 +109,7 @@ from mirage.commands.cli.builtin.git.types import (
     DateMode,
     Decoration,
     MailmapEntry,
+    PathPattern,
     RepoLocation,
 )
 from mirage.commands.cli.builtin.git.util import (
@@ -124,7 +126,6 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.rs.errors import RegexError, SearchLimit
 from mirage.rs.regex import LineRegex, PosixRegex, posix_regex
 from mirage.shell.bytes import byte_view, decode_text, encode_text, utf8_locale
-from mirage.types import PathSpec
 from mirage.utils.dates import iso_timestamp
 from mirage.utils.fnmatch import fnmatch
 from mirage.workspace.files import Files
@@ -217,8 +218,8 @@ class LogFlags:
         left_right (bool): ``--left-right``, print each commit's mark.
         side (str | None): the mark of the one side ``--left-only`` or
             ``--right-only`` shows, None for both.
-        pathspecs (tuple[str, ...]): the repository-relative patterns
-            the history is limited to, none for the whole tree.
+        pathspecs (tuple[PathPattern, ...]): the pathspecs the history
+            is limited to, none for the whole tree.
         merge_diffs (bool): whether ``-m`` or ``--diff-merges`` asks
             for merges' diffs against their parents. Only then does a
             path walk keep merges' whole history; the first-parent diff
@@ -250,7 +251,7 @@ class LogFlags:
     boundary: bool = False
     left_right: bool = False
     side: str | None = None
-    pathspecs: tuple[str, ...] = ()
+    pathspecs: tuple[PathPattern, ...] = ()
     merge_diffs: bool = False
     skip: int = 0
     all_match: bool = False
@@ -575,10 +576,10 @@ async def walk_operands(
     location: RepoLocation,
     texts: Sequence[str],
     permuted: bool = False,
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
+) -> tuple[tuple[str, ...], tuple[PathPattern, ...]]:
     """A walk's revisions, each option of ``PLACED_OPTIONS`` where it was
-    typed among them, and the patterns of the paths the walk is limited
-    to; see ``_operands``.
+    typed among them, and the pathspecs the walk is limited to; see
+    ``_operands``.
 
     Args:
         ctx (Context): the line's context, carrying its argv.
@@ -597,7 +598,9 @@ async def walk_operands(
     dashed = MARKER in ctx.argv
     vfs = require_vfs(ctx)
     present = (
-        frozenset() if dashed else await _present_operands(vfs, start, leading)
+        frozenset()
+        if dashed
+        else await _present_operands(vfs, location, start, leading)
     )
     revisions, paths = await asyncio.to_thread(
         _operands,
@@ -727,20 +730,20 @@ def _head_commit(repo: BaseRepo) -> Commit:
 
 
 async def _present_operands(
-    vfs: Files, start: str, texts: Sequence[str]
+    vfs: Files, location: RepoLocation, start: str, texts: Sequence[str]
 ) -> frozenset[str]:
     """The operands that name something in the working tree, as git
     looks before it reads an operand as a path.
 
     Args:
         vfs (Files): the session's files.
+        location (RepoLocation): the discovered repository.
         start (str): absolute virtual path git is running in.
         texts (Sequence[str]): the operands.
     """
     found = set()
     for text in texts:
-        where = PathSpec.from_str_path(absolute_operand(start, text))
-        if text and await exists(vfs, where):
+        if text and await exists(vfs, named_file(location, start, text)):
             found.add(text)
     return frozenset(found)
 
@@ -780,6 +783,8 @@ def _operands(
             if dashed:
                 raise BadRevisionError(text) from exc
             if text not in present and not wildcard(text):
+                if opens_magic(text):
+                    raise AmbiguousArgumentError(text) from exc
                 raise
             for later in leading[index + 1 :]:
                 if later not in present and not wildcard(later):
@@ -1142,7 +1147,7 @@ class _Simplifier:
 
     Args:
         repo (BaseRepo): repository holding the commits.
-        patterns (tuple[str, ...]): repository-relative patterns.
+        patterns (tuple[PathPattern, ...]): the pathspecs.
         full (bool): keep merges' whole history.
         graph (bool): ``--graph``.
         bottoms (frozenset[bytes]): the commits the walk was told to
@@ -1152,7 +1157,7 @@ class _Simplifier:
     def __init__(
         self,
         repo: BaseRepo,
-        patterns: tuple[str, ...],
+        patterns: tuple[PathPattern, ...],
         full: bool = False,
         graph: bool = False,
         bottoms: frozenset[bytes] = frozenset(),

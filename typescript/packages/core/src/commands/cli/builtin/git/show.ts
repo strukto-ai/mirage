@@ -15,12 +15,12 @@
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { HEAD, TERMINATED_KINDS } from './constants.ts'
 import { showDate } from './dates.ts'
-import type { GitObject } from './types.ts'
+import type { PathPattern, GitObject } from './types.ts'
 import git from 'isomorphic-git'
 
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import { concat } from '../../../../utils/bytes.ts'
-import { PathSpec } from '../../../../types.ts'
+import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { AmbiguousArgumentError, GitError, UsageError } from './errors.ts'
@@ -51,7 +51,7 @@ import {
   type DiffFlags,
 } from './diff_output.ts'
 import { exists } from './io.ts'
-import { absoluteOperand, pathBase, pathspecPatterns } from './pathspec.ts'
+import { namedFile, pathBase, pathspecPatterns, wildcard } from './pathspec.ts'
 import { identDate } from './ref_fields.ts'
 import {
   Abbreviator,
@@ -252,7 +252,7 @@ async function twoTrees(
   first: string,
   second: string,
   recursive: boolean,
-  pathspecs: readonly string[],
+  pathspecs: readonly PathPattern[],
 ): Promise<Side> {
   const [left, right] = [await treeId(repo, first), await treeId(repo, second)]
   if (recursive) return changedEntries(repo, left, right, pathspecs)
@@ -278,8 +278,8 @@ async function secondTree(
     await resolveObject(repo, word)
   } catch (err) {
     if (!(err instanceof GitError)) throw err
-    const where = absoluteOperand(startPoint(fl).virtual, word)
-    if (await exists(repo.vfs, PathSpec.fromStrPath(where))) return [null, words]
+    const where = namedFile(repo.location, startPoint(fl).virtual, word)
+    if (wildcard(word) || (await exists(repo.vfs, where))) return [null, words]
     throw new AmbiguousArgumentError(word)
   }
   return [word, words.slice(1)]

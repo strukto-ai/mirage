@@ -75,7 +75,7 @@ from mirage.commands.cli.builtin.git.summary import (
     stat_table,
 )
 from mirage.commands.cli.builtin.git.tree import Tree, TreeEntry, tree_entries
-from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.commands.cli.builtin.git.types import PathPattern, RepoLocation
 from mirage.commands.cli.builtin.git.util import maybe_bool, multivar
 from mirage.commands.spec.constants import INT_VALUE
 from mirage.commands.spec.flag_view import FlagView
@@ -116,7 +116,7 @@ class DiffFlags:
     force_text: bool = False
     context: int = HUNK_CONTEXT
     quote_path_fully: bool = True
-    pathspecs: tuple[str, ...] = ()
+    pathspecs: tuple[PathPattern, ...] = ()
     pickaxe: Pickaxe | None = None
     diff_filter: tuple[frozenset[str], bool] | None = None
     prefixes: tuple[str, str] = ("a/", "b/")
@@ -847,7 +847,7 @@ def entries(
     repo: BaseRepo,
     tree: bytes | None,
     recursive: bool,
-    pathspecs: tuple[str, ...] = (),
+    pathspecs: tuple[PathPattern, ...] = (),
 ) -> Tree:
     """A tree's entries a diff compares, limited to a pathspec.
 
@@ -855,8 +855,8 @@ def entries(
         repo (BaseRepo): repository to read.
         tree (bytes | None): the tree id, None for the empty tree.
         recursive (bool): whether to descend into subtrees.
-        pathspecs (tuple[str, ...]): repository-relative patterns, all
-            paths when empty.
+        pathspecs (tuple[PathPattern, ...]): the pathspecs, all paths
+            when empty.
     """
     if recursive or tree is None:
         found = tree_entries(repo, tree)
@@ -873,7 +873,7 @@ def changed_entries(
     repo: BaseRepo,
     before: bytes | None,
     after: bytes | None,
-    pathspecs: tuple[str, ...] = (),
+    pathspecs: tuple[PathPattern, ...] = (),
 ) -> Side:
     """The entries two trees disagree about, a dict for each side,
     limited to a pathspec.
@@ -889,8 +889,8 @@ def changed_entries(
         repo (BaseRepo): repository to read.
         before (bytes | None): the old tree id, None for the empty tree.
         after (bytes | None): the new tree id, None for the empty tree.
-        pathspecs (tuple[str, ...]): repository-relative patterns, all
-            paths when empty.
+        pathspecs (tuple[PathPattern, ...]): the pathspecs, all paths
+            when empty.
     """
     old: Tree = {}
     fresh: Tree = {}
@@ -929,7 +929,7 @@ def changed_entries(
     )
 
 
-def limited(found: Tree, pathspecs: tuple[str, ...]) -> Tree:
+def limited(found: Tree, pathspecs: tuple[PathPattern, ...]) -> Tree:
     """The entries a pathspec names, all of them for none.
 
     Applied before pairing, so a rename is found only where both paths
@@ -937,7 +937,7 @@ def limited(found: Tree, pathspecs: tuple[str, ...]) -> Tree:
 
     Args:
         found (Tree): path to (mode, id).
-        pathspecs (tuple[str, ...]): repository-relative patterns.
+        pathspecs (tuple[PathPattern, ...]): the pathspecs.
     """
     if not pathspecs:
         return found

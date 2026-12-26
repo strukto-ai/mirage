@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { PathPattern } from './types.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
@@ -20,8 +21,8 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
   ConfigUsageError,
-  EmptyPathspecError,
   GitError,
+  UnknownPathspecError,
   UnresolvedRevisionError,
   UsageError,
 } from './errors.ts'
@@ -30,12 +31,16 @@ import { GITIGNORE, IgnoreStack, INFO_EXCLUDE } from './ignore.ts'
 import { abbrevWidth } from './format.ts'
 import { readOptional } from './io.ts'
 import {
-  namedWhole,
+  visiblePath,
+  stemOf,
+  folderPattern,
+  leftOut,
+  matches,
   narrowedUntracked,
+  opensDirectories,
   pathBase,
   pathspecPatterns,
-  pathspecSelects,
-  patternRoots,
+  plainPatterns,
   repoRelative,
   visibleEntries,
 } from './pathspec.ts'
@@ -100,23 +105,28 @@ async function trackedIgnored(
   names: readonly string[],
 ): Promise<Set<string>> {
   const vfs = requireVfs(ctx)
-  const stacks = new Map<string, IgnoreStack>([['', stack]])
-  const rulesOf = async (directory: string): Promise<IgnoreStack> => {
+  const stacks = new Map<string, [IgnoreStack, boolean]>([['', [stack, false]]])
+  const rulesOf = async (directory: string): Promise<[IgnoreStack, boolean]> => {
     const known = stacks.get(directory)
     if (known !== undefined) return known
-    let rules = await rulesOf(parentOf(directory))
-    if (perDirectory !== null) {
+    let [rules, covered] = await rulesOf(parentOf(directory))
+    // git reads no rule below a directory one already covers.
+    covered ||= rules.isIgnored(directory, true)
+    if (perDirectory !== null && !covered) {
       const local = await readOptional(
         vfs,
         repo.location.worktree.join(directory).join(perDirectory),
       )
       if (local !== null) rules = rules.push(directory, local)
     }
-    stacks.set(directory, rules)
-    return rules
+    stacks.set(directory, [rules, covered])
+    return [rules, covered]
   }
   const ignored = new Set<string>()
-  for (const name of names) if ((await rulesOf(parentOf(name))).isIgnored(name)) ignored.add(name)
+  for (const name of names) {
+    const [rules, covered] = await rulesOf(parentOf(name))
+    if (covered || rules.isIgnored(name)) ignored.add(name)
+  }
   return ignored
 }
 
@@ -178,8 +188,8 @@ export async function lsFiles(
   const state = await readIndex(repo, repo.vfs)
   const start = pathBase(repo.location)
   const prefix = repoRelative(repo.location, start, '.')
-  const patterns = pathspecPatterns(repo.location, start, texts)
-  const scope = patterns.length ? patterns : [prefix]
+  const patterns = pathspecPatterns(repo.location, start, texts, prefix)
+  const scope = patterns.length ? patterns : [folderPattern(prefix)]
   const fullName = fl.asBool('full_name')
   const nul = fl.asBool('z')
   const end = nul ? '\0' : '\n'
@@ -189,8 +199,18 @@ export async function lsFiles(
     return nul ? shown : quotePath(shown, false, fully)
   }
   const out: Line[] = []
-  const listed: string[] = []
+  const seen = new Set<PathPattern>()
   let changes = new Map<string, string>()
+  const chosen = (name: string): boolean => {
+    // A pathspec that names a listed path is met, whether or not an exclusion
+    // then leaves the path out, and a hidden path is not listed.
+    const met = scope.filter((spec) => spec.exclude !== true && matches(name, spec))
+    if (met.some((spec) => !seen.has(spec)) && visiblePath(repo.location, stemOf(name))) {
+      for (const spec of met) seen.add(spec)
+    }
+    return met.length > 0 && !leftOut(name, scope)
+  }
+  const keepEmpty = fl.asBool('directory') && !fl.asBool('no_empty_directory')
   if (others || modified || deleted) {
     const tracked = new Set([
       ...visibleEntries(repo.location, state.entries).keys(),
@@ -202,37 +222,35 @@ export async function lsFiles(
       tracked,
       others ? (fl.asBool('directory') ? UNTRACKED_NORMAL : UNTRACKED_ALL) : UNTRACKED_NO,
       ignored,
-      null,
+      scope,
       stack,
       perDirectory,
-      fl.asBool('directory') && !fl.asBool('no_empty_directory'),
+      keepEmpty,
     )
     changes = await workChanges(repo, vfs, repo.location.worktree, state.entries, found)
     if (others) {
       let untracked = found.untracked
       if (!ignored) {
         let files: string[] = []
-        if (untracked.some((name) => name.endsWith('/') && !namedWhole(name.slice(0, -1), scope))) {
+        if (opensDirectories(untracked, scope)) {
           const every = await scan(
             vfs,
             repo.location,
             tracked,
             UNTRACKED_ALL,
             false,
-            patternRoots(scope),
+            scope,
             stack,
             perDirectory,
           )
           files = every.untracked
         }
-        untracked = narrowedUntracked(untracked, files, scope)
+        untracked = narrowedUntracked(untracked, files, scope, keepEmpty)
       }
       for (const name of [...(ignored ? found.ignored : untracked)].sort(compareCodePoints)) {
-        const bare = name.replace(/\/$/, '')
-        if (ignored && !pathspecSelects(bare, scope)) continue
-        listed.push(bare)
+        if (!chosen(name) && ignored) continue
         out.push({
-          path: repo.location.worktree.join(bare),
+          path: repo.location.worktree.join(name.replace(/\/$/, '')),
           text: `${tags ? `${TAG_OTHER} ` : ''}${labelOf(name)}${end}`,
         })
       }
@@ -262,7 +280,6 @@ export async function lsFiles(
       : new Map<string, number>()
   const printedPaths = new Set<string>()
   for (const entry of rows) {
-    if (!pathspecSelects(entry.path, scope)) continue
     if (unmerged && entry.stage === 0) continue
     if (ignored && cached && !excluded.has(entry.path)) continue
     const code = changes.get(entry.path)
@@ -272,10 +289,10 @@ export async function lsFiles(
       [deleted && code === DELETED, TAG_REMOVED],
       [modified && code !== undefined, TAG_MODIFIED],
     ]
-    for (const [chosen, letter] of selections) {
-      if (!chosen || (deduplicate && printedPaths.has(entry.path))) continue
+    for (const [selected, letter] of selections) {
+      if (!selected || (deduplicate && printedPaths.has(entry.path))) continue
+      if (!chosen(entry.path)) break
       printedPaths.add(entry.path)
-      listed.push(entry.path)
       const label = labelOf(entry.path)
       const mode = entry.mode.toString(8).padStart(6, '0')
       const text =
@@ -297,12 +314,10 @@ export async function lsFiles(
   }
   const io = new IOResult({ rows: { items: out, render: printed } })
   if (fl.asBool('error_unmatch')) {
-    const missing = texts.filter(
-      (_typed, at) => !listed.some((name) => pathspecSelects(name, [patterns[at] ?? ''])),
-    )
+    const missing = patterns.filter((spec) => spec.exclude !== true && !seen.has(spec))
     if (missing.length) {
       const told = missing
-        .map((typed) => `error: pathspec '${typed}' did not match any file(s) known to git\n`)
+        .map((spec) => `error: ${new UnknownPathspecError([spec.typed]).message}\n`)
         .join('')
       io.exitCode = 1
       io.stderr = encodeText(`${told}Did you forget to 'git add'?\n`)
@@ -337,11 +352,10 @@ export async function lsTree(
   const fullTree = fl.asBool('full_tree')
   const start = fullTree ? repo.location.worktree.virtual : pathBase(repo.location)
   const prefix = repoRelative(repo.location, start, '.')
-  let patterns = paths.map((path) => {
-    if (path === '') throw new EmptyPathspecError()
-    const relative = repoRelative(repo.location, start, path)
-    const directory = /(?:^|\/)(?:\.\.?|)$/.test(path)
-    return relative + (relative && directory ? '/' : '')
+  let patterns = plainPatterns(repo.location, start, paths).map(({ path, typed }) => {
+    // A path that climbs, or is the folder itself, names a directory.
+    const directory = /(?:^|\/)(?:\.\.?|)$/.test(typed)
+    return path !== '' && !path.endsWith('/') && directory ? `${path}/` : path
   })
   if (!patterns.length && prefix) patterns = [prefix + '/']
   const rows = await listedTree(

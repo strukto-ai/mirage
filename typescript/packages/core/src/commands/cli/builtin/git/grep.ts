@@ -21,6 +21,7 @@ import { ruledOut } from '../../../builtin/generic_bind/search.ts'
 import { searchTerms } from '../../../builtin/grep_pushdown.ts'
 import { mountsOf } from '../../../builtin/utils/links.ts'
 import {
+  AmbiguousArgumentError,
   FATAL_EXIT,
   GitError,
   LateOptionError,
@@ -34,6 +35,9 @@ import { readIndex } from './index_file.ts'
 import { exists, isDirectory, isLink, readOptional } from './io.ts'
 import { GITIGNORE, IgnoreStack } from './ignore.ts'
 import {
+  folderPattern,
+  namedFile,
+  opensMagic,
   pathBase,
   pathspecPatterns,
   pathspecSelects,
@@ -390,7 +394,7 @@ export async function grep(
     throw new GitError('--no-index or --untracked cannot be used with revs')
   const sources: [string, Map<string, TreeEntry>][] = []
   const namesFile = (word: string): Promise<boolean> =>
-    exists(repo.vfs, repo.location.worktree.join(repoRelative(repo.location, start, word)))
+    exists(repo.vfs, namedFile(repo.location, start, word))
   for (const word of untracked ? [] : words) {
     if (word.startsWith('-')) throw new LateOptionError(word)
     let tree: Map<string, TreeEntry>
@@ -399,7 +403,9 @@ export async function grep(
     } catch (err) {
       if (!(err instanceof UnresolvedRevisionError)) throw err
       if (marked) throw new GitError(`unable to resolve revision: ${word}`)
-      if (!wildcard(word) && !(await namesFile(word))) throw err
+      if (!wildcard(word) && !(await namesFile(word))) {
+        throw opensMagic(word) ? new AmbiguousArgumentError(word) : err
+      }
       logger.debug?.(`Git grep operand is a pathspec: ${word}`)
       break
     }
@@ -415,8 +421,8 @@ export async function grep(
   paths = [...rest, ...paths]
   if (sources.length && cached) throw new GitError('both --cached and trees are given')
   if (!sources.length && !cached) await requireWorkTree(repo.vfs, repo.location)
-  const specs = pathspecPatterns(repo.location, base, paths)
-  if (!specs.length) specs.push(prefix)
+  const specs = pathspecPatterns(repo.location, base, paths, prefix)
+  if (!specs.length) specs.push(folderPattern(prefix))
   const fully = await configBool(repo, 'core.quotepath', true)
   if (!sources.length) {
     const state = await readIndex(repo, repo.vfs)
@@ -450,7 +456,7 @@ export async function grep(
         tracked,
         UNTRACKED_ALL,
         false,
-        null,
+        specs,
         keepIgnored ? new IgnoreStack() : null,
         keepIgnored ? null : GITIGNORE,
       )

@@ -54,9 +54,11 @@ from mirage.commands.cli.builtin.git.io import (
 )
 from mirage.commands.cli.builtin.git.pathspec import (
     decoded,
+    left_out,
     matched,
-    repo_relative,
+    pathspec_patterns,
     under,
+    unmet,
     visible_entries,
 )
 from mirage.commands.cli.builtin.git.refs import BRANCH_PREFIX
@@ -75,7 +77,7 @@ from mirage.commands.cli.builtin.git.tree import (
     tree_entries,
     valid_path,
 )
-from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.commands.cli.builtin.git.types import PathPattern, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     require_vfs,
@@ -368,27 +370,32 @@ async def restore_paths(
         | decoded(visible_entries(location, state.conflicts))
     )
     # git drops the paths it rejects before matching the operands.
+    patterns = pathspec_patterns(location, start, operands)
     selected: set[str] = set()
     invalid: set[str] = set()
-    unmatched: list[str] = []
-    for operand in operands:
-        hits = matched(names, repo_relative(location, start, operand))
+    met: list[PathPattern] = []
+    for pattern in patterns:
+        if pattern.exclude:
+            continue
+        hits = matched(names, pattern)
         rejected = {
             name
             for name in hits
             if not valid_path(name, tree.get(encode_text(name), (0, b""))[0])
         }
         invalid |= rejected
-        if hits == rejected:
-            unmatched.append(operand)
+        if hits != rejected:
+            met.append(pattern)
         selected |= hits - rejected
+    selected = {name for name in selected if not left_out(name, patterns)}
+    unmatched = unmet(patterns, met)
     if invalid and unmatched:
         raise InvalidPathError(
             list(invalid),
             tuple(UnknownPathspecError(operand) for operand in unmatched),
         )
     if unmatched:
-        raise UnknownPathspecError(unmatched[0])
+        raise UnknownPathspecError(*unmatched)
     if invalid:
         notes.append(f"error: {InvalidPathError(list(invalid))}\n")
     present = {name for name in selected if encode_text(name) in tree}

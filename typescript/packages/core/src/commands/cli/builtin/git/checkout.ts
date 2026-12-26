@@ -73,7 +73,7 @@ import {
   validBranchName,
   writeRef,
 } from './refs.ts'
-import { matched, repoRelative, under as inside, visibleEntries } from './pathspec.ts'
+import { matched, pathspecPatterns, under as inside, visibleEntries, wildcard } from './pathspec.ts'
 import { configBool, commitFacts, readBlobBytes, refOid, shortId, type Repo } from './repo.ts'
 import { indexLocked, opened } from './session.ts'
 import { noteAmbiguity, refsNamed, resolveCommit } from './revparse.ts'
@@ -639,7 +639,7 @@ async function carryAcross(
     tracked,
     UNTRACKED_ALL,
     false,
-    null,
+    [],
     null,
     GITIGNORE,
     false,
@@ -723,11 +723,19 @@ async function readsAsCommit(
   }
 }
 
-/** Whether an operand names a path the index holds, which makes it a pathspec. */
+/**
+ * Whether an operand is a pattern, or names a path the index holds, which makes
+ * it a pathspec.
+ */
 async function namesPath(repo: Repo, vfs: Files, start: string, operand: string): Promise<boolean> {
   const state = await readIndex(repo, vfs)
   const names = new Set([...state.entries.keys(), ...state.conflicts.keys()])
-  return matched(names, repoRelative(repo.location, start, operand)).size > 0
+  return (
+    wildcard(operand) ||
+    pathspecPatterns(repo.location, start, [operand]).some(
+      (pattern) => matched(names, pattern).size > 0,
+    )
+  )
 }
 
 /**
@@ -802,7 +810,7 @@ export async function checkout(
   const branch = fl.asStr('b')
   if (detach && branch !== undefined) throw new DetachWithCreateError()
   const target = branch ?? texts[0] ?? (detach ? HEAD : undefined)
-  if (target === undefined) throw new UnknownPathspecError('')
+  if (target === undefined) throw new UnknownPathspecError([''])
   const extra = texts[1]
   if (detach && extra !== undefined) throw new DetachPathError(extra)
   const repo = await opened(ctx, fl, true)
@@ -845,7 +853,7 @@ export async function checkout(
         return await checkoutPaths(ctx, repo, fl, null, texts, true)
       }
       guessed = await remoteBranch(repo, target)
-      if (guessed === null) throw new UnknownPathspecError(target)
+      if (guessed === null) throw new UnknownPathspecError([target])
       creating = true
     }
   }

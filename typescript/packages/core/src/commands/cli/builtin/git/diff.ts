@@ -32,18 +32,17 @@ import {
 import { HEAD } from './constants.ts'
 
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
-import { PathSpec } from '../../../../types.ts'
+import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { GitError, InvalidOptionError, NoMergeBaseError, UsageError } from './errors.ts'
 import { walkOperands } from './history.ts'
 import { exists } from './io.ts'
 import {
-  absoluteOperand,
+  namedFile,
   pathBase,
   pathspecPatterns,
   pathspecSelects,
-  patternRoots,
   visiblePath,
   wildcard,
 } from './pathspec.ts'
@@ -62,7 +61,7 @@ import {
   requireVfs,
 } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import type { IndexEntry, IndexState } from './types.ts'
+import type { PathPattern, IndexEntry, IndexState } from './types.ts'
 import { checkChanges, parseRules, type WhitespaceRules } from './whitespace.ts'
 
 type Tree = Map<string, TreeEntry>
@@ -170,7 +169,7 @@ export async function diff(
     if (fresh === null) {
       await requireWorkTree(vfs, repo.location)
       const state = await readIndex(repo, repo.vfs)
-      after = await workEntries(repo, vfs, state, patternRoots(pathspecs))
+      after = await workEntries(repo, vfs, state, pathspecs)
       indexSide = shownEntries(repo, stagedEntries(state))
       before = old ?? indexSide
       if (old === null && state.conflicts.size > 0) {
@@ -251,7 +250,7 @@ async function pathOperands(
   const start = startPoint(fl).virtual
   for (const word of words) {
     if (wildcard(word)) continue
-    if (await exists(repo.vfs, PathSpec.fromStrPath(absoluteOperand(start, word)))) continue
+    if (await exists(repo.vfs, namedFile(repo.location, start, word))) continue
     await resolveObject(repo, word)
     throw new UsageError('', verbUsage(ctx))
   }
@@ -285,7 +284,7 @@ function stageOf(repo: Repo, path: string, entry: IndexEntry | null): TreeEntry 
 function unmergedSides(
   repo: Repo,
   state: IndexState,
-  patterns: readonly string[],
+  patterns: readonly PathPattern[],
   before: Tree,
   after: Tree,
 ): Map<string, readonly [TreeEntry | null, TreeEntry | null, TreeEntry | null]> {
@@ -323,7 +322,7 @@ export async function diffFiles(
   const parsed = await plumbingFlags(fl, repo)
   const pathspecs = pathspecPatterns(repo.location, startPoint(fl).virtual, [...words, ...marked])
   const state = await readIndex(repo, repo.vfs)
-  const after = await workEntries(repo, vfs, state, patternRoots(pathspecs))
+  const after = await workEntries(repo, vfs, state, pathspecs)
   const before = new Map(shownEntries(repo, stagedEntries(state)))
   const unmerged = unmergedSides(repo, state, pathspecs, before, after)
   return compared(repo, { ...parsed, pathspecs, workTree: true, unmerged }, [before, after], fl)
@@ -359,7 +358,7 @@ export async function diffIndex(
   const state = await readIndex(repo, repo.vfs)
   const staged = shownEntries(repo, stagedEntries(state))
   if (cached) return compared(repo, { ...parsed, pathspecs }, [before, staged], fl)
-  const worked = await workEntries(repo, vfs, state, patternRoots(pathspecs))
+  const worked = await workEntries(repo, vfs, state, pathspecs)
   const after = fl.asBool('m') ? new Map([...staged, ...worked]) : worked
   return compared(
     repo,

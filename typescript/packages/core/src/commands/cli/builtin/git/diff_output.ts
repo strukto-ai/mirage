@@ -1,3 +1,4 @@
+import type { PathPattern } from './types.ts'
 import { INT_VALUE } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { pairRenames, kindOf } from './changes.ts'
@@ -12,18 +13,18 @@ import {
 } from './constants.ts'
 import { GitError, DiffFilterError, UsageError } from './errors.ts'
 import { pathspecSelects } from './pathspec.ts'
-import {
-  abbreviatedIds,
-  commitHeader,
-  type CommitDisplay,
-  type CommitFacts,
-  type Cut,
-  type Decorations,
-} from './format.ts'
 import { blobData, DEV_NULL, entryId, filePatch, HUNK_CONTEXT, OID_HEX, shortOid } from './patch.ts'
 import { quotePath } from './render.ts'
 import { deltas, shownSides, type Delta, type Side } from './rows.ts'
-import { abbrevWidth } from './format.ts'
+import {
+  abbreviatedIds,
+  abbrevWidth,
+  type CommitDisplay,
+  type CommitFacts,
+  commitHeader,
+  type Cut,
+  type Decorations,
+} from './format.ts'
 import { maybeBool } from './util.ts'
 import {
   configValues,
@@ -71,7 +72,7 @@ export interface DiffFlags {
   forceText: boolean
   context: number
   quotePathFully: boolean
-  pathspecs: readonly string[]
+  pathspecs: readonly PathPattern[]
   pickaxe?: Pickaxe | null
   diffFilter?: readonly [ReadonlySet<string>, boolean] | null
   prefixes?: readonly [string, string]
@@ -616,13 +617,13 @@ function summaryLines(row: Change, display: string, shown: string): string[] {
  * @param repo repository to read
  * @param tree the tree id, null for the empty tree
  * @param recursive whether to descend into subtrees
- * @param pathspecs repository-relative patterns, all paths when empty
+ * @param pathspecs the pathspecs, all paths when empty
  */
 export async function entries(
   repo: Repo,
   tree: string | null,
   recursive: boolean,
-  pathspecs: readonly string[] = [],
+  pathspecs: readonly PathPattern[] = [],
 ): Promise<Tree> {
   if (tree === null) return new Map()
   const found = recursive
@@ -646,13 +647,13 @@ export async function entries(
  * @param repo repository to read
  * @param before the old tree id, null for the empty tree
  * @param after the new tree id, null for the empty tree
- * @param pathspecs repository-relative patterns, all paths when empty
+ * @param pathspecs the pathspecs, all paths when empty
  */
 export async function changedEntries(
   repo: Repo,
   before: string | null,
   after: string | null,
-  pathspecs: readonly string[] = [],
+  pathspecs: readonly PathPattern[] = [],
 ): Promise<Side> {
   const old = new Map<string, TreeEntry>()
   const fresh = new Map<string, TreeEntry>()
@@ -686,9 +687,9 @@ export async function changedEntries(
  * (pinned against git 2.54).
  *
  * @param found path to entry
- * @param pathspecs repository-relative patterns
+ * @param pathspecs the pathspecs
  */
-export function limited(found: Tree, pathspecs: readonly string[]): Tree {
+export function limited(found: Tree, pathspecs: readonly PathPattern[]): Tree {
   if (!pathspecs.length) return found
   return new Map(
     [...found].filter(([path, entry]) =>

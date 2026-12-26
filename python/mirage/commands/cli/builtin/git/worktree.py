@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
 from functools import partial
 from typing import cast
 
@@ -35,8 +35,20 @@ from mirage.commands.cli.builtin.git.io import (
     read_optional,
     stat_of,
 )
-from mirage.commands.cli.builtin.git.pathspec import under
-from mirage.commands.cli.builtin.git.types import RepoLocation, WorkTree
+from mirage.commands.cli.builtin.git.pathspec import (
+    covers,
+    left_out,
+    left_whole,
+    may_hold,
+    root_of,
+    stem_of,
+    under,
+)
+from mirage.commands.cli.builtin.git.types import (
+    PathPattern,
+    RepoLocation,
+    WorkTree,
+)
 from mirage.errors.constants import MISS_ERRORS
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.remnants import entry_name
@@ -80,8 +92,8 @@ class Scanner:
         tracked (set[str]): repository-relative paths the index holds.
         mode (str): which untracked files to report, one of
             ``UNTRACKED_NO`` / ``UNTRACKED_NORMAL`` / ``UNTRACKED_ALL``.
-        roots (tuple[str, ...] | None): the repository-relative paths
-            the walk is narrowed to; None for the whole tree.
+        patterns (Sequence[PathPattern]): the pathspecs the walk is
+            narrowed to, none for the whole tree.
         keep_empty (bool): list a directory holding nothing to report.
         gitlinks (frozenset[str]): the gitlinks the index holds, whose
             directory the walk never enters.
@@ -97,7 +109,7 @@ class Scanner:
         tracked: set[str],
         mode: str,
         show_ignored: bool = False,
-        roots: tuple[str, ...] | None = None,
+        patterns: Sequence[PathPattern] = (),
         per_directory: str | None = GITIGNORE,
         keep_empty: bool = False,
         gitlinks: frozenset[str] = frozenset(),
@@ -113,7 +125,13 @@ class Scanner:
         self._directories = tracked_directories(tracked)
         self._mode = mode
         self._show_ignored = show_ignored
-        self._roots = roots
+        self._patterns = patterns
+        self._named = {
+            stem_of(pattern.path)
+            for pattern in patterns
+            if not pattern.exclude
+        }
+        self._holes = [root_of(item) for item in patterns if item.exclude]
         self._mounts = mount_view(vfs, crossing=True)
         self._counted: dict[str, int] = {}
         links = link_view(vfs)
@@ -136,21 +154,9 @@ class Scanner:
         """
         return self._worktree.join(relative) if relative else self._worktree
 
-    def _reaches(self, relative: str) -> bool:
-        """Whether the walk goes to a path: one a root names or holds,
-        or a directory above a root.
-
-        Args:
-            relative (str): repository-relative path of the entry.
-        """
-        return self._roots is None or any(
-            relative == root or under(relative, root) or under(root, relative)
-            for root in self._roots
-        )
-
     def _count(self, relative: str) -> None:
-        """Count one file against the mount serving it; a file a root
-        names costs nothing, as a file handed to grep does.
+        """Count one file against the mount serving it; a file a pathspec
+        spells costs nothing, as a file handed to grep does.
 
         Args:
             relative (str): repository-relative path of the file.
@@ -158,7 +164,7 @@ class Scanner:
         Raises:
             WorkTreeLimitError: the mount's ``walk_limit`` is spent.
         """
-        if self._roots is not None and relative in self._roots:
+        if relative in self._named:
             return
         if self._mounts is None or self._mounts.walk_limit is None:
             return
@@ -199,18 +205,38 @@ class Scanner:
         """Whether the walk reads a directory's whole subtree, which a
         mount's ``read_tree`` may then answer in one call: any below the
         work tree's root, whose own subtree holds the git directory the
-        walk skips, at or under a root.
+        walk skips, that a pathspec names and that holds nothing an
+        exclusion spells.
 
         Args:
             relative (str): repository-relative path of the directory.
         """
-        return bool(relative) and (
-            self._roots is None
-            or any(
-                relative == root or under(relative, root)
-                for root in self._roots
-            )
+        return (
+            bool(relative)
+            and self._takes(relative)
+            and not any(under(hole, relative) for hole in self._holes)
         )
+
+    def _skips(self, relative: str) -> bool:
+        """Whether an exclusion leaves out a directory: all it may hold, or
+        for one with nothing tracked in it, the directory as git lists it
+        (git 2.50.1).
+
+        Args:
+            relative (str): repository-relative path of the directory.
+        """
+        return left_whole(relative, self._patterns) or (
+            relative not in self._directories
+            and left_out(f"{relative}/", self._patterns)
+        )
+
+    def _takes(self, relative: str) -> bool:
+        """Whether the pathspecs name everything in a directory.
+
+        Args:
+            relative (str): repository-relative path of the directory.
+        """
+        return not self._patterns or covers(relative, self._patterns)
 
     async def _names(self, relative: str) -> list[str]:
         """A directory's entries, empty when it does not exist.
@@ -396,25 +422,30 @@ class Scanner:
             await self._listed(relative, ignores, self._names(relative))
         )
         rules = await self._descend(relative, ignores, entries)
+        every = self._takes(relative)
         for entry in entries:
             name = entry_name(entry)
             if not name or name == GIT_DIR:
                 continue
             child = f"{relative}/{name}" if relative else name
-            if not self._reaches(child):
+            if not every and not may_hold(child, self._patterns):
                 continue
             info = await self._entry_stat(child)
             if info is None:
                 continue
             if info.type is FileType.DIRECTORY:
+                if self._skips(child):
+                    continue
                 skipped = ignored or rules.is_ignored(child, True)
+                if skipped and not ignored:
+                    self._stopped(child)
                 # An ignored directory the walk passes over is not probed:
                 # nothing about it would be reported either way.
                 needed = (
                     not skipped
                     or self._show_ignored
                     or child in self._tracked
-                    or (self._roots is not None and child in self._roots)
+                    or child in self._named
                 )
                 if (
                     child not in self._directories
@@ -449,8 +480,23 @@ class Scanner:
                 continue
             if not ignored and not rules.is_ignored(child, False):
                 self.found.untracked.append(child)
-            elif self._show_ignored:
+                continue
+            if self._show_ignored:
                 self.found.ignored.append(child)
+            if not ignored:
+                self._stopped(child)
+
+    def _stopped(self, relative: str) -> None:
+        """Note a path an ignore rule covers when a pathspec spells it, or
+        something below it.
+
+        Args:
+            relative (str): repository-relative path of the entry.
+        """
+        if any(
+            name == relative or under(name, relative) for name in self._named
+        ):
+            self.found.caught.append(relative)
 
 
 async def scan(
@@ -459,7 +505,7 @@ async def scan(
     tracked: set[str],
     mode: str,
     show_ignored: bool = False,
-    roots: tuple[str, ...] | None = None,
+    patterns: Sequence[PathPattern] = (),
     ignores: IgnoreStack | None = None,
     per_directory: str | None = GITIGNORE,
     keep_empty: bool = False,
@@ -481,9 +527,10 @@ async def scan(
         mode (str): which untracked files to report, one of
             ``UNTRACKED_NO`` / ``UNTRACKED_NORMAL`` / ``UNTRACKED_ALL``.
         show_ignored (bool): whether to report ignored files too.
-        roots (tuple[str, ...] | None): narrow the walk to these
-            repository-relative paths and what lies under them, for a
-            verb whose pathspecs say what it reads; None walks it all.
+        patterns (Sequence[PathPattern]): the pathspecs that say what the
+            verb reads: the walk goes only where one may name something,
+            and never into a directory an exclusion leaves out whole.
+            None of them walks it all.
         ignores (IgnoreStack | None): the rules at the top of the tree;
             None for the repository's own files.
         per_directory (str | None): the exclude file each directory may
@@ -506,7 +553,7 @@ async def scan(
         tracked,
         mode,
         show_ignored,
-        roots,
+        patterns,
         per_directory,
         keep_empty,
         gitlinks,

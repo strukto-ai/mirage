@@ -15,17 +15,41 @@
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { posixNormpath } from '../../../../utils/path.ts'
 import { byteView } from '../../../../shell/bytes.ts'
+import { PathSpec } from '../../../../types.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
+import { markGlobs } from '../../../../utils/glob_walk.ts'
 import { WILDCARD } from './constants.ts'
-import { EmptyPathspecError, OutsideRepositoryError, UnsupportedPathspecError } from './errors.ts'
-import type { RepoLocation } from './types.ts'
+import {
+  EmptyPathspecError,
+  GitError,
+  OutsideRepositoryError,
+  RefusedMagicError,
+  UnsupportedPathspecError,
+} from './errors.ts'
+import type { PathPattern, RepoLocation } from './types.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { readerOf } from '../../../../workspace/files.ts'
 
-const MAGIC = ':'
-const TOP = ':/'
-const EXCLUDE = ['!', '^']
 const SLASH = '/'
+// A pathspec's magic is letters after a colon, ended by another colon where the
+// path starts like one, or words between `:(` and `)`.
+const MAGIC = ':'
+const MAGIC_WORDS = ':('
+const TOP = 'top'
+const EXCLUDE = 'exclude'
+const GLOB = 'glob'
+const LITERAL = 'literal'
+const ICASE = 'icase'
+const LETTERS: Readonly<Record<string, string>> = { '/': TOP, '!': EXCLUDE, '^': EXCLUDE }
+// The rest of what git reads as a magic letter, and has no meaning for.
+const SPARE_LETTERS = '"#%&\',-;<=>@_`~'
+// In the order git lists what a verb does not take.
+const WORDS = [TOP, LITERAL, GLOB, ICASE, EXCLUDE]
+const UNREAD_WORDS = ['attr:', 'prefix:']
+const STARS = /^\*\*+$/
+const ESCAPED = /\\(.)/gs
+// A step of a plain pattern with nothing in it a slash could answer to.
+const ONE_STEP = /^(?:[^*?[]|\[[^\]!^-]+\])*$/s
 
 /**
  * The virtual path a path operand names.
@@ -45,24 +69,35 @@ export function absoluteOperand(start: string, operand: string): string {
 }
 
 /**
- * The root-relative path a top-magic operand names, null for any other operand.
- *
- * git's short magic `:/` reads the rest from the work tree root; a `:` ends the
- * magic and keeps what follows as typed. `:/!` and `:/^` add exclusion, which
- * this build lacks. Pinned against git 2.51.2.
- *
- * @param operand the operand as the user spelled it
+ * Whether an operand is a pattern, which git takes as a path without looking for
+ * it in the working tree: it holds a wildcard, or its magic is spelled in words.
  */
-export function topPath(operand: string): string | null {
-  if (!operand.startsWith(TOP)) return null
-  const rest = operand.slice(TOP.length).replace(/^\/+/, '')
-  if (EXCLUDE.some((mark) => rest.startsWith(mark))) return null
-  return rest.startsWith(MAGIC) ? rest.slice(MAGIC.length) : rest
+export function wildcard(text: string): boolean {
+  return text.startsWith(MAGIC_WORDS) || WILDCARD.test(text)
 }
 
-/** Whether an operand is a pattern, which git takes as a path without looking for it. */
-export function wildcard(text: string): boolean {
-  return WILDCARD.test(text)
+/**
+ * Whether a word opens as magic does, with a colon and no ASCII letter or digit
+ * after it: git then never takes it for a path in the index, whether or not that
+ * magic exists (git 2.50.1).
+ */
+export function opensMagic(text: string): boolean {
+  return text.startsWith(MAGIC) && !/^[a-z\d]/i.test(text.slice(MAGIC.length))
+}
+
+/**
+ * The file whose being there makes a word a path, where no `--` says so: the one
+ * it spells, the one `:!` or `:^` leaves out, or the one `:/` names from the top
+ * (git 2.50.1).
+ *
+ * @param location the discovered repository
+ * @param start absolute virtual path git is running in
+ * @param word the word as typed
+ */
+export function namedFile(location: RepoLocation, start: string, word: string): PathSpec {
+  const magic = word.startsWith(MAGIC) ? LETTERS[word.charAt(1)] : undefined
+  if (magic === TOP) return location.worktree.join(word.slice(2))
+  return PathSpec.fromStrPath(absoluteOperand(start, magic === EXCLUDE ? word.slice(2) : word))
 }
 
 /**
@@ -80,30 +115,17 @@ export function pathBase(location: RepoLocation): string {
  *
  * Empty string for the working tree root itself, which is what `git add .` from
  * the top resolves to and means "everything". Git uses the work tree as the
- * base when invoked from outside it, as with --git-dir and --work-tree. A
- * pathspec's top magic (`:/`) names a path from the root; `mv` reads its
- * operands as plain paths, so it turns magic off. A path after the magic's `:`
- * that still starts with `/` is refused as outside the tree, where git matches
- * nothing, so no caller reads it.
+ * base when invoked from outside it, as with --git-dir and --work-tree.
  *
  * @param location the discovered repository
  * @param start absolute virtual path git is running in
  * @param operand the operand as the user spelled it
- * @param magic whether a `:/` prefix is top magic
  */
-export function repoRelative(
-  location: RepoLocation,
-  start: string,
-  operand: string,
-  magic = true,
-): string {
+export function repoRelative(location: RepoLocation, start: string, operand: string): string {
   const root = rstripSlash(location.worktree.virtual) || '/'
   const prefix = root.endsWith('/') ? root : `${root}/`
-  const top = magic ? topPath(operand) : null
-  if (top?.startsWith(SLASH)) throw new OutsideRepositoryError(operand, root)
   const base = start === root || start.startsWith(prefix) ? start : root
-  const absolute =
-    top === null ? absoluteOperand(base, operand) : absoluteOperand(root, top === '' ? '.' : top)
+  const absolute = absoluteOperand(base, operand)
   if (absolute === root) return ''
   if (!absolute.startsWith(prefix)) throw new OutsideRepositoryError(operand, root)
   return absolute.slice(prefix.length)
@@ -120,113 +142,243 @@ export function under(path: string, directory: string): boolean {
   return directory === '' || path.startsWith(`${directory}/`)
 }
 
-/**
- * Every path a single operand selects: itself and its whole subtree.
- *
- * Both, not one or the other. A pathspec matches a path that equals it
- * and a path it is a leading directory of, and the two are not exclusive
- * as soon as the candidates come from more than one tree: restoring
- * `slot` where the index holds the file `slot` and the source holds
- * `slot/child` has to select both, or the file is deleted and the
- * directory never written. git 2.50.1 replaces one with the other in
- * either direction.
- *
- * @param paths the candidate paths, repository-relative
- * @param target the operand, repository-relative
- */
-export function matched(paths: Iterable<string>, target: string): Set<string> {
-  return new Set([...paths].filter((path) => path === target || under(path, target)))
+/** The magic a pathspec opens with, and the path after it. */
+function magicOf(operand: string): [ReadonlySet<string>, string] {
+  if (!operand.startsWith(MAGIC)) return [new Set(), operand]
+  if (operand.startsWith(MAGIC_WORDS)) {
+    const end = operand.indexOf(')')
+    if (end < 0) {
+      throw new GitError(`Missing ')' at the end of pathspec magic in '${operand}'`)
+    }
+    const found = operand
+      .slice(MAGIC_WORDS.length, end)
+      .split(',')
+      .filter((word) => word !== '')
+    for (const word of found) {
+      if (UNREAD_WORDS.some((unread) => word.startsWith(unread))) {
+        throw new UnsupportedPathspecError(operand)
+      }
+      if (!WORDS.includes(word)) {
+        throw new GitError(`Invalid pathspec magic '${word}' in '${operand}'`)
+      }
+    }
+    if (found.includes(GLOB) && found.includes(LITERAL)) {
+      throw new GitError(`${operand}: 'literal' and 'glob' are incompatible`)
+    }
+    return [new Set(found), operand.slice(end + 1)]
+  }
+  let at = MAGIC.length
+  const letters = new Set<string>()
+  for (;;) {
+    const letter = LETTERS[operand.charAt(at)]
+    if (letter === undefined) break
+    letters.add(letter)
+    at += 1
+  }
+  const spare = operand.charAt(at)
+  if (spare !== '' && SPARE_LETTERS.includes(spare)) {
+    throw new GitError(`Unimplemented pathspec magic '${spare}' in '${operand}'`)
+  }
+  return [letters, operand.slice(spare === MAGIC ? at + 1 : at)]
 }
 
 /**
- * Pathspec operands as the repository-relative patterns they name.
+ * How much of a folder's path a relative one still goes through.
+ *
+ * @param prefix the folder the line runs in, repository-relative, ending in a
+ *   slash unless it is empty
+ * @param path the path as typed
+ */
+function entered(prefix: string, path: string): number {
+  if (path.startsWith(SLASH)) return 0
+  const climbed = posixNormpath(path)
+    .split(SLASH)
+    .filter((step) => step === '..').length
+  const held = prefix.split(SLASH).slice(0, -1)
+  return held
+    .slice(0, Math.max(0, held.length - climbed))
+    .reduce((total, name) => total + name.length + 1, 0)
+}
+
+/** The pathspec for everything in one folder, named repository-relative. */
+export function folderPattern(folder: string): PathPattern {
+  return { typed: '.', path: folder }
+}
+
+/**
+ * Pathspec operands as git reads them.
  *
  * A trailing slash survives, because `docs/` names only what lies under a
- * directory where `docs` also names a file of that name. An empty operand is
- * git's own refusal, and magic other than `:/` (`:(top)`, `:!`) is refused as
- * unsupported rather than matched as a path.
+ * directory where `docs` also names a file of that name. A path from the top is
+ * taken as it is typed, and a lone colon is the folder the line runs in. An
+ * empty operand is git's own refusal.
  *
  * @param location the discovered repository
  * @param start absolute virtual path git is running in
  * @param operands the pathspecs as typed
+ * @param alone the folder exclusions leave out of when nothing else is named:
+ *   the whole repository, or for `grep`, `ls-files` and `rm` the one the line
+ *   runs in
  */
 export function pathspecPatterns(
   location: RepoLocation,
   start: string,
   operands: readonly string[],
-): string[] {
-  return operands.map((operand) => {
+  alone = '',
+): PathPattern[] {
+  const patterns = operands.map((operand): PathPattern => {
     if (operand === '') throw new EmptyPathspecError()
-    if (operand.startsWith(MAGIC) && topPath(operand) === null) {
-      throw new UnsupportedPathspecError(operand)
+    const [magic, typed] = magicOf(operand)
+    let path = typed
+    let exact = 0
+    if (!magic.has(TOP)) {
+      try {
+        path = repoRelative(location, start, typed === '' ? '.' : typed)
+      } catch (err) {
+        if (!(err instanceof OutsideRepositoryError)) throw err
+        throw new OutsideRepositoryError(operand, location.worktree.virtual, typed)
+      }
+      if (path !== '' && (typed.endsWith(SLASH) || typed.endsWith('/.'))) path += SLASH
+      exact = entered(location.prefix ?? '', typed)
     }
-    const pattern = repoRelative(location, start, operand)
-    return pattern !== '' && operand.endsWith(SLASH) ? pattern + SLASH : pattern
+    return {
+      typed: operand,
+      path,
+      exclude: magic.has(EXCLUDE),
+      literal: magic.has(LITERAL),
+      glob: magic.has(GLOB),
+      icase: magic.has(ICASE),
+      exact,
+    }
   })
+  if (patterns.length > 0 && patterns.every((pattern) => pattern.exclude)) {
+    patterns.push(folderPattern(alone))
+  }
+  return patterns
 }
 
 /**
- * Whether a repository-relative path is one a pathspec names.
+ * Pathspecs of a verb that takes paths and no patterns, as `ls-tree` and
+ * `check-ignore` do: any other magic than `top` and `literal` is refused.
+ *
+ * @param location the discovered repository
+ * @param start absolute virtual path git is running in
+ * @param operands the pathspecs as typed
+ */
+export function plainPatterns(
+  location: RepoLocation,
+  start: string,
+  operands: readonly string[],
+): PathPattern[] {
+  for (const operand of operands) {
+    const [magic] = magicOf(operand)
+    const refused = WORDS.filter((word) => magic.has(word) && word !== TOP && word !== LITERAL)
+    if (refused.length > 0) throw new RefusedMagicError(operand, refused)
+  }
+  return pathspecPatterns(location, start, operands)
+}
+
+/**
+ * Whether a repository-relative path is one a pathspec names, and none leaves
+ * out.
  *
  * git's default pathspec: a path it spells, a directory the path lies under
  * (`docs` and `docs/` both name `docs/a.md`, only `docs` names a file `docs`),
  * or a wildcard pattern matching the whole path. A wildcard crosses `/`, so
  * `*.c` finds `sub/x.c`, and matches bytes, so `??.txt` is what names `é.txt`
  * (pinned against git 2.54). A tree a diff does not descend into is also named
- * by a pathspec inside it, which is how `diff-tree A -- dir/x` prints `dir`.
+ * by a pathspec inside it, which is how `diff-tree A -- dir/x` prints `dir`, and
+ * no exclusion leaves it out (git 2.50.1).
  *
  * @param path repository-relative path, surrogate-escaped
- * @param patterns patterns from `pathspecPatterns`
+ * @param patterns the pathspecs
  * @param directory whether the path is a tree left undescended
  */
 export function pathspecSelects(
   path: string,
-  patterns: readonly string[],
+  patterns: readonly PathPattern[],
   directory = false,
 ): boolean {
-  return patterns.some((pattern) => selects(path, pattern, directory))
+  if (!patterns.some((item) => item.exclude !== true && matches(path, item, directory))) {
+    return false
+  }
+  return directory || !leftOut(path, patterns)
+}
+
+/** Whether an exclusion among the pathspecs leaves a path out. */
+export function leftOut(path: string, patterns: readonly PathPattern[]): boolean {
+  return patterns.some((item) => item.exclude === true && matches(path, item))
 }
 
 /**
- * Where a walk has to go to see every path some patterns name: each
- * pattern's leading literal part, the path it spells or the directory above
- * its first wildcard. Null when one of them names the whole tree (`.`,
- * `*.c`), or when there are none. `literal` says the operands are paths, as
- * `git add` and `git rm` take them, so a wildcard is part of a name. Mirrors
- * Python's `pattern_roots`.
+ * Whether a pathspec names an untracked directory itself: spells it or one above
+ * it, or matches its path with the slash git lists it by, as `*` and `u/*` match
+ * `u/` and `?` does not (git 2.50.1).
  */
-export function patternRoots(patterns: Iterable<string>, literal = false): string[] | null {
-  const roots: string[] = []
-  for (const pattern of patterns) {
-    let stem = pattern.endsWith(SLASH) ? pattern.slice(0, -1) : pattern
-    const wild = literal
-      ? []
-      : ['*', '?', '[', '\\'].map((mark) => stem.indexOf(mark)).filter((at) => at >= 0)
-    if (wild.length > 0) {
-      const head = stem.slice(0, Math.min(...wild))
-      stem = head.slice(0, Math.max(head.lastIndexOf(SLASH), 0))
-    }
-    if (stem === '') return null
-    roots.push(stem)
+export function namedWhole(directory: string, patterns: readonly PathPattern[]): boolean {
+  return patterns.some((item) => item.exclude !== true && matches(`${directory}/`, item))
+}
+
+/**
+ * Whether telling what the pathspecs keep takes the files of an untracked
+ * directory a walk listed by its name alone, which ends in `/`.
+ */
+export function opensDirectories(
+  untracked: Iterable<string>,
+  patterns: readonly PathPattern[],
+): boolean {
+  for (const name of untracked) {
+    if (name.endsWith(SLASH) && !takenWhole(name.slice(0, -1), patterns)) return true
   }
-  return roots.length > 0 ? roots : null
+  return false
 }
 
-/** Whether one pattern names a path; see `pathspecSelects`. */
-function selects(path: string, pattern: string, directory: boolean): boolean {
-  const stem = pattern.endsWith(SLASH) ? pattern.slice(0, -1) : pattern
-  if (under(path, stem) || path === pattern) return true
-  if (directory && (path === stem || under(stem, path))) return true
-  return fnmatch(byteView(path), byteView(pattern))
+/** Whether every file a directory may hold is one the pathspecs keep. */
+function takenWhole(directory: string, patterns: readonly PathPattern[]): boolean {
+  return (
+    covers(directory, patterns) &&
+    !patterns.some((item) => item.exclude === true && reaches(directory, item))
+  )
 }
 
-/** Whether a pathspec names a directory as a whole. */
-export function namedWhole(directory: string, patterns: readonly string[]): boolean {
-  return pathspecSelects(directory, patterns) || pathspecSelects(`${directory}/`, patterns)
+/**
+ * The untracked names a pathspec keeps, a directory collapsing only where the
+ * pathspec names it, and staying only while one of its files is kept
+ * (git 2.50.1).
+ *
+ * @param listed the names a walk listed, a collapsed directory ending in `/`
+ * @param files every untracked file under the collapsed directories, where
+ *   `opensDirectories` asks for them
+ * @param patterns the pathspecs
+ * @param keepEmpty keep a directory that is named with none of its files kept, as
+ *   `ls-files --directory` does
+ */
+export function narrowedUntracked(
+  listed: Iterable<string>,
+  files: readonly string[],
+  patterns: readonly PathPattern[],
+  keepEmpty = false,
+): string[] {
+  const every = files.filter((path) => pathspecSelects(path, patterns))
+  const kept = new Set<string>()
+  for (const name of listed) {
+    const directory = stemOf(name)
+    if (name === directory) {
+      if (pathspecSelects(name, patterns)) kept.add(name)
+      continue
+    }
+    const inside = every.filter((path) => path.startsWith(name))
+    if (!namedWhole(directory, patterns)) {
+      for (const path of inside) kept.add(deepestNamed(directory, path, patterns))
+    } else if (keepEmpty || inside.length > 0 || takenWhole(directory, patterns)) {
+      kept.add(name)
+    }
+  }
+  return [...kept].sort(compareCodePoints)
 }
 
 /** The first directory below `directory` a pathspec names whole on the way to a file, else the file. */
-function deepestNamed(directory: string, path: string, patterns: readonly string[]): string {
+function deepestNamed(directory: string, path: string, patterns: readonly PathPattern[]): string {
   let at = directory
   for (const piece of path
     .slice(directory.length + 1)
@@ -238,29 +390,212 @@ function deepestNamed(directory: string, path: string, patterns: readonly string
   return path
 }
 
-/** The untracked names a pathspec keeps, a directory collapsing only where the pathspec names it whole. */
-export function narrowedUntracked(
-  names: Iterable<string>,
-  files: readonly string[],
-  patterns: readonly string[],
-): string[] {
-  const kept = new Set<string>()
-  for (const name of names) {
-    if (!name.endsWith('/')) {
-      if (pathspecSelects(name, patterns)) kept.add(name)
-      continue
-    }
-    const directory = name.slice(0, -1)
-    if (namedWhole(directory, patterns)) {
-      kept.add(name)
-      continue
-    }
-    for (const path of files) {
-      if (path.startsWith(name) && pathspecSelects(path, patterns))
-        kept.add(deepestNamed(directory, path, patterns))
-    }
+/**
+ * Where every path some pathspecs name lies: what a search is asked about. Null
+ * when one of them names the whole tree (`.`, `*.c`), or when there are none.
+ */
+export function patternRoots(patterns: readonly PathPattern[]): string[] | null {
+  const roots = patterns.filter((item) => item.exclude !== true).map(rootOf)
+  return roots.length > 0 && !roots.includes('') ? roots : null
+}
+
+/**
+ * The path a pathspec spells, or the directory above its first wildcard; empty
+ * for the whole tree.
+ */
+export function rootOf(pattern: PathPattern): string {
+  let stem = stemOf(pattern.path)
+  if (pattern.icase === true) stem = stemOf(stem.slice(0, pattern.exact ?? 0))
+  const fixed = pattern.literal === true ? stem.length : literalLength(stem)
+  if (fixed === stem.length) return stem
+  return stem.slice(0, Math.max(stem.slice(0, fixed).lastIndexOf(SLASH), 0))
+}
+
+/** Whether a pathspec names everything a directory may hold. */
+export function covers(directory: string, patterns: readonly PathPattern[]): boolean {
+  return patterns.some((item) => item.exclude !== true && holds(directory, item))
+}
+
+/**
+ * Whether a walk goes to a path for some pathspecs: one names it, or may name
+ * something below it if it is a directory.
+ */
+export function mayHold(path: string, patterns: readonly PathPattern[]): boolean {
+  return patterns.some((item) => item.exclude !== true && reaches(path, item))
+}
+
+/** Whether an exclusion leaves out all a directory may hold, which a walk then never reads. */
+export function leftWhole(directory: string, patterns: readonly PathPattern[]): boolean {
+  return patterns.some((item) => item.exclude === true && holds(directory, item))
+}
+
+/** Whether a pathspec names a path, or may name something below it. */
+function reaches(path: string, pattern: PathPattern): boolean {
+  return matches(path, pattern, true) || leadsTo(path, pattern)
+}
+
+/**
+ * Whether a pathspec names everything a directory may hold: it spells the
+ * directory or one above it, or ends in a wildcard that goes through folders and
+ * matches from there.
+ */
+function holds(directory: string, pattern: PathPattern): boolean {
+  const [name, spelled] = folded(directory, pattern)
+  const stem = stemOf(spelled)
+  if (name === stem || under(name, stem)) return true
+  return (
+    pattern.literal !== true &&
+    spelled.endsWith(pattern.glob === true ? '/**' : '*') &&
+    matches(directory === '' ? '' : `${directory}/`, pattern)
+  )
+}
+
+/**
+ * Whether a wildcard pathspec may match below a directory, told one step at a
+ * time up to the first wildcard that goes through folders.
+ */
+function leadsTo(directory: string, pattern: PathPattern): boolean {
+  if (pattern.literal === true) return false
+  const [name, spelled] = folded(directory, pattern)
+  const wanted = marked(spelled).split(SLASH)
+  const steps = byteView(name).split(SLASH)
+  for (const [at, step] of steps.entries()) {
+    const want = wanted[at]
+    if (want === undefined) return false
+    if (pattern.glob === true ? want.includes('**') : !ONE_STEP.test(want)) return true
+    if (!fnmatch(step, want)) return false
   }
-  return [...kept].sort(compareCodePoints)
+  return wanted.length > steps.length
+}
+
+/**
+ * Whether a pathspec is one path as spelled, with nothing in it to match by:
+ * what `add` asks before it says a path is ignored.
+ */
+export function spelledOut(pattern: PathPattern): boolean {
+  return (
+    pattern.literal === true ||
+    !(pattern.glob === true || pattern.icase === true || WILDCARD.test(pattern.path))
+  )
+}
+
+/**
+ * Every path a single pathspec selects: itself and its whole subtree.
+ *
+ * Both, not one or the other. A pathspec matches a path that equals it
+ * and a path it is a leading directory of, and the two are not exclusive
+ * as soon as the candidates come from more than one tree: restoring
+ * `slot` where the index holds the file `slot` and the source holds
+ * `slot/child` has to select both, or the file is deleted and the
+ * directory never written. git 2.50.1 replaces one with the other in
+ * either direction.
+ *
+ * @param paths the candidate paths, repository-relative
+ * @param pattern the pathspec
+ */
+export function matched(paths: Iterable<string>, pattern: PathPattern): Set<string> {
+  return new Set([...paths].filter((path) => matches(path, pattern)))
+}
+
+/**
+ * The pathspecs git says it does not know, as typed: the ones no path answered
+ * to, and with none answered to, the exclusions it never came to as well
+ * (git 2.50.1).
+ *
+ * @param patterns the pathspecs
+ * @param met the ones a path answered to
+ */
+export function unmet(patterns: readonly PathPattern[], met: readonly PathPattern[]): string[] {
+  return patterns
+    .filter((item) => met.length === 0 || !(item.exclude === true || met.includes(item)))
+    .map((item) => item.typed)
+}
+
+/** Whether a pathspec names a path by a directory above it. */
+export function goesInto(path: string, pattern: PathPattern): boolean {
+  const [name, spelled] = folded(path, pattern)
+  const stem = stemOf(spelled)
+  return name !== stem && under(name, stem)
+}
+
+/**
+ * Whether one pathspec names a path, itself an exclusion or not; see
+ * `pathspecSelects`.
+ */
+export function matches(path: string, pattern: PathPattern, directory = false): boolean {
+  const [name, spelled] = folded(path, pattern)
+  const stem = stemOf(spelled)
+  if (under(name, stem) || name === spelled) return true
+  if (directory && (name === stem || under(stem, name))) return true
+  if (pattern.literal === true) return false
+  if (pattern.glob === true) return globMatches(name, spelled)
+  return fnmatch(byteView(name), marked(spelled))
+}
+
+/**
+ * A path without its trailing slash, but for one that is only a slash: what a
+ * rooted path after the top magic leaves, which names nothing.
+ */
+export function stemOf(path: string): string {
+  return path.length > 1 && path.endsWith(SLASH) ? path.slice(0, -1) : path
+}
+
+/**
+ * A path and a pathspec's own, as they are to be compared: `icase` lowers ASCII
+ * letters past the folder the line runs in.
+ */
+function folded(path: string, pattern: PathPattern): [string, string] {
+  if (pattern.icase !== true) return [path, pattern.path]
+  const at = pattern.exact ?? 0
+  const lowered = (text: string): string =>
+    text.slice(0, at) + text.slice(at).replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+  return [lowered(path), lowered(pattern.path)]
+}
+
+/** How much of a pattern's start stands for itself. */
+function literalLength(pattern: string): number {
+  const at = pattern.search(/[*?[\\]/)
+  return at < 0 ? pattern.length : at
+}
+
+/**
+ * A pattern as the matcher reads one, byte for byte, with its own mark for each
+ * character a backslash takes literally.
+ */
+function marked(pattern: string): string {
+  return byteView(pattern).replace(ESCAPED, (_, kept: string) => markGlobs(kept))
+}
+
+/**
+ * Whether a `:(glob)` pattern matches a whole path.
+ *
+ * git drops the literal start of both first, so `**` right after it stands at a
+ * start too. A `**` that is a whole step goes through any number of folders, none
+ * among them unless it ends the pattern, and any other wildcard stays inside one
+ * step (git 2.50.1, on 1,500 generated patterns).
+ */
+function globMatches(path: string, pattern: string): boolean {
+  const fixed = literalLength(pattern)
+  if (path.slice(0, fixed) !== pattern.slice(0, fixed)) return false
+  const wanted = marked(pattern.slice(fixed)).split(SLASH)
+  const steps = byteView(path.slice(fixed)).split(SLASH)
+  // The steps of the path each part of the pattern may start at.
+  let starts = new Set([0])
+  for (const [index, part] of wanted.entries()) {
+    const next = new Set<number>()
+    if (STARS.test(part)) {
+      const last = index === wanted.length - 1 ? 1 : 0
+      for (let at = Math.min(...starts) + last; at <= steps.length; at++) next.add(at)
+    } else {
+      for (const at of starts) {
+        const step = steps[at]
+        if (step !== undefined && fnmatch(step, part)) next.add(at + 1)
+      }
+    }
+    if (next.size === 0) return false
+    starts = next
+  }
+  return starts.has(steps.length)
 }
 
 /**

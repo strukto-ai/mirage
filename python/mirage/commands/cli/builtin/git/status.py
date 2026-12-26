@@ -28,11 +28,10 @@ from mirage.commands.cli.builtin.git.diff_output import similarity
 from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.io import read_optional
 from mirage.commands.cli.builtin.git.pathspec import (
-    named_whole,
     narrowed_untracked,
+    opens_directories,
     pathspec_patterns,
     pathspec_selects,
-    pattern_roots,
     repo_relative,
 )
 from mirage.commands.cli.builtin.git.ref_list import detached_line
@@ -50,7 +49,11 @@ from mirage.commands.cli.builtin.git.repo import (
     config_values,
 )
 from mirage.commands.cli.builtin.git.session import opened
-from mirage.commands.cli.builtin.git.types import HeadRef, RepoLocation
+from mirage.commands.cli.builtin.git.types import (
+    HeadRef,
+    PathPattern,
+    RepoLocation,
+)
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
     maybe_bool,
@@ -266,7 +269,7 @@ async def _selected_rows(
     location: RepoLocation,
     rows: list[StatusRow],
     show_ignored: bool,
-    patterns: Sequence[str],
+    patterns: Sequence[PathPattern],
 ) -> list[StatusRow]:
     """The rows a pathspec keeps, reading inside any untracked directory
     it does not name whole.
@@ -277,27 +280,24 @@ async def _selected_rows(
         location (RepoLocation): the discovered repository.
         rows (list[StatusRow]): the report's rows.
         show_ignored (bool): whether ignored files are reported.
-        patterns (Sequence[str]): the pathspecs.
+        patterns (Sequence[PathPattern]): the pathspecs.
     """
     kept = [
         row
         for row in rows
         if row.index_status != UNTRACKED
-        and pathspec_selects(row.name.rstrip("/"), patterns)
+        and pathspec_selects(row.name, patterns)
     ]
     names = [row.name for row in rows if row.index_status == UNTRACKED]
     files: list[str] = []
-    if any(
-        name.endswith("/") and not named_whole(name[:-1], patterns)
-        for name in names
-    ):
+    if opens_directories(names, patterns):
         every, _, _ = await collect(
             vfs,
             repo,
             location,
             UNTRACKED_ALL,
             show_ignored,
-            pattern_roots(patterns),
+            patterns,
         )
         files = [row.name for row in every if row.index_status == UNTRACKED]
     return kept + [
@@ -361,6 +361,7 @@ async def status(
         location,
         parsed.untracked,
         parsed.ignored,
+        patterns,
         embedded={},
     )
     if patterns:

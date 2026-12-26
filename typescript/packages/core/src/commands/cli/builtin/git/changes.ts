@@ -32,6 +32,7 @@ import { shownEntries } from './seen.ts'
 import { similarityScore } from './similarity.ts'
 import { commitEntries, type Tree, type TreeEntry } from './tree.ts'
 import type {
+  PathPattern,
   ConflictedEntry,
   IndexEntry,
   IndexState,
@@ -446,7 +447,7 @@ async function embeddedChange(
     vfs,
     mode === UNTRACKED_NO ? UNTRACKED_NO : UNTRACKED_NORMAL,
     false,
-    null,
+    [],
     new Map(),
   )
   const rows = all.filter((row) => readerOf(vfs).visible(row.path))
@@ -539,9 +540,8 @@ export function stagedEntries(state: IndexState): Tree {
  * nothing on a diff. Untracked files are not part of it. A path the index holds
  * only as conflict stages is the file standing there, if any: what a revision
  * is compared with, while the index side leaves it out (git shows a combined
- * diff there, which is not offered). `roots` (`patternRoots`) narrows the
- * walk to what the pathspecs reach; an entry outside them reads as gone, for
- * the caller to drop. The sides are noted as `shownEntries` notes a tree's, so
+ * diff there, which is not offered). The pathspecs narrow the walk; an entry
+ * it did not go to reads as gone, for the caller to drop. The sides are noted as `shownEntries` notes a tree's, so
  * a blob an allowed file holds reads there whatever else stores those bytes.
  * Mirrors Python's work_entries.
  */
@@ -549,10 +549,10 @@ export async function workEntries(
   repo: Repo,
   vfs: Files,
   state: IndexState,
-  roots: readonly string[] | null = null,
+  patterns: readonly PathPattern[] = [],
 ): Promise<Tree> {
   const tracked = new Set([...state.entries.keys(), ...state.conflicts.keys()])
-  const found = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, roots)
+  const found = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, patterns)
   const embedded = new Map<string, EmbeddedChange>()
   const changes = await workChanges(
     repo,
@@ -717,7 +717,7 @@ export async function collect(
   vfs: Files,
   mode: string,
   showIgnored = false,
-  roots: readonly string[] | null = null,
+  patterns: readonly PathPattern[] = [],
   embedded: Map<string, EmbeddedChange> | null = null,
 ): Promise<[StatusRow[], IndexState, boolean]> {
   const state = await readIndex(repo, vfs)
@@ -742,7 +742,7 @@ export async function collect(
     tracked,
     mode,
     showIgnored,
-    roots,
+    patterns,
     null,
     undefined,
     false,

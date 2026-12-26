@@ -145,6 +145,31 @@ class OnePlaceGate implements EntryGate {
 }
 
 describe('what a session is shown of history', () => {
+  it.each([
+    'ls-files --error-unmatch {}',
+    "ls-files --error-unmatch '{}*'",
+    'add {}',
+    "add '{}*'",
+    'add -u {}',
+    'rm --cached {}',
+    "rm --cached '{}*'",
+    'checkout -- {}',
+    "restore '{}*'",
+    'reset -- {}',
+    "diff ':!{}'",
+    "log --format=%s ':!{}'",
+  ])('finds a hidden path by pathspec no more than an absent one: git %s', async (line) => {
+    const ws = await history()
+    await ws.shell('echo edited > /repo/secret.txt')
+    const ask = (name: string) => shell(ws, `git ${line.replace('{}', name)}`, 'veiled')
+    const [hidden, missing] = [await ask('secret.txt'), await ask('nothere.txt')]
+    expect(hidden).toEqual(
+      missing.map((part) =>
+        typeof part === 'string' ? part.replaceAll('nothere.txt', 'secret.txt') : part,
+      ),
+    )
+  })
+
   it('reads a hidden path as one the history never had', async () => {
     const ws = await history()
     for (const line of [

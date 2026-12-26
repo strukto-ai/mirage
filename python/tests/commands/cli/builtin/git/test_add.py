@@ -21,7 +21,6 @@ from dulwich.repo import Repo
 
 from mirage.commands.cli.builtin.git.add import (
     entry_mode,
-    keep_addable,
     staged_entry,
 )
 from mirage.commands.cli.builtin.git.constants import (
@@ -29,9 +28,17 @@ from mirage.commands.cli.builtin.git.constants import (
     REGULAR,
     SYMLINK,
 )
-from mirage.commands.cli.builtin.git.ignore import IgnoreStack
 from mirage.policy import Deny, Policy, VfsContext
 from mirage.types import LINK_TARGET_KEY, ContentType, FileStat, FileType
+
+from .conftest import FOLDERS, answers, written
+
+IGNORED = (
+    "The following paths are ignored by one of your .gitignore files:\n{}\n"
+    "hint: Use -f if you really want to add them.\n"
+    'hint: Disable this message with "git config set '
+    'advice.addIgnoredFile false"\n'
+)
 
 
 def stat(mode: int | None) -> FileStat:
@@ -101,16 +108,145 @@ def test_a_staged_entry_zeroes_the_stat_cache():
     assert entry.size == 12
 
 
-def test_an_ignored_path_is_dropped():
-    ignores = IgnoreStack([]).push("", b"*.log\n")
-    assert keep_addable({"a.log", "b.txt"}, set(), ignores) == {"b.txt"}
+# The ignore rules at the top of ``FOLDERS``, the line, its answer, what it
+# leaves staged and what differs from that (git 2.50.1).
+IGNORES = [
+    (
+        "u/",
+        "add u/n.txt",
+        (1, "", IGNORED.format("u")),
+        "",
+        "K/A.TXT a.txt b.md d/a.txt d/e/a.txt",
+    ),
+    (
+        "u/",
+        "add u new.txt",
+        (1, "", IGNORED.format("u")),
+        "A new.txt",
+        "K/A.TXT a.txt b.md d/a.txt d/e/a.txt",
+    ),
+    (
+        "u/",
+        "add 'u/*'",
+        (128, "", "fatal: pathspec 'u/*' did not match any files\n"),
+        "",
+        "K/A.TXT a.txt b.md d/a.txt d/e/a.txt",
+    ),
+    (
+        "u/",
+        "add u/nosuch",
+        (128, "", "fatal: pathspec 'u/nosuch' did not match any files\n"),
+        "",
+        "K/A.TXT a.txt b.md d/a.txt d/e/a.txt",
+    ),
+    (
+        "u/",
+        "add -f u/n.txt",
+        (0, "", ""),
+        "A u/n.txt",
+        "K/A.TXT a.txt b.md d/a.txt d/e/a.txt",
+    ),
+    (
+        "u/",
+        "add .",
+        (0, "", ""),
+        (
+            "A .gitignore M K/A.TXT M a.txt M b.md M d/a.txt M d/e/a.txt "
+            "A new.txt"
+        ),
+        "",
+    ),
+    (
+        "v/",
+        "add u/v/n.md",
+        (1, "", IGNORED.format("u/v")),
+        "",
+        "K/A.TXT a.txt b.md d/a.txt d/e/a.txt",
+    ),
+    (
+        "u/*\\n!u/n.txt",
+        "add .",
+        (0, "", ""),
+        (
+            "A .gitignore M K/A.TXT M a.txt M b.md M d/a.txt M d/e/a.txt "
+            "A new.txt A u/n.txt"
+        ),
+        "",
+    ),
+    (
+        "u/*\\n!u/n.txt",
+        "add u/n.txt",
+        (0, "", ""),
+        "A u/n.txt",
+        "K/A.TXT a.txt b.md d/a.txt d/e/a.txt",
+    ),
+    (
+        "u/*\\n!u/n.txt",
+        "add u/v/n.md",
+        (1, "", IGNORED.format("u/v")),
+        "",
+        "K/A.TXT a.txt b.md d/a.txt d/e/a.txt",
+    ),
+    (
+        "d/",
+        "add d/a.txt",
+        (1, "", IGNORED.format("d")),
+        "M d/a.txt",
+        "K/A.TXT a.txt b.md d/e/a.txt",
+    ),
+    (
+        "*.txt",
+        "add -A",
+        (0, "", ""),
+        (
+            "A .gitignore M K/A.TXT M a.txt M b.md M d/a.txt M d/e/a.txt "
+            "A u/v/n.md"
+        ),
+        "",
+    ),
+    (
+        "new.txt",
+        "add new.txt ':!new.txt' a.txt",
+        (1, "", IGNORED.format("new.txt")),
+        "M a.txt",
+        "K/A.TXT b.md d/a.txt d/e/a.txt",
+    ),
+]
 
 
-def test_a_tracked_path_survives_its_own_ignore_rule():
-    # Ignore rules govern untracked files only, so a file already in the
-    # index stays stageable however the rules read.
-    ignores = IgnoreStack([]).push("", b"*.log\n")
-    assert keep_addable({"a.log"}, {"a.log"}, ignores) == {"a.log"}
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rules, line, answer, staged, left", IGNORES)
+async def test_an_ignored_path_is_refused_by_name_and_left_out_otherwise(
+    rules: str,
+    line: str,
+    answer: tuple[int, str, str],
+    staged: str,
+    left: str,
+):
+    setup = f"{FOLDERS} && printf '{rules}\\n' > .gitignore"
+    assert await written(setup, line) == (answer, staged, left)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line", ["add .", "add -A", "add u", "add 'u/*'"])
+async def test_a_nested_ignore_file_is_kept_to(line: str):
+    # A rule below the top of the tree, which once staged what it covers.
+    setup = f"{FOLDERS} && echo n.md > u/.gitignore"
+    _answer, staged, _left = await written(setup, line)
+    assert "u/n.txt" in staged
+    assert "u/v/n.md" not in staged
+
+
+@pytest.mark.asyncio
+async def test_a_path_with_nothing_to_stage_is_no_mistake():
+    lines = ["add E", "add E/nosuch", "add .git/config", "add link/a.txt"]
+    told = await answers(f"{FOLDERS} && mkdir E && ln -s d link", lines)
+    assert list(told.values()) == [
+        (0, "", ""),
+        (128, "", "fatal: pathspec 'E/nosuch' did not match any files\n"),
+        (0, "", ""),
+        (128, "", "fatal: pathspec 'link/a.txt' is beyond a symbolic link\n"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -410,7 +546,7 @@ async def test_a_rooted_path_after_top_magic_reads_nothing_outside(
         "cd /w/work && git add -- ':/:/w/secret.txt'"
     )
     assert result.exit_code == 128
-    assert b"is outside repository" in result.stderr
+    assert b"did not match any files" in result.stderr
     with Repo(str(repo_path)) as repo:
         assert Blob.from_string(b"S3CR3T\n").id not in repo.object_store
 

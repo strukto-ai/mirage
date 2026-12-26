@@ -17,7 +17,6 @@ import posixpath
 from mirage.commands.builtin.utils.stream import read_stdin_async
 from mirage.commands.cli.builtin.git.changes import staged_entries
 from mirage.commands.cli.builtin.git.errors import (
-    EmptyPathspecError,
     GitError,
     UsageError,
 )
@@ -31,7 +30,10 @@ from mirage.commands.cli.builtin.git.ignore import (
 )
 from mirage.commands.cli.builtin.git.index_file import read_index
 from mirage.commands.cli.builtin.git.io import is_directory, read_optional
-from mirage.commands.cli.builtin.git.pathspec import repo_relative
+from mirage.commands.cli.builtin.git.pathspec import (
+    plain_patterns,
+    stem_of,
+)
 from mirage.commands.cli.builtin.git.render import quote_path
 from mirage.commands.cli.builtin.git.repo import config_bool
 from mirage.commands.cli.builtin.git.session import opened
@@ -146,9 +148,7 @@ def _path_of(location: RepoLocation, start: str, word: str) -> str:
     Raises:
         EmptyPathspecError: the word is empty.
     """
-    if not word:
-        raise EmptyPathspecError()
-    return repo_relative(location, start, word)
+    return stem_of(plain_patterns(location, start, [word])[0].path)
 
 
 def _tracked(state: IndexState) -> set[str]:
