@@ -28,6 +28,7 @@ from dulwich.refs import (
     LOCAL_BRANCH_PREFIX,
     LOCAL_REMOTE_PREFIX,
     LOCAL_TAG_PREFIX,
+    Ref,
 )
 from dulwich.repo import BaseRepo
 
@@ -93,6 +94,7 @@ from mirage.commands.cli.builtin.git.util import (
     start_point,
 )
 from mirage.commands.config import Context
+from mirage.commands.spec.constants import OPERAND
 from mirage.commands.spec.flag_view import FlagView
 from mirage.rs.errors import RegexError, SearchLimit
 from mirage.rs.regex import LineRegex, PosixRegex, posix_regex
@@ -113,6 +115,8 @@ PERL_REGEXP = "perl_regexp"
 PATTERN_SYNTAXES = (BASIC_REGEXP, EXTENDED_REGEXP, FIXED_STRINGS, PERL_REGEXP)
 COMMAND_LINE_ORIGIN = "command line"
 HEADER_ORIGIN = "header"
+# What stands for every ref among a walk's revisions.
+ALL_REFS = "--all"
 # How many hidden commits a limited walk takes past the point where only
 # hidden ones are queued, git's SLOP.
 SLOP = 5
@@ -148,7 +152,6 @@ class LogFlags:
         decorate (Decoration): how commits are labelled with their
             refs; parse_flags leaves it off, and ``decoration_for``
             settles it once the repository's config can be read.
-        all_refs (bool): ``--all``, start from every ref as well.
         pretty (LogFormat): how each commit renders; medium unless
             ``--oneline`` or ``--pretty``/``--format`` said otherwise.
         abbrev_commit (bool): print abbreviated ids, which ``--oneline``
@@ -180,7 +183,6 @@ class LogFlags:
     ignore_case: bool = False
     date: DateMode = DEFAULT_DATE
     decorate: Decoration = Decoration.NONE
-    all_refs: bool = False
     pretty: LogFormat = MEDIUM
     pickaxe: Pickaxe | None = None
     abbrev_commit: bool = False
@@ -459,7 +461,6 @@ def parse_flags(
         pickaxe=pickaxe,
         since=_window_end(fl, ("after", "since"), "--since", clock.now),
         until=_window_end(fl, ("before", "until"), "--until", clock.now),
-        all_refs=fl.as_bool("all"),
         pretty=pretty,
         abbrev_commit=oneline,
         graph=graph,
@@ -482,8 +483,9 @@ async def walk_operands(
     location: RepoLocation,
     texts: Sequence[str],
 ) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
-    """A walk's operands as revisions and the patterns of the paths it is
-    limited to, and whether ``--`` was on the line; see ``_operands``.
+    """A walk's operands as revisions, ``--all`` where it was typed among
+    them, and the patterns of the paths it is limited to, and whether
+    ``--`` was on the line; see ``_operands``.
 
     Args:
         ctx (Context): the line's context, carrying its argv.
@@ -503,6 +505,10 @@ async def walk_operands(
     revisions, paths = await asyncio.to_thread(
         _operands, repo, leading, dashed, present
     )
+    if fl.as_bool("all"):
+        typed = [name for name, _ in fl.occurrences(OPERAND, "all")]
+        at = typed.index("all")
+        revisions = (*revisions[:at], ALL_REFS, *revisions[at:])
     return (
         revisions,
         pathspec_patterns(location, start, (*paths, *marked)),
@@ -517,17 +523,30 @@ def walk_ends(
     reads them, except that with ``--`` on the line a revision that
     resolves to nothing is a bad revision (git 2.47.3).
 
+    The starts are in the order typed, since commits of the same second
+    print in the order the walk was given them (git 2.50.1).
+
     Args:
         repo (BaseRepo): the opened repository.
-        revisions (tuple[str, ...]): the revision operands.
+        revisions (tuple[str, ...]): the revision operands, ``ALL_REFS``
+            among them for every ref.
         dashed (bool): whether ``--`` is on the line.
     """
-    try:
-        return split_revisions(repo, revisions)
-    except AmbiguousArgumentError as exc:
-        if not dashed:
-            raise
-        raise BadRevisionError(exc.revision) from exc
+    starts: list[Commit] = []
+    hidden: list[Commit] = []
+    for revision in revisions:
+        if revision == ALL_REFS:
+            starts.extend(_ref_commits(repo))
+            continue
+        try:
+            shown, excluded = split_revisions(repo, (revision,))
+        except AmbiguousArgumentError as exc:
+            if not dashed:
+                raise
+            raise BadRevisionError(exc.revision) from exc
+        starts.extend(shown)
+        hidden.extend(excluded)
+    return starts, hidden
 
 
 async def _present_operands(
@@ -630,33 +649,34 @@ def peel_to_commit(repo: BaseRepo, sha: bytes) -> Commit | None:
 
 
 def _resolved_refs(
-    repo: BaseRepo, *, include_head: bool = True
+    repo: BaseRepo, names: Iterable[bytes]
 ) -> Iterator[tuple[bytes, bytes]]:
-    """Yield refs in name order, omitting unborn symbolic refs.
+    """The named refs in that order, each with the id it holds, less a
+    symbolic ref to an unborn branch.
 
     Args:
-        repo (BaseRepo): the repository whose refs to enumerate.
-        include_head (bool): whether HEAD is part of this walk.
+        repo (BaseRepo): the repository whose refs to read.
+        names (Iterable[bytes]): full ref names.
     """
-    for name in sorted(repo.refs.allkeys()):
-        if not include_head and name == HEADREF:
-            continue
+    for name in names:
         try:
-            sha = repo.refs[name]
+            sha = repo.refs[Ref(name)]
         except KeyError as exc:
             logger.debug("ref %r names no commit yet: %s", name, exc)
             continue
         yield name, sha
 
 
-def ref_commits(repo: BaseRepo) -> list[Commit]:
-    """Every commit a ref points at, tags peeled, for ``--all``.
+def _ref_commits(repo: BaseRepo) -> list[Commit]:
+    """Every commit a ref points at, tags peeled, for ``--all``: the refs
+    in name order, then HEAD (git 2.50.1).
 
     Args:
         repo (BaseRepo): repository whose refs to enumerate.
     """
     commits: list[Commit] = []
-    for _, sha in _resolved_refs(repo):
+    names = (*sorted(repo.refs.allkeys() - {HEADREF}), HEADREF)
+    for _, sha in _resolved_refs(repo, names):
         commit = peel_to_commit(repo, sha)
         if commit is not None:
             commits.append(commit)
@@ -785,7 +805,8 @@ def decorations(
         return None
     full = style is Decoration.FULL
     labels: dict[bytes, list[str]] = {}
-    for name, sha in _resolved_refs(repo, include_head=False):
+    names = sorted(repo.refs.allkeys() - {HEADREF})
+    for name, sha in _resolved_refs(repo, names):
         commit = peel_to_commit(repo, sha)
         if commit is None:
             continue

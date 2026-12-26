@@ -751,7 +751,9 @@ def parse_command(
         digit_options = False
         equals_values = False
         in_order_operands = False
-        taped_operands = False
+        # git's --all stands for the refs where it was typed among the
+        # revisions, so the tape keeps the operands too.
+        taped_operands = True
         spelled_words: frozenset[str] = frozenset()
         letter_options = False
         negative_numbers = False

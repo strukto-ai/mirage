@@ -43,7 +43,6 @@ from mirage.commands.cli.builtin.git.history import (
     decorations,
     in_print_order,
     parse_flags,
-    ref_commits,
     walk_ends,
     walk_operands,
     walked,
@@ -756,8 +755,6 @@ def _listed(
     dashed: bool,
 ) -> bytes:
     starts, hidden = walk_ends(repo, revisions, dashed)
-    if flags.all_refs:
-        starts[:0] = ref_commits(repo)
     walk = walked(repo, starts, flags, tuple(hidden))
     commits = in_print_order(walk, flags)
     count = fl.as_bool("count")
@@ -878,7 +875,7 @@ async def rev_list(
     revisions, patterns, dashed = await walk_operands(
         ctx, fl, repo, location, texts
     )
-    if not revisions and not flags.all_refs:
+    if not revisions:
         raise UsageError("", verb_usage(ctx))
     walking = replace(flags, pathspecs=patterns)
     if re.search(r"%[ac][NE]", flags.pretty.template or ""):

@@ -6,6 +6,9 @@ import { decorationStyle, parseFlags, type LinePattern } from './history.ts'
 import { Decoration } from './types.ts'
 import { parseCommand, parseToKwargs } from '../../../spec/parser.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
+import { MountMode } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 
 async function hits(pattern: LinePattern | undefined, text: string): Promise<boolean> {
   if (pattern === undefined) return false
@@ -110,6 +113,72 @@ it.each([
   ['Full', null],
 ])('decorationStyle names git styles: %s', (value, style) => {
   expect(decorationStyle(value)).toBe(style)
+})
+
+// Commits of one second: c1 on c0, and on c1 one for each branch, each
+// remote-tracking ref, the annotated tag v1 and the detached HEAD.
+const ONE_SECOND = String.raw`
+git init -q -b main /repo && cd /repo &&
+t=$(git hash-object -w -t tree --stdin < /dev/null) &&
+who='A <a@example.com> 1700000000 +0000' &&
+c() {
+  { printf 'tree %s\n' $t; [ -z "$2" ] || printf 'parent %s\n' $2
+    printf 'author %s\ncommitter %s\n\n%s\n' "$who" "$who" $1
+  } | git hash-object -w -t commit --stdin
+} &&
+base=$(c c1 $(c c0)) && head=$(c d1 $base) && tagged=$(c t1 $base) &&
+at() { c $2 $base > .git/refs/$1; } && mkdir -p .git/refs/remotes/origin &&
+at heads/b b1 && at heads/main m1 && at heads/z z1 &&
+at remotes/origin/a a1 && at remotes/origin/main r1 &&
+echo 'ref: refs/remotes/origin/main' > .git/refs/remotes/origin/HEAD &&
+printf 'object %s\ntype commit\ntag v1\ntagger %s\n\nv1\n' $tagged "$who" |
+  git hash-object -w -t tag --stdin > .git/refs/tags/v1 &&
+echo $head > .git/HEAD
+`
+const SUBJECTS = '--no-commit-header --format=%s'
+
+async function oneSecond(): Promise<(line: string) => Promise<[number, string, string]>> {
+  const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
+  ws.registerCli('git', GIT)
+  const run = async (line: string): Promise<[number, string, string]> => {
+    const done = await ws.shell(line)
+    const text = new TextDecoder()
+    const words = text.decode(done.stdout).split(/\s+/).filter(Boolean)
+    return [done.exitCode, words.join(' '), text.decode(done.stderr)]
+  }
+  expect(await run(ONE_SECOND)).toEqual([0, '', ''])
+  return run
+}
+
+// Commits of the same second print in the order the walk was given them, so
+// this is where each line starts (git 2.50.1).
+it('starts --all from the refs by name and HEAD last', async () => {
+  const run = await oneSecond()
+  for (const [line, expected] of [
+    ['log --format=%s --all', 'b1 m1 z1 r1 a1 t1 d1 c1 c0'],
+    ['log --format=%s --all main', 'b1 m1 z1 r1 a1 t1 d1 c1 c0'],
+    ['log --format=%s z --all', 'z1 b1 m1 r1 a1 t1 d1 c1 c0'],
+    ['log --format=%s --all b~2', 'b1 m1 z1 r1 a1 t1 d1 c0 c1'],
+    ['log --format=%s b~2 --all', 'c0 b1 m1 z1 r1 a1 t1 d1 c1'],
+    ['log --format=%s --reverse --all', 'c0 c1 d1 t1 a1 r1 z1 m1 b1'],
+    ['log --format=%s --topo-order --all', 'b1 m1 z1 r1 a1 t1 d1 c1 c0'],
+    ['log --format=%s --date-order --all', 'b1 m1 z1 r1 a1 t1 d1 c1 c0'],
+    [`rev-list ${SUBJECTS} --all`, 'b1 m1 z1 r1 a1 t1 d1 c1 c0'],
+    [`rev-list ${SUBJECTS} z --all`, 'z1 b1 m1 r1 a1 t1 d1 c1 c0'],
+    ['shortlog --all', 'A (9): c0 c1 d1 t1 a1 r1 z1 m1 b1'],
+  ] as const) {
+    expect(await run(`git -C /repo ${line}`), line).toEqual([0, expected, ''])
+  }
+})
+
+it('needs no commit at HEAD for --all', async () => {
+  const run = await oneSecond()
+  await run("echo 'ref: refs/heads/new' > /repo/.git/HEAD")
+  expect(await run('git -C /repo log --format=%s --all')).toEqual([
+    0,
+    'b1 m1 z1 r1 a1 t1 c1 c0',
+    '',
+  ])
 })
 
 it.each([

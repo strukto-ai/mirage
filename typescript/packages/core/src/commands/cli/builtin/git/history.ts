@@ -26,6 +26,7 @@ import {
 } from './errors.ts'
 import { GRAFTED, HEAD, TEMPLATE_KINDS, WILDCARDS } from './constants.ts'
 
+import { OPERAND } from '../../../spec/constants.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { isoTimestamp } from '../../../../utils/dates.ts'
 import {
@@ -93,6 +94,8 @@ const PERL_REGEXP = 'perl_regexp'
 const PATTERN_SYNTAXES = [BASIC_REGEXP, EXTENDED_REGEXP, FIXED_STRINGS, PERL_REGEXP]
 const COMMAND_LINE_ORIGIN = 'command line'
 const HEADER_ORIGIN = 'header'
+// What stands for every ref among a walk's revisions.
+const ALL_REFS = '--all'
 /** A `--grep`, `--author` or `--committer` pattern, compiled by mirage-rs. */
 export type LinePattern = LineRegex | PosixRegex
 
@@ -134,8 +137,6 @@ export interface LogFlags {
   readonly since: number | null
   /** `--until` as an epoch second. */
   readonly until: number | null
-  /** `--all`, start from every ref as well. */
-  readonly allRefs: boolean
   /**
    * How each commit renders; medium unless `--oneline` or
    * `--pretty`/`--format` said otherwise.
@@ -392,7 +393,6 @@ export function parseFlags(
     pickaxe,
     since: windowEnd(fl, ['after', 'since'], '--since', clock.now),
     until: windowEnd(fl, ['before', 'until'], '--until', clock.now),
-    allRefs: fl.asBool('all'),
     pretty,
     abbrevCommit: oneline,
     graph,
@@ -409,8 +409,9 @@ export function parseFlags(
 const PARENT_DIFFS = new Set(['on', '1', 'm', 'separate', 'first-parent'])
 
 /**
- * A walk's operands as revisions and the patterns of the paths it is limited
- * to, and whether `--` was on the line; see `operands`.
+ * A walk's operands as revisions, `--all` where it was typed among them, and
+ * the patterns of the paths it is limited to, and whether `--` was on the line;
+ * see `operands`.
  *
  * @param ctx the line's context, carrying its argv
  * @param fl the verb's flags, for `-C`
@@ -429,6 +430,10 @@ export async function walkOperands(
   const dashed = argv.includes(MARKER)
   const present = dashed ? new Set<string>() : await presentOperands(repo, start, leading)
   const [revisions, paths] = await operands(repo, leading, dashed, present)
+  if (fl.asBool('all')) {
+    const typed = fl.occurrences(OPERAND, 'all').map(([name]) => name)
+    revisions.splice(typed.indexOf('all'), 0, ALL_REFS)
+  }
   return [revisions, pathspecPatterns(repo.location, start, [...paths, ...marked]), dashed]
 }
 
@@ -437,8 +442,11 @@ export async function walkOperands(
  * except that with `--` on the line a revision that resolves to nothing is a
  * bad revision (git 2.47.3).
  *
+ * The starts are in the order typed, since commits of the same second print in
+ * the order the walk was given them (git 2.50.1).
+ *
  * @param repo the opened repository
- * @param revisions the revision operands
+ * @param revisions the revision operands, `ALL_REFS` among them for every ref
  * @param dashed whether `--` is on the line
  */
 export async function walkEnds(
@@ -446,12 +454,23 @@ export async function walkEnds(
   revisions: readonly string[],
   dashed: boolean,
 ): Promise<[CommitFacts[], CommitFacts[]]> {
-  try {
-    return await splitRevisions(repo, revisions)
-  } catch (err) {
-    if (!dashed || !(err instanceof AmbiguousArgumentError)) throw err
-    throw new BadRevisionError(err.revision)
+  const starts: CommitFacts[] = []
+  const hidden: CommitFacts[] = []
+  for (const revision of revisions) {
+    if (revision === ALL_REFS) {
+      for (const commit of await refCommits(repo)) starts.push(commit)
+      continue
+    }
+    try {
+      const [shown, excluded] = await splitRevisions(repo, [revision])
+      starts.push(...shown)
+      hidden.push(...excluded)
+    } catch (err) {
+      if (!dashed || !(err instanceof AmbiguousArgumentError)) throw err
+      throw new BadRevisionError(err.revision)
+    }
   }
+  return [starts, hidden]
 }
 
 /**
@@ -565,11 +584,15 @@ export async function resolvedRefs(repo: Repo): Promise<Map<string, string>> {
   return out
 }
 
-/** Every commit a ref points at, tags peeled, for `--all`. */
-export async function refCommits(repo: Repo): Promise<CommitFacts[]> {
+/**
+ * Every commit a ref points at, tags peeled, for `--all`: the refs in name
+ * order, then HEAD (git 2.50.1).
+ */
+async function refCommits(repo: Repo): Promise<CommitFacts[]> {
   const refs = await resolvedRefs(repo)
+  const names = [...refs.keys()].filter((name) => name !== HEAD).sort(compareCodePoints)
   const commits: CommitFacts[] = []
-  for (const name of [...refs.keys()].sort(compareCodePoints)) {
+  for (const name of [...names, HEAD]) {
     const oid = refs.get(name)
     if (oid === undefined) continue
     const commit = await peelToCommit(repo, oid)

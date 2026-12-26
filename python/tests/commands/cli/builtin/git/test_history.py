@@ -29,6 +29,9 @@ from mirage.commands.cli.builtin.git.history import (
 from mirage.commands.cli.builtin.git.types import Decoration
 from mirage.commands.spec import parse_command, parse_to_kwargs
 from mirage.commands.spec.flag_view import FlagView
+from mirage.types import MountMode
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from tests.commands.cli.builtin.git.conftest import commit_file
 
 NO_FLAGS: dict[str, object] = {}
@@ -297,6 +300,74 @@ def test_decoration_style_names_git_styles(
     value: bytes, style: Decoration | None
 ):
     assert decoration_style(value) is style
+
+
+# Commits of one second: c1 on c0, and on c1 one for each branch, each
+# remote-tracking ref, the annotated tag v1 and the detached HEAD.
+ONE_SECOND = r"""
+git init -q -b main /repo && cd /repo &&
+t=$(git hash-object -w -t tree --stdin < /dev/null) &&
+who='A <a@example.com> 1700000000 +0000' &&
+c() {
+  { printf 'tree %s\n' $t; [ -z "$2" ] || printf 'parent %s\n' $2
+    printf 'author %s\ncommitter %s\n\n%s\n' "$who" "$who" $1
+  } | git hash-object -w -t commit --stdin
+} &&
+base=$(c c1 $(c c0)) && head=$(c d1 $base) && tagged=$(c t1 $base) &&
+at() { c $2 $base > .git/refs/$1; } && mkdir -p .git/refs/remotes/origin &&
+at heads/b b1 && at heads/main m1 && at heads/z z1 &&
+at remotes/origin/a a1 && at remotes/origin/main r1 &&
+echo 'ref: refs/remotes/origin/main' > .git/refs/remotes/origin/HEAD &&
+printf 'object %s\ntype commit\ntag v1\ntagger %s\n\nv1\n' $tagged "$who" |
+  git hash-object -w -t tag --stdin > .git/refs/tags/v1 &&
+echo $head > .git/HEAD
+"""
+SUBJECTS = "--no-commit-header --format=%s"
+
+
+@pytest.mark.asyncio
+async def test_all_starts_from_the_refs_by_name_and_head_last():
+    # Commits of the same second print in the order the walk was given
+    # them, so this is where each line starts (git 2.50.1).
+    with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        made = await ws.shell(ONE_SECOND)
+        assert (made.exit_code, made.stderr) == (0, None)
+        for line, expected in (
+            ("log --format=%s --all", "b1 m1 z1 r1 a1 t1 d1 c1 c0"),
+            ("log --format=%s --all main", "b1 m1 z1 r1 a1 t1 d1 c1 c0"),
+            ("log --format=%s z --all", "z1 b1 m1 r1 a1 t1 d1 c1 c0"),
+            ("log --format=%s --all b~2", "b1 m1 z1 r1 a1 t1 d1 c0 c1"),
+            ("log --format=%s b~2 --all", "c0 b1 m1 z1 r1 a1 t1 d1 c1"),
+            ("log --format=%s --reverse --all", "c0 c1 d1 t1 a1 r1 z1 m1 b1"),
+            (
+                "log --format=%s --topo-order --all",
+                "b1 m1 z1 r1 a1 t1 d1 c1 c0",
+            ),
+            (
+                "log --format=%s --date-order --all",
+                "b1 m1 z1 r1 a1 t1 d1 c1 c0",
+            ),
+            (f"rev-list {SUBJECTS} --all", "b1 m1 z1 r1 a1 t1 d1 c1 c0"),
+            (f"rev-list {SUBJECTS} z --all", "z1 b1 m1 r1 a1 t1 d1 c1 c0"),
+            ("shortlog --all", "A (9): c0 c1 d1 t1 a1 r1 z1 m1 b1"),
+        ):
+            result = await ws.shell(f"git -C /repo {line}")
+            assert (result.exit_code, result.stderr) == (0, None), line
+            assert result.stdout.decode().split() == expected.split(), line
+
+
+@pytest.mark.asyncio
+async def test_all_needs_no_commit_at_head():
+    with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        await ws.shell(ONE_SECOND)
+        result = await ws.shell(
+            "echo 'ref: refs/heads/new' > /repo/.git/HEAD; "
+            "git -C /repo log --format=%s --all"
+        )
+    assert (result.exit_code, result.stderr) == (0, None)
+    assert result.stdout.decode().split() == "b1 m1 z1 r1 a1 t1 c1 c0".split()
 
 
 def test_a_long_untouched_stretch_reaches_the_next_shown_commit():

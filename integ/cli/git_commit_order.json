@@ -83,6 +83,56 @@
         "stdout": "",
         "stderr": ""
       }
+    },
+    {
+      "id": "git_log_all_setup",
+      "seq": 17100110,
+      "command": "(git init -q -b main /repo/ties && cd /repo/ties && t=$(git hash-object -w -t tree --stdin < /dev/null) && c() { s=$1; shift; { printf 'tree %s\\n' $t; for p in \"$@\"; do printf 'parent %s\\n' $p; done; printf 'author A <a@example.com> 1700000000 +0000\\ncommitter A <a@example.com> 1700000000 +0000\\n\\n%s\\n' $s; } | git hash-object -w -t commit --stdin; } && base=$(c c1 $(c c0)) && head=$(c d1 $base) && tagged=$(c t1 $base) && at() { c $2 $base > .git/refs/$1; } && mkdir -p .git/refs/remotes/origin && at heads/b b1 && at heads/main m1 && at heads/z z1 && at remotes/origin/a a1 && at remotes/origin/main r1 && echo 'ref: refs/remotes/origin/main' > .git/refs/remotes/origin/HEAD && printf 'object %s\\ntype commit\\ntag v1\\ntagger A <a@example.com> 1700000000 +0000\\n\\nv1\\n' $tagged | git hash-object -w -t tag --stdin > .git/refs/tags/v1 && echo $head > .git/HEAD)",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_all_takes_the_refs_by_name_and_head_last",
+      "seq": 17100111,
+      "command": "(cd /repo/ties && for line in '--all' '--all main' 'z --all' 'b~2 --all' '--all b~2' 'z --all b~2' '--reverse --all' '--topo-order --all' '--topo-order z --all' '--date-order --all' '-n 3 --all'; do echo \"$line:\" $(git log --format=%s $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "--all: b1 m1 z1 r1 a1 t1 d1 c1 c0\n--all main: b1 m1 z1 r1 a1 t1 d1 c1 c0\nz --all: z1 b1 m1 r1 a1 t1 d1 c1 c0\nb~2 --all: c0 b1 m1 z1 r1 a1 t1 d1 c1\n--all b~2: b1 m1 z1 r1 a1 t1 d1 c0 c1\nz --all b~2: z1 b1 m1 r1 a1 t1 d1 c0 c1\n--reverse --all: c0 c1 d1 t1 a1 r1 z1 m1 b1\n--topo-order --all: b1 m1 z1 r1 a1 t1 d1 c1 c0\n--topo-order z --all: z1 b1 m1 r1 a1 t1 d1 c1 c0\n--date-order --all: b1 m1 z1 r1 a1 t1 d1 c1 c0\n-n 3 --all: b1 m1 z1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_rev_list_and_shortlog_all_start_where_log_does",
+      "seq": 17100112,
+      "command": "(cd /repo/ties && for line in '--all' 'z --all' '--all b~2'; do echo \"$line:\" $(git rev-list --no-commit-header --format=%s $line); done; for line in '--all' 'z --all'; do echo \"$line:\" $(git shortlog $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "--all: b1 m1 z1 r1 a1 t1 d1 c1 c0\nz --all: z1 b1 m1 r1 a1 t1 d1 c1 c0\n--all b~2: b1 m1 z1 r1 a1 t1 d1 c0 c1\n--all: A (9): c0 c1 d1 t1 a1 r1 z1 m1 b1\nz --all: A (9): c0 c1 d1 t1 a1 r1 m1 b1 z1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_all_needs_no_commit_at_head",
+      "seq": 17100113,
+      "command": "(cd /repo/ties && echo 'ref: refs/heads/new' > .git/HEAD && echo $(git log --format=%s --all))",
+      "expect": {
+        "exit": 0,
+        "stdout": "b1 m1 z1 r1 a1 t1 c1 c0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_all_cleanup",
+      "seq": 17100114,
+      "command": "rm -rf /repo/ties",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
     }
   ]
 }
